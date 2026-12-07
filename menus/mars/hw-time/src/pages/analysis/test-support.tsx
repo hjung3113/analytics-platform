@@ -51,7 +51,7 @@ vi.mock('@ap/components', async importOriginal => {
       chartRenders(p.chartId);
       return <section aria-label={p.chartId}>
       {p.title}{p.toolbarStart != null && <div data-chart-toolbar-start>{p.toolbarStart}</div>}{p.extraActions}
-      <pre data-testid={p.chartId}>{JSON.stringify({ series: p.series, activeCategory: p.horizontal?.activeCategory, revealActive: p.horizontal?.revealActive, rowPitch: p.horizontal?.rowPitch, startAlign: p.horizontal?.startAlign, minMax: p.horizontal?.minMax, legend: p.legend, activation: p.pointActivation?.on, tooltipMode: p.tooltipMode, hideEmptyCategories: p.horizontal?.hideEmptyCategories,
+      <pre data-testid={p.chartId}>{JSON.stringify({ series: p.series, activeCategory: p.horizontal?.activeCategory, revealActive: p.horizontal?.revealActive, rowPitch: p.horizontal?.rowPitch, totalUnit: p.horizontal?.totalUnit, startAlign: p.horizontal?.startAlign, minMax: p.horizontal?.minMax, legend: p.legend, activation: p.pointActivation?.on, tooltipMode: p.tooltipMode, hideEmptyCategories: p.horizontal?.hideEmptyCategories,
         highlightedValues: p.highlightedValues,
         optionKeys: ((p.toolbarStart ?? p.extraActions) as import('react').ReactElement<import('@ap/components').PanelOptionsProps> | undefined)?.props.options.filter(option => !option.hidden).map(option => option.id),
         actions: (typeof p.pointActions === 'function' && p.series[0]?.points[0] ? p.pointActions({ x: p.series[0].points[0][0], value: p.series[0].points[0][1], seriesId: p.series[0].id }) : []).map(action => action.label), emphasisFocus: p.emphasisFocus,

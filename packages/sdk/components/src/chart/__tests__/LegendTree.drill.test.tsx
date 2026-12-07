@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { LegendTree, type LegendTreeNode, type LegendTreeProps } from '../../index';
+import { itemAt } from '../../itemAt';
 
 const nodes: LegendTreeNode[] = [
   { id: 'eq', label: 'Equipment', children: [
@@ -94,8 +95,8 @@ describe('LegendTree drill', () => {
     const buttons = within(row('step')).getAllByRole('button', { name: 'Step 단계로 이동' });
     expect(buttons).toHaveLength(1);
     expect(buttons[0]).toHaveAttribute('tabindex', '-1');
-    expect(buttons[0].parentElement?.className ?? '').not.toContain('opacity-0');
-    expect(buttons[0].querySelector('svg')?.getAttribute('class')).toContain('lucide-corner-down-right');
+    expect(buttons[0]?.parentElement?.className ?? '').not.toContain('opacity-0');
+    expect(buttons[0]?.querySelector('svg')?.getAttribute('class')).toContain('lucide-corner-down-right');
     expect(row('step').querySelector('.lucide-chevron-right')).toBeNull();
   });
 
@@ -127,7 +128,7 @@ describe('LegendTree drill', () => {
     const user = userEvent.setup();
     const onDrill = vi.fn();
     render(tree({ onDrill }));
-    const button = within(row('eq')).getAllByRole('button', { name: 'Equipment 단계로 이동' })[0];
+    const button = itemAt(within(row('eq')).getAllByRole('button', { name: 'Equipment 단계로 이동' }), 0);
     expect(button).toHaveAttribute('tabindex', '-1');
     await user.click(button);
     expect(onDrill).toHaveBeenCalledWith('eq');
@@ -154,10 +155,10 @@ describe('LegendTree drill', () => {
   it('describes drillOnly rows with the drill sentence and keeps a read-only sort description', () => {
     render(tree({ sortOf: () => null }));
     const described = row('step').getAttribute('aria-describedby')!.split(' ');
-    expect(document.getElementById(described[0])).toHaveTextContent('Enter: 이 단계로 이동');
+    expect(document.getElementById(itemAt(described, 0))).toHaveTextContent('Enter: 이 단계로 이동');
     expect(described).toHaveLength(2);
-    expect(document.getElementById(described[1])).toHaveTextContent('정렬: 없음');
-    expect(row('eq.solo')).not.toHaveAttribute('aria-describedby', expect.stringContaining(described[0]));
+    expect(document.getElementById(itemAt(described, 1))).toHaveTextContent('정렬: 없음');
+    expect(row('eq.solo')).not.toHaveAttribute('aria-describedby', expect.stringContaining(itemAt(described, 0)));
   });
 
   it('sets aria-multiselectable only while a checkbox is rendered', () => {
@@ -196,7 +197,7 @@ describe('LegendTree drill', () => {
   it('opens newly missing ancestors when currentId changes but never closes a branch the user opened', async () => {
     const user = userEvent.setup();
     const view = render(tree({ currentId: 'eq.m' }));
-    await user.click(within(row('other')).getAllByRole('button')[0]);
+    await user.click(itemAt(within(row('other')).getAllByRole('button'), 0));
     expect(row('other')).toHaveAttribute('aria-expanded', 'true');
     view.rerender(tree({ currentId: 'other.x' }));
     expect(row('other')).toHaveAttribute('aria-expanded', 'true');

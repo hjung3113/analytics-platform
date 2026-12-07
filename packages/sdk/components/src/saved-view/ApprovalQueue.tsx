@@ -134,7 +134,7 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
       onClose={() => closeDetail(selected.view.id)}
       onDone={(kind, name) => {
         const at = visible.findIndex(entry => entry.view.id === selected.view.id);
-        settle.current = { id: selected.view.id, neighbours: [visible[at + 1], visible[at - 1]].filter(Boolean).map(entry => entry.view.id) };
+        settle.current = { id: selected.view.id, neighbours: [visible[at + 1], visible[at - 1]].flatMap(entry => entry ? [entry.view.id] : []) };
         closeDetail(selected.view.id);
         onDone?.(kind, name);
       }} />}

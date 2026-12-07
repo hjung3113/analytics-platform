@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import {
-  layoutDocumentSchema, materialJourney, stepSceneState, type MappingVersion, type Occurrence, type ReplayInput, type SiteWallClock,
+  layoutDocumentSchema, materialJourney, sceneStateSchema, seekSceneState, stepSceneState,
+  type MappingVersion, type Occurrence, type ReplayInput, type SiteWallClock,
 } from '../src/index.js';
 
 const root = new URL('../../fixtures/cluster-single/', import.meta.url);
@@ -10,7 +11,7 @@ if (layout.kind !== 'equipment-layout') throw new Error('Expected equipment layo
 const hash = (c: string) => `sha256:${c.repeat(64)}`;
 const time = (value: string): SiteWallClock => `2026-01-01T${value}.000`;
 const mapping = (certainty: 'verified' | 'assumed' = 'verified'): MappingVersion => ({
-  schemaVersion: '0.4', equipmentId: 'eq-j', layoutId: layout.id, hash: hash('a'),
+  schemaVersion: '0.4', equipmentId: 'EQJ', layoutId: layout.id, hash: hash('a'),
   entries: [
     { alias: 'LP1', target: { componentId: 'lp-a', slots: { offset: 0, assign: [{ from: 1, to: 1, holdingSiteId: 'slot-01' }, { from: 2, to: 2, holdingSiteId: 'slot-02' }] } }, certainty: 'verified', rule: { scope: { level: 'global' }, ruleId: 'r' } },
     { alias: 'ROBOT', target: { componentId: 'efem-robot' }, certainty: 'verified', rule: { scope: { level: 'global' }, ruleId: 'r' } },
@@ -21,7 +22,7 @@ const mapping = (certainty: 'verified' | 'assumed' = 'verified'): MappingVersion
 type Spec = { id: string; kind?: Occurrence['kind']; alias?: string; slot?: string; wafer?: string | null; identity?: 'observed' | 'illustrative';
   start: [number, string | null, Occurrence['start']['evidence']?]; end?: [number, string | null] | null; synthetic?: boolean };
 const occurrence = (s: Spec): Occurrence => ({
-  id: s.id, equipmentId: 'eq-j', kind: s.kind ?? 'VISIT',
+  id: s.id, equipmentId: 'EQJ', kind: s.kind ?? 'VISIT',
   start: { at: s.start[1] === null ? null : time(s.start[1]), seq: s.start[0], evidence: s.start[2] ?? 'observed' },
   end: s.end ? { at: s.end[1] === null ? null : time(s.end[1]), seq: s.end[0], evidence: 'observed' } : null,
   ...(s.alias === undefined ? {} : { location: { moduleAlias: s.alias, ...(s.slot === undefined ? {} : { slotAlias: s.slot }) } }),
@@ -30,13 +31,34 @@ const occurrence = (s: Spec): Occurrence => ({
   synthetic: s.synthetic ?? false, source: { parserContractVersion: 'synthetic-1', dataGeneration: 'g1' },
 });
 const input = (specs: Spec[], options: { certainty?: 'verified' | 'assumed'; watermark?: string; issues?: ReplayInput['batch']['issues'] } = {}): ReplayInput => ({
-  batch: { equipmentId: 'eq-j', from: time('10:00:00'), to: time('11:00:00'), timeDomain: 'site-synth',
+  batch: { equipmentId: 'EQJ', from: time('10:00:00'), to: time('11:00:00'), timeDomain: 'site-synth',
     watermark: { seq: 999, at: time(options.watermark ?? '10:59:00') }, parserContractVersion: 'synthetic-1', dataGeneration: 'g1',
     occurrences: specs.map(occurrence), issues: options.issues ?? [] },
   layouts: [layout], mappings: [mapping(options.certainty)],
-  bindings: { schemaVersion: '0.4', equipmentId: 'eq-j', bindings: [{ layoutId: layout.id, mappingHash: hash('a'), effectiveFrom: time('09:00:00') }] },
+  bindings: { schemaVersion: '0.4', equipmentId: 'EQJ', bindings: [{ layoutId: layout.id, mappingHash: hash('a'), effectiveFrom: time('09:00:00') }] },
 });
 const W = 'm:wafer:W1';
+
+it.each([
+  { name: 'seek', scene: (replay: ReplayInput) => seekSceneState(replay, time('10:00:00')) },
+  { name: 'step', scene: (replay: ReplayInput) => stepSceneState(replay, 1) },
+])('$name refuses a matching invalid EquipmentID', ({ scene }) => {
+  const replay = input([{ id: 'a', alias: 'PM1', wafer: 'W1', start: [1, '10:00:00'] }]);
+  const equipmentId = 'eq-j';
+  replay.batch.equipmentId = equipmentId;
+  replay.batch.occurrences[0]!.equipmentId = equipmentId;
+  replay.bindings.equipmentId = equipmentId;
+  replay.mappings[0]!.equipmentId = equipmentId;
+  expect(() => scene(replay)).toThrow(new RangeError('batch.equipmentId must be a valid EquipmentID'));
+});
+
+it('produces Scene States that match their schema', () => {
+  const replay = input([{ id: 'a', alias: 'PM1', wafer: 'W1', start: [1, '10:00:00'] }]);
+  const sought = seekSceneState(replay, time('10:00:00'));
+  const stepped = stepSceneState(replay, 1);
+  expect(sceneStateSchema.parse(sought)).toEqual(sought);
+  expect(sceneStateSchema.parse(stepped)).toEqual(stepped);
+});
 
 it('orders hops by Record Sequence even when a later record has an earlier timestamp', () => {
   const journey = materialJourney(input([
@@ -144,7 +166,7 @@ it('agrees with stepSceneState at every sample with other materials opening and 
     { id: 'b', kind: 'TRANSFER', alias: 'ROBOT', wafer: 'W1', start: [10, '10:06:00'], end: [13, '10:08:00'] },
     { id: 'o4', alias: 'PM1', wafer: 'W2', start: [11, '10:07:00'], end: [14, '10:09:00'] },
     { id: 'c', alias: 'PM1', wafer: 'W1', start: [15, '10:03:30'], end: null },
-  ], { issues: [{ id: 'dqi-1', equipmentId: 'eq-j', issueType: 'synthetic', seq: 12, at: time('10:07:30') }] });
+  ], { issues: [{ id: 'dqi-1', equipmentId: 'EQJ', issueType: 'synthetic', seq: 12, at: time('10:07:30') }] });
   const { hops } = materialJourney(data, W);
   expect(hops).toHaveLength(3);
   expect(hops[0]).toMatchObject({ location: null, locationEvidence: 'unknown', arrival: { seq: 1, at: null } });

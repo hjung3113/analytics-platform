@@ -20,9 +20,7 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 
 ## gen-menu/ (`@ap/gen-menu`, `pnpm gen:menu`)
 
-- When you create a group folder, add its group line to `.github/CODEOWNERS` yourself; `repo-invariants` catches a missing line and a line pointing at a missing folder. The generator adds no sidebar group.
-- Never edit generator marker regions by hand.
-- Change the `--page-type` slots (`PAGE_SLOTS`) together with 06 §12.
+Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 ## sdk/ tools
 
@@ -41,6 +39,11 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 
 - Checks menu specs against the format in [menu dev flow §4](../docs/design/menu-dev-flow.md#4-메뉴-명세-형식) and prints the next stage in one line per spec (exit 0 = well-formed, 1 = format error, 2 = usage, unreadable file or no spec found). `--all` checks every `menus/*/*/docs/*.md` with a «메뉴: `<id>`» line. A format rule changes in that section and here together, with one `--self-test` case per rule (the self-test also spawns the CLI for its exit statuses).
 - CI runs `--self-test` and `--all` in the `platform-static` pre-install steps, so a docs-only PR that edits a spec is checked too.
+
+## scripts/hotspots.mjs (fix hotspots, #3747)
+
+- Writes `.agents/conductor/hotspots.json`: source files (the quality report's `isSourceFile`, plus CSS) that at least `MIN_FIXES` fix or revert commits touched in the 90 days before the ref's commit date, with their recent fix titles; renames carry a file's fixes to its new path. The engine's `review-plan.py` reads it for the tier floor and the reviewer's `Fix history` (`.agents/conductor/PROFILE.md` §Review). Only the lead regenerates it, at slice close; never hand-edit it.
+- `--report` prints the slice-close lists (hotspots without a covering rule, rules uncited for two releases). Its unit test runs in the `ci.yml` static step like the quality report's.
 
 ## changes/ (`pnpm menu:changelog`)
 

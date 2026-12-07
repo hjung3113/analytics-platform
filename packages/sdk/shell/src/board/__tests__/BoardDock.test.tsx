@@ -178,9 +178,9 @@ describe('dock renderer: tabs, selection and the Context bar', () => {
     mount();
     await ready();
     const header = screen.getByRole('tab', { name: '칸 1 · chart' }).closest<HTMLElement>('.dv-tabs-and-actions-container')!;
-    const more = await waitFor(() => within(header).getByRole('button', { name: '더보기' }));
+    const more = await waitFor(() => within(header).getByRole('button', { name: / 더보기$/ }));
     fireEvent.click(more);
-    const panel = await screen.findByRole('dialog', { name: '더보기' });
+    const panel = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
     for (const name of ['이 조건을 시트의 모든 칸에 적용', '비우기', '칸 1 최대화', '칸 2 묶음으로 옮기기']) expect(within(panel).getByRole('button', { name })).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('button', { name: '칸 2 묶음으로 옮기기' }));
     await settle();

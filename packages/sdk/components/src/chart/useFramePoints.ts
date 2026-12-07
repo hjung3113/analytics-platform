@@ -10,6 +10,7 @@ import { useContextState } from './useContextState';
 import { sameMenuRect, type usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import type { useChartRange } from './useChartRange';
 import type { useFrameSelectionOutput } from './useFrameSelectionOutput';
+import { itemAt } from '../itemAt';
 
 type Axis = NonNullable<AnalysisChartFrameProps['xType']>;
 type MeasureBasis = (seriesId: string, index: number, options?: { reveal?: boolean; viewport?: boolean }) => ReturnType<typeof chartBasisAnchor>;
@@ -37,12 +38,12 @@ export function useFramePointEntries(
     if (zoomOnly) return [];
     return realSeries.flatMap((series, i) => {
       // A missing category is projected as null for the plot and table, but it has no point to select.
-      const sourceCategories = xType === 'category' ? new Set(visible[i].points.map(([x]) => x)) : null;
+      const sourceCategories = xType === 'category' ? new Set(itemAt(visible, i).points.map(([x]) => x)) : null;
       return series.points.flatMap(([x, value], index) => {
         if (isNotApplicable(series, x, value)) return [];
         const point = { x, seriesId: series.id, value };
         if ((sourceCategories && !sourceCategories.has(x)) || isPointSelectable?.(point) === false) return [];
-        const plotValue = itemPercentSeries ? itemPercentSeries[i].points[index][1] : value;
+        const plotValue = itemPercentSeries ? itemAt(itemAt(itemPercentSeries, i).points, index)[1] : value;
         return [{ key: chartPointKey(point), point, series, plotValue }];
       });
     });

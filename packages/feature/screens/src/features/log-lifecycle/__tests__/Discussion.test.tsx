@@ -202,6 +202,20 @@ it('keeps Round discussion separate from issue threads and offers no compose act
   expect(screen.queryByRole('button', { name: '항목 등록' })).toBeNull();
   expect(t.calls.find(c => c.name === 'roundDiscussion')?.params).toMatchObject({ roundId: ROUND });
 });
+it('puts the comment submit at the end of the character-count row in both thread composers', async () => {
+  setup({ canContribute: true });
+  tab('Round 토론');
+  const roundForm = within(screen.getByRole('form', { name: 'Round 전체 댓글' }));
+  const roundCount = roundForm.getByText('0 / 4000자');
+  expect(roundCount.parentElement?.lastElementChild).toBe(roundForm.getByRole('button', { name: '댓글 남기기' }));
+  expect(roundForm.getByRole('textbox')).toHaveAccessibleDescription('0 / 4000자');
+
+  tab('결과·결함');
+  await userEvent.setup().click(screen.getByRole('button', { name: '합성 관찰 항목' }));
+  const issue = within(screen.getByRole('dialog'));
+  expect(issue.getByText('0 / 4000자').parentElement?.lastElementChild).toBe(issue.getByRole('button', { name: '댓글 남기기' }));
+});
+
 it('enforces the comment limit before submit and keeps the draft across tab visits', async () => {
   const t = setup({ canContribute: true });
   tab('Round 토론');
@@ -295,6 +309,12 @@ async function openRuleAndPick(user: ReturnType<typeof userEvent.setup>, title =
   await user.click(within(drawer.getByRole('list', { name: '연결할 사람 등록 항목' })).getByRole('button', { name: new RegExp(title) }));
   return drawer;
 }
+it('puts the link submit at the end of the evidence-choice row', async () => {
+  setup({ canLink: true });
+  const drawer = await openRuleAndPick(userEvent.setup());
+  const evidence = drawer.getByRole('checkbox', { name: /근거 위치 1개도 연결/ });
+  expect(evidence.closest('label')?.parentElement?.lastElementChild).toBe(drawer.getByRole('button', { name: '규칙 결과 연결' }));
+});
 it('links the selected rule result and its evidence locations by reference only, with the link capability', async () => {
   const t = setup({ canLink: true, answers: { validationIssueLinkOccurrence: occurrenceOk, validationIssueLinkEvidence: evidenceOk } });
   const user = userEvent.setup();

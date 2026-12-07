@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { equipmentIdSchema } from '../equipment-id.js';
 import { siteWallClockSchema } from '../site-wall-clock.js';
 
 const sourceIdSchema = z.string().min(1);
@@ -17,7 +18,7 @@ const aliasLocationSchema = z.strictObject({
 });
 export const occurrenceSchema = z.strictObject({
   id: sourceIdSchema,
-  equipmentId: sourceIdSchema,
+  equipmentId: equipmentIdSchema,
   kind: z.enum(['VISIT', 'TRANSFER', 'PROCESS', 'POST_PROCESS', 'FUNCTION', 'CARRIER_PRESENCE']),
   start: boundarySchema,
   end: boundarySchema.nullable(),
@@ -40,14 +41,14 @@ export const occurrenceSchema = z.strictObject({
 });
 export const dataQualityIssueSchema = z.strictObject({
   id: sourceIdSchema,
-  equipmentId: sourceIdSchema,
+  equipmentId: equipmentIdSchema,
   issueType: z.string(),
   seq: sequenceSchema,
   at: siteWallClockSchema.nullable(),
   relatedOccurrenceId: sourceIdSchema.optional(),
 });
 export const occurrenceBatchSchema = z.strictObject({
-  equipmentId: sourceIdSchema,
+  equipmentId: equipmentIdSchema,
   from: siteWallClockSchema,
   to: siteWallClockSchema,
   timeDomain: z.string(),

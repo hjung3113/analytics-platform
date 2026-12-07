@@ -10,6 +10,7 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { PlatformDataTable, type PlatformDataTableProps } from '../PlatformDataTable';
 import { noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 import { groupId, spaceId, type ApiResponse } from '@ap/contracts';
+import { itemAt } from '../../itemAt';
 
 const mockBlobResolvers: ((blob: Blob) => void)[] = [];
 vi.mock('write-excel-file/browser', () => ({
@@ -62,7 +63,7 @@ describe('PlatformDataTable export aborted while the XLSX chunk is building (#17
         <ToastProbe />
       </PlatformProvider></I18nProvider>);
 
-      mockBlobResolvers[0](new Blob(['x'], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      itemAt(mockBlobResolvers, 0)(new Blob(['x'], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       await waitFor(() => expect(screen.getByRole('button', { name: /^내보내기/ }).getAttribute('aria-disabled')).toBeNull());
       expect(downloads).toEqual([]); // aborted after the build: no file for the old result set
       expect(screen.getByTestId('toast-probe').textContent).toBe('');

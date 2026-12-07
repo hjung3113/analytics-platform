@@ -7,6 +7,7 @@ import { groupId, spaceId } from '@ap/contracts';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartPoint, type ChartSeries } from '../AnalysisChartFrame';
 import { equalSeriesIds, laneLayout, seriesExtremes, LANE_GAP_RATIO, NOMINAL_LANE_WIDTH } from '../chartLanes';
 import type { EChartProps } from '../EChart';
+import { itemAt } from '../../itemAt';
 
 type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation: 'horizontal' }>>;
 
@@ -26,7 +27,7 @@ const registry = createRegistry({
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
 const ROWS = ['R1', 'R2', 'R3', 'R4'];
-const line = (id: string, values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), unit: 's', color: 'chart-blue', kind: 'bar', points: ROWS.map((x, i) => [x, values[i]]) });
+const line = (id: string, values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), unit: 's', color: 'chart-blue', kind: 'bar', points: ROWS.map((x, i) => [x, itemAt(values, i)]) });
 // a has a null at R3, c is constant, d is hidden through visibleSeriesIds.
 const SERIES = [line('a', [4, 2, null, 6]), line('b', [1, 3, 2, 5]), line('c', [2, 2, 2, 2]), line('d', [9, 9, 9, 9])];
 const VISIBLE = ['a', 'b', 'c'];
@@ -99,7 +100,7 @@ describe('laneLayout zero-width lanes (#690o, D16)', () => {
   it('gives every lane a nominal width when all are 0, so the starts stay distinct', async () => {
     const layout = laneLayout([line('a', [0, null, 0, 0]), line('b', [null, null, null, null])], ROWS);
     expect(layout.lanes.map(l => l.width)).toEqual([NOMINAL_LANE_WIDTH, NOMINAL_LANE_WIDTH]);
-    expect(layout.lanes[1].start).toBeGreaterThan(layout.lanes[0].start);
+    expect(layout.lanes[1]?.start).toBeGreaterThan(itemAt(layout.lanes, 0)?.start);
     expect(layout.span).toBeGreaterThan(0);
   });
 });
@@ -107,7 +108,7 @@ describe('laneLayout zero-width lanes (#690o, D16)', () => {
 describe('seriesExtremes (#690o)', () => {
   it('finds min and max rows per series, skipping null, rejected points, and series with < 2 measured rows or no spread', async () => {
     const reject = (point: ChartPoint) => point.x !== 'R4';
-    const result = seriesExtremes([SERIES[0], SERIES[1], SERIES[2], line('lonely', [5, null, null, null])], reject);
+    const result = seriesExtremes([itemAt(SERIES, 0), itemAt(SERIES, 1), itemAt(SERIES, 2), line('lonely', [5, null, null, null])], reject);
     expect([...result.keys()]).toEqual(['a', 'b']);
     expect(result.get('a')).toEqual({ min: { x: 'R2', value: 2 }, max: { x: 'R1', value: 4 } });
     expect(result.get('b')).toEqual({ min: { x: 'R1', value: 1 }, max: { x: 'R2', value: 3 } });
@@ -126,17 +127,17 @@ describe('seriesExtremes (#690o)', () => {
 
 describe('startAlign zero-width lanes in the option (#690o, D16)', () => {
   it('keeps a zero lane\'s name with a readable label budget', async () => {
-    await mount({ series: [SERIES[0], line('z', [0, null, 0, 0]), SERIES[1]], visibleSeriesIds: ['a', 'z', 'b'], horizontal: { startAlign: true } });
+    await mount({ series: [itemAt(SERIES, 0), line('z', [0, null, 0, 0]), itemAt(SERIES, 1)], visibleSeriesIds: ['a', 'z', 'b'], horizontal: { startAlign: true } });
     const marks = overlay().markLine!.data;
     expect(marks.map(d => d.name)).toEqual(['A', 'Z', 'B']);
-    expect(marks[1].label.width).toBeGreaterThanOrEqual(40);
+    expect(marks[1]?.label.width).toBeGreaterThanOrEqual(40);
   });
   it('keeps lane names and distinct starts on the axis when every visible lane is zero', async () => {
     await mount({ series: [line('p', [0, 0, 0, 0]), line('q', [null, null, null, null])], visibleSeriesIds: ['p', 'q'], horizontal: { startAlign: true } });
     const marks = overlay().markLine!.data;
     expect(marks.map(d => d.name)).toEqual(['P', 'Q']);
-    expect(marks[1].xAxis).toBeGreaterThan(marks[0].xAxis);
-    expect(option().xAxis.max).toBeGreaterThan(marks[1].xAxis);
+    expect(marks[1]?.xAxis).toBeGreaterThan(itemAt(marks, 0)?.xAxis);
+    expect(option().xAxis.max).toBeGreaterThan(itemAt(marks, 1)?.xAxis);
   });
 });
 
@@ -148,16 +149,16 @@ describe('startAlign (#690o)', () => {
     const bars = realSeries();
     expect(bars.map(s => s.id)).toEqual(VISIBLE);
     expect(spacers()).toHaveLength(2);
-    const a = bars[0].data as (number | null)[]; const b = bars[1].data as (number | null)[];
-    spacers()[0].data!.forEach((v, row) => expect(v).toBeCloseTo(widths[0] + gap - (a[row] ?? 0)));
-    spacers()[1].data!.forEach((v, row) => expect(v).toBeCloseTo(widths[1] + gap - (b[row] ?? 0)));
+    const a = bars[0]?.data as (number | null)[]; const b = bars[1]?.data as (number | null)[];
+    spacers()[0]?.data!.forEach((v, row) => expect(v).toBeCloseTo(itemAt(widths, 0) + gap - (a[row] ?? 0)));
+    spacers()[1]?.data!.forEach((v, row) => expect(v).toBeCloseTo(itemAt(widths, 1) + gap - (b[row] ?? 0)));
     // Replay the stack in series order: the offset before piece k is laneStart(k) in every row.
-    const starts = [0, widths[0] + gap, widths[0] + widths[1] + 2 * gap];
+    const starts = [0, itemAt(widths, 0) + gap, itemAt(widths, 0) + itemAt(widths, 1) + 2 * gap];
     ROWS.forEach((_, row) => {
       let offset = 0;
       option().series.filter(s => !s.markArea).forEach(s => {
         const real = bars.indexOf(s);
-        if (real >= 0) { expect(offset).toBeCloseTo(starts[real]); }
+        if (real >= 0) { expect(offset).toBeCloseTo(itemAt(starts, real)); }
         offset += (s.data![row] as number | null) ?? 0;
       });
     });

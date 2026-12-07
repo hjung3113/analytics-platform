@@ -5,6 +5,7 @@ import { I18nProvider } from '@ap/kernel';
 import type { ColumnFilter } from '@ap/contracts';
 import { FilterLine, type FilterLineProps } from '../FilterLine';
 import type { TableFilterField } from '../../table/filterFields';
+import { itemAt } from '../../itemAt';
 
 // #2334: the table's filter line as a public piece outside a table (06 §15, ADR-0105).
 // Radix popovers measure their anchor; jsdom has no ResizeObserver.
@@ -87,6 +88,6 @@ describe('FilterLine (#2334)', () => {
 
   it('a duplicate field id throws under its own name', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<I18nProvider><FilterLine fields={[fields[0], fields[0]]} filters={[]} onChange={() => {}} /></I18nProvider>)).toThrow('FilterLine: filter field id "status" is declared twice');
+    expect(() => render(<I18nProvider><FilterLine fields={[itemAt(fields, 0), itemAt(fields, 0)]} filters={[]} onChange={() => {}} /></I18nProvider>)).toThrow('FilterLine: filter field id "status" is declared twice');
   });
 });

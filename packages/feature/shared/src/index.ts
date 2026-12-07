@@ -30,6 +30,16 @@ export * from './audit/log-explorer.js';
 export * from './audit/eqv.js';
 export * from './entity-links.js';
 export * from './platform-systems.js';
+export {
+  VALIDATION_ISSUE_ACTIVITY_CATEGORIES,
+  VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY,
+  type RowReference,
+  type ValidationIssueActivityCategory,
+  type ValidationIssueActivityEntry,
+  type ValidationIssueActivityPage,
+  type ValidationIssueActivityParams,
+  type ValidationIssueActivityResponse,
+} from './validation-issue-activity.js';
 export * from './validation-issue-limits.js';
 export * from './vf-review.js';
 export * from './findings/index.js';

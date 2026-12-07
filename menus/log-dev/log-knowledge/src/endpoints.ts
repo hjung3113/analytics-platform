@@ -7,7 +7,8 @@
  * Reads speak the table filter model (ADR-0105): every filter travels in `filters`, each field's wire meaning is its
  * `ColumnFilterSpec` below. With no `active` condition a read answers every row; the screen pins `active in [true]`.
  */
-import { defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort } from '@ap/contracts';
+import { defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type Text } from '@ap/contracts';
+import { itemStateMessages } from './itemStateMessages';
 
 /** The one UUID check of this menu's pages and mock: case-insensitive and anchored, so an upper-case id from a pasted link is accepted like the lower-case one (#1393 Q5, #3551). */
 export { isUuid } from '@ap/contracts';
@@ -488,10 +489,13 @@ export const ITEM_SORT_IDS = ['itemNo', 'title', 'updatedAt'] as const;
 const itemEnum = (values: readonly string[], labels: Record<string, string>, multiple?: false): ColumnFilterSpec => ({
   kind: 'enum', options: values.map(value => ({ value, label: labels[value] ?? value })), ops: ['in', 'notIn'], ...(multiple === false ? { multiple: false as const } : {}),
 });
-export const ITEM_TYPE_LABEL: Record<ItemTypeCode, string> = { anomaly: '이상 사례', needs_check: '확인 필요', behavior_note: '동작 설명', guideline: '작업 기준' };
-export const VERIFICATION_LABEL: Record<VerificationState, string> = { not_checked: '미확인', observed: '관찰됨', verified: '검증됨', disputed: '이견 있음' };
-export const PROCESSING_LABEL: Record<ProcessingState, string> = { open: '열림', under_investigation: '조사 중', resolved: '해결됨' };
-export const PUBLICATION_LABEL: Record<PublicationState, string> = { published: '발행됨', archived: '보관됨' };
+const koreanLabels = <Code extends string>(codes: readonly Code[], copy: Record<Code, Text>): Record<Code, string> =>
+  Object.fromEntries(codes.map(code => [code, copy[code].ko])) as Record<Code, string>;
+
+export const ITEM_TYPE_LABEL = koreanLabels(ITEM_TYPE_CODES, itemStateMessages.type);
+export const VERIFICATION_LABEL = koreanLabels(VERIFICATION_STATES, itemStateMessages.verification);
+export const PROCESSING_LABEL = koreanLabels(PROCESSING_STATES, itemStateMessages.processing);
+export const PUBLICATION_LABEL = koreanLabels(PUBLICATION_STATES, itemStateMessages.publication);
 
 /** Filter fields of the item list (wire meaning, ADR-0105). No `publicationState` condition = published items only (the server's rule). */
 export const itemFilterSpecs: Readonly<Record<string, ColumnFilterSpec>> = {

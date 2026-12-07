@@ -5,8 +5,9 @@ import {
   UI_RICH_CONTENT_ERROR_CODES,
   UI_VALID_RICH_CONTENT_FIXTURES,
 } from '../fixtures-local';
+import type { TipTapDoc } from '../RichEditor';
 import { UI_SURFACES, type UISurface } from '../allowlist-local';
-import { sanitizeClient } from '../sanitizeClient';
+import { normalizeClient, sanitizeClient } from '../sanitizeClient';
 
 describe('UI rich-content fixture mirror', () => {
   it('pins the canonical corpus shape without importing @ap/feature-shared', () => {
@@ -15,6 +16,7 @@ describe('UI rich-content fixture mirror', () => {
       'reporter-reply',
       'public-update',
       'internal-comment',
+      'comment',
     ]);
 
     expect(new Set(UI_SURFACES)).toEqual(expectedSurfaces);
@@ -46,5 +48,51 @@ describe('UI rich-content fixture mirror', () => {
     for (const { doc } of UI_INVALID_RICH_CONTENT_FIXTURES[surface]) {
       expect(sanitizeClient(doc, surface)).not.toEqual(doc);
     }
+  });
+});
+
+// Node-refusal fixtures (the fixture declares the refusal by its error code): each one is a doc whose top-level
+// node the surface refuses. Placed after an allowed paragraph, the refused node and everything inside it must
+// disappear, so the expected result is written directly as that paragraph alone — never derived from the
+// sanitizer's own output, which would let an unwrapped node leak its child text.
+const NODE_REFUSAL_CODES: readonly string[] = [
+  'rich_content.disallowed_node',
+  'rich_content.external_image_forbidden',
+];
+const ALLOWED_PARAGRAPH: TipTapDoc = { type: 'paragraph', content: [{ type: 'text', text: '허용된 문단' }] } as unknown as TipTapDoc;
+
+function nodeTypes(value: unknown, into: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    for (const child of value) nodeTypes(child, into);
+    return into;
+  }
+  if (typeof value !== 'object' || value === null) return into;
+  const { type, content } = value as { type?: unknown; content?: unknown };
+  if (typeof type === 'string') into.push(type);
+  return nodeTypes(content, into);
+}
+
+function docWith(content: unknown[]): TipTapDoc {
+  return { type: 'doc', content } as unknown as TipTapDoc;
+}
+
+function childrenOf(doc: TipTapDoc): unknown[] {
+  return (doc as { content?: unknown[] }).content ?? [];
+}
+
+describe('UI rich-content refused nodes are removed by client sanitize', () => {
+  const cases = UI_SURFACES.flatMap((surface) => (
+    UI_INVALID_RICH_CONTENT_FIXTURES[surface]
+      .filter((fixture) => NODE_REFUSAL_CODES.includes(fixture.expectedCode))
+      .map((fixture) => [surface, fixture.doc] as const)
+  ));
+
+  it.each(cases)('%s removes the refused node from %j', (surface, doc) => {
+    const refusedType = (childrenOf(doc)[0] as { type: string }).type;
+    const mixed = docWith([ALLOWED_PARAGRAPH, ...childrenOf(doc)]);
+    const expected = docWith([ALLOWED_PARAGRAPH]);
+    expect(sanitizeClient(mixed, surface)).toEqual(expected);
+    expect(normalizeClient(mixed, surface).doc).toEqual(expected);
+    expect(nodeTypes(sanitizeClient(mixed, surface))).not.toContain(refusedType);
   });
 });

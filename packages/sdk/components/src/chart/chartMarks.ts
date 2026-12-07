@@ -28,8 +28,8 @@ export function rowAxisFont(fontSize = chartAxisFontSize()) {
   return { fontSize, fontFamily: chartFontFamily(), fontWeight: AXIS_FONT_WEIGHT };
 }
 
-export function chartGroupFont() {
-  return { fontSize: chartMarkFontSize(), fontFamily: 'sans-serif', fontWeight: 400 };
+export function chartGroupFont(fontFamily = chartFontFamily()) {
+  return { fontSize: chartMarkFontSize(), fontFamily, fontWeight: 400 };
 }
 
 function readTextSize(element: Element | undefined, token: string, fallback: number) {

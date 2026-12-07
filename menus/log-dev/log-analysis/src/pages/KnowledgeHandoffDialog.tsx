@@ -1,23 +1,37 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ActionResult } from '@ap/contracts';
-import { formatListTime, useMenuAction } from '@ap/kernel';
+import { formatListTime, useMenuAction, useMessages } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DirtyConfirmation, FieldLabel, Input, Label, RadioGroup, RadioGroupItem, Skeleton, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from '@ap/ui';
 import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, type HandoffResult, type Investigation } from '../endpoints';
-import { HANDOFF_CONFIRM } from './ExplorerPanels';
+import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 import { HandoffOwnerFields, type HandoffOwner } from './HandoffOwnerFields';
 import { useSourceRead } from './useSourceRead';
 
-export function knowledgeHandoffBlock(investigation: Investigation): string | null {
-  if (!investigation.handoff?.knowledgeDraft) return '넘기기 권한 없음';
-  if (investigation.status !== 'open') return '열린 조사만';
-  if (!investigation.evidence.length) return '담은 근거 위치 없음';
+export function knowledgeHandoffBlock(investigation: Investigation): ExplorerMessageKey | null {
+  if (!investigation.handoff?.knowledgeDraft) return 'handoffNoPermission';
+  if (investigation.status !== 'open') return 'handoffOnlyOpen';
+  if (!investigation.evidence.length) return 'handoffNoEvidence';
   return null;
 }
-const STATUS: Record<string, string> = { draft: '작성 중', submitted: '검토 중', changes_requested: '수정 요청' };
+const STATUS_KEYS: Record<string, ExplorerMessageKey> = {
+  draft: 'draftStatusDraft',
+  submitted: 'draftStatusSubmitted',
+  changes_requested: 'draftStatusChangesRequested',
+};
 type Answer = ActionResult<HandoffResult>;
 type InvalidField = 'model' | 'software' | 'title' | 'observation' | 'draft';
-const CORRECT_INPUT = '입력을 확인한 뒤 다시 시도하세요.';
-function fieldGuidance(field: Answer['fieldErrors'][number], mode: 'create' | 'append', ownerKind: HandoffOwner['ownerKind']): { control?: InvalidField; message: string } {
+const FIELD_MESSAGE_KEYS: Record<'title' | 'observation' | 'draft' | 'owner', Record<string, ExplorerMessageKey>> = {
+  title: { required: 'knowledgeTitleRequired', required_one: 'knowledgeTitleRequired', too_long: 'knowledgeTitleTooLong', malformed: 'knowledgeTitleMalformed', not_found: 'knowledgeTitleNotFound' },
+  observation: { required: 'knowledgeObservationRequired', required_one: 'knowledgeObservationRequired', too_long: 'knowledgeObservationTooLong', malformed: 'knowledgeObservationMalformed', not_found: 'knowledgeObservationNotFound' },
+  draft: { required: 'knowledgeDraftRequired', required_one: 'knowledgeDraftRequired', too_long: 'knowledgeDraftReselect', malformed: 'knowledgeDraftReselect', not_found: 'knowledgeDraftNotFound' },
+  owner: { required: 'knowledgeOwnerRequired', required_one: 'knowledgeOwnerRequired', too_long: 'knowledgeOwnerReselect', malformed: 'knowledgeOwnerReselect', not_found: 'knowledgeOwnerNotFound' },
+};
+const REFS_ERROR_KEYS: Record<string, ExplorerMessageKey> = {
+  source_forbidden: 'knowledgeSourceForbidden',
+  source_unavailable: 'knowledgeSourceUnavailable',
+  too_many: 'knowledgeTooMany',
+};
+function fieldGuidance(field: Answer['fieldErrors'][number], mode: 'create' | 'append', ownerKind: HandoffOwner['ownerKind']): { control?: InvalidField; message: MessageRef } {
   const path = field.path.filter(part => part !== 'target').join('.');
   const control: InvalidField | undefined = path === 'title' || path === 'observation' ? path
     : path === 'draftId' || path === 'draftExpectedVersion' ? 'draft'
@@ -25,22 +39,14 @@ function fieldGuidance(field: Answer['fieldErrors'][number], mode: 'create' | 'a
     : path === 'softwareId' || path === 'owner.softwareId' ? 'software'
     : field.path[0] === 'target' ? mode === 'append' ? 'draft' : ownerKind : undefined;
   if (control) {
-    const label = control === 'title' ? '제목' : control === 'observation' ? '관찰 사실' : control === 'draft' ? '덧붙일 내 초안' : '소유 대상';
-    const text = control === 'title' || control === 'observation';
-    const messages: Record<string, string> = {
-      required: text ? `${label}을 입력하세요.` : `${label}을 선택하세요.`,
-      required_one: text ? `${label}을 입력하세요.` : `${label}을 선택하세요.`,
-      too_long: control === 'title' ? '제목은 200자 이내로 입력하세요.' : control === 'observation' ? '관찰 사실은 20,000자 이내로 입력하세요.' : `${label}을 다시 선택하세요.`,
-      malformed: text ? `${label}의 입력 내용을 확인한 뒤 다시 입력하세요.` : `${label}을 다시 선택하세요.`,
-      not_found: text ? `${label}을 확인한 뒤 다시 입력하세요.` : `${label}을 찾을 수 없습니다. 목록을 다시 확인하고 선택하세요.`,
-    };
-    return { control, message: messages[field.code] ?? CORRECT_INPUT };
+    const group = control === 'model' || control === 'software' ? 'owner' : control;
+    return { control, message: msg(FIELD_MESSAGE_KEYS[group][field.code] ?? 'knowledgeCorrectInput') };
   }
-  const messages: Record<string, string> = { source_forbidden: '원본 접근 권한이 없어 넘길 수 없습니다.', source_unavailable: '원본 연결을 확인할 수 없어 넘길 수 없습니다.', too_many: '초안 근거는 20개까지입니다. 근거 위치를 줄이거나 다른 초안을 선택하세요.' };
-  return { message: field.path[0] === 'refs' ? messages[field.code] ?? CORRECT_INPUT : CORRECT_INPUT };
+  return { message: msg(field.path[0] === 'refs' ? REFS_ERROR_KEYS[field.code] ?? 'knowledgeCorrectInput' : 'knowledgeCorrectInput') };
 }
-export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; onClose: () => void; onDone: (message: string) => void; onCloseAutoFocus: (event: Event) => void }) {
+export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; onClose: () => void; onDone: (message: MessageRef) => void; onCloseAutoFocus: (event: Event) => void }) {
   const uid = useId();
+  const t = useMessages(EXPLORER_MESSAGES);
   const send = useMenuAction(evidenceHandoff);
   const check = useSourceRead(handoffCheckEndpoint, { investigationId: investigation.id });
   const drafts = useSourceRead(handoffDraftsEndpoint, {});
@@ -50,9 +56,9 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const [dirty, setDirty] = useState(false);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [errorRefs, setErrorRefs] = useState<MessageRef[]>([]);
   const [errorOnFields, setErrorOnFields] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<InvalidField, string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<InvalidField, MessageRef>>>({});
   const formRef = useRef<HTMLFormElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
@@ -61,11 +67,12 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const [retryMode, setRetryMode] = useState(mode);
   const pending = busy || send.pending;
   const locked = pending || again !== null;
+  const error = errorRefs.length ? [...new Set(errorRefs.map(ref => t(ref.key, ref.params)))].join(' · ') : '';
   useEffect(() => {
-    if (pending || (!error && !conflict)) return;
+    if (pending || (errorRefs.length === 0 && !conflict)) return;
     const invalid = formRef.current?.querySelector<HTMLElement>('button[aria-invalid="true"], input[aria-invalid="true"], textarea[aria-invalid="true"]');
     (invalid ?? alertRef.current ?? conflictRef.current)?.focus();
-  }, [error, pending, fieldErrors, conflict]);
+  }, [errorRefs, pending, fieldErrors, conflict]);
   const data = check.response?.outcome === 'ok' ? check.response.data : null;
   const rows = drafts.response?.outcome === 'ok' ? drafts.response.data?.rows ?? [] : [];
   const selected = rows.find(row => row.draftId === draftId);
@@ -77,78 +84,87 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const total = eligible.length + (mode === 'append' ? selected?.evidenceCount ?? 0 : 0);
   const certainCount = Math.max(eligible.length, mode === 'append' ? selected?.evidenceCount ?? 0 : 0);
   const required = form.title.trim() && form.observation.trim() && (form.ownerKind === 'model' ? form.modelId : form.softwareId);
-  const sourceError = data?.state === 'source_forbidden' ? '원본 접근 권한이 없어 넘길 수 없습니다.' : !check.loading && (!data || data.state !== 'ok') ? '원본 연결을 확인할 수 없어 넘길 수 없습니다.' : '';
-  const reason = check.loading ? '근거 위치를 확인하고 있습니다.' : sourceError || (eligible.length === 0 ? '넘길 근거 위치가 없습니다.' : certainCount > 20 ? `초안 근거는 20개까지입니다 (${certainCount}/20)` : mode === 'create' && !required ? '소유 대상·제목·관찰 사실을 모두 입력하세요.' : mode === 'append' && !selected ? '덧붙일 내 초안을 고르세요.' : '');
+  const sourceError: MessageRef | null = data?.state === 'source_forbidden' ? msg('knowledgeSourceForbidden') : !check.loading && (!data || data.state !== 'ok') ? msg('knowledgeSourceUnavailable') : null;
+  const reason: MessageRef | null = check.loading ? msg('knowledgeChecking') : sourceError ?? (eligible.length === 0 ? msg('knowledgeNoEligible') : certainCount > 20 ? msg('knowledgeTooManyCount', { count: certainCount }) : mode === 'create' && !required ? msg('knowledgeCreateRequired') : mode === 'append' && !selected ? msg('knowledgeAppendRequired') : null);
   const close = () => { if (pending) return; if (dirty) setAsking(true); else onClose(); };
-  function edit(patch: Partial<typeof form>) { setForm(previous => ({ ...previous, ...patch })); setDirty(true); setError(''); setFieldErrors({}); }
+  function edit(patch: Partial<typeof form>) { setForm(previous => ({ ...previous, ...patch })); setDirty(true); setErrorRefs([]); setFieldErrors({}); }
   function settle(r: Answer, submittedMode: 'create' | 'append') {
     setBusy(false);
-    if (r.outcome === 'ok' && r.data?.targetKind === 'knowledgeDraft') { setAgain(null); onDone(submittedMode === 'create' ? `새 초안에 ${r.data.handedOff}개 넘김` : `내 초안에 근거 위치 ${r.data.handedOff}개를 전달했습니다. 이미 있던 위치는 더해지지 않습니다.`); return; }
+    if (r.outcome === 'ok' && r.data?.targetKind === 'knowledgeDraft') {
+      setAgain(null);
+      const count = r.data.handedOff;
+      const doneKey = submittedMode === 'create'
+        ? (count === 1 ? 'knowledgeCreatedDoneOne' : 'knowledgeCreatedDone')
+        : (count === 1 ? 'knowledgeAppendedDoneOne' : 'knowledgeAppendedDone');
+      onDone(msg(doneKey, { count }));
+      return;
+    }
     if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) {
       setAgain(() => r.retry!); setRetryMode(submittedMode);
-      setError(r.outcome === 'unknown' ? '응답을 받지 못했습니다. 넘겨졌는지 확인할 수 없어 같은 요청으로 다시 시도합니다.' : '넘기지 못했습니다. 같은 요청으로 다시 시도하세요.'); return;
+      setErrorRefs([msg(r.outcome === 'unknown' ? 'handoffUnknown' : 'handoffRetryError')]);
+      return;
     }
     setAgain(null);
     if (r.fieldErrors.some(field => field.path.join('.') === 'expectedVersion' && field.code === 'conflict')) { setConflict(true); return; }
-    if (r.fieldErrors.some(field => field.path[0] === 'refs' && field.code === 'unresolved')) { setError('원본을 찾을 수 없는 위치가 생겼습니다. 다시 확인합니다.'); check.retry(); return; }
+    if (r.fieldErrors.some(field => field.path[0] === 'refs' && field.code === 'unresolved')) { setErrorRefs([msg('knowledgeUnresolvedRetry')]); check.retry(); return; }
     const guidance = r.fieldErrors.map(field => fieldGuidance(field, submittedMode, form.ownerKind));
-    const invalid: Partial<Record<InvalidField, string>> = {};
+    const invalid: Partial<Record<InvalidField, MessageRef>> = {};
     for (const field of guidance) if (field.control && !invalid[field.control]) invalid[field.control] = field.message;
     setFieldErrors(invalid);
     setErrorOnFields(r.outcome === 'invalid' && guidance.length > 0 && guidance.every(field => field.control));
-    setError(r.outcome === 'conflict' ? '조사가 바뀌었습니다. 다시 열어 주세요' : r.outcome === 'forbidden' ? '넘기기 권한이 없습니다' : [...new Set(guidance.map(field => field.message))].join(' · ') || CORRECT_INPUT);
+    setErrorRefs(r.outcome === 'conflict' ? [msg('investigationChangedReopen')] : r.outcome === 'forbidden' ? [msg('handoffErrForbidden')] : guidance.length ? guidance.map(field => field.message) : [msg('knowledgeCorrectInput')]);
   }
   function confirm() {
     if (pending || (!again && (reason || conflict))) return;
-    setBusy(true); setError(''); setFieldErrors({});
+    setBusy(true); setErrorRefs([]); setFieldErrors({});
     const work = again ? again() : send.run({ id: investigation.id, refs: eligible.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256 })), target: mode === 'create'
       ? { kind: 'knowledgeDraft', mode: 'create', owner: form.ownerKind === 'model' ? { modelId: form.modelId } : { softwareId: form.softwareId }, title: form.title.trim(), observation: form.observation.trim() }
       : { kind: 'knowledgeDraft', mode: 'append', draftId, draftExpectedVersion: selected?.version ?? '' } }, { expectedVersion: investigation.version });
-    void work.then(r => settle(r, again ? retryMode : mode)).catch(() => { setBusy(false); setError('근거 위치를 넘기지 못했습니다'); });
+    void work.then(r => settle(r, again ? retryMode : mode)).catch(() => { setBusy(false); setErrorRefs([msg('handoffFailed')]); });
   }
-  return <><Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent className="flex max-h-11/12 max-w-xl flex-col break-keep" onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }} onInteractOutside={event => { if (pending) event.preventDefault(); }}>
-    <DialogHeader><DialogTitle>지식 초안으로 넘기기</DialogTitle><DialogDescription>{HANDOFF_CONFIRM}</DialogDescription></DialogHeader>
+  return <><Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent closeLabel={t('close')} className="flex max-h-11/12 max-w-xl flex-col break-keep" onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }} onInteractOutside={event => { if (pending) event.preventDefault(); }}>
+    <DialogHeader><DialogTitle>{t('knowledgeDialogTitle')}</DialogTitle><DialogDescription>{t('handoffConfirmNotice')}</DialogDescription></DialogHeader>
     <form ref={formRef} className="contents" onSubmit={event => { event.preventDefault(); confirm(); }}>
     <div className="-m-1 grid min-h-0 gap-4 overflow-y-auto p-1">
-      <section className="grid gap-2 text-xs" aria-label="전달 전 근거 위치 확인">
-        {check.loading ? <div aria-label="근거 위치 확인 중" aria-busy="true"><Skeleton className="h-4" /></div> : sourceError ? <p role="alert" className="text-text-danger-label">{sourceError}</p> : <>
-          <p className="font-semibold">넘길 {eligible.length} · 제외 {excluded} · 해시 불일치 {mismatched}</p>
-          <p className="text-text-secondary">해시가 다른 위치는 메모 앞에 [해시 불일치]를 붙여 전달합니다.</p>
-          <details><summary className="cursor-pointer">위치별 확인 결과 · {investigation.evidence.length}개</summary><ul className="mt-2 grid gap-2" aria-label="근거 위치 확인 결과">{investigation.evidence.map(({ ref }) => {
+      <section className="grid gap-2 text-xs" aria-label={t('knowledgePrecheckAria')}>
+        {check.loading ? <div aria-label={t('knowledgeCheckingAria')} aria-busy="true"><Skeleton className="h-4" /></div> : sourceError ? <p role="alert" className="text-text-danger-label">{t(sourceError.key, sourceError.params)}</p> : <>
+          <p className="font-semibold">{t('knowledgeCheckCounts', { eligible: eligible.length, excluded, mismatched })}</p>
+          <p className="text-text-secondary">{t('knowledgeMismatchNote')}</p>
+          <details><summary className="cursor-pointer">{t(investigation.evidence.length === 1 ? 'knowledgeCheckDetailsOne' : 'knowledgeCheckDetails', { count: investigation.evidence.length })}</summary><ul className="mt-2 grid gap-2" aria-label={t('knowledgeCheckListAria')}>{investigation.evidence.map(({ ref }) => {
             const status = statuses.get(`${ref.fileRef}:${ref.line}`) ?? 'unresolved';
-            return <li key={`${ref.fileRef}:${ref.line}`} className="grid gap-1 border-b border-border-subtle pb-2"><div className="flex flex-wrap items-center gap-2"><span className="t-mono">{ref.fileRef}:{ref.line}</span><StatusBadge tone={status === 'unresolved' ? 'danger' : status === 'hash_mismatch' ? 'warning' : 'neutral'}>{status === 'unresolved' ? '제외 · 원본 없음' : status === 'hash_mismatch' ? '전달 · 해시 불일치' : '전달 가능'}</StatusBadge></div><p className="break-all t-mono">SHA-256 {ref.fileSha256}</p><p>{status === 'unresolved' ? 'Source에 원본 없음 · 전달 제외 · 바구니에 유지' : `${status === 'hash_mismatch' ? '[해시 불일치] ' : ''}${ref.note ?? ''}`}</p></li>;
+            return <li key={`${ref.fileRef}:${ref.line}`} className="grid gap-1 border-b border-border-subtle pb-2"><div className="flex flex-wrap items-center gap-2"><span className="t-mono">{ref.fileRef}:{ref.line}</span><StatusBadge tone={status === 'unresolved' ? 'danger' : status === 'hash_mismatch' ? 'warning' : 'neutral'}>{t(status === 'unresolved' ? 'knowledgeStatusUnresolved' : status === 'hash_mismatch' ? 'knowledgeStatusMismatch' : 'knowledgeStatusOk')}</StatusBadge></div><p className="break-all t-mono">SHA-256 {ref.fileSha256}</p><p>{status === 'unresolved' ? t('knowledgeUnresolvedDetail') : status === 'hash_mismatch' ? t('knowledgeMismatchPreview', { note: ref.note ?? '' }) : ref.note ?? ''}</p></li>;
           })}</ul></details>
         </>}
-        {check.failed && <div><Button type="button" variant="secondary" size="sm" onClick={check.retry}>다시 확인</Button></div>}
+        {check.failed && <div><Button type="button" variant="secondary" size="sm" onClick={check.retry}>{t('recheckButton')}</Button></div>}
       </section>
-      <Tabs value={mode} onValueChange={next => { if (!locked) { setMode(next === 'append' ? 'append' : 'create'); setError(''); setFieldErrors({}); } }}>
-        <TabsList aria-label="지식 초안 대상"><TabsTrigger value="create" disabled={locked}>새 초안</TabsTrigger><TabsTrigger value="append" disabled={locked}>내 초안에 덧붙이기</TabsTrigger></TabsList>
+      <Tabs value={mode} onValueChange={next => { if (!locked) { setMode(next === 'append' ? 'append' : 'create'); setErrorRefs([]); setFieldErrors({}); } }}>
+        <TabsList aria-label={t('knowledgeTargetTabsAria')}><TabsTrigger value="create" disabled={locked}>{t('knowledgeTabCreate')}</TabsTrigger><TabsTrigger value="append" disabled={locked}>{t('knowledgeTabAppend')}</TabsTrigger></TabsList>
         <TabsContent value="create" forceMount hidden={mode !== 'create'}><div className="grid gap-4 text-sm">
-          <HandoffOwnerFields uid={uid} value={form} disabled={locked || mode !== 'create'} errors={fieldErrors} onChange={edit} />
-          <div className="grid gap-1.5"><FieldLabel htmlFor={`${uid}-title`} required>제목</FieldLabel><Input id={`${uid}-title`} required aria-required="true" aria-invalid={!!fieldErrors.title} aria-describedby={`${uid}-title-hint${fieldErrors.title ? ` ${uid}-title-error` : ''}`} maxLength={200} disabled={locked || mode !== 'create'} value={form.title} onChange={e => edit({ title: e.target.value })} placeholder="관찰한 현상을 적어 주세요" /><p id={`${uid}-title-hint`} className="sr-only">제목은 200자 이내로 입력하세요.</p>{fieldErrors.title && <p id={`${uid}-title-error`} className="text-xs text-text-danger-label">{fieldErrors.title}</p>}</div>
-          <div className="grid gap-1.5"><FieldLabel htmlFor={`${uid}-observation`} required>관찰 사실</FieldLabel><Textarea id={`${uid}-observation`} required aria-required="true" aria-invalid={!!fieldErrors.observation} aria-describedby={`${uid}-observation-hint${fieldErrors.observation ? ` ${uid}-observation-error` : ''}`} rows={3} maxLength={20000} disabled={locked || mode !== 'create'} value={form.observation} onChange={e => edit({ observation: e.target.value })} placeholder="근거 위치에서 관찰한 내용을 직접 적어 주세요" /><p id={`${uid}-observation-hint`} className="sr-only">관찰 사실은 20,000자 이내로 입력하세요.</p>{fieldErrors.observation && <p id={`${uid}-observation-error`} className="text-xs text-text-danger-label">{fieldErrors.observation}</p>}</div>
-          <p className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">유형 <StatusBadge tone="neutral">확인 필요</StatusBadge><span>작성 중 · 작성자만 볼 수 있음</span></p>
+          <HandoffOwnerFields uid={uid} value={form} disabled={locked || mode !== 'create'} errors={{ model: fieldErrors.model ? t(fieldErrors.model.key, fieldErrors.model.params) : undefined, software: fieldErrors.software ? t(fieldErrors.software.key, fieldErrors.software.params) : undefined }} onChange={edit} />
+          <div className="grid gap-1.5"><FieldLabel htmlFor={`${uid}-title`} required>{t('knowledgeTitleLabel')}</FieldLabel><Input id={`${uid}-title`} required aria-required="true" aria-invalid={!!fieldErrors.title} aria-describedby={`${uid}-title-hint${fieldErrors.title ? ` ${uid}-title-error` : ''}`} maxLength={200} disabled={locked || mode !== 'create'} value={form.title} onChange={e => edit({ title: e.target.value })} placeholder={t('knowledgeTitlePlaceholder')} /><p id={`${uid}-title-hint`} className="sr-only">{t('knowledgeTitleHint')}</p>{fieldErrors.title && <p id={`${uid}-title-error`} className="text-xs text-text-danger-label">{t(fieldErrors.title.key, fieldErrors.title.params)}</p>}</div>
+          <div className="grid gap-1.5"><FieldLabel htmlFor={`${uid}-observation`} required>{t('knowledgeObservationLabel')}</FieldLabel><Textarea id={`${uid}-observation`} required aria-required="true" aria-invalid={!!fieldErrors.observation} aria-describedby={`${uid}-observation-hint${fieldErrors.observation ? ` ${uid}-observation-error` : ''}`} rows={3} maxLength={20000} disabled={locked || mode !== 'create'} value={form.observation} onChange={e => edit({ observation: e.target.value })} placeholder={t('knowledgeObservationPlaceholder')} /><p id={`${uid}-observation-hint`} className="sr-only">{t('knowledgeObservationHint')}</p>{fieldErrors.observation && <p id={`${uid}-observation-error`} className="text-xs text-text-danger-label">{t(fieldErrors.observation.key, fieldErrors.observation.params)}</p>}</div>
+          <p className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">{t('knowledgeTypeLabel')} <StatusBadge tone="neutral">{t('knowledgeTypeNeedsCheck')}</StatusBadge><span>{t('knowledgeVisibilityNote')}</span></p>
         </div></TabsContent>
-        <TabsContent value="append"><section className="grid gap-3 text-sm" aria-label="내 초안 목록">
-          <p className="text-xs text-text-secondary">내가 쓴, 끝나지 않은 초안 {rows.length}개 · 같은 파일·줄·해시는 한 번만 추가</p>
+        <TabsContent value="append"><section className="grid gap-3 text-sm" aria-label={t('knowledgeMyDraftsAria')}>
+          <p className="text-xs text-text-secondary">{t(rows.length === 1 ? 'knowledgeMyDraftsSummaryOne' : 'knowledgeMyDraftsSummary', { count: rows.length })}</p>
           {drafts.loading && <Skeleton className="h-16" />}
-          {drafts.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">내 초안 목록을 불러오지 못했습니다.</span><Button type="button" variant="secondary" size="sm" onClick={drafts.retry}>목록 다시 확인</Button></div>}
-          {!drafts.loading && !drafts.failed && !rows.length && <p>덧붙일 내 초안이 없습니다.</p>}
-          <RadioGroup aria-label="덧붙일 내 초안" disabled={locked} value={draftId} onValueChange={value => { setDraftId(value); setDirty(true); setError(''); setFieldErrors({}); }}>{rows.map(row => <div key={row.draftId} className="flex items-start gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`${uid}-${row.draftId}`} value={row.draftId} aria-invalid={!!fieldErrors.draft} aria-describedby={`${uid}-${row.draftId}-meta${fieldErrors.draft ? ` ${uid}-draft-error` : ''}`} /><Label htmlFor={`${uid}-${row.draftId}`} className="min-w-0 flex-1"><span className="block text-sm">{row.title}</span><span id={`${uid}-${row.draftId}-meta`} className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-secondary"><span>{row.ownerLabel}</span><StatusBadge tone={row.status === 'changes_requested' ? 'warning' : 'neutral'}>{STATUS[row.status] ?? row.status}</StatusBadge><span>근거 {row.evidenceCount}/20</span><span>마지막 수정 {formatListTime(row.updatedAt)}</span></span></Label></div>)}</RadioGroup>
-          {fieldErrors.draft && <p id={`${uid}-draft-error`} className="text-xs text-text-danger-label">{fieldErrors.draft}</p>}
+          {drafts.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('knowledgeDraftsLoadFailed')}</span><Button type="button" variant="secondary" size="sm" onClick={drafts.retry}>{t('knowledgeReloadList')}</Button></div>}
+          {!drafts.loading && !drafts.failed && !rows.length && <p>{t('knowledgeNoDrafts')}</p>}
+          <RadioGroup aria-label={t('knowledgeSelectDraftAria')} disabled={locked} value={draftId} onValueChange={value => { setDraftId(value); setDirty(true); setErrorRefs([]); setFieldErrors({}); }}>{rows.map(row => <div key={row.draftId} className="flex items-start gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`${uid}-${row.draftId}`} value={row.draftId} aria-invalid={!!fieldErrors.draft} aria-describedby={`${uid}-${row.draftId}-meta${fieldErrors.draft ? ` ${uid}-draft-error` : ''}`} /><Label htmlFor={`${uid}-${row.draftId}`} className="min-w-0 flex-1"><span className="block text-sm">{row.title}</span><span id={`${uid}-${row.draftId}-meta`} className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-secondary"><span>{row.ownerLabel}</span><StatusBadge tone={row.status === 'changes_requested' ? 'warning' : 'neutral'}>{STATUS_KEYS[row.status] ? t(STATUS_KEYS[row.status]) : row.status}</StatusBadge><span>{t('knowledgeDraftEvidenceCount', { count: row.evidenceCount })}</span><span>{t('knowledgeDraftLastUpdated', { time: formatListTime(row.updatedAt) })}</span></span></Label></div>)}</RadioGroup>
+          {fieldErrors.draft && <p id={`${uid}-draft-error`} className="text-xs text-text-danger-label">{t(fieldErrors.draft.key, fieldErrors.draft.params)}</p>}
         </section></TabsContent>
       </Tabs>
       <div className="grid gap-2 text-xs empty:hidden">
-      {mode === 'append' && selected && <p>기존 {selected.evidenceCount} + 새 위치 최대 {eligible.length} = 최대 {total}/20 · 중복은 서버에서 제외</p>}
-      {reason && !sourceError && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{reason}</p>}
-      {!reason && <p className="text-xs text-text-secondary">{mode === 'create' ? `새 초안에 근거 위치 ${eligible.length}개를 넘깁니다. 발행·승인은 별도 진행.` : '선택한 초안에 근거 위치만 추가 · 기존 관찰 유지'}</p>}
+      {mode === 'append' && selected && <p>{t('knowledgeAppendSummary', { existing: selected.evidenceCount, added: eligible.length, total })}</p>}
+      {reason && !sourceError && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(reason.key, reason.params)}</p>}
+      {!reason && <p className="text-xs text-text-secondary">{mode === 'create' ? t(eligible.length === 1 ? 'knowledgeCreateReadyOne' : 'knowledgeCreateReady', { count: eligible.length }) : t('knowledgeAppendReady')}</p>}
       {error && <p ref={alertRef} role="alert" tabIndex={-1} className={errorOnFields && Object.keys(fieldErrors).length > 0 ? 'sr-only' : 'text-sm text-text-danger-label'}>{error}</p>}
-      {conflict && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title="초안 버전 충돌" action={<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => { drafts.retry(); setDraftId(''); setConflict(false); }}>목록 다시 확인</Button>}>다른 변경으로 초안 버전이 달라졌습니다. 아무 위치도 추가하지 않았습니다. 목록을 다시 확인하고 대상을 고르세요.</Callout></div>}
+      {conflict && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => { drafts.retry(); setDraftId(''); setConflict(false); }}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
       </div>
     </div>
-    <DialogFooter><Button type="button" variant="ghost" disabled={pending} onClick={close}>취소</Button><Button type="submit" disabled={pending || (!again && (!!reason || conflict))} aria-describedby={reason && !sourceError ? `${uid}-reason` : undefined}>{pending ? '전달 중…' : again ? '같은 요청 다시 시도' : mode === 'create' ? '새 초안으로 넘기기' : '내 초안에 덧붙이기'}</Button></DialogFooter>
+    <DialogFooter><Button type="button" variant="ghost" disabled={pending} onClick={close}>{t('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!reason || conflict))} aria-describedby={reason && !sourceError ? `${uid}-reason` : undefined}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>
-    <DirtyConfirmation open={asking} title="작성 중인 내용이 사라집니다. 닫을까요?" message="닫으면 입력한 내용을 되찾을 수 없습니다." confirmLabel="닫기" cancelLabel="계속 작성" onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
+    <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t('dirtyCloseMessage')} confirmLabel={t('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
   </>;
 }

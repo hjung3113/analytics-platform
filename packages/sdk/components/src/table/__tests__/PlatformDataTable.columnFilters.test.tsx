@@ -7,6 +7,7 @@ import { groupId, spaceId, type ApiResponse, type TableQuery } from '@ap/contrac
 import { useState } from 'react';
 import { PlatformDataTable, type PageResult, type PlatformColumn, type TableUrlState } from '../PlatformDataTable';
 import { readXlsx } from './xlsxTestReader';
+import { itemAt } from '../../itemAt';
 
 // #556b: column filters (ADR-0104, 06 §15) — opt-in per column; the table only sends them to the server.
 void memoryStorage;
@@ -234,7 +235,7 @@ describe('PlatformDataTable column filters (#556b)', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: /^필터 결과 전체 \d+행을 Excel/ }));
     await waitFor(() => expect(downloads.length).toBe(1));
     expect(exportRows).toHaveBeenCalledWith({ scope: { kind: 'filtered' }, sorting: [], filters: [{ id: 'name', op: 'contains', value: 'abc' }] }, expect.anything());
-    const info = (await readXlsx(downloads[0])).sheets[1] as Record<string, unknown>;
+    const info = (await readXlsx(itemAt(downloads, 0))).sheets[1] as Record<string, unknown>;
     const rows = Object.fromEntries(Object.keys(info).filter(k => k.startsWith('A')).map(k => [String(info[k]), info['B' + k.slice(1)]]));
     expect(rows['필터 · 이름']).toBe('포함 "abc"');
 
@@ -243,7 +244,7 @@ describe('PlatformDataTable column filters (#556b)', () => {
     fireEvent.keyDown(trigger(), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: '선택 1행을 CSV로 내보내기' }));
     await waitFor(() => expect(exportRows).toHaveBeenCalledTimes(1));
-    expect(exportRows.mock.calls[0][0]).toEqual({ scope: { kind: 'selected', ids: ['r1'] }, sorting: [] });
+    expect(exportRows.mock.calls[0]?.[0]).toEqual({ scope: { kind: 'selected', ids: ['r1'] }, sorting: [] });
   });
 
   it('an unfiltered filtered export has no filters key', async () => {
@@ -253,7 +254,7 @@ describe('PlatformDataTable column filters (#556b)', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: /^내보내기/ }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: /^필터 결과 전체 \d+행을 CSV/ }));
     await waitFor(() => expect(exportRows).toHaveBeenCalled());
-    expect(exportRows.mock.calls[0][0]).toEqual({ scope: { kind: 'filtered' }, sorting: [] });
+    expect(exportRows.mock.calls[0]?.[0]).toEqual({ scope: { kind: 'filtered' }, sorting: [] });
   });
 });
 void act;

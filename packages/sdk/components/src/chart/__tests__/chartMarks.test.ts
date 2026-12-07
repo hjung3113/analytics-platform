@@ -6,10 +6,11 @@ import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
-import { CHART_ECHARTS_THEME, CHART_HEIGHTS, lineSymbolShown } from '../chartMarks';
+import { CHART_ECHARTS_THEME, CHART_HEIGHTS, chartGroupFont, lineSymbolShown, rowAxisFont } from '../chartMarks';
 import { analysisChartHeight } from '../../archetypes/AnalysisSectionContext';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { chartPointKey } from '../chartStatus';
+import { itemAt } from '../../itemAt';
 
 echarts.use([BarChart, CustomChart, LineChart, ScatterChart, GridComponent, MarkAreaComponent, MarkLineComponent, SVGRenderer]);
 
@@ -24,6 +25,9 @@ const series = (id: string, kind: 'bar' | 'line', extra: Partial<ChartSeries> = 
 const frame = (displayed: ChartSeries[], extra = {}) => buildChartOption(baselineInput({ displayed, horizontal: false, stacked: false, rowPitch: undefined, activeCategory: null, extremes: undefined, markLines: [], ...extra })) as { graphic?: { left: number; bottom?: number; top?: number; silent: boolean }[]; series: { id: string; itemStyle?: { borderRadius?: unknown }; areaStyle?: { opacity: number }; lineStyle?: { width: number }; showSymbol?: boolean }[] };
 
 describe('chart theme defaults (#2725)', () => {
+  it('uses the row label font family for group labels', () => {
+    expect(chartGroupFont().fontFamily).toBe(rowAxisFont().fontFamily);
+  });
   it('draws grid lines on the value axis only, no ticks, no value axis line, 12px axis text', () => {
     resolved(frame([series('a', 'bar')]), model => {
       const x = model.getComponent('xAxis', 0); const y = model.getComponent('yAxis', 0);
@@ -49,17 +53,17 @@ describe('frame marks (#2725)', () => {
     expect(radius({ stacked: true })).toBe(0);
   });
   it('fills the area under the only solid line, never under several lines, a dashed one or one beside bars', () => {
-    expect(frame([series('a', 'line')]).series[0].areaStyle).toEqual({ opacity: 0.09 });
+    expect(frame([series('a', 'line')]).series[0]?.areaStyle).toEqual({ opacity: 0.09 });
     expect(frame([series('a', 'line'), series('b', 'line')]).series.some(s => s.areaStyle)).toBe(false);
-    expect(frame([series('a', 'line', { dashed: true })]).series[0].areaStyle).toBeUndefined();
+    expect(frame([series('a', 'line', { dashed: true })]).series[0]?.areaStyle).toBeUndefined();
     expect(frame([series('a', 'line'), series('b', 'bar')]).series.some(s => s.areaStyle)).toBe(false);
-    expect(frame([series('a', 'line', { dashed: true })]).series[0].lineStyle!.width).toBe(1.5);
+    expect(frame([series('a', 'line', { dashed: true })]).series[0]?.lineStyle!.width).toBe(1.5);
   });
   it('shows line points up to 12; over 12 on hover only, unless markPoints or a selected point need them', () => {
     expect([lineSymbolShown(12), lineSymbolShown(13), lineSymbolShown(13, true)]).toEqual([true, false, true]);
     const line = (count: number, selectedPointKeys: string[]) => {
       const points = Array.from({ length: count }, (_, n): [string, number] => [`R${n}`, n]);
-      return frame([series('a', 'line', { points })], { categories: points.map(([x]) => x), selectedPointKeys }).series[0].showSymbol;
+      return frame([series('a', 'line', { points })], { categories: points.map(([x]) => x), selectedPointKeys }).series[0]?.showSymbol;
     };
     expect([line(12, []), line(13, []), line(13, [chartPointKey({ seriesId: 'a', x: 'R3' })])]).toEqual([true, false, true]);
   });
@@ -69,7 +73,7 @@ describe('axis break and heights (#2725)', () => {
   const high = (kind: 'bar' | 'line') => series('a', kind, { points: ROWS.map((x, n): [string, number] => [x, 50 + n * 5]) });
   it('a fitted line axis over values far above 0 stops short of 0, which is what the Frame reads to draw the mark', () => {
     let floor = 0;
-    resolved(frame([high('line')], { yFit: true }), model => { floor = (model.getComponent('yAxis', 0) as unknown as { axis: { scale: { getExtent: () => number[] } } }).axis.scale.getExtent()[0]; });
+    resolved(frame([high('line')], { yFit: true }), model => { floor = itemAt((model.getComponent('yAxis', 0) as unknown as { axis: { scale: { getExtent: () => number[] } } }).axis.scale.getExtent(), 0); });
     expect(floor).toBeGreaterThan(0);
   });
   it('draws the break mark at the baseline start of a fitted line chart only', () => {

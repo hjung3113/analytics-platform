@@ -7,6 +7,7 @@ import { StatusBadge } from '@ap/ui';
 import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
 import { downloadChartCsv } from '../analysisChartCsv';
+import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
@@ -35,7 +36,7 @@ it('names held values in the legend, tooltip, accessible description and table',
 it('follows the controlled cell coordinates across updates and clears the border on null', async () => {
   const view = mount({ ...heat, selectedCell: { x: 'A', y: 'Row' } });
   await screen.findByRole('img');
-  const borders = () => option().series[0].data.map(d => d.itemStyle);
+  const borders = () => option().series[0]?.data.map(d => d.itemStyle);
   expect(borders()).toMatchObject([{ borderWidth: 1.5, borderType: 'solid' }, { borderType: 'dashed' }]);
   view.update({ ...heat, selectedCell: { x: 'B', y: 'Row' } });
   expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1.5, borderType: 'solid' }]);
@@ -189,12 +190,12 @@ it('activates a clicked canvas cell once while the heatmap table is open', async
 it('default heatmap keeps numeric rendering, events, tooltip, table and CSV unchanged', async () => {
   const view = mount(heat); await screen.findByRole('img');
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('A · Row: 15 s');
-  expect(option().series[0].data.map(d => d.itemStyle.color)).toEqual([readColorToken('chart-status-warn'), readColorToken('chart-no-data')]);
+  expect(option().series[0]?.data.map(d => d.itemStyle.color)).toEqual([readColorToken('chart-status-warn'), readColorToken('chart-no-data')]);
   act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, {} as never));
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-  const baseline = { html: view.container.innerHTML.replace(/_r_[^_]+_/g, '_id_'), option: JSON.parse(JSON.stringify(plot.option)), events: Object.keys(plot.onEvents ?? {}), csv: vi.mocked(downloadChartCsv).mock.calls[0].slice(1) };
+  const baseline = { html: view.container.innerHTML.replace(/_r_[^_]+_/g, '_id_'), option: JSON.parse(JSON.stringify(plot.option)), events: Object.keys(plot.onEvents ?? {}), csv: vi.mocked(downloadChartCsv).mock.calls[0]?.slice(1) };
   expect(baseline).toMatchSnapshot();
   view.update({ ...heat, cells: heat.cells.map(c => ({ ...c, category: 'ignored-without-categories' })) });
   expect(view.container.innerHTML.replace(/_r_[^_]+_/g, '_id_')).toBe(baseline.html);
@@ -207,14 +208,14 @@ const categories: NonNullable<HeatmapSpec['categories']> = [
 ];
 it.each([undefined, 'standard'] as const)('uses category fills and legend with %s chrome; carries labels to tooltip, table, CSV and accessible selection', async chrome => {
   const status = { tone: 'warning' as const, label: 'Check', reason: 'Review' };
-  mount({ ...heat, categories, cells: [{ ...heat.cells[0], category: 'ok', status }, { ...heat.cells[1], category: 'over' }] }, chrome);
+  mount({ ...heat, categories, cells: [{ ...itemAt(heat.cells, 0), category: 'ok', status }, { ...itemAt(heat.cells, 1), category: 'over' }] }, chrome);
   await screen.findByRole('img');
-  expect(option().series[0].data.map(d => d.itemStyle.color)).toEqual([readColorToken('accent-success-soft'), readColorToken('accent-danger-soft')]);
+  expect(option().series[0]?.data.map(d => d.itemStyle.color)).toEqual([readColorToken('accent-success-soft'), readColorToken('accent-danger-soft')]);
   expect(screen.getByText('정상')).toBeVisible(); expect(screen.getByText('초과')).toBeVisible();
   expect(screen.queryByText('Medium')).toBeNull(); expect(screen.queryByText('Low')).toBeNull();
   expect(option().series.some(s => s.z === 4)).toBe(true);
-  expect(option().series[0].data[0].label?.formatter).toContain('15 s');
-  expect(option().series[0].data[0].label?.formatter).toContain('◆');
+  expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter).toContain('15 s');
+  expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter).toContain('◆');
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('A · Row: 15 s · 정상 · ◆ Check · Review');
   expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('B · Row: 미확인 · 초과');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
@@ -228,10 +229,10 @@ it.each([undefined, 'standard'] as const)('uses category fills and legend with %
 
 it('uses translated category labels and treats missing or unknown category ids as unknown, preserving values', async () => {
   vi.stubGlobal('localStorage', { getItem: () => 'en', setItem: () => undefined });
-  mount({ ...heat, categories, cells: [{ ...heat.cells[0], category: 'missing' }, heat.cells[1]] });
+  mount({ ...heat, categories, cells: [{ ...itemAt(heat.cells, 0), category: 'missing' }, itemAt(heat.cells, 1)] });
   await screen.findByRole('img');
   expect(screen.getByText('Normal')).toBeVisible();
-  expect(option().series[0].data.map(d => d.itemStyle.color)).toEqual([readColorToken('chart-no-data'), readColorToken('chart-no-data')]);
+  expect(option().series[0]?.data.map(d => d.itemStyle.color)).toEqual([readColorToken('chart-no-data'), readColorToken('chart-no-data')]);
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('A · Row: 15 s · Unknown');
   fireEvent.click(screen.getByRole('button', { name: 'Show as table' }));
   expect(screen.getByRole('checkbox', { name: 'Select Row · A · Unknown' })).toBeVisible();
@@ -247,14 +248,14 @@ it.each([
   ['neutral', 'accent-neutral-soft', 'text-text-secondary'],
   ['info', 'accent-primary-soft', 'text-text-info-label'],
 ] as const)('uses existing paired tokens with at least 4.5:1 value text contrast for %s', async (tone, fill, text) => {
-  mount({ ...heat, categories: [{ id: 'c', label: { ko: '범주', en: 'Category' }, tone }], cells: [{ ...heat.cells[0], category: 'c' }] });
+  mount({ ...heat, categories: [{ id: 'c', label: { ko: '범주', en: 'Category' }, tone }], cells: [{ ...itemAt(heat.cells, 0), category: 'c' }] });
   await screen.findByRole('img');
-  const cell = option().series[0].data[0];
-  expect(cell.itemStyle.color).toBe(readColorToken(fill));
-  expect(cell.label).toMatchObject({ show: true, color: readColorToken(text.slice('text-'.length) as Parameters<typeof readColorToken>[0]), formatter: '15 s' });
+  const cell = itemAt(itemAt(option().series, 0)?.data, 0);
+  expect(cell?.itemStyle.color).toBe(readColorToken(fill));
+  expect(cell?.label).toMatchObject({ show: true, color: readColorToken(text.slice('text-'.length) as Parameters<typeof readColorToken>[0]), formatter: '15 s' });
   render(<StatusBadge tone={tone}>Badge pair</StatusBadge>);
   expect(screen.getByText('Badge pair')).toHaveClass(`bg-${fill}`, text);
-  const luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-  const a = luminance(cell.itemStyle.color); const b = luminance(cell.label!.color);
+  const luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * itemAt([0.2126, 0.7152, 0.0722], i), 0);
+  const a = luminance(cell?.itemStyle.color); const b = luminance(cell?.label!.color);
   expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5);
 });

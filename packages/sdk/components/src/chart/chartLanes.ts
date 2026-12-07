@@ -1,3 +1,4 @@
+import { itemAt } from '../itemAt';
 /** Pure maths of the horizontal stacked bar's StartAlign lanes and of Show Min/Max. No ECharts, no React. */
 
 type LaneSeries = { id: string; name: string; points: readonly (readonly [string, number | null])[] };
@@ -34,8 +35,8 @@ export function laneLayout(series: readonly LaneSeries[], categories: readonly s
   const starts: number[] = [];
   let at = 0;
   widths.forEach((w, k) => { starts[k] = at; at += w + gap; });
-  const spacers = series.slice(1).map((_, i) => categories.map(x => widths[i] + gap - valueAt(series[i], x)));
-  return { lanes: series.map((s, k) => ({ id: s.id, name: s.name, start: starts[k], width: widths[k] })), spacers, gap, span: series.length ? at - gap : 0 };
+  const spacers = series.slice(1).map((_, i) => categories.map(x => itemAt(widths, i) + gap - valueAt(itemAt(series, i), x)));
+  return { lanes: series.map((s, k) => ({ id: s.id, name: s.name, start: itemAt(starts, k), width: itemAt(widths, k) })), spacers, gap, span: series.length ? at - gap : 0 };
 }
 
 export type Extreme = { x: string; value: number };
@@ -79,7 +80,7 @@ export function equalSeriesIds(series: readonly LaneSeries[], selectable?: Selec
   const ids = new Set<string>();
   for (const s of series) {
     const measured = measuredRows(s, selectable);
-    if (measured.length >= 2 && measured.every(m => m.value === measured[0].value)) ids.add(s.id);
+    if (measured.length >= 2 && measured.every(m => m.value === itemAt(measured, 0).value)) ids.add(s.id);
   }
   return ids;
 }

@@ -1,6 +1,7 @@
 import { HierarchyFailure, isHierarchyFailure, type HierarchyNode, type HierarchyPage, type HierarchySource } from '@ap/contracts';
 import { hierarchyLimit } from '../hierarchy/hierarchyState';
 import { checkHierarchyNodes as checkNodes, checkHierarchyPageShape, mergeHierarchyChain, reconcileTotal } from '../hierarchy/pagePolicy';
+import { itemAt } from '../itemAt';
 
 export type TreeLoad<T> = { status: 'loading'; value?: T } | { status: 'ready'; value: T } | { status: 'forbidden' | 'deleted' | 'error'; value?: T };
 export type TreeSnapshot = {
@@ -145,7 +146,7 @@ export class PageConditionTreeState {
         this.pages.set(task.parent, complete);
         this.setPage(task.parent, { status: 'ready', value: complete });
       }
-      for (let index = page.nodes.length - 1; index >= 0; index--) stack.push({ type: 'node', node: page.nodes[index] });
+      for (let index = page.nodes.length - 1; index >= 0; index--) stack.push({ type: 'node', node: itemAt(page.nodes, index) });
     }
     return leaves;
   }

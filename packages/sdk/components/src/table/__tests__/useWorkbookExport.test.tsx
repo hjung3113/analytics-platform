@@ -6,6 +6,7 @@ import { noContext, testAdapter, testSession, testSpace, useToastsForTest } from
 import { groupId, spaceId } from '@ap/contracts';
 import { useWorkbookExport, WorkbookRefusal, type WorkbookExportResult } from '../useWorkbookExport';
 import { WORKBOOK_LIMITS, type WorkbookSheet } from '../workbook';
+import { itemAt } from '../../itemAt';
 
 const DONE = 'info:Excel 파일로 내보냈습니다';
 
@@ -99,9 +100,9 @@ describe('useWorkbookExport (#860)', () => {
     await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('true/true'));
     fireEvent.click(screen.getByText('export'));
     expect(spy).toHaveBeenCalledTimes(1);
-    const signal = spy.mock.calls[0][0];
+    const signal = spy.mock.calls[0]?.[0];
     fireEvent.click(screen.getByText('cancel'));
-    expect(signal.aborted).toBe(true);
+    expect(signal?.aborted).toBe(true);
     expect(screen.getByTestId('state').textContent).toBe('true/false');
     await act(async () => release([{ name: 'a', rows: [] }]));
     expect(downloads).toHaveLength(0);
@@ -118,9 +119,9 @@ describe('useWorkbookExport (#860)', () => {
     fireEvent.click(screen.getByText('cancel'));
     fireEvent.click(screen.getByText('export'));
     await waitFor(() => expect(releases).toHaveLength(2));
-    await act(async () => releases[0]([{ name: 'old', rows: [] }]));
+    await act(async () => itemAt(releases, 0)([{ name: 'old', rows: [] }]));
     expect(screen.getByTestId('state').textContent).toBe('true/true');
-    await act(async () => releases[1]([{ name: 'new', rows: [[1]] }]));
+    await act(async () => itemAt(releases, 1)([{ name: 'new', rows: [[1]] }]));
     await waitFor(() => expect(downloads).toHaveLength(1), { timeout: 8000 });
     expect(results).toEqual(['cancelled', 'done']);
     expect(screen.getByTestId('state').textContent).toBe('true/false');
@@ -154,7 +155,7 @@ describe('useWorkbookExport (#860)', () => {
     fireEvent.click(screen.getByText('export'));
     await waitFor(() => expect(spy).toHaveBeenCalled());
     view.unmount();
-    expect(spy.mock.calls[0][0].aborted).toBe(true);
+    expect(spy.mock.calls[0]?.[0].aborted).toBe(true);
   });
 
   it('tells the user to narrow the filter when the data is over the limits', async () => {

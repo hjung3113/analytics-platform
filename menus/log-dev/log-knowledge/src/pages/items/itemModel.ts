@@ -3,33 +3,41 @@ import { isUuid, type EvidenceSourceKind } from '../../endpoints';
  * Pure model of the item screens (#1197 s2): vocabulary labels (ADR-0109), the item number and owner wording, the
  * default list filter and the `rev` page-key rule. No React, so it is unit-tested without a DOM and node s3 reuses it.
  */
-import { encodeFilterParams, type ColumnFilter } from '@ap/contracts';
-import { formatListTime } from '@ap/kernel';
+import { encodeFilterParams, type ColumnFilter, type Text } from '@ap/contracts';
+import { formatListTime, type Lang } from '@ap/kernel';
 import {
   ITEM_TYPE_LABEL, PROCESSING_LABEL, PUBLICATION_LABEL, VERIFICATION_LABEL,
   type ItemOwner, type ItemRow, type ItemTypeCode, type ProcessingState, type PublicationState, type VerificationState,
 } from '../../endpoints';
+import { itemBadgeMessages, itemMessages, modelsMessages } from '../../messages';
+import { itemStateMessages } from '../../itemStateMessages';
 
 export { ITEM_TYPE_LABEL, PROCESSING_LABEL, PUBLICATION_LABEL, VERIFICATION_LABEL };
 
 /** The three state axes of an item. They are never merged (ADR-0109, design §7.2): each has its own label and badge. */
 export type Axis = 'publication' | 'verification' | 'processing';
-export const AXIS_LABEL: Record<Axis, string> = { publication: '발행', verification: '기술 검증', processing: '처리' };
+export const AXIS_LABEL: Record<Axis, string> = {
+  publication: itemBadgeMessages.axis.publication.ko,
+  verification: itemBadgeMessages.axis.verification.ko,
+  processing: itemBadgeMessages.axis.processing.ko,
+};
 /** `dimension` of an assessment event → axis (publication changes are not assessments, but an unknown dimension reads as its raw id). */
 export const AXIS_OF_DIMENSION: Record<string, Axis> = { verification: 'verification', processing: 'processing', publication: 'publication' };
 
-export function stateLabel(axis: Axis, value: string): string {
-  const table: Record<string, string> = axis === 'verification' ? VERIFICATION_LABEL : axis === 'processing' ? PROCESSING_LABEL : PUBLICATION_LABEL;
-  return table[value] ?? value;
+export function stateLabel(axis: Axis, value: string, lang: Lang = 'ko'): string {
+  const table: Record<string, Text> = itemStateMessages[axis];
+  return table[value]?.[lang] ?? value;
 }
-export const typeLabel = (code: string): string => (ITEM_TYPE_LABEL as Record<string, string>)[code] ?? code;
+export const itemTypeText = (code: string, lang: Lang = 'ko'): string => (itemStateMessages.type as Record<string, Text>)[code]?.[lang] ?? code;
+
+export const typeLabel = (code: string): string => itemTypeText(code);
 
 /** `KI-<n>`, the number users search and speak by. */
 export const itemNoLabel = (itemNo: number): string => `KI-${itemNo}`;
 
 /** 「MX-200」 for a model-owned item, 「MX-200 / v3.2.1」 for a SW-owned one. */
 export const ownerText = (owner: ItemOwner): string => (owner.kind === 'software' ? `${owner.modelName} / ${owner.versionLabel}` : owner.modelName);
-export const ownerKindText = (owner: Pick<ItemOwner, 'kind'>): string => (owner.kind === 'software' ? 'SW' : '모델');
+export const ownerKindText = (owner: Pick<ItemOwner, 'kind'>, lang: Lang = 'ko'): string => itemBadgeMessages.ownerKind[owner.kind][lang];
 
 /** An item the default list hides: only an explicit 발행 상태 condition shows it, so the row stays visible but muted. */
 export const isRowMuted = (row: Pick<ItemRow, 'publicationState'>): boolean => row.publicationState !== 'published';
@@ -63,5 +71,5 @@ export const shortActor = (id: string): string => id.slice(0, 8);
 export type { ItemTypeCode, ProcessingState, PublicationState, VerificationState };
 
 /** Korean label of an evidence source kind; an unknown kind shows as sent. */
-export const EVIDENCE_KIND_LABEL: Record<EvidenceSourceKind, string> = { log_file: '로그 파일', spec: '명세', image: '이미지', validation_run: '검증 실행', other: '기타' };
-export const evidenceKindLabel = (kind: string): string => (EVIDENCE_KIND_LABEL as Record<string, string>)[kind] ?? kind;
+export const EVIDENCE_KIND_LABEL: Record<EvidenceSourceKind, Text> = { log_file: itemMessages.logFile, spec: modelsMessages.spec, image: itemMessages.image, validation_run: itemMessages.validationRun, other: itemMessages.other };
+export const evidenceKindLabel = (kind: string, lang: Lang = 'ko'): string => (EVIDENCE_KIND_LABEL as Record<string, Text>)[kind]?.[lang] ?? kind;

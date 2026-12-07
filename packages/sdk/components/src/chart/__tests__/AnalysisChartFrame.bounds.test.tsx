@@ -6,6 +6,7 @@ import { exportRegistry } from './test-support';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
 import { downloadChartCsv } from '../analysisChartCsv';
+import { itemAt } from '../../itemAt';
 
 type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation?: 'vertical' }>>;
 let plot: EChartProps;
@@ -45,7 +46,7 @@ describe('Frame bounds and line status reading aids (#2333)', () => {
     expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('하한: 1 · 상한: 4');
     const t = await table();
     expect(within(t).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['구간', 'Current', '하한', '상한']);
-    expect(within(t).getAllByRole('row')[2].textContent).toBe('B58');
+    expect(within(t).getAllByRole('row')[2]?.textContent).toBe('B58');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'Current', '하한', '상한'], [['A', 3, 1, 4], ['B', 5, '', 8], ['C', '', '', 8]]);
@@ -77,8 +78,8 @@ describe('Frame bounds and line status reading aids (#2333)', () => {
   });
   it('shows custom labels and omits bounds for a selected comparison point', async () => {
     const times = ['2026-11-16T09:00:00', '2026-11-16T10:00:00'];
-    const current: ChartSeries[] = [{ ...series[0], points: [[times[0], 3], [times[1], 5]] }];
-    mount({ xType: 'time', series: current, compareSeries: [{ ...current[0], id: 'p', name: 'Previous' }], vertical: { bounds: new Map([[times[0], { upper: 8 }]]), boundLabels: { upper: 'High limit' } } });
+    const current: ChartSeries[] = [{ ...itemAt(series, 0), points: [[itemAt(times, 0), 3], [itemAt(times, 1), 5]] }];
+    mount({ xType: 'time', series: current, compareSeries: [{ ...itemAt(current, 0), id: 'p', name: 'Previous' }], vertical: { bounds: new Map([[itemAt(times, 0), { upper: 8 }]]), boundLabels: { upper: 'High limit' } } });
     await screen.findByRole('img');
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
     const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
@@ -94,8 +95,8 @@ describe('Frame bounds and line status reading aids (#2333)', () => {
 const hours = Array.from({ length: 15 }, (_, n) => `2026-11-16T${String(n).padStart(2, '0')}:00:00`);
 async function compareAlternatingTimes() {
   const points = (parity: number): ChartSeries['points'] => hours.flatMap((x, n) => n % 2 === parity ? [[x, n]] : []);
-  mount({ xType: 'time', stackMode: 'stack', reaggregation: 'sum', vertical: { bounds: new Map([[hours[0], { upper: 20 }]]) },
-    series: [{ ...series[0], points: points(1) }], compareSeries: [{ ...series[0], id: 'p', points: points(0) }] });
+  mount({ xType: 'time', stackMode: 'stack', reaggregation: 'sum', vertical: { bounds: new Map([[itemAt(hours, 0), { upper: 20 }]]) },
+    series: [{ ...itemAt(series, 0), points: points(1) }], compareSeries: [{ ...itemAt(series, 0), id: 'p', points: points(0) }] });
   const options = () => (plot.option as { series: { name?: string; data: unknown[]; renderItem: (params: { dataIndex: number }, api: { coord: (point: number[]) => number[] }) => { shape: unknown } }[] }).series;
   await screen.findByRole('img');
   const before = options();
@@ -104,8 +105,8 @@ async function compareAlternatingTimes() {
 }
 
 it('includes matching comparison values and falls back for mismatched sparse times', async () => {
-  const [first, last] = hours;
-  const current: ChartSeries = { ...series[0], points: [[last, 3], [first, 2], [last, 99]] };
+  const first = itemAt(hours, 0); const last = itemAt(hours, 1);
+  const current: ChartSeries = { ...itemAt(series, 0), points: [[last, 3], [first, 2], [last, 99]] };
   const previous: ChartSeries = { ...current, id: 'p', points: [[first, 2], [last, 1]] };
   const view = mount({ xType: 'time', stackMode: 'percent', reaggregation: 'sum', series: [current], compareSeries: [previous],
     vertical: { bounds: new Map([[first, { upper: 8 }]]) } });
@@ -130,7 +131,7 @@ it('keeps the plotted baseline within the current period when compare adds earli
 it('keeps interleaved compare lines and their symbols without allocating padding', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const { before, after } = await compareAlternatingTimes();
-  expect(after[0]).toMatchObject({ data: before[0].data, showSymbol: true, stack: undefined });
+  expect(after[0]).toMatchObject({ data: itemAt(before, 0).data, showSymbol: true, stack: undefined });
   expect(after[1]).toMatchObject({ showSymbol: true, stack: undefined, data: hours.filter((_, n) => n % 2 === 0).map((x, n) => [Date.parse(`${x}Z`), n * 2]) });
   expect(warn).toHaveBeenCalledWith(expect.stringMatching(/matching timestamps/i));
 });

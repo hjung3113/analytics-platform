@@ -5,6 +5,7 @@ const GUTTER = 112;
 const ROW_HEIGHT = 24;
 import type { TimelineLane, TimelineSegment } from '../LaneTimeline';
 import { outlineStyle } from '../laneTimelineGeometry';
+import { itemAt } from '../../itemAt';
 
 export type OldItem = { segment: TimelineSegment; laneIndex: number; index: number };
 export type OldModel = { lanes: TimelineLane[]; flat: OldItem[]; byId: Map<string, OldItem>; domain: [number, number] };
@@ -31,7 +32,7 @@ export function oldVisibleRects(model: OldModel, view: [number, number], width: 
   const plotWidth = Math.max(1, width - GUTTER);
   const rects: OldRect[] = [];
   for (let laneIndex = first; laneIndex < last; laneIndex++) {
-    for (const segment of model.lanes[laneIndex].segments) {
+    for (const segment of itemAt(model.lanes, laneIndex)?.segments) {
       if (segment.end < view[0] || segment.start > view[1]) continue;
       const inset = Math.min((segment.depth ?? 0) * 2, 11);
       const x = GUTTER + Math.max(0, (segment.start - view[0]) / (view[1] - view[0]) * plotWidth);
@@ -43,8 +44,8 @@ export function oldVisibleRects(model: OldModel, view: [number, number], width: 
 }
 export function oldHitTest(rects: OldRect[], x: number, y: number): OldRect | undefined {
   for (let i = rects.length - 1; i >= 0; i--) {
-    const rect = rects[i];
-    if (x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height) return rect;
+    const rect = itemAt(rects, i);
+    if (x >= rect?.x && x <= rect?.x + rect?.width && y >= rect?.y && y <= rect?.y + rect?.height) return rect;
   }
 }
 /** Deterministic PRNG (mulberry32). */
@@ -74,7 +75,7 @@ export function oldPaintRects(ctx: CanvasRenderingContext2D, rects: OldRect[], p
   ctx.save(); ctx.beginPath(); ctx.rect(GUTTER, 0, plotWidth, height); ctx.clip();
   for (const rect of rects) {
     const { segment } = rect;
-    ctx.fillStyle = color(segment.colorToken ?? (segment.neutral ? neutral : colors[rect.laneIndex % colors.length]));
+    ctx.fillStyle = color(segment.colorToken ?? (segment.neutral ? neutral : itemAt(colors, rect.laneIndex % colors.length)));
     ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
     const outline = outlineStyle(segment.rank, props.outlineWidthsByRank, props.outlineMode ?? 'strong');
     const borderWidth = Math.min(outline.width, rect.width, rect.height);

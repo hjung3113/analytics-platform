@@ -1,5 +1,6 @@
 import type { TimelineLane, TimelineSegment } from './LaneTimeline';
 import { isThemeColorToken, type ThemeColorToken } from '@ap/ui/theme';
+import { itemAt, lastAt } from '../itemAt';
 
 export const GUTTER = 112;
 export const ROW_HEIGHT = 24;
@@ -43,13 +44,13 @@ export type LaneModel = {
 
 function laneOfFlat(offsets: number[], flat: number) {
   let lo = 0; let hi = offsets.length - 1;
-  while (hi - lo > 1) { const mid = (lo + hi) >>> 1; if (offsets[mid] <= flat) lo = mid; else hi = mid; }
+  while (hi - lo > 1) { const mid = (lo + hi) >>> 1; if (itemAt(offsets, mid) <= flat) lo = mid; else hi = mid; }
   return lo;
 }
 
 function fit(wide: Float64Array, n: number, max: number): IntColumn {
   const Kind = max <= 255 ? Uint8Array : max <= 65535 ? Uint16Array : max <= 4294967295 ? Uint32Array : Float64Array;
-  const out = new Kind(n); for (let i = 0; i < n; i++) out[i] = wide[i]; return out;
+  const out = new Kind(n); for (let i = 0; i < n; i++) out[i] = itemAt(wide, i); return out;
 }
 
 export function prepareLanes(input: TimelineLane[], instants: number[]): LaneModel {
@@ -70,7 +71,7 @@ export function prepareLanes(input: TimelineLane[], instants: number[]): LaneMod
     const kept: TimelineSegment[] = new Array(cap);
     let n = 0; let laneDepth = 0;
     for (let i = 0; i < cap; i++) {
-      const segment = src[i];
+      const segment = itemAt(src, i);
       if (ids.has(segment.id) || !Number.isFinite(segment.start) || !Number.isFinite(segment.end) || segment.start > segment.end || Math.abs(segment.start) > 8.64e15 || Math.abs(segment.end) > 8.64e15) {
         laneDiagnostic('invalid range or duplicate segment ID dropped'); continue;
       }
@@ -100,10 +101,10 @@ export function prepareLanes(input: TimelineLane[], instants: number[]): LaneMod
       start: whole ? start : start.slice(0, n), end: whole ? end : end.slice(0, n), flags: whole ? flags : flags.slice(0, n),
       depth: fit(depthCol, n, laneDepth), color: fit(color, n, tokens.length), rank: fit(rankCol, n, ranks.length),
     });
-    offsets.push(offsets[offsets.length - 1] + n);
+    offsets.push(lastAt(offsets) + n);
   }
-  const total = offsets[offsets.length - 1];
-  const item = (index: number): LaneItem => { const laneIndex = laneOfFlat(offsets, index); return { segment: cols[laneIndex].segments[index - offsets[laneIndex]], laneIndex, index }; };
+  const total = lastAt(offsets);
+  const item = (index: number): LaneItem => { const laneIndex = laneOfFlat(offsets, index); return { segment: itemAt(itemAt(cols, laneIndex).segments, index - itemAt(offsets, laneIndex)), laneIndex, index }; };
   const flat = new Proxy([] as LaneItem[], {
     get(target, prop, receiver) {
       if (prop === 'length') return total;
@@ -125,12 +126,12 @@ export function prepareLanes(input: TimelineLane[], instants: number[]): LaneMod
       let size = 4; while (size < total * 2) size <<= 1;
       mask = size - 1; table = new Int32Array(size).fill(-1);
       for (let l = 0; l < cols.length; l++) {
-        const segs = cols[l].segments; const base = offsets[l];
-        for (let i = 0; i < cols[l].count; i++) { let slot = hash(segs[i].id) & mask; while (table[slot] !== -1) slot = (slot + 1) & mask; table[slot] = base + i; }
+        const segs = itemAt(cols, l).segments; const base = itemAt(offsets, l);
+        for (let i = 0; i < itemAt(cols, l).count; i++) { let slot = hash(itemAt(segs, i).id) & mask; while (table[slot] !== -1) slot = (slot + 1) & mask; table[slot] = base + i; }
       }
     }
     for (let slot = hash(id) & mask; table[slot] !== -1; slot = (slot + 1) & mask) {
-      const found = item(table[slot]); if (found.segment.id === id) return found;
+      const found = item(itemAt(table, slot)); if (found.segment.id === id) return found;
     }
     return undefined;
   } };
@@ -145,21 +146,21 @@ const SUPER = 64;
 export function laneIndex(cols: LaneColumns): LaneIndex {
   if (cols.index) return cols.index;
   const { start, end, count } = cols;
-  let sum = 0; for (let i = 0; i < count; i++) sum += end[i] - start[i];
+  let sum = 0; for (let i = 0; i < count; i++) sum += itemAt(end, i) - itemAt(start, i);
   const bound = count ? LONG_FACTOR * sum / count : 0;
-  let longCount = 0; for (let i = 0; i < count; i++) if (end[i] - start[i] > bound) longCount++;
+  let longCount = 0; for (let i = 0; i < count; i++) if (itemAt(end, i) - itemAt(start, i) > bound) longCount++;
   const order = new Uint32Array(count - longCount); const long = new Uint32Array(longCount);
   let o = 0; let l = 0; let sorted = true;
   for (let i = 0; i < count; i++) {
-    if (end[i] - start[i] > bound) long[l++] = i;
-    else { if (o > 0 && start[order[o - 1]] > start[i]) sorted = false; order[o++] = i; }
+    if (itemAt(end, i) - itemAt(start, i) > bound) long[l++] = i;
+    else { if (o > 0 && itemAt(start, itemAt(order, o - 1)) > itemAt(start, i)) sorted = false; order[o++] = i; }
   }
-  if (!sorted) order.sort((a, b) => start[a] - start[b] || a - b);
+  if (!sorted) order.sort((a, b) => itemAt(start, a) - itemAt(start, b) || a - b);
   // Block maxima make the skip independent of the length distribution: no single segment can pin the whole lane.
   const blockMax = new Float64Array(Math.ceil(order.length / BLOCK)).fill(-Infinity);
   const superMax = new Float64Array(Math.ceil(blockMax.length / SUPER)).fill(-Infinity);
-  for (let i = 0; i < order.length; i++) { const b = (i / BLOCK) | 0; if (end[order[i]] > blockMax[b]) blockMax[b] = end[order[i]]; }
-  for (let b = 0; b < blockMax.length; b++) { const s = (b / SUPER) | 0; if (blockMax[b] > superMax[s]) superMax[s] = blockMax[b]; }
+  for (let i = 0; i < order.length; i++) { const b = (i / BLOCK) | 0; const endI = itemAt(end, itemAt(order, i)); if (endI > itemAt(blockMax, b)) blockMax[b] = endI; }
+  for (let b = 0; b < blockMax.length; b++) { const s = (b / SUPER) | 0; if (itemAt(blockMax, b) > itemAt(superMax, s)) superMax[s] = itemAt(blockMax, b); }
   return (cols.index = { order, blockMax, superMax, long });
 }
 /** Appends the lane offsets of every segment with `end >= a && start <= b` to `out` in start order, then the long ones. `stats.scanned` counts examined entries, blocks and super blocks. */
@@ -169,20 +170,20 @@ export function laneWindow(cols: LaneColumns, a: number, b: number, out: number[
   const { start, end } = cols;
   // First sorted position with start > b.
   let lo = 0; let hi = order.length;
-  while (lo < hi) { const mid = (lo + hi) >>> 1; if (start[order[mid]] <= b) lo = mid + 1; else hi = mid; }
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (itemAt(start, itemAt(order, mid)) <= b) lo = mid + 1; else hi = mid; }
   const limit = lo; let scanned = 0;
   const blocks = Math.ceil(limit / BLOCK);
   for (let s = 0; s * SUPER < blocks; s++) {
-    scanned++; if (superMax[s] < a) continue;
+    scanned++; if (itemAt(superMax, s) < a) continue;
     const blockEnd = Math.min(blocks, (s + 1) * SUPER);
     for (let k = s * SUPER; k < blockEnd; k++) {
-      scanned++; if (blockMax[k] < a) continue;
+      scanned++; if (itemAt(blockMax, k) < a) continue;
       const stop = Math.min(limit, (k + 1) * BLOCK);
-      for (let i = k * BLOCK; i < stop; i++) { const off = order[i]; if (end[off] >= a) out.push(off); }
+      for (let i = k * BLOCK; i < stop; i++) { const off = itemAt(order, i); if (itemAt(end, off) >= a) out.push(off); }
       scanned += stop - k * BLOCK;
     }
   }
-  for (let i = 0; i < long.length; i++) { const off = long[i]; if (end[off] >= a && start[off] <= b) out.push(off); }
+  for (let i = 0; i < long.length; i++) { const off = itemAt(long, i); if (itemAt(end, off) >= a && itemAt(start, off) <= b) out.push(off); }
   if (stats) stats.scanned += scanned + long.length;
 }
 
@@ -190,10 +191,10 @@ const G = { x: 0, y: 0, width: 0, height: 0 };
 export const laneRowInset = (depth: number, rowInset: number) => Math.min(rowInset + depth * 2, 11);
 /** Painted geometry of one segment (same arithmetic as the old per-rect code). Writes into the shared scratch `G`. */
 function geometry(model: LaneModel, o: number, laneIndexValue: number, view: [number, number], width: number, plotWidth: number, scroll: number): typeof G {
-  const cols = model.cols[laneIndexValue];
-  const inset = laneRowInset(cols.depth[o], model.rowInset ?? 0);
-  const x = GUTTER + Math.max(0, (cols.start[o] - view[0]) / (view[1] - view[0]) * plotWidth);
-  const endX = GUTTER + Math.min(plotWidth, (cols.end[o] - view[0]) / (view[1] - view[0]) * plotWidth);
+  const cols = itemAt(model.cols, laneIndexValue);
+  const inset = laneRowInset(itemAt(cols.depth, o), model.rowInset ?? 0);
+  const x = GUTTER + Math.max(0, (itemAt(cols.start, o) - view[0]) / (view[1] - view[0]) * plotWidth);
+  const endX = GUTTER + Math.min(plotWidth, (itemAt(cols.end, o) - view[0]) / (view[1] - view[0]) * plotWidth);
   G.x = Math.min(x, width - MIN_WIDTH); G.y = laneIndexValue * ROW_HEIGHT - scroll + inset; G.width = Math.max(MIN_WIDTH, endX - x); G.height = ROW_HEIGHT - inset * 2;
   return G;
 }
@@ -224,19 +225,19 @@ export function fillVisibleRects(model: LaneModel, view: [number, number], width
   const found: number[] = []; const local: number[] = [];
   for (let laneIndexValue = first; laneIndexValue < last; laneIndexValue++) {
     if (skip?.[laneIndexValue]) continue;
-    local.length = 0; laneWindow(model.cols[laneIndexValue], view[0], view[1], local, stats);
-    const base = model.offsets[laneIndexValue];
-    for (let i = 0; i < local.length; i++) found.push(base + local[i]);
+    local.length = 0; laneWindow(itemAt(model.cols, laneIndexValue), view[0], view[1], local, stats);
+    const base = itemAt(model.offsets, laneIndexValue);
+    for (let i = 0; i < local.length; i++) found.push(base + itemAt(local, i));
   }
   const m = found.length;
-  const depthOf = (flat: number) => { const l = laneOfFlat(model.offsets, flat); return model.cols[l].depth[flat - model.offsets[l]]; };
+  const depthOf = (flat: number) => { const l = laneOfFlat(model.offsets, flat); return itemAt(itemAt(model.cols, l).depth, flat - itemAt(model.offsets, l)); };
   let ordered: ArrayLike<number>;
   if (model.maxDepth < 1_048_576) {
     // depth * 2^32 + flat is an exact double below 2^53, so one native numeric sort gives (depth, input index) order.
     const keys = new Float64Array(m);
-    for (let i = 0; i < m; i++) keys[i] = depthOf(found[i]) * TWO32 + found[i];
+    for (let i = 0; i < m; i++) keys[i] = depthOf(itemAt(found, i)) * TWO32 + itemAt(found, i);
     keys.sort();
-    for (let i = 0; i < m; i++) keys[i] = keys[i] % TWO32;
+    for (let i = 0; i < m; i++) keys[i] = itemAt(keys, i) % TWO32;
     ordered = keys;
   } else {
     found.sort((a, b) => depthOf(a) - depthOf(b) || a - b);
@@ -244,7 +245,7 @@ export function fillVisibleRects(model: LaneModel, view: [number, number], width
   }
   buf.ensure(m); buf.count = m;
   for (let i = 0; i < m; i++) {
-    const flat = ordered[i]; const l = laneOfFlat(model.offsets, flat); const o = flat - model.offsets[l];
+    const flat = itemAt(ordered, i); const l = laneOfFlat(model.offsets, flat); const o = flat - itemAt(model.offsets, l);
     geometry(model, o, l, view, width, plotWidth, scroll);
     buf.flat[i] = flat; buf.laneIndex[i] = l; buf.offset[i] = o; buf.x[i] = G.x; buf.y[i] = G.y; buf.width[i] = G.width; buf.height[i] = G.height;
   }
@@ -252,20 +253,20 @@ export function fillVisibleRects(model: LaneModel, view: [number, number], width
 }
 /** The painted rect of one segment (flat position) when it is in the visible lanes and the view window, else undefined. */
 export function segmentRect(model: LaneModel, flat: number, view: [number, number], width: number, height: number, scroll: number): LaneRect | undefined {
-  const laneIndexValue = laneOfFlat(model.offsets, flat); const o = flat - model.offsets[laneIndexValue];
-  if (flat < 0 || flat >= model.offsets[model.offsets.length - 1]) return undefined;
+  const laneIndexValue = laneOfFlat(model.offsets, flat); const o = flat - itemAt(model.offsets, laneIndexValue);
+  if (flat < 0 || flat >= lastAt(model.offsets)) return undefined;
   const [first, last] = visibleLanes(model, height, scroll);
-  const cols = model.cols[laneIndexValue];
-  if (laneIndexValue < first || laneIndexValue >= last || cols.end[o] < view[0] || cols.start[o] > view[1]) return undefined;
+  const cols = itemAt(model.cols, laneIndexValue);
+  if (laneIndexValue < first || laneIndexValue >= last || itemAt(cols.end, o) < view[0] || itemAt(cols.start, o) > view[1]) return undefined;
   geometry(model, o, laneIndexValue, view, width, Math.max(1, width - GUTTER), scroll);
-  return { segment: cols.segments[o], laneIndex: laneIndexValue, index: flat, offset: o, x: G.x, y: G.y, width: G.width, height: G.height };
+  return { segment: itemAt(cols.segments, o), laneIndex: laneIndexValue, index: flat, offset: o, x: G.x, y: G.y, width: G.width, height: G.height };
 }
 export function visibleRects(model: LaneModel, view: [number, number], width: number, height: number, scroll: number): LaneRect[] {
   const buf = new RectBuffer(); const m = fillVisibleRects(model, view, width, height, scroll, buf);
   const rects: LaneRect[] = new Array(m);
   for (let i = 0; i < m; i++) {
-    const laneIndexValue = buf.laneIndex[i]; const offset = buf.offset[i];
-    rects[i] = { segment: model.cols[laneIndexValue].segments[offset], laneIndex: laneIndexValue, index: buf.flat[i], offset, x: buf.x[i], y: buf.y[i], width: buf.width[i], height: buf.height[i] };
+    const laneIndexValue = itemAt(buf.laneIndex, i); const offset = itemAt(buf.offset, i);
+    rects[i] = { segment: itemAt(itemAt(model.cols, laneIndexValue).segments, offset), laneIndex: laneIndexValue, index: itemAt(buf.flat, i), offset, x: itemAt(buf.x, i), y: itemAt(buf.y, i), width: itemAt(buf.width, i), height: itemAt(buf.height, i) };
   }
   return rects;
 }
@@ -282,19 +283,19 @@ export function hitTest(model: LaneModel, view: [number, number], width: number,
   const local: number[] = [];
   for (let laneIndexValue = row - 1; laneIndexValue <= row; laneIndexValue++) {
     if (laneIndexValue < first || laneIndexValue >= last) continue;
-    const cols = model.cols[laneIndexValue];
+    const cols = itemAt(model.cols, laneIndexValue);
     local.length = 0; laneWindow(cols, Math.max(time - delta, view[0]), Math.min(time + delta, view[1]), local, stats);
     for (let i = 0; i < local.length; i++) {
-      const o = local[i];
+      const o = itemAt(local, i);
       geometry(model, o, laneIndexValue, view, width, plotWidth, scroll);
       const lod = lodLanes?.has(laneIndexValue);
       const column = Math.floor(x);
       const covered = lod ? Math.min(G.x + G.width, column + 1) - Math.max(G.x, column) : 0;
       if (!(y >= G.y && y <= G.y + G.height) || (lod ? covered <= 0 : !(x >= G.x && x <= G.x + G.width))) continue;
-      const depth = cols.depth[o]; const flat = model.offsets[laneIndexValue] + o;
+      const depth = itemAt(cols.depth, o); const flat = itemAt(model.offsets, laneIndexValue) + o;
       if (depth > bestDepth || (depth === bestDepth && (laneIndexValue > bestLane || (laneIndexValue === bestLane && (covered > bestCover || (covered === bestCover && flat > bestFlat)))))) {
         bestLane = laneIndexValue; bestDepth = depth; bestFlat = flat; bestCover = covered;
-        best = { segment: cols.segments[o], laneIndex: laneIndexValue, index: flat, offset: o, x: G.x, y: G.y, width: G.width, height: G.height };
+        best = { segment: itemAt(cols.segments, o), laneIndex: laneIndexValue, index: flat, offset: o, x: G.x, y: G.y, width: G.width, height: G.height };
       }
     }
   }

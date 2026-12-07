@@ -172,7 +172,7 @@ it.each(['Enter', 'toolbar'])('supports keyboard choice and Escape focus return 
 it('opens the basis list from the docked chart tools and returns focus to the plot on Escape', async () => {
   mount({ docked: true, frameProps: { chrome: 'standard' } });
   await screen.findByRole('img');
-  const more = screen.getByRole('button', { name: '더보기' });
+  const more = screen.getByRole('button', { name: / 더보기$/ });
   expect(screen.getByTestId('dock-toolbar')).toContainElement(more);
   await userEvent.click(more);
   await userEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));

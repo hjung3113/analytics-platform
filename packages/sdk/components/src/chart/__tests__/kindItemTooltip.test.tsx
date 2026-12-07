@@ -19,6 +19,9 @@ import { EChart } from '../EChart';
 
 echarts.use([BarChart, BoxplotChart, CustomChart, LineChart, PieChart, ScatterChart, BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 
+// Load the renderer with the test file so chart mount does not pay for the cold import.
+await import('../EChartImpl');
+
 // ECharts registers no pointer listeners in a Node process (zrender `env.node`); as in `chartTooltipConfine.test.tsx`, the flag is off
 // while a chart is mounted so the hover reaches the tooltip.
 const require = createRequire(import.meta.url);
@@ -122,7 +125,8 @@ afterEach(() => {
 
 const mount = async (spec: ChartSpec) => {
   render(declared(spec));
-  const plot = await screen.findByRole('img', { name: /^Chart/ });
+  await act(() => vi.dynamicImportSettled());
+  const plot = screen.getByRole('img', { name: /^Chart/ });
   await waitFor(() => expect(state.options.length).toBeGreaterThan(0));
   return { plot, chart: state.charts[0]!, tooltip: state.options.at(-1)!.tooltip! };
 };
@@ -141,7 +145,8 @@ const mountFrame = async () => {
   const input = baselineInput({ displayed, categories });
   const option = buildChartOption({ ...input, palette: resolveChartPalette(input.displayed) }) as { grid: { left: number } };
   render(<I18nProvider><EChart option={option} ariaLabel="Frame chart" /></I18nProvider>);
-  const plot = await screen.findByRole('img', { name: 'Frame chart' });
+  await act(() => vi.dynamicImportSettled());
+  const plot = screen.getByRole('img', { name: 'Frame chart' });
   await waitFor(() => expect(state.options.length).toBeGreaterThan(0));
   const chart = state.charts[0]!;
   const point = [option.grid.left + 8, 80];

@@ -5,6 +5,7 @@ import type { BoundProjection } from './chartBounds';
 import { rowGroup, type ChartRowGroups } from './chartRowGroups';
 import { statusText, type ChartStatus } from './chartStatus';
 import type { useCategoryVisibility } from './projectCategoryVisibility';
+import { itemAt } from '../itemAt';
 
 type TableProjection = ReturnType<typeof useCategoryVisibility>['table'];
 export function FrameTable({
@@ -39,7 +40,7 @@ export function FrameTable({
       </tr></thead>
       <tbody>{rows.map(([x, values]) => <tr key={x} className="border-t border-border-subtle">
         <>{rowGroups && <td className="px-3 py-1">{rowGroup(rowGroups, x)}</td>}<td className="px-3 py-1">{xType === 'time' ? fmt(x) : categoryTableLabel(x)}</td></>
-        {values.map((v, i) => <td key={visible[i].id} className="px-3 py-1 text-right">{typeof v === 'number' ? tableFormat(visible[i])(v) : v ?? emptyLabels?.get(x) ?? '—'}</td>)}
+        {values.map((v, i) => <td key={itemAt(visible, i).id} className="px-3 py-1 text-right">{typeof v === 'number' ? tableFormat(itemAt(visible, i))(v) : v ?? emptyLabels?.get(x) ?? '—'}</td>)}
         {totals && totals.size > 0 && <td className="px-3 py-1 text-right">{(() => { const t = totals.get(x); return t ? (t.partial ? `≥ ${format(t.value)} (${missingText(t.missing)})` : format(t.value)) : '—'; })()}</td>}
         {bounds && [bounds.at(x).lower, bounds.at(x).upper].map((value, index) => <td key={`bound-${index}`} className="px-3 py-1 text-right">{value === undefined ? '' : format(value)}</td>)}
         {statusEnabled && <td className="px-3 py-1">{statusParts(x).map(({ id, name, status }) => <div key={id}>{name}: {statusText(status)}</div>)}</td>}

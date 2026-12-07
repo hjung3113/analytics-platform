@@ -8,6 +8,7 @@ import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testi
 import { groupId, spaceId, type ColumnFilter } from '@ap/contracts';
 import { stubCompactTableGeometry } from '../../testing';
 import { PlatformDataTable, type PlatformColumn, type TableUrlState } from '../PlatformDataTable';
+import { itemAt } from '../../itemAt';
 
 // #1672: the `rows` input — the table filters, groups, sorts and pages rows the page already holds.
 type Row = { id: string; score: number; line: string; qty: number };
@@ -142,9 +143,9 @@ describe('PlatformDataTable rows', () => {
     await user.click(await screen.findByRole('menuitemradio', { name: 'Line' }));
     await waitFor(() => expect(view.container.querySelectorAll('[data-group-row]')).toHaveLength(2));
     const [a, b] = [...view.container.querySelectorAll('[data-group-row]')];
-    expect(a.textContent).toContain('2행 (전체 결과)');
-    expect(a.textContent).toContain('40');
-    expect(b.textContent).toContain('60');
+    expect(a?.textContent).toContain('2행 (전체 결과)');
+    expect(a?.textContent).toContain('40');
+    expect(b?.textContent).toContain('60');
   });
 
   it('with externalPagination, filter, filterFields and groupable render no control and warn once', async () => {
@@ -189,7 +190,7 @@ describe('PlatformDataTable rows', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: /^내보내기/ }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: /^필터 결과 전체 \d+행을 Excel/ }));
     await waitFor(() => expect(exportRows).toHaveBeenCalledTimes(1));
-    expect(exportRows.mock.calls[0][0]).toEqual({ scope: { kind: 'filtered' }, sorting: [] });
+    expect(exportRows.mock.calls[0]?.[0]).toEqual({ scope: { kind: 'filtered' }, sorting: [] });
   });
 
   it('switching filtered local rows to externalPagination shows every row', async () => {
@@ -204,7 +205,7 @@ describe('PlatformDataTable rows', () => {
 
 it.each([false, true])('external rows only offer sorting with urlState (%s)', async controlledSort => {
   const onChange = vi.fn();
-  const view = render(<Harness rows={make(3, 1, 2)} columns={[columns[0]]}
+  const view = render(<Harness rows={make(3, 1, 2)} columns={[itemAt(columns, 0)]}
     externalPagination={{ summary: '3건', controls: 'ctl' }}
     urlState={controlledSort ? controlled({ onChange }) : undefined} />);
   await waitFor(() => expect(shownIds()).toHaveLength(3));

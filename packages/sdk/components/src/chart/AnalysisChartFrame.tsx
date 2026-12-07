@@ -9,6 +9,7 @@ import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared'
 import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { isNotApplicable } from './chartApplicability';
+import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -97,7 +98,7 @@ function timeBoundaries(series: ChartSeries[], periodFrom: string | null, period
   const starts = [...new Set(series.flatMap(s => s.points.map(([x]) => x)))].sort();
   if (starts.length === 0) return [];
   const bounds = [...starts];
-  if (periodFrom && periodFrom < starts[0]) bounds.unshift(periodFrom);
+  if (periodFrom && periodFrom < itemAt(starts, 0)) bounds.unshift(periodFrom);
   if (periodTo && !bounds.includes(periodTo)) bounds.push(periodTo);
   return [...new Set(bounds)].sort();
 }
@@ -109,9 +110,9 @@ function snapOutward(fromMs: number, toMsValue: number, bounds: readonly string[
   if (bounds.length >= 2) {
     const ms = bounds.map(bound => toMs(bound));
     let lo = -1;
-    for (let i = 0; i < ms.length; i++) if (ms[i] <= fromMs) lo = i;
-    if (lo >= 0) from = bounds[lo];
-    for (let i = 0; i < ms.length; i++) if (ms[i] >= toMsValue) { to = bounds[i]; break; }
+    for (let i = 0; i < ms.length; i++) if (itemAt(ms, i) <= fromMs) lo = i;
+    if (lo >= 0) from = itemAt(bounds, lo);
+    for (let i = 0; i < ms.length; i++) if (itemAt(ms, i) >= toMsValue) { to = itemAt(bounds, i); break; }
   }
   if (from >= to) return null;
   return { from, to };
@@ -131,7 +132,7 @@ function clipToPeriod(range: Selection, periodFrom: string | null, periodTo: str
 /** A quick range ending at the query end. Hidden when the data span is shorter, or snapping would land wider than asked. */
 function presetWindow(hours: number, bounds: readonly string[], periodTo: string): Selection | null {
   if (bounds.length < 2) return null;
-  const span = toMs(bounds[bounds.length - 1]) - toMs(bounds[0]);
+  const span = toMs(lastAt(bounds)) - toMs(itemAt(bounds, 0));
   if (span < hours * HOUR_MS) return null;
   const snapped = snapOutward(toMs(periodTo) - hours * HOUR_MS, toMs(periodTo), bounds);
   if (!snapped) return null;
@@ -203,6 +204,8 @@ export type AnalysisChartHorizontalOptions = {
   minMax?: boolean;
   /** Requires a stacked category chart; otherwise ignored with a dev warning. `segment`: the short value inside each segment that fits; `total`: one total per row; `both`. Absent = no labels. */
   valueLabels?: ValueLabels;
+  /** Append the resolved axis unit to bar-end total labels when `valueLabels` is `total` or `both`. Defaults to false. */
+  totalUnit?: boolean;
 };
 
 type AnalysisChartOrientation =
@@ -510,7 +513,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rowPitch = horizontal && horizontalOptions?.rowPitch !== undefined ? clampRowPitch(horizontalOptions.rowPitch) : undefined;
   // The Frame's own click stays recognizable when the parent echoes the row and changes Context together.
   const [pointerRequest, setPointerRequest] = useState<string | null>(null);
-  const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels } = horizontalOptions ?? {};
+  const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels, totalUnit } = horizontalOptions ?? {};
   const rawRightAxis = verticalOptions?.rightAxis !== undefined; const rawHasRight = [...p.series, ...(p.compareSeries ?? [])].some(s => s.axis === 'right');
   const { categoryTopN: rawTopN } = p;
   const ranksValues = rawTopN?.sortBy !== 'original';
@@ -603,6 +606,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       rowFocus: rawRowPitch !== undefined || rawActive !== undefined || !!onActiveCategoryChange || !!revealActive,
       rowPitch: rawRowPitch, startAlign: rawStartAlign, minMax: rawMinMax, rowGroups: rawRowGroups,
       hideEmpty: rawHideEmpty, emptyCategoryLabel: rawEmptyLabel, itemTooltip: itemTooltipRequested, valueLabels: rawValueLabels,
+      totalUnit, unit: p.unit,
       unsupportedTopN, invalidTopN, blockedValueRanking, blockedOther, timeMismatch: timeStack?.mismatched,
       duplicateTime: timeStack?.duplicate, negativeShares, rawRightAxis, rawHasRight,
       fillMin: p.fillMin, legend: p.legend, controlledVisibility: p.visibleSeriesIds !== undefined,
@@ -859,20 +863,20 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const selectedPointText = useMemo(() => (selectedPointTextKey
     ? new Map<string, string>(JSON.parse(selectedPointTextKey) as [string, string][]) : undefined), [selectedPointTextKey]);
   const measuresRowLabels = !!rowGroups || (horizontal && rowPitch !== undefined && horizontalOptions?.rowLabelWidth === 'auto');
-  const fontGeneration = useChartFontGeneration({ enabled: measuresRowLabels });
+  const fontGeneration = useChartFontGeneration({ enabled: measuresRowLabels || !!(totalUnit && unit && plotTotals?.size) });
   const [rowAxisFontSize, setRowAxisFontSize] = useState<number>();
   const builtOption = useMemo<EChartsCoreOption>(() => {
     // A new chart instance replays the option: the lazy chunk and theme CSS may have settled since the tokens were last resolved.
     // A root `data-theme` change re-resolves them too (#2723).
     void instanceReady; void themeRevision; void fontGeneration;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText }),
       rowAxisFontSize,
       tooltipSeriesUnit: liveTooltipSeriesUnit,
       tooltipRowName: liveTooltipRowName,
       palette: resolveChartPalette(plotSeries),
     });
-  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, liveTooltipSeriesUnit, liveTooltipRowName, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
+  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, liveTooltipSeriesUnit, liveTooltipRowName, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
   useLayoutEffect(() => {
     if (!measuresRowLabels) return;
     const element = chart.current?.getDom?.();
@@ -1001,7 +1005,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
   const oneHour = global.to ? presetWindow(1, timeBounds, global.to) : null;
   const fourHour = global.to ? presetWindow(4, timeBounds, global.to) : null;
-  const fallbackRange: Selection | null = xType === 'category' ? (realCategories.length > 0 ? { from: realCategories[0], to: realCategories[realCategories.length - 1] } : null) : timeBounds.length >= 2 ? { from: timeBounds[0], to: timeBounds[timeBounds.length - 1] } : null;
+  const fallbackRange: Selection | null = xType === 'category' ? (realCategories.length > 0 ? { from: itemAt(realCategories, 0), to: lastAt(realCategories) } : null) : timeBounds.length >= 2 ? { from: itemAt(timeBounds, 0), to: lastAt(timeBounds) } : null;
   const isRetainedRange = (next: Selection) => {
     const start = realCategories.indexOf(next.from);
     return start >= 0 && realCategories.indexOf(next.to) >= start;
@@ -1177,7 +1181,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const quickRanges = showKeyboard && <div role="group" aria-label={m('chartQuickRange')} className="flex items-center gap-1">
     {oneHour && <Button type="button" variant="ghost" size="toolbar" disabled={priorResult} onClick={() => commitRange(oneHour)}>{m('chartRange1h')}</Button>}
     {fourHour && <Button type="button" variant="ghost" size="toolbar" disabled={priorResult} onClick={() => commitRange(fourHour)}>{m('chartRange4h')}</Button>}
-    <Button type="button" variant="ghost" size="toolbar" disabled={priorResult} onClick={() => commitRange({ from: timeBounds[0], to: timeBounds[timeBounds.length - 1] })}>{t('all')}</Button>
+    <Button type="button" variant="ghost" size="toolbar" disabled={priorResult} onClick={() => commitRange({ from: itemAt(timeBounds, 0), to: lastAt(timeBounds) })}>{t('all')}</Button>
   </div>;
   const localStateNote = m(nextAnalysis ? 'chartNextAnalysisNote' : 'chartLocalStateNote');
   const equipmentSet = urlSet && (!selection || xType !== 'time') && host.outputDimension === EQUIPMENT_SELECTION_DIMENSION ? urlSet.values : null;
@@ -1287,7 +1291,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const lockDockRange = docked && declaredPanel !== null && priorResult;
   const rangeLockReason = lockDockRange ? m('chartPreviousRangeLocked') : undefined;
   const rangeLockNote = rangeLockReason ? <span id={rangeLockReasonId} className="sr-only">{rangeLockReason}</span> : null;
-  const toolbar = <ChartInteractionToolbar compact={compactTools} reserveCorner={!docked && analysisSection !== null}
+  const toolbar = <ChartInteractionToolbar chartTitleId={titleId} compact={compactTools} reserveCorner={!docked && analysisSection !== null}
     dockToolsRevealed={dockPaneEngaged}
     dockLayoutActions={docked ? dockLayoutActions : undefined}
     dockMaximize={docked ? <div ref={setDockMaximize} className="flex empty:hidden" /> : undefined}

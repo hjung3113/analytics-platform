@@ -34,7 +34,7 @@ describe('copyChartImage (#1657)', () => {
     const result = copyChartImage(() => new Promise<Blob>(r => { resolve = r; }), 'a.png');
     // Before any await: the write already started with the promise, not a settled blob.
     expect(written()).toHaveLength(1);
-    const item = written()[0][0][0] as FakeClipboardItem;
+    const item = written()[0]?.[0][0] as FakeClipboardItem;
     expect(item.items['image/png']).toBeInstanceOf(Promise);
     resolve(png());
     await expect(result).resolves.toBe('copied');

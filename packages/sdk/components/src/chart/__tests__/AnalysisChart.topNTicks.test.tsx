@@ -8,8 +8,12 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
 import { topNData } from '../topNBar';
 import { fittedSplit, MIN_TICK_PITCH } from '../valueAxisTicks';
+import { itemAt } from '../../itemAt';
 
 echarts.use([BarChart, GridComponent, MarkLineComponent, TooltipComponent, SVGRenderer]);
+
+// Load the renderer with the test file so chart mount does not pay for the cold import.
+await import('../EChartImpl');
 
 /** A narrow panel whose drawn plot cannot hold five tick labels at the Frame's 64px pitch. */
 const NARROW_WIDTH = 260;
@@ -67,7 +71,7 @@ function drawnXLabels(chart: ChartLike) {
 
 it('draws no overlapping x-axis tick labels in a narrow panel (#3467)', async () => {
   render(<I18nProvider><AnalysisChart chartId="topn-ticks" title="Ranking" unit="s" spec={spec} /></I18nProvider>);
-  // ECharts loads as its own chunk; the instance exists once its plot is mounted.
+  await act(() => vi.dynamicImportSettled());
   await waitFor(() => { expect(state.charts.at(-1)?.getWidth()).toBe(NARROW_WIDTH); });
   const chart = state.charts.at(-1)!;
   // The first option is laid out before the width is measured; the fitted one follows it.
@@ -75,7 +79,7 @@ it('draws no overlapping x-axis tick labels in a narrow panel (#3467)', async ()
   // At least two labels: a gap is a property of a pair, and `every` over no gaps would pass unpainted (#3467 review C3).
   await waitFor(() => { expect(drawnXLabels(chart).length).toBeGreaterThanOrEqual(2); });
   const boxes = drawnXLabels(chart);
-  const gaps = boxes.slice(1).map((box, i) => +(box.x - (boxes[i].x + boxes[i].width)).toFixed(1));
+  const gaps = boxes.slice(1).map((box, i) => +(box.x - (itemAt(boxes, i)?.x + itemAt(boxes, i)?.width)).toFixed(1));
   expect(gaps.every(gap => gap >= 0), `label lefts ${boxes.map(box => box.x.toFixed(1))}, rights ${boxes.map(box => (box.x + box.width).toFixed(1))}`).toBe(true);
   // The drawn plot width reached the projection: the Frame's rule over the grid ECharts laid out.
   const plotWidth = chart.getModel().getComponent('grid').coordinateSystem!.getRect().width;
@@ -113,6 +117,7 @@ const splitOf = () => { const { splitNumber } = state.options.at(-1)!.xAxis; ret
 async function mountAt(width: number, spec: TopNBarSpec) {
   state.width = width;
   const view = render(<I18nProvider><AnalysisChart chartId="topn-ticks-engine" title="Ranking" unit="s" spec={spec} /></I18nProvider>);
+  await act(() => vi.dynamicImportSettled());
   await waitFor(() => { expect(state.options.length).toBeGreaterThan(0); });
   await settle();
   return view;

@@ -30,7 +30,7 @@ Onboarding은 Studio의 MVP 핵심 흐름이다. 장비 모델 수가 많아 사
 ### ObservedInventory 계약 (#9b)
 
 packages/core/src/inventory/schema.ts의 strict `observedInventorySchema`와
-`@eqv/core/observed-inventory.schema.json`이 DTO 형식을 정의한다. Inventory 계산은 `buildInventory`가 구현한다(#11a).
+`@eqv/core/observed-inventory.schema.json`이 DTO 형식을 정의한다. Inventory 계산은 `buildInventory`가 구현한다(#11a). 설비 기록·Inventory·alias metadata의 `equipmentId`는 플랫폼 EquipmentID다(#3448). 서버는 [설비 테이블의 CHECK](../../../architecture/platform-api/api/eqv.md)로 같은 규칙을 적용한다(#3468).
 
 ```ts
 type ObservedInventory = {

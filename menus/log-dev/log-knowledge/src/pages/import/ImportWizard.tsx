@@ -1,7 +1,8 @@
+import { commonMessages, importMessages } from '../../messages';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, Info, X } from 'lucide-react';
-import { formatNumber, type ActionResult, type ActionSpec, type ApiResponse } from '@ap/contracts';
-import { useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
+import { type ActionResult, type ActionSpec, type ApiResponse, type Text } from '@ap/contracts';
+import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
   Button, Callout, FieldLabel, ProgressMeter, StatusBadge, Textarea, cn, copyText,
@@ -15,7 +16,7 @@ import {
 import { ImportRowsTable } from './ImportTables';
 import { clearDraft, readDraft, writeDraft } from './importDraft';
 import {
-  EXAMPLE, IMPORT_TABLE_MESSAGES, JOB_STATUS_LABEL, PASTE_ROW_LIMIT, STEP_LABEL, TEMPLATE_HEADER, actionFailureText, applyEndText, cellOf, conflictText, countNewParents, fetchAllRows, nextStep, pasteRefusalText,
+  EXAMPLE, IMPORT_TABLE_MESSAGES, JOB_STATUS_COPY, PASTE_ROW_LIMIT, STEP_LABEL, TEMPLATE_HEADER, importHeaders, actionFailureCopy, applyEndText, cellOf, conflictText, countNewParents, fetchAllRows, nextStep, pasteRefusalCopy,
   previousStep, resolveInBatches, runApplyLoop, stepSkipped, type AllRows, type ApplyEnd, type ApplyProgress, type StepId,
 } from './importModel';
 
@@ -33,7 +34,8 @@ function Notice({ tone, title, children, action }: { tone: 'amber' | 'red' | 'bl
 }
 
 function StepBar({ step, conflicts }: { step: StepId; conflicts: number }) {
-  return <ol aria-label="가져오기 단계" className="grid grid-cols-4 gap-2">
+  const { tx } = useI18n();
+  return <ol aria-label={tx(importMessages.steps)} className="grid grid-cols-4 gap-2">
     {STEPS.map(id => {
       const skipped = stepSkipped(id, conflicts), current = id === step, past = id < step && !skipped;
       return <li key={id} aria-current={current ? 'step' : undefined}
@@ -41,7 +43,7 @@ function StepBar({ step, conflicts }: { step: StepId; conflicts: number }) {
         <span aria-hidden className={cn('grid size-5 shrink-0 place-items-center rounded-pill text-xs', past ? 'bg-accent-success-soft text-text-success-label' : current ? 'bg-accent-primary-soft text-text-primary' : 'bg-surface-sunken')}>
           {past ? <Check className="size-3" /> : id}
         </span>
-        <span>{STEP_LABEL[id]}{skipped && step > 2 ? <span className="t-caption ml-1.5 text-text-muted">(해당 없음)</span> : null}</span>
+        <span>{tx(STEP_LABEL[id])}{skipped && step > 2 ? <span className="t-caption ml-1.5 text-text-muted">{tx(importMessages.notApplicable)}</span> : null}</span>
       </li>;
     })}
   </ol>;
@@ -73,6 +75,8 @@ export function ImportWizard({ onExit }: { onExit: (changed: boolean) => void })
 }
 
 function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed: boolean) => void }) {
+  const { lang, t, tx } = useI18n();
+  const headers = importHeaders(lang);
   const { toast } = usePlatform();
   const paste = useMenuAction(importPaste as Spec<ImportPasteInput, ImportPasteResult>);
   const validate = useMenuAction(importValidate as Spec<ImportValidateInput, ImportStepResult>);
@@ -91,9 +95,9 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   /** A staged job saved by an earlier visit and not loaded yet; `failed` once cancelling it was refused. */
   const [resume, setResume] = useState<{ jobId: string; failed?: boolean } | null>(saved?.jobId ? { jobId: saved.jobId } : null);
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [error, setError] = useState<{ text: string; busy?: boolean } | null>(null);
-  const [working, setWorking] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState<{ error?: string } | null>(null);
+  const [error, setError] = useState<{ text: Text; busy?: boolean } | null>(null);
+  const [working, setWorking] = useState<Text | null>(null);
+  const [leaving, setLeaving] = useState<{ error?: Text } | null>(null);
   const [phase, setPhase] = useState<'ready' | 'running' | 'stopped' | 'finished'>('ready');
   const [progress, setProgress] = useState<ApplyProgress | null>(null);
   const [end, setEnd] = useState<ApplyEnd | null>(null);
@@ -145,7 +149,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
 
   const read = useCallback(async (jobId: string): Promise<Plan | null> => {
     const all = await fetchAllRows(page => fetchDetail({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] }));
-    if (!all.ok) { setError({ text: '가져오기 작업을 읽지 못했습니다. 잠시 후 다시 시도하세요.' }); return null; }
+    if (!all.ok) { setError({ text: importMessages.jobReadFailed }); return null; }
     setPlan(all);
     return all;
   }, [fetchDetail]);
@@ -155,7 +159,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     const res = await validate.run({ jobId: current.detail.job.id }, { expectedVersion: String(current.detail.job.rowVersion) });
     if (res.outcome !== 'ok') {
       await read(current.detail.job.id);
-      setError({ text: res.outcome === 'conflict' ? '다른 곳에서 먼저 이 작업이 바뀌었습니다. 다시 눌러 주세요.' : actionFailureText(res.outcome) });
+      setError({ text: res.outcome === 'conflict' ? importMessages.jobChanged : actionFailureCopy(res.outcome) });
       return false;
     }
     const next = await read(current.detail.job.id);
@@ -165,15 +169,15 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   }, [read, validate]);
 
   const submit = async () => {
-    setError(null); setWorking('검사하는 중…');
+    setError(null); setWorking(importMessages.checking);
     try {
       if (job) {
-        if (!(await cancelJob())) { setError({ text: '이전 검사 작업을 취소하지 못해 새로 검사하지 않았습니다. 잠시 후 다시 시도하세요.' }); return; }
+        if (!(await cancelJob())) { setError({ text: importMessages.cancelBeforeCheckFailed }); return; }
         setPlan(null);
       }
       const res = await paste.run({ text, ...(sourceName ? { sourceName } : {}) });
-      if (res.outcome === 'invalid') { setError(pasteRefusalText(res.fieldErrors)); return; }
-      if (res.outcome !== 'ok' || !res.data) { setError({ text: actionFailureText(res.outcome) }); return; }
+      if (res.outcome === 'invalid') { setError(pasteRefusalCopy(res.fieldErrors)); return; }
+      if (res.outcome !== 'ok' || !res.data) { setError({ text: actionFailureCopy(res.outcome) }); return; }
       // The job exists on the server from here on: keep its id at once, so a failed read leaves 이어서 하기 (retry) and 새로 시작 (cancel).
       // Saved to the draft synchronously too: the passive effect would run only after a render, and an unmount mid-read must not lose the id.
       writeDraft(userId, { text, sourceName, jobId: res.data.jobId });
@@ -182,23 +186,23 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
       if (staged) { setResume(null); await check(staged); }
     } catch {
       // The SDK rejects with AbortError when the screen goes away or the session changes mid-check; the saved draft keeps the job id.
-      if (mounted.current) setError({ text: '검사를 끝내지 못했습니다. 이어서 하기로 다시 시도하세요.' });
+      if (mounted.current) setError({ text: importMessages.checkIncomplete });
     } finally { setWorking(null); }
   };
 
   const recheck = async () => {
     if (!plan) return;
-    setError(null); setWorking('다시 검사하는 중…');
+    setError(null); setWorking(importMessages.rechecking);
     try { await check(plan); } finally { setWorking(null); }
   };
 
   const skipRows = async (rowNos: number[], focusAfter = Number.POSITIVE_INFINITY) => {
     if (!plan || rowNos.length === 0) return;
-    setError(null); setWorking('정리하는 중…'); refocus.current = focusAfter;
+    setError(null); setWorking(importMessages.resolving); refocus.current = focusAfter;
     try {
       const out = await resolveInBatches(resolve.run, plan.detail.job.id, rowNos, String(plan.detail.job.rowVersion));
       await read(plan.detail.job.id);
-      if (!out.ok) setError({ text: out.outcome === 'conflict' ? '다른 곳에서 먼저 이 작업이 바뀌었습니다. 다시 눌러 주세요.' : '건너뛰기를 저장하지 못했습니다. 다시 시도하세요.' });
+      if (!out.ok) setError({ text: out.outcome === 'conflict' ? importMessages.jobChanged : importMessages.skipSaveFailed });
     } finally { setWorking(null); }
   };
 
@@ -248,7 +252,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   /** 이어서 하기: reloads the saved job; only one that has not started applying can be picked up. */
   const resumeJob = async () => {
     if (!resume) return;
-    setError(null); setWorking('불러오는 중…');
+    setError(null); setWorking(commonMessages.loading);
     try {
       const loaded = await read(resume.jobId);
       if (!loaded) return;
@@ -258,7 +262,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         setResume(null); setEnd({ kind: 'failed' }); setPhase('stopped'); setStep(4); setRevision(n => n + 1);
         return;
       }
-      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); setText(''); setSourceName(null); setError({ text: '이전 가져오기 작업은 이미 적용을 시작했거나 끝나서 이어서 할 수 없습니다. 카탈로그에서 결과를 확인하세요.' }); return; }
+      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); setText(''); setSourceName(null); setError({ text: importMessages.cannotResume }); return; }
       setResume(null);
       if (status === 'mapped') await check(loaded); else { setStep(2); setRevision(n => n + 1); }
     } finally { setWorking(null); }
@@ -266,11 +270,11 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   /** 새로 시작: cancels the saved job, then drops the saved text. `force` starts over even though the job could not be cancelled. */
   const startFresh = async (force = false) => {
     if (!resume) return;
-    setError(null); setWorking('취소하는 중…');
+    setError(null); setWorking(importMessages.canceling);
     try {
       if (!force && !(await cancelJobById(resume.jobId))) {
         setResume({ jobId: resume.jobId, failed: true });
-        setError({ text: '이전 가져오기 작업 취소 실패. 다시 시도하거나 그대로 새로 시작하세요.' });
+        setError({ text: importMessages.cancelDraftFailed });
         return;
       }
       setResume(null); setText(''); setSourceName(null);
@@ -283,90 +287,89 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     setLeaving({});
   };
   const confirmExit = async (force = false) => {
-    if (!force && !(await cancelJob())) { setLeaving({ error: '가져오기 작업을 취소하지 못했습니다. 그래도 나가면 검사한 내용은 저장되지 않은 채 남습니다.' }); return; }
+    if (!force && !(await cancelJob())) { setLeaving({ error: importMessages.cancelExitFailed }); return; }
     clearDraft(userId);
     onExit(false);
   };
 
   const ended = finished || phase === 'stopped';
   const unresolved = conflicts.filter(r => r.resolution !== 'skip');
-  const headingText = `${step}. ${STEP_LABEL[step]}`;
+  const headingText = `${step}. ${tx(STEP_LABEL[step])}`;
 
   let body: ReactNode;
   // Why «검사» is off, named under it (#2574 variant b): the earlier job's choice comes first, as its notice says.
   const checkBlockers: readonly [boolean, string][] = [
-    [resume !== null, '이전 작업을 이어서 하거나 새로 시작하면 검사할 수 있습니다.'],
-    [text.trim() === '', '목록을 붙여넣거나 CSV 파일을 열면 검사할 수 있습니다.'],
+    [resume !== null, tx(importMessages.resumeBeforeCheck)],
+    [text.trim() === '', tx(importMessages.pasteBeforeCheck)],
   ];
   const checkBlocked = checkBlockers.find(([blocking]) => blocking)?.[1];
   if (step === 1) {
     const dataRows = Math.max(0, text.split(/\r\n|\n|\r/).filter(l => l.trim() !== '').length - 1);
     body = <div className="grid gap-4">
-      {resume && <Notice tone="blue" title="이어서 할 수 있는 가져오기 작업이 있습니다"
+      {resume && <Notice tone="blue" title={tx(importMessages.canResume)}
         action={<div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" disabled={busy} onClick={() => { void resumeJob(); }}>이어서 하기</Button>
-          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(); }}>새로 시작</Button>
-          {resume.failed && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(true); }}>그래도 새로 시작</Button>}
-        </div>}>
-        이전에 검사한 작업이 남아 있습니다. 아직 적용하지 않았으므로 카탈로그는 바뀌지 않았습니다. 「새로 시작」은 그 작업을 취소하고 붙여넣은 내용을 지웁니다.</Notice>}
+          <Button type="button" size="sm" disabled={busy} onClick={() => { void resumeJob(); }}>{tx(importMessages.resume)}</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(); }}>{tx(importMessages.freshStart)}</Button>
+          {resume.failed && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(true); }}>{tx(importMessages.freshAnyway)}</Button>}
+        </div>}>{tx(importMessages.resumeHelp)}</Notice>}
       <div className="grid gap-1.5">
-        <FieldLabel htmlFor={`${uid}-paste`}>붙여넣을 목록</FieldLabel>
-        <p id={`${uid}-help`} className="text-sm text-text-secondary">엑셀에서 설비사명 · 모델명 · 공정명 열을 머리글 행과 함께 복사해 붙여넣으세요. 공정이 여러 개면 쉼표로 구분합니다.</p>
+        <FieldLabel htmlFor={`${uid}-paste`}>{tx(importMessages.pasteList)}</FieldLabel>
+        <p id={`${uid}-help`} className="text-sm text-text-secondary">{tx(importMessages.pasteHelp)}</p>
         <div className="t-mono"><Textarea id={`${uid}-paste`} aria-describedby={`${uid}-help ${uid}-limit`} rows={12} value={text} spellCheck={false}
-          onChange={e => setText(e.target.value)} placeholder={`${EXAMPLE.header.join('\t')}\n${EXAMPLE.rows[0]!.join('\t')}`} /></div>
+          onChange={e => setText(e.target.value)} placeholder={`${headers.join('\t')}\n${EXAMPLE.rows[0]!.join('\t')}`} /></div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p id={`${uid}-limit`} className="t-caption text-text-muted">한 번에 {formatNumber(PASTE_ROW_LIMIT, 'ko')}행까지{dataRows > 0 && <span className="tabular"> · 지금 {formatNumber(dataRows, 'ko')}행</span>}{sourceName && <span> · 파일 {sourceName}</span>}</p>
+          <p id={`${uid}-limit`} className="t-caption text-text-muted">{tx(importMessages.rowLimit(PASTE_ROW_LIMIT))}{dataRows > 0 && <span className="tabular">{tx(importMessages.pastedRows(dataRows))}</span>}{sourceName && <span>{tx(importMessages.file(sourceName))}</span>}</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="secondary" onClick={() => { void copyText(TEMPLATE_HEADER).then(ok => toast(ok ? '머리글 행을 복사했습니다' : '복사하지 못했습니다. 직접 입력해 주세요.', { tone: ok ? 'info' : 'warning' })); }}>양식 복사</Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()}>CSV 파일 열기</Button>
-            <input ref={fileInput} type="file" accept=".csv,text/csv" aria-label="CSV 파일 선택" tabIndex={-1} className="sr-only" onChange={e => {
+            <Button type="button" size="sm" variant="secondary" onClick={() => { void copyText(TEMPLATE_HEADER).then(ok => toast(ok ? tx(importMessages.headerCopied) : tx(importMessages.copyFailed), { tone: ok ? 'info' : 'warning' })); }}>{tx(importMessages.copyTemplate)}</Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()}>{tx(importMessages.openCsv)}</Button>
+            <input ref={fileInput} type="file" accept=".csv,text/csv" aria-label={tx(importMessages.selectCsv)} tabIndex={-1} className="sr-only" onChange={e => {
               const file = e.target.files?.[0]; e.target.value = '';
-              if (file) void file.text().then(content => { setText(content); setSourceName(file.name); setError(null); }).catch(() => setError({ text: '파일을 읽지 못했습니다.' }));
+              if (file) void file.text().then(content => { setText(content); setSourceName(file.name); setError(null); }).catch(() => setError({ text: commonMessages.fileReadFailed }));
             }} />
           </div>
         </div>
       </div>
       <figure className="grid gap-1.5">
-        <figcaption className="t-caption text-text-muted">예시</figcaption>
+        <figcaption className="t-caption text-text-muted">{tx(importMessages.example)}</figcaption>
         <Table className="max-w-xl">
-          <TableHeader><TableRow>{EXAMPLE.header.map(h => <TableHead key={h} scope="col">{h}</TableHead>)}</TableRow></TableHeader>
+          <TableHeader><TableRow>{headers.map(h => <TableHead key={h} scope="col">{h}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{EXAMPLE.rows.map(r => <TableRow key={r.join()}>{r.map((c, i) => <TableCell key={i}>{c}</TableCell>)}</TableRow>)}</TableBody>
         </Table>
       </figure>
     </div>;
   } else if (step === 2 && job && plan) {
     body = <div className="grid gap-3">
-      <Notice tone="blue" title="아직 아무것도 저장되지 않았습니다">검사만 한 상태입니다. 카탈로그는 마지막 단계에서 「적용」을 누른 뒤에만 바뀝니다. 오류 행은 적용에서 빠집니다.</Notice>
-      <Counts items={[['새로 추가', counts.new, 'success'], ['변경', counts.update, 'info'], ['그대로', counts.unchanged, 'neutral'], ['확인 필요', counts.conflict, 'warning'], ['오류', counts.error, 'danger']]} />
-      {(parents.vendors > 0 || parents.processes > 0) && <p className="text-sm text-text-secondary">새로 만들 설비사 <span className="tabular font-semibold">{parents.vendors}</span> · 공정 <span className="tabular font-semibold">{parents.processes}</span></p>}
-      <ImportRowsTable key={`plan:${revision}`} mode="plan" title="검사 결과 행" jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />
+      <Notice tone="blue" title={tx(importMessages.nothingSaved)}>{tx(importMessages.checkOnly)}</Notice>
+      <Counts items={[[tx(importMessages.new), counts.new, 'success'], [tx(importMessages.updated), counts.update, 'info'], [tx(importMessages.unchanged), counts.unchanged, 'neutral'], [tx(importMessages.reviewNeeded), counts.conflict, 'warning'], [tx(importMessages.error), counts.error, 'danger']]} />
+      {(parents.vendors > 0 || parents.processes > 0) && <p className="text-sm text-text-secondary">{tx(importMessages.makersToCreate(parents.vendors))} · {tx(importMessages.processesToCreate(parents.processes))}</p>}
+      <ImportRowsTable key={`plan:${revision}`} mode="plan" title={tx(importMessages.planRows)} jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />
     </div>;
   } else if (step === 3 && job) {
     body = <div className="grid gap-3">
-      <Notice tone="amber" title={`확인이 필요한 행 ${conflicts.length}개`}>이 행들은 건너뛰기 대상입니다. 카탈로그를 고쳐서 반영하려면 고친 뒤 「다시 검사」를 누르세요.</Notice>
+      <Notice tone="amber" title={tx(importMessages.conflicts(conflicts.length))}>{tx(importMessages.conflictHelp)}</Notice>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={busy || unresolved.length === 0} onClick={() => { void skipRows(unresolved.map(r => r.rowNo)); }}>모두 건너뛰기</Button>
-        <Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>다시 검사</Button>
+        <Button type="button" disabled={busy || unresolved.length === 0} onClick={() => { void skipRows(unresolved.map(r => r.rowNo)); }}>{tx(importMessages.skipAll)}</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>
       </div>
       <div className="max-h-[28rem] overflow-auto rounded-md border border-border-subtle">
         <Table>
-          <TableCaption srOnly>{IMPORT_TABLE_MESSAGES.conflicts}</TableCaption>
-          <TableHeader className="sticky top-0"><TableRow>{IMPORT_TABLE_MESSAGES.conflictColumns.map(column => <TableHead key={column.label} scope="col" align={column.align}>{column.label}</TableHead>)}</TableRow></TableHeader>
+          <TableCaption srOnly>{tx(IMPORT_TABLE_MESSAGES.conflicts)}</TableCaption>
+          <TableHeader className="sticky top-0"><TableRow>{IMPORT_TABLE_MESSAGES.conflictColumns.map(column => <TableHead key={column.label.ko} scope="col" align={column.align}>{tx(column.label)}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{conflicts.map(r => {
-            const guide = conflictText(r);
+            const guide = conflictText(r, lang);
             return <TableRow key={r.rowNo}>
               <TableCell align="end">{r.rowNo}</TableCell>
               <TableCell><dl className="grid grid-cols-[auto_1fr] gap-x-2">
-                {([[IMPORT_TABLE_MESSAGES.vendor, 'vendor'], [IMPORT_TABLE_MESSAGES.process, 'process'], [IMPORT_TABLE_MESSAGES.model, 'model']] as const).map(([label, kind]) => <div key={kind} className="contents"><dt className="text-text-muted">{label}</dt><dd>{cellOf(r, kind, job.mapping) || '—'}</dd></div>)}
+                {([[IMPORT_TABLE_MESSAGES.vendor, 'vendor'], [IMPORT_TABLE_MESSAGES.process, 'process'], [IMPORT_TABLE_MESSAGES.model, 'model']] as const).map(([label, kind]) => <div key={kind} className="contents"><dt className="text-text-muted">{tx(label)}</dt><dd>{cellOf(r, kind, job.mapping) || '—'}</dd></div>)}
               </dl></TableCell>
               <TableCell className="max-w-md"><p>{guide.why}</p><p className="mt-1 text-text-secondary">{guide.fix}</p></TableCell>
-              <TableCell>{r.resolution === 'skip' ? <StatusBadge tone="neutral">{IMPORT_TABLE_MESSAGES.skipped}</StatusBadge>
-                : <Button type="button" size="sm" variant="secondary" disabled={busy} aria-label={IMPORT_TABLE_MESSAGES.skipRow(r.rowNo)} data-skip-row={r.rowNo} onClick={() => { void skipRows([r.rowNo], r.rowNo); }}>{IMPORT_TABLE_MESSAGES.skip}</Button>}</TableCell>
+              <TableCell>{r.resolution === 'skip' ? <StatusBadge tone="neutral">{tx(IMPORT_TABLE_MESSAGES.skipped)}</StatusBadge>
+                : <Button type="button" size="sm" variant="secondary" disabled={busy} aria-label={tx(IMPORT_TABLE_MESSAGES.skipRow(r.rowNo))} data-skip-row={r.rowNo} onClick={() => { void skipRows([r.rowNo], r.rowNo); }}>{tx(IMPORT_TABLE_MESSAGES.skip)}</Button>}</TableCell>
             </TableRow>;
           })}</TableBody>
         </Table>
       </div>
-      {unresolved.length > 0 && <p className="text-sm text-text-muted">건너뛰기를 누르지 않은 행이 {unresolved.length}개 있습니다. 모두 처리해야 다음으로 갈 수 있습니다.</p>}
+      {unresolved.length > 0 && <p className="text-sm text-text-muted">{tx(importMessages.remainingConflicts(unresolved.length))}</p>}
     </div>;
   } else if (step === 4 && job && plan) {
     const doneEnd = end?.kind === 'done' ? end : null;
@@ -377,74 +380,74 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     const writes = counts.new + counts.update;
     body = <div className="grid gap-3">
       {phase === 'ready' && <>
-        <Notice tone="blue" title="아직 아무것도 저장되지 않았습니다">「적용」을 누르면 카탈로그가 바뀝니다.</Notice>
-        <p className="text-sm">새로 추가 <span className="tabular font-semibold">{counts.new}</span>행 · 변경 <span className="tabular font-semibold">{counts.update}</span>행을 반영합니다.
-          {parents.vendors + parents.processes > 0 && <> 새 설비사 {parents.vendors} · 공정 {parents.processes}도 함께 만듭니다.</>}
-          {' '}건너뜀 {conflicts.length} · 오류 제외 {counts.error} · 그대로 {counts.unchanged}행은 반영 제외.</p>
-        {writes === 0 && <p className="text-sm text-text-muted">반영할 행이 없습니다. 적용해도 카탈로그는 바뀌지 않습니다.</p>}
+        <Notice tone="blue" title={tx(importMessages.nothingSaved)}>{tx(importMessages.applyChanges)}</Notice>
+        <p className="text-sm">{tx(importMessages.applyCounts(counts.new, counts.update))}
+          {parents.vendors + parents.processes > 0 && tx(importMessages.applyParents(parents.vendors, parents.processes))}
+          {tx(importMessages.excludedCounts(conflicts.length, counts.error, counts.unchanged))}</p>
+        {writes === 0 && <p className="text-sm text-text-muted">{tx(importMessages.noWrites)}</p>}
       </>}
       {phase === 'running' && <div className="grid gap-2" role="status" aria-live="polite">
-        <p className="text-sm font-semibold">적용하는 중… 이 화면을 닫지 마세요.</p>
-        <ProgressMeter value={doneRows} max={Math.max(total, 1)} semantics={{ role: 'progressbar', label: '적용 진행' }} />
-        <p className="t-caption text-text-muted tabular">{progress ? `${doneRows}행 처리 · ${progress.remaining}행 남음` : '시작하는 중…'}</p>
+        <p className="text-sm font-semibold">{tx(importMessages.applyingHelp)}</p>
+        <ProgressMeter value={doneRows} max={Math.max(total, 1)} semantics={{ role: 'progressbar', label: tx(importMessages.applyProgress) }} />
+        <p className="t-caption text-text-muted tabular">{progress ? tx(importMessages.applyRowProgress(doneRows, progress.remaining)) : tx(importMessages.starting)}</p>
       </div>}
-      {ended && end && end.kind !== 'done' && end.kind !== 'aborted' && <Notice tone={end.kind === 'conflict' ? 'amber' : 'red'} title="적용을 끝내지 못했습니다"
-        action={end.kind === 'conflict' ? <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { setPhase('ready'); void recheck(); }}>다시 검사</Button> : undefined}>{applyEndText(end)}</Notice>}
-      {finished && end?.kind === 'done' && <Notice tone={end.status === 'completed' ? 'emerald' : 'amber'} title={end.status === 'completed' ? '적용했습니다' : '일부 행을 반영하지 못했습니다'}>
-        {end.status === 'completed' ? '카탈로그에 반영했습니다.' : '실패한 행만 다시 적용하세요.'}</Notice>}
-      {(phase !== 'ready') && live && <Counts items={[['반영', live.applied, 'success'], ['그대로', live.unchanged, 'neutral'], ['건너뜀', live.skipped, 'neutral'], ['제외', live.excluded, 'neutral'], ['실패', live.failed, live.failed > 0 ? 'danger' : 'neutral'],
-        ...(live.unresolved > 0 ? [['정리 안 됨', live.unresolved, 'warning'] as const] : [])]} />}
-      {ended && <p className="t-caption text-text-muted">작업 상태: {JOB_STATUS_LABEL[status]}</p>}
-      {ended && <ImportRowsTable key={`result:${revision}`} mode="result" title="적용 결과 행" jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />}
+      {ended && end && end.kind !== 'done' && end.kind !== 'aborted' && <Notice tone={end.kind === 'conflict' ? 'amber' : 'red'} title={tx(importMessages.applyIncomplete)}
+        action={end.kind === 'conflict' ? <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { setPhase('ready'); void recheck(); }}>{tx(importMessages.recheck)}</Button> : undefined}>{applyEndText(end, lang)}</Notice>}
+      {finished && end?.kind === 'done' && <Notice tone={end.status === 'completed' ? 'emerald' : 'amber'} title={end.status === 'completed' ? tx(importMessages.didApply) : tx(importMessages.someFailed)}>
+        {end.status === 'completed' ? tx(importMessages.catalogUpdated) : tx(importMessages.retryOnlyFailures)}</Notice>}
+      {(phase !== 'ready') && live && <Counts items={[[tx(importMessages.applied), live.applied, 'success'], [tx(importMessages.unchanged), live.unchanged, 'neutral'], [tx(importMessages.skipped), live.skipped, 'neutral'], [tx(importMessages.excluded), live.excluded, 'neutral'], [tx(importMessages.failed), live.failed, live.failed > 0 ? 'danger' : 'neutral'],
+        ...(live.unresolved > 0 ? [[tx(importMessages.unresolved), live.unresolved, 'warning'] as const] : [])]} />}
+      {ended && <p className="t-caption text-text-muted">{tx(importMessages.jobStatus)} {tx(JOB_STATUS_COPY[status])}</p>}
+      {ended && <ImportRowsTable key={`result:${revision}`} mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />}
     </div>;
-  } else body = <p className="text-sm text-text-muted">불러오는 중…</p>;
+  } else body = <p className="text-sm text-text-muted">{tx(commonMessages.loading)}</p>;
 
   // The loop's own terminal status stands in when re-reading the job failed, so the retry button is never lost.
   const partial = finished && (result?.job.status ?? (end?.kind === 'done' ? end.status : job?.status)) === 'partial_failure';
   const footer = <footer className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-2.5">
     <div className="flex gap-2">
-      {step === 2 && <Button type="button" variant="secondary" disabled={busy} onClick={() => { setStep(1); }}>다시 붙여넣기</Button>}
-      {(step === 3 || (step === 4 && phase === 'ready')) && <Button type="button" variant="secondary" disabled={busy} onClick={() => setStep(previousStep(step, conflicts.length))}>이전</Button>}
+      {step === 2 && <Button type="button" variant="secondary" disabled={busy} onClick={() => { setStep(1); }}>{tx(importMessages.pasteAgain)}</Button>}
+      {(step === 3 || (step === 4 && phase === 'ready')) && <Button type="button" variant="secondary" disabled={busy} onClick={() => setStep(previousStep(step, conflicts.length))}>{tx(importMessages.previous)}</Button>}
     </div>
     <div className="flex items-center gap-2">
-      {working && <span role="status" className="t-caption text-text-muted">{working}</span>}
-      {step === 1 && <Button type="button" disabled={busy || checkBlocked !== undefined} {...(checkBlocked !== undefined && !busy ? { disabledReason: checkBlocked } : {})} onClick={() => { void submit(); }}>검사</Button>}
-      {step === 2 && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>다시 검사</Button>
-        <Button type="button" disabled={busy} onClick={() => setStep(nextStep(2, counts.conflict))}>다음 단계</Button></>}
-      {step === 3 && <Button type="button" data-next-step disabled={busy || unresolved.length > 0} onClick={() => setStep(nextStep(3, conflicts.length))}>다음 단계</Button>}
-      {step === 4 && phase === 'ready' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>적용</Button>}
-      {step === 4 && phase === 'stopped' && end?.kind !== 'conflict' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>다시 적용</Button>}
-      {partial && <Button type="button" variant="secondary" disabled={busy} onClick={() => { void runApply(); }}>실패 행 다시 적용</Button>}
-      {finished && <Button type="button" onClick={() => onExit(true)}>카탈로그로 돌아가기</Button>}
+      {working && <span role="status" className="t-caption text-text-muted">{tx(working)}</span>}
+      {step === 1 && <Button type="button" disabled={busy || checkBlocked !== undefined} {...(checkBlocked !== undefined && !busy ? { disabledReason: checkBlocked } : {})} onClick={() => { void submit(); }}>{tx(importMessages.check)}</Button>}
+      {step === 2 && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>
+        <Button type="button" disabled={busy} onClick={() => setStep(nextStep(2, counts.conflict))}>{tx(importMessages.next)}</Button></>}
+      {step === 3 && <Button type="button" data-next-step disabled={busy || unresolved.length > 0} onClick={() => setStep(nextStep(3, conflicts.length))}>{tx(importMessages.next)}</Button>}
+      {step === 4 && phase === 'ready' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{t('apply')}</Button>}
+      {step === 4 && phase === 'stopped' && end?.kind !== 'conflict' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.applyAgain)}</Button>}
+      {partial && <Button type="button" variant="secondary" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.retryFailed)}</Button>}
+      {finished && <Button type="button" onClick={() => onExit(true)}>{tx(importMessages.backToCatalog)}</Button>}
     </div>
   </footer>;
 
   return <div ref={rootRef} className="grid min-w-0 gap-3">
     <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-3">
-      <div><h2 className="text-base font-semibold text-text-primary">모델 가져오기</h2>
-        <p className="t-caption text-text-muted">설비사명 · 공정명 · 모델명을 붙여넣어 검사한 뒤, 확인한 결과만 카탈로그에 반영합니다. 코드는 이름으로 자동 부여됩니다.</p></div>
-      <Button type="button" variant="ghost" size="sm" disabled={phase === 'running'} onClick={requestExit}><X className="size-4" aria-hidden />목록으로</Button>
+      <div><h2 className="text-base font-semibold text-text-primary">{tx(importMessages.title)}</h2>
+        <p className="t-caption text-text-muted">{tx(importMessages.description)}</p></div>
+      <Button type="button" variant="ghost" size="sm" disabled={phase === 'running'} onClick={requestExit}><X className="size-4" aria-hidden />{tx(importMessages.backToList)}</Button>
     </div>
     <StepBar step={step} conflicts={job ? conflicts.length : 1} />
     <section aria-labelledby={`${uid}-heading`} className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4">
       <h3 id={`${uid}-heading`} ref={heading} tabIndex={-1} className="mb-3 text-sm font-semibold text-text-primary outline-none">{headingText}</h3>
-      {error && <div className="mb-3"><Notice tone={error.busy ? 'amber' : 'red'} title={error.busy ? '지금은 검사할 수 없습니다' : '진행하지 못했습니다'}>{error.text}</Notice></div>}
+      {error && <div className="mb-3"><Notice tone={error.busy ? 'amber' : 'red'} title={error.busy ? tx(importMessages.checkUnavailable) : tx(importMessages.couldNotContinue)}>{tx(error.text)}</Notice></div>}
       {body}
     </section>
     {footer}
     <AlertDialog open={leaving !== null} onOpenChange={open => { if (!open) setLeaving(null); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>가져오기를 그만둘까요?</AlertDialogTitle>
+          <AlertDialogTitle>{tx(importMessages.leaveTitle)}</AlertDialogTitle>
           <AlertDialogDescription>{phase === 'stopped' && ((progress?.counts.applied ?? plan?.detail.applyCounts.applied ?? 0) > 0 || job?.status === 'applying')
-            ? '일부 행은 이미 카탈로그에 반영됐을 수 있습니다. 나가면 남은 행은 반영되지 않고 붙여넣은 내용은 사라집니다.'
-            : '아직 적용하지 않아서 카탈로그는 바뀌지 않았습니다. 붙여넣은 내용과 검사 결과는 사라집니다.'}</AlertDialogDescription>
-          {leaving?.error && <p role="alert" className="text-sm text-text-danger-label">{leaving.error}</p>}
+            ? tx(importMessages.leavePartial)
+            : tx(importMessages.leaveBeforeApply)}</AlertDialogDescription>
+          {leaving?.error && <p role="alert" className="text-sm text-text-danger-label">{tx(leaving.error)}</p>}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel onClick={() => setLeaving(null)}>계속하기</AlertDialogCancel>
-          {leaving?.error && <Button type="button" variant="secondary" onClick={() => { void confirmExit(true); }}>그래도 나가기</Button>}
-          <AlertDialogAction onClick={event => { event.preventDefault(); void confirmExit(); }}>그만두기</AlertDialogAction>
+          <AlertDialogCancel onClick={() => setLeaving(null)}>{tx(importMessages.keepGoing)}</AlertDialogCancel>
+          {leaving?.error && <Button type="button" variant="secondary" onClick={() => { void confirmExit(true); }}>{tx(importMessages.leaveAnyway)}</Button>}
+          <AlertDialogAction onClick={event => { event.preventDefault(); void confirmExit(); }}>{tx(importMessages.leave)}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

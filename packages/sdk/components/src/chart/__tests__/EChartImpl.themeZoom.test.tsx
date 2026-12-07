@@ -12,6 +12,7 @@ import EChartImpl, { resolveOption } from '../EChartImpl';
 import { baseTextStyle, EChart } from '../EChart';
 import { chartAxisTextStyle, chartMarkFontSize } from '../chartMarks';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
+import { itemAt } from '../../itemAt';
 
 echarts.use([BarChart, DataZoomComponent, GridComponent, SVGRenderer]);
 
@@ -63,8 +64,7 @@ const changeTheme = async (chart: ECharts) => {
 };
 
 const liveZoom = (chart: ECharts): LiveZoom => {
-  const [zoom] = chart.getOption().dataZoom as LiveZoom[];
-  return zoom;
+  return itemAt(chart.getOption().dataZoom as LiveZoom[], 0);
 };
 
 afterEach(cleanup);
@@ -382,9 +382,9 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
       series: [{ type: 'bar', data: [1, 2, 3, 4] }],
     }, 'theme-null-axis-id');
 
-    expect(axes(chart, 'xAxis')[0].axisLabel.color).toBe('red');
+    expect(axes(chart, 'xAxis')[0]?.axisLabel.color).toBe('red');
     await changeTheme(chart);
-    expect(axes(chart, 'xAxis')[0].axisLabel.color).toBe('red');
+    expect(axes(chart, 'xAxis')[0]?.axisLabel.color).toBe('red');
   });
 
   it('applies typography by axis id after a replaceMerge redraw reorders the axes', async () => {
@@ -403,8 +403,8 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
     expect(axes(chart, 'yAxis').map(axis => axis.id)).toEqual(['b', 'c']);
     await changeTheme(chart);
     const [b, c] = axes(chart, 'yAxis');
-    expect(c.axisLabel).toMatchObject({ fontSize: 14, color: 'rgb(55,65,81)' });
-    expect(b.axisLabel).toMatchObject({ fontSize: 14, color: 'red' });
+    expect(c?.axisLabel).toMatchObject({ fontSize: 14, color: 'rgb(55,65,81)' });
+    expect(b?.axisLabel).toMatchObject({ fontSize: 14, color: 'red' });
   });
 
   it('refreshes typography on a key declared only by an inactive media branch', async () => {
@@ -414,9 +414,9 @@ describe('EChartImpl theme-only redraw touches only the axes (#3573 review R-358
       series: [{ type: 'bar', data: [1, 2, 3, 4] }],
     }, 'theme-inactive-key');
 
-    expect(axes(chart, 'yAxis')[0].nameTextStyle.fontSize).toBe(12);
+    expect(axes(chart, 'yAxis')[0]?.nameTextStyle.fontSize).toBe(12);
     await changeTheme(chart);
-    expect(axes(chart, 'yAxis')[0].nameTextStyle.fontSize).toBe(14);
+    expect(axes(chart, 'yAxis')[0]?.nameTextStyle.fontSize).toBe(14);
   });
 
   it('refreshes the backed-up typography for an axis added on a later resize', async () => {

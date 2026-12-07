@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FocusEvent, ReactNode, Ref } from 'react';
 import { Download, MoreHorizontal, Table2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -12,6 +12,7 @@ import { chartToolVariant } from './chartChrome';
 
 type Props = {
   heading: ReactNode;
+  chartTitleId?: string;
   start?: ReactNode;
   /** The start slot acts on a result that is no longer current. */
   startInert?: boolean;
@@ -37,6 +38,10 @@ type Props = {
 
 export function ChartInteractionToolbar(p: Props) {
   const m = useMessages(COMPONENTS_MESSAGES);
+  const moreLabelId = useId();
+  const moreLabel = chartMoreLabel(m('chartMoreFor'), p.chartTitleId, `${moreLabelId}-trigger`);
+  const dialogLabel = chartMoreLabel(m('chartMoreDialogFor'), p.chartTitleId, `${moreLabelId}-dialog`);
+  const more = m('chartMore');
   const handedOffFocus = useRef(false);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const docked = p.dockMaximize !== undefined;
@@ -89,8 +94,9 @@ export function ChartInteractionToolbar(p: Props) {
           if (open) handedOffFocus.current = false;
           p.onSecondaryOpenChange?.(open);
         }}>
-          <PopoverTrigger asChild><Button ref={moreTrigger} type="button" variant={chartToolVariant(!!p.compact)} size={p.compact ? 'icon-xs' : 'icon-sm'} data-dock-group-menu={p.dockLayoutActions ? '' : undefined} aria-label={m('chartMore')} title={m('chartMore')}><MoreHorizontal className="size-3.5" aria-hidden /></Button></PopoverTrigger>
-          <PopoverContent align="end" aria-label={m('chartMore')} className="max-h-96 w-80 overflow-auto break-keep"
+          {moreLabel?.text}{dialogLabel?.text}
+          <PopoverTrigger asChild><Button ref={moreTrigger} type="button" variant={chartToolVariant(!!p.compact)} size={p.compact ? 'icon-xs' : 'icon-sm'} data-dock-group-menu={p.dockLayoutActions ? '' : undefined} aria-labelledby={moreLabel?.ids} aria-label={more} title={more}><MoreHorizontal className="size-3.5" aria-hidden /></Button></PopoverTrigger>
+          <PopoverContent align="end" aria-labelledby={dialogLabel?.ids} aria-label={more} className="max-h-96 w-80 overflow-auto break-keep"
             onCloseAutoFocus={event => {
               if (handedOffFocus.current) event.preventDefault();
             }}>
@@ -108,6 +114,18 @@ export function ChartInteractionToolbar(p: Props) {
       </div>}
     </div>
   </header>;
+}
+
+// Reference the real heading so localized names also work with rich titles and portaled toolbars.
+function chartMoreLabel(template: string, titleId: string | undefined, id: string) {
+  if (!titleId) return undefined;
+  const [before, after] = template.split('{title}');
+  const beforeId = `${id}-before`;
+  const afterId = `${id}-after`;
+  return {
+    ids: [before && beforeId, titleId, after && afterId].filter(Boolean).join(' '),
+    text: <>{before && <span id={beforeId} hidden>{before.trim()}</span>}{after && <span id={afterId} hidden>{after.trim()}</span>}</>,
+  };
 }
 
 // The merged menu also serves the dock, even when a previous query result closes its own overlays.

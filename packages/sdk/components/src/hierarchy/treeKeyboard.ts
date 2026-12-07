@@ -1,3 +1,4 @@
+import { itemAt } from '../itemAt';
 type TreeKeyRow = { id: string; depth: number; hasChildren: boolean };
 type TreeKeyOptions = {
   rows: readonly TreeKeyRow[];
@@ -22,7 +23,7 @@ export function hierarchyTreeKey(event: { key: string; preventDefault: () => voi
     case 'Home': next(0); break;
     case 'End': next(rows.length - 1); break;
     case 'ArrowRight':
-      if (row.hasChildren) { if (!expanded.has(id)) toggle(id); else if (rows[index + 1]?.depth > row.depth) next(index + 1); }
+      if (row.hasChildren) { if (!expanded.has(id)) toggle(id); else { const child = rows[index + 1]; if (child && child.depth > row.depth) next(index + 1); } }
       break;
     case 'ArrowLeft':
       if (expanded.has(id)) toggle(id);

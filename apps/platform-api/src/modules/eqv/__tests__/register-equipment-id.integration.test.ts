@@ -33,6 +33,8 @@ interface Answer {
 
 const ACCEPTED_IDS = ['PM01', 'pm01Ab', 'A', 'ABCDEFGHIJ'] as const;
 const REFUSED_IDS = ['ABCDEFGHIJK', '', 'PHOTO.0103', 'MEM-PHOTO', 'EQ_1', ' PM01', '설비1'] as const;
+const DB_CHECK_REFUSED_IDS = ['eq-1', '', 'ABCDEFGHIJK', '설비1'] as const;
+const DB_CHECK_VALID_ID = 'EQCHK1';
 
 describe.skipIf(!runIntegration)('eqv.registerEquipment equipment ID rule (#3448)', () => {
   let app: FastifyInstance;
@@ -151,5 +153,22 @@ describe.skipIf(!runIntegration)('eqv.registerEquipment equipment ID rule (#3448
       )
     ).rows;
     expect(audit).toHaveLength(0);
+  });
+
+  describe('DB CHECK equipment_equipment_id_check on eqv.equipment (#3468)', () => {
+    const directInsert = (equipmentId: string) =>
+      sql('insert into eqv.equipment (workspace_id, equipment_id, label, model_id) values ($1, $2, $3, $4)', [WORKSPACE_ID, equipmentId, 'Direct SQL check', modelId]);
+
+    it.each(DB_CHECK_REFUSED_IDS)('refuses direct SQL insert of %j with equipment_equipment_id_check', async (equipmentId) => {
+      createdEquipmentIds.push(equipmentId);
+      await expect(directInsert(equipmentId)).rejects.toMatchObject({ code: '23514', constraint: 'equipment_equipment_id_check' });
+    });
+
+    it('accepts direct SQL insert of a valid equipment_id', async () => {
+      createdEquipmentIds.push(DB_CHECK_VALID_ID);
+      await directInsert(DB_CHECK_VALID_ID);
+      const rows = (await sql('select equipment_id from eqv.equipment where workspace_id = $1 and equipment_id = $2', [WORKSPACE_ID, DB_CHECK_VALID_ID])).rows;
+      expect(rows).toEqual([{ equipment_id: DB_CHECK_VALID_ID }]);
+    });
   });
 });

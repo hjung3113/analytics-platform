@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { isFixSubject, isHotspotCandidate, MIN_FIXES, parseArgs, parseLog, RECENT_TITLES, render, reportFiles, tally, uncited, uncovered } from './hotspots.mjs';
+
+const RS = '\x1e';
+
+test('isFixSubject takes fix and revert subjects with any scope, not fixup or other types', () => {
+  for (const subject of ['fix: a', 'fix(#3723): a (#3749)', 'fix(gen-menu)!: a', 'revert: #3388 (#3390)', 'Revert "fix(#3723): a" (#3755)', 'Fix(kernel): a']) {
+    assert.equal(isFixSubject(subject), true, subject);
+  }
+  for (const subject of ['fixup! fix: a', 'feat(#1): fix a', 'docs: fix typo', 'refactor(fix): a', 'prefix: a']) {
+    assert.equal(isFixSubject(subject), false, subject);
+  }
+});
+
+test('isHotspotCandidate keeps source and CSS, drops tests, fixtures, docs and data', () => {
+  for (const file of ['packages/sdk/ui/src/Button.tsx', 'menus/mars/hw-time/src/a.ts', 'packages/sdk/ui/src/styles/tokens.css']) {
+    assert.equal(isHotspotCandidate(file), true, file);
+  }
+  for (const file of ['packages/sdk/ui/src/Button.test.tsx', 'packages/x/__fixtures__/a.css', 'README.md', 'tooling/sdk/api/kernel.root.api.txt', 'a.json']) {
+    assert.equal(isHotspotCandidate(file), false, file);
+  }
+});
+
+test('parseLog reads subjects and name-status lines, renames as from -> path', () => {
+  const commits = parseLog(`${RS}2026-12-08T01:00:00+09:00\tfix: b\tc\n\nM\ta.ts\nR087\told.ts\tnew.ts\n${RS}2026-12-07T00:00:00Z\tfeat: c\n\nA\tc.ts\n`);
+  assert.deepEqual(commits, [
+    { date: '2026-12-08T01:00:00+09:00', subject: 'fix: b\tc', changes: [{ status: 'M', path: 'a.ts' }, { status: 'R087', path: 'new.ts', from: 'old.ts' }] },
+    { date: '2026-12-07T00:00:00Z', subject: 'feat: c', changes: [{ status: 'A', path: 'c.ts' }] },
+  ]);
+});
+
+test('tally counts fix commits per file, newest titles first, at or above the floor, sorted by count', () => {
+  const fix = (n, ...files) => ({ subject: `fix: ${n}`, changes: files.map((path) => ({ status: 'M', path })) });
+  const commits = [fix(4, 'a.ts', 'b.ts'), fix(3, 'a.ts'), { subject: 'feat: x', changes: [{ status: 'M', path: 'a.ts' }] }, fix(2, 'a.ts', 'b.ts'), fix(1, 'b.ts')];
+  assert.deepEqual(tally(commits, { keep: () => true, minFixes: 3, titles: 2 }), [
+    ['a.ts', { fixes: 3, titles: ['fix: 4', 'fix: 3'] }],
+    ['b.ts', { fixes: 3, titles: ['fix: 4', 'fix: 2'] }],
+  ]);
+  assert.deepEqual(tally(commits, { keep: () => true, minFixes: 4 }), [], 'below the floor is not a hotspot');
+  assert.deepEqual(tally(commits, { keep: (file) => file !== 'a.ts', minFixes: 3 }).map(([file]) => file), ['b.ts'], 'keep filters files');
+});
+
+test('tally moves fixes made under an old path to the renamed file, through a chain of renames', () => {
+  const commits = [
+    { subject: 'fix: 3', changes: [{ status: 'M', path: 'c.ts' }] },
+    { subject: 'refactor: move', changes: [{ status: 'R100', path: 'c.ts', from: 'b.ts' }] },
+    { subject: 'fix: 2', changes: [{ status: 'M', path: 'b.ts' }] },
+    { subject: 'chore: move', changes: [{ status: 'R090', path: 'b.ts', from: 'a.ts' }] },
+    { subject: 'fix: 1', changes: [{ status: 'M', path: 'a.ts' }] },
+  ];
+  assert.deepEqual(tally(commits, { keep: () => true, minFixes: 1 }), [['c.ts', { fixes: 3, titles: ['fix: 3', 'fix: 2', 'fix: 1'] }]]);
+});
+
+const fixOn = (n, status, file, from) => ({ subject: `fix: ${n}`, changes: [{ status, path: file, ...(from ? { from } : {}) }] });
+
+test('tally does not give a re-created path the fixes of the file that had the name before', () => {
+  const commits = [
+    fixOn(5, 'M', 'x.ts'),
+    fixOn(4, 'A', 'x.ts'), // the current x.ts starts here
+    { subject: 'chore: drop', changes: [{ status: 'D', path: 'x.ts' }] },
+    fixOn(3, 'M', 'x.ts'), fixOn(2, 'M', 'x.ts'), fixOn(1, 'M', 'x.ts'), // an older file of the same name
+  ];
+  assert.deepEqual(tally(commits, { keep: () => true, minFixes: 1 }), [['x.ts', { fixes: 2, titles: ['fix: 5', 'fix: 4'] }]]);
+});
+
+test('tally does not give a rename destination the fixes of an older file of that name, and maps a swap', () => {
+  const reused = [
+    fixOn(3, 'M', 'b.ts'),
+    { subject: 'refactor: move', changes: [{ status: 'R100', path: 'b.ts', from: 'a.ts' }] },
+    fixOn(2, 'M', 'a.ts'),
+    fixOn(1, 'M', 'b.ts'), // the b.ts that existed before a.ts took its name
+  ];
+  assert.deepEqual(tally(reused, { keep: () => true, minFixes: 1 }), [['b.ts', { fixes: 2, titles: ['fix: 3', 'fix: 2'] }]]);
+  const swap = [
+    { subject: 'refactor: swap', changes: [{ status: 'R100', path: 'b.ts', from: 'a.ts' }, { status: 'R100', path: 'a.ts', from: 'b.ts' }] },
+    fixOn(1, 'M', 'a.ts'), // today's b.ts
+  ];
+  assert.deepEqual(tally(swap, { keep: () => true, minFixes: 1 }), [['b.ts', { fixes: 1, titles: ['fix: 1'] }]]);
+});
+
+test('tally defaults: a hotspot needs MIN_FIXES (4) fixes and keeps RECENT_TITLES (5) titles', () => {
+  assert.equal(MIN_FIXES, 4);
+  assert.equal(RECENT_TITLES, 5);
+  const commits = (n) => Array.from({ length: n }, (_, i) => fixOn(n - i, 'M', 'a.ts'));
+  assert.deepEqual(tally(commits(3), { keep: () => true }), [], 'three fixes are below the floor');
+  assert.equal(tally(commits(4), { keep: () => true })[0][1].fixes, 4, 'four fixes are a hotspot');
+  const [[, entry]] = tally(commits(7), { keep: () => true });
+  assert.deepEqual(entry, { fixes: 7, titles: ['fix: 7', 'fix: 6', 'fix: 5', 'fix: 4', 'fix: 3'] });
+});
+
+test('tally picks the newest titles by commit date, not walk order, and leaves later-dated commits out of the counts', () => {
+  const at = (n, day, status = 'M', file = 'a.ts', from) => ({ date: `2026-11-${day}T00:00:00Z`, ...fixOn(n, status, file, from) });
+  // Topological order can list an older commit of one branch before a newer one of the other.
+  const commits = [at(1, '01'), at(5, '20'), at(2, '02'), at(4, '10'), at(3, '03'), at(6, '25')];
+  assert.deepEqual(tally(commits, { keep: () => true, minFixes: 1, titles: 3 })[0][1].titles, ['fix: 6', 'fix: 5', 'fix: 4']);
+  const skewed = [
+    { date: '2026-12-09T00:00:00Z', subject: 'fix: late', changes: [{ status: 'R100', path: 'b.ts', from: 'a.ts' }] },
+    at(2, '02'), at(1, '01'),
+  ];
+  assert.deepEqual(tally(skewed, { keep: () => true, minFixes: 1, until: '2026-12-08T00:00:00Z' }),
+    [['b.ts', { fixes: 2, titles: ['fix: 2', 'fix: 1'] }]], 'a rename dated after until still carries the fixes, uncounted itself');
+});
+
+test('reportFiles finds report files in nested folders and refuses a folder it cannot read', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hotspots-'));
+  try {
+    mkdirSync(path.join(dir, 'wave', 'state'), { recursive: true });
+    writeFileSync(path.join(dir, 'wave', 'W-1-FINAL-REPORT.md'), 'x');
+    writeFileSync(path.join(dir, 'wave', 'state', 'W-2-REPORT.md'), 'x');
+    writeFileSync(path.join(dir, 'wave', 'W-1-TASK.md'), 'x');
+    assert.deepEqual(reportFiles(dir).map((file) => path.relative(dir, file)).sort(), ['wave/W-1-FINAL-REPORT.md', 'wave/state/W-2-REPORT.md']);
+    mkdirSync(path.join(dir, 'empty'));
+    assert.deepEqual(reportFiles(path.join(dir, 'empty')), [], 'an empty folder is no reports, not an error');
+    assert.throws(() => reportFiles(path.join(dir, 'missing')), /cannot read report folder/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('render writes one file entry per line and parses back', () => {
+  const files = [['a.ts', { fixes: 5, titles: ['fix: x'] }], ['b.ts', { fixes: 4, titles: [] }]];
+  const text = render({ ref: 'abc', until: '2026-12-08', days: 90, minFixes: 4, files });
+  assert.deepEqual(JSON.parse(text), { ref: 'abc', until: '2026-12-08', days: 90, min_fixes: 4, files: Object.fromEntries(files) });
+  assert.equal(text.split('\n').filter((line) => line.startsWith('    "')).length, 2);
+  assert.deepEqual(JSON.parse(render({ ref: 'abc', until: 'u', days: 1, minFixes: 4, files: [] })).files, {});
+});
+
+test('uncovered lists hotspots no rule path covers; a folder rule covers files under it only', () => {
+  const files = [['pkg/a/x.ts', {}], ['pkg/ab/y.ts', {}], ['pkg/b/z.ts', {}], ['other.ts', {}]];
+  const rules = [{ target: 'pkg/a' }, { target: 'pkg/b/z.ts' }];
+  assert.deepEqual(uncovered(files, rules).map(([file]) => file), ['pkg/ab/y.ts', 'other.ts']);
+  assert.deepEqual(uncovered([['pkg/a/x.ts', {}]], [{ target: 'pkg/a/' }]), [], 'a trailing slash still covers the folder');
+});
+
+test('uncited lists rules no report names, skipping rules added after since or of unknown age', () => {
+  const rules = [{ id: 'KRN-01' }, { id: 'KRN-02' }, { id: 'CHT-10' }, { id: 'CHT-11' }];
+  const added = { 'KRN-01': '2026-01-01T00:00:00.000Z', 'KRN-02': '2026-01-01T00:00:00.000Z', 'CHT-10': '2026-12-01T00:00:00.000Z', 'CHT-11': null };
+  const result = uncited(rules, ['[KRN-01] broke the rule', 'Rules checked, no finding: XKRN-02'], { since: '2026-11-01T00:00:00.000Z', addedAt: (rule) => added[rule.id] });
+  assert.deepEqual(result, { rules: [{ id: 'KRN-02' }], tooNew: 2 });
+});
+
+test('parseArgs reads the write and report options and refuses unknown or empty ones', () => {
+  assert.deepEqual(parseArgs(['--ref', 'v0.59.0', '--days', '30']), { ref: 'v0.59.0', days: 30, out: '.agents/conductor/hotspots.json', report: false, reports: [], since: null });
+  assert.deepEqual(parseArgs(['--report', '--reports', 'a', '--reports', 'b', '--since', '2026-11-01']).reports, ['a', 'b']);
+  assert.throws(() => parseArgs(['--days', '0']), /positive/);
+  assert.throws(() => parseArgs(['--out']), /needs a value/);
+  assert.throws(() => parseArgs(['--x']), /unknown/);
+});

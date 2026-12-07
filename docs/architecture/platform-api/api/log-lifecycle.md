@@ -22,17 +22,53 @@ Gate `approved` and `exception` require a resolved owner matching the project's 
 
 | Endpoint | Params | Data |
 | --- | --- | --- |
-| `validationIssues` | `projectId?`, `roundId?`, `states?`, `cursor?`, `limit?` | `{ rows, nextCursor?, counts }`; rows contain id/project/first Round, corrected title, reporter/time, visible activity/time, `commentCount`, `occurrenceCount`, `roundCount`, `state` and `assigneeActorId` |
-| `validationIssueDetail` | `issueId`, `cursor?`, `limit?` | corrected title/body/expected/actual/repro, reporter/time and `occurrences: { rows, nextCursor? }`, or null; occurrences contain Round/optional attempt/result ids and reference-only evidence |
+| `validationIssues` | `projectId?`, `roundId?`, `states?`, `cursor?`, `limit?` | `{ rows, nextCursor?, counts }`; rows contain id, `displayNo` (positive integer per workspace, shown as `VI-<n>`), project/first Round, corrected title, reporter/time, visible activity/time, `commentCount`, `occurrenceCount`, `roundCount`, `state` and `assigneeActorId` |
+| `validationIssueDetail` | `issueId`, `cursor?`, `limit?` | `displayNo`, corrected title/body/expected/actual/repro, reporter/time, `state`, `assigneeActorId`, `lastTransition`, `stateVersion`, `allowedTransitions` and `occurrences: { rows, nextCursor? }`, or null; occurrences contain Round/optional attempt/result ids and reference-only evidence |
 | `validationIssueThread` | `issueId`, `cursor?`, `limit?` | issue comments `{ rows, nextCursor? }` or null |
 | `validationIssueHistory` | `issueId`, `of?` (`corrections` default / `transitions`), `cursor?`, `limit?` | append-only field correction events, or with `of: 'transitions'` the state transitions by `seq`; `{ rows, nextCursor? }` or null |
 | `roundDiscussion` | `roundId`, `cursor?`, `limit?` | Round comments `{ rows, nextCursor? }` or null; never issue comments |
 
-Comment rows are `{ id, authorActorId, body, correctsCommentId, createdAt }`. History rows are `{ id, kind: 'field_corrected', field, body, correctsEventId, actorId, createdAt }`. Occurrence rows are `{ id, roundId, attemptId, ruleResultId, linkerActorId, createdAt, evidence: [{ fileRef, line, fileSha256 }] }`; hidden occurrences are omitted. Detail includes `id`, `projectId`, `firstRoundId`, `title`, `body`, `expected`, `actual`, `repro`, `reporterActorId`, `createdAt` and its occurrence page. List timestamps are `createdAt` and `lastActivityAt`; comment/occurrence/Round counts are `commentCount`, `occurrenceCount`, `roundCount`.
+Comment rows are `{ id, authorActorId, body, correctsCommentId, createdAt }`. History rows are `{ id, kind: 'field_corrected', field, body, correctsEventId, actorId, createdAt }`. Occurrence rows are `{ id, roundId, attemptId, ruleResultId, linkerActorId, createdAt, evidence: [{ fileRef, line, fileSha256 }] }`; hidden occurrences are omitted. Detail includes `id`, `displayNo` (positive integer, shown as `VI-<n>`), `projectId`, `firstRoundId`, `title`, `body`, `expected`, `actual`, `repro`, `reporterActorId`, `createdAt` and its occurrence page. List timestamps are `createdAt` and `lastActivityAt`; comment/occurrence/Round counts are `commentCount`, `occurrenceCount`, `roundCount`.
 
-States (#1808 H3): `state` is the last transition's `toState`, or `reported` when there is none; `assigneeActorId` is that transition's assignee (null before the first one). Detail adds `state`, `assigneeActorId` and `lastTransition` (a transition row or null). Transition rows are `{ id, seq, fromState, toState, reason, assigneeActorId, basisCommentId, occurrenceId, duplicateOfIssueId, actorId, createdAt }`; a cited occurrence or duplicate issue the reader cannot see now is `null`. `states` (1–9 distinct state codes) narrows the list rows and is part of the cursor binding; `counts` = `{ open, closed, byState }` covers every visible issue of the project/Round filter at the page's cutoff, ignoring `states` (Round-level counts with `roundId`). Activity ordering counts transitions. The counts feed the Gate warning of N3; nothing blocks the Gate. The history transition cursor walks `seq` ascending.
+States (#1808 H3, #3763a): `state` is the last transition's `toState`, or `reported` when there is none; `assigneeActorId` is that transition's assignee (null before the first one). Detail adds `state`, `assigneeActorId`, `lastTransition` (a transition row or null), `stateVersion` (`String(lastTransition?.seq ?? 0)`, matching `validationIssueChangeState`'s `expectedVersion`), and `allowedTransitions` (`{ toState, requirements }[]` for the calling viewer: legal targets filtered by `transitionPolicy` and `humanOnly`, with `requirements` mapping each of `reason`, `assigneeActorId`, `basisCommentId`, `occurrenceId` and `duplicateOfIssueId` to `'required' | 'optional' | 'forbidden'` from `transitionRequirements` for `seq + 1`; `[]` without `lifecycle.issue.triage`; display only — the action re-judges). Transition rows are `{ id, seq, fromState, toState, reason, assigneeActorId, basisCommentId, occurrenceId, duplicateOfIssueId, actorId, createdAt }`; a cited occurrence or duplicate issue the reader cannot see now is `null`. `states` (1–9 distinct state codes) narrows the list rows and is part of the cursor binding; `counts` = `{ open, closed, byState }` covers every visible issue of the project/Round filter at the page's cutoff, ignoring `states` (Round-level counts with `roundId`). Activity ordering counts transitions. The counts feed the Gate warning of N3; nothing blocks the Gate. The history transition cursor walks `seq` ascending.
 
 Target/filter ids are UUIDs. Unknown keys, invalid values or cursors return `outcome: error`. Pages default to 50, maximum 100. Instance-scoped authenticated cursors expire after 30 minutes and bind workspace, actor, filters/target and limit. Issue lists sort visible activity/id descending; comments, corrections and occurrences sort timestamp/id ascending. The first-page timestamp cutoff excludes later inserts but is not a cross-request MVCC snapshot. Every page reevaluates current ACL before counts/activity. Detail's cursor pages only its occurrences. Reads write no audit.
+
+### Merged validation issue activity (#3763b)
+
+`logLifecycle.validationIssueActivity` requires a human session with `platform:view`. The strict params are
+`issueId` (UUID), `categories?`, `cursor?`, and `limit?` (integer, default 50, range 1–100). The response data is
+`{ rows, olderCursor? }` for a visible issue or `null` if the issue is missing or hidden. Each page projects
+the issue, linked Rounds and transition citations under a single final visibility check.
+
+The first page selects the newest `limit` entries. Each page returns its rows in ascending `(createdAt, id, kind rank)`
+order, with the timestamp exposed as `at`. Equal timestamps and IDs sort by comment, transition, correction,
+occurrence, then attachment. Pass `olderCursor` as `cursor` to fetch the preceding page. The first-page
+timestamp cutoff excludes newer writes from the walk. Authenticated cursors expire after 30 minutes and bind the
+workspace, actor, issue, limit and sorted category filter. A rejected cursor returns `outcome: error` with
+`message: cursor_invalid`.
+
+Omit `categories` for all activity or supply a non-empty list of distinct categories:
+
+| Category | Entry kinds |
+| --- | --- |
+| `comment` | `comment` |
+| `history` | `transition`, `correction`, `occurrence` |
+| `attachment` | `attachment` (reserved, returns an empty page when selected alone) |
+
+All entries contain `kind`, `id`, `at` and `actorId`.
+
+| Kind | Additional fields |
+| --- | --- |
+| `comment` | `body`, `bodyRichContent` (rich document or null), `correctsCommentId` (nullable), `references: RowReference[]` |
+| `transition` | `from`, `to`, `reason`, `assigneeActorId`, `basisCommentId`, `occurrenceId`, `duplicateOfIssueId` (all except `from` and `to` are nullable). Hidden citations are null. Basis comments inherit the issue's visibility. |
+| `correction` | `field`, `body`, `correctsEventId` (nullable) |
+| `occurrence` | `roundId`, `attemptId` (nullable), `ruleResultId` (nullable), `evidenceCount` at the cutoff. Occurrences from hidden Rounds are omitted. |
+| `attachment` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached` or `deleted`) |
+
+Attachment entries and row references are reserved shapes. This read currently emits no attachment entries and always
+returns `references: []` on comments. `RowReference` contains `attachmentId`, `sha256`, `sheet` (string or null),
+`rowFrom`, `rowTo` and `delimiter` (string or null).
 
 ### Actions
 
@@ -41,7 +77,7 @@ Target/filter ids are UUIDs. Unknown keys, invalid values or cursors return `out
 | Action | Input | Capability | N1 command / audit event |
 | --- | --- | --- | --- |
 | `validationIssueRegister` | `projectId`, `firstRoundId`, `title`, `body`, `expected?`, `actual?`, `repro?` | `lifecycle.issue.contribute` | `create` / `lifecycle.validation_issue.created` |
-| `validationIssueComment` | `issueId`, `body`, `correctsCommentId?` | contribute | `commentIssue` / `lifecycle.validation_issue.commented` |
+| `validationIssueComment` | `issueId`, exactly one of plain `body` or TipTap `bodyRichContent`, `correctsCommentId?`. Rich input uses surface `comment` and stores a derived plain `body`. | contribute | `commentIssue` / `lifecycle.validation_issue.commented` |
 | `validationIssueCorrect` | `issueId`, `field` (title/body/expected/actual/repro), `body`, `correctsEventId?` | contribute | `correctField` / `lifecycle.validation_issue.field_corrected` |
 | `validationIssueLinkOccurrence` | `issueId`, `roundId`, `attemptId?`, `ruleResultId?` | `lifecycle.issue.link` | `linkOccurrence` / `lifecycle.validation_issue.occurrence_linked` |
 | `validationIssueLinkEvidence` | `occurrenceId`, `refs: [{ fileRef, line, fileSha256 }]` | link | `linkEvidence` / `lifecycle.validation_issue.evidence_linked` |
@@ -54,6 +90,31 @@ The contribution declares menu permissions `lifecycle:issue-contribute` and `lif
 
 Targets are checked before capability denial: a hidden/foreign target is `404 not_found.record`; a visible target without the capability is `forbidden`. Invalid input is `invalid` with field errors; failed storage provenance uses the same safe field errors. Locks follow project → Round → owner ACL, then recheck capability before writing. Row, audit and menu receipt share one transaction. Receipts contain only ids/counts; audits contain stable ids, enum field names and counts, never title/body/comment/fileRef. Duplicate occurrence/reference links add no duplicate audit. A replay rechecks capability, ownership and current target visibility and adds no audit. The existing menu-action frame hashes workspace/action/input for the actor/key: same content returns the saved result; changed content returns the framework's `outcome: error`, `idempotency_key_reuse` (its conflict signal, not a version conflict).
 
+The document and derived text stay in the comment row; the audit detail stays ids only.
+
+#### Comment field errors
+
+`validationIssueComment` returns these `fieldErrors` with `outcome: 'invalid'`.
+
+| Field path | Code | Trigger |
+| --- | --- | --- |
+| `bodyRichContent` | `mutually_exclusive` | Both body fields were supplied. |
+| `body` | `required` | Neither body field was supplied, or the plain or derived body is blank after normalization. |
+| `body` | `too_long` | The normalized plain or derived body exceeds 4,000 characters. |
+| `body` | `secret_detected` | The plain or derived body matches the shared secret rule, including matches across formatted text nodes. |
+| `bodyRichContent` | `secret_detected` | A string in the sanitized document matches the shared secret rule. |
+| `bodyRichContent` | `disallowed_node` | The document has an invalid root or node/mark shape, uses a node or mark forbidden on the comment surface, or exceeds a document limit (node count, mark count, depth or total text bytes). |
+| `bodyRichContent` | `external_image_forbidden` | An image node was supplied. |
+| `bodyRichContent` | `disallowed_attr_key` | A node or mark has an attribute outside its allowlist. |
+| `bodyRichContent` | `missing_required_attr` | A required attribute such as a link's `href` is absent. |
+| `bodyRichContent` | `invalid_attr_value` | An attribute value fails its schema, including an over-length value such as a link `href` (2,048) or a code block `language` (32 UTF-16 code units). |
+| `bodyRichContent` | `malformed` | A stored string contains NUL or an unpaired UTF-16 surrogate. |
+| `body` | `malformed` | The supplied plain body is not a string. |
+| `issueId` | `malformed` | The issue ID is absent or is not a UUID. |
+| `correctsCommentId` | `malformed` | The supplied non-null correction ID is not a UUID. |
+| `correctsCommentId` | `not_found` | The correction ID does not identify a comment on the same issue in the workspace. |
+| Unexpected input key | `unexpected_field` | The menu dispatcher received an input key outside the action's declared keys. |
+
 #### Issue states (#1808 H3)
 
 Codes: `reported` (implicit initial), `investigating`, `fix_requested` (defect confirmed), `vendor_inquiry`, `on_hold` — open; `fix_verified`, `by_design`, `waived`, `dismissed` — closed. Legal moves (`domain/validation-issue-states.ts`, guard trigger `validation_issue_transition_guard`): `reported → investigating | dismissed`; `investigating → fix_requested | vendor_inquiry | on_hold | by_design | waived | dismissed`; `fix_requested → investigating | vendor_inquiry | on_hold | waived | fix_verified`; `vendor_inquiry → investigating | fix_requested | on_hold | by_design | waived`; `on_hold → investigating`; `fix_verified → investigating` (a person reopens on recurrence). `by_design`, `waived` and `dismissed` are terminal; a recurrence there adds occurrences only.
@@ -62,7 +123,7 @@ Required inputs: `assigneeActorId` (an actor of the workspace, self allowed) on 
 
 Concurrency is the frame's `version`: `expectedVersion` is the issue's last `seq` as a string (`"0"` before the first transition); a stale one answers `conflict` with the current version, ABA included. `data` = `{ id, issueId, seq, state }`, `version` = the new seq. The unique `(issue_id, seq)` and the project lock judge concurrent writers. Audit detail is `{ transitionId, seq, fromState, toState }`, never the reason or comment text. The server never reads a rule result, verdict, opinion or Gate to judge a move and never moves a state on a PASS or a FAIL. Closed Rounds accept transitions. Every token is refused before any statement.
 
-No severity, revalidation, attachments, rich text or external hand-off action is implemented. These records never change machine results, verdicts, opinions, Gate, sample sets or comparisons; those decisions never consult human records. The owning [design](../../../design/features/log-lifecycle/validation-issues-discussion.md) records the later-node gates.
+No severity, revalidation, attachments or external hand-off action is implemented. These records never change machine results, verdicts, opinions, Gate, sample sets or comparisons; those decisions never consult human records. The owning [design](../../../design/features/log-lifecycle/validation-issues-discussion.md) records the later-node gates.
 
 ## Transport and permission
 

@@ -1,19 +1,35 @@
+import { commonMessages, itemBadgeMessages, itemMessages, modelsMessages } from '../../messages';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Plus } from 'lucide-react';
-import { type ApiResponse, type ColumnFilterSpec, type PageResult, type TableQuery, isAnswered } from '@ap/contracts';
-import { PlatformLink, useMenuFetch, usePlatform } from '@ap/kernel';
+import { type ApiResponse, type ColumnFilterSpec, type PageResult, type TableQuery, type Text, isAnswered } from '@ap/contracts';
+import { useI18n, PlatformLink, useMenuFetch, usePlatform, type Lang } from '@ap/kernel';
 import { ManagementLayout, PageKeyWarning, PlatformDataTable, PlatformPage, RowAction, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
 import { Button, Callout, SearchInput } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, ITEM_SORT_IDS, itemFilterSpecs, itemsEndpoint, modelsEndpoint, type CatalogPageParams, type ItemRow, type ModelRow } from '../../endpoints';
 import { OwnerChip, StateBadge, TypeBadge } from './ItemBadges';
 import { ItemWriteDrawer } from './ItemWriteDrawer';
-import { chosenOwnerModelIds, defaultFilterParams, instantText, isRowMuted, itemNoLabel, ownerText, stateLabel, typeLabel } from './itemModel';
+import { chosenOwnerModelIds, defaultFilterParams, instantText, isRowMuted, itemNoLabel, ownerKindText, ownerText, stateLabel, itemTypeText } from './itemModel';
 
-/** Column sizes (px) sum to 88+220+170+92+136+136+140 = 982; with the 128 px row-end 열기 column that is 1110, inside the ~1180 px content width at 1440×900 (sidebar beside it), so no horizontal scroll. */
-const FIELD_NAME = { ownerKind: '소유', ownerModelId: '모델', typeCode: '유형', verificationState: '검증 상태', processingState: '처리 상태', publicationState: '발행 상태' } as const;
+const FIELD_NAME = { ownerKind: itemMessages.owner, ownerModelId: commonMessages.model, typeCode: itemMessages.type, verificationState: itemMessages.filterVerification, processingState: itemMessages.filterProcessing, publicationState: itemMessages.filterPublication } as const;
 /** Filter row order: 소유, 유형, 검증 상태, 처리 상태, 발행 상태. A field that is also a column (유형, 검증, 처리) rides on its column; the shared id space allows no second declaration. */
 const FIELD_PINNED = { ownerKind: 1, publicationState: 5 } as const;
-const SPECS: Record<string, ColumnFilterSpec> = Object.fromEntries(Object.keys(FIELD_NAME).map(id => [id, itemFilterSpecs[id]!]));
+const FIELD_OPTIONS: Record<string, Record<string, Text>> = {
+  ownerKind: { model: commonMessages.model, software: commonMessages.swVersion },
+  typeCode: itemBadgeMessages.type,
+  verificationState: itemBadgeMessages.verification,
+  processingState: itemBadgeMessages.processing,
+  publicationState: itemBadgeMessages.publication,
+};
+const COLUMN_SIZE = { ko: { type: 92, verification: 130, processing: 130 }, en: { type: 126, verification: 180, processing: 216 } } as const;
+
+function filterSpecs(lang: Lang = 'ko'): Record<string, ColumnFilterSpec> {
+  return Object.fromEntries(Object.entries(FIELD_OPTIONS).map(([id, labels]) => {
+    const spec = itemFilterSpecs[id]!;
+    return [id, spec.kind === 'enum'
+      ? { ...spec, options: spec.options.map(option => ({ ...option, label: labels[option.value]?.[lang] ?? option.label })) }
+      : spec];
+  }));
+}
 
 /** Names of the models the address filters on (`ownerModelId`), read by id in one catalog read; the id itself reads until the name arrives. */
 function useModelNames(ids: readonly string[]): ReadonlyMap<string, string> {
@@ -63,6 +79,7 @@ function useOwnerPreset(raw: string | null): OwnerPreset {
 }
 
 function ItemTable({ q }: { q: string }) {
+  const { lang, tx } = useI18n();
   const { setPage, linkTo, pageParams } = usePlatform();
   const pages = useMenuFetch(itemsEndpoint) as unknown as ReturnType<typeof useMenuFetch<CatalogPageParams, PageResult<ItemRow>>>;
   const chosenKey = pageParams('filter').join('\n');
@@ -70,41 +87,41 @@ function ItemTable({ q }: { q: string }) {
   const modelNames = useModelNames(ownerModels);
   // The 모델 filter exists only while the address carries it (the profile's 모두 보기): its options are exactly the chosen models, named once read.
   const specs = useMemo<Record<string, ColumnFilterSpec>>(() => ({
-    ...SPECS, ownerModelId: { kind: 'enum', options: ownerModels.map(value => ({ value, label: modelNames.get(value) ?? value })), ops: ['in', 'notIn'] },
-  }), [ownerModels, modelNames]);
-  const urlFilters = useMemo(() => ({ key: 'filter', specs, labels: FIELD_NAME as Record<string, string> }), [specs]);
+    ...filterSpecs(lang), ownerModelId: { kind: 'enum', options: ownerModels.map(value => ({ value, label: modelNames.get(value) ?? value })), ops: ['in', 'notIn'] },
+  }), [lang, ownerModels, modelNames]);
+  const urlFilters = useMemo(() => ({ key: 'filter', specs, labels: Object.fromEntries(Object.entries(FIELD_NAME).map(([id, label]) => [id, tx(label)])) }), [specs, tx]);
   const { urlState, invalid, sentences, recoverKeys, cause } = useTableUrlState(ITEM_SORT_IDS, { filters: urlFilters });
   const [draft, setDraft] = useState<{ applied: string; text: string }>({ applied: q, text: q });
   if (draft.applied !== q) setDraft({ applied: q, text: q });
   const commit = () => { if (draft.text.trim() !== q) setPage({ q: draft.text.trim() === '' ? null : draft.text.trim(), page: null }); };
-  const search = <SearchInput placeholder="제목·Item ID(KI-12) 검색" value={draft.text} onValueChange={text => setDraft({ applied: q, text })} onCommit={commit} />;
+  const search = <SearchInput placeholder={tx(itemMessages.searchItems)} value={draft.text} onValueChange={text => setDraft({ applied: q, text })} onCommit={commit} />;
   const href = (row: ItemRow) => linkTo('log-knowledge-item', { params: { itemId: row.id }, returnTo: true });
 
   const columns = useMemo<PlatformColumn<ItemRow>[]>(() => [
     { id: 'itemNo', header: 'Item ID', size: 100, exportValue: r => itemNoLabel(r.itemNo),
       cell: r => <PlatformLink className="t-mono text-accent-primary hover:underline" href={href(r)}>{itemNoLabel(r.itemNo)}</PlatformLink> },
     // A muted row alone would not say why: an archived item carries its 발행 state next to the title (no extra column).
-    { id: 'title', header: '제목', size: 172, cell: r => <span className="flex min-w-0 items-center gap-1.5"><span className="truncate" title={r.title}>{r.title}</span>{r.publicationState !== 'published' && <StateBadge axis="publication" value={r.publicationState} />}</span> },
-    { id: 'owner', header: '소유', size: 160, sortable: false, exportValue: r => `${r.owner.kind === 'software' ? 'SW' : '모델'} ${ownerText(r.owner)}`, cell: r => <OwnerChip owner={r.owner} /> },
-    { id: 'typeCode', header: '유형', size: 92, sortable: false, filter: SPECS.typeCode, filterPinned: 2, exportValue: r => typeLabel(r.typeCode), cell: r => <TypeBadge code={r.typeCode} /> },
-    { id: 'verificationState', header: '검증', size: 130, sortable: false, filter: SPECS.verificationState, filterPinned: 3, exportValue: r => stateLabel('verification', r.verificationState), cell: r => <StateBadge axis="verification" value={r.verificationState} /> },
-    { id: 'processingState', header: '처리', size: 130, sortable: false, filter: SPECS.processingState, filterPinned: 4, exportValue: r => stateLabel('processing', r.processingState), cell: r => <StateBadge axis="processing" value={r.processingState} /> },
-    { id: 'updatedAt', header: '갱신일', size: 172, cell: r => <span className="tabular whitespace-nowrap">{instantText(r.updatedAt)}</span> },
+    { id: 'title', header: tx(itemMessages.title), size: 172, cell: r => <span className="flex min-w-0 items-center gap-1.5"><span className="truncate" title={r.title}>{r.title}</span>{r.publicationState !== 'published' && <StateBadge axis="publication" value={r.publicationState} />}</span> },
+    { id: 'owner', header: tx(itemMessages.owner), size: 160, sortable: false, exportValue: r => `${ownerKindText(r.owner, lang)} ${ownerText(r.owner)}`, cell: r => <OwnerChip owner={r.owner} /> },
+    { id: 'typeCode', header: tx(itemMessages.type), size: COLUMN_SIZE[lang].type, sortable: false, filter: specs.typeCode, filterPinned: 2, exportValue: r => itemTypeText(r.typeCode, lang), cell: r => <TypeBadge code={r.typeCode} /> },
+    { id: 'verificationState', header: tx(itemMessages.verification), size: COLUMN_SIZE[lang].verification, sortable: false, filter: specs.verificationState, filterPinned: 3, exportValue: r => stateLabel('verification', r.verificationState, lang), cell: r => <StateBadge axis="verification" value={r.verificationState} /> },
+    { id: 'processingState', header: tx(itemBadgeMessages.axis.processing), size: COLUMN_SIZE[lang].processing, sortable: false, filter: specs.processingState, filterPinned: 4, exportValue: r => stateLabel('processing', r.processingState, lang), cell: r => <StateBadge axis="processing" value={r.processingState} /> },
+    { id: 'updatedAt', header: tx(itemMessages.updatedAt), size: 172, cell: r => <span className="tabular whitespace-nowrap">{instantText(r.updatedAt)}</span> },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `href` only reads `linkTo`, which is stable per route
-  ], [linkTo]);
+  ], [lang, linkTo, specs, tx]);
   const fields = useMemo<TableFilterField[]>(() => [
-    ...(Object.keys(FIELD_PINNED) as (keyof typeof FIELD_PINNED)[]).map(id => ({ id, label: { ko: FIELD_NAME[id], en: id }, spec: SPECS[id]!, pinned: FIELD_PINNED[id] })),
-    ...(ownerModels.length > 0 ? [{ id: 'ownerModelId', label: { ko: FIELD_NAME.ownerModelId, en: 'ownerModelId' }, spec: specs['ownerModelId']!, pinned: 6 }] : []),
+    ...(Object.keys(FIELD_PINNED) as (keyof typeof FIELD_PINNED)[]).map(id => ({ id, label: FIELD_NAME[id], spec: specs[id]!, pinned: FIELD_PINNED[id] })),
+    ...(ownerModels.length > 0 ? [{ id: 'ownerModelId', label: FIELD_NAME.ownerModelId, spec: specs['ownerModelId']!, pinned: 6 }] : []),
   ], [ownerModels, specs]);
 
   if (invalid) return <TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} />;
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<PageResult<ItemRow>>> =>
     pages.fetch({ q: q === '' ? null : q, ...query } as CatalogPageParams, signal);
   return <PlatformDataTable<ItemRow>
-    title="기술 Item 목록" ariaLabel="기술 Item 목록" columns={columns} getRowId={r => r.id} filterKey={q}
+    title={tx(itemMessages.itemList)} ariaLabel={tx(itemMessages.itemList)} columns={columns} getRowId={r => r.id} filterKey={q}
     preferenceKey="log-knowledge-items:v1" pageSize={25} urlState={urlState} loadPage={loadPage} search={search}
     filterFields={fields} isRowMuted={isRowMuted}
-    rowAction={(r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={`${itemNoLabel(r.itemNo)} 열기`} text="열기" link={<PlatformLink href={href(r)} />} />}
+    rowAction={(r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={tx(itemMessages.openItem(itemNoLabel(r.itemNo)))} text={tx(modelsMessages.open)} link={<PlatformLink href={href(r)} />} />}
   />;
 }
 
@@ -113,6 +130,7 @@ function ItemTable({ q }: { q: string }) {
  * opens with the 발행 상태 filter at 발행됨 (the server's default made visible); archived items show, muted, only when the filter asks.
  */
 export default function ItemList() {
+  const { tx } = useI18n();
   const { pageParam, pageParams, setPage } = usePlatform();
   const q = pageParam('q') ?? '';
   const bare = pageParams('filter').length === 0 && pageParam('q') === null;
@@ -122,10 +140,10 @@ export default function ItemList() {
   const canWrite = can(ITEM_PUBLISH_PERMISSION);
   const creating = canWrite && pageParam('focus') === 'new';
   const owner = useOwnerPreset(creating ? pageParam('owner') : null);
-  return <PlatformPage description="모든 모델·SW 버전의 기술 Item을 찾습니다. Item마다 소유 대상은 하나입니다."
-    primaryAction={canWrite ? <Button type="button" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />새 기술 Item</Button> : undefined}>
-    {creating && owner.state === 'refused' && <PageKeyWarning sentences={['소유 대상(owner)이 활성 모델이 아니어서 비워 두었습니다. 목록에서 모델을 골라 주세요.']} onRecover={() => setPage({ owner: null })} />}
-    {creating && owner.state === 'failed' && <Callout tone="amber" title="소유 대상 확인 필요"><p role="alert">소유 대상(owner)을 확인하지 못했습니다.</p><Button variant="secondary" size="sm" onClick={owner.retry}>소유 대상 다시 확인</Button><Button variant="secondary" size="sm" onClick={() => setPage({ owner: null })}>소유 대상 직접 선택</Button></Callout>}
+  return <PlatformPage description={tx(itemMessages.listDescription)}
+    primaryAction={canWrite ? <Button type="button" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{tx(modelsMessages.newItem)}</Button> : undefined}>
+    {creating && owner.state === 'refused' && <PageKeyWarning sentences={[tx(itemMessages.ownerInactive)]} onRecover={() => setPage({ owner: null })} />}
+    {creating && owner.state === 'failed' && <Callout tone="amber" title={tx(itemMessages.ownerCheck)}><p role="alert">{tx(itemMessages.ownerCheckFailed)}</p><Button variant="secondary" size="sm" onClick={owner.retry}>{tx(itemMessages.retryOwner)}</Button><Button variant="secondary" size="sm" onClick={() => setPage({ owner: null })}>{tx(itemMessages.chooseOwnerManually)}</Button></Callout>}
     {creating && owner.state !== 'pending' && owner.state !== 'failed' && <ItemWriteDrawer target={{ mode: 'create', ownerModelId: owner.state === 'ok' ? owner.id : '' }} onClose={() => setPage({ focus: null, owner: null })} />}
     <ManagementLayout table={<ItemTable q={q} />} />
   </PlatformPage>;

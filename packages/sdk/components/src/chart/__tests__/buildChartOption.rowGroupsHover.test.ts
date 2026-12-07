@@ -9,6 +9,7 @@ import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { CHART_ECHARTS_THEME } from '../chartMarks';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { itemAt } from '../../itemAt';
 
 echarts.use([LineChart, BarChart, CustomChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 
@@ -44,11 +45,11 @@ const narrow = { chartWidth: 234, startAlign: true, valueLabels: 'both', totals,
 const itemTooltip: Input['itemTooltipText'] = (seriesId, x) => ({ category: x, detail: `${seriesId} ${x}` });
 
 const drawnTexts = (svg: string): DrawnText[] => [...svg.matchAll(/<text([^>]*)>([^<]*)<\/text>/g)].map(m => {
-  const tr = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(m[1]);
+  const tr = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(itemAt(m, 1));
   return {
     text: m[2]!,
-    x: Number(/(?:^| )x="([-\d.]+)"/.exec(m[1])?.[1] ?? tr?.[1]),
-    y: Number(/ y="([-\d.]+)"/.exec(m[1])?.[1] ?? tr?.[2]),
+    x: Number(/(?:^| )x="([-\d.]+)"/.exec(itemAt(m, 1))?.[1] ?? tr?.[1]),
+    y: Number(/ y="([-\d.]+)"/.exec(itemAt(m, 1))?.[1] ?? tr?.[2]),
   };
 });
 

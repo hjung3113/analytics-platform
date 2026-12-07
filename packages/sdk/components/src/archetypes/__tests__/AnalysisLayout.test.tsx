@@ -304,7 +304,7 @@ it('switches compact columns at every boundary on the same layout', () => {
     <AnalysisLayout density="compact" charts={['A', 'B', 'C'].map(id => ({ id, title: id, node: chart(id) }))} />
   </PlatformProvider></I18nProvider>);
   const grid = container.querySelector('[data-analysis-chart-grid]');
-  for (const [nextWidth, columns] of [[600, 1], [639, 1], [640, 2], [700, 2], [959, 2], [960, 3], [1000, 3], [1279, 3], [1280, 4], [1300, 4]]) {
+  for (const [nextWidth, columns] of [[600, 1], [639, 1], [640, 2], [700, 2], [959, 2], [960, 3], [1000, 3], [1279, 3], [1280, 4], [1300, 4]] as const) {
     setWidth(nextWidth);
     expect(grid).toHaveAttribute('data-columns', String(columns));
     expect(grid).toHaveAttribute('data-two-columns', 'false');

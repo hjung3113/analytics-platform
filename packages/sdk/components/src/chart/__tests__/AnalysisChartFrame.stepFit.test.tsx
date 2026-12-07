@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
+import { itemAt } from '../../itemAt';
 
 type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation?: 'vertical' }>>;
 
@@ -16,7 +17,7 @@ afterEach(cleanup);
 
 describe('opt-in line step and Y fit', () => {
   it.each(['end', 'start', 'middle'] as const)('passes step=%s to the real line without connecting missing spans', async step => {
-    render(frame({ series: [{ ...series[0], step }] }));
+    render(frame({ series: [{ ...itemAt(series, 0), step }] }));
     await screen.findByRole('img');
     expect(option().series.find(s => s.id === 'pressure')).toMatchObject({ step, connectNulls: false });
     expect(option().series.find(s => s.id === 'pressure')!.data[1]).toEqual([Date.parse('2026-11-02T00:00:00Z'), null]);
@@ -35,7 +36,7 @@ describe('opt-in line step and Y fit', () => {
     expect(option().yAxis.scale).toBeUndefined();
   });
   it('does not apply step to bar series', async () => {
-    render(frame({ series: [{ ...series[0], kind: 'bar', step: 'end' }] }));
+    render(frame({ series: [{ ...itemAt(series, 0), kind: 'bar', step: 'end' }] }));
     await screen.findByRole('img');
     expect(option().series.find(s => s.id === 'pressure')!.step).toBeUndefined();
   });

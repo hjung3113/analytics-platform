@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { I18nProvider } from '@ap/kernel';
 import { RelationEditor } from './ItemRelations';
 import type { RelationRow } from './itemRelationModel';
@@ -26,6 +27,42 @@ describe('confirmed collapsed Event relation editor', () => {
     fireEvent.click(screen.getByRole('button', { name: '입력 접기' }));
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.getByRole('group', { name: '관계 1' }).textContent).toContain('보다 나중에 일어남');
+  });
+  it('puts the named collapse icon beside Remove and returns focus to Edit', () => {
+    render(<Harness />);
+    const edit = screen.getByRole('button', { name: '관계 1 수정' });
+    fireEvent.click(edit);
+    const collapse = screen.getByRole('button', { name: '입력 접기' });
+    expect(collapse.closest('legend')).toBe(screen.getByRole('button', { name: '관계 1 빼기' }).closest('legend'));
+    expect(collapse.getAttribute('aria-label')).toBe('입력 접기');
+    fireEvent.click(collapse);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '관계 1 수정' }));
+  });
+  it('shows the collapse label on hover and Tab, then collapses on Enter and focuses Edit', async () => {
+    render(<Harness />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '관계 1 수정' }));
+    const collapse = screen.getByRole('button', { name: '입력 접기' });
+
+    await user.hover(collapse);
+    expect(collapse.getAttribute('title')).toBe('입력 접기');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    await user.unhover(collapse);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    const remove = screen.getByRole('button', { name: '관계 1 빼기' });
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(collapse);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(remove);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    await user.tab();
+    expect(document.activeElement).toBe(collapse);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('입력 접기');
+
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: '입력 접기' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '관계 1 수정' }));
   });
   it('adds, edits a free key by keyboard and removes a row', () => {
     render(<Harness initial={[]} />);

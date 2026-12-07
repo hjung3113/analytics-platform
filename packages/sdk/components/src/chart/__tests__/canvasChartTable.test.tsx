@@ -7,6 +7,7 @@ import { LaneTimeline } from '../LaneTimeline';
 import { useImageActionGate } from '../ChartImageCopyButton';
 import { OrderedIntervalTrack } from '../OrderedIntervalTrack';
 import { exportRegistry } from './test-support';
+import { itemAt } from '../../itemAt';
 
 // #2792: the canvas charts get the Frame tool row's `표로 보기` and `내보내기` (one row per interval: lane, start, end, state, length).
 const H = 3_600_000;
@@ -124,7 +125,7 @@ describe('LaneTimeline table and export (#2792)', () => {
     expect((await readCsv(csv[0])).slice(2)).toEqual(['Far,+010000-01-01T12:34:56.789,+010000-01-01T12:34:56.790,,1', "'=Past,-000001-01-01T00:00:00.000,-000001-01-01T00:00:00.000,,0"]);
     // The table keeps the seconds of an extended year (C10).
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-    expect(rows()[0].slice(1, 3)).toEqual(['+010000-01-01 12:34:56', '+010000-01-01 12:34:56']);
+    expect(rows()[0]?.slice(1, 3)).toEqual(['+010000-01-01 12:34:56', '+010000-01-01 12:34:56']);
   });
 
   it('downloads under the same Korean name the result text gives (C5)', async () => {
@@ -208,17 +209,17 @@ describe('OrderedIntervalTrack export (#2792)', () => {
     bare(<OrderedIntervalTrack {...track} onRangeRequest={onRangeRequest} exportActions={{ exportAllowed: true }} />);
     await waitFor(() => expect(onRangeRequest).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: '내보내기' })).toBeNull();
-    await act(async () => { pending[0].resolve(track.items); });
+    await act(async () => { pending[0]?.resolve(track.items); });
     expect(screen.getByRole('button', { name: '내보내기' })).toBeTruthy();
     // Zoom in: the previous answer belongs to the wider range, so no CSV until the new range answers.
     fireEvent.click(screen.getByRole('button', { name: '확대' }));
     await waitFor(() => expect(onRangeRequest).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('button', { name: '내보내기' })).toBeNull();
-    await act(async () => { pending[1].reject(new Error('down')); });
+    await act(async () => { pending[1]?.reject(new Error('down')); });
     expect(screen.queryByRole('button', { name: '내보내기' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(onRangeRequest).toHaveBeenCalledTimes(3));
-    await act(async () => { pending[2].resolve([{ id: '3', laneKey: 'a', orderStart: 40, orderEnd: 45, state: 'ok', label: 'mid' }]); });
+    await act(async () => { pending[2]?.resolve([{ id: '3', laneKey: 'a', orderStart: 40, orderEnd: 45, state: 'ok', label: 'mid' }]); });
     exportCsv();
     expect((await readCsv(csv[0])).slice(2)).toEqual(['A,mid,40,45,완료,5']);
   });
@@ -228,7 +229,7 @@ describe('OrderedIntervalTrack export (#2792)', () => {
     const view = (state?: { kind: 'forbidden'; title: string }) => <I18nProvider><OrderedIntervalTrack {...track} state={state} onRangeRequest={onRangeRequest} exportActions={{ exportAllowed: true }} /><Probe /></I18nProvider>;
     const { rerender } = render(view());
     await waitFor(() => expect(onRangeRequest).toHaveBeenCalledTimes(1));
-    await act(async () => { pending[0](track.items); });
+    await act(async () => { itemAt(pending, 0)(track.items); });
     expect(screen.getByRole('button', { name: '내보내기' })).toBeTruthy();
     rerender(view({ kind: 'forbidden', title: '권한 없음' }));
     expect(screen.queryByRole('button', { name: '내보내기' })).toBeNull();
@@ -236,7 +237,7 @@ describe('OrderedIntervalTrack export (#2792)', () => {
     expect(seen[0]).toBe(false);
     await waitFor(() => expect(onRangeRequest).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('button', { name: '내보내기' })).toBeNull();
-    await act(async () => { pending[1]([{ id: '9', laneKey: 'a', orderStart: 50, orderEnd: 52, state: 'ok', label: 'new' }]); });
+    await act(async () => { itemAt(pending, 1)([{ id: '9', laneKey: 'a', orderStart: 50, orderEnd: 52, state: 'ok', label: 'new' }]); });
     exportCsv();
     expect((await readCsv(csv[0])).slice(2)).toEqual(['A,new,50,52,완료,2']);
   });
@@ -252,7 +253,7 @@ describe('OrderedIntervalTrack export (#2792)', () => {
     rerender(trackView({ exportActions: { exportAllowed: false } })); rerender(trackView({}));
     expect(screen.queryByText('Track.csv 내보냄')).toBeNull();
     await exportedTrack();
-    rerender(trackView({ items: [track.items[0]] }));
+    rerender(trackView({ items: [itemAt(track.items, 0)] }));
     expect(screen.queryByText('Track.csv 내보냄')).toBeNull();
   });
 
@@ -261,13 +262,13 @@ describe('OrderedIntervalTrack export (#2792)', () => {
     const view = (domain: [number, number]) => <I18nProvider><OrderedIntervalTrack {...track} domain={domain} initialView={[0, 100]} onRangeRequest={onRangeRequest} exportActions={{ exportAllowed: true }} /><Probe /></I18nProvider>;
     const { rerender } = render(view([0, 100]));
     await waitFor(() => expect(onRangeRequest).toHaveBeenCalledTimes(1));
-    await act(async () => { pending[0](track.items); });
+    await act(async () => { itemAt(pending, 0)(track.items); });
     expect(screen.getByRole('button', { name: '내보내기' })).toBeTruthy();
     seen.length = 0; rerender(view([0, 200]));
     expect(seen[0]).toBe(false);
     await waitFor(() => expect(onRangeRequest).toHaveBeenCalledTimes(2));
-    expect(onRangeRequest.mock.calls[1].slice(0, 2)).toEqual([0, 100]);
-    await act(async () => { pending[1]([{ id: '7', laneKey: 'a', orderStart: 60, orderEnd: 61, state: 'ok', label: 'wide' }]); });
+    expect(onRangeRequest.mock.calls[1]?.slice(0, 2)).toEqual([0, 100]);
+    await act(async () => { itemAt(pending, 1)([{ id: '7', laneKey: 'a', orderStart: 60, orderEnd: 61, state: 'ok', label: 'wide' }]); });
     exportCsv();
     expect((await readCsv(csv[0])).slice(2)).toEqual(['A,wide,60,61,완료,1']);
   });
@@ -321,10 +322,10 @@ describe('OrderedIntervalTrack export (#2792)', () => {
   it('keeps a fractional length in an integer domain (C7)', () => {
     bare(<OrderedIntervalTrack {...track} domain={[0, 10]} items={[{ id: 'f', laneKey: 'a', orderStart: 1, orderEnd: 1.25, state: 'ok', label: 'short' }]} />);
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-    expect(rows()[0].at(-1)).toBe('0.25');
+    expect(rows()[0]?.at(-1)).toBe('0.25');
     cleanup();
     bare(<OrderedIntervalTrack {...track} domain={[0, 10]} items={[{ id: 't', laneKey: 'a', orderStart: 0, orderEnd: 1e-7, state: 'ok', label: 'tiny' }]} />);
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-    expect(rows()[0].at(-1)).toBe('1e-7');
+    expect(rows()[0]?.at(-1)).toBe('1e-7');
   });
 });

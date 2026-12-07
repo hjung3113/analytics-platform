@@ -5,6 +5,16 @@ export const OUTCOME_OPEN_CONDITIONS = { ko: '조건 열기', en: 'Open conditio
 
 /** Component SDK UI copy (docs/06 §23): domain values and identifiers stay untranslated. */
 export const COMPONENTS_MESSAGES = {
+  statusChangeTrigger: { ko: '상태 변경', en: 'Change status' },
+  statusChangeTarget: { ko: '변경할 상태', en: 'New status' },
+  statusChangeReason: { ko: '결정 사유 (한 줄)', en: 'Reason (one line)' },
+  statusChangeReasonRequired: { ko: '결정 사유를 입력해 주세요.', en: 'Enter a reason.' },
+  statusChangeConflict: {
+    ko: '다른 사람이 먼저 상태를 바꿨습니다. 새로 고친 뒤 다시 시도하세요.',
+    en: 'Someone else changed the status. Refresh and try again.',
+  },
+  statusChangeError: { ko: '상태를 변경하지 못했습니다. 다시 시도하세요.', en: 'Could not change the status. Try again.' },
+
   // The value leads: the line truncates at its end, and the comparison base must stay visible (#2743 ②).
   statComparisonPrior: { ko: '이전 {value} · 전기 대비', en: 'Prior {value} · vs. prior period' },
   statComparisonNoChange: { ko: '변화 없음', en: 'No change' },
@@ -321,6 +331,8 @@ export const COMPONENTS_MESSAGES = {
   chartAnnotatePickScope: { ko: '주석은 사이트(Scope)를 선택한 뒤 남길 수 있습니다', en: 'Pick a site (Scope) to annotate' },
   chartAnnotateBrushFirst: { ko: '구간 선택으로 구간을 먼저 선택하세요', en: 'Brush a range first' },
   chartMore: { ko: '더보기', en: 'More' },
+  chartMoreFor: { ko: '{title} 더보기', en: 'More for {title}' },
+  chartMoreDialogFor: { ko: '{title} 더보기 메뉴', en: 'More actions for {title}' },
   chartHideDataTable: { ko: '데이터 표 숨기기', en: 'Hide data table' },
   chartShowSameDataTable: { ko: '같은 데이터를 표로 보기', en: 'Show same data as table' },
   chartLocalStateNote: {

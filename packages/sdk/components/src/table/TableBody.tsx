@@ -7,6 +7,7 @@ import { cn, Skeleton } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { MATRIX_TONE_CLASS } from '../matrix/tones';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
+import { itemAt } from '../itemAt';
 import type { PlatformColumn, PlatformDataTableProps, TableCell } from './PlatformDataTable';
 import { useColumnResize } from './useColumnResize';
 import { VirtualRows, type VirtualRowsHandle } from './VirtualRows';
@@ -245,7 +246,7 @@ export function TableBody<T>({
         {showOutcome ? outcomeContent :
         // eslint-disable-next-line shadcn/no-inline-styles -- table width is the total column size computed at runtime
         <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={groupedItems || p.externalPagination ? -1 : total + headerRowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
-          <VirtualRows count={items.length} getKey={index => items[index].key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle}
+          <VirtualRows count={items.length} getKey={index => itemAt(items, index).key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle}
             onLayout={onGridLayout}
             renderHeader={mounted => <div role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
               {columnHeaders}
@@ -255,7 +256,7 @@ export function TableBody<T>({
             renderItems={(mountedItems, measure, mounted) => {
               const tabStops = tabStopsFor(mounted);
               return mountedItems.map(item => {
-              const entry = items[item.index];
+              const entry = itemAt(items, item.index);
               if (entry.kind === 'group') {
                 // Layout from the DISPLAYED order (left-pinned, centre, right-pinned — as header and row cells): the leading label cell stops before the first subtotal column, so every subtotal stays under its own column.
                 const displayed = [...table.getLeftVisibleLeafColumns(), ...table.getCenterVisibleLeafColumns(), ...table.getRightVisibleLeafColumns()];

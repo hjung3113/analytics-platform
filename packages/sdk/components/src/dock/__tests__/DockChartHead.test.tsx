@@ -11,6 +11,7 @@ import { WorkspaceGroupActions } from '../../workspace/WorkspaceGroupActions';
 import { group, installResizeObserver, mountDock } from './harness';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayout } from '../DockLayout';
+import { itemAt } from '../../itemAt';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
@@ -49,12 +50,12 @@ it('puts the title, view options and actions in a single pane head with a stable
   const tools = within(head);
   const table = await tools.findByRole('button', { name: '표로 보기' });
   const maximize = await tools.findByRole('button', { name: '패널 a 최대화' });
-  const more = tools.getByRole('button', { name: '더보기' });
+  const more = tools.getByRole('button', { name: / 더보기$/ });
   const order = () => [table, maximize, more].map(button => Array.from(head.querySelectorAll<HTMLElement>('button')).indexOf(button));
   const before = order();
   expect(before[0]).toBeGreaterThanOrEqual(0);
-  expect(before[1]).toBe(before[0] + 1);
-  expect(before[2]).toBe(before[1] + 1);
+  expect(before[1]).toBe(itemAt(before, 0) + 1);
+  expect(before[2]).toBe(itemAt(before, 1) + 1);
   expect(tools.getByRole('button', { name: 'Stack mode' })).toBeVisible();
   expect(tools.getByRole('button', { name: '차트 설명' })).toBeVisible();
   const reveal = head.querySelector('[data-dock-chart-tools]')!;
@@ -96,18 +97,18 @@ it('opens the combined More from the pane tab and lets keyboard users select a l
   mount(undefined, onMaximize);
   const tab = await screen.findByRole('tab', { name: '패널 a' });
   const head = within(tab.closest<HTMLElement>('.dv-tabs-and-actions-container')!);
-  expect(await head.findAllByRole('button', { name: '더보기' })).toHaveLength(1);
+  expect(await head.findAllByRole('button', { name: / 더보기$/ })).toHaveLength(1);
   expect(head.queryByRole('button', { name: '패널 a 동작' })).toBeNull();
   expect(head.getByRole('button', { name: '차트 설명' })).toHaveAccessibleDescription(/Chart description 클릭으로 선택.*구간 선택을 켠 뒤 끌기/);
   act(() => { tab.focus(); });
   await user.keyboard('{Shift>}{F10}{/Shift}');
-  const popup = await screen.findByRole('dialog', { name: '더보기' });
+  const popup = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   const point = within(popup).getByRole('combobox', { name: '차트 지점 선택' });
   await waitFor(() => { expect(point).toHaveFocus(); });
   await user.keyboard('{Escape}');
   await waitFor(() => { expect(tab).toHaveFocus(); });
   await user.keyboard('{ContextMenu}');
-  const reopened = await screen.findByRole('dialog', { name: '더보기' });
+  const reopened = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   const layout = within(reopened).getByRole('group', { name: '배치' });
   const maximize = within(layout).getByRole('button', { name: '패널 a 최대화' });
   await waitFor(() => { expect(within(reopened).getByRole('combobox')).toHaveFocus(); });
@@ -284,7 +285,7 @@ describe('when the first chart replaces the pane action trigger (#3095)', () => 
     const head = await mountLoading();
     act(() => { head.getByRole('button', { name: '패널 a 동작' }).focus(); });
     act(() => { setLoaded(true); });
-    await waitFor(() => expect(head.getByRole('button', { name: '더보기' })).toHaveFocus());
+    await waitFor(() => expect(head.getByRole('button', { name: / 더보기$/ })).toHaveFocus());
     expect(head.queryByRole('button', { name: '패널 a 동작' })).toBeNull();
   });
 
@@ -296,7 +297,7 @@ describe('when the first chart replaces the pane action trigger (#3095)', () => 
     const item = await screen.findByRole('menuitem', { name: '패널 a 최대화' });
     await waitFor(() => expect(document.activeElement?.closest('[role="menu"]')).toContainElement(item));
     act(() => { setLoaded(true); });
-    await waitFor(() => expect(head.getByRole('button', { name: '더보기' })).toHaveFocus());
+    await waitFor(() => expect(head.getByRole('button', { name: / 더보기$/ })).toHaveFocus());
   });
 
   it('leaves focus where the user moved it before the swap', async () => {
@@ -306,7 +307,7 @@ describe('when the first chart replaces the pane action trigger (#3095)', () => 
     act(() => { paneTool.focus(); });
     act(() => { setLoaded(true); });
     await screen.findByRole('region', { name: 'Trend' });
-    await waitFor(() => expect(head.getByRole('button', { name: '더보기' })).toBeInTheDocument());
+    await waitFor(() => expect(head.getByRole('button', { name: / 더보기$/ })).toBeInTheDocument());
     expect(paneTool).toHaveFocus();
   });
 });

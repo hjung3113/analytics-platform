@@ -29,6 +29,7 @@ const readParams: Record<string, Record<string, unknown>> = {
   'logLifecycle.validationIssues': { projectId: ID },
   'logLifecycle.validationIssueDetail': { issueId: ID },
   'logLifecycle.validationIssueThread': { issueId: ID },
+  'logLifecycle.validationIssueActivity': { issueId: ID },
   'logLifecycle.validationIssueHistory': { issueId: ID },
   'logLifecycle.roundDiscussion': { roundId: ID },
 };

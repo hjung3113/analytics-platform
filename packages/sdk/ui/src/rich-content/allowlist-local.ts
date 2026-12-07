@@ -22,6 +22,7 @@ export const UI_SURFACES = [
   'reporter-reply',
   'public-update',
   'internal-comment',
+  'comment',
 ] as const;
 export type UISurface = (typeof UI_SURFACES)[number];
 
@@ -187,6 +188,28 @@ export const UI_ALLOWLISTS: UIAllowlists = {
     maxNodes: 5000,
     maxMarks: 1000,
   },
+
+  // Formatting of `internal-comment` without `mention` and `attachmentRef` (#3763).
+  'comment': {
+    nodes: new Set([
+      'doc', 'paragraph', 'text',
+      'codeBlock',
+      'bulletList', 'orderedList', 'listItem',
+    ]),
+    leafNodes: new Set<string>(),
+    marks: new Set(['bold', 'italic', 'code', 'link']),
+    nodeAttrs: {
+      codeBlock: {
+        language: { kind: 'string', maxLen: 32, nullable: true, required: false },
+      },
+    },
+    markAttrs: { link: linkMarkAttrs },
+    allowedLinkSchemes: HTTP_ONLY,
+    maxTextBytes: 50 * 1024,
+    maxDepth: 32,
+    maxNodes: 5000,
+    maxMarks: 1000,
+  },
 };
 
 export const UI_SURFACE_EXTENSION_CAPABILITIES: UISurfaceExtensionCapabilities = {
@@ -196,6 +219,7 @@ export const UI_SURFACE_EXTENSION_CAPABILITIES: UISurfaceExtensionCapabilities =
   'reporter-reply': ['bold', 'italic', 'link', 'attachmentRef'],
   'public-update': ['bold', 'italic', 'list'],
   'internal-comment': ['bold', 'italic', 'code', 'list', 'link', 'mention', 'attachmentRef'],
+  'comment': ['bold', 'italic', 'code', 'list', 'link'],
 };
 
 export function getExtensionsForSurface(

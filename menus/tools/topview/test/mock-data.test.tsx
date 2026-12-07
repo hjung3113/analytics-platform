@@ -30,6 +30,10 @@ it('discovers the synthetic sample window and a second equipment without data', 
   ] });
 });
 
+it('refuses to build a mock context for an invalid EquipmentID', () => {
+  expect(() => eqvMockContext('eq-other')).toThrow(new RangeError('equipmentId must be a valid EquipmentID'));
+});
+
 it('the generated data matches what the generator writes now', () => {
   const committed = readFileSync('src/mock-data/cluster-single.generated.ts', 'utf8');
   expect(execFileSync('node', ['scripts/gen-mock-data.mjs', '--stdout'], { encoding: 'utf8' })).toBe(committed);
@@ -37,6 +41,10 @@ it('the generated data matches what the generator writes now', () => {
 
 describe('eqvMockEvents', () => {
   const window = { equipmentId: EQV_MOCK_EQUIPMENT, ...EQV_MOCK_WINDOW };
+
+  it('refuses to build a mock batch for an invalid EquipmentID', () => {
+    expect(() => eqvMockEvents({ ...window, equipmentId: 'eq-other' })).toThrow(new RangeError('equipmentId must be a valid EquipmentID'));
+  });
 
   it('pages the fixture in Record Sequence order and repeats no issue', () => {
     const first = eqvMockEvents(window);
@@ -73,7 +81,7 @@ describe('eqvMockEvents', () => {
   });
 
   it('answers another equipment with one empty page under its own id', () => {
-    expect(eqvMockEvents({ ...window, equipmentId: 'eq-other' })).toMatchObject({ equipmentId: 'eq-other', occurrences: [], issues: [], from: batch.from });
+    expect(eqvMockEvents({ ...window, equipmentId: 'eqother' })).toMatchObject({ equipmentId: 'eqother', occurrences: [], issues: [], from: batch.from });
   });
 
   it('returns no occurrences after the fixture watermark and keeps that watermark', () => {

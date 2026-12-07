@@ -8,6 +8,7 @@ import { brushOptions } from '../analysisChartShared';
 import { paretoData, scatterData } from '../analysisChartKinds';
 import { topNData } from '../topNBar';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { itemAt } from '../../itemAt';
 
 // Hover, selection and range marks share one look on every chart (#2736); the numbers live in chartMarks.ts.
 type Datum = { itemStyle?: Record<string, unknown>; emphasis?: { itemStyle?: Record<string, unknown> } };
@@ -52,7 +53,7 @@ it('draws the selection label once, in the selection colour with no text outline
   const overlay = vertical({ selection: { from: 'R1', to: 'R2' } }).series.find(s => s.markArea)!;
   expect(overlay.markArea!.data).toHaveLength(1);
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice; the card surface keeps the text readable.
-  expect(overlay.markArea!.data[0][0]).toMatchObject({
+  expect(overlay.markArea!.data[0]?.[0]).toMatchObject({
     name: '선택',
     label: { position: 'insideBottom', color: 'sel', textBorderWidth: 0, backgroundColor: palette.labelSurface },
   });
@@ -60,7 +61,7 @@ it('draws the selection label once, in the selection colour with no text outline
 
 it('draws every range band in the selection colour at 10%', () => {
   const overlay = vertical({ selection: { from: 'R1', to: 'R2' } }).series.find(s => s.markArea)!;
-  expect(overlay.markArea!.data[0][0].itemStyle!.opacity).toBe(0.1);
+  expect(overlay.markArea!.data[0]?.[0].itemStyle!.opacity).toBe(0.1);
   expect(rangeBandFill('rgb(1,2,3)')).toBe('rgba(1,2,3,0.1)');
   const brush = (brushOptions() as { brush: { brushStyle: { color: string; borderColor: string } } }).brush.brushStyle;
   expect(brush.color).toMatch(/^rgba\(.+,0\.1\)$/);
@@ -71,7 +72,7 @@ it('rings selected category marks at 1.5px on scatter, Pareto and Top N', () => 
   expect(selectionRing(true)).toBe(1.5);
   expect(selectionRing(false)).toBe(0);
   const keys = (p: { seriesKeys: (string | undefined)[][] }) => p.seriesKeys.flat().filter((k): k is string => k !== undefined);
-  const ring = (option: unknown, index = 0) => ((option as { series: { data: Datum[] }[] }).series[index].data[0].itemStyle!.borderWidth);
+  const ring = (option: unknown, index = 0) => (itemAt(itemAt((option as { series: { data: Datum[] }[] }).series, index)?.data, 0).itemStyle!.borderWidth);
   const scatter = scatterData({ kind: 'scatter', points: [{ id: 'a', x: 1, y: 2 }], xLabel: 'X', yLabel: 'Y', xUnit: 's' }, 'en', 'ea');
   expect(ring(scatter.option(keys(scatter)))).toBe(1.5);
   const pareto = paretoData({ kind: 'pareto', items: [{ id: 'a', label: 'A', value: 2 }, { id: 'b', label: 'B', value: 1 }] }, 'en', 's');

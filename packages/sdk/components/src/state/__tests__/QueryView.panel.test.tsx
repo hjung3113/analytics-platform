@@ -7,6 +7,7 @@ import type { ApiResponse } from '@ap/contracts';
 import { QueryView } from '../../StateView';
 import { OutcomeBanners, OutcomeScope } from '../../filters/OutcomeScope';
 import { QueryBarStatusContext } from '../../filters/QueryBarStatus';
+import { itemAt } from '../../itemAt';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -227,7 +228,7 @@ it('names panels in one shared banner, moves focus, and retries individually or 
   fireEvent.click(within(banner).getByRole('button', { name: '표' }));
   const table = screen.getByRole('region', { name: '표' });
   expect(table).toHaveFocus();
-  fireEvent.click(within(table).getAllByRole('button', { name: '다시 시도' })[0]);
+  fireEvent.click(itemAt(within(table).getAllByRole('button', { name: '다시 시도' }), 0));
   expect(second.refetch).toHaveBeenCalledOnce();
   expect(first.refetch).not.toHaveBeenCalled();
   fireEvent.click(within(banner).getByRole('button', { name: '모두 다시 시도' }));
