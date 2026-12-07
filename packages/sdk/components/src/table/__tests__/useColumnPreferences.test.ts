@@ -22,6 +22,12 @@ describe('column preference writes (#823)', () => {
     expect(written).not.toHaveBeenCalled();
   });
 
+  it('reads each stored left pin once, in first occurrence order', () => {
+    localStorage.setItem('t', JSON.stringify({ pinning: { left: ['b', 'a', 'b', null, 'c', 'a'], right: ['_action', '_action'] } }));
+    const { result } = renderHook(() => useColumnPreferences('t'));
+    expect(result.current.preferences.pinning).toEqual({ left: ['b', 'a', 'c'], right: [] });
+  });
+
   it('reads each browser key on reuse and keeps edits under that key (#2028 SHE-10)', () => {
     localStorage.setItem('b', JSON.stringify({ sizing: { b: 160 }, visibility: { b: false }, order: ['b'], pinning: { left: ['b'] } }));
     const { result, rerender } = renderHook(({ key }) => useColumnPreferences(key), { initialProps: { key: 'a' } });
