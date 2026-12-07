@@ -12,6 +12,9 @@ import { itemAt } from '../../itemAt';
 
 echarts.use([BarChart, GridComponent, MarkLineComponent, TooltipComponent, SVGRenderer]);
 
+// Load the renderer with the test file so chart mount does not pay for the cold import.
+await import('../EChartImpl');
+
 /** A narrow panel whose drawn plot cannot hold five tick labels at the Frame's 64px pitch. */
 const NARROW_WIDTH = 260;
 const WIDE = 900;
@@ -68,7 +71,7 @@ function drawnXLabels(chart: ChartLike) {
 
 it('draws no overlapping x-axis tick labels in a narrow panel (#3467)', async () => {
   render(<I18nProvider><AnalysisChart chartId="topn-ticks" title="Ranking" unit="s" spec={spec} /></I18nProvider>);
-  // ECharts loads as its own chunk; the instance exists once its plot is mounted.
+  await act(() => vi.dynamicImportSettled());
   await waitFor(() => { expect(state.charts.at(-1)?.getWidth()).toBe(NARROW_WIDTH); });
   const chart = state.charts.at(-1)!;
   // The first option is laid out before the width is measured; the fitted one follows it.
@@ -114,6 +117,7 @@ const splitOf = () => { const { splitNumber } = state.options.at(-1)!.xAxis; ret
 async function mountAt(width: number, spec: TopNBarSpec) {
   state.width = width;
   const view = render(<I18nProvider><AnalysisChart chartId="topn-ticks-engine" title="Ranking" unit="s" spec={spec} /></I18nProvider>);
+  await act(() => vi.dynamicImportSettled());
   await waitFor(() => { expect(state.options.length).toBeGreaterThan(0); });
   await settle();
   return view;

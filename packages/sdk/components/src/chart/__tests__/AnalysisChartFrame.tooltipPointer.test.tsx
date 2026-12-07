@@ -35,6 +35,9 @@ vi.mock('echarts/core', async importOriginal => {
 });
 echarts.use([SVGRenderer]);
 
+// Load the renderer with the test file so chart mount does not pay for the cold import.
+await import('../EChartImpl');
+
 // As in chartTooltipConfine, enable the actual ECharts/zrender browser event pipeline in jsdom.
 const require = createRequire(import.meta.url);
 const env = (await import(pathToFileURL(require.resolve('zrender/lib/core/env.js', { paths: [require.resolve('echarts')] })).href)).default as { node: boolean };
@@ -73,7 +76,8 @@ async function mount(series: ChartSeries[], extra?: Partial<AnalysisChartFramePr
     </DeclaredQueryPanelContext.Provider></I18nProvider>
   );
   const view = render(tree(HEIGHT));
-  const root = await screen.findByRole('img', { name: /^Fit:/ });
+  await act(() => vi.dynamicImportSettled());
+  const root = screen.getByRole('img', { name: /^Fit:/ });
   // The named image commits before the lazily loaded EChartImpl's mount effect creates the engine; under load the query resolves in between (#3577).
   await waitFor(() => expect(engines[0]).toBeDefined());
   const chart = engines[0]!;
