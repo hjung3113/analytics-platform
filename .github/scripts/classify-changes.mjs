@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { releasePackages } from '../../tooling/sdk/sdk-exports.mjs';
 
 export const DOCS_ONLY = /(\.md$|^\.agents\/)/;
-// Markdown that code or a test reads as input (#1884): a PR that changes only these must still run the tests, or main is the first to fail.
+// Markdown (or another docs-only path) that code or a test reads as input (#1884): a PR that changes only these must still run the tests, or main is the first to fail.
 // When a test or script starts reading another .md file, add its path here; the self-test checks each pattern still matches a tracked file.
 export const CODE_READS_MD = [
   /^(menus\/[^/]+\/[^/]+|platform\/[^/]+)\/CHANGELOG\.md$/, // tooling/gen-menu repo-invariants: first heading = package.json version
@@ -32,6 +32,8 @@ export const CODE_READS_MD = [
   /^docs\/architecture\/platform-api\/api\/log-knowledge\.md$/, // platform-api spec-tsv test: the log-knowledge API doc
   /^docs\/design\/features\/log-knowledge-hub\/design-v0\.6-candidate\.md$/, // platform-api spec-tsv test: the design's TSV section
   /^tooling\/sdk\/fixtures\/out-of-repo-assembly\/kit\/README\.md$/, // sdk-kit test: the README «둘째 메뉴» steps
+  /^\.github\/pull_request_template\.md$/, // pr-guard self-test: the template carries every fixed section (#3745)
+  /^\.agents\/conductor\/conductor\.json$/, // pr-guard self-test and review row: lanes.tier_full_regex (#3746); .agents/ is docs-only
 ];
 const docsOnly = (file) => DOCS_ONLY.test(file) && !CODE_READS_MD.some((pattern) => pattern.test(file));
 // Feature screen sources are bundled into the demo through the `@` alias; GLOSSARY.md feeds the site's banned-term check.
@@ -236,7 +238,7 @@ function selfTest() {
   check('pr: nested menu CHANGELOG (not a package root) → code=false', pr(['menus/mars/hw-time/docs/CHANGELOG.md']).code, F);
   check('pr: packages/sdk CHANGELOG (not read by code) → code=false', pr(['packages/sdk/CHANGELOG.md']).code, F);
   // Each pattern still matches a tracked file, so a moved file cannot silently fall out of the list.
-  const tracked = (() => { try { return lines(git(['ls-files', '*.md'], resolve(fileURLToPath(import.meta.url), '../../..'))); } catch { return null; } })();
+  const tracked = (() => { try { return lines(git(['ls-files', '*.md', '.agents/'], resolve(fileURLToPath(import.meta.url), '../../..'))); } catch { return null; } })();
   if (tracked) for (const pattern of CODE_READS_MD) check(`CODE_READS_MD ${pattern} matches a tracked file`, tracked.some((f) => pattern.test(f)), true);
   else { bad += 1; console.error('FAIL git ls-files unavailable for the CODE_READS_MD check'); }
   // #2002: every repo-root Markdown input a turbo.json declares ($TURBO_ROOT$/…*.md) is code input, so CODE_READS_MD must cover each
