@@ -187,7 +187,7 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 
 <!-- S, or «- 결과: <path or PR>» for the generated checks. -->
 
-- 결과: `src/pages/WaferRunCount.tsx`, `src/messages.ts`, `src/mock/index.test.ts`, `src/manifest.test.ts`, `apps/platform-web/src/__tests__/query/server-conformance.test.ts`(PARAMS), `apps/platform-web/src/__tests__/assembly/workspace-assembly.test.tsx`(그룹 순서)
+- 결과: `src/pages/WaferRunCount.tsx`, `src/messages.ts`, `src/mock/__tests__/index.test.ts`, `src/__tests__/manifest.test.ts`(생성기가 `src/` 바로 아래 만든 것을 옮김), `apps/platform-web/src/__tests__/query/server-conformance.test.ts`(PARAMS), `apps/platform-web/src/__tests__/assembly/workspace-assembly.test.tsx`(그룹 순서)
 
 ## 7. 모양 마무리
 
