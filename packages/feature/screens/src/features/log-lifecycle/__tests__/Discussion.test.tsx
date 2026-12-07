@@ -84,6 +84,24 @@ it('names the header jump by its action in every state, an empty issue list incl
   expect(jump.className).toContain('border-border-subtle');
   expect(screen.getByText('사람 등록 항목 없음')).toBeVisible();
 });
+it.each([
+  ['empty', () => page([]), '사람 등록 항목 없음'],
+  ['loading', () => state({ status: 'loading', data: null }), '불러오는 중…'],
+  ['failed', () => state({ status: 'error', data: null }), '데이터를 불러오지 못했습니다.'],
+  ['denied', () => state({ status: 'error', denied: true, data: null }), '읽기 권한이 없습니다. 관리자에게 요청해 주세요.'],
+] as const)('keeps the title, registration action and description ahead of the %s issue state', async (_, read, message) => {
+  setup({ canContribute: true, reads: { validationIssues: read } });
+  const issues = within(screen.getByRole('region', { name: '사람 등록 항목' }));
+  const heading = issues.getByRole('heading', { name: '사람 등록 항목' });
+  const register = issues.getByRole('button', { name: '항목 등록' });
+  const description = issues.getByText('사람이 등록한 관찰·검토 항목입니다. 규칙 결과·판정·Gate와 별개입니다.');
+  expect(heading.compareDocumentPosition(register)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(register.compareDocumentPosition(description)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(description.compareDocumentPosition(issues.getByText(message))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  register.focus();
+  await userEvent.setup().keyboard('{Enter}');
+  expect(screen.getByRole('dialog', { name: '항목 등록' })).toBeVisible();
+});
 it('moves keyboard focus to the issue table from the header', async () => {
   setup();
   screen.getByRole('button', { name: '사람 등록 항목으로 이동' }).focus();

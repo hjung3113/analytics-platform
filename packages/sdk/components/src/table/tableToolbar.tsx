@@ -158,6 +158,7 @@ type TableToolbarProps<T> = {
   className: string;
   children: ReactNode;
   summary: ReactNode;
+  pageControls: ReactNode;
   merged: boolean;
   controlsRef?: Ref<HTMLDivElement>;
   overflow: ReadonlySet<Collapsible>;
@@ -183,7 +184,7 @@ type TableToolbarProps<T> = {
 };
 
 export function TableToolbar<T>({
-  visible, toolbarRef, className, children, summary, merged, controlsRef, overflow, compact, columns,
+  visible, toolbarRef, className, children, summary, pageControls, merged, controlsRef, overflow, compact, columns,
   groupColumns, groupBy, changeGroup, tableSize, setTableSize, canExport, exporting, copying,
   exportNote, copyNote, selectedCount, copySelectionCount, allSelected, filteredCount, runExport, runCopy, onExportOpenChange,
 }: TableToolbarProps<T>) {
@@ -278,7 +279,7 @@ export function TableToolbar<T>({
       {children}
       <div className={cn('flex items-center gap-2', merged ? 'ml-auto min-w-0 max-w-full flex-wrap justify-end' : 'shrink-0')}>
         {summary}
-        {controlsRef ? <div ref={controlsRef} data-table-controls className="flex shrink-0 items-center gap-2">{toolbarActions}</div> : toolbarActions}
+        {controlsRef ? <div ref={controlsRef} data-table-controls className={cn('flex shrink-0 items-center gap-2', pageControls && 'max-w-full flex-wrap justify-end')}>{pageControls}{toolbarActions}</div> : toolbarActions}
       </div>
     </div>}
   </ColumnsPopoverStateProvider>;

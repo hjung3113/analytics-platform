@@ -176,6 +176,8 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const issueCursor = issueCursors.at(-1);
   const firstIssuePage = useCallback(() => setIssueCursors(old => old.length ? [] : old), []);
   const canContribute = props.canContribute === true;
+  const issueRegister = canContribute ? <Button variant="secondary" size="toolbar" onClick={() => { setGateOpen(false); setIssue(''); setIssueComposing(true); }}>{pageCopy.validationIssueRegister}</Button> : null;
+  const issueDescription = <p className="text-xs text-text-secondary">{pageCopy.validationIssuesDescription}</p>;
   const [closing, setClosing] = useState(false);
   const gateController = useGateController({ api, round: r, actorId: props.actorId });
   const defectsRef = useRef<HTMLDivElement | null>(null);
@@ -217,17 +219,16 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       <TabsContent value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
         {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">이 Round에 속한 요청이 아닙니다.</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={() => { setGateOpen(false); if (issue) setIssue(''); }} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">규칙 결과 없음 · {attemptId ? '선택한 시도는 완료된 결과가 없습니다.' : '완료된 시도가 아직 없습니다.'}</p>}</ReadView> : <p className="text-sm text-text-secondary">규칙 결과 없음 · 완료된 시도가 아직 없습니다.</p>}
         <div ref={defectsRef} role="region" aria-label={pageCopy.validationIssues} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:outline focus-visible:outline-focus-ring">
-          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-text-secondary">사람이 등록한 관찰·검토 항목입니다. 규칙 결과·판정·Gate와 별개입니다.</p>{canContribute ? <Button variant="secondary" size="toolbar" onClick={() => { setGateOpen(false); setIssue(''); setIssueComposing(true); }}>항목 등록</Button> : null}</div>
-          <IssueTablePage key={issueCursor ?? 'first'} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage} title={pageCopy.validationIssues}>{data => {
+          <IssueTablePage key={issueCursor ?? 'first'} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage} pageControls={issueRegister} description={issueDescription}>{data => {
             const next = data.nextCursor;
-            if (data.rows.length === 0 && !issueCursor && !next) return <Section title={pageCopy.validationIssues}><p role="status" className="text-xs text-text-secondary">사람 등록 항목 없음</p></Section>;
             const pagination = issueCursor || next ? <div className="flex items-center justify-end gap-2 text-xs">
               <span>{issueCursors.length + 1}페이지</span>
               <Button variant="secondary" size="toolbar" disabled={!issueCursor} onClick={() => setIssueCursors(old => old.slice(0, -1))}>이전</Button>
               <Button variant="secondary" size="toolbar" disabled={!next} onClick={() => { if (next) setIssueCursors(old => [...old, next]); }}>다음</Button>
             </div> : null;
             return ui.table({
-              title: pageCopy.validationIssues, compact: true, fill: true, preferenceKey: 'log-lifecycle-validation-issues', rows: data.rows,
+              title: pageCopy.validationIssues, compact: true, compactDescription: issueDescription, pageControls: issueRegister,
+              fill: true, preferenceKey: 'log-lifecycle-validation-issues', rows: data.rows,
               activeRowId: issue, summary: `${ISSUE_TOTAL_UNAVAILABLE} · 최근 활동순`, pagination, columns: defectColumns,
             });
           }}</IssueTablePage>

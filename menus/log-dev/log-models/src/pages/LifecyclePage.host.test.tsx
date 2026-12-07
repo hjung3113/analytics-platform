@@ -692,6 +692,43 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
   const dialog = () => element('[role="dialog"]');
   const commentBox = () => element('textarea[id^="comment-issue"]') as HTMLTextAreaElement;
 
+  it('puts issue registration and settings in the compact title row before the description and table', async () => {
+    try {
+      extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : undefined;
+      mount('', 0, 'round', [ISSUE_CONTRIBUTE]);
+      await waitFor(() => expect(text('합성 항목')).toBe(true));
+      const card = element('section[aria-label="사람 등록 항목"]');
+      const toolbar = element('[data-table-toolbar]', card);
+      expect(toolbar.firstElementChild?.querySelector('h2')?.textContent).toBe('사람 등록 항목');
+      const actions = toolbar.lastElementChild!;
+      const summary = element('[data-table-status-line]', actions);
+      const register = button('항목 등록', card);
+      const settings = element('button[aria-label="표 설정"]', actions);
+      expect(actions.contains(register)).toBe(true);
+      expect(summary.textContent).toContain('사람 등록 항목 집계 불가 · 최근 활동순');
+      expect(summary.compareDocumentPosition(register)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(register.compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect([register.tabIndex, settings.tabIndex]).toEqual([0, 0]);
+      const description = toolbar.nextElementSibling!;
+      expect(description.textContent).toBe('사람이 등록한 관찰·검토 항목입니다. 규칙 결과·판정·Gate와 별개입니다.');
+      const header = element('[role="columnheader"]', card);
+      expect(description.compareDocumentPosition(header)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    } finally { extraRead = null; }
+  });
+
+  it('opens the existing issue registration form from a populated issue table', async () => {
+    try {
+      extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : undefined;
+      mount('', 0, 'round', [ISSUE_CONTRIBUTE]);
+      await waitFor(() => expect(text('합성 항목')).toBe(true));
+      const issues = element('[role="region"][aria-label="사람 등록 항목"]');
+      click(button('항목 등록', issues));
+      await waitFor(() => expect(document.querySelector('#issue-title')).not.toBeNull());
+      expect(dialog().querySelector('#issue-body')).not.toBeNull();
+      expect(button('항목 등록', dialog()).type).toBe('submit');
+    } finally { extraRead = null; }
+  });
+
   it('registers without a rule, comments as another person, keeps the draft across tabs and pages the thread', async () => {
     const t = mountIssues();
     await waitFor(() => expect(text('사람 등록 항목 없음')).toBe(true));

@@ -143,3 +143,31 @@ it.each([false, true])('preserves caller pagination ownership with pageOwnedTool
   rerender(<HelperTable compact pageOwnedToolbar={pageOwnedToolbar} externalPagination={{ summary: '전체 건수 미확인', controls: null }} />);
   expect(pager).not.toBeInTheDocument();
 });
+
+function DescriptionTable({ compact, compactDescription }: Pick<PlatformDataTableProps<(typeof rows)[number]>, 'compact' | 'compactDescription'>) {
+  return <I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}>
+    <PlatformDataTable compact={compact} compactDescription={compactDescription} title="보조 목록" ariaLabel="보조 목록"
+      columns={columns} rows={rows} getRowId={row => row.id} preferenceKey="compact-frame-test" />
+  </PlatformProvider></I18nProvider>;
+}
+
+it('keeps the toolbar directly before the table body when the compact description is absent', async () => {
+  render(<DescriptionTable compact />);
+  const header = await screen.findByRole('columnheader', { name: 'ID' });
+  const toolbar = settings().closest('[data-table-toolbar]')!;
+  expect(toolbar.nextElementSibling).toContainElement(header);
+});
+
+it('puts the compact description immediately after the toolbar and before the column headers', async () => {
+  render(<DescriptionTable compact compactDescription={<p>목록 설명</p>} />);
+  const header = await screen.findByRole('columnheader', { name: 'ID' });
+  const toolbar = settings().closest('[data-table-toolbar]')!;
+  expect(toolbar.nextElementSibling).toContainElement(screen.getByText('목록 설명'));
+  expect(toolbar.nextElementSibling?.nextElementSibling).toContainElement(header);
+});
+
+it('ignores the compact description on the default frame', async () => {
+  render(<DescriptionTable compactDescription={<p>목록 설명</p>} />);
+  await screen.findByRole('columnheader', { name: 'ID' });
+  expect(screen.queryByText('목록 설명')).toBeNull();
+});
