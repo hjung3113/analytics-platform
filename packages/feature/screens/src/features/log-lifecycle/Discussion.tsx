@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
-import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
+import { type Action, type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
@@ -30,7 +30,7 @@ const EMPTY: Slot = { draft: {}, result: null };
  */
 export function useDiscussionController(api: LifecycleApi) {
   const actions: Record<string, Action> = {
-    validationIssueRegister: api.useAction('validationIssueRegister'), validationIssueComment: api.useAction('validationIssueComment'), roundDiscussionComment: api.useAction('roundDiscussionComment'),
+    validationIssueRegister: api.useAction('validationIssueRegister'), roundDiscussionComment: api.useAction('roundDiscussionComment'),
     validationIssueLinkOccurrence: api.useAction('validationIssueLinkOccurrence'), validationIssueLinkEvidence: api.useAction('validationIssueLinkEvidence'),
   };
   const actionsRef = useRef(actions);
@@ -134,10 +134,11 @@ function WriteFeedback({ controller, slotKey }: { controller: DiscussionControll
   return <div className="grid gap-2"><WriteError result={result} retryDisabled={busy} onRetry={() => controller.retry(slotKey)} />{result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}</div>;
 }
 
-export function CommentComposer({ controller, slotKey, action, input, label, disabled = false }: { controller: DiscussionController; slotKey: string; action: 'validationIssueComment' | 'roundDiscussionComment'; input: Params; label: string; disabled?: boolean }) {
+export function CommentComposer({ controller, slotKey, input, label, disabled = false }: { controller: DiscussionController; slotKey: string; input: Params; label: string; disabled?: boolean }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const { draft, result } = controller.slot(slotKey);
+  const action = 'roundDiscussionComment';
   const pending = controller.pending(action);
   const locked = lockedBy(result, pending) || disabled;
   const body = draft.body ?? '';
@@ -213,39 +214,8 @@ export function RoundDiscussion({ api, round, actorId, canContribute, controller
   const { tx } = useHostText();
   return <Section title={tx(discussionText.roundDiscussionTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
     <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem comment={c} actorId={actorId} />} />
-    {canContribute ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} action="roundDiscussionComment" input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} /> : null}
+    {canContribute ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} /> : null}
   </Section>;
-}
-
-function EvidenceLocations({ occurrence, round, onOpenSource }: { occurrence: IssueOccurrence; round: RoundDetail; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
-  const { tx } = useHostText();
-  if (occurrence.evidence.length === 0) return <p className="text-xs text-text-secondary">{tx(discussionText.noLinkedEvidence)}</p>;
-  return <ul className="grid gap-1 text-xs">{occurrence.evidence.map(e => {
-    const file = occurrence.roundId === round.id ? round.sampleSet.files.find(f => f.fileRef === e.fileRef) : undefined;
-    const mismatch = !!file && file.sha256 !== e.fileSha256;
-    return <li key={`${e.fileRef}:${e.line}:${e.fileSha256}`} className="flex flex-wrap items-center gap-2"><span className="break-all font-mono">{e.fileRef}:{e.line}</span>{mismatch ? <span className="text-text-warning-label">{tx(discussionText.hashMismatch)}</span> : null}{onOpenSource && file && !mismatch ? <Button variant="link" size="toolbar" onClick={() => onOpenSource(file.order, e.line)}>{tx(sharedText.openSource)}</Button> : <span className="text-text-muted">{occurrence.roundId === round.id ? tx(sharedText.sourceUnavailable) : tx(discussionText.otherRoundEvidence)}</span>}</li>;
-  })}</ul>;
-}
-const FIELD_TEXT: Record<string, HostText> = { title: sharedText.title, body: sharedText.description, expected: sharedText.expected, actual: sharedText.actual, repro: sharedText.repro };
-/** The issue drawer body: description, reference-only occurrences, its own thread and correction history. */
-export function IssueDetailBody({ api, round, issue, actorId, canContribute, controller, onOpenSource }: { api: LifecycleApi; round: RoundDetail; issue: ValidationIssueDetail; actorId: string; canContribute: boolean; controller: DiscussionController; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
-  const { lang, tx } = useHostText();
-  return <div className="grid min-w-0 gap-4 break-keep">
-    <p className="text-xs text-text-secondary">{tx(discussionText.reportedBy(actorLabel(issue.reporterActorId, actorId, lang)))}<FeatureTimestamp at={issue.createdAt} notation="feed" />{tx(issue.firstRoundId === round.id ? discussionText.reportedThisRound : discussionText.reportedOtherRound)}</p>
-    <dl className="grid gap-2 text-sm"><dt className="font-semibold">{tx(sharedText.description)}</dt><dd className="whitespace-pre-wrap break-words">{issue.body}</dd>{(['expected', 'actual', 'repro'] as const).map(key => issue[key] ? <div key={key} className="contents"><dt className="font-semibold">{FIELD_TEXT[key] ? tx(FIELD_TEXT[key]) : key}</dt><dd className="whitespace-pre-wrap break-words">{issue[key]}</dd></div> : null)}</dl>
-    <Section title={tx(discussionText.occurrencesTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.occurrencesDesc)}</p>
-      <CursorFeed<IssueOccurrence, ValidationIssueDetail> api={api} name="validationIssueDetail" params={{ issueId: issue.id }} label={tx(discussionText.occurrencesTitle)} empty={tx(discussionText.noOccurrences)} select={data => data.occurrences} render={o => <div className="grid gap-1 text-xs"><p>{o.roundId === round.id ? `Round ${round.seq}` : tx(discussionText.otherRound)} · {tx(o.ruleResultId ? discussionText.ruleLinked : discussionText.noRule)} · {actorLabel(o.linkerActorId, actorId, lang)} · <FeatureTimestamp at={o.createdAt} notation="feed" /></p><EvidenceLocations occurrence={o} round={round} onOpenSource={onOpenSource} /></div>} />
-    </Section>
-    <Section title={tx(discussionText.itemDiscussionTitle)}><CursorFeed<DiscussionComment> api={api} name="validationIssueThread" params={{ issueId: issue.id }} label={tx(discussionText.itemCommentsLabel)} empty={tx(discussionText.noItemComments)} render={c => <CommentItem comment={c} actorId={actorId} />} />
-      {canContribute ? <CommentComposer controller={controller} slotKey={`issue:${issue.id}`} action="validationIssueComment" input={{ issueId: issue.id }} label={tx(discussionText.itemCommentsLabel)} /> : null}</Section>
-    <Section title={tx(discussionText.correctionHistoryTitle)}><CursorFeed<IssueHistoryEvent> api={api} name="validationIssueHistory" params={{ issueId: issue.id }} label={tx(discussionText.correctionHistoryTitle)} empty={tx(discussionText.noCorrectionHistory)} render={e => { const fieldLabel = FIELD_TEXT[e.field]; return <div className="grid gap-1 text-xs"><p className="text-text-secondary">{tx(discussionText.fieldCorrected(fieldLabel ? tx(fieldLabel) : e.field))}{actorLabel(e.actorId, actorId, lang)} · <FeatureTimestamp at={e.createdAt} notation="feed" /></p><p className="whitespace-pre-wrap break-words text-sm">{e.body}</p></div>; }} /></Section>
-  </div>;
-}
-export function IssueDrawer({ api, ui, round, issueId, actorId, canContribute, controller, returnFocusRef, onClose, onOpenSource }: Pick<ScreenProps, 'api' | 'ui'> & { round: RoundDetail; issueId: string; actorId: string; canContribute: boolean; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
-  const { tx } = useHostText();
-  const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', { issueId, limit: ISSUE_LIMITS.pageDefault });
-  const title = detail.status === 'done' && detail.data?.projectId === round.projectId ? detail.data.title : tx(discussionText.issueDetailFallback);
-  return ui.drawer({ title, subtitle: tx(discussionText.issueSubtitle(round.seq)), returnFocusRef, requestClose: onClose, body: <ReadView query={detail} empty={tx(discussionText.issueEmpty)}>{issue => issue.projectId !== round.projectId ? <p role="alert" className="text-sm">{tx(discussionText.wrongProjectIssue)}</p> : <IssueDetailBody api={api} round={round} issue={issue} actorId={actorId} canContribute={canContribute} controller={controller} onOpenSource={onOpenSource} />}</ReadView> });
 }
 
 /** Registration without a rule: title and free description (optional expected/actual/repro). Saved → its thread opens. */

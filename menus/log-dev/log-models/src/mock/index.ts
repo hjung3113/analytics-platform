@@ -8,7 +8,7 @@ import { readDiagnostics } from './diagnostics';
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, stageLifecycleFixture } from './fixtures';
-export { stageValidationIssue } from './issues';
+export { stageValidationIssue, setIssueMockTextExtractor } from './issues';
 export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); }
 
 type Params = Record<string, unknown>;

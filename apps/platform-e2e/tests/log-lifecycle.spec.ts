@@ -72,6 +72,27 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     }
   });
 
+  test('Round item renders a persisted bold activity comment', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(roundPath);
+    const issues = page.getByRole('region', { name: '사람 등록 항목' });
+    await issues.getByRole('button', { name: '종료 이벤트 순서 확인 필요' }).click();
+    const drawer = page.getByRole('dialog', { name: /VI-\d+.*종료 이벤트 순서 확인 필요/ });
+    await expect(drawer.getByRole('heading', { name: '속성' })).toBeVisible();
+    const activity = drawer.getByRole('region', { name: '활동' });
+    await expect(activity.getByRole('radiogroup').getByRole('radio')).toHaveText(['전체', '댓글', '이력', '첨부']);
+    const editor = activity.getByRole('textbox', { name: '댓글 작성' });
+    const message = `Synthetic bold comment ${Date.now()}`;
+    await editor.click();
+    await editor.press('ControlOrMeta+b');
+    await page.keyboard.insertText(message);
+    await activity.getByRole('button', { name: '댓글 남기기' }).click();
+    await expect(editor).toHaveText('');
+    await expect(activity.getByRole('listitem').last().locator('strong')).toHaveText(message);
+    await evidence(page, testInfo, 'round-item-rich-comment');
+  });
+
   test('Round «원본/시퀀스» tab (#1475): same body as 로그 탐색, read-only, opened from a rule result line', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     await page.setViewportSize({ width: 1440, height: 900 });

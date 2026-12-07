@@ -6,7 +6,7 @@ import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
 import type { Model, Project, RequestDetail, RoundDetail, RuleResult } from '../endpoints';
 import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
@@ -15,6 +15,7 @@ import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE
 vi.setConfig({ testTimeout: 30_000 });
 import { manifests } from '../index';
 import { setRoundSourceView } from '../round-source-slot';
+import type { IssueActivityEntry, TipTapDoc, ValidationIssueDetail } from '../endpoints';
 import LifecyclePage from './LifecyclePage';
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -29,11 +30,13 @@ const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assess
 const registry = createRegistry({ permissions: [PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK], spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '개발 모델 관리', en: 'Model development' }, homeMenuId: 'log-models' }], groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }], menus: manifests });
 function DetailHost() { const slot = useDetailPanelSlotHost(); return <aside ref={slot.ref} />; }
 let restoreGeometry: () => void;
+let browserPreferences: ReturnType<typeof memoryStorage>;
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('localStorage', memoryStorage());
+  browserPreferences = memoryStorage();
+  vi.stubGlobal('localStorage', browserPreferences);
   vi.stubGlobal('sessionStorage', memoryStorage());
   restoreGeometry = stubCompactTableGeometry(900);
   Element.prototype.scrollIntoView = vi.fn();
@@ -44,7 +47,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); restoreGeometry(); vi.restoreAllMocks(); });
 
 /** Optional extra server reads (#1808 issue endpoints); unset = the Kernel gets `ok(null)` as before. */
-let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | undefined) | null = null;
+let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>> | undefined) | null = null;
 function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | undefined) = []) {
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
@@ -87,7 +90,22 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   return { queries, sent, history, switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }) };
 }
 const issueRow = (id: string, title: string) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0 });
-const issueDetail = (id: string, title: string, body: string) => ({ ...issueRow(id, title), body, expected: null, actual: null, repro: null, occurrences: { rows: [] } });
+const issueDetail = (id: string, title: string, body: string): ValidationIssueDetail => ({
+  ...issueRow(id, title), body, expected: null, actual: null, repro: null, occurrences: { rows: [] },
+  displayNo: 12, state: 'reported', assigneeActorId: null, lastTransition: null, stateVersion: '0', allowedTransitions: [],
+});
+const plainDoc = (text: string): TipTapDoc => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+const activityComment = (id: string, body: string, actorId = ID, bodyRichContent: TipTapDoc | null = null): IssueActivityEntry =>
+  ({ kind: 'comment', id, body, actorId, bodyRichContent, correctsCommentId: null, references: [], at: AT });
+const editorSelector = '[role="textbox"][aria-label="댓글 작성"]';
+function pasteComment(value: string, html = '') {
+  const editor = element(editorSelector);
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', {
+    value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? html : value },
+  });
+  act(() => editor.dispatchEvent(event));
+}
 function element(selector: string, parent: ParentNode = document): HTMLElement {
   const found = parent.querySelector<HTMLElement>(selector);
   if (!found) throw new Error(`Missing ${selector}`);
@@ -654,10 +672,9 @@ describe('review-final regressions (#1809)', () => {
 });
 
 describe('human validation records with the real Kernel host (#1808 N3)', () => {
-  type Comment = { id: string; authorActorId: string; body: string; correctsCommentId: null; createdAt: string };
   const response = (outcome: string, data: unknown, id: string): ActionResponse<unknown> => ({ outcome, data, version: null, fieldErrors: [], replayed: false, correlationId: id }) as ActionResponse<unknown>;
   function mountIssues(readIssues?: () => Promise<ApiResponse<never>>) {
-    const server = { issues: [] as ReturnType<typeof issueDetail>[], comments: [] as Comment[], actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[] };
+    const server = { issues: [] as ReturnType<typeof issueDetail>[], comments: [] as IssueActivityEntry[], actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[] };
     const listeners = new Set<() => void>();
     let actor = ID;
     let session = testSession(['platform:view', ISSUE_CONTRIBUTE], { user: { id: actor } });
@@ -671,16 +688,19 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
         if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
         if (q.endpoint === 'logLifecycle.validationIssues') return readIssues?.() ?? ok({ rows: server.issues.map(i => issueRow(i.id, i.title)) });
         if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(server.issues.find(i => i.id === p.issueId) ?? null);
-        // The synthetic server pages one comment at a time so a short thread exercises the cursor.
-        if (q.endpoint === 'logLifecycle.validationIssueThread') return ok(p.cursor === 'page-2' ? { rows: server.comments.slice(1) } : { rows: server.comments.slice(0, 1), ...(server.comments.length > 1 ? { nextCursor: 'page-2' } : {}) });
-        if (q.endpoint === 'logLifecycle.validationIssueHistory' || q.endpoint === 'logLifecycle.roundDiscussion') return ok({ rows: [] });
+        // One entry per page exercises the cursor in a short activity feed.
+        if (q.endpoint === 'logLifecycle.validationIssueActivity') return ok(p.cursor === 'page-2'
+          ? { rows: server.comments.slice(0, -1) }
+          : { rows: server.comments.slice(-1), ...(server.comments.length > 1 ? { olderCursor: 'page-2' } : {}) });
+        if (q.endpoint === 'logLifecycle.roundDiscussion') return ok({ rows: [] });
         return ok(null);
       },
       menuAction: async req => {
         server.actions.push(req);
         const input = req.input as Record<string, unknown>;
         if (req.action === 'logLifecycle.validationIssueRegister') { server.issues.push(issueDetail(B, String(input.title), String(input.body))); return response('ok', { id: B }, 'register'); }
-        const comment = { id: `cccccccc-cccc-4ccc-8ccc-${String(server.comments.length).padStart(12, '0')}`, authorActorId: actor, body: String(input.body), correctsCommentId: null, createdAt: AT };
+        const doc = input.bodyRichContent as TipTapDoc;
+        const comment = activityComment(`cccccccc-cccc-4ccc-8ccc-${String(server.comments.length).padStart(12, '0')}`, richContentPlainText(doc), actor, doc);
         server.comments.push(comment);
         return response('ok', { id: comment.id, issueId: input.issueId }, 'comment');
       },
@@ -690,7 +710,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     return { server, switchActor: (next: string) => act(() => { actor = next; session = testSession(['platform:view', ISSUE_CONTRIBUTE], { user: { id: next } }); listeners.forEach(l => l()); }) };
   }
   const dialog = () => element('[role="dialog"]');
-  const commentBox = () => element('textarea[id^="comment-issue"]') as HTMLTextAreaElement;
+  const commentBox = () => element(editorSelector);
 
   it('puts issue registration and settings in the compact title row before the description and table', async () => {
     try {
@@ -755,7 +775,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     expect(document.activeElement === register).toBe(true);
   });
 
-  it('registers without a rule, comments as another person, keeps the draft across tabs and pages the thread', async () => {
+  it('registers without a rule, comments as another person, keeps the draft across tabs and pages newest activity', async () => {
     const t = mountIssues();
     await waitFor(() => expect(text('사람 등록 항목 없음')).toBe(true));
     click(button('항목 등록'));
@@ -770,27 +790,27 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     // Another person with the contribute grant: the session change remounts and the drawer is restored from `issue`.
     t.switchActor(B);
     await waitFor(() => expect(commentBox()).toBeTruthy());
-    expect(dialog().textContent).toContain('등록 사용자 aaaaaaaa');
-    change('textarea[id^="comment-issue"]', '다른 사람 첫 댓글');
+    expect(dialog().textContent).toContain('사용자 aaaaaaaa');
+    pasteComment('다른 사람 첫 댓글');
     click(button('댓글 남기기', dialog()));
     await waitFor(() => expect(text('다른 사람 첫 댓글')).toBe(true));
-    change('textarea[id^="comment-issue"]', '탭 전환 초안');
+    pasteComment('탭 전환 초안');
     activateRoundTab('Round 토론');
-    await waitFor(() => expect(document.querySelector('textarea[id^="comment-issue"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector(editorSelector)).toBeNull());
     activateRoundTab('결과·결함');
-    await waitFor(() => expect(commentBox().value).toBe('탭 전환 초안'));
+    await waitFor(() => expect(commentBox().textContent).toBe('탭 전환 초안'));
     click(button('댓글 남기기', dialog()));
-    await waitFor(() => expect(text('더 보기')).toBe(true));
-    expect(text('탭 전환 초안')).toBe(false);
-    click(button('더 보기', dialog()));
+    await waitFor(() => expect(text('이전 활동')).toBe(true));
+    expect(text('다른 사람 첫 댓글')).toBe(false);
+    click(button('이전 활동', dialog()));
     await waitFor(() => expect(text('탭 전환 초안')).toBe(true));
     expect(text('다른 사람 첫 댓글')).toBe(true);
-    expect(t.server.queries.some(q => q.endpoint === 'logLifecycle.validationIssueThread' && q.params.cursor === 'page-2' && q.params.issueId === B)).toBe(true);
+    expect(t.server.queries.some(q => q.endpoint === 'logLifecycle.validationIssueActivity' && q.params.cursor === 'page-2' && q.params.issueId === B)).toBe(true);
     const comments = t.server.actions.filter(a => a.action === 'logLifecycle.validationIssueComment');
-    expect(comments.map(a => a.input)).toEqual([{ issueId: B, body: '다른 사람 첫 댓글' }, { issueId: B, body: '탭 전환 초안' }]);
+    expect(comments.map(a => a.input)).toEqual([{ issueId: B, bodyRichContent: plainDoc('다른 사람 첫 댓글') }, { issueId: B, bodyRichContent: plainDoc('탭 전환 초안') }]);
     expect(new Set(t.server.actions.map(a => a.idempotencyKey)).size).toBe(3);
   });
-  it.each([['denied', () => ({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'denied' }) as unknown as ApiResponse<never>, '읽기 권한이 없습니다'], ['hidden', () => ok(null), '찾을 수 없거나 읽을 수 없습니다']] as const)('shows no cached issue body after access is %s on a session change', async (_, revokedAnswer, feedback) => {
+  it.each([['denied', () => ({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'denied' }) as unknown as ApiResponse<never>, '이 항목을 읽을 권한이 없습니다'], ['hidden', () => ok(null), '찾을 수 없거나 읽을 수 없습니다']] as const)('shows no cached issue body after access is %s on a session change', async (_, revokedAnswer, feedback) => {
     let revoked = false;
     try {
       extraRead = q => q.endpoint.startsWith('logLifecycle.validationIssue') && revoked ? revokedAnswer() : q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 보호 본문')) : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
@@ -810,7 +830,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] })
         : revoked && q.endpoint.startsWith('logLifecycle.validationIssue') ? denied()
         : q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 보호 본문'))
-        : q.endpoint === 'logLifecycle.validationIssueThread' ? ok({ rows: [{ id: ID, authorActorId: B, body: '합성 보호 댓글', correctsCommentId: null, createdAt: AT }] })
+        : q.endpoint === 'logLifecycle.validationIssueActivity' ? ok({ rows: [activityComment(ID, '합성 보호 댓글', B)] })
         : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
       const t = mount(); await ready();
       const reads = () => t.queries.filter(q => q.endpoint === 'logLifecycle.validationIssueDetail').length;
@@ -832,42 +852,227 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       expect(document.body.textContent).not.toContain('합성 보호 댓글');
       expect(reads()).toBe(before);
       network(true);
-      await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('읽기 권한이 없습니다'));
+      await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('이 항목을 읽을 권한이 없습니다'));
       expect(reads()).toBe(before + 1);
       expect(document.body.textContent).not.toContain('합성 보호 본문');
       expect(document.body.textContent).not.toContain('합성 보호 댓글');
     } finally { network(true); extraRead = null; }
   });
+  it.each([false, true])('guards a readable item from a different project (source adapter %s)', async withSource => {
+    if (withSource) setRoundSourceView(() => null);
+    try {
+      extraRead = q => q.endpoint === 'logLifecycle.validationIssueDetail'
+        ? ok({ ...issueDetail(B, '다른 개발 건 제목', '다른 개발 건 본문'), projectId: B }) : undefined;
+      const t = mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]);
+      await ready();
+      await waitFor(() => expect(dialog().textContent).toContain('이 개발 건에 속한 사람 등록 항목이 아닙니다.'));
+      expect(dialog().textContent).not.toMatch(/다른 개발 건 제목|다른 개발 건 본문/);
+      expect(document.querySelector(editorSelector)).toBeNull();
+      expect(t.queries.some(q => q.endpoint === 'logLifecycle.validationIssueActivity')).toBe(false);
+    } finally { extraRead = null; setRoundSourceView(null); }
+  });
+
+  it('preserves a rich draft after a definite field rejection and permits editing', async () => {
+    try {
+      extraRead = q => q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 설명'))
+        : q.endpoint === 'logLifecycle.validationIssueActivity' ? ok({ rows: [] }) : undefined;
+      const t = mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]);
+      await waitFor(() => expect(commentBox()).toBeTruthy());
+      pasteComment('합성 서식', '<p><strong>합성 서식</strong></p>');
+      click(button('댓글 남기기', dialog()));
+      await waitFor(() => expect(t.sent).toHaveLength(1));
+      await act(async () => t.sent[0]!.resolve({
+        ...response('invalid', null, 'field-rejection'), fieldErrors: [{ path: ['bodyRichContent'], code: 'too_long' }],
+      }));
+      await waitFor(() => expect(dialog().textContent).toContain('댓글이 글자 수 제한을 넘었습니다.'));
+      expect(commentBox().querySelector('strong')?.textContent).toBe('합성 서식');
+      expect(commentBox().getAttribute('contenteditable')).toBe('true');
+      expect(t.sent[0]!.request.input).toMatchObject({ issueId: B, bodyRichContent: {
+        content: [{ content: [{ text: '합성 서식', marks: [{ type: 'bold' }] }] }],
+      } });
+    } finally { extraRead = null; }
+  });
+
+  it('resolves recurrence and only opens matching source evidence in the host Round', async () => {
+    const hash = 'a'.repeat(64), fileRef = 'synthetic.log';
+    const original = round.sampleSet;
+    const occurrence = (id: string, roundId: string, line: number, fileSha256 = hash) => ({
+      id, roundId, attemptId: null, ruleResultId: null, linkerActorId: ID, createdAt: AT,
+      evidence: [{ fileRef, line, fileSha256 }],
+    });
+    const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    round.sampleSet = { ...original, files: [{ fileRef, sha256: hash, order: 1 }] };
+    setRoundSourceView(() => <div>합성 원본 화면</div>);
+    try {
+      const t = mount(`&issue=${B}`, 1, 'round', q => {
+        if (q.endpoint === 'logLifecycle.rounds') return ok({ rows: [round, { ...round, id: B, seq: 4 }] });
+        if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok({
+          ...issueDetail(B, '합성 항목', '합성 설명'),
+          occurrences: q.params.cursor ? { rows: [occurrence('extra', C, 13)] } : {
+            rows: [occurrence('matching', ID, 10), occurrence('hash', ID, 11, 'b'.repeat(64)), occurrence('other', B, 12)],
+            nextCursor: 'next',
+          },
+        });
+        if (q.endpoint === 'logLifecycle.validationIssueActivity') return ok({ rows: [] });
+        return undefined;
+      });
+      await ready();
+      await waitFor(() => expect(text('R-3 · 최초 관찰', dialog())).toBe(true));
+      expect(dialog().textContent).toContain('해시 불일치');
+      expect(dialog().textContent).toContain('다른 Round 근거');
+      expect(dialog().textContent).not.toContain('Round 재발');
+      expect([...dialog().querySelectorAll('button')].filter(node => node.textContent === '원본에서 보기')).toHaveLength(1);
+      click(button('발생 더 보기', dialog()));
+      await waitFor(() => expect(dialog().textContent).toContain('2개 Round 재발'));
+      expect(dialog().textContent).toContain('Round 확인 불가');
+      click(button('원본에서 보기', dialog()));
+      await waitFor(() => expect(text('합성 원본 화면')).toBe(true));
+      expect(t.queries.some(q => q.endpoint === 'logLifecycle.validationIssueDetail' && q.params.cursor === 'next')).toBe(true);
+      expect(t.queries.some(q => q.endpoint === 'logLifecycle.excerpt')).toBe(false);
+    } finally { round.sampleSet = original; setRoundSourceView(null); }
+  });
+
+  it('renders equal-time events in server order across pages and localizes the English drawer', async () => {
+    browserPreferences.setItem('platform:lang', 'en');
+    const at = '2026-01-02 00:00:00.123456+00';
+    const correction: IssueActivityEntry = { kind: 'correction', id: B, actorId: ID, at, field: 'body', body: 'Corrected observation', correctsEventId: null };
+    try {
+      extraRead = q => q.endpoint === 'logLifecycle.validationIssueDetail'
+        ? ok({ ...issueDetail(B, 'Synthetic observation', 'Synthetic description'), createdAt: at, state: 'investigating' })
+        : q.endpoint === 'logLifecycle.validationIssueActivity'
+          ? q.params.cursor ? ok({ rows: [{ ...activityComment(B, 'Earlier comment'), at }] }) : ok({ rows: [correction], olderCursor: 'older' })
+          : undefined;
+      mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]);
+      await waitFor(() => expect(dialog().textContent).toContain('Corrected observation'));
+      expect(dialog().textContent).toContain('VI-12');
+      expect(dialog().textContent).toContain('Investigating');
+      expect(dialog().textContent).toContain('R-3 · First observed');
+      expect(dialog().querySelector('a[href*="log-model-round"]')).not.toBeNull();
+      expect(dialog().textContent).not.toContain('Item registered');
+      click(button('Older activity', dialog()));
+      await waitFor(() => expect(dialog().textContent).toContain('Earlier comment'));
+      const stream = [...dialog().querySelectorAll('section[aria-labelledby]')].find(section => section.querySelector('h3')?.textContent === 'Activity');
+      expect(stream).toBeDefined();
+      const content = [...stream!.querySelectorAll('ol > li')].map(row => row.textContent);
+      expect(content).toHaveLength(3);
+      expect(content[0]).toContain('Item registered');
+      expect(content[1]).toContain('Earlier comment');
+      expect(content[2]).toContain('Corrected observation');
+      expect([...stream!.querySelectorAll('time')]).toHaveLength(3);
+      expect(stream!.textContent).toContain('Write a comment');
+    } finally { extraRead = null; }
+  });
+
+  it('retains readable activity on timeout, restarts on an invalid cursor, and discards an old filter result', async () => {
+    const failure = (outcome: 'timeout' | 'error', message: string) => ({ ...ok(null), outcome, message }) as ApiResponse<never>;
+    let firstReads = 0;
+    let olderReads = 0;
+    let resolveLate: (value: ApiResponse<never>) => void = () => { throw Error('Older query did not start'); };
+    try {
+      extraRead = q => {
+        if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(issueDetail(B, '합성 항목', '합성 설명'));
+        if (q.endpoint !== 'logLifecycle.validationIssueActivity') return undefined;
+        if (q.params.categories) return ok({ rows: [activityComment(B, '댓글 필터 결과')] });
+        if (!q.params.cursor) return ok({ rows: [activityComment(ID, `최신 페이지 ${++firstReads}`)], olderCursor: 'older' });
+        olderReads++;
+        if (olderReads === 1) return failure('timeout', 'client_timeout');
+        if (olderReads === 2) return failure('error', 'cursor_invalid');
+        return new Promise(resolve => { resolveLate = resolve; });
+      };
+      mount(`&issue=${B}`); await ready();
+      await waitFor(() => expect(text('최신 페이지 1')).toBe(true));
+      click(button('이전 활동', dialog()));
+      await waitFor(() => expect(text('이전 활동을 읽지 못했습니다.')).toBe(true));
+      expect(text('최신 페이지 1')).toBe(true);
+      click(button('다시 시도', dialog()));
+      await waitFor(() => expect(text('최신 페이지 2')).toBe(true));
+      expect(text('최신 페이지 1')).toBe(false);
+      click(button('이전 활동', dialog()));
+      await waitFor(() => expect(olderReads).toBe(3));
+      const filter = [...dialog().querySelectorAll<HTMLElement>('[role="radio"]')].find(radio => radio.textContent === '댓글');
+      expect(filter).toBeDefined();
+      click(filter!);
+      await waitFor(() => expect(text('댓글 필터 결과')).toBe(true));
+      await act(async () => { resolveLate(ok({ rows: [activityComment(ID, '오래된 필터 결과')] })); await settleQueries(); });
+      expect(text('오래된 필터 결과')).toBe(false);
+      expect(text('댓글 필터 결과')).toBe(true);
+    } finally { extraRead = null; }
+  });
+
+  it.each([
+    ['forbidden', denied, '이 항목의 활동을 읽을 권한이 없습니다.'],
+    ['hidden', () => ok(null), '이 항목의 활동을 찾을 수 없거나 읽을 수 없습니다.'],
+    ['readable empty', () => ok({ rows: [] }), '표시할 활동이 없습니다.'],
+  ] as const)('distinguishes %s activity and drops older private activity upon a session switch', async (_, answer, message) => {
+    let changed = false;
+    try {
+      extraRead = q => q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 설명'))
+        : q.endpoint === 'logLifecycle.validationIssueActivity' ? changed ? answer()
+          : q.params.cursor ? ok({ rows: [activityComment(B, '비공개 이전 댓글')] })
+          : ok({ rows: [activityComment(ID, '비공개 최근 댓글')], olderCursor: 'older' }) : undefined;
+      const t = mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]); await ready();
+      await waitFor(() => expect(text('비공개 최근 댓글')).toBe(true));
+      click(button('이전 활동', dialog()));
+      await waitFor(() => expect(text('비공개 이전 댓글')).toBe(true));
+      changed = true; t.switchSession();
+      await waitFor(() => expect(text('합성 설명')).toBe(true));
+      if (message === '표시할 활동이 없습니다.') {
+        const comments = [...dialog().querySelectorAll<HTMLElement>('[role="radio"]')].find(radio => radio.textContent === '댓글');
+        expect(comments).toBeDefined();
+        click(comments!);
+      }
+      await waitFor(() => expect(dialog().textContent).toContain(message));
+      expect(dialog().textContent).not.toMatch(/비공개 이전 댓글|비공개 최근 댓글/);
+      expect(document.querySelector(editorSelector) !== null).toBe(message === '표시할 활동이 없습니다.');
+    } finally { extraRead = null; }
+  });
+
   it('pages again from a fresh first page after a comment, under the server cutoff (51 comments, then a 52nd)', async () => {
-    const comments = Array.from({ length: 51 }, (_, i) => ({ id: `cccccccc-cccc-4ccc-8ccc-${String(i).padStart(12, '0')}`, authorActorId: ID, body: `합성 댓글 ${i + 1}`, correctsCommentId: null, createdAt: AT }));
+    const comments = Array.from({ length: 51 }, (_, i) => activityComment(`cccccccc-cccc-4ccc-8ccc-${String(i).padStart(12, '0')}`, `합성 댓글 ${i + 1}`));
     try {
       extraRead = q => {
         const p = q.params as Record<string, unknown>;
         if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: [issueRow(B, '합성 항목')] });
         if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(issueDetail(B, '합성 항목', '합성 본문'));
-        if (q.endpoint === 'logLifecycle.validationIssueThread') {
+        if (q.endpoint === 'logLifecycle.validationIssueActivity') {
           // Cursor = first-page cutoff (row count at that time) and offset: comments written later never join an old chain.
           const limit = Number(p.limit ?? 50);
           const [cutoff, offset] = typeof p.cursor === 'string' ? p.cursor.split(':').map(Number) as [number, number] : [comments.length, 0];
-          const rows = comments.slice(0, cutoff).slice(offset, offset + limit);
-          return ok({ rows, ...(offset + limit < cutoff ? { nextCursor: `${cutoff}:${offset + limit}` } : {}) });
+          const rows = comments.slice(Math.max(0, cutoff - offset - limit), cutoff - offset);
+          return ok({ rows, ...(offset + limit < cutoff ? { olderCursor: `${cutoff}:${offset + limit}` } : {}) });
         }
         return q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
       };
-      const t = mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]); await ready();
+      const t = mount('', 1, 'round', [ISSUE_CONTRIBUTE]); await ready();
+      await waitFor(() => expect(text('합성 항목')).toBe(true));
+      const opener = button('합성 항목');
+      click(opener);
       await waitFor(() => expect(text('합성 댓글 50')).toBe(true));
-      click(button('더 보기', dialog()));
-      await waitFor(() => expect(text('합성 댓글 51')).toBe(true));
-      expect([...dialog().querySelectorAll('button')].some(b => b.textContent === '더 보기')).toBe(false);
-      change('textarea[id^="comment-issue"]', '새 댓글 52');
+      const commentsOnly = [...dialog().querySelectorAll<HTMLElement>('[role="radio"]')].find(radio => radio.textContent === '댓글');
+      expect(commentsOnly).toBeDefined();
+      click(commentsOnly!);
+      await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.validationIssueActivity' && JSON.stringify(q.params.categories) === '["comment"]')).toBe(true));
+      await waitFor(() => expect(text('합성 댓글 50')).toBe(true));
+      click(button('이전 활동', dialog()));
+      await waitFor(() => expect(text('합성 댓글 1')).toBe(true));
+      expect([...dialog().querySelectorAll('button')].some(b => b.textContent === '이전 활동')).toBe(false);
+      await waitFor(() => expect(commentBox()).toBeTruthy());
+      pasteComment('새 댓글 52');
       click(button('댓글 남기기', dialog()));
       await waitFor(() => expect(t.sent).toHaveLength(1));
-      comments.push({ ...comments[0]!, id: 'cccccccc-cccc-4ccc-8ccc-000000000052', body: '새 댓글 52' });
+      comments.push(activityComment('cccccccc-cccc-4ccc-8ccc-000000000052', '새 댓글 52'));
       await act(async () => { t.sent[0]!.resolve(response('ok', { id: ID, issueId: B }, 'comment-52')); await settleQueries(); });
-      await waitFor(() => expect([...dialog().querySelectorAll('button')].some(b => b.textContent === '더 보기')).toBe(true));
-      click(button('더 보기', dialog()));
+      await waitFor(() => expect([...dialog().querySelectorAll('button')].some(b => b.textContent === '이전 활동')).toBe(true));
       await waitFor(() => expect(text('새 댓글 52')).toBe(true));
+      expect(commentsOnly!.getAttribute('aria-checked')).toBe('true');
+      expect(text('합성 댓글 1')).toBe(false);
+      click(button('이전 활동', dialog()));
+      await waitFor(() => expect(text('합성 댓글 1')).toBe(true));
       expect([...dialog().querySelectorAll('p')].filter(n => n.textContent === '합성 댓글 51')).toHaveLength(1);
+      const replacement = button('합성 항목');
+      expect(replacement === opener).toBe(false);
+      click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+      await waitFor(() => expect(document.activeElement === replacement).toBe(true));
     } finally { extraRead = null; }
   });
   it('never lets one issue’s retry join another issue’s in-flight comment, and retries with its own idempotency key', async () => {
@@ -881,18 +1086,18 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       };
       const t = mount('', 1, 'round', [ISSUE_CONTRIBUTE]); await ready();
       const region = () => element('[role="region"][aria-label="사람 등록 항목"]');
-      const retry = () => button('같은 요청 다시 확인', dialog());
+      const retry = () => button('같은 요청 다시 보내기', dialog());
       await waitFor(() => expect(text('항목 B', region())).toBe(true));
       click(button('항목 A', region()));
       await waitFor(() => expect(dialog().textContent).toContain('항목 A 설명'));
-      change('textarea[id^="comment-issue"]', '초안 A');
+      pasteComment('초안 A');
       click(button('댓글 남기기', dialog()));
       await waitFor(() => expect(t.sent).toHaveLength(1));
       await act(async () => { t.sent[0]!.resolve(response('unknown', null, 'a-unknown')); await settleQueries(); });
       await waitFor(() => expect(retry()).toBeTruthy());
       click(button('항목 B', region()));
       await waitFor(() => expect(dialog().textContent).toContain('항목 B 설명'));
-      change('textarea[id^="comment-issue"]', '초안 B');
+      pasteComment('초안 B');
       click(button('댓글 남기기', dialog()));
       await waitFor(() => expect(t.sent).toHaveLength(2));
       click(button('항목 A', region()));
@@ -903,9 +1108,9 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       click(retry());
       await act(async () => { t.sent[1]!.resolve(response('ok', { id: ID, issueId: C }, 'b-ok')); await settleQueries(); });
       expect(t.sent).toHaveLength(2);
-      expect(t.sent[1]!.request).toMatchObject({ input: { issueId: C, body: '초안 B' } });
+      expect(t.sent[1]!.request).toMatchObject({ input: { issueId: C, bodyRichContent: plainDoc('초안 B') } });
       expect(text('댓글을 남겼습니다.', dialog())).toBe(false);
-      expect(commentBox().value).toBe('초안 A');
+      expect(commentBox().textContent).toBe('초안 A');
       await waitFor(() => expect(retry().disabled).toBe(false));
       click(retry());
       await waitFor(() => expect(t.sent).toHaveLength(3));
@@ -913,7 +1118,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       expect(t.sent[2]!.request.idempotencyKey).not.toBe(t.sent[1]!.request.idempotencyKey);
       await act(async () => { t.sent[2]!.resolve({ ...response('ok', { id: ID, issueId: B }, 'a-ok'), replayed: true }); await settleQueries(); });
       await waitFor(() => expect(text('댓글을 남겼습니다.', dialog())).toBe(true));
-      expect(commentBox().value).toBe('');
+      expect(commentBox().textContent).toBe('');
     } finally { extraRead = null; }
   });
   it('sends a double-clicked comment once and resends the same request after an unknown answer', async () => {
@@ -921,22 +1126,26 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 본문')) : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
       const t = mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]); await ready();
       await waitFor(() => expect(commentBox()).toBeTruthy());
-      change('textarea[id^="comment-issue"]', '한 번만 저장');
+      pasteComment('한 번만 저장');
       const submit = button('댓글 남기기', dialog());
       await act(async () => { submit.click(); submit.click(); await Promise.resolve(); });
       await waitFor(() => expect(t.sent).toHaveLength(1));
       await act(async () => { await settleQueries(); });
       expect(t.sent).toHaveLength(1);
-      expect(t.sent[0]!.request).toMatchObject({ action: 'logLifecycle.validationIssueComment', input: { issueId: B, body: '한 번만 저장' } });
+      expect(t.sent[0]!.request).toMatchObject({ action: 'logLifecycle.validationIssueComment', input: { issueId: B, bodyRichContent: plainDoc('한 번만 저장') } });
       await act(async () => { t.sent[0]!.resolve(response('unknown', null, 'comment-unknown')); await settleQueries(); });
-      await waitFor(() => expect(text('같은 요청 다시 확인')).toBe(true));
-      expect(commentBox().disabled).toBe(true);
-      click(button('같은 요청 다시 확인'));
+      await waitFor(() => expect(text('같은 요청 다시 보내기')).toBe(true));
+      click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+      await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+      click(button('합성 항목'));
+      await waitFor(() => expect(commentBox().getAttribute('contenteditable')).toBe('false'));
+      expect(commentBox().textContent).toBe('한 번만 저장');
+      click(button('같은 요청 다시 보내기'));
       await waitFor(() => expect(t.sent).toHaveLength(2));
       expect(t.sent[1]!.request).toBe(t.sent[0]!.request);
       await act(async () => { t.sent[1]!.resolve({ ...response('ok', { id: ID, issueId: B }, 'comment-unknown'), replayed: true }); await settleQueries(); });
       await waitFor(() => expect(text('댓글을 남겼습니다.')).toBe(true));
-      expect(commentBox().value).toBe('');
+      expect(commentBox().textContent).toBe('');
     } finally { extraRead = null; }
   });
 });

@@ -1,3 +1,4 @@
+import { richContentPlainText } from '@ap/ui';
 import { EQUIPMENT_AXES } from '../equipmentAxes';
 // <gen:menu-mock-imports>
 import { analyticsMock } from '@ap/menu-analytics/mock';
@@ -23,7 +24,7 @@ import { configurationMock } from '@ap/menu-configuration/mock';
 import { logAnalysisActionsMock, logAnalysisWriteSamples } from '@ap/menu-log-analysis/mock';
 import { logKnowledgeActionsMock, logKnowledgeWriteSamples } from '@ap/menu-log-knowledge/mock';
 import { improvementItemsActionsMock, improvementItemsWriteSamples } from '@ap/menu-improvement-items/mock';
-import { logModelsActionsMock, logModelsWriteSamples } from '@ap/menu-log-models/mock';
+import { logModelsActionsMock, logModelsWriteSamples, setIssueMockTextExtractor } from '@ap/menu-log-models/mock';
 import { logRulesActionsMock, logRulesWriteSamples } from '@ap/menu-log-rules/mock';
 import { topviewStudioActionsMock, topviewStudioWriteSamples } from '@ap/menu-topview-studio/mock';
 // </gen:menu-mock-action-imports>
@@ -72,6 +73,7 @@ export const MOCK_ENDPOINTS: readonly AnyMockEndpoint[] = [
 // 설비 온보딩 Sample Window import (#1658): the mock judges an uploaded batch with the dev tool's own `@eqv/core` code.
 setSampleWindowImport({ check: checkSampleWindowImport, inventory: buildInventory });
 // Top View viewer (#801, #1659): the mock answers its three reads from the synthetic fixture.
+setIssueMockTextExtractor(richContentPlainText);
 setTopviewMockSource({ equipmentOptions: eqvMockEquipmentOptions, context: eqvMockContext, events: eqvMockEvents });
 
 /**
