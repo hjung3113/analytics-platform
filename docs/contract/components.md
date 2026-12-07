@@ -349,6 +349,14 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - `Button.disabledReason?: ReactNode`는 버튼이 `disabled` 또는 `loading`일 때만 보이는 설명을 그려 `aria-describedby`로 연결한다. 이 prop을 전달하면 설명이 숨겨져 있는 동안에도 같은 wrapper를 유지해 버튼 노드와 ref가 바뀌지 않는다. 입력 오류 때문에 제출을 막는 방식 대신 제출 시 필드 오류를 보인다.
 - `validateLines(text, rule, { maxLines, maxLinesMessage? })`는 CRLF·LF·CR 줄을 1부터 검사하고 상한 다음 줄을 오류로 보고한다. 마지막 줄바꿈 하나로 생긴 빈 줄은 세지 않으며, 상한 뒤 내용을 조용히 버리지 않는다. `LineErrorList`는 선택적 `id`를 받고 처음 5개 오류와 «외 n건»을 표시하며 `messages`로 Kernel `lineError`·`lineErrorMore` 번역을 연결할 수 있다. 상한 메시지는 Kernel `lineLimitExceeded`를 넘긴다.
 
+### StatusChangeControl (Decided, #3763)
+
+`@ap/components`의 `StatusChangeControl`은 현재 상태를 `StatusBadge`로 표시한다. 변경할 수 있을 때 `상태 변경` 버튼을 누르면 배지 아래에 단일 선택 폼이 열린다. 대상이 없거나 `disabled`이면 버튼을 숨기고, `disabledReason`을 전달하면 비활성 사유를 표시한다.
+
+메뉴가 대상별 `id`, `label`, `tone`, `needsReason`, 추가 필드와 `onSubmit` 명령을 선언한다. 폼에는 선언한 대상만 표시되며 선택한 대상의 라벨이 제출 버튼에 쓰인다. `renderFields`는 해당 대상의 `values`, `setValue`, `errors`, `disabled`로 필드를 연결한다. 메뉴는 `FormField` 등을 사용해 오류를 입력에 연결한다. `reason` 키는 컨트롤의 `DecisionReasonField`가 소유하며 `needsReason`일 때 [의사결정 규칙](../../packages/sdk/ui/docs/decision-rules.md#judgment)에 따라 필수다. 대상 변경 시 초안을 비운다. 같은 화면에서 다른 항목·세션·Scope로 이동할 때 메뉴는 React `key`를 바꿔 폼을 초기화한다.
+
+제출 중에는 조작을 잠근다. `conflict`, `fieldErrors`, 명령 실패는 입력값을 유지한다. `ok`, 취소, Escape로 폼을 닫으면 포커스가 트리거로 돌아간다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
+
 ### Domain Component
 
 업무 의미가 있는 컴포넌트다.

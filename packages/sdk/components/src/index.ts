@@ -61,6 +61,7 @@ export { useWorkbookExport, WorkbookRefusal, type WorkbookExport, type WorkbookE
 export * from './archetypes/PlatformPage';
 export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
+export { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
 export { LoadingBlock, OutcomeView, QueryView, StateMessage } from './StateView';
