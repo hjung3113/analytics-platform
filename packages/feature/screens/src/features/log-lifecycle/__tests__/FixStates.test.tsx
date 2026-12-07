@@ -7,7 +7,7 @@ import { ModelsScreen } from '../ModelsScreen';
 import { RequestsScreen } from '../RequestsScreen';
 import { StageStepper } from '../presentation';
 
-const ui: Presentation = { page: p => p.children, table: p => p.pageControls, drawer: () => null, timeline: () => null, trust: () => null };
+const ui: Presentation = { page: p => p.children, table: p => <>{p.pageControls}{p.emptyAction}</>, drawer: () => null, timeline: () => null, trust: () => null };
 function props(state: Record<string, string> = {}): ScreenProps {
   return { ui, actorId: 'actor', canProject: true, canRound: true, setSelection: vi.fn(), state, setState: vi.fn(), api: { useRead: <T,>(name: string) => ({ status: 'done', data: name === 'queueStatus' ? null : { rows: [], total: 0 } as T, retry: vi.fn() }), useAction: () => ({ pending: false, run: vi.fn() }) } };
 }
