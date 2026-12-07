@@ -198,6 +198,9 @@ it('keeps the named icon in the period and Scope row through pin, unpin and Esca
   expect(pinned.getByRole('group', { name: '기간과 Scope' })).toContainElement(unpin);
   expect(unpin).toHaveAttribute('aria-label', '편집기 고정 해제');
   expect(unpin).toHaveFocus();
+  await user.tab({ shift: true });
+  await user.tab();
+  expect(unpin).toHaveFocus();
   expect(screen.getByRole('tooltip')).toHaveTextContent('편집기 고정 해제');
   await user.click(unpin);
   const reopened = within(await screen.findByRole('dialog', { name: '조회 조건' }));
@@ -234,10 +237,60 @@ it('puts the page editor pin and page fields in one row on both surfaces', async
   const floating = within(await screen.findByRole('dialog', { name: '페이지 조건' }));
   const pin = floating.getByRole('button', { name: '편집기 고정' });
   expect(pin.closest('.grid')).toContainElement(floating.getByRole('textbox', { name: '집계' }));
+  const floatingRow = pin.parentElement?.parentElement;
+  expect(floatingRow).toHaveClass('grid-cols-[minmax(0,1fr)_auto]');
+  expect(floatingRow?.firstElementChild).toContainElement(floating.getByRole('textbox', { name: '집계' }));
+  expect(floatingRow?.lastElementChild).toBe(pin.parentElement);
   await user.click(pin);
   const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
   const pinned = within(unpin.closest<HTMLElement>('[data-context-editor-pinned]')!);
   expect(unpin.closest('.grid')).toContainElement(pinned.getByRole('textbox', { name: '집계' }));
+  const pinnedRow = unpin.parentElement?.parentElement;
+  expect(pinnedRow).toHaveClass('grid-cols-[minmax(0,1fr)_auto]');
+  expect(pinnedRow?.firstElementChild).toContainElement(pinned.getByRole('textbox', { name: '집계' }));
+  expect(pinnedRow?.lastElementChild).toBe(unpin.parentElement);
+});
+
+it('closes focused page conditions on the first Escape while hovering the query pin', async () => {
+  mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  const query = await screen.findByRole('dialog', { name: '조회 조건' });
+  await user.click(within(query).getByRole('button', { name: '편집기 고정' }));
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  const pageTrigger = screen.getByRole('button', { name: '집계 시간' });
+  await user.click(pageTrigger);
+  const pageEditor = await screen.findByRole('dialog', { name: '페이지 조건' });
+  const input = within(pageEditor).getByRole('textbox', { name: '집계' });
+  await user.click(input);
+  await user.hover(unpin);
+  const hoverTooltip = document.querySelector('[role="tooltip"]');
+  expect(input).toHaveFocus();
+
+  await user.keyboard('{Escape}');
+
+  expect(pageEditor).not.toBeInTheDocument();
+  await waitFor(() => expect(pageTrigger).toHaveFocus());
+  expect(unpin).toBeVisible();
+  expect(unpin).toHaveAttribute('title', '편집기 고정 해제');
+  expect(hoverTooltip).toBeNull();
+});
+
+it('closes the query editor on the first Escape with its focused pin tooltip visible', async () => {
+  mount();
+  const user = userEvent.setup();
+  const opener = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  act(() => { opener.focus(); });
+  await user.keyboard('{Enter}');
+  const editor = await screen.findByRole('dialog', { name: '조회 조건' });
+  const pin = within(editor).getByRole('button', { name: '편집기 고정' });
+  act(() => { pin.focus(); });
+  expect(screen.getByRole('tooltip')).toHaveTextContent('편집기 고정');
+
+  await user.keyboard('{Escape}');
+
+  expect(editor).not.toBeInTheDocument();
+  await waitFor(() => expect(opener).toHaveFocus());
 });
 
 it.each([

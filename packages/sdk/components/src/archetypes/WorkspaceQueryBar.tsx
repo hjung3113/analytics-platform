@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Info, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -417,6 +417,26 @@ function useLineEditor(control?: Pick<PageExtension, 'state' | 'setState'> | nul
   return { id, state, setState, opener, trigger, outside, shown, inline: isInlineEditor(state), toggle };
 }
 
+function PinTooltip({ label, children, onEscapeKeyDown }: {
+  label: string;
+  children: ReactElement;
+  onEscapeKeyDown: (event: KeyboardEvent) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // Hover uses the native title so it cannot take Escape from another popover.
+  return <TooltipProvider delayDuration={0}>
+    <Tooltip open={open} disableHoverableContent>
+      <TooltipTrigger asChild title={label} aria-describedby={undefined}
+        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
+        onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
+      <TooltipContent portal onEscapeKeyDown={event => {
+        onEscapeKeyDown(event);
+        setOpen(false);
+      }}>{label}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>;
+}
+
 function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, handleRef }: {
   editor: ReturnType<typeof useLineEditor>;
   label: string;
@@ -451,7 +471,14 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const body = <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
     <div ref={extension?.adopt ?? adopt} className="min-w-0" />
     <div className="flex items-center gap-1">
-      <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
+      <PinTooltip label={pinLabel} onEscapeKeyDown={event => {
+        // Pressing Escape on the pin itself still closes the editor.
+        const surface = pin.current?.closest('[data-context-editor-pinned], [data-context-editor-retained], [role="dialog"]');
+        if (event.defaultPrevented || !(event.target instanceof Node) || !surface?.contains(event.target)) return;
+        event.preventDefault();
+        if (inline) closeInline();
+        else setState('closed');
+      }}>
         <Button ref={pin} type="button" variant="ghost" size="icon-sm" aria-label={pinLabel}
           onClick={() => {
             focusPin.current = state === 'popover';
@@ -459,14 +486,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           }}>
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
         </Button>
-      </TooltipTrigger><TooltipContent portal onEscapeKeyDown={event => {
-        // The tooltip is above the editor in the dismissable-layer stack.
-        const surface = pin.current?.closest('[data-context-editor-pinned], [data-context-editor-retained], [role="dialog"]');
-        if (event.defaultPrevented || !(event.target instanceof Node) || !surface?.contains(event.target)) return;
-        event.preventDefault();
-        if (inline) closeInline();
-        else setState('closed');
-      }}>{pinLabel}</TooltipContent></Tooltip></TooltipProvider>
+      </PinTooltip>
       {state === 'retained' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
   </div>;

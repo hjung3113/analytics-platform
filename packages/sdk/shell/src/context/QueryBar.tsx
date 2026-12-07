@@ -2,7 +2,7 @@ import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { TargetPicker, TARGET_KEYS, type TargetPickerRequest } from './TargetPicker';
 import { useCustomGroupOptions } from './customGroupOptions';
 import { createPortal } from 'react-dom';
-import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
 import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
@@ -61,6 +61,26 @@ function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
   const [enabled] = useState(() => slot != null);
   const { host, adopt } = useMovableHost({ enabled, tag: 'span', className: 'inline-flex', restoreFocus });
   return { adopt, portal: host && slot ? createPortal(slot, host) : null, present: host !== null };
+}
+
+function PinTooltip({ label, children, onEscapeKeyDown }: {
+  label: string;
+  children: ReactElement;
+  onEscapeKeyDown: (event: globalThis.KeyboardEvent) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // Hover uses the native title so it cannot take Escape from another popover.
+  return <TooltipProvider delayDuration={0}>
+    <Tooltip open={open} disableHoverableContent>
+      <TooltipTrigger asChild title={label} aria-describedby={undefined}
+        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
+        onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
+      <TooltipContent portal onEscapeKeyDown={event => {
+        onEscapeKeyDown(event);
+        setOpen(false);
+      }}>{label}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>;
 }
 
 function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
@@ -306,7 +326,13 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const presetName = activePreset ? activePreset.label[lang] : '';
   const carried = querySummaryItems(g, summaryOptions).filter(item => item.key !== 'membershipBasis' && (['lot', 'ppid', 'recipe', 'metric'].includes(item.contextKey) || cap[item.contextKey] !== 'apply' || (item.key.startsWith('condition:') && outside.includes(item.key.slice('condition:'.length)))));
   const pinLabel = pinText[pinned ? 'unpin' : 'pin'];
-  const editorPin = workspace && <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
+  const editorPin = workspace && <PinTooltip label={pinLabel} onEscapeKeyDown={event => {
+    // Pressing Escape on the pin itself still closes the editor.
+    const surface = inlineEditor.current ?? pinTrigger.current?.closest('[role="dialog"]');
+    if (event.defaultPrevented || !(event.target instanceof Node) || !surface?.contains(event.target)) return;
+    event.preventDefault();
+    toggle(false);
+  }}>
     <Button ref={pinTrigger} data-query-editor-pin type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={pinLabel} onClick={event => {
       // The movable host restores its focused control after adoption. Move off the pin before unpinning.
       if (pinned && document.activeElement === event.currentTarget) focusEditor('first');
@@ -315,13 +341,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     }}>
       {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
     </Button>
-  </TooltipTrigger><TooltipContent portal onEscapeKeyDown={event => {
-    // The tooltip is above the editor in the dismissable-layer stack.
-    const surface = inlineEditor.current ?? pinTrigger.current?.closest('[role="dialog"]');
-    if (event.defaultPrevented || !(event.target instanceof Node) || !surface?.contains(event.target)) return;
-    event.preventDefault();
-    toggle(false);
-  }}>{pinLabel}</TooltipContent></Tooltip></TooltipProvider>;
+  </PinTooltip>;
   const actions = <div ref={actionsRow} role="group" aria-label={m('queryActionsLabel')} className={board ? 'flex shrink-0 items-center gap-2' : 'flex flex-wrap items-center gap-2'}>
     {draftStatus}
     <Button type="button" variant="ghost" size="toolbar" disabled={pendingDefault} onClick={revertDraft}>{m('queryRevertDraft')}</Button>
