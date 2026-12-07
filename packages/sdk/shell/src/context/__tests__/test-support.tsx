@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { House } from 'lucide-react';
-import { groupId, spaceId } from '@ap/contracts';
+import { groupId, spaceId, type ScopeOption } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, type AccessRequestSlot } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { PanelWorkspace, PlatformPage } from '@ap/components';
@@ -35,7 +35,7 @@ export function DelayedWorkspacePage({ delayMs }: { delayMs: number }) {
   return <PlatformPage layout="fill">{ready ? <Workspace /> : <div role="status">loading</div>}</PlatformPage>;
 }
 
-export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest }: { defaultExpanded?: boolean; accessRequest?: AccessRequestSlot } = {}) {
+export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRequest, scopes }: { defaultExpanded?: boolean; accessRequest?: AccessRequestSlot; scopes?: readonly ScopeOption[] } = {}) {
   const registry = createRegistry({
     spaces: [testSpace({ homeMenuId: 'hw-time' })],
     groups: [{ id: groupId('hwTime'), space: spaceId('mars'), label: { ko: '동작시간분석', en: 'HW Time' }, icon: House }],
@@ -65,7 +65,7 @@ export function mountHwTime(page: ReactNode, { defaultExpanded = false, accessRe
   }
   const session = accessRequest
     ? { ...testSession(['platform:view'], { scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 2, totalRooms: 3 }] }), requestableScopes: [] }
-    : testSession(['platform:view']);
+    : testSession(['platform:view'], scopes ? { scopes } : undefined);
   const adapter = testAdapter({
     session: () => session,
     validateScope: async () => ({ status: 'valid', grantedRooms: ['PHOTO', 'ETCH'] }),

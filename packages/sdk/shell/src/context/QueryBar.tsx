@@ -18,6 +18,7 @@ import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBarTools, type QueryBarTool } from './queryBarTools';
 import { CONDITION_CHIP } from './contextChip';
+import { scopeSelectorEvents } from './scopeSelectorEvents';
 import { useQueryEditorHost } from './useQueryEditorHost';
 
 export type QueryBarProps = {
@@ -439,7 +440,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             onInteractOutside={event => {
               if (event.defaultPrevented) return;
               // Radix reports the original pointer event at click time. Portalled children still pass through capture.
-              if (ownedEvents.has(event.detail.originalEvent) || (event.target instanceof Node && queryOpener.current?.contains(event.target))) event.preventDefault();
+              const original = event.detail.originalEvent;
+              if (ownedEvents.has(original) || scopeSelectorEvents.has(original) || (event.target instanceof Node && queryOpener.current?.contains(event.target))) event.preventDefault();
               else interactedOutside.current = true;
             }}
             onCloseAutoFocus={event => {

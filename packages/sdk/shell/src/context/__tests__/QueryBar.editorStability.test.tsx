@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { type AccessRequestSlot } from '@ap/kernel';
 import { PlatformPage } from '@ap/components';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@ap/ui';
+import { ScopeSelector } from '../ScopeSelector';
 import { advance, DelayedWorkspacePage, mountHwTime, openEditor, pointerDown, Workspace, WORKSPACE_DELAY_MS } from './test-support';
 
 const DIALOG_STABILITY_MS = 1_600;
@@ -133,6 +134,35 @@ it('keeps the query popover open for interactions in an injected overlay with no
   await advance(1);
   expect(screen.queryByRole('dialog', { name: REQUEST })).toBeNull();
   expect(queryPopover()).toBe(popover);
+});
+
+it('keeps the query editor open with Apply disabled after switching Scope following target cancel', async () => {
+  mountHwTime(<><ScopeSelector /><PlatformPage layout="fill"><Workspace /></PlatformPage></>, { scopes: [
+    { id: 'MEM', label: 'MEM', grantedRooms: 2, totalRooms: 3 },
+    { id: 'FDRY', label: 'FDRY', grantedRooms: 1, totalRooms: 1 },
+  ] });
+  await advance(0);
+  await openEditor();
+  const button = targetButton();
+  await act(async () => { pointerDown(button); fireEvent.click(button); });
+  const cancel = within(targetDialog()).getByRole('button', { name: '취소' });
+  await act(async () => { pointerDown(cancel); fireEvent.click(cancel); });
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: '대상' })).toBeNull();
+  expect(queryPopover()).toBeVisible();
+
+  const scope = screen.getByRole('button', { name: 'Scope: MEM' });
+  // Open without a pending outside pointer-down so Radix reports the menu's autofocus in jsdom.
+  fireEvent.keyDown(scope, { key: 'ArrowDown' });
+  await advance(1);
+  const foundry = screen.getByRole('menuitemradio', { name: /FDRY/ });
+  await act(async () => { pointerDown(foundry); fireEvent.click(foundry); });
+  await advance(1);
+
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get('scopeId')).toBe('FDRY');
+  expect(params.has('lineNames')).toBe(false);
+  expect(screen.getByRole('button', { name: '적용' })).toBeDisabled();
 });
 
 it('preserves TargetPicker and sibling controls across workspace unregister and editor pin toggles', async () => {
