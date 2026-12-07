@@ -52,6 +52,7 @@ Reject invalid URL values; never repair them (06 §6).
 ### `archetypes/PlatformPage.tsx` — page top level
 
 - The body is identified by `data-platform-page-content` (excludes header, global Context, page extension; the Scope gate renders inside it). Contract checks use this stable hook, not style classes.
+- `usePageExtension` keeps one portal host for `contextExtension` across late workspace toolbar registration/unregistration; an editor in use stays inline (`retained-inline`) until closed without auto-pinning ([layout §12.2](../../../docs/contract/layout.md#122-analysis-workspace), #3742).
 
 - In pane mode, do not mount the protected body while denied or validating.
 

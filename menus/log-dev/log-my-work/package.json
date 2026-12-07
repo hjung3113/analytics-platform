@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-log-my-work",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.2.3",
   "ap": {
-    "sdk": ">=0.59.0 <0.60.0"
+    "sdk": ">=0.60.0 <0.61.0"
   },
   "type": "module",
   "exports": {

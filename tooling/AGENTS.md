@@ -30,7 +30,7 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 - See the [CI workflow](../.github/workflows/ci.yml) for the `SDK release tarballs and outside consumer` and `Start kit browser check` conditions.
 - Change the start-kit README «둘째 메뉴» steps and `addSecondMenu` together.
 - The five SDK tarballs and the schemas bundle carry a README (`package/README.md`) that must read without the repository: no relative link and no `docs/`·`AGENTS.md` (`assertReadme` in `sdk/sdk-pack.mjs`, shared with the consumer check and `sdk/sdk-schemas.mjs`). Rules stay in the contract documents; repository-side links go in the package `AGENTS.md` (#1603).
-- `sdk/release-assets.mjs` builds, checks (`sdk:pack` → `sdk:schemas` → `sdk-kit` → `sdk-kit-check` → asset/checksum set) and optionally (`--upload`, refusing existing names) uploads `sdk-vX.Y.Z` Release assets; driven by `.github/workflows/release-assets.yml` (#2964, ADR-0143).
+- `sdk/release-assets.mjs` builds (`--out <dir>`), checks (`sdk:pack` → `sdk:schemas` → `sdk-kit` → `sdk-kit-check` → asset/checksum set), or verifies pre-built artifacts without rebuilding (`--from <dir>`, #3726), and optionally (`--upload`, refusing existing names) uploads `sdk-vX.Y.Z` Release assets; driven by `.github/workflows/release-assets.yml` (#2964, ADR-0143).
 
 ## scripts/quality-report.mjs (`pnpm quality:report`)
 

@@ -66,6 +66,7 @@ useReadOnlyPreviewGestures | function | function useReadOnlyPreviewGestures(): W
 useReadOnlyPreviewTabs | const | const useReadOnlyPreviewTabs: typeof @ap/kernel/host#useReadOnlyPreviewGestures
 useSavedViewTableState | function | function useSavedViewTableState(preferenceKey: string, options: { apply(entry: @ap/contracts#TableViewState): void; basis?: string; project?(entry: @ap/contracts#TableViewState): @ap/contracts#TableViewState; ready?: boolean; value: @ap/contracts#TableViewState; }): void
 useSavedViews | function | function useSavedViews(): @ap/kernel/host#SavedViews
+useScreenIdentity | function | function useScreenIdentity(): string
 useShareArrival | function | function useShareArrival(): @ap/kernel/host#ShareArrivalState
 useToastList | function | function useToastList(): readonly @ap/kernel#Toast[]
 withPaneContext | function | function withPaneContext(menu: Pick<@ap/kernel#MenuEntry, 'contextResetKeys' | 'pageKeys' | 'repeatedPageKeys'>, query: string, global: @ap/contracts#GlobalContext): string

@@ -290,6 +290,7 @@ useHorizontalOverflow | function | function useHorizontalOverflow<TViewport exte
 useImeEnterGuard | function | function useImeEnterGuard(): @ap/ui#ImeEnterGuard
 useIsTruncated | function | function useIsTruncated<T extends HTMLElement>(ref: RefObject<T | null>): boolean
 useListMotion | function | function useListMotion(): RefCallback<HTMLElement>
+useMovableHost | function | function useMovableHost({ enabled, tag, className, restoreFocus, onRelease }: { className?: string; enabled: boolean; onRelease?: () => void; restoreFocus?: boolean; tag?: 'div' | 'span'; }): { adopt: (parent: HTMLElement | null) => (() => void) | undefined; captureFocus: () => HTMLElement | undefined; host: HTMLElement | null; }
 useSurfacePaused | function | function useSurfacePaused(): boolean
 useValidatedSubmit | function | function useValidatedSubmit<TValues>({ validate, onValid, }: @ap/ui#UseValidatedSubmitOptions<TValues>): @ap/ui#UseValidatedSubmitResult<TValues>
 validateLines | function | function validateLines(text: string, rule: @ap/ui#LineValidationRule, { maxLines, maxLinesMessage }: @ap/ui#ValidateLinesOptions): @ap/ui#LineValidationError[]
