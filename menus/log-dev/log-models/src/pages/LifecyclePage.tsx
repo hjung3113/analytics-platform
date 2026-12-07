@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useTimeNotation, type PageProps } from '@ap/kernel';
 import { defineEndpoint, type AuditEvent, type EndpointSpec, isAnswered } from '@ap/contracts';
-import { GATE_LABEL, STAGE_LABEL, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { actions, endpoints, isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -55,16 +55,19 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
   const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? formatText(lifecycleMessages.rowCount, lang, { count: rows.length }), controls: pagination }} /></div>;
   return embedded ? <EmbeddedPane>{table}</EmbeddedPane> : table;
 }
-const eventLabels: Record<string, string> = { created: '개발 건 등록', stage_changed: '개발 단계', owner_changed: '담당', target_changed: '목표일·SW', cancelled: '취소', reopened: '재개', gate_decided: 'Gate 결정' };
-const fieldLabels: Record<string, string> = { stage: '단계', ownerActorId: '담당 ID', targetDate: '목표일', softwareId: 'SW ID', decision: '결정', targetStage: '대상 단계', gateDecisionId: '결정 ID', selfApproved: '자기 승인' };
-function snapshot(value: unknown): string | null {
+function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object') return String(value);
-  return Object.entries(value).map(([key, entry]) => `${fieldLabels[key] ?? key}: ${key === 'stage' || key === 'targetStage' ? STAGE_LABEL[String(entry)] ?? entry : key === 'decision' ? GATE_LABEL[String(entry)] ?? entry : entry === null ? '미지정' : String(entry)}`).join(' · ');
+  return Object.entries(value).map(([key, entry]) => `${lifecycleMessages.timelineFields[key]?.[lang] ?? key}: ${key === 'stage' || key === 'targetStage' ? STAGE_TEXT[String(entry)]?.[lang] ?? entry : key === 'decision' ? GATE_TEXT[String(entry)]?.[lang] ?? entry : entry === null ? lifecycleMessages.unassigned[lang] : String(entry)}`).join(' · ');
 }
-function timeline(events: ProjectEvent[], projectId: string) {
-  const mapped: AuditEvent[] = events.map(e => ({ id: e.id, at: e.at, actor: e.actor.displayName || '이름 확인 불가', action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [eventLabels[e.kind] ?? e.kind]: [snapshot(e.before), snapshot(e.after)] } }));
+function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projectId: string }) {
+  const { lang, tx } = useI18n();
+  const mapped: AuditEvent[] = events.map(e => ({ id: e.id, at: e.at, actor: e.actor.displayName || tx(lifecycleMessages.unknownName), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [lifecycleMessages.timelineEvents[e.kind]?.[lang] ?? e.kind]: [snapshot(e.before, lang), snapshot(e.after, lang)] } }));
   return <AuditTimeline events={mapped} />;
+}
+function RoundSourceSlot({ View, parts }: { View: NonNullable<ReturnType<typeof roundSourceView>>; parts: Parameters<NonNullable<Presentation['sourceView']>>[0] }) {
+  const { tx } = useI18n();
+  return <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="round-source-slot"><p className="shrink-0 break-keep text-xs text-text-secondary">{tx(lifecycleMessages.roundSourceReadonly)}</p><div className="min-h-0 flex-1"><View {...parts} /></div></div>;
 }
 /** The screen declares its head; the native host owns SDK composition and links. */
 const ReplacedScreen = createContext(false);
@@ -109,11 +112,11 @@ const ui: Presentation = {
   // The app injects the body (round-source-slot.ts); read at render so a late `setRoundSourceView` is seen. Fill layout gives the slot the Round pane's remaining height; the table keeps its own row scrolling on short viewports.
   get sourceView() {
     const View = roundSourceView();
-    return View ? (parts: Parameters<NonNullable<Presentation['sourceView']>>[0]) => <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="round-source-slot"><p className="shrink-0 break-keep text-xs text-text-secondary">이 Round의 샘플 목록을 읽기 전용으로 보여 줍니다. 근거 위치 담기와 조사 저장은 로그 탐색에서 합니다.</p><div className="min-h-0 flex-1"><View {...parts} /></div></div> : undefined;
+    return View ? (parts: Parameters<NonNullable<Presentation['sourceView']>>[0]) => <RoundSourceSlot View={View} parts={parts} /> : undefined;
   },
   table: parts => <MetadataTable {...parts} />,
   drawer: parts => <LifecycleDrawer parts={parts} />,
-  timeline,
+  timeline: (events, projectId) => <ProjectTimeline events={events} projectId={projectId} />,
   trust: (reasons, completedAt) => completedAt ? <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.length ? [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail: reasons.join(', ') }] : []} /> : null,
 };
 

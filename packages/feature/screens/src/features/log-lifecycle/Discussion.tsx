@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, Checkbox, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
-import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
+import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type LifecycleText, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
-import { formCopy } from './messages';
+import { discussionText, formText, roundText, sharedText, useLifecycleI18n } from './messages';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
@@ -12,7 +12,7 @@ import { formCopy } from './messages';
  * evidence is shown as locations only: Source text stays behind the audited excerpt read.
  */
 const length = (value: string) => [...value].length;
-export const actorLabel = (id: string, me: string) => id === me ? '나' : `사용자 ${id.slice(0, 8)}`;
+export const actorLabel = (id: string, me: string, lang: 'ko' | 'en' = 'ko') => id === me ? discussionText.actorSelf[lang] : discussionText.actorOther(id.slice(0, 8))[lang];
 
 type Draft = Record<string, string>;
 type EvidencePointer = { fileRef: string; line: number; fileSha256: string };
@@ -96,34 +96,38 @@ export type DiscussionController = ReturnType<typeof useDiscussionController>;
  * `validationIssues` carries no visible total (N2 contract). Page lengths are never presented as one: until the server
  * supplies an ACL-filtered count the header says the total is unavailable (C7, blocker for N2).
  */
-export const ISSUE_TOTAL_UNAVAILABLE = '사람 등록 항목 집계 불가';
-export function IssueCount() { return <span>{ISSUE_TOTAL_UNAVAILABLE}</span>; }
+export const ISSUE_TOTAL_UNAVAILABLE = discussionText.issueTotalUnavailable.ko;
+export function IssueCount() { const { tx } = useLifecycleI18n(); return <span>{tx(discussionText.issueTotalUnavailable)}</span>; }
 
 /**
  * Plain-text composer: the count stays visible and marks oversize input at once; the form refuses blank or oversize input on
  * submit (#2574), with the error tied to the control and focus on the first one. Input is never truncated.
  */
 function TextField({ id, label, value, limit, multiline = true, required = false, disabled, error, onChange }: { id: string; label: string; value: string; limit: number; multiline?: boolean; required?: boolean; disabled: boolean; error?: string | undefined; onChange(value: string): void }) {
+  const { tx } = useLifecycleI18n();
   const n = length(value);
   const over = n > limit;
-  const count = <span className={over ? 'text-text-danger-label' : 'text-text-secondary'}>{n} / {limit}자{over ? ' · 상한을 넘어 저장할 수 없습니다.' : ''}</span>;
-  return <FormField id={id} label={label} required={required} requiredMark="text" hint={count} error={error}>{control => {
+  const count = <span className={over ? 'text-text-danger-label' : 'text-text-secondary'}>{tx(discussionText.charCount(n, limit, over))}</span>;
+  const resolvedError = error === 'tooLong' ? tx(formText.tooLong(limit)) : error === 'commentRequired' || error === 'issueTitleRequired' || error === 'issueBodyRequired' ? tx(formText[error]) : error;
+  return <FormField id={id} label={label} required={required} requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={count} error={resolvedError}>{control => {
     const props = { ...control, 'aria-invalid': control['aria-invalid'] ?? (over || undefined), value, disabled, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
     return multiline ? <Textarea {...props} /> : <Input inputSize="toolbar" {...props} />;
   }}</FormField>;
 }
 /** The submit-time error of one text field: blank when required, or over its limit. */
-const textError = (value: string | undefined, limit: number, required: string | null) => required !== null && !(value ?? '').trim() ? required : length(value ?? '') > limit ? formCopy.tooLong(limit) : undefined;
+const textError = (value: string | undefined, limit: number, required: string | null) => required !== null && !(value ?? '').trim() ? required : length(value ?? '') > limit ? 'tooLong' : undefined;
 /** A pending send or an answer awaiting the same-request retry locks the draft so a new key cannot duplicate it. */
 const lockedBy = (result: WriteResult | null, pending: boolean) => pending || !!result?.retry;
 function WriteFeedback({ controller, slotKey }: { controller: DiscussionController; slotKey: string }) {
+  const { tx } = useLifecycleI18n();
   const { result } = controller.slot(slotKey);
   if (!result || result.outcome === 'ok') return null;
   const busy = controller.busy(slotKey);
-  return <div className="grid gap-2"><WriteError result={result} retryDisabled={busy} onRetry={() => controller.retry(slotKey)} />{result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>초안 고쳐 새로 보내기</Button> : null}</div>;
+  return <div className="grid gap-2"><WriteError result={result} retryDisabled={busy} onRetry={() => controller.retry(slotKey)} />{result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}</div>;
 }
 
 export function CommentComposer({ controller, slotKey, action, input, label, disabled = false }: { controller: DiscussionController; slotKey: string; action: 'validationIssueComment' | 'roundDiscussionComment'; input: Params; label: string; disabled?: boolean }) {
+  const { tx } = useLifecycleI18n();
   const ime = useImeEnterGuard();
   const { draft, result } = controller.slot(slotKey);
   const pending = controller.pending(action);
@@ -131,15 +135,15 @@ export function CommentComposer({ controller, slotKey, action, input, label, dis
   const body = draft.body ?? '';
   const id = `comment-${slotKey.replace(/[^a-z0-9]/gi, '-')}`;
   const { errors, handleSubmit, clearError } = useValidatedSubmit<{ body: string }>({
-    validate: values => { const error = textError(values.body, ISSUE_LIMITS.comment, formCopy.commentRequired); return error ? { body: error } : {}; },
+    validate: values => { const error = textError(values.body, ISSUE_LIMITS.comment, 'commentRequired'); return error ? { body: error } : {}; },
     onValid: values => { void controller.submit(slotKey, action, { ...input, body: values.body }); },
   });
   const submit = handleSubmit({ body });
   return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
     <TextField id={id} label={label} value={body} limit={ISSUE_LIMITS.comment} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }} />
     <WriteFeedback controller={controller} slotKey={slotKey} />
-    {result?.outcome === 'ok' ? <p role="status" className="text-xs text-text-secondary">댓글을 남겼습니다.</p> : null}
-    <div className="flex justify-end"><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? '저장 중…' : '댓글 남기기'}</Button></div>
+    {result?.outcome === 'ok' ? <p role="status" className="text-xs text-text-secondary">{tx(discussionText.commentPosted)}</p> : null}
+    <div className="flex justify-end"><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button></div>
   </form>;
 }
 
@@ -158,10 +162,11 @@ function useRefreshed(completedAt: number | null | undefined, onRefresh: () => v
  * (C2). A failed later page (expired or refused cursor) offers a restart from the first page instead of the same cursor.
  */
 function FeedPage<T extends { id: string }, D>({ api, name, params, cursor, last, select, render, empty, onMore, onRestart }: { api: LifecycleApi; name: string; params: Params; cursor: string | undefined; last: boolean; select(data: D): CursorPage<T>; render(row: T): ReactNode; empty: string; onMore(cursor: string): void; onRestart(): void }) {
+  const { tx } = useLifecycleI18n();
   const query = api.useRead<D>(name, { ...params, ...(cursor ? { cursor } : {}), limit: ISSUE_LIMITS.pageDefault });
   useRefreshed(query.completedAt, onRestart);
-  if (cursor && query.status === 'error') return <li className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">다음 페이지를 읽지 못했습니다. 목록이 바뀌었거나 이어 읽기 시간이 지났을 수 있습니다.</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRestart}>처음부터 다시 보기</Button></li>;
-  return <ReadView query={query} empty="항목을 찾을 수 없거나 읽을 수 없습니다.">{data => { const page = select(data); return <>{page.rows.length === 0 && !cursor ? <li><p role="status" className="text-xs text-text-secondary">{empty}</p></li> : page.rows.map(row => <li key={row.id}>{render(row)}</li>)}{last && page.nextCursor ? <li><Button variant="secondary" size="toolbar" onClick={() => { if (page.nextCursor) onMore(page.nextCursor); }}>더 보기</Button></li> : null}</>; }}</ReadView>;
+  if (cursor && query.status === 'error') return <li className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">{tx(discussionText.nextPageError)}</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRestart}>{tx(discussionText.restartFirstPage)}</Button></li>;
+  return <ReadView query={query} empty={tx(sharedText.notFound)}>{data => { const page = select(data); return <>{page.rows.length === 0 && !cursor ? <li><p role="status" className="text-xs text-text-secondary">{empty}</p></li> : page.rows.map(row => <li key={row.id}>{render(row)}</li>)}{last && page.nextCursor ? <li><Button variant="secondary" size="toolbar" onClick={() => { if (page.nextCursor) onMore(page.nextCursor); }}>{tx(discussionText.loadMore)}</Button></li> : null}</>; }}</ReadView>;
 }
 export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, name, params, label, empty, render, select = data => data as unknown as CursorPage<T> }: { api: LifecycleApi; name: string; params: Params; label: string; empty: string; render(row: T): ReactNode; select?: (data: D) => CursorPage<T> }) {
   const [cursors, setCursors] = useState<string[]>([]);
@@ -171,53 +176,60 @@ export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, n
 }
 /** One page of the Round's issue table; a page answered again is a new snapshot, so the table returns to its first page (C2). */
 export function IssueTablePage({ api, roundId, cursor, onRefresh, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
+  const { tx } = useLifecycleI18n();
   const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}) });
   useRefreshed(query.completedAt, onRefresh);
-  if (cursor && query.status === 'error') return <div className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">다음 페이지를 읽지 못했습니다. 목록이 바뀌었거나 이어 읽기 시간이 지났을 수 있습니다.</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>처음부터 다시 보기</Button></div>;
+  if (cursor && query.status === 'error') return <div className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">{tx(discussionText.nextPageError)}</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>{tx(discussionText.restartFirstPage)}</Button></div>;
   return <ReadView query={query}>{children}</ReadView>;
 }
 function CommentItem({ comment, actorId }: { comment: DiscussionComment; actorId: string }) {
-  return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId)} · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? ' · 이전 댓글 정정' : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
+  const { lang, tx } = useLifecycleI18n();
+  return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId, lang)} · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? tx(discussionText.correctsComment) : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
 }
 
 /** Round-wide conversation: its own target and list, never issue comments and never their counts. */
 export function RoundDiscussion({ api, round, actorId, canContribute, controller }: { api: LifecycleApi; round: RoundDetail; actorId: string; canContribute: boolean; controller: DiscussionController }) {
-  return <Section title="Round 전체 토론"><p className="text-xs text-text-secondary">Round {round.seq} 전체에 대한 대화입니다. 사람 등록 항목별 토론은 각 항목 상세에 따로 있습니다.</p>
-    <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label="Round 전체 댓글" empty="Round 전체 댓글 없음" render={c => <CommentItem comment={c} actorId={actorId} />} />
-    {canContribute ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} action="roundDiscussionComment" input={{ roundId: round.id }} label="Round 전체 댓글" /> : null}
+  const { tx } = useLifecycleI18n();
+  return <Section title={tx(discussionText.roundDiscussionTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
+    <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem comment={c} actorId={actorId} />} />
+    {canContribute ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} action="roundDiscussionComment" input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} /> : null}
   </Section>;
 }
 
 function EvidenceLocations({ occurrence, round, onOpenSource }: { occurrence: IssueOccurrence; round: RoundDetail; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
-  if (occurrence.evidence.length === 0) return <p className="text-xs text-text-secondary">연결된 근거 위치 없음</p>;
+  const { tx } = useLifecycleI18n();
+  if (occurrence.evidence.length === 0) return <p className="text-xs text-text-secondary">{tx(discussionText.noLinkedEvidence)}</p>;
   return <ul className="grid gap-1 text-xs">{occurrence.evidence.map(e => {
     const file = occurrence.roundId === round.id ? round.sampleSet.files.find(f => f.fileRef === e.fileRef) : undefined;
     const mismatch = !!file && file.sha256 !== e.fileSha256;
-    return <li key={`${e.fileRef}:${e.line}:${e.fileSha256}`} className="flex flex-wrap items-center gap-2"><span className="break-all font-mono">{e.fileRef}:{e.line}</span>{mismatch ? <span className="text-text-warning-label">해시 불일치</span> : null}{onOpenSource && file && !mismatch ? <Button variant="link" size="toolbar" onClick={() => onOpenSource(file.order, e.line)}>원본에서 보기</Button> : <span className="text-text-muted">{occurrence.roundId === round.id ? '원본 확인 불가' : '다른 Round 근거'}</span>}</li>;
+    return <li key={`${e.fileRef}:${e.line}:${e.fileSha256}`} className="flex flex-wrap items-center gap-2"><span className="break-all font-mono">{e.fileRef}:{e.line}</span>{mismatch ? <span className="text-text-warning-label">{tx(discussionText.hashMismatch)}</span> : null}{onOpenSource && file && !mismatch ? <Button variant="link" size="toolbar" onClick={() => onOpenSource(file.order, e.line)}>{tx(sharedText.openSource)}</Button> : <span className="text-text-muted">{occurrence.roundId === round.id ? tx(sharedText.sourceUnavailable) : tx(discussionText.otherRoundEvidence)}</span>}</li>;
   })}</ul>;
 }
-const FIELD_LABEL: Record<string, string> = { title: '제목', body: '설명', expected: '기대', actual: '실제', repro: '재현 절차' };
+const FIELD_TEXT: Record<string, LifecycleText> = { title: sharedText.title, body: sharedText.description, expected: sharedText.expected, actual: sharedText.actual, repro: sharedText.repro };
 /** The issue drawer body: description, reference-only occurrences, its own thread and correction history. */
 export function IssueDetailBody({ api, round, issue, actorId, canContribute, controller, onOpenSource }: { api: LifecycleApi; round: RoundDetail; issue: ValidationIssueDetail; actorId: string; canContribute: boolean; controller: DiscussionController; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
+  const { lang, tx } = useLifecycleI18n();
   return <div className="grid min-w-0 gap-4 break-keep">
-    <p className="text-xs text-text-secondary">등록 {actorLabel(issue.reporterActorId, actorId)} · <FeatureTimestamp at={issue.createdAt} notation="feed" />{issue.firstRoundId === round.id ? ' · 이 Round에서 등록' : ' · 다른 Round에서 등록'}</p>
-    <dl className="grid gap-2 text-sm"><dt className="font-semibold">설명</dt><dd className="whitespace-pre-wrap break-words">{issue.body}</dd>{(['expected', 'actual', 'repro'] as const).map(key => issue[key] ? <div key={key} className="contents"><dt className="font-semibold">{FIELD_LABEL[key]}</dt><dd className="whitespace-pre-wrap break-words">{issue[key]}</dd></div> : null)}</dl>
-    <Section title="발생·연결 근거"><p className="text-xs text-text-secondary">근거는 위치 참조만 보여 줍니다. 로그 발췌는 규칙 상세의 발췌 보기 권한으로만 엽니다.</p>
-      <CursorFeed<IssueOccurrence, ValidationIssueDetail> api={api} name="validationIssueDetail" params={{ issueId: issue.id }} label="발생·연결 근거" empty="연결된 규칙 결과·근거 없음" select={data => data.occurrences} render={o => <div className="grid gap-1 text-xs"><p>{o.roundId === round.id ? `Round ${round.seq}` : '다른 Round'} · {o.ruleResultId ? '규칙 결과 연결' : '규칙 없음'} · {actorLabel(o.linkerActorId, actorId)} · <FeatureTimestamp at={o.createdAt} notation="feed" /></p><EvidenceLocations occurrence={o} round={round} onOpenSource={onOpenSource} /></div>} />
+    <p className="text-xs text-text-secondary">{tx(discussionText.reportedBy(actorLabel(issue.reporterActorId, actorId, lang)))}<FeatureTimestamp at={issue.createdAt} notation="feed" />{tx(issue.firstRoundId === round.id ? discussionText.reportedThisRound : discussionText.reportedOtherRound)}</p>
+    <dl className="grid gap-2 text-sm"><dt className="font-semibold">{tx(sharedText.description)}</dt><dd className="whitespace-pre-wrap break-words">{issue.body}</dd>{(['expected', 'actual', 'repro'] as const).map(key => issue[key] ? <div key={key} className="contents"><dt className="font-semibold">{FIELD_TEXT[key] ? tx(FIELD_TEXT[key]) : key}</dt><dd className="whitespace-pre-wrap break-words">{issue[key]}</dd></div> : null)}</dl>
+    <Section title={tx(discussionText.occurrencesTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.occurrencesDesc)}</p>
+      <CursorFeed<IssueOccurrence, ValidationIssueDetail> api={api} name="validationIssueDetail" params={{ issueId: issue.id }} label={tx(discussionText.occurrencesTitle)} empty={tx(discussionText.noOccurrences)} select={data => data.occurrences} render={o => <div className="grid gap-1 text-xs"><p>{o.roundId === round.id ? `Round ${round.seq}` : tx(discussionText.otherRound)} · {tx(o.ruleResultId ? discussionText.ruleLinked : discussionText.noRule)} · {actorLabel(o.linkerActorId, actorId, lang)} · <FeatureTimestamp at={o.createdAt} notation="feed" /></p><EvidenceLocations occurrence={o} round={round} onOpenSource={onOpenSource} /></div>} />
     </Section>
-    <Section title="항목 토론"><CursorFeed<DiscussionComment> api={api} name="validationIssueThread" params={{ issueId: issue.id }} label="항목 댓글" empty="항목 댓글 없음" render={c => <CommentItem comment={c} actorId={actorId} />} />
-      {canContribute ? <CommentComposer controller={controller} slotKey={`issue:${issue.id}`} action="validationIssueComment" input={{ issueId: issue.id }} label="항목 댓글" /> : null}</Section>
-    <Section title="정정 이력"><CursorFeed<IssueHistoryEvent> api={api} name="validationIssueHistory" params={{ issueId: issue.id }} label="정정 이력" empty="정정 이력 없음" render={e => <div className="grid gap-1 text-xs"><p className="text-text-secondary">{FIELD_LABEL[e.field] ?? e.field} 정정 · {actorLabel(e.actorId, actorId)} · <FeatureTimestamp at={e.createdAt} notation="feed" /></p><p className="whitespace-pre-wrap break-words text-sm">{e.body}</p></div>} /></Section>
+    <Section title={tx(discussionText.itemDiscussionTitle)}><CursorFeed<DiscussionComment> api={api} name="validationIssueThread" params={{ issueId: issue.id }} label={tx(discussionText.itemCommentsLabel)} empty={tx(discussionText.noItemComments)} render={c => <CommentItem comment={c} actorId={actorId} />} />
+      {canContribute ? <CommentComposer controller={controller} slotKey={`issue:${issue.id}`} action="validationIssueComment" input={{ issueId: issue.id }} label={tx(discussionText.itemCommentsLabel)} /> : null}</Section>
+    <Section title={tx(discussionText.correctionHistoryTitle)}><CursorFeed<IssueHistoryEvent> api={api} name="validationIssueHistory" params={{ issueId: issue.id }} label={tx(discussionText.correctionHistoryTitle)} empty={tx(discussionText.noCorrectionHistory)} render={e => { const fieldLabel = FIELD_TEXT[e.field]; return <div className="grid gap-1 text-xs"><p className="text-text-secondary">{tx(discussionText.fieldCorrected(fieldLabel ? tx(fieldLabel) : e.field))}{actorLabel(e.actorId, actorId, lang)} · <FeatureTimestamp at={e.createdAt} notation="feed" /></p><p className="whitespace-pre-wrap break-words text-sm">{e.body}</p></div>; }} /></Section>
   </div>;
 }
 export function IssueDrawer({ api, ui, round, issueId, actorId, canContribute, controller, returnFocusRef, onClose, onOpenSource }: Pick<ScreenProps, 'api' | 'ui'> & { round: RoundDetail; issueId: string; actorId: string; canContribute: boolean; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
+  const { tx } = useLifecycleI18n();
   const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', { issueId, limit: ISSUE_LIMITS.pageDefault });
-  const title = detail.status === 'done' && detail.data?.projectId === round.projectId ? detail.data.title : '사람 등록 항목 상세';
-  return ui.drawer({ title, subtitle: `사람 등록 항목 · Round ${round.seq}`, returnFocusRef, requestClose: onClose, body: <ReadView query={detail} empty="선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.">{issue => issue.projectId !== round.projectId ? <p role="alert" className="text-sm">이 개발 건에 속한 사람 등록 항목이 아닙니다.</p> : <IssueDetailBody api={api} round={round} issue={issue} actorId={actorId} canContribute={canContribute} controller={controller} onOpenSource={onOpenSource} />}</ReadView> });
+  const title = detail.status === 'done' && detail.data?.projectId === round.projectId ? detail.data.title : tx(discussionText.issueDetailFallback);
+  return ui.drawer({ title, subtitle: tx(discussionText.issueSubtitle(round.seq)), returnFocusRef, requestClose: onClose, body: <ReadView query={detail} empty={tx(discussionText.issueEmpty)}>{issue => issue.projectId !== round.projectId ? <p role="alert" className="text-sm">{tx(discussionText.wrongProjectIssue)}</p> : <IssueDetailBody api={api} round={round} issue={issue} actorId={actorId} canContribute={canContribute} controller={controller} onOpenSource={onOpenSource} />}</ReadView> });
 }
 
 /** Registration without a rule: title and free description (optional expected/actual/repro). Saved → its thread opens. */
 export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<ScreenProps, 'ui'> & { round: RoundDetail; controller: DiscussionController; onClose(): void; onSaved(issueId: string): void }) {
+  const { tx } = useLifecycleI18n();
   const ime = useImeEnterGuard();
   const key = `register:${round.id}`;
   const { draft, result } = controller.slot(key);
@@ -227,7 +239,7 @@ export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<
   const { errors, handleSubmit, clearError } = useValidatedSubmit<Draft>({
     validate: values => {
       const errors: ValidationErrors<Draft> = {};
-      for (const [name, limit, required] of [['title', ISSUE_LIMITS.title, formCopy.issueTitleRequired], ['body', ISSUE_LIMITS.body, formCopy.issueBodyRequired], ['expected', ISSUE_LIMITS.body, null], ['actual', ISSUE_LIMITS.body, null], ['repro', ISSUE_LIMITS.body, null]] as const) {
+      for (const [name, limit, required] of [['title', ISSUE_LIMITS.title, 'issueTitleRequired'], ['body', ISSUE_LIMITS.body, 'issueBodyRequired'], ['expected', ISSUE_LIMITS.body, null], ['actual', ISSUE_LIMITS.body, null], ['repro', ISSUE_LIMITS.body, null]] as const) {
         const error = textError(values[name], limit, required);
         if (error) errors[name] = error;
       }
@@ -241,12 +253,12 @@ export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<
   const submit = handleSubmit(draft);
   const field = (name: string, label: string, limit: number, required = false, multiline = true) => <TextField key={name} id={`issue-${name}`} label={label} value={draft[name] ?? ''} limit={limit} required={required} multiline={multiline} disabled={locked} error={errors[name]} onChange={value => { controller.edit(key, name, value); clearError(name); }} />;
   const body = <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
-    <p className="text-xs text-text-secondary">규칙이 없어도 등록할 수 있습니다. 로그 원문은 붙여 넣지 말고, 등록 뒤 규칙 상세에서 근거 위치로 연결해 주세요. 등록은 규칙 결과·판정·Gate를 바꾸지 않습니다.</p>
-    {field('title', '제목', ISSUE_LIMITS.title, true, false)}{field('body', '설명', ISSUE_LIMITS.body, true)}{field('expected', '기대', ISSUE_LIMITS.body)}{field('actual', '실제', ISSUE_LIMITS.body)}{field('repro', '재현 절차', ISSUE_LIMITS.body)}
+    <p className="text-xs text-text-secondary">{tx(discussionText.issueRegisterNote)}</p>
+    {field('title', tx(sharedText.title), ISSUE_LIMITS.title, true, false)}{field('body', tx(sharedText.description), ISSUE_LIMITS.body, true)}{field('expected', tx(sharedText.expected), ISSUE_LIMITS.body)}{field('actual', tx(sharedText.actual), ISSUE_LIMITS.body)}{field('repro', tx(sharedText.repro), ISSUE_LIMITS.body)}
     <WriteFeedback controller={controller} slotKey={key} />
-    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>닫기</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? '저장 중…' : '항목 등록'}</Button></div>
+    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? tx(formText.saving) : tx(roundText.registerItem)}</Button></div>
   </form>;
-  return ui.drawer({ title: '항목 등록', subtitle: `Round ${round.seq}`, body, requestClose: onClose });
+  return ui.drawer({ title: tx(roundText.registerItem), subtitle: `Round ${round.seq}`, body, requestClose: onClose });
 }
 
 /**
@@ -255,6 +267,7 @@ export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<
  * an earlier Round can recur here (C5); the table and header stay Round-scoped.
  */
 export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue }: { api: LifecycleApi; round: RoundDetail; attemptId: string; rule: RuleResult; controller: DiscussionController; onOpenIssue(issueId: string): void }) {
+  const { tx } = useLifecycleI18n();
   const ime = useImeEnterGuard();
   const key = `link:${rule.id}`;
   const evidenceKey = `${key}:evidence`;
@@ -266,12 +279,12 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
   const issueId = draft.issueId ?? '';
   const link = () => { if (!locked && issueId) void controller.link(key, { issueId, roundId: round.id, attemptId, ruleResultId: rule.id }, withEvidence ? refs : null); };
   // The candidate list stays outside the form: its «더 보기» and retry buttons must never submit a link.
-  return <Section title="사람 등록 항목 연결"><CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label="연결할 사람 등록 항목" empty="이 개발 건에 연결할 사람 등록 항목이 없습니다. 먼저 항목을 등록해 주세요." render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{row.firstRoundId === round.id ? '이 Round에서 등록' : '다른 Round에서 등록'} · 연결 {row.occurrenceCount}건 · Round {row.roundCount}개</span></span></Button>} />
+  return <Section title={tx(discussionText.linkSectionTitle)}><CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label={tx(discussionText.linkListLabel)} empty={tx(discussionText.noLinkCandidates)} render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{tx(discussionText.candidateMeta(row.firstRoundId === round.id, row.occurrenceCount, row.roundCount))}</span></span></Button>} />
     <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={e => { e.preventDefault(); link(); }}>
-    {refs.length ? <label htmlFor={`link-evidence-${rule.id}`} className="flex items-center gap-2 text-xs"><Checkbox id={`link-evidence-${rule.id}`} checked={withEvidence} disabled={locked} onCheckedChange={value => controller.edit(key, 'evidence', String(value === true))} />근거 위치 {refs.length}개도 연결 (위치 참조만, 원문 복사 없음)</label> : <p className="text-xs text-text-secondary">이 규칙 결과에는 근거 위치가 없어 규칙 결과만 연결합니다.</p>}
+    {refs.length ? <label htmlFor={`link-evidence-${rule.id}`} className="flex items-center gap-2 text-xs"><Checkbox id={`link-evidence-${rule.id}`} checked={withEvidence} disabled={locked} onCheckedChange={value => controller.edit(key, 'evidence', String(value === true))} />{tx(discussionText.linkWithEvidence(refs.length))}</label> : <p className="text-xs text-text-secondary">{tx(discussionText.linkWithoutEvidence)}</p>}
     <WriteFeedback controller={controller} slotKey={key} />
     <WriteFeedback controller={controller} slotKey={evidenceKey} />
-    {linked ? <div role="status" className="flex flex-wrap items-center gap-2 text-xs"><span>{linked.added ? '규칙 결과를 연결했습니다.' : '이미 연결된 규칙 결과입니다.'}{linked.count !== null ? ` 근거 위치 ${linked.count}개 추가.` : ''}</span><Button type="button" variant="link" size="toolbar" onClick={() => onOpenIssue(linked.issueId)}>항목 열기</Button></div> : null}
-    <div className="flex justify-end"><Button type="submit" variant="secondary" size="toolbar" disabled={locked || !issueId}>{pending ? '연결 중…' : '규칙 결과 연결'}</Button></div>
+    {linked ? <div role="status" className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(linked.added ? discussionText.linkedAdded : discussionText.linkedExisting)}{linked.count !== null ? tx(discussionText.linkedEvidenceCount(linked.count)) : ''}</span><Button type="button" variant="link" size="toolbar" onClick={() => onOpenIssue(linked.issueId)}>{tx(discussionText.openItem)}</Button></div> : null}
+    <div className="flex justify-end"><Button type="submit" variant="secondary" size="toolbar" disabled={locked || !issueId}>{pending ? tx(discussionText.linking) : tx(discussionText.linkRuleResult)}</Button></div>
   </form></Section>;
 }

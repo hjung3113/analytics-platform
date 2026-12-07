@@ -4,7 +4,7 @@ import { Button } from '@ap/ui';
 import type { Attempt, DiagnosticItem, DiagnosticList, DiagnosticListRow, DiagnosticTable, RoundDetail, ScreenProps } from './contracts';
 import { Pager, ReadView, Section } from './presentation';
 import { usePageValue } from './usePageValue';
-import { diagnosticCopy as copy } from './Diagnostics.messages';
+import { useDiagnosticCopy } from './Diagnostics.messages';
 
 const CELL_PREVIEW_LENGTH = 80;
 const TABLE_PAGE_SIZE = 100;
@@ -16,6 +16,7 @@ type DiagnosticStateKind = 'no_permission' | 'erased_retention' | 'erased_admin'
 
 /** One framing for unavailable bodies; all server-provided shape metadata remains visible. */
 function DiagnosticState({ state, shape }: { state: DiagnosticStateKind; shape?: Shape }) {
+  const copy = useDiagnosticCopy();
   const titles = { no_permission: copy.no_permission, erased_retention: copy.erased_retention, erased_admin: copy.erased_admin, empty: copy.noItems, no_attempt: copy.noAttempt, incomplete_attempt: copy.incompleteAttempt };
   const reasons: Partial<Record<DiagnosticStateKind, string>> = { no_permission: copy.denied, erased_retention: copy.retained, erased_admin: copy.admin };
   return <div role="status" className="grid min-w-0 gap-2 rounded-md border border-border-subtle bg-surface-card p-3 text-sm text-text-secondary"><p className="flex items-center gap-2 font-semibold"><Info className="size-4" aria-hidden />{titles[state]}</p><div className="grid gap-2">
@@ -34,6 +35,7 @@ export function Diagnostics(props: Props) {
   return <section className="@container flex min-w-0 flex-1 flex-col gap-3"><DiagnosticListView key={attempt.id} {...props} attempt={attempt} /></section>;
 }
 function DiagnosticListView(props: Props & { attempt: Attempt }) {
+  const copy = useDiagnosticCopy();
   const { attempt } = props;
   const [filter, setFilter] = usePageValue(props, 'diagnosticRule', '', ['diagnostic']);
   const [selected, setSelected] = usePageValue(props, 'diagnostic', '', []);
@@ -49,6 +51,7 @@ function DiagnosticListPage(props: Props & { attempt: Attempt; filter: string; s
   return <DiagnosticListReader key={listRead.generation} {...props} page={listRead.page} onPage={onPage} />;
 }
 function DiagnosticListReader(props: Props & { attempt: Attempt; filter: string; selected: string; onSelect(value: string): void; page: number; onPage(page: number): void }) {
+  const copy = useDiagnosticCopy();
   const { api, ui, attempt, filter, selected, onSelect, page, onPage } = props;
   const [sourceAccess, setSourceAccess] = useState<'from_list' | 'denied'>('from_list');
   const onDenied = useCallback(() => setSourceAccess('denied'), []);
@@ -95,6 +98,7 @@ function DiagnosticItemView(props: Props & { attempt: Attempt; identity: string;
   return <DiagnosticItemReader key={itemRead.generation} {...props} tableRead={itemRead.tableRead} onTableRead={onTableRead} />;
 }
 function DiagnosticItemReader(props: Props & { attempt: Attempt; identity: string; metadata: DiagnosticListRow | undefined; tableRead: TableRead; onTableRead(next: TableRead): void; onDenied(): void }) {
+  const copy = useDiagnosticCopy();
   const { api, attempt, identity, metadata, tableRead, onTableRead, onDenied } = props;
   const separator = identity.indexOf(':');
   const producer = identity.slice(0, separator);
@@ -131,6 +135,7 @@ function DiagnosticItemReader(props: Props & { attempt: Attempt; identity: strin
   }}</ReadView>;
 }
 function DiagnosticCell({ value }: { value: string | number | boolean | null | undefined }) {
+  const copy = useDiagnosticCopy();
   const [expanded, setExpanded] = useState(false);
   if (typeof value === 'number') return <span className="block w-full text-right font-mono tabular-nums">{value}</span>;
   if (typeof value === 'boolean') return <span>{value ? copy.yes : copy.no}</span>;

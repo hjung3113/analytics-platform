@@ -10,6 +10,7 @@ import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../index';
 import { GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
+import { setRoundSourceView } from '../round-source-slot';
 import LifecyclePage from './LifecyclePage';
 // eslint-disable-next-line ap/no-menu-mock-import -- Test-only MEN-8 migration reuses the E2E menu fixture and handlers without altering product code.
 import { logLifecycleMock } from '../mock/index';
@@ -134,6 +135,34 @@ describe('F-1 list page ownership', () => {
         expect(document.body.textContent).toContain('Ended requests cannot be re-run');
       },
     ],
+    [
+      'project',
+      'ETCH-300',
+      async () => {
+        expect(document.querySelector('[aria-label="Stage"]')?.querySelectorAll('li')).toHaveLength(5);
+        expect(button('Move to Beta')).toBeTruthy();
+        const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('History'));
+        expect(historyTab).toBeTruthy();
+        act(() => { historyTab!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
+        await waitFor(() => expect(document.body.textContent).toContain('Project created'));
+      },
+    ],
+    [
+      'round',
+      'RULE-001',
+      async () => {
+        expect(button('Gate decision')).toBeTruthy();
+        expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.startsWith('Results · Issues')).toBe(true);
+        setRoundSourceView(() => <div data-testid="source-slot-body">source</div>);
+        try {
+          const sourceTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('Source'))!;
+          act(() => { sourceTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
+          await waitFor(() => expect(document.querySelector('[data-testid="round-source-slot"]')?.textContent).toContain('read-only'));
+        } finally {
+          setRoundSourceView(null);
+        }
+      },
+    ],
   ] as const)('renders %s without Hangul UI copy in English mode except mock data (#3722)', async (route, marker, assertRoute) => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', 'en');
@@ -142,7 +171,12 @@ describe('F-1 list page ownership', () => {
     await waitFor(() => expect(document.body.textContent).toContain(marker));
     await assertRoute();
     let text = document.body.textContent ?? '';
-    for (const mockValue of ['한빛설비', '다온장비', '식각', '박막', '세정', '김개발']) {
+    const cScopeVf = route === 'round' ? [
+      // C-scope VF summary/tab label is excluded here until PR C localizes VfReview.messages.ts.
+      /로그 검증 (?:항목|결정 필요 \d+|근거 변경 \d+|적용 갱신 필요)/g,
+    ] : [];
+    for (const pattern of cScopeVf) text = text.replace(pattern, '');
+    for (const mockValue of ['한빛설비', '다온장비', '식각 모델', '식각', '박막', '세정', '김개발', '합성 fixture', '이벤트 순서와 해석 형식 일치', '순서 불일치', '미검증', '일치', '등급 4', '표식 2', '등급 3', '표식 1', '등급 1', '종료 이벤트 순서 확인 필요']) {
       text = text.replaceAll(mockValue, '');
     }
     expect(text).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
