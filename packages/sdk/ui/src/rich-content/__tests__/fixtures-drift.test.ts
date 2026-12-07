@@ -15,6 +15,7 @@ describe('UI rich-content fixture mirror', () => {
       'reporter-reply',
       'public-update',
       'internal-comment',
+      'comment',
     ]);
 
     expect(new Set(UI_SURFACES)).toEqual(expectedSurfaces);

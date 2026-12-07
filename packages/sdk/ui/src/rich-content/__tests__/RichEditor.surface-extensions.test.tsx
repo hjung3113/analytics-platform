@@ -110,6 +110,28 @@ describe('RichEditor surface extension registration', () => {
     expect(flatTypes).toContain('attachmentRef');
   });
 
+  it('comment keeps pasted link and code and rejects mention and attachment nodes', async () => {
+    const harness = renderWithEditor('comment');
+    const editor = await harness.editor();
+
+    editor
+      .chain()
+      .insertContent('<p><a href="https://example.com">linked</a> <code>inline</code></p>')
+      .insertContent(`<p><span data-type="mention" actor_id="${ACTOR_UUID}">@actor</span></p>`)
+      .insertContent(
+        `<div data-type="attachment-ref" id="${ATTACHMENT_UUID}" data-attachment-id="${ATTACHMENT_UUID}"></div>`,
+      )
+      .run();
+
+    const doc = await harness.doc();
+    const flatTypes = flattenTypes(doc);
+    expect(document.querySelector('[data-surface="comment"]')).toBeInTheDocument();
+    expect(flatTypes).toContain('link');
+    expect(flatTypes).toContain('code');
+    expect(flatTypes).not.toContain('mention');
+    expect(flatTypes).not.toContain('attachmentRef');
+  });
+
   // #1167: the extension only decorates the DOM; the drawing CSS lives in @ap/ui's compat.css
   // (consumer-contract.test.ts compiles the documented recipe and asserts the rule). Here we pin
   // the decoration side: the configured text lands on the empty editor's first node, so the CSS

@@ -84,6 +84,27 @@ export const UI_VALID_RICH_CONTENT_FIXTURES: Record<UISurface, TipTapDoc[]> = {
       { type: 'attachmentRef', attrs: { id: ATTACHMENT_ID } },
     ),
   ],
+
+  'comment': [
+    doc(
+      paragraph('재현 확인했습니다. 아래 로그를 참고하세요.', [
+        { type: 'bold' },
+        { type: 'link', attrs: { href: 'https://runbooks.example.com/warehouse-refresh' } },
+      ]),
+      {
+        type: 'bulletList',
+        content: [
+          { type: 'listItem', content: [paragraph('같은 시간대에 두 번 실패')] },
+          { type: 'listItem', content: [paragraph('다른 장비에서는 정상', [{ type: 'code' }])] },
+        ],
+      },
+      {
+        type: 'codeBlock',
+        attrs: { language: 'sql' },
+        content: [{ type: 'text', text: 'select job_id, status from refresh_jobs;' }],
+      },
+    ),
+  ],
 };
 
 export const UI_INVALID_RICH_CONTENT_FIXTURES: Record<UISurface, UIInvalidRichContentFixture[]> = {
@@ -167,6 +188,33 @@ export const UI_INVALID_RICH_CONTENT_FIXTURES: Record<UISurface, UIInvalidRichCo
       expectedCode: 'rich_content.missing_required_attr',
     },
   ],
+
+  'comment': [
+    {
+      doc: doc({ type: 'mention', attrs: { actor_id: ACTOR_ID } }),
+      expectedCode: 'rich_content.disallowed_node',
+    },
+    {
+      doc: doc({ type: 'attachmentRef', attrs: { id: ATTACHMENT_ID } }),
+      expectedCode: 'rich_content.disallowed_node',
+    },
+    {
+      doc: doc({ type: 'codeBlock', attrs: { language: 'x'.repeat(33) }, content: [{ type: 'text', text: 'select 1' }] }),
+      expectedCode: 'rich_content.invalid_attr_value',
+    },
+    {
+      doc: doc(paragraph('링크', [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }])),
+      expectedCode: 'rich_content.invalid_attr_value',
+    },
+    {
+      doc: doc(paragraph('링크', [{ type: 'link', attrs: {} }])),
+      expectedCode: 'rich_content.missing_required_attr',
+    },
+    {
+      doc: doc({ type: 'paragraph', attrs: { onclick: 'alert(1)' }, content: [{ type: 'text', text: 'unsafe' }] }),
+      expectedCode: 'rich_content.disallowed_attr',
+    },
+  ],
 };
 
 // ADR-0127 bounded attribute fixtures (also consumed directly by the server suites).
@@ -192,3 +240,81 @@ for (const node of [
   paragraph('색', [{ type: 'highlight', attrs: { color: '#ffffff' } }]),
   paragraph('색', [{ type: 'textStyle', attrs: { color: 'red' } }]),
 ]) UI_INVALID_RICH_CONTENT_FIXTURES['voc-description'].push({ doc: doc(node), expectedCode: 'rich_content.invalid_attr_value' });
+
+// `{ doc, text }` pairs for `richContentPlainText` (plain-text.ts); copied from
+// `PLAIN_TEXT_FIXTURES` in the feature-shared fixtures.
+export interface UIPlainTextFixture {
+  doc: TipTapDoc;
+  text: string;
+}
+
+export const UI_RICH_CONTENT_PLAIN_TEXT_FIXTURES: readonly UIPlainTextFixture[] = [
+  { doc: { type: 'doc', content: [] }, text: '' },
+  {
+    doc: doc(paragraph('  간단한 문단  ', [{ type: 'bold' }, { type: 'italic' }])),
+    text: '간단한 문단',
+  },
+  {
+    doc: doc(
+      paragraph('첫째 문단', [{ type: 'link', attrs: { href: 'https://example.com' } }]),
+      paragraph('둘째 문단', [{ type: 'code' }]),
+    ),
+    text: '첫째 문단\n둘째 문단',
+  },
+  {
+    doc: doc({
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: '윗줄' },
+        { type: 'hardBreak' },
+        { type: 'text', text: '아랫줄' },
+      ],
+    }),
+    text: '윗줄\n아랫줄',
+  },
+  {
+    doc: doc(
+      {
+        type: 'bulletList',
+        content: [
+          { type: 'listItem', content: [paragraph('항목 A')] },
+          { type: 'listItem', content: [paragraph('항목 B'), {
+            type: 'orderedList',
+            content: [{ type: 'listItem', content: [paragraph('B-1')] }],
+          }] },
+        ],
+      },
+      paragraph('목록 뒤'),
+    ),
+    text: '항목 A\n항목 B\nB-1\n목록 뒤',
+  },
+  {
+    doc: doc(
+      {
+        type: 'codeBlock',
+        attrs: { language: 'sql' },
+        content: [{ type: 'text', text: 'select 1' }, { type: 'hardBreak' }, { type: 'text', text: 'select 2' }],
+      },
+    ),
+    text: 'select 1\nselect 2',
+  },
+  {
+    // Atoms carry no text of their own.
+    doc: doc(
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: '담당 ' },
+          { type: 'mention', attrs: { actor_id: ACTOR_ID } },
+          { type: 'text', text: ' 확인' },
+          { type: 'attachmentRef', attrs: { id: ATTACHMENT_ID } },
+        ],
+      },
+    ),
+    text: '담당  확인',
+  },
+  {
+    doc: doc({ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '제목' }] }, paragraph('본문')),
+    text: '제목\n본문',
+  },
+];

@@ -15,12 +15,13 @@ import {
 } from '../allowlist.js';
 
 describe('shared rich-content allowlist', () => {
-  it('SHARED_SURFACES tuple has 4 entries', () => {
-    expect(SHARED_SURFACES).toHaveLength(4);
+  it('SHARED_SURFACES tuple has 5 entries', () => {
+    expect(SHARED_SURFACES).toHaveLength(5);
     expect(SHARED_SURFACES).toContain('voc-description');
     expect(SHARED_SURFACES).toContain('reporter-reply');
     expect(SHARED_SURFACES).toContain('public-update');
     expect(SHARED_SURFACES).toContain('internal-comment');
+    expect(SHARED_SURFACES).toContain('comment');
   });
 
   it('each surface defines nodes, leafNodes, marks, nodeAttrs, markAttrs maps', () => {
@@ -96,6 +97,7 @@ describe('shared rich-content allowlist', () => {
       'mention',
       'attachmentRef',
     ]);
+    expect(getExtensionsForSurface('comment')).toEqual(['bold', 'italic', 'code', 'list', 'link']);
   });
 
   it('attachmentRef and mention are leaf nodes wherever they are allowed', () => {
