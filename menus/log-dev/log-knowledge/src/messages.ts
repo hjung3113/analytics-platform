@@ -181,7 +181,7 @@ export const modelsMessages = {
   } as Record<string, Text>,
 } as const;
 
-/** The badges of technical Items on the search, item and model screens; the Korean is what `items/itemModel.ts` names, an unknown code reads as the code. */
+/** Badge copy for technical Items on the search, item and model screens; unknown codes read as the code. */
 export const itemBadgeMessages = {
   axis: { publication: { ko: '발행', en: 'Publication' }, verification: { ko: '기술 검증', en: 'Verification' }, processing: { ko: '처리', en: 'Processing' } } satisfies Record<Axis, Text>,
   publication: { published: { ko: '발행됨', en: 'Released' }, archived: { ko: '보관됨', en: 'Archived' } },

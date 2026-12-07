@@ -9,12 +9,17 @@ import {
   ITEM_TYPE_LABEL, PROCESSING_LABEL, PUBLICATION_LABEL, VERIFICATION_LABEL,
   type ItemOwner, type ItemRow, type ItemTypeCode, type ProcessingState, type PublicationState, type VerificationState,
 } from '../../endpoints';
+import { itemBadgeMessages } from '../../messages';
 
 export { ITEM_TYPE_LABEL, PROCESSING_LABEL, PUBLICATION_LABEL, VERIFICATION_LABEL };
 
 /** The three state axes of an item. They are never merged (ADR-0109, design §7.2): each has its own label and badge. */
 export type Axis = 'publication' | 'verification' | 'processing';
-export const AXIS_LABEL: Record<Axis, string> = { publication: '발행', verification: '기술 검증', processing: '처리' };
+export const AXIS_LABEL: Record<Axis, string> = {
+  publication: itemBadgeMessages.axis.publication.ko,
+  verification: itemBadgeMessages.axis.verification.ko,
+  processing: itemBadgeMessages.axis.processing.ko,
+};
 /** `dimension` of an assessment event → axis (publication changes are not assessments, but an unknown dimension reads as its raw id). */
 export const AXIS_OF_DIMENSION: Record<string, Axis> = { verification: 'verification', processing: 'processing', publication: 'publication' };
 

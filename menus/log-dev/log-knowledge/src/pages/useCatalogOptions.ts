@@ -17,8 +17,8 @@ const toOptions = (rows: readonly NamedCatalogRow[] | undefined, lang: Lang): Op
 
 /**
  * Reads only what the open tab needs. Writes invalidate these reads, so the options follow a save. The list is bounded (first 200 by name);
- * `filterSpecsFor` adds the values the address already chose. `labels` remembers each row's name and state by id, without
- * language: the suffix of an inactive name is added in the language shown when the options are built (#3761).
+ * `filterSpecsFor` adds the values the address already chose. `labels` remembers picker rows by id so their inactive suffix
+ * follows the displayed language (#3761), and stores plain names for count links.
  */
 export function useCatalogOptions(need: { vendors: boolean; processes: boolean; models: boolean }) {
   // keepPrevious not used (#1365, ADR-0114): these reads never change their params (`OPTION_PARAMS`), a tab only opens or closes their gate, and a closed gate keeps nothing.
@@ -28,10 +28,9 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
   const models = useMenuQuery(modelsEndpoint, OPTION_PARAMS, need.models);
   const rows = <T,>(q: { response: { outcome: string; data: { rows: T[] } | null } | null }): T[] | undefined => (q.response && ['ok', 'empty'].includes(q.response.outcome) ? q.response.data?.rows : undefined);
   const vendorRows = rows<VendorRow>(vendors), processRows = rows<ProcessRow>(processes), modelRows = rows<ModelRow>(models);
-  const [labels] = useState(() => new Map<string, NamedCatalogRow>());
-  const remember = useCallback((row: NamedCatalogRow) => {
-    const { id, name, code, active } = row;
-    labels.set(id, { id, name, code, active });
+  const [labels] = useState(() => new Map<string, string | NamedCatalogRow>());
+  const rememberLinkLabel = useCallback((id: string, label: string) => {
+    labels.set(id, label);
   }, [labels]);
   const reads = [{ label: commonMessages.vendor, enabled: need.vendors, query: vendors }, { label: commonMessages.process, enabled: need.processes, query: processes }, { label: commonMessages.model, enabled: need.models, query: models }];
   const failures = reads.filter(r => r.enabled && r.query.response && !['ok', 'empty'].includes(r.query.response.outcome));
@@ -40,9 +39,11 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
     loading: (need.vendors && !vendors.response) || (need.processes && !processes.response) || (need.models && !models.response),
   }), [vendorRows, processRows, modelRows, need.vendors, need.processes, need.models, vendors.response, processes.response, models.response, lang]);
   useEffect(() => {
-    for (const row of [...vendorRows ?? [], ...processRows ?? [], ...modelRows ?? []]) remember(row);
-  }, [vendorRows, processRows, modelRows, remember]);
-  return { ...result, labels, remember, failed: failures.map(r => r.label.ko), failures };
+    for (const { id, name, code, active } of [...vendorRows ?? [], ...processRows ?? [], ...modelRows ?? []]) {
+      labels.set(id, { id, name, code, active });
+    }
+  }, [vendorRows, processRows, modelRows, labels]);
+  return { ...result, labels, rememberLinkLabel, failed: failures.map(r => r.label.ko), failures };
 }
 
 type Endpoint = typeof vendorsEndpoint | typeof processesEndpoint | typeof modelsEndpoint | typeof softwareVersionsEndpoint;

@@ -53,7 +53,7 @@ function Count({ n, label, text, onOpen }: { n: number; label: string; text?: st
   return <span className="tabular"><Button type="button" variant="link" size="sm" aria-label={label} onClick={onOpen}>{text ?? n}</Button></span>;
 }
 
-export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remember, onImport, cacheKey }: {
+export function CatalogTable({ kind, q, focus, rowsRef, options, labels, rememberLinkLabel, onImport, cacheKey }: {
   kind: CatalogKind; q: string; focus: string | null;
   /** 「가져오기」 in the toolbar line (maker, process and model tabs only); absent = no button. */
   onImport?: (() => void) | undefined;
@@ -61,8 +61,8 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   rowsRef: RefObject<Map<string, CatalogRow>>;
   options: { vendors: Option[]; processes: Option[]; models: Option[] };
   /** Names seen so far by id, for chosen filter values the bounded option list lacks. */
-  labels: ReadonlyMap<string, NamedCatalogRow>;
-  remember: (row: NamedCatalogRow) => void;
+  labels: ReadonlyMap<string, string | NamedCatalogRow>;
+  rememberLinkLabel: (id: string, label: string) => void;
   /** Kept-page key for the table (#2380): the screen changes it after a write so every tab reads again. */
   cacheKey?: string;
 }) {
@@ -85,7 +85,7 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   const search = onImport ? <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{searchInput}</div><Button type="button" size="sm" variant="secondary" onClick={onImport}>{tx(c.import)}</Button></div> : searchInput;
 
   const columns = useMemo<PlatformColumn<CatalogRow>[]>(() => {
-    const open = (row: CatalogRow) => { remember(row); setPage(tabPatch(childLink(row, kind))); };
+    const open = (row: CatalogRow) => { rememberLinkLabel(row.id, row.name || row.code); setPage(tabPatch(childLink(row, kind))); };
     const code: PlatformColumn<CatalogRow> = { id: 'code', header: tx(kind === 'software' ? c.version : k.code), size: 112, cell: r => <span className="t-mono">{r.code}</span> };
     const status: PlatformColumn<CatalogRow> = {
       id: 'active', header: tx(k.status), size: 116, filter: specs.active, filterPinned: 1, exportValue: r => statusText(r.active),
@@ -114,7 +114,7 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
         updated];
     }
     return [{ ...code, id: 'versionLabel' }, status, name, updated];
-  }, [kind, specs, setPage, remember, tx, lang, statusText]);
+  }, [kind, specs, setPage, rememberLinkLabel, tx, lang, statusText]);
 
   const fields = useMemo<TableFilterField[]>(() => (['vendorId', 'processes', 'modelId'] as const).flatMap((id, i) => {
     const spec = specs[id];

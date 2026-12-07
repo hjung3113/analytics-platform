@@ -163,6 +163,17 @@ describe('model browser in English mode (#3761)', () => {
     expect(hangulIn(container)).toEqual([]);
   });
   it.each([
+    { language: 'en', headers: ['Model code', 'Active SW', 'Common Items', 'Status'], widths: ['142px', '144px', '148px', '142px'] },
+    { language: 'ko', headers: ['모델 코드', '활성 SW', '공통 Item', '상태'], widths: ['100px', '100px', '88px', '100px'] },
+  ])('sets the initial Model Browser header widths in $language', async ({ language, headers, widths }) => {
+    storedPreferences.clear();
+    storedPreferences.set('platform:lang', language);
+    window.history.replaceState(null, '', '/log/knowledge/models?v=1');
+    render(<Providers adapter={makeAdapter(kit, () => admin)}><ModelExplore /></Providers>);
+    await screen.findByText('Alpha 100', {}, { timeout: 8000 });
+    expect(headers.map(name => screen.getByRole('columnheader', { name }).style.width)).toEqual(widths);
+  });
+  it.each([
     { language: 'en', status: 'Status', active: 'Active', inactive: 'Inactive', apply: 'Apply' },
     { language: 'ko', status: '상태', active: '활성', inactive: '비활성', apply: '적용' },
   ])('keeps the $language Active chip, editor and wire value', async ({ language, status, active, inactive, apply }) => {
@@ -237,9 +248,9 @@ describe('catalog management in English mode (#3761)', () => {
     },
   });
   const registry = knowledgeRegistry(['knowledge:catalog-manage'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
-  function mount(search: string) {
+  function mount(search: string, catalogAdapter = adapter) {
     window.history.replaceState(null, '', `/log/knowledge/catalog?v=1${search}`);
-    return render(treeWith({ registry, adapter, ui: <CatalogManagement />, slot: true, slotLabel: 'Detail panel' }));
+    return render(treeWith({ registry, adapter: catalogAdapter, ui: <CatalogManagement />, slot: true, slotLabel: 'Detail panel' }));
   }
   it('names the tabs, the table, the search and the row action in English', async () => {
     const { container } = mount('&tab=model');
@@ -262,6 +273,30 @@ describe('catalog management in English mode (#3761)', () => {
     expect(screen.getByRole('table', { name: 'Maker list' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add maker' })).toBeTruthy();
     expect(hangulIn(container)).toEqual([]);
+  });
+  it('uses the plain Korean filter label after a count link to a Maker outside the bounded options', async () => {
+    storedPreferences.set('platform:lang', 'ko');
+    const boundedSize = 200;
+    const boundedMakers = Array.from({ length: boundedSize }, (_, i) => ({
+      ...vendor, id: `00000009-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Maker ${i}`,
+    }));
+    const boundedRead = vi.fn(() => ok({ rows: boundedMakers, total: boundedSize + 1 }));
+    mount('&tab=vendor', testAdapter({
+      session: () => session,
+      menuQuery: async (req: MenuQuery) => {
+        if (req.endpoint === 'logKnowledge.vendors') {
+          if ((req.params as { pageSize: number }).pageSize === boundedSize) return boundedRead();
+          return ok({ rows: [zetaVendor], total: boundedSize + 1 });
+        }
+        return ok({ rows: [], total: 0 });
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Zeta Corp 모델 보기' }));
+    await waitFor(() => expect(boundedRead).toHaveBeenCalled());
+    expect(hiddenFilters()).toContain(`vendorId:in:${zetaVendor.id}`);
+    const chip = document.querySelector<HTMLElement>('[data-filter-body="vendorId"]');
+    expect(chip?.textContent).toBe('설비사: Zeta Corp');
   });
   it('opens the model filter and shows an inactive Maker in English', async () => {
     const { container } = mount('&tab=model');

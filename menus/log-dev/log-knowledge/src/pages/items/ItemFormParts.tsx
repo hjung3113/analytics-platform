@@ -4,6 +4,7 @@ import type { ApiResponse, PageResult } from '@ap/contracts';
 import { useMenuFetch } from '@ap/kernel';
 import { Button, Combobox, DirtyConfirmation, FieldLabel, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { ITEM_LIMITS, EVIDENCE_SOURCE_KINDS, modelsEndpoint, softwareVersionsEndpoint, type CatalogPageParams, type EvidenceSourceKind } from '../../endpoints';
+import { catalogMessages, commonMessages } from '../../messages';
 import { useOptionPicker, toOption, type Option } from '../useCatalogOptions';
 import { emptyEvidence, evidenceKey, type EvidenceRow, type WriteForm } from './itemWriteModel';
 import { EVIDENCE_KIND_LABEL } from './itemModel';
@@ -146,10 +147,15 @@ export function useCloseGuard(onClose: () => void) {
   const [asking, setAsking] = useState<GuardedLeave | null>(null);
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; });
-  const closing: GuardedLeave = { run: () => closeRef.current(), title: '작성 중인 내용이 사라집니다. 닫을까요?', message: '닫으면 입력한 내용을 되찾을 수 없습니다.', confirmLabel: '닫기' };
+  const closing: GuardedLeave = {
+    run: () => closeRef.current(),
+    title: catalogMessages.closeTitle.ko,
+    message: catalogMessages.closeMessage.ko,
+    confirmLabel: commonMessages.close.ko,
+  };
   const leave = useCallback((next: GuardedLeave) => { if (dirty.current) setAsking(next); else next.run(); }, []);
   const request = () => leave(closing);
-  const dialog = <DirtyConfirmation open={asking !== null} title={asking?.title ?? closing.title} message={asking?.message ?? closing.message} confirmLabel={asking?.confirmLabel ?? closing.confirmLabel} cancelLabel="계속 작성"
+  const dialog = <DirtyConfirmation open={asking !== null} title={asking?.title ?? closing.title} message={asking?.message ?? closing.message} confirmLabel={asking?.confirmLabel ?? closing.confirmLabel} cancelLabel={catalogMessages.keepEditing.ko}
     onCancel={() => setAsking(null)} onConfirm={() => { const next = asking; setAsking(null); release(() => { discardRef.current?.(); next?.run(); }); }} />;
   const markDirty = useCallback((value: boolean) => { dirty.current = value; setDirty(value); }, []);
   return { dirty: isDirty, released: releasedAction !== null, release, markDirty, setDiscard, request, leave, force: () => release(() => { discardRef.current?.(); closeRef.current(); }), dialog };

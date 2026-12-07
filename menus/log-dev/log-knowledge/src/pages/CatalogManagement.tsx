@@ -74,7 +74,7 @@ export default function CatalogManagement() {
       </TabsList>
     </Tabs>
     {options.failures.map(({ label, query }) => <QueryView key={label.ko} query={query as QueryState<unknown>} widgetName={tx(c.filterOptionsOf(tx(label)))} compact>{() => null}</QueryView>)}
-    <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={focus} rowsRef={rowsRef} options={options} labels={options.labels} remember={options.remember} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
+    <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={focus} rowsRef={rowsRef} options={options} labels={options.labels} rememberLinkLabel={options.rememberLinkLabel} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
   </div>;
   return <PlatformPage description={tx(c.description)}
     primaryAction={kind && !importing && <Button type="button" onClick={() => setPage({ focus: 'new' })}>{tx(c.add(tx(TAB_LABEL_TEXT[kind])))}</Button>}>
