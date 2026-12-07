@@ -1,3 +1,4 @@
+import { commonMessages, itemMessages } from '../../messages';
 /**
  * Pure view model of the Item subject link (#1196 f, design v0.6 §15.2): the editor's picker tree (built from the owner
  * model's published spec, with search and the 20 cap), the write payload, the detail chips and their link target.
@@ -8,8 +9,8 @@ import { ITEM_SUBJECT_LIMITS, type ConceptKind, type ConceptTargetBody, type Ite
 import { decodeKey, encodeKey, eventIdentity, eventsOf, modulesOf, type Spec } from '../spec/specModel';
 import type { Words } from '../spec/conceptModel';
 
-export const SUBJECT_RELATION_LABEL: Record<SubjectRelation, Words> = { about: { ko: '직접 다루는 대상', en: 'Directly about' }, context: { ko: '배경', en: 'Background' } };
-export const SUBJECT_STATE_LABEL: Record<SubjectState, Words> = { resolved: { ko: '연결됨', en: 'Linked' }, gone: { ko: '대상 사라짐', en: 'Target gone' }, no_spec: { ko: '명세 없음', en: 'No specification' } };
+export const SUBJECT_RELATION_LABEL: Record<SubjectRelation, Words> = { about: itemMessages.directlyAbout, context: itemMessages.background };
+export const SUBJECT_STATE_LABEL: Record<SubjectState, Words> = { resolved: itemMessages.linked, gone: itemMessages.targetGone, no_spec: itemMessages.noSpecification };
 export const SUBJECT_LIMIT = ITEM_SUBJECT_LIMITS.subjects;
 
 export type ChipTone = 'success' | 'warning' | 'neutral';
@@ -97,11 +98,11 @@ export function subjectsPayload(modelId: string, initial: readonly ItemSubject[]
 }
 
 const SUBJECT_CODE: Record<string, Words> = {
-  too_long: { ko: `대상은 ${SUBJECT_LIMIT}개까지 고를 수 있습니다.`, en: `At most ${SUBJECT_LIMIT} targets.` },
-  duplicate: { ko: '같은 대상이 두 번 들어 있습니다.', en: 'The same target appears twice.' },
-  model_mismatch: { ko: '대상은 Item을 소유한 모델의 명세에서만 고를 수 있습니다.', en: 'Targets must come from the owner model.' },
-  not_found: { ko: '현행 명세에 없는 대상입니다.', en: 'Not in the current specification.' },
-  malformed: { ko: '대상 형식을 확인해 주세요.', en: 'Check the target.' },
-  required: { ko: '필수 값입니다.', en: 'This field is required.' },
+  too_long: itemMessages.subjectLimit(SUBJECT_LIMIT),
+  duplicate: itemMessages.duplicateTarget,
+  model_mismatch: itemMessages.targetModelMismatch,
+  not_found: itemMessages.targetNotFound,
+  malformed: itemMessages.invalidTarget,
+  required: itemMessages.requiredValue,
 };
-export const subjectErrorText = (code: string): Words => SUBJECT_CODE[code] ?? { ko: '입력을 확인해 주세요.', en: 'Check this input.' };
+export const subjectErrorText = (code: string): Words => SUBJECT_CODE[code] ?? commonMessages.invalid;

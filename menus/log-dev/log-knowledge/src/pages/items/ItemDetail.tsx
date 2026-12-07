@@ -1,3 +1,4 @@
+import { catalogMessages, commonMessages, itemMessages } from '../../messages';
 import { SearchX } from 'lucide-react';
 import { useRef, useState, type RefObject } from 'react';
 import { formatSummaryTime, PlatformLink, useI18n, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
@@ -11,20 +12,20 @@ import { itemWriteDraftKey, ItemWriteDrawer, useItemWriteDraft, type ItemWriteTa
 import { OwnerChip, StateBadges, TypeBadge } from './ItemBadges';
 import { AssessmentTimeline, EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
 import { isRevisionParam, itemNoLabel, revisionOf, shortActor } from './itemModel';
-import { useSpecWords } from '../spec/SpecControls';
 
 const DRAWERS = ['revise', 'assess', 'derive'] as const;
 type DrawerKind = (typeof DRAWERS)[number];
 const RULES = [
-  { key: 'rev', label: { ko: '리비전', en: 'Revision' }, valid: isRevisionParam },
-  { key: 'drawer', label: { ko: '서랍', en: 'Drawer' }, valid: (raw: string) => (DRAWERS as readonly string[]).includes(raw) },
+  { key: 'rev', label: itemMessages.revision, valid: isRevisionParam },
+  { key: 'drawer', label: itemMessages.drawer, valid: (raw: string) => (DRAWERS as readonly string[]).includes(raw) },
 ];
 
 function NotFound({ revision }: { revision: number | null }) {
+  const { tx } = useI18n();
   const { linkTo } = usePlatform();
-  return <StateMessage icon={<SearchX className="size-4" aria-hidden />} title="이 Item을 찾을 수 없습니다"
-    body={revision === null ? '주소가 틀렸거나 볼 수 없는 Item입니다.' : `주소가 틀렸거나, Item에 r${revision} 리비전이 없습니다.`}
-    action={<Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('log-knowledge-items')}>전체 기술 Item으로</PlatformLink></Button>} />;
+  return <StateMessage icon={<SearchX className="size-4" aria-hidden />} title={tx(itemMessages.itemNotFound)}
+    body={revision === null ? tx(itemMessages.itemNotReadable) : tx(itemMessages.missingRevision(revision))}
+    action={<Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('log-knowledge-items')}>{tx(itemMessages.backToItems)}</PlatformLink></Button>} />;
 }
 
 function Header({ detail, viewing, onAssess, assessDisabled, waitingReason, assessActionRef }: { detail: ItemDetailData; viewing: number; onAssess?: () => void; assessDisabled: boolean; waitingReason?: string; assessActionRef: RefObject<HTMLButtonElement | null> }) {
@@ -33,43 +34,42 @@ function Header({ detail, viewing, onAssess, assessDisabled, waitingReason, asse
   return <header className="grid gap-2">
     <div className="flex flex-wrap items-center gap-1.5">
       <OwnerChip owner={item.owner} /><TypeBadge code={revision.typeCode} /><StateBadges item={item} />
-      {onAssess && <Button ref={assessActionRef} type="button" variant="secondary" size="sm" disabled={assessDisabled} title={waitingReason} onClick={onAssess}>{tx({ ko: '판단 변경', en: 'Change assessment' })}</Button>}
+      {onAssess && <Button ref={assessActionRef} type="button" variant="secondary" size="sm" disabled={assessDisabled} title={waitingReason} onClick={onAssess}>{tx(itemMessages.changeAssessment)}</Button>}
     </div>
     {onAssess && waitingReason && <p role="status" className="text-xs text-text-secondary">{waitingReason}</p>}
     <p className="text-xs text-text-muted">
-      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · 작성 <span title={item.createdBy}>{shortActor(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · 갱신 {formatSummaryTime(item.updatedAt, lang)}
-      {viewing !== item.latestRevisionNo && <> · r{viewing} 발행 {formatSummaryTime(revision.publishedAt, lang)}</>}
+      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <span title={item.createdBy}>{shortActor(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · {tx(itemMessages.updated)} {formatSummaryTime(item.updatedAt, lang)}
+      {viewing !== item.latestRevisionNo && <> · r{viewing} {tx(itemMessages.released)} {formatSummaryTime(revision.publishedAt, lang)}</>}
     </p>
   </header>;
 }
 
 function Body({ detail, onAssess, assessDisabled, waitingReason, assessActionRef }: { detail: ItemDetailData; onAssess?: () => void; assessDisabled: boolean; waitingReason?: string; assessActionRef: RefObject<HTMLButtonElement | null> }) {
+  const { tx } = useI18n();
   const { setPage } = usePlatform();
   const { item, revision } = detail;
   const viewing = revision.revisionNo;
   const old = viewing !== item.latestRevisionNo;
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 *:min-w-0">
     <Header detail={detail} viewing={viewing} onAssess={onAssess} assessDisabled={assessDisabled} waitingReason={waitingReason} assessActionRef={assessActionRef} />
-    {item.publicationState === 'archived' && <div role="status" className="rounded-md bg-surface-sunken px-3 py-2 text-sm text-text-secondary">
-      보관된 Item · 조회·이력 유지. 수정·판단 변경은 보관 해제 후 진행합니다.
-    </div>}
+    {item.publicationState === 'archived' && <div role="status" className="rounded-md bg-surface-sunken px-3 py-2 text-sm text-text-secondary">{tx(itemMessages.archivedItem)}</div>}
     {old && <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-accent-warn-soft px-3 py-2 text-sm text-text-warning-label">
-      이전 리비전 r{viewing}을 보고 있습니다 —
-      <Button type="button" variant="link" size="sm" onClick={() => setPage({ rev: null })}>최신 보기</Button>
+      {tx(itemMessages.viewingOlder(viewing))}
+      <Button type="button" variant="link" size="sm" onClick={() => setPage({ rev: null })}>{tx(itemMessages.viewLatest)}</Button>
     </div>}
     <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-start gap-4">
       <ItemBodyBlocks revision={revision} />
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
         <SubjectChips subjects={detail.subjects} />
-        <Section title="근거" count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
-        <Section title="연결 Item" count={detail.links.length}><LinkList links={detail.links} /></Section>
-        <Section title="리비전" count={detail.revisions.length}>
+        <Section title={tx(itemMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
+        <Section title={tx(itemMessages.linkedItems)} count={detail.links.length}><LinkList links={detail.links} /></Section>
+        <Section title={tx(itemMessages.revision)} count={detail.revisions.length}>
           <RevisionList revisions={detail.revisions} latest={item.latestRevisionNo} viewing={viewing}
             onSelect={n => setPage({ rev: n === item.latestRevisionNo ? null : String(n) })} />
         </Section>
       </div>
     </div>
-    <Section title="판단 변경 이력" count={detail.assessments.length}><AssessmentTimeline assessments={detail.assessments} /></Section>
+    <Section title={tx(itemMessages.assessmentHistory)} count={detail.assessments.length}><AssessmentTimeline assessments={detail.assessments} /></Section>
   </div>;
 }
 
@@ -86,6 +86,7 @@ function WriteDrawerOwner({
   detail: ItemDetailData | undefined;
   onReload: () => void;
 }) {
+  const { tx } = useI18n();
   const { setPage } = usePlatform();
   // The derive form is pinned to the revision it was opened on (#1365): a later response for another `rev` must not rebuild it or change its source.
   const [pinnedSource, setPinnedSource] = useState<ItemDetailData | undefined>(detail);
@@ -119,11 +120,11 @@ function WriteDrawerOwner({
   if (!detail) return null;
   if (kind === 'revise' && archived) return null;
   if (kind === 'revise' && !latest) {
-    return <DetailDrawer id={itemNoLabel(detail.item.itemNo)} title="기술 Item 수정" copyPage={null} onClose={close}
-      tabs={[{ id: 'form', label: '내용', content: latestQuery.response === null || latestQuery.response === undefined
-        ? <p role="status" className="text-sm text-text-muted">최신 리비전을 불러오는 중…</p>
-        : <div className="grid gap-3"><p role="alert" className="text-sm text-text-danger-label">최신 리비전을 불러오지 못했습니다. 수정은 항상 최신 리비전을 바탕으로 합니다.</p>
-          <div className="flex gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => latestQuery.refetch()}>다시 시도</Button><Button type="button" size="sm" variant="ghost" onClick={close}>닫기</Button></div></div> }]} />;
+    return <DetailDrawer id={itemNoLabel(detail.item.itemNo)} title={tx(itemMessages.editItem)} copyPage={null} onClose={close}
+      tabs={[{ id: 'form', label: tx(itemMessages.content), content: latestQuery.response === null || latestQuery.response === undefined
+        ? <p role="status" className="text-sm text-text-muted">{tx(itemMessages.loadingLatestRevision)}</p>
+        : <div className="grid gap-3"><p role="alert" className="text-sm text-text-danger-label">{tx(itemMessages.latestRevisionFailed)}</p>
+          <div className="flex gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => latestQuery.refetch()}>{tx(commonMessages.retry)}</Button><Button type="button" size="sm" variant="ghost" onClick={close}>{tx(commonMessages.close)}</Button></div></div> }]} />;
   }
   if (!target) return null;
   return <ItemWriteDrawer target={target} draftState={draftState} onClose={close} />;
@@ -146,7 +147,8 @@ export default function ItemDetail({ params }: PageProps) {
 }
 
 function ItemDetailScreen({ params }: PageProps) {
-  const { pageParam, setPage, can } = usePlatform(), w = useSpecWords();
+  const { pageParam, setPage, can } = usePlatform();
+  const { tx } = useI18n();
   const keys = usePageKeyRules(RULES);
   const itemId = params.itemId ?? '';
   const revisionNo = revisionOf(pageParam('rev'));
@@ -180,7 +182,7 @@ function ItemDetailScreen({ params }: PageProps) {
   const drawerDetail = (drawer === 'assess' && previous ? undefined : live) ?? (keepEditor ? kept.detail : undefined);
   // Only holders of the publish right see write controls; page header and actions come from the live result only.
   const canWrite = hasPublishRight && !!live;
-  const waitingReason = previous ? w('선택한 리비전을 불러오는 중. 불러온 뒤 진행하세요.', 'The selected revision is loading. Continue after it finishes.') : undefined;
+  const waitingReason = previous ? tx(itemMessages.waitForRevision) : undefined;
   const archived = live?.item.publicationState === 'archived';
   const assessActionRef = useRef<HTMLButtonElement>(null);
   // Revise/derive own a session draft (#2108): the owner mounts while the detail read is pending (the form stays withheld until it succeeds),
@@ -189,17 +191,17 @@ function ItemDetailScreen({ params }: PageProps) {
   const writeDrawer = (drawer === 'revise' || drawer === 'derive') && known && !keys.invalid && !terminalMissing && !(drawer === 'revise' && archived) ? drawer : null;
   const secondary = <>
     <ReturnLink />
-    {canWrite && <Button type="button" variant="ghost" size="sm" className="w-full justify-start" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'derive' })}>관련 Item으로 신규 작성</Button>}
+    {canWrite && <Button type="button" variant="ghost" size="sm" className="w-full justify-start" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'derive' })}>{tx(itemMessages.deriveItem)}</Button>}
     {canWrite && live && <ArchiveAction item={live.item} onChanged={query.refetch} disabledReason={waitingReason} />}
   </>;
-  return <PlatformPage title={live?.revision.title ?? '기술 Item'} crumbs={[{ label: <span className="t-mono">{live ? itemNoLabel(live.item.itemNo) : '…'}</span> }]}
-    primaryAction={canWrite && !archived ? <Button type="button" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'revise' })}>수정</Button> : undefined}
+  return <PlatformPage title={live?.revision.title ?? tx(itemMessages.technicalItem)} crumbs={[{ label: <span className="t-mono">{live ? itemNoLabel(live.item.itemNo) : '…'}</span> }]}
+    primaryAction={canWrite && !archived ? <Button type="button" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'revise' })}>{tx(catalogMessages.edit)}</Button> : undefined}
     secondaryActions={secondary}>
-    {!canWrite && live && <p role="status" className="text-sm text-text-secondary">수정하려면 Item 작성 권한을 관리자에게 요청하세요.</p>}
+    {!canWrite && live && <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.editPermission)}</p>}
     {writeDrawer && <WriteDrawerOwner key={writeDrawer} kind={writeDrawer} itemId={itemId} revisionNo={revisionNo} detail={drawerDetail} onReload={() => { setRetain(true); query.refetch(); }} />}
     {drawer === 'assess' && drawerDetail && drawerDetail.item.publicationState !== 'archived' && <AssessDrawer key={`assess:${revisionNo}`} detail={drawerDetail} reloadQuery={query} onReload={() => { setRetain(true); query.refetch(); }} onClose={() => setPage({ drawer: null })} returnFocusRef={assessActionRef} />}
     {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
       : !known ? <NotFound revision={null} />
-      : <QueryView widgetName="기술 Item 상세" query={query}>{data => data ? <Body detail={data} onAssess={canWrite && !archived ? () => setPage({ drawer: 'assess' }) : undefined} assessDisabled={previous} waitingReason={waitingReason} assessActionRef={assessActionRef} /> : <NotFound revision={revisionNo} />}</QueryView>}
+      : <QueryView widgetName={tx(itemMessages.itemDetail)} query={query}>{data => data ? <Body detail={data} onAssess={canWrite && !archived ? () => setPage({ drawer: 'assess' }) : undefined} assessDisabled={previous} waitingReason={waitingReason} assessActionRef={assessActionRef} /> : <NotFound revision={revisionNo} />}</QueryView>}
   </PlatformPage>;
 }
