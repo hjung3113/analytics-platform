@@ -26,7 +26,7 @@ export const messages = {
   confirmedBy: { ko: '확인한 사람', en: 'Confirmed by' },
   confirmedAt: { ko: '확인 시각', en: 'Confirmed at' },
   issue: { ko: '사람 등록 항목', en: 'Reported item' },
-  viewIssue: { ko: '사람 등록 항목 열기', en: 'Open reported item' },
+  viewIssue: { ko: '사람 등록 항목 열기', en: 'Open item' },
   openItem: { ko: '{itemId} Round 항목 열기', en: 'Open log validation item {itemId}' },
   applyStateApplied: { ko: '적용됨', en: 'Applied' },
   applyStateChanged: { ko: '적용 뒤 변경', en: 'Changed post-apply' },

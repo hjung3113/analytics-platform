@@ -40,7 +40,11 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
     ...files.flatMap(f => [[sampleKey('fileRef', f.id), f.fileRef], [sampleKey('sha256', f.id), f.sha256]]),
   ]);
   const { errors, handleSubmit, clearError } = useValidatedSubmit<LifecycleFields>({ validate: current => validateLifecycle(name, current, files.map(f => f.id)), onValid: () => { void submit(); } });
-  const fieldError = (code: string | undefined) => (code === 'ownerRequired' || code === 'reasonRequired' ? tx(formText[code]) : code === 'sourceOwnerRequired' || code === 'sampleLocationRequired' || code === 'sampleShaMalformed' ? formCopy[code] : code);
+  const fieldError = (code: string | undefined) => {
+    if (code === 'ownerRequired' || code === 'reasonRequired') return tx(formText[code]);
+    if (code === 'sourceOwnerRequired' || code === 'sampleLocationRequired' || code === 'sampleShaMalformed') return formCopy[code];
+    return code;
+  };
   const change = (key: string, value: string) => { setValues(v => ({ ...v, [key]: value })); clearError(key); };
   const setSample = (i: number, part: 'fileRef' | 'sha256', value: string) => { setFiles(old => old.map((x, n) => n === i ? { ...x, [part]: value } : x)); const row = files[i]; if (row) clearError(sampleKey(part, row.id)); };
   const input = (key: string, label: string, required = true, type = 'text') => <FormField key={key} id={`lifecycle-${key}`} label={label} required={required} requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={fieldError(errors[key])}>{control => <Input {...control} inputSize="toolbar" type={type} value={String(values[key] ?? '')} onChange={e => change(key, e.target.value)} disabled={locked} />}</FormField>;

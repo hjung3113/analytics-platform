@@ -104,9 +104,9 @@ const DEFECT_SIZE: Record<Lang, { item: number; reason: number; applied: number;
   en: { item: 152, reason: 166, applied: 168, actor: 118, issue: 124 },
 };
 
-const RECONFIRM_SIZE: Record<Lang, { item: number; status: number; reason: number; applied: number; actor: number }> = {
-  ko: { item: 108, status: 100, reason: 212, applied: 112, actor: 96 },
-  en: { item: 152, status: 134, reason: 136, applied: 168, actor: 148 },
+const RECONFIRM_SIZE: Record<Lang, { item: number; status: number; reason: number; applied: number; actor: number; at: number }> = {
+  ko: { item: 108, status: 100, reason: 212, applied: 112, actor: 96, at: 142 },
+  en: { item: 152, status: 134, reason: 130, applied: 168, actor: 148, at: 148 },
 };
 
 const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requestId}:${row.itemId}`;
@@ -284,7 +284,7 @@ export default function DefectsPage(_props: PageProps) {
     {
       id: 'at',
       header: m('previousConfirmedAt'),
-      size: 142,
+      size: RECONFIRM_SIZE[lang].at,
       sortable: false,
       cell: row => <DefectTime at={row.previousDecision.recordedAt} />,
     },
