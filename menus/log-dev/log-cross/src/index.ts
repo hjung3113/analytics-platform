@@ -6,12 +6,13 @@ import { lazy } from 'react';
 import { AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
+import { copy } from './copy';
 
 const GROUP = groupId('logCross');
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-defects', primary: true, group: GROUP, label: { ko: '로그 검증 결함 큐', en: 'Log validation defects' },
+    id: 'log-defects', primary: true, group: GROUP, label: copy.title, keywords: { ko: ['결함 큐'], en: ['Defect queue'] },
     description: { ko: '로그 검증에서 사람이 확인한 결함', en: 'Defects people confirmed in log validation' },
     path: '/log/defects', icon: AlertTriangle, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],

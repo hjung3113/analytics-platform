@@ -260,6 +260,17 @@ async function selectOption(ariaLabel: string, optionText: string) {
 }
 
 describe('DefectsPage', () => {
+  it('names the screen and the table group after the menu label in the session language (#3690)', async () => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', storage);
+    mount(() => ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-001' })], total: 1 })));
+
+    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
+    expect(document.querySelector('h1')?.textContent).toBe('Log validation defects');
+    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('Log validation defects');
+  });
+
   it('renders every column from fixture rows including fallback actor, null SW, apply badges, reason tooltip and null validationIssueId', async () => {
     const row1 = makeDefect({
       itemId: 'VF-001',

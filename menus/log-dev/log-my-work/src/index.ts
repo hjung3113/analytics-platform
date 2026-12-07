@@ -12,7 +12,7 @@ const GROUP = groupId('logMyWork');
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-my-queue', primary: true, group: GROUP, label: copy.title,
+    id: 'log-my-queue', primary: true, group: GROUP, label: copy.title, keywords: { ko: ['내 검증 대기'], en: ['My VF review queue'] },
     description: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items I can decide' },
     path: '/log/my-queue', icon: Inbox, permission: 'platform:view', requiresScope: false, pageType: 'overview',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],

@@ -1,8 +1,10 @@
 /** UI copy for @ap/menu-log-cross (로그 검증 결함 큐, #3427). */
+import type { Text } from '@ap/kernel';
 import type { VfApplyState, VfDefectsOrder, VfDefectsPeriod } from './endpoints';
 
 export const copy = {
-  title: '로그 검증 결함 큐',
+  /** The screen name; the menu label reads this too, so the two cannot drift (#3690). */
+  title: { ko: '로그 검증 결함 큐', en: 'Log validation defects' } satisfies Text,
   scope: '로그 검증에서 사람이 결함으로 확인한 항목을 조회합니다. 근거가 바뀐 결정은 다시 확인될 때까지 빠집니다.',
   loading: '불러오는 중…',
   denied: '읽기 권한이 없습니다. 관리자에게 요청해 주세요.',

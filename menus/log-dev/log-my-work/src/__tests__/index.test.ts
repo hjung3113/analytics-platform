@@ -20,3 +20,7 @@ it('keeps the planned recent-models menu out of the navigation but routable by d
   expect(nav).toEqual(['log-my-queue']);
   expect(registry().matchRoute('/log/recent-models')?.menu.id).toBe('log-recent-models');
 });
+
+it('keeps the former queue names searchable (UX3-1)', () => {
+  expect(manifests.find(menu => menu.id === 'log-my-queue')?.keywords).toEqual({ ko: ['내 검증 대기'], en: ['My VF review queue'] });
+});
