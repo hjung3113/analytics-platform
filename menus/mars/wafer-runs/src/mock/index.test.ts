@@ -13,7 +13,7 @@ import { PERMISSION, WAFER_RUNS_CONTEXT, WAFER_RUNS_MAX_ROWS, type EquipmentRuns
 const menu: MenuMeta = {
   id: 'wafer-run-count',
   group: groupId('waferRuns'),
-  label: { ko: 'Wafer 실행 건수', en: 'Wafer run count' },
+  label: { ko: 'Wafer 실행 건수 (견본)', en: 'Wafer run count (sample)' },
   description: { ko: '', en: '' },
   path: '/mars/wafer-run-count',
   permission: PERMISSION,

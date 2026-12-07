@@ -170,6 +170,9 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 - **S9** 저장된 보기는 끈다(`features.savedView: false`). 분석 적용 메뉴는 Registry가 저장된 보기를 켜므로 명시해서 끈다.
   - 이유: 공유할 상태는 드릴 주소(S7) 하나이고, 저장할 패널 배치나 선택이 없다.
   - 제안: menu-dev walk (agent as developer)
+- **S10** 견본임을 메뉴 이름과 설명에 보인다: «Wafer 실행 건수 (견본)» / «Wafer run count (sample)», 설명은 «견본 메뉴:»로 시작한다. 묶음 이름은 «Wafer 실행» 그대로다.
+  - 이유: 실제 메뉴가 아닌 흐름 검증용 견본이고, 사이드바와 페이지 머리에서 바로 보여야 한다. 플랫폼에 견본 표시 장치가 따로 없어 메뉴 이름에 둔다.
+  - 소유자: «ㅇㅋ» (2026-12-08, #3770 결정 댓글: 새 묶음 «Wafer 실행» 허용, 조건 견본 표시)
 
 ## 5. 선언과 뼈대
 

@@ -34,4 +34,10 @@ describe('manifest', () => {
       for (const key of Object.keys(endpoint.context)) expect(menu.context[key as keyof typeof menu.context]).toBe('apply');
     }
   });
+  it('marks itself as a sample in its name and description (owner condition, #3770)', () => {
+    const menu = manifests[0];
+    expect(menu.label).toEqual({ ko: 'Wafer 실행 건수 (견본)', en: 'Wafer run count (sample)' });
+    expect(menu.description.ko.startsWith('견본 메뉴:')).toBe(true);
+    expect(menu.description.en.startsWith('Sample menu:')).toBe(true);
+  });
 });

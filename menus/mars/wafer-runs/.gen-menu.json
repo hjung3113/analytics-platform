@@ -7,7 +7,7 @@
   "page": "WaferRunCount",
   "path": "/mars/wafer-run-count",
   "pageType": "analysis",
-  "labelKo": "Wafer 실행 건수",
-  "labelEn": "Wafer run count",
+  "labelKo": "Wafer 실행 건수 (견본)",
+  "labelEn": "Wafer run count (sample)",
   "binding": "waferRuns"
 }
