@@ -1,7 +1,7 @@
 import { useMessages } from '@ap/kernel';
 import { Button, RichEditor, richContentPlainText, useImeEnterGuard, useMovableHost, type RichEditorSurface, type TipTapDoc, type TipTapEditor } from '@ap/ui';
 import { Bold, Code, Italic, Link, List } from 'lucide-react';
-import { useEffect, useId, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { COMPONENTS_MESSAGES } from '../messages';
 
@@ -105,6 +105,14 @@ export function RichCommentComposer({
   const ime = useImeEnterGuard();
   // The keyed editor replaces the toolbar row. The caller's controls keep their own portal host.
   const { host: toolbarHost, adopt: adoptToolbar } = useMovableHost({ enabled: Boolean(toolbar), className: 'contents' });
+  const [adoptedToolbarHost, setAdoptedToolbarHost] = useState<HTMLElement | null>(null);
+  const attachToolbar = useCallback((row: HTMLDivElement | null) => {
+    if (!row || !toolbarHost) return;
+    const release = adoptToolbar(row);
+    // The controls mount after adoption so layout effects and autofocus run in the document.
+    setAdoptedToolbarHost(toolbarHost);
+    return release;
+  }, [adoptToolbar, toolbarHost]);
   const reasonId = useId();
   const submitting = submission.status === 'submitting';
   const readOnly = disabled || submitting;
@@ -165,9 +173,9 @@ export function RichCommentComposer({
           if (submission.status === 'error') setSubmission({ status: 'idle' });
         }}
         toolbar={editor => <CommentToolbar editor={editor} disabled={readOnly} editorRegion={editorRegion}>
-          {toolbarHost && <div className="flex items-center gap-0.5" inert={readOnly || undefined} ref={adoptToolbar} />}
+          {toolbarHost && <div className="flex items-center gap-0.5" inert={readOnly || undefined} ref={attachToolbar} />}
         </CommentToolbar>} />
-      {toolbarHost && createPortal(toolbar, toolbarHost)}
+      {toolbarHost && toolbarHost === adoptedToolbarHost && createPortal(toolbar, toolbarHost)}
     </div>
     {submission.status === 'error' && <p role="alert" className="t-caption break-keep text-text-danger-label">
       {submission.message ?? m('commentSubmitError')}

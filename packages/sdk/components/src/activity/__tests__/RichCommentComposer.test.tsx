@@ -1,6 +1,6 @@
 import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RichCommentComposer, type RichCommentComposerProps } from '../../index';
 
@@ -38,6 +38,22 @@ function CountingTool() {
 }
 
 describe('RichCommentComposer', () => {
+  // Exercise the lazy editor before any other test in this file loads it.
+  it('mounts caller toolbar controls in the document when the editor first becomes ready', async () => {
+    const recordConnection = vi.fn();
+    function MeasuringTool() {
+      const ref = useRef<HTMLButtonElement>(null);
+      useLayoutEffect(() => { recordConnection(ref.current?.isConnected); }, []);
+      return <button ref={ref} type="button">Measure tool</button>;
+    }
+
+    renderComposer({ toolbar: <><MeasuringTool /><input aria-label="Custom tool" autoFocus /></> });
+    await findEditor();
+
+    expect.soft(recordConnection).toHaveBeenCalledExactlyOnceWith(true);
+    expect.soft(screen.getByRole('textbox', { name: 'Custom tool' })).toHaveFocus();
+  });
+
   it('submits the rich doc once, locks editing while pending and clears on success', async () => {
     const { onSubmit } = renderComposer();
     let finish: (value: 'ok') => void = () => {};

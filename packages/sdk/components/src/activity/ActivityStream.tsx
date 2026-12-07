@@ -6,7 +6,7 @@ import { Component, createRef, useId, type ReactNode } from 'react';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { revealFocused, scrollContainerOf } from '../visibleArea';
+import { revealFocused, scrollContainerOf, stickyChromeHeight, stickyChromeOf } from '../visibleArea';
 
 export interface ActivityStreamEntry {
   id: string;
@@ -70,8 +70,13 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
     if (olderFocused) {
       const scrollportTop = container ? container.getBoundingClientRect().top + container.clientTop : 0;
       const scrollportBottom = scrollportTop + (container?.clientHeight ?? window.innerHeight);
+      const page = older.closest<HTMLElement>('[data-platform-page]');
+      const pageContainer = page ? scrollContainerOf(page) : null;
+      const chrome = container === pageContainer && !stickyChromeOf(page).some(row => row.contains(older))
+        ? stickyChromeHeight(page) : 0;
+      const visibleTop = scrollportTop + chrome;
       const { top, bottom } = older.getBoundingClientRect();
-      olderVisible = scrollportTop < scrollportBottom && bottom > scrollportTop && top < scrollportBottom;
+      olderVisible = visibleTop < scrollportBottom && bottom > visibleTop && top < scrollportBottom;
     }
     return {
       anchor,

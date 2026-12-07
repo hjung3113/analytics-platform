@@ -216,6 +216,49 @@ describe('ActivityStream', () => {
     expect(older).toHaveFocus();
   });
 
+  it('keeps the reading position when sticky page chrome hides the focused older button', () => {
+    const onLoadOlder = vi.fn();
+    const view = (entries: ActivityStreamEntry[], loadingOlder = false) =>
+      <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+        <div data-platform-page>
+          <header data-page-sticky-header>Page title</header>
+          <ActivityStream {...options} entries={entries} hasOlder loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} />
+        </div>
+      </div>;
+    const { rerender } = render(view([recent]), { wrapper: I18nProvider });
+    const scroller = screen.getByTestId('scroller');
+    const header = screen.getByText('Page title');
+    const older = screen.getByRole('button', { name: '이전 활동' });
+    const anchor = screen.getByRole('listitem');
+    const viewport = new DOMRect(0, 20, 200, 180);
+    const stickyHeader = new DOMRect(0, viewport.top, 200, 48);
+    const prependedHeight = 56;
+    vi.spyOn(scroller, 'clientHeight', 'get').mockReturnValue(viewport.height);
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(viewport);
+    vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(stickyHeader);
+    const anchorTop = () => 216 + (anchor.previousElementSibling ? prependedHeight : 0) - scroller.scrollTop;
+    vi.spyOn(anchor, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, anchorTop(), 100, prependedHeight));
+    vi.spyOn(older, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 164 - scroller.scrollTop, 100, 28));
+
+    scroller.scrollTop = 80;
+    expect(older.getBoundingClientRect().top).toBeGreaterThanOrEqual(stickyHeader.bottom);
+    fireEvent.click(older);
+    expect(onLoadOlder).toHaveBeenCalledOnce();
+    rerender(view([recent], true));
+    scroller.scrollTop = 140;
+    const button = older.getBoundingClientRect();
+    expect(button.top).toBeGreaterThan(viewport.top);
+    expect(button.bottom).toBeLessThan(stickyHeader.bottom);
+    const previousTop = anchorTop();
+    const anchoredScrollTop = scroller.scrollTop + prependedHeight;
+
+    rerender(view([earlier, recent]));
+
+    expect(scroller.scrollTop).toBe(anchoredScrollTop);
+    expect(anchorTop()).toBe(previousTop);
+    expect(older).toHaveFocus();
+  });
+
   it('shows feed time with the full local instant on the same element', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T00:15:00Z'));
     render(<ActivityStream {...options} entries={[earlier]} />, { wrapper: I18nProvider });
