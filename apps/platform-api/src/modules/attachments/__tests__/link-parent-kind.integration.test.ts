@@ -1,8 +1,7 @@
-// #1451 — linkAttachments with parent kinds against a real Postgres (throwaway DB only). Needs migration 0105.
-// A VOC link records parent kind 'voc' (VOC behaviour otherwise unchanged); a round link records the round id with
-// voc_id / comment_id NULL; a linked row, of either kind, is never linkable again.
+// Attachment parent kinds and link guards (#1451, #3807) against a throwaway Postgres.
+// Issue and hash cases require migration 0154.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -11,7 +10,12 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 import { cleanupTestActorsByExternalIdPrefix, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import { createAuditService } from '../../core/audit/audit-service.js';
+import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
+import { listAttachmentsByParent } from '../repo-read.js';
 import { LinkAttachmentsRejected, linkAttachments } from '../repo.js';
+import { createAttachmentsService } from '../service.js';
+import { PLATFORM_FILE_MAX_BYTES } from '../upload-part.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
@@ -104,5 +108,100 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
     await expect(
       handle.pool.query('update voc.voc_attachments set parent_id = $2 where id = $1', [id, randomUUID()]),
     ).rejects.toThrow(/voc_attachments_parent_kind_check/);
+  });
+
+  it('uploads a hash and returns it when listing the linked validation issue attachment', async () => {
+    const service = createAttachmentsService({
+      storage: {
+        async put({ key }) {
+          keys.push(key);
+          return { key };
+        },
+        async get() { throw new Error('unexpected download'); },
+        async delete() {},
+        async exists() { return false; },
+      },
+      auditService: createAuditService(),
+      idempotencyService: createIdempotencyService(),
+      db: handle.db,
+      vocReadService: {
+        async getVocDetail() { throw new Error('unexpected VOC read'); },
+        async canReadConversationEntry() { throw new Error('unexpected conversation read'); },
+      },
+    });
+    const bytes = Buffer.from('validation issue evidence');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const { body: { id } } = await service.uploadAttachmentCommand({
+      actor: { actor_id: actor, workspace_id: WORKSPACE_ID },
+      bytes,
+      mimeType: 'text/plain',
+      filename: 'e.txt',
+      idempotencyKey: randomUUID(),
+      requestHash: sha256,
+      sha256,
+    });
+    const stored = await handle.pool.query('select sha256 from voc.voc_attachments where id = $1', [id]);
+    expect(stored.rows).toEqual([{ sha256 }]);
+
+    const issueId = randomUUID();
+    await link([id], { kind: 'validation_issue', issueId });
+    expect(await row(id)).toMatchObject({ voc_id: null, comment_id: null, parent_kind: 'validation_issue', parent_id: issueId });
+    const listed = await listAttachmentsByParent(handle.db, {
+      workspaceId: WORKSPACE_ID, parentKind: 'validation_issue', parentId: issueId,
+    });
+    expect(listed.map((attachment) => ({ id: attachment.id, sha256: attachment.sha256 }))).toEqual([{ id, sha256 }]);
+  });
+
+  it('refuses an unhashed issue attachment and rolls back an earlier link in the batch', async () => {
+    const hashed = await seed();
+    const unhashed = await seed();
+    await handle.pool.query('update voc.voc_attachments set sha256 = $2 where id = $1', [hashed, 'a'.repeat(64)]);
+
+    await expect(link([hashed, unhashed], { kind: 'validation_issue', issueId: randomUUID() })).rejects.toMatchObject({
+      index: 1, attachmentId: unhashed, reason: 'no_hash',
+    });
+    expect(await row(hashed)).toMatchObject({ parent_kind: null, parent_id: null, linked_at: null });
+  });
+
+  it.each(['voc', 'public_update', 'validation_round'] as const)('%s enforces the default intake cap', async (kind) => {
+    const atCap = await seed();
+    const overCap = await seed();
+    await handle.pool.query('update voc.voc_attachments set size_bytes = $2 where id = $1', [atCap, PLATFORM_FILE_MAX_BYTES]);
+    await handle.pool.query('update voc.voc_attachments set size_bytes = $2 where id = $1', [overCap, PLATFORM_FILE_MAX_BYTES + 1]);
+    const parents = {
+      voc: { kind: 'voc', vocId: voc },
+      public_update: { kind: 'public_update', commentId: randomUUID() },
+      validation_round: { kind: 'validation_round', roundId: randomUUID() },
+    } as const;
+
+    await expect(link([overCap], parents[kind])).rejects.toMatchObject({
+      index: 0, attachmentId: overCap, reason: 'too_large_for_parent',
+    });
+    await expect(link([atCap], parents[kind])).resolves.toMatchObject([{ id: atCap }]);
+  });
+
+  it('lists an attachment without a hash as null', async () => {
+    const id = await seed();
+    const roundId = randomUUID();
+    await link([id], { kind: 'validation_round', roundId });
+    const listed = await listAttachmentsByParent(handle.db, {
+      workspaceId: WORKSPACE_ID, parentKind: 'validation_round', parentId: roundId,
+    });
+    expect(listed).toMatchObject([{ id, sha256: null }]);
+  });
+
+  it('the check constraint refuses an issue parent that also carries voc_id', async () => {
+    const id = await seed();
+    await expect(handle.pool.query(
+      "update voc.voc_attachments set voc_id = $2, parent_kind = 'validation_issue', parent_id = $3 where id = $1",
+      [id, voc, randomUUID()],
+    )).rejects.toMatchObject({ code: '23514', constraint: 'voc_attachments_parent_kind_check' });
+  });
+
+  it.each(['A'.repeat(64), 'a'.repeat(63)])('the check constraint refuses an invalid hash (%s)', async (hash) => {
+    const id = await seed();
+    await expect(handle.pool.query(
+      'update voc.voc_attachments set sha256 = $2 where id = $1', [id, hash],
+    )).rejects.toMatchObject({ code: '23514', constraint: 'voc_attachments_sha256_check' });
   });
 });

@@ -27,13 +27,14 @@ closed set shared by both routes and includes `application/json`.
 workspace and streams the authorized attachment with its MIME type, size, and
 filename headers.
 
-Every linked attachment has a parent kind (`voc`, `validation_round`; #1451). The download rule below for
+Every linked attachment has a parent kind (`voc`, `validation_round`, `validation_issue`). The download rule below for
 VOC-level and comment attachments is the `voc` kind and is unchanged. A `validation_round` attachment (manual
 Evidence of a log-lifecycle Round) is readable by an Actor who holds `platform:view` when its Round exists in the
 Actor's workspace, and by nobody else; VOC rights never grant it and it never grants VOC access. A linked attachment
 whose kind has no registered reader is denied (403 `permission.denied`). Linking a round attachment is the
 `logLifecycle.roundEvidenceAttach` action ([log-lifecycle.md](log-lifecycle.md)), not an attachments endpoint; only
 unlinked, non-archived uploads of the caller can be linked, and a linked row never moves to another parent.
+Links to VOCs, comments and validation rounds accept files up to 32 MiB. Links to validation issues require a stored SHA-256 hash.
 
 VOC-level attachments require full parent VOC detail access. Comment attachments
 are authorized by VOC's `canReadConversationEntry` read seam, using the exact
@@ -41,7 +42,7 @@ conversation visibility rule: Public Updates for conversation readers, Internal
 Comments for deny-aware triage readers, and Reporter Replies for triage readers
 or the VOC Reporter's own replies. Attachments does not query conversation tables
 for authorization. Unlinked uploads are downloadable only by their uploader.
-Unknown or cross-workspace attachments return 404; an attachment in the workspace
+Unknown, cross-workspace or archived attachments return 404; an active attachment in the workspace
 whose parent entry is inaccessible or missing returns 403 `permission.denied`.
 
 The hourly `core.attachments_purge` job reclaims unlinked uploads (no VOC, comment or other parent link) older than 24

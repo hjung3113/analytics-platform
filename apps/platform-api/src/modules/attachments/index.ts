@@ -8,6 +8,7 @@ export { attachmentsRoutes, MAX_ATTACHMENT_BYTES } from './routes.js';
 export { MIME_ALLOWLIST } from './mime-allowlist.js';
 export {
   MULTIPART_CEILING_BYTES,
+  PLATFORM_FILE_MAX_BYTES,
   UPLOAD_PARSER_LIMITS,
   isMultipartRequest,
   requestAborted,

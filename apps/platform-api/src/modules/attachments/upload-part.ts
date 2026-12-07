@@ -8,8 +8,11 @@ import type { FastifyRequest } from 'fastify';
 import { FilenameSanitizeError, sanitizeFilename } from './filename-sanitize.js';
 import { MIME_ALLOWLIST } from './mime-allowlist.js';
 
+/** Limit for the default platform upload and for links to VOCs, comments and validation rounds. */
+export const PLATFORM_FILE_MAX_BYTES = 32 * 1024 * 1024;
+
 /** Ceiling registered on the multipart plugin; each route passes its own, lower or equal, cap per request. */
-export const MULTIPART_CEILING_BYTES = 32 * 1024 * 1024;
+export const MULTIPART_CEILING_BYTES = PLATFORM_FILE_MAX_BYTES;
 
 /**
  * Parser limits applied to every upload request, beside the per-route `fileSize`. The multipart plugin keeps every
