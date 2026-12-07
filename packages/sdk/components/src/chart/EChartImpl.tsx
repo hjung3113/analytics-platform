@@ -8,7 +8,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, prefersReducedMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { isOptionObject, sameDrawing } from './chartDrawing';
-import { baseTextStyle, type BrushCursor, type EChartProps } from './EChart';
+import { baseTextStyle, type BrushCursor, type EChartInternalProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { useChartFontGeneration } from './chartTextMeasure';
@@ -410,10 +410,11 @@ export function applyOption(
 }
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
-export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, brushCursor, ariaLabel, className }: EChartProps) {
+export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, brushCursor, ariaLabel, className }: EChartInternalProps) {
   const el = useRef<HTMLDivElement>(null);
   const tooltipHost = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
+  const ready = useRef(false);
   const applied = useRef<AppliedOption | null>(null);
   const zoomed = useRef(false);
   const getTooltipHost = useCallback(() => tooltipHost.current, []);
@@ -427,8 +428,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const releaseFailed = useRef<(() => void) | null>(null);
   const events = useRef(onEvents);
   useEffect(() => { events.current = onEvents; }, [onEvents]);
-  const resized = useRef(onResize);
-  resized.current = onResize;
+  const callbacks = useRef({ onInit, onResize });
+  useEffect(() => { callbacks.current = { onInit, onResize }; }, [onInit, onResize]);
   // The engine cannot start where there is no canvas 2d context (jsdom): detected by the attempt, not by sniffing the environment (#1862).
   const [unavailable, setUnavailable] = useState(false);
 
@@ -443,7 +444,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     chart.current = instance;
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { instance.resize(); resized.current?.(instance.getWidth()); }) : null;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { instance.resize(); callbacks.current.onResize?.(instance.getWidth()); }) : null;
     observer?.observe(el.current);
     let failed = false;
     releaseFailed.current = () => {
@@ -454,16 +455,15 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       // it removes the DOM listeners of its handler: remove those here so nothing stays registered on the detached node.
       try { instance.dispose(); } catch { try { zr?.handler?.dispose(); } catch { /* the engine is already unusable */ } }
     };
-    onReady?.(instance);
+    callbacks.current.onInit?.(instance);
     return () => {
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
         if (!instance.isDisposed?.()) instance.dispose();
       }
-      chart.current = null; applied.current = null; zoomed.current = false;
+      chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the effect owns mount/unmount only; onReady is read once at mount
   }, []);
 
   useEffect(() => {
@@ -518,6 +518,13 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     // The cursor action redraws the chart. Update the display list before the next pointer hit test.
     instance.getZr?.().flush();
   });
+
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance || !applied.current || ready.current) return;
+    ready.current = true;
+    onReady?.(instance);
+  }, [onReady]);
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and

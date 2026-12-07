@@ -118,6 +118,7 @@ export type BrushCursor = {
 export type EChartProps = {
   option: EChartsCoreOption; height?: number; ariaLabel: string; className?: string;
   onEvents?: Record<string, (params: any, chart: ECharts) => void>;
+  /** Called once per instance after the first successful draw, event binding and initial Brush cursor application. */
   onReady?: (chart: ECharts) => void;
   /** Takes the Brush cursor after each option application and on value changes. Omit to leave the cursor alone. */
   brushCursor?: BrushCursor;
@@ -125,11 +126,20 @@ export type EChartProps = {
   onResize?: (width: number) => void;
 };
 
+export type EChartInternalProps = EChartProps & {
+  /** Installs engine listeners that must precede the first option application. */
+  onInit?: (chart: ECharts) => void;
+};
+
 // One chunk component for every chart (#915): once the chunk has loaded, a newly mounted chart (a drill step that swaps the panel, a new
 // pane) draws in its first commit. A lazy made per mount re-suspended each time and waited out React's fallback throttle (~400 ms a step).
 const chartChunk = lazyChunk(() => import('./EChartImpl'));
 
 export function EChart({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, brushCursor, ariaLabel, className }: EChartProps) {
+  return <EChartInternal option={option} height={height} onEvents={onEvents} onReady={onReady} onResize={onResize} brushCursor={brushCursor} ariaLabel={ariaLabel} className={className} />;
+}
+
+export function EChartInternal({ height = CHART_HEIGHTS.regular, className, ...props }: EChartInternalProps) {
   const { t } = useI18n();
   const { Component: EChartImpl, failed, attempt, onError, retry } = useLazyChunk(chartChunk);
   if (failed) {
@@ -149,7 +159,7 @@ export function EChart({ option, height = CHART_HEIGHTS.regular, onEvents, onRea
         </div>
       }>
         {/* ECharts is code-split (#48): the echarts-dependent implementation lives in EChartImpl and loads on first chart mount. */}
-        <EChartImpl option={option} height={height} onEvents={onEvents} onReady={onReady} onResize={onResize} brushCursor={brushCursor} ariaLabel={ariaLabel} className={className} />
+        <EChartImpl {...props} height={height} className={className} />
       </Suspense>
     </ChunkLoadBoundary>
   );

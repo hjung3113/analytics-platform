@@ -22,7 +22,7 @@ import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, FILL_CARD_CLASS, FILL_CHART_MIN_HEIGHT, FILL_PLOT_BASE_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
-import { EChart } from './EChart';
+import { EChartInternal } from './EChart';
 import { trackAxisTooltip, type AxisTooltip } from './chartAxisTooltip';
 import { downloadChartCsv } from './analysisChartCsv';
 import { ChartImageCopyButton, ChartImagePrintButton, type ChartExportActionsPolicy } from './ChartImageCopyButton';
@@ -1387,7 +1387,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
           event.preventDefault();
           activatePoint(selectedPoint, { reveal: true });
         }
-      }}><EChart option={option} height={height} onEvents={onEvents} onReady={c => { chart.current = c; live.current.axisTooltip = trackAxisTooltip(c); setChartWidth(c.getWidth()); setInstanceReady(v => v + 1); }} onResize={setChartWidth}
+      }}><EChartInternal option={option} height={height} onEvents={onEvents}
+        onInit={c => { live.current.axisTooltip = trackAxisTooltip(c); }}
+        onReady={c => { chart.current = c; setChartWidth(c.getWidth()); setInstanceReady(v => v + 1); }} onResize={setChartWidth}
       brushCursor={brushMode ? { brushType: brushAxis, brushMode: 'single' } : { brushType: false }}
       ariaLabel={`${typeof p.title === 'string' ? p.title : p.chartId}: ${visible.map(s => s.name).join(', ')}`} />
       {basisDrill && basisChoices && <ChartDrillBasisMenu anchor={basisActivation?.anchor} choices={basisChoices}
