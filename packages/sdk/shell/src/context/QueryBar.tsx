@@ -62,15 +62,29 @@ export function QueryBar(props: QueryBarProps) {
  * portalled into one host element that the visible action group adopts, so folding moves the DOM node but never the component.
  * Key each provider so registering or removing the compact workspace line also preserves the slot across layouts.
  */
-function useStableSlot(slot: ReactNode) {
+function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
   const [host] = useState(() => (slot === undefined || slot === null || typeof document === 'undefined' ? null : Object.assign(document.createElement('span'), { className: 'inline-flex' })));
-  const adopt = (parent: HTMLElement | null) => { if (host && parent && host.parentElement !== parent) parent.appendChild(host); };
+  const focusBeforeDetach = useRef<HTMLElement | null>(null);
+  const adopt = useCallback((parent: HTMLSpanElement | null) => {
+    if (!host || !parent) return;
+    const focused = focusBeforeDetach.current;
+    focusBeforeDetach.current = null;
+    if (host.parentElement !== parent) parent.appendChild(host);
+    if (restoreFocus && focused?.isConnected && host.contains(focused) && document.activeElement === document.body) {
+      focused.focus({ preventScroll: true });
+    }
+    return () => {
+      // Capture focus before React removes the old action row and the browser blurs the tool.
+      const active = document.activeElement;
+      if (restoreFocus && host.parentElement === parent && active instanceof HTMLElement && host.contains(active)) {
+        focusBeforeDetach.current = active;
+      }
+    };
+  }, [host, restoreFocus]);
   return { adopt, portal: host && slot ? createPortal(slot, host) : null, present: host !== null };
 }
 
 function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
-  const stableView = useStableSlot(viewSlot);
-  const stableHistory = useStableSlot(historySlot);
   const builtInView = isValidElement(viewSlot) && viewSlot.type === SavedViewControl;
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
   const platform = useHostPlatform();
@@ -138,6 +152,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   };
   // The pinned workspace still uses the context line's overflow as the tools' opener.
   const overflowTools = !expanded || (workspace && pinned);
+  const stableView = useStableSlot(viewSlot, !overflowTools);
+  const stableHistory = useStableSlot(historySlot, !overflowTools);
   if (!overflowTools && tool !== null) setTool(null);
   const tools = { folded: overflowTools, active: tool, close: closeTool, anchorRef: overflow, reportViewAvailable: setViewAvailable };
   // Scope and metric validation settle after mount, so the arrival decision is taken once they have; an edit seals it as expanded.
@@ -404,7 +420,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     };
     const editorBody = <>
       <div className="mb-2 flex justify-end">
-        <Button ref={pinTrigger} type="button" variant="ghost" size="toolbar" title={pinLabel} aria-pressed={pinned} onClick={() => {
+        <Button ref={pinTrigger} type="button" variant="ghost" size="toolbar" title={pinLabel} onClick={() => {
           focusPin.current = !pinned;
           setWorkspaceSurface(pinned ? 'popover' : 'pinned');
         }}>

@@ -33,6 +33,31 @@ beforeEach(async () => {
   vi.useFakeTimers();
 });
 
+it.each([
+  { tool: 'saved view', name: /^저장된 뷰:/ },
+  { tool: 'history', name: '최근 조건' },
+])('keeps the $tool button focused after late workspace registration', async ({ name }) => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
+  await advance(0);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+  await openEditor();
+
+  const button = screen.getByRole('button', { name });
+  act(() => { button.focus(); });
+  expect(button).toHaveFocus();
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  const retained = document.querySelector('[data-context-editor-retained]');
+  expect(retained).toContainElement(button);
+  expect(screen.getByRole('button', { name })).toBe(button);
+  expect(button).toHaveFocus();
+
+  fireEvent.keyDown(button, { key: 'Escape' });
+  expect(retained).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+});
+
 it.each(['pin', 'Escape'] as const)('keeps saved views and history directly accessible after late workspace registration (%s)', async action => {
   mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
   await advance(0);
@@ -51,7 +76,7 @@ it.each(['pin', 'Escape'] as const)('keeps saved views and history directly acce
   await advance(WORKSPACE_DELAY_MS);
   expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
   expect(savedView()).toBeVisible();
-  const pin = screen.getByRole('button', { name: '편집기 고정', pressed: false });
+  const pin = screen.getByRole('button', { name: '편집기 고정' });
   const inlineEditor = pin.closest('section');
   expect(inlineEditor).toContainElement(savedView());
   expect(inlineEditor).toContainElement(screen.getByRole('button', { name: '최근 조건' }));
@@ -122,7 +147,7 @@ it('keeps TargetPicker mounted and its dialog open past 1.5s when the workspace 
   expect(screen.queryByRole('dialog', { name: '대상' })).toBeNull();
   expect(targetButton()).toBe(button);
   expect(button).toHaveFocus();
-  expect(screen.getByRole('button', { name: '편집기 고정', pressed: false })).toBeVisible();
+  expect(screen.getByRole('button', { name: '편집기 고정' })).toBeVisible();
   expect(anyQueryPopover()).toBeNull();
 
   fireEvent.keyDown(button, { key: 'Escape' });
@@ -155,7 +180,7 @@ it('keeps the room permission request and typed reason through registration and 
   await advance(1);
   expect(screen.queryByRole('dialog', { name: REQUEST })).toBeNull();
   expect(requestButton()).toBe(button);
-  expect(screen.getByRole('button', { name: '편집기 고정', pressed: false })).toBeVisible();
+  expect(screen.getByRole('button', { name: '편집기 고정' })).toBeVisible();
 });
 
 it('keeps the query popover open for interactions in an injected overlay with no ARIA link', async () => {
@@ -260,7 +285,7 @@ it('preserves TargetPicker and sibling controls across workspace unregister and 
   act(() => { startDate.focus(); });
   view.setPage(<Page registered />);
   await advance(1);
-  expect(screen.getByRole('button', { name: '편집기 고정', pressed: false })).toBeVisible();
+  expect(screen.getByRole('button', { name: '편집기 고정' })).toBeVisible();
   expectSameControls();
   expect(startDate).toHaveFocus();
   fireEvent.click(screen.getByRole('button', { name: '조회 조건 접기' }));
@@ -278,7 +303,7 @@ it('keeps a default-expanded editor inline when focus touches it before workspac
   expect(startDate).toHaveFocus();
 
   await advance(WORKSPACE_DELAY_MS);
-  expect(screen.getByRole('button', { name: '편집기 고정', pressed: false })).toBeVisible();
+  expect(screen.getByRole('button', { name: '편집기 고정' })).toBeVisible();
   expect(anyQueryPopover()).toBeNull();
   expect(screen.getByLabelText('시작일')).toBe(startDate);
   expect(startDate).toHaveFocus();

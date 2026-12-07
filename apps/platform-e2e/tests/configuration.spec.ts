@@ -457,8 +457,14 @@ async function revertConfigurationView(page: Page) {
   await expandQueryBar(page);
   await queryEditor(page).getByRole('button', { name: '저장', exact: true }).click();
   await page.getByRole('menuitem', { name: '저장본으로 되돌리기', exact: true }).click();
-  const editor = page.getByRole('dialog', { name: '조회 조건', exact: true });
-  if (await editor.isVisible()) await page.keyboard.press('Escape');
+  const bar = queryBar(page);
+  const collapse = bar.getByRole('button', { name: '조회 조건 접기', exact: true });
+  const expand = bar.getByRole('button', { name: '조회 조건 펼치기', exact: true });
+  await expect(async () => {
+    if (await expand.isVisible()) return;
+    await collapse.click({ timeout: 2_000 });
+    await expect(expand).toBeVisible({ timeout: 2_000 });
+  }).toPass();
 }
 
 test.describe('Configuration equipment axis', () => {
