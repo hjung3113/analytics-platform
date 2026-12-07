@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { computeAccessibleName, getRole } from 'dom-accessibility-api';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
@@ -14,7 +15,7 @@ import { ExportDialog, SampleDialog } from './ExplorerPanels';
 import LogExplorer, { InvestigationScreen } from './LogExplorer';
 
 const HANGUL = /[\uAC00-\uD7A3\u3131-\u318E]/;
-const MOCK_VALUES = ['합성 샘플', '합성', '식각 설비', '제어 SW', '초기화 이후 응답 지연 확인', '제어 SW 재시도 위치 확인'] as const;
+const MOCK_VALUES = ['합성 샘플', '합성', '식각 설비', '제어 SW', '초기화 이후 응답 지연 확인'] as const;
 const ID = '14730000-0000-4000-8000-000000000001';
 const ROUND_ID = '14740000-0000-4000-8000-000000000001';
 const MODEL_ID = '14740000-0000-4000-8000-000000000010';
@@ -70,16 +71,40 @@ function mountEn(body?: React.ReactNode, hostKeys: string[] = []) {
   return render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider>{body ?? <LogExplorer params={{}} />}<Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
 }
 
+/** Every element's own text, attributes and computed accessible name carry no Hangul; a mock value is blanked only in the text node that carries it. */
 function assertNoHangulInTextOrAccessibleNames() {
-  let text = document.body.textContent ?? '';
-  for (const mock of MOCK_VALUES) text = text.replaceAll(mock, '');
-  expect(text).not.toMatch(HANGUL);
-  for (const el of document.body.querySelectorAll('[aria-label], [placeholder], [title]')) {
-    for (const attr of ['aria-label', 'placeholder', 'title'] as const) {
-      let value = el.getAttribute(attr) ?? '';
-      for (const mock of MOCK_VALUES) value = value.replaceAll(mock, '');
-      expect(value, `${el.tagName}[${attr}]`).not.toMatch(HANGUL);
+  const elements = [document.body, ...document.body.querySelectorAll('*')];
+  const mocks = new Map<Text, string>();
+  for (const el of elements) {
+    for (const node of el.childNodes) {
+      if (node instanceof Text && MOCK_VALUES.some(value => node.data.includes(value))) mocks.set(node, node.data);
     }
+  }
+  const styleCache = new Map<Element, CSSStyleDeclaration>();
+  const nameOptions = {
+    computedStyleSupportsPseudoElements: false,
+    getComputedStyle(el: Element) {
+      const cached = styleCache.get(el);
+      if (cached) return cached;
+      const style = window.getComputedStyle(el);
+      styleCache.set(el, style);
+      return style;
+    },
+  };
+  const leaks: string[] = [];
+  const check = (el: Element, kind: string, text: string) => {
+    if (HANGUL.test(text)) leaks.push(`${kind} "${text}" on ${el.tagName}`);
+  };
+  try {
+    for (const node of mocks.keys()) node.data = '';
+    for (const el of elements) {
+      check(el, 'Text', [...el.childNodes].filter(node => node instanceof Text).map(node => node.textContent).join(''));
+      if (getRole(el) || el.hasAttribute('aria-labelledby')) check(el, 'Accessible name', computeAccessibleName(el, nameOptions));
+      for (const attr of ['aria-label', 'placeholder', 'title', 'alt']) check(el, attr, el.getAttribute(attr) ?? '');
+    }
+    expect(leaks).toEqual([]);
+  } finally {
+    for (const [node, data] of mocks) node.data = data;
   }
 }
 
@@ -103,7 +128,7 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); restoreTable(); vi.restoreAllMocks(); });
 
-describe('Log explorer English mode (#3722)', () => {
+describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
   it('renders explorer table, filters, drawers, and sample creation in English with singular counts', async () => {
     mountEn();
     expect(await screen.findByRole('button', { name: 'Evidence basket · 0' })).toBeTruthy();
@@ -192,6 +217,9 @@ describe('Log explorer English mode (#3722)', () => {
   it('renders RoundSourceView slot and its RecordDrawer in English without Hangul', async () => {
     mountEn(<RoundSourceView roundId={ROUND_ID} sampleSet={SET} />, ['sourceTab', 'sourceFocus', 'sourceDrawer']);
     expect(await screen.findByRole('table', { name: 'Source events' })).toBeTruthy();
+    const table = screen.getByRole('table', { name: 'Source events' });
+    for (const col of ['Order', 'File', 'Line', 'Time', 'Type', 'Summary']) expect(within(table).getByRole('columnheader', { name: col })).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: 'Search summary' }).getAttribute('placeholder')).toBe('Search summary');
     expect(screen.getByRole('button', { name: 'Start investigation from this Round' })).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 details' }));
     expect(await screen.findByRole('heading', { name: 'Record detail' })).toBeTruthy();

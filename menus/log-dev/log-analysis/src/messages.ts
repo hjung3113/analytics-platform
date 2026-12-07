@@ -187,10 +187,10 @@ export const EXPLORER_MESSAGES = {
 
   // Sample creation dialog & field validation
   sampleTitleRequired: { ko: '조사 이름을 입력하세요.', en: 'Enter an investigation title.' },
-  sampleTitleTooLong: { ko: '조사 이름은 {limit}자 이내로 입력하세요.', en: 'Enter an investigation title of at most {limit} characters.' },
+  sampleTitleTooLong: { ko: '조사 이름은 {limit}자 이내로 입력하세요.', en: 'Use {limit} characters or fewer for the investigation title.' },
   sampleOwnerRequired: { ko: 'Source 소유자를 입력하세요.', en: 'Enter a Source owner.' },
   sampleOwnerMalformed: { ko: '형식을 확인해 주세요.', en: 'Check the format.' },
-  sampleMaxLength: { ko: '{limit}자 이하로 입력하세요.', en: 'Enter at most {limit} characters.' },
+  sampleMaxLength: { ko: '{limit}자 이하로 입력하세요.', en: 'Use {limit} characters or fewer.' },
   sampleFilesRequired: { ko: '파일을 하나 이상 입력하세요.', en: 'Enter at least one file.' },
   sampleFilesTooMany: { ko: '파일 참조는 {limit}개까지 입력할 수 있습니다.', en: 'Enter at most {limit} file references.' },
   sampleFilesMalformed: { ko: '파일 목록 형식을 확인해 주세요.', en: 'Check the file list format.' },
@@ -239,8 +239,8 @@ export const EXPLORER_MESSAGES = {
   knowledgeObservationRequired: { ko: '관찰 사실을 입력하세요.', en: 'Enter an observation.' },
   knowledgeDraftRequired: { ko: '덧붙일 내 초안을 선택하세요.', en: 'Select a draft to append to.' },
   knowledgeOwnerRequired: { ko: '소유 대상을 선택하세요.', en: 'Select an owner.' },
-  knowledgeTitleTooLong: { ko: '제목은 200자 이내로 입력하세요.', en: 'Enter a title of at most 200 characters.' },
-  knowledgeObservationTooLong: { ko: '관찰 사실은 20,000자 이내로 입력하세요.', en: 'Enter an observation of at most 20,000 characters.' },
+  knowledgeTitleTooLong: { ko: '제목은 200자 이내로 입력하세요.', en: 'Use 200 characters or fewer for the title.' },
+  knowledgeObservationTooLong: { ko: '관찰 사실은 20,000자 이내로 입력하세요.', en: 'Use 20,000 characters or fewer for the observation.' },
   knowledgeDraftReselect: { ko: '덧붙일 내 초안을 다시 선택하세요.', en: 'Select a draft again.' },
   knowledgeOwnerReselect: { ko: '소유 대상을 다시 선택하세요.', en: 'Select an owner again.' },
   knowledgeTitleMalformed: { ko: '제목의 입력 내용을 확인한 뒤 다시 입력하세요.', en: 'Check the title and enter it again.' },
