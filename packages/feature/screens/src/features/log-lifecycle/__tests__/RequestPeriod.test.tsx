@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HostSeam } from '../../../lib/host/host-seam';
 import type { LifecycleApi, ReadState, ScreenProps } from '../contracts';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
-import { pageCopy } from '../messages';
+import { pageCopy } from '../Round.messages';
 import { RequestsScreen } from '../RequestsScreen';
 import { isRequestPeriodValue, requestPeriodInstant } from '../requestPeriod';
 import { fakeUi } from './presentation';

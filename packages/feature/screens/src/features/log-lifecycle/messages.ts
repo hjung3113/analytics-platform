@@ -6,12 +6,27 @@ export function useLifecycleI18n() {
   return { lang, tx: (text: LifecycleText) => text[lang] };
 }
 
+export function countedNoun(count: number, singular: string) {
+  return count === 1 ? singular : `${singular}s`;
+}
+
 export const sharedText = {
+  latestExecution: { ko: '최신 실행', en: 'Latest execution' },
+  attempt: { ko: '시도', en: 'Attempt' },
+  decision: { ko: '결정', en: 'Decision' },
+  evidenceLocation: { ko: '근거 위치', en: 'Evidence location' },
+  issueTotalUnavailable: { ko: '사람 등록 항목 집계 불가', en: 'Human-reported item count unavailable' },
   all: { ko: '전체', en: 'All' }, requiredMark: { ko: '· 필수', en: '· Required' }, unassigned: { ko: '미지정', en: 'Not set' }, unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' }, noVerdict: { ko: '판정 없음', en: 'No verdict' },
+  stage: { ko: '개발 단계', en: 'Stage' }, stageDone: { ko: '완료', en: 'Completed' },
+  required: { ko: '필수', en: 'Required' }, optional: { ko: '선택', en: 'Optional' }, none: { ko: '없음', en: 'None' },
+  title: { ko: '제목', en: 'Title' }, description: { ko: '설명', en: 'Description' }, expected: { ko: '기대', en: 'Expected' }, observed: { ko: '관측', en: 'Observed' }, actual: { ko: '실제', en: 'Actual' }, repro: { ko: '재현 절차', en: 'Reproduction steps' },
+  openSource: { ko: '원본에서 보기', en: 'Open in Source' }, sourceUnavailable: { ko: '원본 확인 불가', en: 'Source unavailable' },
+  noCompletedAttempt: { ko: '완료된 검증 시도 없음', en: 'No completed validation attempt' }, unpinned: { ko: '미고정', en: 'Unpinned' }, gateDecision: { ko: 'Gate 결정', en: 'Gate decision' },
+  itemCount: (count: number): LifecycleText => ({ ko: `${count}건`, en: `${count} ${countedNoun(count, 'item')}` }),
   loading: { ko: '불러오는 중…', en: 'Loading…' }, denied: { ko: '읽기 권한이 없습니다. 관리자에게 요청해 주세요.', en: 'You do not have permission to read this. Ask an administrator for access.' },
   loadError: { ko: '데이터를 불러오지 못했습니다.', en: 'Could not load data.' }, retry: { ko: '다시 시도', en: 'Retry' },
   notFound: { ko: '항목을 찾을 수 없거나 읽을 수 없습니다.', en: 'Item not found or unreadable.' },
-  pageSummary: (total: number, page: number): LifecycleText => ({ ko: `${total}건 · ${page}페이지`, en: `${total} items · page ${page}` }),
+  pageSummary: (total: number, page: number): LifecycleText => ({ ko: `${total}건 · ${page}페이지`, en: `${total} ${countedNoun(total, 'item')} · page ${page}` }),
   previous: { ko: '이전', en: 'Previous' }, next: { ko: '다음', en: 'Next' },
   catalogActive: { ko: ' · 적용 중', en: ' · Active' },
   catalogSearch: (label: string): LifecycleText => ({ ko: `${label} 검색`, en: `Search ${label}` }),
@@ -23,7 +38,7 @@ export const sharedText = {
 
 export const modelsText = {
   title: { ko: '모델 목록', en: 'Model stages' }, search: { ko: '모델 코드·이름 검색', en: 'Search model code or name' }, filters: { ko: '모델 필터·정렬', en: 'Filter & sort models' },
-  stage: { ko: '개발 단계', en: 'Stage' }, allStages: { ko: '전체 단계', en: 'All stages' }, noProject: { ko: '개발 건 없음', en: 'No project' },
+  stage: sharedText.stage, allStages: { ko: '전체 단계', en: 'All stages' }, noProject: { ko: '개발 건 없음', en: 'No project' },
   validation: { ko: '검증 상태', en: 'Validation' }, allStates: { ko: '전체 상태', en: 'All states' }, maker: { ko: '설비사', en: 'Maker' }, process: { ko: '공정', en: 'Process' },
   active: { ko: '활성', en: 'Active' }, activeTrue: { ko: '활성', en: 'Active' }, activeFalse: { ko: '비활성', en: 'Inactive' },
   sort: { ko: '모델 정렬', en: 'Sort models' }, sortCode: { ko: '모델 코드순', en: 'Model code' }, sortMaker: { ko: '설비사순', en: 'Maker' }, sortStage: { ko: '개발 단계순', en: 'Stage' }, sortUpdated: { ko: '최근 갱신순', en: 'Recently updated' },
@@ -55,8 +70,10 @@ export const requestsText = {
   attemptsEmpty: { ko: '작업자가 아직 가져가지 않았습니다. 실행 시간대를 확인해 주세요.', en: 'Not yet claimed by a worker. Check the run window.' },
   attemptHistory: { ko: '시도 이력', en: 'Attempt history' },
   attemptLabel: (n: number): LifecycleText => ({ ko: `시도 ${n}`, en: `Attempt ${n}` }),
+  colAttempt: sharedText.attempt, colRunState: { ko: '실행 상태', en: 'Run state' }, colServerVerdict: { ko: '서버 판정', en: 'Server verdict' },
+  fixedRoundHint: (seq: number): LifecycleText => ({ ko: `Round ${seq} · 이 Round로 고정`, en: `Round ${seq} · Selection locked` }),
   worker: { ko: '작업자', en: 'Worker' }, ruleSet: { ko: '규칙 세트', en: 'RuleSet' }, started: { ko: '시작', en: 'Started' },
-  requiredUnchecked: (count: number): LifecycleText => ({ ko: ` · 필수 규칙 ${count}건 미검증`, en: ` · ${count} required rules not checked` }),
+  requiredUnchecked: (count: number): LifecycleText => ({ ko: ` · 필수 규칙 ${count}건 미검증`, en: ` · ${count} required ${countedNoun(count, 'rule')} not checked` }),
   manifestMismatch: { ko: ' · 샘플 매니페스트 불일치', en: ' · Sample manifest mismatch' },
   resultEmpty: { ko: '아직 결과가 없습니다. 작업자가 실행 결과를 저장하면 표시됩니다.', en: 'No results yet. Results appear once a worker submits them.' },
   cancelRequest: { ko: '요청 취소', en: 'Cancel request' }, drawerTitle: { ko: '검증 실행 요청 상세', en: 'Request detail' },
@@ -85,13 +102,22 @@ export const requestsText = {
 } as const;
 
 export const formText = {
-  ownerRequired: { ko: '담당 Actor ID를 입력해 주세요.', en: 'Enter an owner Actor ID.' },
-  reasonRequired: { ko: '사유를 입력해 주세요.', en: 'Enter a reason.' },
-  projectRequired: { ko: '개발 건을 선택해 주세요.', en: 'Select a development project.' },
-  roundRequired: { ko: 'Round를 선택해 주세요.', en: 'Select a Round.' },
+  ownerRequired: { ko: '담당 Actor ID를 입력해 주세요.', en: 'Enter an owner Actor ID.' }, reasonRequired: { ko: '사유를 입력해 주세요.', en: 'Enter a reason.' },
+  sourceOwnerRequired: { ko: '원본 소유자를 입력해 주세요.', en: 'Enter a source owner.' }, sampleLocationRequired: { ko: '샘플 위치를 입력해 주세요.', en: 'Enter a sample location.' },
+  sampleShaMalformed: { ko: 'SHA-256은 16진수 64자로 입력해 주세요.', en: 'Enter 64 hex characters for SHA-256.' }, riskActorRequired: { ko: '위험 수용자 Actor ID를 입력해 주세요.', en: 'Enter a risk accepter Actor ID.' },
+  scopeRequired: { ko: '예외 범위를 입력해 주세요.', en: 'Enter an exception scope.' }, decisionRequired: { ko: '결정을 선택해 주세요.', en: 'Select a decision.' },
+  noDecisionAllowed: { ko: '서버가 허용한 결정이 없습니다.', en: 'No server-allowed decision is available.' }, projectRequired: { ko: '개발 건을 선택해 주세요.', en: 'Select a development project.' },
+  roundRequired: { ko: 'Round를 선택해 주세요.', en: 'Select a Round.' }, commentRequired: { ko: '댓글을 입력해 주세요.', en: 'Enter a comment.' },
+  issueTitleRequired: { ko: '제목을 입력해 주세요.', en: 'Enter a title.' }, issueBodyRequired: { ko: '설명을 입력해 주세요.', en: 'Enter a description.' },
+  tooLong: (limit: number): LifecycleText => ({ ko: `${limit}자 이하로 줄여 주세요.`, en: `Use ${limit} ${countedNoun(limit, 'character')} or fewer.` }),
   projectKind: { ko: '개발 종류', en: 'Project kind' }, kindNew: { ko: '신규', en: 'New' }, kindRedevelopment: { ko: '재개발', en: 'Redevelopment' },
   ownerActorId: { ko: '담당 Actor ID', en: 'Owner Actor ID' }, softwareId: { ko: 'SW ID', en: 'SW ID' }, targetDate: { ko: '목표일', en: 'Target date' },
   reason: { ko: '사유', en: 'Reason' }, close: { ko: '닫기', en: 'Close' }, saving: { ko: '저장 중…', en: 'Saving…' },
+  roundOpenNote: { ko: 'Round를 열면 샘플 순서·위치·해시와 서버가 고정한 명세를 바꿀 수 없습니다.', en: 'Once a Round is opened, sample order, locations, hashes, and the server-pinned specification cannot be changed.' },
+  sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, sampleOrder: { ko: '샘플 순서', en: 'Sample order' },
+  sampleLocation: (n: number): LifecycleText => ({ ko: `샘플 ${n} 위치`, en: `Sample ${n} location` }), sampleSha: (n: number): LifecycleText => ({ ko: `샘플 ${n} SHA-256`, en: `Sample ${n} SHA-256` }),
+  moveUp: { ko: '위로', en: 'Move up' }, removeSample: { ko: '샘플 제외', en: 'Remove sample' }, addSample: { ko: '샘플 추가', en: 'Add sample' }, note: { ko: '메모', en: 'Note' },
+  roundCloseNote: { ko: 'Round 종료는 되돌릴 수 없습니다. 샘플과 결과는 이력으로 보존됩니다.', en: 'Closing a Round cannot be undone. Samples and results are preserved in history.' },
 } as const;
 
 export const writeErrorText = {
@@ -105,10 +131,10 @@ export const writeErrorText = {
   fields: {
     modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' },
     reason: { ko: '사유', en: 'Reason' }, sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, priority: { ko: '우선순위', en: 'Priority' }, roundId: { ko: 'Round', en: 'Round' },
-    sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: { ko: '결정', en: 'Decision' }, title: { ko: '제목', en: 'Title' },
+    sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: sharedText.decision, title: { ko: '제목', en: 'Title' },
     body: { ko: '내용', en: 'Body' }, expected: { ko: '기대', en: 'Expected' }, actual: { ko: '실제', en: 'Actual' }, repro: { ko: '재현 절차', en: 'Reproduction steps' },
-    issueId: { ko: '사람 등록 항목', en: 'Human-reported item' }, occurrenceId: { ko: '연결', en: 'Link' }, refs: { ko: '근거 위치', en: 'Evidence' },
-    firstRoundId: { ko: 'Round', en: 'Round' }, attemptId: { ko: '시도', en: 'Attempt' }, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
+    issueId: { ko: '사람 등록 항목', en: 'Human-reported item' }, occurrenceId: { ko: '연결', en: 'Link' }, refs: sharedText.evidenceLocation,
+    firstRoundId: { ko: 'Round', en: 'Round' }, attemptId: sharedText.attempt, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
   } as Record<string, LifecycleText>,
   reasons: {
     required: { ko: '필수 항목입니다.', en: 'Required.' }, malformed: { ko: '형식을 확인해 주세요.', en: 'Check the format.' },
@@ -121,51 +147,41 @@ export const writeErrorText = {
   } as Record<string, LifecycleText>,
 } as const;
 
-/** Copy for lifecycle page composition. */
-export const pageCopy = {
-  models: modelsText.title.ko, requests: requestsText.title.ko, project: '개발 건', issueJump: '사람 등록 항목으로 이동', unknownModel: '모델 확인 불가',
-  roundOpen: 'Round 열기', projectUpdate: '개발 건 수정', cancel: '개발 건 취소', reopen: '개발 건 재개', profile: '모델·SW 프로파일',
-  projectPermission: '개발 건 관리 권한이 없습니다.', roundPermission: 'Round 관리 권한이 없습니다.', openRound: '이미 열린 Round가 있습니다.',
-  software: 'SW', owner: '담당', target: '목표일', unassigned: sharedText.unassigned.ko, unknownVersion: '버전 이름 확인 불가', unknownName: sharedText.unknownName.ko, undecided: '미정',
-  move: (stage: string) => `${stage}로 이동`, projectTitle: (model: string) => `${model} · 개발 건`,
-  roundTitle: (model: string, seq?: number) => `${model} · Round${seq === undefined ? '' : ` ${seq}`}`,
-  sourceInfo: (count: number) => `${count}파일 · 파일 순서 → 줄 번호 · Top View 미연결`,
-  gateDecision: 'Gate 결정', attempt: '시도', latestExecution: '최신 실행', gate: 'Gate', resultScope: '결과 범위',
-  decisionReasonOneLine: '결정 사유 (한 줄)', decisionRequiredMark: sharedText.requiredMark.ko, decisionReasonRequired: '결정 사유를 입력해 주세요.',
-  opinionGrade: '의견 등급', opinionGradePrefix: '의견 등급:', all: sharedText.all.ko, problems: '문제만', noOpinion: '의견 없음',
-  resultsLoading: '규칙 결과 불러오는 중…', resultsUnavailable: '규칙 결과 집계 불가',
-  unlinkedOpinions: '규칙 결과에 연결되지 않은 의견', unlinkedOpinionCount: (count: number) => `${count}건`,
-  validationIssues: '사람 등록 항목',
-  validationIssuesDescription: '사람이 등록한 관찰·검토 항목입니다. 규칙 결과·판정·Gate와 별개입니다.',
-  validationIssuesEmpty: '사람 등록 항목 없음',
-  validationIssueRegister: '항목 등록',
-  validationIssuesRestart: '처음부터 다시 보기',
-  validationIssuesLaterPageError: '다음 페이지를 읽지 못했습니다. 목록이 바뀌었거나 이어 읽기 시간이 지났을 수 있습니다.',
-  scaleLoading: '의견 척도 불러오는 중…', scaleUndeclared: '의견 척도 미선언', showAll: '전체 보기',
-  requiredUnchecked: (count: number) => `필수 오류·미검증·건너뜀 ${count}건`, resultCount: (count: number, total: number) => `${count}건 · 전체 규칙 ${total}건`,
-  noCompletedAttempt: '완료된 검증 시도 없음', noRequests: '요청 없음 · 이 Round의 검증을 요청하면 작업자가 실행 시간대에 가져갑니다.', unknownState: '상태 확인 불가',
-  completedResult: (number: number) => `완료된 시도 #${number}의 결과를 보여 줍니다.`,
-  register: requestsText.register.ko, outside: requestsText.outside.ko, queueInfo: requestsText.queueInfo.ko,
-  window: (from: number, to: number) => requestsText.windowCompact(from, to).ko,
-  queueDetail: (zone: string, server: string, limit: number) => requestsText.queueDetail(zone, server, limit).ko,
-  weekend: (allDay: boolean) => (allDay ? requestsText.weekendAllDay : requestsText.weekendSame).ko,
-  filters: (count: number) => requestsText.filters(count).ko,
-  periodRefused: {
-    gap: requestsText.periodRefused.gap.ko,
-    fold: requestsText.periodRefused.fold.ko,
-    calendar: requestsText.periodRefused.calendar.ko,
-    format: requestsText.periodRefused.format.ko,
-    zone: requestsText.periodRefused.zone.ko,
-  },
+export const projectText = {
+  project: { ko: '개발 건', en: 'Development project' }, unknownModel: { ko: '모델 확인 불가', en: 'Model unavailable' },
+  roundOpen: { ko: 'Round 열기', en: 'Open Round' }, projectUpdate: { ko: '개발 건 수정', en: 'Update project' }, cancel: { ko: '개발 건 취소', en: 'Cancel project' }, reopen: { ko: '개발 건 재개', en: 'Reopen project' }, profile: { ko: '모델·SW 프로파일', en: 'Model · SW profile' },
+  projectPermission: { ko: '개발 건 관리 권한이 없습니다.', en: 'You do not have permission to manage development projects.' }, roundPermission: { ko: 'Round 관리 권한이 없습니다.', en: 'You do not have permission to manage Rounds.' }, openRound: { ko: '이미 열린 Round가 있습니다.', en: 'An open Round already exists.' },
+  software: { ko: 'SW', en: 'SW' }, owner: { ko: '담당', en: 'Owner' }, target: { ko: '목표일', en: 'Target date' }, unknownVersion: { ko: '버전 이름 확인 불가', en: 'Version name unavailable' }, undecided: { ko: '미정', en: 'TBD' },
+  move: (stage: string): LifecycleText => ({ ko: `${stage}로 이동`, en: `Move to ${stage}` }), projectTitle: (model: string): LifecycleText => ({ ko: `${model} · 개발 건`, en: `${model} · Development project` }),
+  tabsLabel: { ko: '개발 건 상세', en: 'Development project detail' }, tabRounds: { ko: 'Round', en: 'Rounds' }, tabHistory: { ko: '이력', en: 'History' },
+  noOpenRounds: { ko: '열린 Round가 없습니다. 샘플을 확정하고 Round를 열어 주세요.', en: 'No open Rounds. Confirm samples and open a Round.' }, roundsTableTitle: { ko: 'Round 목록', en: 'Rounds' },
+  colRound: { ko: 'Round', en: 'Round' }, colExecution: sharedText.latestExecution, colVerdict: { ko: '완료 시도 판정', en: 'Attempt verdict' }, colCounts: { ko: '규칙 결과 · 사람 등록 항목', en: 'Results · Items' }, colGate: { ko: 'GATE', en: 'Gate' },
+  historyTitle: { ko: '개발 건 이력', en: 'Development project history' },
+} as const;
+
+export const evidenceText = {
+  sectionTitle: { ko: '근거·원본 라인', en: 'Evidence locations · Source lines' }, empty: { ko: '근거 위치 없음 · 발췌 없음', en: 'No evidence location · No excerpt' },
+  readEmpty: { ko: '근거 상태를 읽을 수 없습니다. 규칙 결과가 보이지 않거나 열람 권한이 없습니다.', en: 'Could not read evidence state. The rule result is unavailable or you lack read permission.' },
+  viewExcerpt: { ko: '발췌 보기', en: 'View excerpt' },
+  sourceReasons: { no_permission: { ko: '원본 열람 권한이 없어 열 수 없습니다.', en: 'Cannot open without permission to view Source.' }, hash_mismatch: { ko: '샘플 목록의 해시와 달라 열 수 없습니다.', en: 'Cannot open because it differs from the sample set hash.' } } as Record<string, LifecycleText>,
+} as const;
+
+export const opinionText = {
+  historyAria: (itemKey: string): LifecycleText => ({ ko: `${itemKey} 의견 이력`, en: `${itemKey} opinion history` }), makerQuery: { ko: '설비사 질의', en: 'Maker query' },
+  historyTitle: { ko: '의견 이력', en: 'Opinion history' }, historyEmpty: { ko: '의견 이력이 없습니다.', en: 'No opinion history.' },
+  revisionProducer: (rev: string | null, prod: string | null): LifecycleText => ({ ko: `입력 리비전 ${rev ?? '없음'} · 생산자 ${prod ?? '없음'}`, en: `Input revision ${rev ?? 'None'} · Producer ${prod ?? 'None'}` }),
+  noQuery: { ko: '질의 없음', en: 'No query' }, evidenceRef: (index: number, fileRef: string, line: number): LifecycleText => ({ ko: `근거 ${index} · ${fileRef}:${line}`, en: `Evidence location ${index} · ${fileRef}:${line}` }),
+  unlinkedTitle: { ko: '규칙 결과에 연결되지 않은 의견', en: 'Opinions not linked to rule results' }, unlinkedEmpty: { ko: '연결되지 않은 의견이 없습니다.', en: 'No unlinked opinions.' },
+  colItemKey: { ko: '항목 키', en: 'Item key' }, colCreated: { ko: '작성 시각', en: 'Created' },
 } as const;
 
 /** Copy for the lifecycle forms' submit validation (#2574): one error per required or malformed field. */
 export const formCopy = {
-  ownerRequired: formText.ownerRequired.ko, reasonRequired: formText.reasonRequired.ko, sourceOwnerRequired: '원본 소유자를 입력해 주세요.',
-  sampleLocationRequired: '샘플 위치를 입력해 주세요.', sampleShaMalformed: 'SHA-256은 16진수 64자로 입력해 주세요.',
-  riskActorRequired: '위험 수용자 Actor ID를 입력해 주세요.', scopeRequired: '예외 범위를 입력해 주세요.',
-  decisionRequired: '결정을 선택해 주세요.', noDecisionAllowed: '서버가 허용한 결정이 없습니다.',
+  ownerRequired: formText.ownerRequired.ko, reasonRequired: formText.reasonRequired.ko, sourceOwnerRequired: formText.sourceOwnerRequired.ko,
+  sampleLocationRequired: formText.sampleLocationRequired.ko, sampleShaMalformed: formText.sampleShaMalformed.ko,
+  riskActorRequired: formText.riskActorRequired.ko, scopeRequired: formText.scopeRequired.ko,
+  decisionRequired: formText.decisionRequired.ko, noDecisionAllowed: formText.noDecisionAllowed.ko,
   projectRequired: formText.projectRequired.ko, roundRequired: formText.roundRequired.ko,
-  commentRequired: '댓글을 입력해 주세요.', issueTitleRequired: '제목을 입력해 주세요.', issueBodyRequired: '설명을 입력해 주세요.',
-  tooLong: (limit: number) => `${limit}자 이하로 줄여 주세요.`,
+  commentRequired: formText.commentRequired.ko, issueTitleRequired: formText.issueTitleRequired.ko, issueBodyRequired: formText.issueBodyRequired.ko,
+  tooLong: (limit: number) => formText.tooLong(limit).ko,
 } as const;
