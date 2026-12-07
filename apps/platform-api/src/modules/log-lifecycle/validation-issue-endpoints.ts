@@ -68,6 +68,9 @@ export function validationIssueEndpoints(deps: LogLifecycleDeps): MenuEndpointDe
         if ('roundId' in q && name === 'roundDiscussion') return { outcome: 'ok', data: await reader.comments(actor, { kind: 'round', id: q.roundId as string }, options) };
         if (!('issueId' in q)) throw new Error('validated issue target');
         if (name === 'validationIssueThread') return { outcome: 'ok', data: await reader.comments(actor, { kind: 'issue', id: q.issueId }, options) };
+        if (name === 'validationIssueActivity') {
+          return { outcome: 'ok', data: await reader.activity(actor, q.issueId, options, 'categories' in q ? q.categories : undefined) };
+        }
         if (name === 'validationIssueHistory') return { outcome: 'ok', data: await reader.history(actor, q.issueId, options, 'of' in q ? q.of : undefined) };
         const detail = await reader.detail(actor, q.issueId);
         if (!detail) return { outcome: 'ok', data: null };

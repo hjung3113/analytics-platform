@@ -1,3 +1,4 @@
+import type { ValidationIssueActivityEntry } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
 import type { Viewer } from '../../log-knowledge/index.js';
@@ -109,10 +110,14 @@ export async function readIssueHistory(tx: Tx, viewer: Viewer, issueId: string, 
 
 export interface IssueTransitionRow { id: string; seq: number; fromState: string; toState: string; reason: string | null; assigneeActorId: string | null; basisCommentId: string | null; occurrenceId: string | null; duplicateOfIssueId: string | null; actorId: string; createdAt: string }
 /** Cited occurrences and duplicate issues the viewer cannot see now are returned as null, never as ids. */
+const transitionOccurrenceId = (viewer: Viewer) => sql`(select o.id from log_lifecycle.validation_issue_occurrence o
+  where o.workspace_id = t.workspace_id and o.id = t.occurrence_id and ${roundVisibleSql(viewer, sql`o.round_id`)})`;
+const transitionDuplicateId = (viewer: Viewer) => sql`(select d.id from log_lifecycle.validation_issue d
+  where d.workspace_id = t.workspace_id and d.id = t.duplicate_of_issue_id and ${issueVisibleSql(viewer, sql`d`)})`;
 const transitionColumns = (viewer: Viewer) => sql`t.id, t.seq, t.from_state as "fromState", t.to_state as "toState", t.reason, t.assignee_actor_id as "assigneeActorId",
     t.basis_comment_id as "basisCommentId",
-    (select o.id from log_lifecycle.validation_issue_occurrence o where o.workspace_id = t.workspace_id and o.id = t.occurrence_id and ${roundVisibleSql(viewer, sql`o.round_id`)}) as "occurrenceId",
-    (select d.id from log_lifecycle.validation_issue d where d.workspace_id = t.workspace_id and d.id = t.duplicate_of_issue_id and ${issueVisibleSql(viewer, sql`d`)}) as "duplicateOfIssueId",
+    ${transitionOccurrenceId(viewer)} as "occurrenceId",
+    ${transitionDuplicateId(viewer)} as "duplicateOfIssueId",
     t.actor_id as "actorId", t.created_at::text as "createdAt"`;
 /** Transitions keyset by seq; the cursor's id names the last row seen (an unknown id ends the walk). */
 export async function readIssueTransitions(tx: Tx, viewer: Viewer, issueId: string, snapshot: string, after: IssuePageKey | null, limit: number): Promise<IssueTransitionRow[]> {
@@ -136,4 +141,55 @@ export async function readIssueOccurrences(tx: Tx, viewer: Viewer, issueId: stri
     and o.created_at <= ${snapshot}::timestamptz ${after ? sql`and (o.created_at, o.id) > (${after.at}::timestamptz, ${after.id}::uuid)` : sql``}
     order by o.created_at, o.id limit ${limit}`);
   return result.rows as unknown as IssueOccurrenceRow[];
+}
+
+type ActivityKind = ValidationIssueActivityEntry['kind'];
+
+/** Merge in Postgres so the keyset comparison uses the full timestamp precision and native UUID order. */
+export async function readIssueActivity(
+  tx: Tx,
+  viewer: Viewer,
+  issueId: string,
+  kinds: readonly ActivityKind[],
+  snapshot: string,
+  before: IssuePageKey | null,
+  limit: number,
+): Promise<ValidationIssueActivityEntry[]> {
+  const sources: Record<ActivityKind, SQL | null> = {
+    comment: sql`select c.id, c.created_at, c.author_actor_id as actor_id, 'comment' as kind,
+      jsonb_build_object('body', c.body, 'bodyRichContent', c.body_rich_content,
+        'correctsCommentId', c.corrects_comment_id, 'references', '[]'::jsonb) as payload
+      from log_lifecycle.validation_issue_comment c join visible_issue using (workspace_id, issue_id)`,
+    transition: sql`select t.id, t.created_at, t.actor_id, 'transition' as kind,
+      jsonb_build_object('from', t.from_state, 'to', t.to_state, 'reason', t.reason,
+        'assigneeActorId', t.assignee_actor_id, 'basisCommentId', t.basis_comment_id,
+        'occurrenceId', ${transitionOccurrenceId(viewer)}, 'duplicateOfIssueId', ${transitionDuplicateId(viewer)}) as payload
+      from log_lifecycle.validation_issue_transition t join visible_issue using (workspace_id, issue_id)`,
+    correction: sql`select e.id, e.created_at, e.actor_id, 'correction' as kind,
+      jsonb_build_object('field', e.field, 'body', e.body, 'correctsEventId', e.corrects_event_id) as payload
+      from log_lifecycle.validation_issue_event e join visible_issue using (workspace_id, issue_id)`,
+    occurrence: sql`select o.id, o.created_at, o.linker_actor_id as actor_id, 'occurrence' as kind,
+      jsonb_build_object('roundId', o.round_id, 'attemptId', o.attempt_id, 'ruleResultId', o.rule_result_id,
+        'evidenceCount', (select count(*)::int from log_lifecycle.validation_issue_evidence_ref e
+          where e.workspace_id = o.workspace_id and e.occurrence_id = o.id and e.created_at <= ${snapshot}::timestamptz)) as payload
+      from log_lifecycle.validation_issue_occurrence o join visible_issue using (workspace_id, issue_id)
+      where ${roundVisibleSql(viewer, sql`o.round_id`)}`,
+    attachment: null,
+  };
+  const selected = kinds.map(kind => sources[kind]).filter(source => source !== null);
+  if (!selected.length) return [];
+
+  const result = await tx.execute(sql`with visible_issue as (
+      select i.workspace_id, i.id as issue_id from log_lifecycle.validation_issue i
+      where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}
+    ), entries as (
+      ${sql.join(selected, sql` union all `)}
+    )
+    select jsonb_build_object('id', id, 'at', created_at::text, 'actorId', actor_id, 'kind', kind) || payload as entry
+    from entries
+    where created_at <= ${snapshot}::timestamptz
+      ${before ? sql`and (created_at, id) < (${before.at}::timestamptz, ${before.id}::uuid)` : sql``}
+    order by created_at desc, id desc
+    limit ${limit}`);
+  return result.rows.map(row => row.entry as ValidationIssueActivityEntry);
 }

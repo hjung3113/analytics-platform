@@ -4,9 +4,15 @@ import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import { VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import {
+  VALIDATION_ISSUE_ACTIVITY_CATEGORIES,
+  VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY,
+  VALIDATION_ISSUE_LIMITS as L,
+  type ValidationIssueActivityCategory,
+  type ValidationIssueActivityResponse,
+} from '@ap/feature-shared';
 import { CLOSED_ISSUE_STATES, ISSUE_STATES, OPEN_ISSUE_STATES } from './domain/validation-issue-states.js';
-import { discussionVisible, readDiscussion, readIssueDetail, readIssueHistory, readIssueList, readIssueOccurrences, readIssueStateCounts, readIssueTransitions, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
+import { discussionVisible, readDiscussion, readIssueActivity, readIssueDetail, readIssueHistory, readIssueList, readIssueOccurrences, readIssueStateCounts, readIssueTransitions, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
 
 type Caller = { workspace_id: string; actor_id: string };
 const id = z.string().uuid();
@@ -84,5 +90,18 @@ export function createValidationIssueReader(deps: { db: Db }) {
     return page(caller, ['occurrences', issueId], options,
       (snapshot, after, limit) => readIssueOccurrences(deps.db, viewerOf(caller), issueId, snapshot, after, limit), row => row.createdAt);
   }
-  return { list, comments, history, occurrences, detail: (caller: Caller, issueId: string) => readIssueDetail(deps.db, viewerOf(caller), id.parse(issueId)) };
+  async function activity(caller: Caller, issueId: string, options: unknown, categories?: readonly ValidationIssueActivityCategory[]): Promise<ValidationIssueActivityResponse> {
+    id.parse(issueId);
+    const target: DiscussionTarget = { kind: 'issue', id: issueId };
+    const viewer = viewerOf(caller);
+    if (!await discussionVisible(deps.db, viewer, target)) return null;
+    const kinds = (categories ?? VALIDATION_ISSUE_ACTIVITY_CATEGORIES)
+      .flatMap(category => VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY[category]);
+    // page() takes its continuation key from the last row in scan order, here the oldest row.
+    const { rows, nextCursor } = await page(caller, ['activity', issueId, categories ? [...categories].sort() : null], options,
+      (snapshot, after, limit) => readIssueActivity(deps.db, viewer, issueId, kinds, snapshot, after, limit), row => row.at);
+    if (!await discussionVisible(deps.db, viewer, target)) return null;
+    return { rows: rows.reverse(), ...(nextCursor ? { olderCursor: nextCursor } : {}) };
+  }
+  return { list, comments, history, occurrences, activity, detail: (caller: Caller, issueId: string) => readIssueDetail(deps.db, viewerOf(caller), id.parse(issueId)) };
 }
