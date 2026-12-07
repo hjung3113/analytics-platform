@@ -32,10 +32,11 @@ import type {
   UploadedFile,
   UsageSummary,
 } from '@ap/contracts';
-import { isRecord, UPLOAD_FILE_MAX_BYTES, type MenuAction } from '@ap/contracts';
+import { isRecord, logEvidenceExtension, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
+import { newRequestId } from './calls/correlation.js';
 import type { SessionStore } from './session/session.js';
-import type { Transport } from './calls/transport.js';
+import { abortError, type Transport } from './calls/transport.js';
 
 const PLATFORM = '/api/v1/platform';
 
@@ -135,20 +136,25 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
     deleteNotice: (input, signal) =>
       actionCall(context, { method: 'POST', path: `${PLATFORM}/notices/delete`, body: input }, noticeAction('notice.delete', input), signal) as Promise<ActionResponse<{ id: string }>>,
 
-    // File upload: multipart (the transport writes the boundary), CSRF, the key as header only. A 32 MiB body needs more than the
-    // JSON-call deadline, so it gets its own. An `ok` answer whose data is not an UploadedFile is a broken response, never a success.
+    // Multipart (the transport writes the boundary), CSRF, and the key as header only.
     async uploadFile(input, signal) {
+      const logEvidence = input.profile === 'log-evidence';
+      if (logEvidence && input.file instanceof Blob) {
+        if (signal?.aborted) throw abortError();
+        if (input.file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE['log-evidence']) return invalidUpload('too_large');
+        if (!logEvidenceExtension(input.name)) return invalidUpload('unsupported_type');
+      }
       const form = new FormData();
       // A drift probe calls every port with a placeholder: a non-Blob leaves an empty form (the server judges it `invalid`) rather than throwing before any request.
       if (input.file instanceof Blob) form.append('file', input.file, input.name);
       const response = await actionCall(
         context,
-        { method: 'POST', path: `${PLATFORM}/files`, formData: form },
+        { method: 'POST', path: logEvidence ? `${PLATFORM}/files/log-evidence` : `${PLATFORM}/files`, formData: form },
         { action: 'file.upload', context: {}, input: { name: input.name }, idempotencyKey: input.idempotencyKey },
         signal,
-        Math.max(config.timeoutMs, UPLOAD_TIMEOUT_MS),
+        Math.max(config.timeoutMs, logEvidence ? LOG_EVIDENCE_UPLOAD_TIMEOUT_MS : UPLOAD_TIMEOUT_MS),
       );
-      if (response.outcome === 'ok' && !isUploadedFile(response.data)) {
+      if (response.outcome === 'ok' && (!isUploadedFile(response.data) || (logEvidence && response.data.sha256 === undefined))) {
         return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: response.correlationId, message: 'invalid_response' };
       }
       return response as ActionResponse<UploadedFile>;
@@ -183,9 +189,13 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
   };
 }
 
-/** The write headers of a notice request come from its own fields; the body is sent as given (no client-side pre-validation). */
-/** Deadline of one upload call: the largest body (UPLOAD_FILE_MAX_BYTES) on a slow link. */
+/** Client deadlines scale with the profile's body cap. The server still limits receipt of the body to 30 s. */
 const UPLOAD_TIMEOUT_MS = 120_000;
+const LOG_EVIDENCE_UPLOAD_TIMEOUT_MS = 2 * UPLOAD_TIMEOUT_MS;
+
+function invalidUpload(code: 'too_large' | 'unsupported_type'): ActionResponse<UploadedFile> {
+  return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code }], replayed: false, correlationId: newRequestId() };
+}
 
 const isEquipmentFacts = (r: Record<string, unknown>) =>
   typeof r['version'] === 'string' && r['version'].trim().length > 0 && Array.isArray(r['items']) && r['items'].every(item =>
@@ -194,16 +204,18 @@ const isEquipmentFacts = (r: Record<string, unknown>) =>
     && Object.values(item['axes']).every(values => Array.isArray(values) && values.every(value => typeof value === 'string')));
 
 /** Equals `uploadedFileSchema` of `@ap/contract-schemas` (an equivalence test pins it): strict keys, non-empty strings, an integer size within the cap. */
-const UPLOADED_FILE_KEYS = ['id', 'name', 'size', 'mimeType'];
+const UPLOADED_FILE_KEYS = ['id', 'name', 'size', 'mimeType', 'sha256'];
+const MAX_UPLOADED_FILE_BYTES = Math.max(...Object.values(UPLOAD_FILE_MAX_BYTES_BY_PROFILE));
 const isUploadedFile = (value: unknown): value is UploadedFile =>
   isRecord(value) &&
-  Object.keys(value).length === UPLOADED_FILE_KEYS.length &&
-  UPLOADED_FILE_KEYS.every((key) => key in value) &&
+  Object.keys(value).every((key) => UPLOADED_FILE_KEYS.includes(key)) &&
   typeof value['id'] === 'string' && value['id'] !== '' &&
   typeof value['name'] === 'string' && value['name'] !== '' &&
   typeof value['mimeType'] === 'string' && value['mimeType'] !== '' &&
-  typeof value['size'] === 'number' && Number.isInteger(value['size']) && value['size'] >= 0 && value['size'] <= UPLOAD_FILE_MAX_BYTES;
+  typeof value['size'] === 'number' && Number.isInteger(value['size']) && value['size'] >= 0 && value['size'] <= MAX_UPLOADED_FILE_BYTES &&
+  (value['sha256'] === undefined || (typeof value['sha256'] === 'string' && /^[0-9a-f]{64}$/.test(value['sha256'])));
 
+/** The write headers of a notice request come from its own fields; the body is sent as given (no client-side pre-validation). */
 const noticeAction = (action: string, input: { idempotencyKey: string; expectedVersion?: string }): MenuAction =>
   ({ action, context: {}, input, idempotencyKey: input.idempotencyKey, ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }) });
 

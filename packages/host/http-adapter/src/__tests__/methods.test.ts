@@ -275,6 +275,33 @@ describe('method table', () => {
     expect(await broken.adapter.uploadFile?.(input)).toMatchObject({ outcome: 'unknown', data: null, message: 'invalid_response' });
   });
 
+  it('posts a log-evidence upload to its profile route and returns the hash', async () => {
+    const data = { ...UPLOADED, name: 'capture.CSV', size: 67_108_864, mimeType: 'text/csv', sha256: 'ab'.repeat(32) };
+    const { adapter, sent } = await ready(() => json({ ...ACTION_OK, data }));
+    const result = await adapter.uploadFile?.({ file: new Blob(['a,b']), name: data.name, idempotencyKey: 'k-6', profile: 'log-evidence' });
+    expect(sent()).toMatchObject([{ method: 'POST', path: '/api/v1/platform/files/log-evidence' }]);
+    expect(result).toMatchObject({ outcome: 'ok', data });
+  });
+
+  it.each([
+    ['64 MiB + 1', 'capture.csv', 67_108_865, 'too_large'],
+    ['a legacy spreadsheet', 'capture.xls', 1, 'unsupported_type'],
+  ])('refuses %s for log-evidence before fetch', async (_label, name, size, code) => {
+    const { adapter, calls } = await ready(() => json(ACTION_OK));
+    const fetched = calls.length;
+    const file = new Blob(['x']);
+    Object.defineProperty(file, 'size', { value: size });
+    const result = await adapter.uploadFile?.({ file, name, idempotencyKey: 'k-7', profile: 'log-evidence' });
+    expect(calls).toHaveLength(fetched);
+    expect(result).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code }] });
+  });
+
+  it.each([undefined, 'AB'.repeat(32)])('rejects a log-evidence success with an invalid hash (%s)', async (sha256) => {
+    const { adapter } = await ready(() => json({ ...ACTION_OK, data: { ...UPLOADED, sha256 } }));
+    const result = await adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-8', profile: 'log-evidence' });
+    expect(result).toMatchObject({ outcome: 'unknown', data: null, message: 'invalid_response' });
+  });
+
   it.each<[string, unknown]>([
     ['valid', UPLOADED],
     ['empty size', { ...UPLOADED, size: 0 }],

@@ -4,7 +4,7 @@
  * so a switch while a call is in flight cannot make it write into the later user's data. No input carries an identity: an unknown
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
-import { PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
+import { logEvidenceExtension, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
@@ -279,6 +279,13 @@ const UPLOAD_MIME_TYPES: ReadonlySet<string> = new Set([
   'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ]);
+const LOG_EVIDENCE_MIME_TYPES: Record<NonNullable<ReturnType<typeof logEvidenceExtension>>, string> = {
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.txt': 'text/plain',
+  '.log': 'text/plain',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let uploads: UploadedFile[] = [];
 let uploadSeq = 1;
@@ -320,7 +327,7 @@ const readBytes = (blob: Blob): Promise<ArrayBuffer> =>
         reader.readAsArrayBuffer(blob);
       });
 
-/** A 64-bit content fingerprint (two 32-bit hashes). The mock stands for the server's SHA-256; it needs equality of bytes, not security, and `crypto.subtle` is absent outside secure contexts. */
+/** The default profile needs a content fingerprint even outside secure contexts, where `crypto.subtle` is unavailable. */
 function bytesFingerprint(bytes: Uint8Array): string {
   let fnv = 0x811c9dc5;
   let djb = 5381;
@@ -338,7 +345,10 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (pinned.scenario === 'forbidden') return answer<UploadedFile>('forbidden', { message: '권한이 회수되었습니다(시나리오)' });
   const body: unknown = input;
   if (!isPlain(body)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: [], code: 'invalid' }] });
-  const errors: FieldError[] = Object.keys(body).filter(key => !['file', 'name', 'idempotencyKey'].includes(key)).map(key => ({ path: [key], code: 'unknown_key' }));
+  const errors: FieldError[] = Object.keys(body).filter(key => !['file', 'name', 'idempotencyKey', 'profile'].includes(key)).map(key => ({ path: [key], code: 'unknown_key' }));
+  const profile = body['profile'] === undefined ? 'default' : body['profile'];
+  const logEvidence = profile === 'log-evidence';
+  if (profile !== 'default' && !logEvidence) errors.push({ path: ['profile'], code: 'invalid' });
   const key = body['idempotencyKey'];
   if (typeof key !== 'string' || !UUID_V4.test(key)) errors.push({ path: ['idempotencyKey'], code: key === undefined ? 'required' : 'invalid' });
   const file = body['file'];
@@ -346,23 +356,33 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (typeof body['name'] !== 'string') errors.push({ path: ['name'], code: 'required' });
   if (errors.length > 0 || !(file instanceof Blob) || typeof key !== 'string') return answer<UploadedFile>('invalid', { fieldErrors: errors });
   // The server reads the base type of the declared Content-Type (`text/plain; charset=utf-8` is `text/plain`).
-  const mimeType = (file.type.split(';')[0] ?? '').trim().toLowerCase();
-  if (!UPLOAD_MIME_TYPES.has(mimeType)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+  const declaredMimeType = (file.type.split(';')[0] ?? '').trim().toLowerCase();
+  if (!logEvidence && !UPLOAD_MIME_TYPES.has(declaredMimeType)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
   const name = uploadName(String(body['name']));
   if (name === null) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file', 'name'], code: 'invalid_filename' }] });
-  if (file.size > UPLOAD_FILE_MAX_BYTES) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
+  if (file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[logEvidence ? 'log-evidence' : 'default']) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
+  const extension = logEvidence ? logEvidenceExtension(name) : undefined;
+  if (logEvidence && !extension) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+  const mimeType = extension ? LOG_EVIDENCE_MIME_TYPES[extension] : declaredMimeType;
+  const subtle = globalThis.crypto?.subtle;
+  if (logEvidence && !subtle) return answer<UploadedFile>('error', { message: 'crypto_unavailable' });
 
   // The key is one UUID whatever its letter case (the server stores a `uuid`); the bytes are part of the file's identity.
   const recordKey = `${pinned.userId}\0${key.toLowerCase()}`;
-  const bytes = new Uint8Array(await readBytes(file));
-  const fingerprint = canonical({ name, mimeType, size: file.size, bytes: bytesFingerprint(bytes) });
+  const buffer = await readBytes(file);
+  const bytes = new Uint8Array(buffer);
+  const sha256 = logEvidence && subtle
+    ? Array.from(new Uint8Array(await subtle.digest('SHA-256', buffer)), byte => byte.toString(16).padStart(2, '0')).join('')
+    : undefined;
+  if (logEvidence) signal?.throwIfAborted();
+  const fingerprint = canonical({ profile, name, mimeType, size: file.size, bytes: sha256 ?? bytesFingerprint(bytes) });
   const seen = uploadReplays.get(recordKey);
   if (seen) {
     // Same key, another file: the stored answer belongs to the first request only.
     if (seen.fingerprint !== fingerprint) return answer<UploadedFile>('conflict', { message: 'Idempotency-Key was used with a different file' });
     return { ...seen.answer, replayed: true };
   }
-  const stored: UploadedFile = { id: `F-mock-${uploadSeq++}`, name, size: file.size, mimeType };
+  const stored: UploadedFile = { id: `F-mock-${uploadSeq++}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }) };
   uploads = [...uploads, stored];
   uploadContents.set(stored.id, { owner: pinned.userId, bytes });
   const result = answer<UploadedFile>('ok', { data: stored });
