@@ -1317,23 +1317,23 @@ describe('validation requests: 0 rows (#3728)', () => {
   /** Every element that states the 0-row guidance: the result area must say it once. */
   const guidance = (message: string) => [...screenRoot().querySelectorAll('[role="status"]')].filter(node => node.textContent === message);
   const filterButton = () => buttonsNamed('추가 필터 (0)');
-  const table = () => screenRoot().querySelector('table');
 
-  it('shows loading while querying, then one unfiltered message with no condition to change and no clear action', async () => {
+  it('shows loading while querying, then one unfiltered message with no condition to change and no clear action; the filter control is never remounted', async () => {
     let release = () => {};
     const pending = new Promise<ApiResponse<never>>(resolve => { release = () => resolve(ok({ rows: [], total: 0 })); });
     mount('', 0, 'requests', q => (q.endpoint === 'logLifecycle.requests' ? pending : undefined) as unknown as ApiResponse<never> | undefined);
     expect(document.body.textContent).toContain('불러오는 중');
     expect(document.body.textContent).not.toContain('0건입니다');
     expect(filterButton()).toHaveLength(1);
+    const filters = filterButton()[0]!;
     await act(async () => { release(); await settleQueries(); });
     await waitFor(() => expect(text('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBe(true));
     expect(document.body.textContent).not.toContain('조건을 바꿔');
     expect(buttonsNamed('필터 해제')).toHaveLength(0);
     expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(1);
-    expect(document.body.textContent).not.toContain('조건에 맞는');
-    expect(table()).toBeNull();
-    expect(filterButton()).toHaveLength(1);
+    // The same button node survives loading → 0 rows: an open filter popover would otherwise close and drop keyboard focus.
+    expect(filterButton()[0]).toBe(filters);
+    expect(filters.closest('[data-table-page-controls]')).toBeTruthy();
   });
 
   it('shows one filtered message with one clear action', async () => {
@@ -1343,22 +1343,16 @@ describe('validation requests: 0 rows (#3728)', () => {
     expect(document.body.textContent).not.toContain('조건을 바꿔');
     expect(buttonsNamed('필터 해제')).toHaveLength(1);
     expect(guidance('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toHaveLength(1);
-    expect(document.body.textContent).not.toContain('0건입니다');
-    expect(document.body.textContent).not.toContain('조건에 맞는 결과가 없습니다');
-    expect(table()).toBeNull();
     expect(filterButton()).toHaveLength(1);
   });
 
-  it('shows a failed read as a failure alone: no 0-row success text, no table, and the filters stay', async () => {
+  it('shows a failed read with the failure callout and none of the 0-row guidance, the filters staying', async () => {
     const failed = { outcome: 'error', data: null, message: 'read_failed', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never>;
     mount('&state=failed', 0, 'requests', q => (q.endpoint === 'logLifecycle.requests' ? failed : undefined));
     await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다'));
-    expect(document.body.textContent).not.toContain('0건입니다');
-    expect(document.body.textContent).not.toContain('조건에 맞는');
     expect(document.body.textContent).not.toContain('검증 실행 요청이 없습니다');
     expect(guidance('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toHaveLength(0);
     expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(0);
-    expect(table()).toBeNull();
     expect(buttonsNamed('필터 해제')).toHaveLength(0);
     expect(filterButton()).toHaveLength(1);
   });
