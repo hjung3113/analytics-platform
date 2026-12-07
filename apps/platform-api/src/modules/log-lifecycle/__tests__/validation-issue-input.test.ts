@@ -6,6 +6,51 @@ import { VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 const ID = '00000000-0000-4000-8000-000000000001';
 const issue = { projectId: ID, firstRoundId: ID, title: 'Synthetic observation', body: 'Expected sequence absent' };
 
+describe('validation issue comment intake', () => {
+  const rich = (text: string, href?: string) => ({
+    type: 'doc',
+    content: [{
+      type: 'paragraph',
+      content: [{ type: 'text', text, marks: href ? [{ type: 'link', attrs: { href } }] : [{ type: 'bold' }] }],
+    }],
+  });
+
+  it('normalizes a plain comment and supplies a null rich body', () => {
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, body: ' A\u0007B ' })).toEqual({
+      success: true, data: { issueId: ID, body: 'AB', bodyRichContent: null, correctsCommentId: null },
+    });
+  });
+
+  it('derives normalized prose from a rich comment', () => {
+    const doc = rich(' A\u0007B ', 'https://example.test/reference');
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, bodyRichContent: doc })).toEqual({
+      success: true, data: { issueId: ID, body: 'AB', bodyRichContent: doc, correctsCommentId: null },
+    });
+  });
+
+  it.each([
+    ['both bodies', { body: '', bodyRichContent: null }, 'bodyRichContent', 'mutually_exclusive'],
+    ['neither body', {}, 'body', 'required'],
+    ['blank rich prose', { bodyRichContent: rich(' \u0007 ') }, 'body', 'required'],
+    ['oversized rich prose', { bodyRichContent: rich('😀'.repeat(L.comment + 1)) }, 'body', 'too_long'],
+    ['secret in rich prose', { bodyRichContent: rich('Bearer abcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
+    ['secret in a link href', { bodyRichContent: rich('Reference', 'https://example.test/?api_key=synthetic123456') }, 'bodyRichContent', 'secret_detected'],
+    ['NUL in stored rich text', { bodyRichContent: rich('A\u0000B') }, 'bodyRichContent', 'malformed'],
+  ] as const)('refuses %s with a field error', (_label, input, field, message) => {
+    const parsed = parseValidationIssueInput('commentIssue', { issueId: ID, ...input });
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([
+      { code: 'custom', path: [field], message },
+    ]);
+  });
+
+  it('refuses a rich field on the strict Round discussion input', () => {
+    const parsed = parseValidationIssueInput('commentRound', { roundId: ID, body: 'Plain', bodyRichContent: rich('Rich') });
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([
+      expect.objectContaining({ code: 'unrecognized_keys', keys: ['bodyRichContent'] }),
+    ]);
+  });
+});
+
 describe('validation issue intake', () => {
   it('accepts a rule-free issue and strips controls like opinion intake', () => {
     const parsed = parseValidationIssueInput('create', { ...issue, title: ' A\u0000B ', body: ' A\u0007B\nC\tD ' });

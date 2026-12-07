@@ -41,7 +41,7 @@ Target/filter ids are UUIDs. Unknown keys, invalid values or cursors return `out
 | Action | Input | Capability | N1 command / audit event |
 | --- | --- | --- | --- |
 | `validationIssueRegister` | `projectId`, `firstRoundId`, `title`, `body`, `expected?`, `actual?`, `repro?` | `lifecycle.issue.contribute` | `create` / `lifecycle.validation_issue.created` |
-| `validationIssueComment` | `issueId`, `body`, `correctsCommentId?` | contribute | `commentIssue` / `lifecycle.validation_issue.commented` |
+| `validationIssueComment` | `issueId`, exactly one of plain `body` or TipTap `bodyRichContent`, `correctsCommentId?`. Rich input uses surface `comment` and stores a derived plain `body`. | contribute | `commentIssue` / `lifecycle.validation_issue.commented` |
 | `validationIssueCorrect` | `issueId`, `field` (title/body/expected/actual/repro), `body`, `correctsEventId?` | contribute | `correctField` / `lifecycle.validation_issue.field_corrected` |
 | `validationIssueLinkOccurrence` | `issueId`, `roundId`, `attemptId?`, `ruleResultId?` | `lifecycle.issue.link` | `linkOccurrence` / `lifecycle.validation_issue.occurrence_linked` |
 | `validationIssueLinkEvidence` | `occurrenceId`, `refs: [{ fileRef, line, fileSha256 }]` | link | `linkEvidence` / `lifecycle.validation_issue.evidence_linked` |
@@ -54,6 +54,8 @@ The contribution declares menu permissions `lifecycle:issue-contribute` and `lif
 
 Targets are checked before capability denial: a hidden/foreign target is `404 not_found.record`; a visible target without the capability is `forbidden`. Invalid input is `invalid` with field errors; failed storage provenance uses the same safe field errors. Locks follow project → Round → owner ACL, then recheck capability before writing. Row, audit and menu receipt share one transaction. Receipts contain only ids/counts; audits contain stable ids, enum field names and counts, never title/body/comment/fileRef. Duplicate occurrence/reference links add no duplicate audit. A replay rechecks capability, ownership and current target visibility and adds no audit. The existing menu-action frame hashes workspace/action/input for the actor/key: same content returns the saved result; changed content returns the framework's `outcome: error`, `idempotency_key_reuse` (its conflict signal, not a version conflict).
 
+The document and derived text stay in the comment row; the audit detail stays ids only.
+
 #### Issue states (#1808 H3)
 
 Codes: `reported` (implicit initial), `investigating`, `fix_requested` (defect confirmed), `vendor_inquiry`, `on_hold` — open; `fix_verified`, `by_design`, `waived`, `dismissed` — closed. Legal moves (`domain/validation-issue-states.ts`, guard trigger `validation_issue_transition_guard`): `reported → investigating | dismissed`; `investigating → fix_requested | vendor_inquiry | on_hold | by_design | waived | dismissed`; `fix_requested → investigating | vendor_inquiry | on_hold | waived | fix_verified`; `vendor_inquiry → investigating | fix_requested | on_hold | by_design | waived`; `on_hold → investigating`; `fix_verified → investigating` (a person reopens on recurrence). `by_design`, `waived` and `dismissed` are terminal; a recurrence there adds occurrences only.
@@ -62,7 +64,7 @@ Required inputs: `assigneeActorId` (an actor of the workspace, self allowed) on 
 
 Concurrency is the frame's `version`: `expectedVersion` is the issue's last `seq` as a string (`"0"` before the first transition); a stale one answers `conflict` with the current version, ABA included. `data` = `{ id, issueId, seq, state }`, `version` = the new seq. The unique `(issue_id, seq)` and the project lock judge concurrent writers. Audit detail is `{ transitionId, seq, fromState, toState }`, never the reason or comment text. The server never reads a rule result, verdict, opinion or Gate to judge a move and never moves a state on a PASS or a FAIL. Closed Rounds accept transitions. Every token is refused before any statement.
 
-No severity, revalidation, attachments, rich text or external hand-off action is implemented. These records never change machine results, verdicts, opinions, Gate, sample sets or comparisons; those decisions never consult human records. The owning [design](../../../design/features/log-lifecycle/validation-issues-discussion.md) records the later-node gates.
+No severity, revalidation, attachments or external hand-off action is implemented. These records never change machine results, verdicts, opinions, Gate, sample sets or comparisons; those decisions never consult human records. The owning [design](../../../design/features/log-lifecycle/validation-issues-discussion.md) records the later-node gates.
 
 ## Transport and permission
 

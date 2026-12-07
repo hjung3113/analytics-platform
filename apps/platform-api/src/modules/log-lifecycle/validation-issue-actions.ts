@@ -27,7 +27,7 @@ const operations = {
 } as const satisfies Record<string, ValidationIssueAction>;
 const inputKeys: Record<ValidationIssueAction, string[]> = {
   create: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'],
-  commentIssue: ['issueId', 'body', 'correctsCommentId'], correctField: ['issueId', 'field', 'body', 'correctsEventId'],
+  commentIssue: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId'], correctField: ['issueId', 'field', 'body', 'correctsEventId'],
   linkOccurrence: ['issueId', 'roundId', 'attemptId', 'ruleResultId'], linkEvidence: ['occurrenceId', 'refs'], commentRound: ['roundId', 'body', 'correctsCommentId'],
   changeState: ['issueId', 'toState', 'reason', 'assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId'],
 };
