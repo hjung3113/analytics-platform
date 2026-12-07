@@ -687,7 +687,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
         if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
         if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
         if (q.endpoint === 'logLifecycle.validationIssues') return readIssues?.() ?? ok({ rows: server.issues.map(i => issueRow(i.id, i.title)) });
-        if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(server.issues.find(i => i.id === p.issueId) ?? null);
+        if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(server.issues.find(i => i.id === String(p.issueId).toLowerCase()) ?? null);
         // One entry per page exercises the cursor in a short activity feed.
         if (q.endpoint === 'logLifecycle.validationIssueActivity') return ok(p.cursor === 'page-2'
           ? { rows: server.comments.slice(0, -1) }
@@ -1075,6 +1075,126 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       await waitFor(() => expect(document.activeElement === replacement).toBe(true));
     } finally { extraRead = null; }
   });
+  it('C2 opens an uppercase item deep link with canonical read and draft keys', async () => {
+    extraRead = q => {
+      if (q.endpoint === 'logLifecycle.validationIssueDetail' && String(q.params.issueId).toLowerCase() === B) {
+        const detail = issueDetail(B, '합성 항목', '합성 본문');
+        return ok({
+          ...detail,
+          occurrences: q.params.cursor ? { rows: [] } : { rows: [], nextCursor: 'case-page-2' },
+        });
+      }
+      if (q.endpoint === 'logLifecycle.validationIssueActivity') return ok({ rows: [activityComment(ID, '기존 댓글')] });
+      return undefined;
+    };
+    try {
+      const t = mount(`&issue=${B.toUpperCase()}`, 1, 'round', [ISSUE_CONTRIBUTE]);
+      await waitFor(() => expect(text('기존 댓글', dialog())).toBe(true));
+      await waitFor(() => expect(commentBox()).toBeTruthy());
+      expect(text('합성 본문', dialog())).toBe(true);
+      click(button('발생 더 보기', dialog()));
+      await waitFor(() => expect(t.queries.some(q => q.params.cursor === 'case-page-2' && q.params.issueId === B)).toBe(true));
+      await waitFor(() => expect(text('발생 더 보기', dialog())).toBe(false));
+      const editor = commentBox();
+      pasteComment('같은 항목 초안');
+      act(() => {
+        window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${B}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await waitFor(() => expect(commentBox().textContent).toBe('같은 항목 초안'));
+      expect(commentBox()).toBe(editor);
+      for (const endpoint of ['validationIssueDetail', 'validationIssueActivity']) {
+        const reads = t.queries.filter(q => q.endpoint === `logLifecycle.${endpoint}`);
+        expect(reads.length).toBeGreaterThan(0);
+        expect(reads.every(q => q.params.issueId === B)).toBe(true);
+      }
+    } finally { extraRead = null; }
+  });
+
+  function mountCommentReview(activity: IssueActivityEntry[] = []) {
+    extraRead = q => q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 본문'))
+      : q.endpoint === 'logLifecycle.validationIssueActivity' ? ok({ rows: activity.slice() }) : undefined;
+    return mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]);
+  }
+
+  async function startCommentReview(t: ReturnType<typeof mountCommentReview>) {
+    await waitFor(() => expect(commentBox()).toBeTruthy());
+    pasteComment('재시도할 댓글');
+    click(button('댓글 남기기', dialog()));
+    await waitFor(() => expect(t.sent).toHaveLength(1));
+  }
+
+  it('C1 keeps the unknown send locked after a retry error and replays the original request', async () => {
+    try {
+      const stored: IssueActivityEntry[] = [];
+      const t = mountCommentReview(stored);
+      await startCommentReview(t);
+      const doc = plainDoc('재시도할 댓글');
+      expect(t.sent[0]!.request.input).toEqual({ issueId: B, bodyRichContent: doc });
+      // The server saved the first request before the response was lost.
+      stored.push(activityComment(ID, '재시도할 댓글', ID, doc));
+      await act(async () => { t.sent[0]!.resolve(response('unknown', null, 'unknown')); await settleQueries(); });
+      click(button('같은 요청 다시 보내기', dialog()));
+      await waitFor(() => expect(t.sent).toHaveLength(2));
+      await act(async () => { t.sent[1]!.resolve(response('error', null, 'retry-error')); await settleQueries(); });
+      expect(commentBox().getAttribute('contenteditable')).toBe('false');
+      expect(commentBox().textContent).toBe('재시도할 댓글');
+      click(button('댓글 남기기', dialog()));
+      expect(t.sent).toHaveLength(2);
+      click(button('같은 요청 다시 보내기', dialog()));
+      await waitFor(() => expect(t.sent).toHaveLength(3));
+      for (const { request } of t.sent) expect(request).toBe(t.sent[0]!.request);
+      await act(async () => { t.sent[2]!.resolve({ ...response('ok', { id: ID, issueId: B }, 'saved'), replayed: true }); await settleQueries(); });
+      await waitFor(() => expect(commentBox().textContent).toBe(''));
+      expect([...dialog().querySelectorAll('li')].filter(row => row.textContent?.includes('재시도할 댓글'))).toHaveLength(1);
+      expect(element('[aria-label="toasts"]').textContent?.match(/댓글을 남겼습니다\./g)).toHaveLength(1);
+    } finally { extraRead = null; }
+  });
+
+  it.each([false, true])('C4 preserves keyboard focus during replay and respects focus moved away (%s)', async moveFocus => {
+    try {
+      const t = mountCommentReview();
+      await startCommentReview(t);
+      await act(async () => { t.sent[0]!.resolve(response('unknown', null, 'unknown')); await settleQueries(); });
+      const oldEditor = commentBox();
+      const retry = button('같은 요청 다시 보내기', dialog());
+      act(() => {
+        retry.focus();
+        retry.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+      });
+      await waitFor(() => expect(t.sent).toHaveLength(2));
+      expect(document.activeElement).toBe(retry);
+      expect(retry.getAttribute('aria-busy')).toBe('true');
+      expect(retry.getAttribute('aria-disabled')).toBe('true');
+      click(retry);
+      expect(t.sent).toHaveLength(2);
+      const close = element('button[aria-label="상세 닫기"]', dialog());
+      if (moveFocus) act(() => close.focus());
+      await act(async () => { t.sent[1]!.resolve({ ...response('ok', { id: ID, issueId: B }, 'saved'), replayed: true }); await settleQueries(); });
+      await waitFor(() => {
+        expect(commentBox()).not.toBe(oldEditor);
+        expect(commentBox().textContent).toBe('');
+        expect(document.activeElement).toBe(moveFocus ? close : commentBox());
+      });
+    } finally { extraRead = null; }
+  });
+
+  it('C5 announces a definite comment field error through one live region', async () => {
+    try {
+      const t = mountCommentReview();
+      await startCommentReview(t);
+      await act(async () => t.sent[0]!.resolve({
+        ...response('invalid', null, 'field-rejection'), fieldErrors: [{ path: ['bodyRichContent'], code: 'too_long' }],
+      }));
+      await waitFor(() => {
+        const notices = [...dialog().querySelectorAll('[role="alert"], [role="status"], [aria-live]')]
+          .filter(node => node.textContent === '댓글이 글자 수 제한을 넘었습니다.');
+        expect(notices).toHaveLength(1);
+      });
+      expect(commentBox().textContent).toBe('재시도할 댓글');
+    } finally { extraRead = null; }
+  });
+
   it('returns keyboard focus to the fresh editor after sending and re-reading protected activity', async () => {
     const t = mountIssues();
     t.server.issues.push(issueDetail(B, '합성 항목', '합성 본문'));

@@ -139,7 +139,8 @@ export function readIssues(name: string, p: Params, actor: string, rounds: Round
       .map(i => row(i, snapshot)), r => r.lastActivityAt);
   }
   if (name === 'roundDiscussion') return rounds.some(r => r.id === p.roundId) ? pageOf(p, `round|${String(p.roundId)}`, actor, 'asc', snapshot => store.comments.filter(c => c.target === `round:${String(p.roundId)}` && until(snapshot)(c)).map(strip), byTime) : null;
-  const issue = store.issues.find(i => i.id === p.issueId);
+  const issueId = typeof p.issueId === 'string' ? p.issueId.toLowerCase() : undefined;
+  const issue = store.issues.find(i => i.id === issueId);
   if (!issue) return null;
   if (name === 'validationIssueActivity') return activityPage(issue, p, actor, rounds);
   if (name === 'validationIssueThread') return pageOf(p, `thread|${issue.id}`, actor, 'asc', snapshot => store.comments.filter(c => c.target === `issue:${issue.id}` && until(snapshot)(c)).map(strip).map(({ bodyRichContent: _, ...comment }) => comment), byTime);
@@ -191,7 +192,8 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
     occ.evidence.push(...fresh.map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256, createdAt: linkedAt })));
     return { data: { id: occ.id, issueId: occ.issueId, count: fresh.length }, version: null };
   }
-  const issue = store.issues.find(i => i.id === input.issueId);
+  const issueId = typeof input.issueId === 'string' ? input.issueId.toLowerCase() : undefined;
+  const issue = store.issues.find(i => i.id === issueId);
   if (!issue) throw new MockActionInvalid([field('issueId', 'not_found')]);
   if (name === 'validationIssueComment') {
     const errors = validateIssueAction(name, input);

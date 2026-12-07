@@ -144,7 +144,10 @@ function IssueCommentScope({ children }: { children: React.ReactNode }) {
 }
 
 const ui: Presentation = {
-  issueDetail: parts => <LifecycleIssueDetail key={parts.issueId} parts={parts} />,
+  issueDetail: parts => {
+    const issueId = parts.issueId.toLowerCase();
+    return <LifecycleIssueDetail key={issueId} parts={{ ...parts, issueId }} />;
+  },
   page: parts => <LifecycleFrame parts={parts} />,
   // The app injects the body (round-source-slot.ts); read at render so a late `setRoundSourceView` is seen. Fill layout gives the slot the Round pane's remaining height; the table keeps its own row scrolling on short viewports.
   get sourceView() {

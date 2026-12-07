@@ -142,6 +142,26 @@ describe('merged issue activity', () => {
     expect(JSON.stringify(read('roundDiscussion', { roundId: ROUND_ID }))).not.toContain('Synthetic bold comment');
   });
 
+  function registerCaseFixture() {
+    const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    const { id } = write('validationIssueRegister', { projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: 'Case', body: 'Description' }).data as { id: string };
+    uuid.mockRestore();
+    return id;
+  }
+
+  it('C2 reads the canonical issue for mixed-case UUID input', () => {
+    const id = registerCaseFixture();
+    expect(read('validationIssueDetail', { issueId: id.toUpperCase() })).toMatchObject({ id });
+  });
+
+  it('C2 writes to the canonical issue for mixed-case UUID input', () => {
+    const id = registerCaseFixture();
+    expect(write('validationIssueComment', { issueId: id.toUpperCase(), body: 'Mixed-case target' }).data).toMatchObject({ issueId: id });
+    expect(read('validationIssueActivity', { issueId: id })).toMatchObject({
+      rows: expect.arrayContaining([expect.objectContaining({ body: 'Mixed-case target' })]),
+    });
+  });
+
   it('assigns a stable number and default state to seeded and registered items', () => {
     expect(read('validationIssueDetail', { issueId })).toMatchObject({ displayNo: 1, state: 'reported', stateVersion: '0', assigneeActorId: null });
     const { id } = write('validationIssueRegister', { projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: 'Next item', body: 'Description' }).data as { id: string };
