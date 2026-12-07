@@ -180,6 +180,21 @@ it('preserves TargetPicker and sibling controls across workspace unregister and 
   expect(startDate).toHaveFocus();
 });
 
+it('pins a default-expanded editor touched only by focus when a workspace registers', async () => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { defaultExpanded: true });
+  await advance(0);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+  const startDate = screen.getByLabelText('시작일');
+  act(() => { startDate.focus(); });
+  expect(startDate).toHaveFocus();
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(screen.getByRole('button', { name: '편집기 고정 해제' })).toBeVisible();
+  expect(anyQueryPopover()).toBeNull();
+  expect(screen.getByLabelText('시작일')).toBe(startDate);
+  expect(startDate).toHaveFocus();
+});
+
 it('opens a popover when an untouched default-expanded editor gains a workspace', async () => {
   mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { defaultExpanded: true });
   await advance(0);

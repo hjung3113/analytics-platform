@@ -339,7 +339,7 @@ test.describe('Configuration Context round trip with HW Time (#3485)', () => {
     await evidence(page, testInfo, 'configuration-context-returned-to-hw-time');
   });
 
-  test('keeps the target dialog open past 1.5s when opened right after returning to HW Time (#3723)', async ({ page }) => {
+  test('smoke check: keeps the target dialog visible after navigating to HW Time (#3723)', async ({ page }) => {
     const TARGET_DIALOG_HOLD_MS = 1_500;
     await signInAs(page, 'engineer');
     await open(page, '&lineNames=L2&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0105', BASE);

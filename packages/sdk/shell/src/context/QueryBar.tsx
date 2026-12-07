@@ -341,7 +341,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const presetName = activePreset ? activePreset.label[lang] : '';
   const carried = querySummaryItems(g, summaryOptions).filter(item => item.key !== 'membershipBasis' && (['lot', 'ppid', 'recipe', 'metric'].includes(item.contextKey) || cap[item.contextKey] !== 'apply' || (item.key.startsWith('condition:') && outside.includes(item.key.slice('condition:'.length)))));
   const content = <div ref={editor} id={workspace ? undefined : `${id}-editor`} className={`grid min-w-0 gap-3 ${workspace ? 'pb-2' : `${inset} pb-2`}`}
-    onFocusCapture={board ? undefined : recordInteraction} onPointerDownCapture={board ? undefined : recordInteraction}
     onKeyDown={!workspace || pinned ? closeInlineOnEscape : undefined}>
     <div role="group" aria-label={m('queryPeriodAndScope')} className="flex min-w-0 flex-wrap items-start gap-3">
       {cap.time === 'apply' && <div role="group" aria-label={t('period')} className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs text-text-secondary">
@@ -364,6 +363,16 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {board && <><p className="text-xs [overflow-wrap:anywhere]">{m('queryEditingConditions')} · {summary}</p><p className="text-xs [overflow-wrap:anywhere]">{m('queryAppliedConditions')} · {applied}</p>{actions}{issues}<Button type="button" variant="ghost" size="toolbar" onClick={() => toggle(false)}>{t('close')}</Button></>}
   </div>;
   const editorPortal = editorHost && expanded ? createPortal(content, editorHost, 'editor') : null;
+  const toolPortals = <>
+    <QueryBarTools.Provider key="history" value={builtInHistory ? tools : null}>{stableHistory.portal}</QueryBarTools.Provider>
+    <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
+  </>;
+  // The editor and tool hosts move separately in the DOM. Their portals share one React capture boundary.
+  const editorPortals = board ? toolPortals : <div key="editor-portals" className="contents"
+    onFocusCapture={expanded ? recordInteraction : undefined} onPointerDownCapture={expanded ? recordInteraction : undefined}>
+    {editorPortal}
+    {toolPortals}
+  </div>;
   const trigger = <Button ref={disclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
   if (workspace) {
     const appliedPreset = summaryPreset(conditionPreset, 'applied');
@@ -445,9 +454,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       {!expanded && <span id={reasonId} className="sr-only">{reasons.map(reason => reason.reason).join(' · ')}</span>}
       {pinned && expanded && <section role="region" aria-label={region} id={editorId} data-context-editor-pinned
         className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} onKeyDown={closeInlineOnEscape}>{editorBody}</section>}
-      {editorPortal}
-      <QueryBarTools.Provider key="history" value={builtInHistory ? tools : null}>{stableHistory.portal}</QueryBarTools.Provider>
-      <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
+      {editorPortals}
     </>;
   }
   const foldedText = `${editing ? m('queryEditing') : m('queryAppliedConditions')} · ${foldedSummary}`;
@@ -472,9 +479,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {(!board || !expanded) && <div className={reasons.length ? `${inset} pb-2` : undefined}>{issues}</div>}
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
-    {editorPortal}
-    <QueryBarTools.Provider key="history" value={builtInHistory ? tools : null}>{stableHistory.portal}</QueryBarTools.Provider>
-    <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
+    {editorPortals}
   </>;
 }
 
