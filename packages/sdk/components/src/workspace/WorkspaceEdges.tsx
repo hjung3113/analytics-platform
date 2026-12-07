@@ -11,6 +11,13 @@ const TOP_LABEL = 't-card-title truncate break-keep';
 // Clearance from the top chips or the top of the left rail to the dock header.
 const EDGE_TOOLTIP_OFFSET = 48;
 const MIN_RAIL_TOOLTIP_OFFSET = 4;
+// The rail's `py-1` and `gap-1` around `icon-sm` (32px) buttons: the top of item `index` inside the rail.
+const RAIL_PADDING = 4;
+const RAIL_PITCH = 32 + 4;
+/** Only the rail items beside the dock header need to clear it; the rest sit just below their trigger. */
+function railTooltipOffset(index: number) {
+  return Math.max(MIN_RAIL_TOOLTIP_OFFSET, EDGE_TOOLTIP_OFFSET - (RAIL_PADDING + index * RAIL_PITCH));
+}
 
 function edgeButton(rail: HTMLDivElement, id: string) {
   return Array.from(rail.querySelectorAll<HTMLButtonElement>('[data-workspace-edge-panel]')).find(button => button.dataset.workspaceEdgePanel === id);
@@ -24,7 +31,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
 }) {
   const [focused, setFocused] = useState<string | null>(null);
   const [compact, setCompact] = useState(false);
-  const [tip, setTip] = useState<{ id: string; offset: number } | null>(null);
+  const [tip, setTip] = useState<string | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLDivElement>(null);
   const hasTop = edge === 'top' && items.length > 0;
@@ -72,23 +79,15 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
         </span>)}
       </div>
     </div>}
-    {entries.map(item => {
+    {entries.map((item, index) => {
       const Icon = item.icon;
       const open = peekId === item.id;
       const symbolClass = vertical ? 'size-4' : 'flex size-4 shrink-0 items-center justify-center';
       const symbol = Icon ? <Icon className={symbolClass} aria-hidden /> : <span className={vertical ? undefined : symbolClass} aria-hidden>{Array.from(item.title)[0]}</span>;
       const showTip = iconOnly && !open;
       // Controlled, so an open peek's chip never holds the tooltip's state open without its content (a dangling `aria-describedby`).
-      return <Tooltip key={item.id} open={showTip && tip?.id === item.id}
-        onOpenChange={next => {
-          if (!next) {
-            setTip(current => current?.id === item.id ? null : current);
-            return;
-          }
-          const trigger = vertical && toolbar.current ? edgeButton(toolbar.current, item.id) : undefined;
-          const offset = trigger ? Math.max(MIN_RAIL_TOOLTIP_OFFSET, EDGE_TOOLTIP_OFFSET - trigger.offsetTop) : EDGE_TOOLTIP_OFFSET;
-          setTip({ id: item.id, offset });
-        }}>
+      return <Tooltip key={item.id} open={showTip && tip === item.id}
+        onOpenChange={next => { setTip(current => next ? item.id : current === item.id ? null : current); }}>
         <TooltipTrigger asChild>
           <Button type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
             className={vertical ? 'shrink-0' : TOP_CHIP}
@@ -99,7 +98,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
           </Button>
         </TooltipTrigger>
         {showTip && <TooltipContent side="bottom" align="start"
-          sideOffset={tip?.id === item.id ? tip.offset : EDGE_TOOLTIP_OFFSET} portal={!vertical} onEscapeKeyDown={onTooltipEscape}>
+          sideOffset={vertical ? railTooltipOffset(index) : EDGE_TOOLTIP_OFFSET} portal={!vertical} onEscapeKeyDown={onTooltipEscape}>
           {vertical ? item.title : item.text}
         </TooltipContent>}
       </Tooltip>;

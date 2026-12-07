@@ -2520,9 +2520,10 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect((await screen.findByRole('tooltip')).closest('[data-side]')).toHaveAttribute('data-side', 'bottom');
   });
   it.each([
-    { id: 'selector', offsetTop: 4, offset: 44 },
-    { id: 'kpi', offsetTop: 76, offset: 4 },
-  ])('positions the $id rail tooltip $offset px below its trigger', async ({ id, offsetTop, offset }) => {
+    { id: 'selector', offset: 44 },
+    { id: 'detail', offset: 8 },
+    { id: 'kpi', offset: 4 },
+  ])('positions the $id rail tooltip $offset px below its trigger', async ({ id, offset }) => {
     save({ commands: [
       { type: 'collapse', panelId: 'selector', edge: 'left' },
       { type: 'collapse', panelId: 'detail', edge: 'left' },
@@ -2530,15 +2531,9 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     ] });
     mountWorkspace();
     await ready();
-    const trigger = edge(id);
-    const position = vi.spyOn(trigger, 'offsetTop', 'get').mockReturnValue(offsetTop);
-    try {
-      await userEvent.hover(trigger);
-      const popper = (await screen.findByRole('tooltip')).closest<HTMLElement>('[data-radix-popper-content-wrapper]');
-      await waitFor(() => expect(popper?.style.transform).toMatch(new RegExp(`, ${offset}px\\)$`)));
-    } finally {
-      position.mockRestore();
-    }
+    await userEvent.hover(edge(id));
+    const popper = (await screen.findByRole('tooltip')).closest<HTMLElement>('[data-radix-popper-content-wrapper]');
+    await waitFor(() => expect(popper?.style.transform).toMatch(new RegExp(`, ${offset}px\\)$`)));
   });
   it('icon-only rail uses a focus/hover tooltip, and supports monograms and roving arrows', async () => {
     mountWorkspace({ panels: PANELS.map(p => p.id === 'selector' ? { ...p, icon: House, collapse: { summary: { ko: '조건', en: 'Conditions' } } } : p) });
