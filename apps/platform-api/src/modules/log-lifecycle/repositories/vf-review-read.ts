@@ -130,7 +130,7 @@ function inVfRequests(requestId: SQLWrapper, requestIds: readonly string[]) {
 }
 
 /** The first statement fixes the visible requests, including time-limited ACLs, for the page's transaction. */
-export function readWorkspaceVfTips(tx: DrizzleTx, viewer: Viewer, { openOnly }: { openOnly: boolean }) {
+function readWorkspaceVfTips(tx: DrizzleTx, viewer: Viewer, { openOnly }: { openOnly: boolean }) {
   const modelId = sql<string>`coalesce(${rounds.ownerModelId}, ${projects.modelId})`;
   return tx.select({
     requestId: snapshots.requestId, verdictRevision: snapshots.verdictRevision, snapshotDigest: snapshots.snapshotDigest,
@@ -149,6 +149,16 @@ export function readWorkspaceVfTips(tx: DrizzleTx, viewer: Viewer, { openOnly }:
 }
 
 export type WorkspaceVfTip = Awaited<ReturnType<typeof readWorkspaceVfTips>>[number];
+
+export class VfQueueScopeError extends Error {
+  readonly requestId: string;
+
+  constructor(requestId: string) {
+    super(`VF queue requestId is outside visible tips: ${requestId}`);
+    this.name = 'VfQueueScopeError';
+    this.requestId = requestId;
+  }
+}
 
 export interface WorkspaceVfItemClassification {
   requestId: string;
@@ -215,48 +225,121 @@ function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
-interface RawPendingRow {
-  request_id: string;
-  item_id: string;
-  item_kind: VfReviewItem['itemKind'];
-  review_kind: VfReviewItem['reviewKind'];
-  review_state: VfReviewItem['reviewState'];
-  claim_digest: string;
-  membership_digest: string;
-  evidence_digest: string;
-  rule_digest: string;
-  verdict_revision: string;
-  waiting_since: Date | string;
-  decision_id: string | null;
-  decision_version: number | string | null;
-  decision_digest: string | null;
-  decision_verdict_revision: string | null;
-  decision_choice: VfDecisionInput['choice'] | null;
-  decision_reason: string | null;
-  decision_actor_id: string | null;
-  decision_recorded_at: Date | string | null;
-  decision_snapshot_digest: string | null;
-  decision_claim_digest: string | null;
-  decision_membership_digest: string | null;
-  decision_evidence_digest: string | null;
-  decision_rule_digest: string | null;
+const queueItemDecisionColumnsSql = sql`
+  i.request_id as "requestId",
+  i.item_id as "itemId",
+  i.item_kind as "itemKind",
+  i.review_kind as "reviewKind",
+  i.review_state as "reviewState",
+  i.claim_digest as "claimDigest",
+  i.membership_digest as "membershipDigest",
+  i.evidence_digest as "evidenceDigest",
+  i.rule_digest as "ruleDigest",
+  i.verdict_revision as "verdictRevision",
+  d.decision_id as "decisionId",
+  d.decision_version as "decisionVersion",
+  d.decision_digest as "decisionDigest",
+  d.verdict_revision as "decisionVerdictRevision",
+  d.choice as "choice",
+  d.reason as "reason",
+  d.actor_id as "actorId",
+  d.recorded_at as "recordedAt",
+  d.snapshot_digest as "decisionSnapshotDigest",
+  d.claim_digest as "decisionClaimDigest",
+  d.membership_digest as "decisionMembershipDigest",
+  d.evidence_digest as "decisionEvidenceDigest",
+  d.rule_digest as "decisionRuleDigest"
+`;
+
+interface RawQueueRowJson {
+  requestId: string;
+  itemId: string;
+  itemKind: VfReviewItem['itemKind'];
+  reviewKind: VfReviewItem['reviewKind'];
+  reviewState: VfReviewItem['reviewState'];
+  claimDigest: string;
+  membershipDigest: string;
+  evidenceDigest: string;
+  ruleDigest: string;
+  verdictRevision: string;
+  decisionId: string | null;
+  decisionVersion: number | string | null;
+  decisionDigest: string | null;
+  decisionVerdictRevision: string | null;
+  choice: VfDecisionInput['choice'] | null;
+  reason: string | null;
+  actorId: string | null;
+  recordedAt: string | null;
+  decisionSnapshotDigest: string | null;
+  decisionClaimDigest: string | null;
+  decisionMembershipDigest: string | null;
+  decisionEvidenceDigest: string | null;
+  decisionRuleDigest: string | null;
+  waitingSince?: string;
+  displayName?: string | null;
 }
 
-export interface WorkspaceVfPendingKey {
+function mapRawQueueRow(raw: RawQueueRowJson): {
+  item: WorkspaceVfItemClassification;
+  decision: WorkspaceVfDecisionRow | null;
+} {
+  return {
+    item: {
+      requestId: raw.requestId,
+      itemId: raw.itemId,
+      itemKind: raw.itemKind,
+      reviewKind: raw.reviewKind,
+      reviewState: raw.reviewState,
+      claimDigest: raw.claimDigest,
+      membershipDigest: raw.membershipDigest,
+      evidenceDigest: raw.evidenceDigest,
+      ruleDigest: raw.ruleDigest,
+      verdictRevision: raw.verdictRevision,
+    },
+    decision: raw.decisionId === null ? null : {
+      decisionId: raw.decisionId,
+      decisionVersion: Number(raw.decisionVersion),
+      decisionDigest: raw.decisionDigest as string,
+      verdictRevision: raw.decisionVerdictRevision as string,
+      itemId: raw.itemId,
+      choice: raw.choice as VfDecisionInput['choice'],
+      reason: raw.reason as string,
+      actorId: raw.actorId as string,
+      recordedAt: toDate(raw.recordedAt as string),
+      snapshotDigest: raw.decisionSnapshotDigest as string,
+      claimDigest: raw.decisionClaimDigest as string,
+      membershipDigest: raw.decisionMembershipDigest as string,
+      evidenceDigest: raw.decisionEvidenceDigest as string,
+      ruleDigest: raw.decisionRuleDigest as string,
+    },
+  };
+}
+
+function mapRawPendingRow(raw: RawQueueRowJson): WorkspaceVfPendingPageRow {
+  const { item, decision } = mapRawQueueRow(raw);
+  return { item, waitingSince: toDate(raw.waitingSince as string), decision };
+}
+
+function mapRawDefectRow(raw: RawQueueRowJson): WorkspaceVfDefectPageRow {
+  const { item, decision } = mapRawQueueRow(raw);
+  if (decision === null) throw new Error(`VF defect row missing decision: ${raw.requestId}/${raw.itemId}`);
+  return { item, decision, displayName: raw.displayName ?? null };
+}
+
+interface PendingKey {
   requestId: string;
   verdictRevision: string;
   itemId: string;
-  waitingSince: Date;
   decisionId: string | null;
 }
 
-export async function readWorkspaceVfPendingPageAndCounts(
+async function readPendingPageKeysAndCounts(
   tx: DrizzleTx,
   workspaceId: string,
   tips: readonly WorkspaceVfTip[],
   options: { order: VfQueueOrder; limit: number; after: VfKeysetAfter | null },
 ): Promise<{
-  pageKeys: WorkspaceVfPendingKey[];
+  pageKeys: PendingKey[];
   requestCounts: { requestId: string; pendingCount: number }[];
 }> {
   if (tips.length === 0) return { pageKeys: [], requestCounts: [] };
@@ -323,25 +406,19 @@ export async function readWorkspaceVfPendingPageAndCounts(
   `);
 
   const row = result.rows[0] as unknown as {
-    page_keys: { requestId: string; verdictRevision: string; itemId: string; waitingSince: string; decisionId: string | null }[];
+    page_keys: PendingKey[];
     request_counts: { requestId: string; pendingCount: number }[];
   };
   return {
-    pageKeys: (row?.page_keys ?? []).map(entry => ({
-      requestId: entry.requestId,
-      verdictRevision: entry.verdictRevision,
-      itemId: entry.itemId,
-      waitingSince: toDate(entry.waitingSince),
-      decisionId: entry.decisionId,
-    })),
+    pageKeys: row?.page_keys ?? [],
     requestCounts: row?.request_counts ?? [],
   };
 }
 
-export async function readWorkspaceVfPendingItemsByKey(
+async function readPendingItemsByKey(
   tx: DrizzleTx,
   workspaceId: string,
-  keys: readonly WorkspaceVfPendingKey[],
+  keys: readonly PendingKey[],
   order: VfQueueOrder,
 ): Promise<WorkspaceVfPendingPageRow[]> {
   if (keys.length === 0) return [];
@@ -349,7 +426,7 @@ export async function readWorkspaceVfPendingItemsByKey(
   const verdictRevisions = keys.map(k => k.verdictRevision);
   const itemIds = keys.map(k => k.itemId);
   const decisionIds = keys.map(k => k.decisionId);
-  const orderBy = vfOrderBySql(sql`i.waiting_since`, sql`i.request_id`, sql`i.item_id`, order);
+  const aggOrderBy = vfOrderBySql(sql`r."waitingSince"`, sql`r."requestId"`, sql`r."itemId"`, order);
 
   const result = await tx.execute(sql`
     with page_keys as (
@@ -360,139 +437,30 @@ export async function readWorkspaceVfPendingItemsByKey(
         ${sql.param(itemIds)}::text[],
         ${sql.param(decisionIds)}::uuid[]
       ) as k(request_id, verdict_revision, item_id, decision_id)
+    ),
+    page_rows as (
+      select
+        ${queueItemDecisionColumnsSql},
+        i.waiting_since as "waitingSince"
+      from page_keys k
+      join log_lifecycle.vf_review_item i
+        on i.workspace_id = ${workspaceId}::uuid
+       and i.request_id = k.request_id
+       and i.verdict_revision = k.verdict_revision
+       and i.item_id = k.item_id
+      left join log_lifecycle.vf_item_decision d
+        on d.workspace_id = ${workspaceId}::uuid
+       and d.decision_id = k.decision_id
     )
     select
-      i.request_id,
-      i.item_id,
-      i.item_kind,
-      i.review_kind,
-      i.review_state,
-      i.claim_digest,
-      i.membership_digest,
-      i.evidence_digest,
-      i.rule_digest,
-      i.verdict_revision,
-      i.waiting_since,
-      d.decision_id,
-      d.decision_version,
-      d.decision_digest,
-      d.verdict_revision as decision_verdict_revision,
-      d.choice as decision_choice,
-      d.reason as decision_reason,
-      d.actor_id as decision_actor_id,
-      d.recorded_at as decision_recorded_at,
-      d.snapshot_digest as decision_snapshot_digest,
-      d.claim_digest as decision_claim_digest,
-      d.membership_digest as decision_membership_digest,
-      d.evidence_digest as decision_evidence_digest,
-      d.rule_digest as decision_rule_digest
-    from page_keys k
-    join log_lifecycle.vf_review_item i
-      on i.workspace_id = ${workspaceId}::uuid
-     and i.request_id = k.request_id
-     and i.verdict_revision = k.verdict_revision
-     and i.item_id = k.item_id
-    left join log_lifecycle.vf_item_decision d
-      on d.workspace_id = ${workspaceId}::uuid
-     and d.decision_id = k.decision_id
-    order by ${orderBy}
+      coalesce((select jsonb_agg(to_jsonb(r) order by ${aggOrderBy}) from page_rows r), '[]'::jsonb) as rows
   `);
 
-  return (result.rows as unknown as RawPendingRow[]).map(row => ({
-    item: {
-      requestId: row.request_id,
-      itemId: row.item_id,
-      itemKind: row.item_kind,
-      reviewKind: row.review_kind,
-      reviewState: row.review_state,
-      claimDigest: row.claim_digest,
-      membershipDigest: row.membership_digest,
-      evidenceDigest: row.evidence_digest,
-      ruleDigest: row.rule_digest,
-      verdictRevision: row.verdict_revision,
-    },
-    waitingSince: toDate(row.waiting_since),
-    decision: row.decision_id ? {
-      decisionId: row.decision_id,
-      decisionVersion: Number(row.decision_version),
-      decisionDigest: row.decision_digest as string,
-      verdictRevision: row.decision_verdict_revision as string,
-      itemId: row.item_id,
-      choice: row.decision_choice as VfDecisionInput['choice'],
-      reason: row.decision_reason as string,
-      actorId: row.decision_actor_id as string,
-      recordedAt: toDate(row.decision_recorded_at as Date | string),
-      snapshotDigest: row.decision_snapshot_digest as string,
-      claimDigest: row.decision_claim_digest as string,
-      membershipDigest: row.decision_membership_digest as string,
-      evidenceDigest: row.decision_evidence_digest as string,
-      ruleDigest: row.decision_rule_digest as string,
-    } : null,
-  }));
+  const row = result.rows[0] as unknown as { rows: RawQueueRowJson[] } | undefined;
+  return (row?.rows ?? []).map(mapRawPendingRow);
 }
 
-interface RawDefectJsonRow {
-  requestId: string;
-  itemId: string;
-  itemKind: VfReviewItem['itemKind'];
-  reviewKind: VfReviewItem['reviewKind'];
-  reviewState: VfReviewItem['reviewState'];
-  claimDigest: string;
-  membershipDigest: string;
-  evidenceDigest: string;
-  ruleDigest: string;
-  verdictRevision: string;
-  decisionId: string;
-  decisionVersion: number | string;
-  decisionDigest: string;
-  decisionVerdictRevision: string;
-  choice: VfDecisionInput['choice'];
-  reason: string;
-  actorId: string;
-  recordedAt: string;
-  decisionSnapshotDigest: string;
-  decisionClaimDigest: string;
-  decisionMembershipDigest: string;
-  decisionEvidenceDigest: string;
-  decisionRuleDigest: string;
-  displayName: string | null;
-}
-
-function mapRawDefectRow(raw: RawDefectJsonRow): WorkspaceVfDefectPageRow {
-  return {
-    item: {
-      requestId: raw.requestId,
-      itemId: raw.itemId,
-      itemKind: raw.itemKind,
-      reviewKind: raw.reviewKind,
-      reviewState: raw.reviewState,
-      claimDigest: raw.claimDigest,
-      membershipDigest: raw.membershipDigest,
-      evidenceDigest: raw.evidenceDigest,
-      ruleDigest: raw.ruleDigest,
-      verdictRevision: raw.verdictRevision,
-    },
-    decision: {
-      decisionId: raw.decisionId,
-      decisionVersion: Number(raw.decisionVersion),
-      decisionDigest: raw.decisionDigest,
-      verdictRevision: raw.decisionVerdictRevision,
-      itemId: raw.itemId,
-      choice: raw.choice,
-      reason: raw.reason,
-      actorId: raw.actorId,
-      recordedAt: toDate(raw.recordedAt),
-      snapshotDigest: raw.decisionSnapshotDigest,
-      claimDigest: raw.decisionClaimDigest,
-      membershipDigest: raw.decisionMembershipDigest,
-      evidenceDigest: raw.decisionEvidenceDigest,
-      ruleDigest: raw.decisionRuleDigest,
-    },
-    displayName: raw.displayName,
-  };
-}
-
-export async function readWorkspaceVfDefectsPageAndCounts(
+async function readDefectsPage(
   tx: DrizzleTx,
   workspaceId: string,
   tips: readonly WorkspaceVfTip[],
@@ -599,29 +567,7 @@ export async function readWorkspaceVfDefectsPageAndCounts(
     page_rows as materialized (
       select
         k.list_kind,
-        i.request_id as "requestId",
-        i.item_id as "itemId",
-        i.item_kind as "itemKind",
-        i.review_kind as "reviewKind",
-        i.review_state as "reviewState",
-        i.claim_digest as "claimDigest",
-        i.membership_digest as "membershipDigest",
-        i.evidence_digest as "evidenceDigest",
-        i.rule_digest as "ruleDigest",
-        i.verdict_revision as "verdictRevision",
-        d.decision_id as "decisionId",
-        d.decision_version as "decisionVersion",
-        d.decision_digest as "decisionDigest",
-        d.verdict_revision as "decisionVerdictRevision",
-        d.choice as "choice",
-        d.reason as "reason",
-        d.actor_id as "actorId",
-        d.recorded_at as "recordedAt",
-        d.snapshot_digest as "decisionSnapshotDigest",
-        d.claim_digest as "decisionClaimDigest",
-        d.membership_digest as "decisionMembershipDigest",
-        d.evidence_digest as "decisionEvidenceDigest",
-        d.rule_digest as "decisionRuleDigest",
+        ${queueItemDecisionColumnsSql},
         a.display_name as "displayName"
       from page_keys k
       join log_lifecycle.vf_review_item i
@@ -659,8 +605,8 @@ export async function readWorkspaceVfDefectsPageAndCounts(
   `);
 
   const row = result.rows[0] as unknown as {
-    confirmed_rows: RawDefectJsonRow[];
-    reconfirm_rows: RawDefectJsonRow[];
+    confirmed_rows: RawQueueRowJson[];
+    reconfirm_rows: RawQueueRowJson[];
     model_counts: { modelId: string; count: number }[];
     reconfirm_total: number;
     closed_total: number;
@@ -674,7 +620,7 @@ export async function readWorkspaceVfDefectsPageAndCounts(
   };
 }
 
-export function readWorkspaceVfLastApplies(tx: DrizzleTx, workspaceId: string, requestIds: readonly string[]) {
+function readLastApplies(tx: DrizzleTx, workspaceId: string, requestIds: readonly string[]) {
   if (requestIds.length === 0) return Promise.resolve([]);
   return tx.selectDistinctOn([followups.requestId], {
     requestId: followups.requestId, frozenDecisions: followups.frozenDecisions,
@@ -682,4 +628,49 @@ export function readWorkspaceVfLastApplies(tx: DrizzleTx, workspaceId: string, r
     eq(followups.workspaceId, workspaceId), inVfRequests(followups.requestId, requestIds),
     eq(followups.kind, 'apply'), eq(followups.state, 'succeeded'),
   )).orderBy(asc(followups.requestId), desc(followups.createdAt), desc(followups.id));
+}
+
+function cloneWorkspaceVfTip(tip: WorkspaceVfTip): WorkspaceVfTip {
+  return { ...tip, recordedAt: new Date(tip.recordedAt.getTime()) };
+}
+
+/** Viewer-bound workspace VF queue reader: fixes the visible tips once and scopes every page/apply read to them. */
+export async function readWorkspaceVfQueue(
+  tx: DrizzleTx,
+  viewer: Viewer,
+  { openOnly }: { openOnly: boolean },
+) {
+  const workspaceId = viewer.workspaceId;
+  const boundViewer: Viewer = { workspaceId, actorId: viewer.actorId };
+  const boundTips: readonly WorkspaceVfTip[] = (await readWorkspaceVfTips(tx, boundViewer, { openOnly })).map(cloneWorkspaceVfTip);
+  const visibleRequestIds = new Set(boundTips.map(tip => tip.requestId));
+
+  return {
+    tips: boundTips.map(cloneWorkspaceVfTip) as readonly WorkspaceVfTip[],
+    async pendingPage(options: { order: VfQueueOrder; limit: number; after: VfKeysetAfter | null }) {
+      const { pageKeys, requestCounts } = await readPendingPageKeysAndCounts(tx, workspaceId, boundTips, options);
+      const rows = await readPendingItemsByKey(tx, workspaceId, pageKeys, options.order);
+      return { rows, requestCounts };
+    },
+    defectsPage(options: {
+      modelId: string | undefined;
+      periodStartMs: number | null;
+      anchorMs: number;
+      order: VfQueueOrder;
+      limit: number;
+      afterConfirmed: VfKeysetAfter | null;
+      afterReconfirm: VfKeysetAfter | null;
+    }) {
+      return readDefectsPage(tx, workspaceId, boundTips, options);
+    },
+    async lastApplies(requestIds: readonly string[]) {
+      const ids = Array.from(requestIds);
+      for (const id of ids) {
+        if (typeof id !== 'string' || !visibleRequestIds.has(id)) {
+          throw new VfQueueScopeError(String(id));
+        }
+      }
+      return readLastApplies(tx, workspaceId, ids);
+    },
+  };
 }

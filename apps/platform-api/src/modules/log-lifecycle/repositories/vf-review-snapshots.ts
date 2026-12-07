@@ -4,7 +4,6 @@ import { executionAttempts, executionRequests, ruleResults, validationRounds, vf
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
 import type { VfReviewSnapshotBody } from '../domain/vf-review-snapshot.js';
-import { type PredecessorWaitingItem, vfNextWaitingSince } from '../domain/vf-workspace-queue.js';
 import { requestVisibleSql, workerRequestVisibleSql } from './access-visibility.js';
 
 const snapshots = vfReviewSnapshots;
@@ -112,69 +111,16 @@ export async function insertVfReviewSnapshot(
   payloadDigest: string,
 ): Promise<void> {
   const publication = { workspaceId: key.workspaceId, requestId: key.requestId, verdictRevision: body.verdictRevision };
-  const [inserted] = await tx.insert(snapshots).values({
+  await tx.insert(snapshots).values({
     ...publication, attemptId: key.attemptId, snapshotDigest: body.snapshotDigest, payloadDigest, itemCount: body.items.length,
     predecessorVerdictRevision: key.predecessorVerdictRevision, followupId: key.followupId,
-  }).returning({ recordedAt: snapshots.recordedAt });
+  });
   if (body.items.length === 0) return;
 
-  const recordedAt = inserted?.recordedAt;
-  if (!recordedAt) throw new Error('inserted VF review snapshot missing recorded_at');
-
-  const predecessorItems = new Map<string, PredecessorWaitingItem>();
-  if (key.predecessorVerdictRevision) {
-    const [predecessor] = await tx.select({
-      snapshotDigest: snapshots.snapshotDigest,
-      recordedAt: snapshots.recordedAt,
-    }).from(snapshots).where(and(
-      eq(snapshots.workspaceId, key.workspaceId),
-      eq(snapshots.requestId, key.requestId),
-      eq(snapshots.verdictRevision, key.predecessorVerdictRevision),
-    ));
-    if (predecessor && predecessor.snapshotDigest === body.snapshotDigest) {
-      const rows = await tx.select({
-        itemId: items.itemId,
-        reviewState: items.reviewState,
-        claimDigest: items.claimDigest,
-        membershipDigest: items.membershipDigest,
-        evidenceDigest: items.evidenceDigest,
-        ruleDigest: items.ruleDigest,
-        waitingSince: items.waitingSince,
-      }).from(items).where(and(
-        eq(items.workspaceId, key.workspaceId),
-        eq(items.requestId, key.requestId),
-        eq(items.verdictRevision, key.predecessorVerdictRevision),
-        eq(items.reviewState, 'decidable'),
-      ));
-      for (const row of rows) {
-        predecessorItems.set(row.itemId, {
-          snapshotDigest: predecessor.snapshotDigest,
-          claimDigest: row.claimDigest,
-          membershipDigest: row.membershipDigest,
-          evidenceDigest: row.evidenceDigest,
-          ruleDigest: row.ruleDigest,
-          reviewState: row.reviewState,
-          waitingSince: row.waitingSince ?? predecessor.recordedAt,
-        });
-      }
-    }
-  }
-
+  // `waiting_since` is intentionally omitted so `vf_review_item_set_waiting_since` (BEFORE INSERT trigger) computes it.
   await tx.insert(items).values(body.items.map((item, ordinal) => ({
     ...publication,
     ...item,
     ordinal,
-    waitingSince: vfNextWaitingSince(
-      {
-        snapshotDigest: body.snapshotDigest,
-        claimDigest: item.claimDigest,
-        membershipDigest: item.membershipDigest,
-        evidenceDigest: item.evidenceDigest,
-        ruleDigest: item.ruleDigest,
-        reviewState: item.reviewState,
-        recordedAt,
-      },
-      predecessorItems.get(item.itemId),
-    ),
   })));
 }
