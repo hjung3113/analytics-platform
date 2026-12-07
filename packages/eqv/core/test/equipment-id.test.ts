@@ -2,7 +2,18 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { aliasMetadataFileSchema, equipmentRecordSchema, observedInventorySchema } from '../src/index.js';
+import {
+  EQUIPMENT_ID_PATTERN,
+  aliasMetadataFileSchema,
+  aliasRulesFileSchema,
+  bindingsFileSchema,
+  equipmentRecordSchema,
+  mappingVersionSchema,
+  observedInventorySchema,
+  occurrenceBatchSchema,
+  sceneStateSchema,
+  typeDictionaryFileSchema,
+} from '../src/index.js';
 
 const CASES: readonly [string, boolean][] = [
   ['PM01', true],
@@ -17,6 +28,38 @@ const CASES: readonly [string, boolean][] = [
   [' PM01', false],
   ['설비1', false],
 ];
+
+const TIGHTENED_CASES: readonly [string, boolean][] = [['EQ1', true], ['eq-1', false], ...CASES];
+const HASH = `sha256:${'a'.repeat(64)}`;
+const AT = '2026-01-01T00:00:00.000';
+const TO = '2026-01-02T00:00:00.000';
+const sampleOccurrence = (equipmentId: string) => ({
+  id: 'occ-1',
+  equipmentId,
+  kind: 'VISIT' as const,
+  start: { at: AT, seq: 1, evidence: 'observed' as const },
+  end: null,
+  synthetic: false,
+  source: { parserContractVersion: 'v1', dataGeneration: 'g1' },
+});
+const sampleIssue = (equipmentId: string) => ({
+  id: 'dqi-1',
+  equipmentId,
+  issueType: 'UnmatchedEnd',
+  seq: 2,
+  at: AT,
+});
+const sampleBatch = (ids: { batch?: string; occurrence?: string; issue?: string } = {}) => ({
+  equipmentId: ids.batch ?? 'EQ1',
+  from: AT,
+  to: TO,
+  timeDomain: 'site-synth',
+  watermark: { seq: 2, at: AT },
+  parserContractVersion: 'v1',
+  dataGeneration: 'g1',
+  occurrences: [sampleOccurrence(ids.occurrence ?? 'EQ1')],
+  issues: [sampleIssue(ids.issue ?? 'EQ1')],
+});
 
 describe('@eqv/core equipment ID rule (#3448)', () => {
   it.each(CASES)('equipmentRecordSchema accepts/refuses equipmentId=%j -> %s', (equipmentId, accepted) => {
@@ -58,5 +101,85 @@ describe('@eqv/core equipment ID rule (#3448)', () => {
       const snapshot = readFileSync(new URL(`../schema/${name}.schema.json`, import.meta.url), 'utf8');
       expect(actual, name).toBe(snapshot);
     }
+  });
+});
+
+describe('@eqv/core mapping, occurrence and scene equipment IDs (#3468)', () => {
+  it.each(TIGHTENED_CASES)('aliasRulesFileSchema (equipment scope) accepts/refuses equipmentId=%j -> %s', (equipmentId, accepted) => {
+    expect(
+      aliasRulesFileSchema.safeParse({
+        schemaVersion: '0.4',
+        scope: { level: 'equipment', equipmentId },
+        rules: [],
+      }).success,
+    ).toBe(accepted);
+  });
+
+  it.each(TIGHTENED_CASES)('typeDictionaryFileSchema (equipment scope) accepts/refuses equipmentId=%j -> %s', (equipmentId, accepted) => {
+    expect(
+      typeDictionaryFileSchema.safeParse({
+        schemaVersion: '0.4',
+        scope: { level: 'equipment', equipmentId },
+        entries: [],
+      }).success,
+    ).toBe(accepted);
+  });
+
+  it.each(TIGHTENED_CASES)('mappingVersionSchema accepts/refuses top-level and entry scope equipmentId=%j -> %s', (equipmentId, accepted) => {
+    expect(
+      mappingVersionSchema.safeParse({
+        schemaVersion: '0.4',
+        equipmentId,
+        layoutId: 'sample-layout',
+        entries: [],
+        hash: HASH,
+      }).success,
+    ).toBe(accepted);
+    expect(
+      mappingVersionSchema.safeParse({
+        schemaVersion: '0.4',
+        equipmentId: 'EQ1',
+        layoutId: 'sample-layout',
+        entries: [{ alias: 'PM1', target: { ignore: true }, certainty: 'verified', rule: { scope: { level: 'equipment', equipmentId }, ruleId: 'r-1' } }],
+        hash: HASH,
+      }).success,
+    ).toBe(accepted);
+  });
+
+  it.each(TIGHTENED_CASES)('bindingsFileSchema accepts/refuses equipmentId=%j -> %s', (equipmentId, accepted) => {
+    expect(
+      bindingsFileSchema.safeParse({
+        schemaVersion: '0.4',
+        equipmentId,
+        bindings: [],
+      }).success,
+    ).toBe(accepted);
+  });
+
+  it.each(TIGHTENED_CASES)('occurrenceBatchSchema accepts/refuses batch, occurrence and issue equipmentId=%j -> %s', (equipmentId, accepted) => {
+    expect(occurrenceBatchSchema.safeParse(sampleBatch({ batch: equipmentId })).success).toBe(accepted);
+    expect(occurrenceBatchSchema.safeParse(sampleBatch({ occurrence: equipmentId })).success).toBe(accepted);
+    expect(occurrenceBatchSchema.safeParse(sampleBatch({ issue: equipmentId })).success).toBe(accepted);
+  });
+
+  it.each(TIGHTENED_CASES)('sceneStateSchema accepts/refuses equipmentId=%j -> %s', (equipmentId, accepted) => {
+    expect(
+      sceneStateSchema.safeParse({
+        equipmentId,
+        at: AT,
+        appliedSeq: null,
+        binding: null,
+        materials: [],
+        components: [],
+        markers: [],
+      }).success,
+    ).toBe(accepted);
+  });
+
+  it.each([
+    'alias-rules', 'type-dictionary', 'mapping-version', 'bindings', 'occurrence-batch', 'scene-state',
+  ])('keeps the equipment ID pattern in %s.schema.json', (name) => {
+    const snapshot = readFileSync(new URL(`../schema/${name}.schema.json`, import.meta.url), 'utf8');
+    expect(snapshot).toContain(`"pattern": "${EQUIPMENT_ID_PATTERN.source}"`);
   });
 });
