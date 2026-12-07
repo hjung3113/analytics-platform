@@ -1,4 +1,4 @@
-import { useOverlayContentRef, useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
+import { useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
 import * as React from 'react';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { Check, ChevronRight, Circle } from 'lucide-react';
@@ -37,11 +37,9 @@ DropdownMenuSubTrigger.displayName = DropdownMenuPrimitive.SubTrigger.displayNam
 export const DropdownMenuSubContent = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>
->(({ className, ...props }, ref) => {
-  const contentRef = useOverlayContentRef('popup', ref);
-  return (
+>(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.SubContent
-    ref={contentRef}
+    ref={ref}
     className={cn(
       'z-50 min-w-32 overflow-hidden rounded-md border border-border-subtle bg-surface-popover p-1 text-text-primary shadow-lg',
       POPPER_CONTENT_MOTION,
@@ -49,8 +47,7 @@ export const DropdownMenuSubContent = React.forwardRef<
     )}
     {...props}
   />
-  );
-});
+));
 DropdownMenuSubContent.displayName = DropdownMenuPrimitive.SubContent.displayName;
 
 export const DropdownMenuContent = React.forwardRef<
@@ -59,11 +56,10 @@ export const DropdownMenuContent = React.forwardRef<
 >(({ className, sideOffset = 4, ...props }, ref) => {
   const visible = useOverlayVisible();
   const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus);
-  const contentRef = useOverlayContentRef('popup', ref);
   return visible ? (
   <DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Content
-      ref={contentRef}
+      ref={ref}
       sideOffset={sideOffset}
       className={cn(
         'z-50 min-w-32 overflow-hidden rounded-md border border-border-subtle bg-surface-popover p-1 text-text-primary shadow-md',

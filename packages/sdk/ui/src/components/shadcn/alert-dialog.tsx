@@ -1,4 +1,4 @@
-import { useOverlayContentRef, useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
+import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
 import { useDialogReturnFocus } from '../useDialogReturnFocus';
 import * as AlertDialogPrimitive from '@radix-ui/react-dialog';
 import * as React from 'react';
@@ -32,13 +32,11 @@ export const AlertDialogContent = React.forwardRef<
 >(({ className, onInteractOutside, above = false, ...props }, ref) => {
   const visible = useOverlayVisible();
   const returnFocus = useDialogReturnFocus(props);
-  const contentRef = useOverlayContentRef('modal', ref);
-  const overlayRef = useOverlayContentRef('popup');
   return visible ? (
   <AlertDialogPortal>
-    <AlertDialogOverlay ref={overlayRef} className={above ? 'z-70' : undefined} />
+    <AlertDialogOverlay className={above ? 'z-70' : undefined} />
     <AlertDialogPrimitive.Content
-      ref={contentRef}
+      ref={ref}
       role="alertdialog"
       className={cn(
         'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg ap-query-loading-clear',
