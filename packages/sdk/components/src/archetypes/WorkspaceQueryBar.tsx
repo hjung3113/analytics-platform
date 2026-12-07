@@ -452,7 +452,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const adopt = (node: HTMLDivElement | null) => { if (host && node && host.parentElement !== node) node.appendChild(host); };
   const body = <>
     <div className="mb-2 flex justify-end">
-      <Button ref={pin} type="button" variant="ghost" size="toolbar" title={pinLabel} aria-pressed={extension ? pinned : undefined}
+      <Button ref={pin} type="button" variant="ghost" size="toolbar" title={pinLabel}
         onClick={() => {
           focusPin.current = state === 'popover';
           setState(pinned ? 'popover' : 'pinned');

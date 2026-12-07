@@ -73,6 +73,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const collapsed = savedCollapsed && state === 'closed';
   const popoverTrigger = useRef<HTMLButtonElement>(null);
   const parameterTarget = workspace?.parameterTarget;
+  const unpinnedState = parameterTarget ? 'popover' : 'retained-inline';
   const closeInline = () => {
     setState('closed');
     if (parameterTarget) popoverTrigger.current?.focus({ preventScroll: true });
@@ -124,8 +125,8 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
     <div id={contentId} hidden={collapsed} ref={inlineOpen ? node => bindInlineEditorEscape(node, closeInline) : undefined}>
       <div ref={adoptBody} />
       <div className="flex justify-end">
-        {inlineOpen && <Button type="button" variant="ghost" size="toolbar" title={pinLabel} aria-pressed={pinned}
-          onClick={() => setState(pinned ? 'popover' : 'pinned')}>
+        {inlineOpen && <Button type="button" variant="ghost" size="toolbar" title={pinLabel}
+          onClick={() => setState(pinned ? unpinnedState : 'pinned')}>
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{pinLabel}
         </Button>}
         <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={closeInline}

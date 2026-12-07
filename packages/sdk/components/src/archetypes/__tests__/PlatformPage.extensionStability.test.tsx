@@ -161,7 +161,7 @@ it('keeps contextExtension DOM node, typed input state and focus across registra
   expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
   expect(input.isConnected).toBe(true);
   const lineEditor = screen.getByRole('region', { name: '페이지 조건' });
-  expect.soft(within(lineEditor).queryByRole('button', { name: '편집기 고정', pressed: false })).toBeInTheDocument();
+  expect.soft(within(lineEditor).queryByRole('button', { name: '편집기 고정' })).toBeInTheDocument();
   expect(lineEditor).toBeVisible();
   expect(within(lineEditor).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('교체 전 입력');
@@ -178,7 +178,7 @@ it('keeps contextExtension DOM node, typed input state and focus across registra
   });
   expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
   const headEditor = screen.getByRole('region', { name: '페이지 조건' });
-  expect.soft(within(headEditor).queryByRole('button', { name: '편집기 고정', pressed: false })).toBeInTheDocument();
+  expect.soft(within(headEditor).queryByRole('button', { name: '편집기 고정' })).toBeInTheDocument();
   expect(headEditor).toBeVisible();
   expect(within(headEditor).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('교체 후 입력');
@@ -306,7 +306,8 @@ it.each([true, false])('keeps a pointer-only interaction in an owned portal (wor
   expect(within(screen.getByRole('region', { name: pageEditorName })).getByText('페이지 조건 내용')).toBeVisible();
 });
 
-it('keeps the focused filter expanded when the workspace falls back to an inline head', () => {
+it('keeps the focused filter expanded when the workspace falls back to an inline head and closes with Escape after unpinning', async () => {
+  const user = userEvent.setup();
   const update = renderExtensionPage(<PageFilterBar collapsible defaultCollapsed preferenceKey="test" label="필터" summaryItems={[]}
     fields={[{ key: 'note', kind: 'text', label: '메모', value: '입력', onValueChange: () => {} }]} />,
   { workspace: true, folded: false });
@@ -316,6 +317,16 @@ it('keeps the focused filter expanded when the workspace falls back to an inline
   update(false);
   expect(input).toBeVisible();
   expect(input).toHaveFocus();
+
+  const inline = screen.getByRole('region', { name: pageEditorName });
+  await user.click(within(inline).getByRole('button', { name: '편집기 고정' }));
+  const unpin = within(inline).getByRole('button', { name: '편집기 고정 해제' });
+  await user.click(unpin);
+  expect.soft(within(inline).queryByRole('button', { name: '편집기 고정' })).toHaveFocus();
+
+  await user.keyboard('{Escape}');
+  expect.soft(screen.queryByRole('button', { name: '페이지 머리 접기' })).not.toBeInTheDocument();
+  expect.soft(screen.queryByRole('button', { name: '페이지 머리 펼치기' })).toHaveFocus();
 });
 
 function QueryBarWithoutPinnedTarget() {
@@ -341,7 +352,7 @@ it('retains the unpinned editor below the chip row when the host omits pinnedTar
   update(true);
   const chipRow = screen.getByRole('region', { name: '조회 조건' }).querySelector('[data-workspace-query-row]');
   const inline = screen.getByRole('region', { name: pageEditorName });
-  expect.soft(within(inline).queryByRole('button', { name: '편집기 고정', pressed: false })).toBeInTheDocument();
+  expect.soft(within(inline).queryByRole('button', { name: '편집기 고정' })).toBeInTheDocument();
   expect(chipRow).toBeInTheDocument();
   expect(chipRow).not.toContainElement(inline);
   expect(chipRow?.nextElementSibling).toContainElement(inline);
@@ -359,14 +370,14 @@ it.each([true, false])('pins a retained editor only on request (workspace initia
   update(!workspace);
 
   const inline = screen.getByRole('region', { name: pageEditorName });
-  const pin = within(inline).getByRole('button', { name: '편집기 고정', pressed: false });
+  const pin = within(inline).getByRole('button', { name: '편집기 고정' });
   const disclosure = screen.getByRole('button', { name: /^페이지 조건/ });
   expect(disclosure).toHaveAttribute('aria-expanded', 'true');
   expect(disclosure).toHaveAttribute('aria-haspopup', 'false');
   expect(input).toHaveFocus();
 
   fireEvent.click(pin);
-  expect(within(inline).getByRole('button', { name: '편집기 고정 해제', pressed: true })).toBe(pin);
+  expect(within(inline).getByRole('button', { name: '편집기 고정 해제' })).toBe(pin);
   expect(within(inline).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('draft');
   expect(input).toHaveFocus();
