@@ -3,7 +3,6 @@
  * columns are pinned. An empty saved order means declaration order (and, for pins, the order they were pinned in, as before).
  */
 
-import { itemAt } from '../itemAt';
 /** Saved ids that still exist keep their saved order; a column the list lacks goes right after its nearest declared predecessor; unknown ids drop. */
 export function effectiveOrder(declared: readonly string[], saved: readonly string[]): string[] {
   const known = new Set(declared);
@@ -14,8 +13,7 @@ export function effectiveOrder(declared: readonly string[], saved: readonly stri
     let at = 0;
     for (let i = index - 1; i >= 0; i -= 1) {
       const predecessor = declared[i];
-      if (predecessor === undefined) continue;
-      const found = result.indexOf(predecessor);
+      const found = result.findIndex(candidate => candidate === predecessor);
       if (found >= 0) { at = found + 1; break; }
     }
     result.splice(at, 0, id);
@@ -56,12 +54,12 @@ export function pinnedInOrder(left: readonly string[], effective: readonly strin
 }
 
 /** Moves `id` to `toIndex` inside `group` (the group's current display sequence); the group's members keep to the slots they held in `effective`. */
-export function moveWithinGroup(effective: readonly string[], group: readonly string[], id: string, toIndex: number): string[] {
+export function moveWithinGroup(effective: readonly string[], group: readonly string[], id: string, toIndex: number): (string | undefined)[] {
   if (!group.includes(id)) return [...effective];
   const rest = group.filter(g => g !== id);
   const at = Math.max(0, Math.min(rest.length, toIndex));
   const sequence = [...rest.slice(0, at), id, ...rest.slice(at)];
   const members = new Set(group);
   let next = 0;
-  return effective.map(e => members.has(e) ? itemAt(sequence, next++) : e);
+  return effective.map(e => members.has(e) ? sequence[next++] : e);
 }

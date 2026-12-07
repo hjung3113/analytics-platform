@@ -237,8 +237,8 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
   const copyAction = shared && platform && <DetailPanelHeaderActions copyUrl={shared.ok ? shared.href : null}
     notify={{ success: message => platform.toast(message), error: message => platform.toast(message, { tone: 'warning' }) }}
     messages={{ copy: m('drawerCopyLink'), success: m('drawerLinkCopied'), error: copyError }} />;
-  const invalidTab = tabs.length > 0 && tab !== undefined && !tabs.some(candidate => candidate.id === tab);
-  const onlyTab = tabs.length === 1 && !invalidTab ? itemAt(tabs, 0) : undefined;
+  const invalidTab = !missing && tabs.length > 0 && tab !== undefined && !tabs.some(candidate => candidate.id === tab);
+  const onlyTab = !missing && tabs.length === 1 && !invalidTab ? itemAt(tabs, 0) : undefined;
   return <div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={`${id}-t`}
     onFocus={() => { focusInside.current = true; }}
     onPointerDownCapture={() => { focusInside.current = true; }}

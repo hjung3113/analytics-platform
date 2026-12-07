@@ -26,9 +26,9 @@ export function columnMinWidth<T>(column: PlatformColumn<T>, size: TableSize) {
 export function uniformBadgeColumns<T>(columns: readonly PlatformColumn<T>[], rows: readonly T[], filters: readonly ColumnFilter[], { complete }: { complete: boolean }) {
   const uniform = new Set<string>();
   if (rows.length === 0) return uniform;
-  for (const firstRow of rows.slice(0, 1)) {
-    for (const column of columns) {
-      if (columnKind(column) !== 'badge') continue;
+  for (const column of columns) {
+    if (columnKind(column) !== 'badge') continue;
+    for (const firstRow of rows.slice(0, 1)) {
       const first = columnValue(column, firstRow);
       if (first == null || first === '') continue;
       const spec = column.filter;

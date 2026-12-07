@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
@@ -12,7 +12,7 @@ const registry = createRegistry({
   groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
   menus: [{
     id: 'home', primary: true, group: groupId('overview'), label: { ko: 'home', en: 'home' }, description: { ko: '', en: '' }, path: '/', icon: House,
-    permission: 'platform:view' as const, requiresScope: false, context: noContext, pageType: 'overview' as const,
+    permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'overview',
     features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [],
   }],
 });
@@ -41,5 +41,22 @@ describe('review round 4 drawer regressions', () => {
         </PlatformProvider>
       </I18nProvider>,
     )).toThrow(TypeError);
+  });
+
+  it('C9: renders missing notice without throwing when missing is true alongside a sparse single-slot tabs array', () => {
+    const sparseTabs = new Array<DetailDrawerTab>(1);
+    const props: Parameters<typeof DetailDrawer>[0] = { id: 'missing-1', onClose: () => {}, missing: true };
+    Object.defineProperty(props, 'tabs', { value: sparseTabs, enumerable: true });
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <DetailPanelSlotProvider>
+            <DetailDrawer {...props} />
+            <SlotHost />
+          </DetailPanelSlotProvider>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    expect(screen.getByRole('button', { name: '선택 해제' })).toBeInTheDocument();
   });
 });

@@ -65,9 +65,12 @@ export function sameFacetedRule(left: FacetedSetValue['rule'], right: FacetedSet
   return keys.length === Object.keys(right).length && keys.every(facet => {
     if (!Object.hasOwn(right, facet)) return false;
     const picks = new Set(right[facet]);
-    const own = left[facet];
-    if (own === undefined) throw new TypeError('Missing facet picks');
-    return picks.size === own.length && own.every(value => picks.has(value));
+    const leftLengthPicks = left[facet];
+    if (leftLengthPicks === undefined) throw new TypeError('Missing facet picks');
+    if (picks.size !== leftLengthPicks.length) return false;
+    const leftEveryPicks = left[facet];
+    if (leftEveryPicks === undefined) throw new TypeError('Missing facet picks');
+    return leftEveryPicks.every(value => picks.has(value));
   });
 }
 

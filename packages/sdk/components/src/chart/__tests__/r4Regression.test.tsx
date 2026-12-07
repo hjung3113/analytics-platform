@@ -1,7 +1,9 @@
 import { cleanup, render, screen } from '@testing-library/react';
+import type { CustomSeriesOption } from 'echarts/charts';
 import type { ECharts } from 'echarts/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
+import { itemAt } from '../../itemAt';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { boxPlotData } from '../analysisChartKinds';
 import { buildHistogramOption } from '../buildChartOption';
@@ -28,6 +30,104 @@ vi.mock('../EChartImpl', () => ({
   },
 }));
 
+type RenderItem = Exclude<CustomSeriesOption['renderItem'], undefined | string>;
+type RenderParams = Parameters<RenderItem>[0];
+type RenderApi = Parameters<RenderItem>[1];
+
+type CoordSysFixture = RenderParams['coordSys'] & {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+};
+
+function customRenderParams(overrides: {
+  dataIndex?: number;
+  coordSys?: CoordSysFixture;
+} = {}): RenderParams {
+  return {
+    context: {},
+    dataIndex: overrides.dataIndex ?? 0,
+    seriesId: 'test',
+    seriesName: 'test',
+    seriesIndex: 0,
+    coordSys: overrides.coordSys ?? { type: 'cartesian2d' },
+    encode: {},
+    dataIndexInside: 0,
+    dataInsideLength: 1,
+    itemPayload: {},
+  };
+}
+
+function customRenderApi(overrides: {
+  value?: RenderApi['value'];
+  coord?: RenderApi['coord'];
+  size?: RenderApi['size'];
+  barLayout?: RenderApi['barLayout'];
+} = {}): RenderApi {
+  return {
+    getWidth: () => 0,
+    getHeight: () => 0,
+    getZr: () => { throw new Error('unused getZr'); },
+    getDevicePixelRatio: () => 1,
+    value: overrides.value ?? (() => 0),
+    ordinalRawValue: () => 0,
+    style: () => ({}),
+    styleEmphasis: () => ({}),
+    visual: () => { throw new Error('unused visual'); },
+    barLayout: overrides.barLayout ?? (() => []),
+    currentSeriesIndices: () => [],
+    font: () => '',
+    coord: overrides.coord ?? (() => []),
+    size: overrides.size,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function getProperty(target: unknown, key: string): unknown {
+  return isRecord(target) ? target[key] : undefined;
+}
+
+type EChartsMockSurface =
+  | {
+    isDisposed: () => boolean;
+    getDom: () => HTMLElement;
+    getWidth: () => number;
+    getHeight: () => number;
+    getZr: () => { on: () => void };
+    getModel: () => {
+      getComponent: () => {
+        get: () => number;
+        getModel: () => { getFont: () => string; get: () => number };
+      };
+      getSeriesByIndex: () => undefined;
+    };
+    convertToPixel: () => number[];
+  }
+  | {
+    isDisposed: () => boolean;
+    getDom: () => HTMLElement;
+    getModel: () => {
+      getSeries: () => {
+        id: string;
+        getData: () => {
+          indexOfRawIndex: () => number;
+          getItemLayout: () => undefined;
+          getLayout: () => number[];
+        };
+      }[];
+    };
+  };
+
+// ECharts' public type omits runtime getModel() and requires the full engine surface;
+// confine the single test-double boundary cast here to only the methods exercised by these tests.
+function mockEChartsInstance(surface: EChartsMockSurface): ECharts {
+  return surface as unknown as ECharts;
+}
+
 afterEach(() => {
   cleanup();
   setChartTextMeasurer(undefined);
@@ -47,8 +147,17 @@ describe('review round 4 chart regressions', () => {
     };
     render(<I18nProvider><AnalysisChart chartId="r4-nan" title="NaN" unit="u" spec={nanSpec} /></I18nProvider>);
     await screen.findByRole('img');
-    const series = (plot.option as { series: { data: { itemStyle?: { color?: string } }[] }[] }).series;
-    expect(series[0]?.data[1]?.itemStyle?.color).toBeUndefined();
+    const seriesList = getProperty(plot.option, 'series');
+    expect(Array.isArray(seriesList)).toBe(true);
+    if (!Array.isArray(seriesList)) return;
+    const data = getProperty(itemAt(seriesList, 0), 'data');
+    expect(Array.isArray(data)).toBe(true);
+    if (!Array.isArray(data)) return;
+    const secondDatum = itemAt(data, 1);
+    const itemStyle = getProperty(secondDatum, 'itemStyle');
+    expect(isRecord(itemStyle)).toBe(true);
+    if (!isRecord(itemStyle)) return;
+    expect(itemStyle.color).toBeUndefined();
   });
 
   it('C3: heatmap renders extra threshold labels without throwing', () => {
@@ -73,14 +182,24 @@ describe('review round 4 chart regressions', () => {
       countLabel: 'Count',
       selectedKey: 'k0',
     });
-    const series = (option as { series: { renderItem: (p: { dataIndex: number }, api: { value: (d: number) => unknown; coord: (pt: unknown[]) => number[]; visual: (k: string) => string }) => { shape: { width: number; height: number }; style: { stroke?: string } } }[] }).series;
-    const result = series[0]!.renderItem(
+    const seriesList = getProperty(option, 'series');
+    expect(Array.isArray(seriesList)).toBe(true);
+    if (!Array.isArray(seriesList)) return;
+    const renderItem = getProperty(itemAt(seriesList, 0), 'renderItem');
+    expect(typeof renderItem).toBe('function');
+    if (typeof renderItem !== 'function') return;
+    const result: unknown = renderItem(
       { dataIndex: 5 },
       { value: () => 0, coord: () => [], visual: () => '#000' },
     );
-    expect(result.style.stroke).toBeUndefined();
-    expect(result.shape.width).toBeNaN();
-    expect(result.shape.height).toBeNaN();
+    const style = getProperty(result, 'style');
+    const shape = getProperty(result, 'shape');
+    expect(isRecord(style)).toBe(true);
+    expect(isRecord(shape)).toBe(true);
+    if (!isRecord(style) || !isRecord(shape)) return;
+    expect(style.stroke).toBeUndefined();
+    expect(shape.width).toBeNaN();
+    expect(shape.height).toBeNaN();
   });
 
   it('C4: boxPlotData tooltip returns undefined on out-of-range median group index', () => {
@@ -93,8 +212,11 @@ describe('review round 4 chart regressions', () => {
       'en',
       's',
     );
-    const option = projected.option([]) as { tooltip: { formatter: (p: { seriesIndex: number; dataIndex: number }) => unknown } };
-    expect(option.tooltip.formatter({ seriesIndex: 2, dataIndex: 99 })).toBe('');
+    const option = projected.option([]);
+    const formatter = getProperty(getProperty(option, 'tooltip'), 'formatter');
+    expect(typeof formatter).toBe('function');
+    if (typeof formatter !== 'function') return;
+    expect(formatter({ seriesIndex: 2, dataIndex: 99 })).toBe('');
   });
 
   it('C4: trackAxisTooltip skips candidates whose convertToPixel returns an empty array', () => {
@@ -105,7 +227,7 @@ describe('review round 4 chart regressions', () => {
       get: () => 10,
       getModel: () => ({ getFont: () => '12px sans-serif', get: () => 12 }),
     };
-    const instance = {
+    const instance = mockEChartsInstance({
       getZr: () => ({ on: () => {} }),
       getDom: () => root,
       getWidth: () => 300,
@@ -116,8 +238,10 @@ describe('review round 4 chart regressions', () => {
         getSeriesByIndex: () => undefined,
       }),
       convertToPixel: () => [],
-    } as unknown as ECharts;
-    const tracker = trackAxisTooltip(instance)!;
+    });
+    const tracker = trackAxisTooltip(instance);
+    expect(tracker).toBeDefined();
+    if (!tracker) return;
     const rows = [
       { value: 1, html: 'A', point: { seriesIndex: 0, dataIndex: 0, category: 'A', value: 1 } },
       { value: 2, html: 'B', point: { seriesIndex: 0, dataIndex: 1, category: 'B', value: 2 } },
@@ -133,7 +257,7 @@ describe('review round 4 chart regressions', () => {
   it('C4: chartBasisAnchor returns undefined when linePoints lacks coordinates', () => {
     const plotEl = document.createElement('div');
     const chartEl = document.createElement('div');
-    const instance = {
+    const instance = mockEChartsInstance({
       isDisposed: () => false,
       getDom: () => chartEl,
       getModel: () => ({
@@ -146,19 +270,22 @@ describe('review round 4 chart regressions', () => {
           }),
         }],
       }),
-    } as unknown as ECharts;
+    });
     expect(chartBasisAnchor(instance, plotEl, 's1', 0)).toBeUndefined();
   });
 
   it('C4: emptyCategorySeries tolerates out-of-range category index and short coordinates', () => {
     const series = emptyCategorySeries(['A'], new Map([['A', 'Empty']]), '#333');
-    const renderItem = series.renderItem as (p: unknown, api: unknown) => { style: { y: unknown; text: unknown } };
-    const item = renderItem(
-      { coordSys: { type: 'cartesian2d', x: 0, width: 100 } },
-      { value: () => 5, coord: () => [] },
+    expect(typeof series.renderItem).toBe('function');
+    if (typeof series.renderItem !== 'function') return;
+    const item = series.renderItem(
+      customRenderParams({ coordSys: { type: 'cartesian2d', x: 0, width: 100 } }),
+      customRenderApi({ value: () => 5, coord: () => [] }),
     );
-    expect(item.style.y).toBeUndefined();
-    expect(item.style.text).toBeUndefined();
+    expect(item?.type).toBe('text');
+    if (!item || item.type !== 'text') return;
+    expect(item.style?.y).toBeUndefined();
+    expect(item.style?.text).toBeUndefined();
   });
 
   it('C4: barStatusBackingSeries checks layout guard before requiring piece and tolerates short coord/size', () => {
@@ -169,8 +296,13 @@ describe('review round 4 chart regressions', () => {
       categories: ['2026-09-01T00:00:00'],
     });
     const seriesList = barStatusBackingSeries(input, new Map(), null, new Set(['2026-09-01T00:00:00']), new Map(), new Set());
-    const renderItem = seriesList[0]!.renderItem as (p: unknown, api: unknown) => unknown;
-    expect(renderItem({ coordSys: {} }, { value: () => 99, barLayout: () => [] })).toBeUndefined();
+    const renderItem = itemAt(seriesList, 0).renderItem;
+    expect(typeof renderItem).toBe('function');
+    if (typeof renderItem !== 'function') return;
+    expect(renderItem(
+      customRenderParams({ coordSys: { type: 'cartesian2d' } }),
+      customRenderApi({ value: () => 99, barLayout: () => [] }),
+    )).toBeUndefined();
 
     const multiTime = baselineInput({
       xType: 'time',
@@ -179,10 +311,12 @@ describe('review round 4 chart regressions', () => {
       categories: ['2026-09-01T00:00:00', '2026-09-02T00:00:00'],
     });
     const multiSeries = barStatusBackingSeries(multiTime, new Map(), null, new Set(['2026-09-01T00:00:00']), new Map(), new Set());
-    const multiRender = multiSeries[0]!.renderItem as (p: unknown, api: unknown) => unknown;
+    const multiRender = itemAt(multiSeries, 0).renderItem;
+    expect(typeof multiRender).toBe('function');
+    if (typeof multiRender !== 'function') return;
     expect(() => multiRender(
-      { coordSys: { width: 100 } },
-      { value: (d: number) => (d === 3 ? 0 : 1), barLayout: () => [], size: () => [], coord: () => [] },
+      customRenderParams({ coordSys: { type: 'cartesian2d', width: 100 } }),
+      customRenderApi({ value: d => (d === 3 ? 0 : 1), barLayout: () => [], size: () => [], coord: () => [] }),
     )).not.toThrow();
   });
 
@@ -195,11 +329,19 @@ describe('review round 4 chart regressions', () => {
       categories: ['R1', 'R2'],
       displayed: [],
       previousIds: new Set(),
-    })!;
+    });
+    expect(projection).toBeDefined();
+    if (!projection) return;
     const bounds = boundSeries(projection, new Set());
+    expect(bounds.map(b => b.id)).toEqual(['__bounds-upper', '__bounds-lower', '__bounds-band']);
     for (const b of bounds) {
-      const renderItem = b.renderItem as (p: unknown, api: unknown) => unknown;
-      expect(() => renderItem({ dataIndex: 0 }, { coord: () => [] })).not.toThrow();
+      const renderItem = b.renderItem;
+      expect(typeof renderItem).toBe('function');
+      if (typeof renderItem !== 'function') return;
+      expect(() => renderItem(
+        customRenderParams({ dataIndex: 0 }),
+        customRenderApi({ coord: () => [] }),
+      )).not.toThrow();
     }
   });
 
@@ -209,8 +351,10 @@ describe('review round 4 chart regressions', () => {
     const layout = rowGroupLayout(groups, ['R1']);
     const labels = rowLabelSeries(groups, layout, ['R1'], '#000', new Set(), c => c);
     const groupSeries = rowGroupSeries('G', layout, '#000', '#ccc', new Set());
-    expect(() => labels.renderItem({ dataIndex: 0, coordSys: { x: 0, y: 0, width: 100, height: 100 } } as never, { size: () => [], coord: () => [] } as never)).not.toThrow();
-    expect(() => groupSeries.renderItem({ dataIndex: 0, coordSys: { x: 0, y: 0, width: 100, height: 100 } } as never, { size: () => [], coord: () => [] } as never)).not.toThrow();
+    const params = customRenderParams({ dataIndex: 0, coordSys: { type: 'cartesian2d', x: 0, y: 0, width: 100, height: 100 } });
+    const api = customRenderApi({ size: () => [], coord: () => [] });
+    expect(() => labels.renderItem(params, api)).not.toThrow();
+    expect(() => groupSeries.renderItem(params, api)).not.toThrow();
   });
 
   it('C4: scatterExtras categoryGroups tolerates incomplete coordinates', () => {
@@ -241,9 +385,19 @@ describe('review round 4 chart regressions', () => {
         option: () => ({ series: [{ data: [{ value: [0, 1], itemStyle: { color: '#000', borderColor: '#000', borderWidth: 1 } }] }] }),
       }),
     );
-    const scatterOpt = decorated.option([]) as { series: { type?: string; renderItem?: (p: unknown, api: unknown) => unknown }[] };
-    const custom = scatterOpt.series.find(s => s.type === 'custom')!;
-    expect(() => custom.renderItem!({ dataIndex: 0, coordSys: { x: 0, y: 0, width: 100, height: 100 } }, { coord: () => [] })).not.toThrow();
+    const scatterOpt = decorated.option([]);
+    const seriesList = getProperty(scatterOpt, 'series');
+    expect(Array.isArray(seriesList)).toBe(true);
+    if (!Array.isArray(seriesList)) return;
+    const custom = seriesList.find(s => getProperty(s, 'type') === 'custom');
+    expect(custom).toBeDefined();
+    const renderItem = getProperty(custom, 'renderItem');
+    expect(typeof renderItem).toBe('function');
+    if (typeof renderItem !== 'function') return;
+    expect(() => renderItem(
+      customRenderParams({ dataIndex: 0, coordSys: { type: 'cartesian2d', x: 0, y: 0, width: 100, height: 100 } }),
+      customRenderApi({ coord: () => [] }),
+    )).not.toThrow();
   });
 
   it('C4: statusFill preserves NaN output when surface RGB has fewer than 3 channels', () => {

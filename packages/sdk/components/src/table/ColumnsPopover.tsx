@@ -11,7 +11,6 @@ import { createColumnGroup, renameColumnGroup, setColumnGroupMembers, ungroupCol
 import { columnName } from './columnDef';
 import { useTableHandleDrag } from './useTableHandleDrag';
 import { groupedOrder, moveWithinGroup } from './columnOrder';
-import { itemAt } from '../itemAt';
 
 export type ColumnsPopoverProps<T> = {
   table: Table<T>;
@@ -132,10 +131,17 @@ export function ColumnsPopover<T>({
     // No saved order yet: start from what is shown (pins in their pin order, then the rest), so the untouched group keeps its sequence.
     const base = groupedOrder(columns, hasSavedOrder ? orderedIds : [...pinnedIds, ...orderedIds.filter(id => !pinnedIds.includes(id))]);
     const leafIds = (column: Column<T>) => column.columns.length ? column.getLeafColumns().map(leaf => leaf.id) : [column.id];
-    const moved = moveWithinGroup(sequence, sequence, c.id, to).flatMap(id => leafIds(group.find(column => column.id === id)!));
+    const moved = moveWithinGroup(sequence, sequence, c.id, to).flatMap(id => {
+      const col = id === undefined ? undefined : group.find(column => column.id === id);
+      return col ? leafIds(col) : [];
+    });
     const slots = new Set(group.flatMap(leafIds));
     let index = 0;
-    onColumnOrderChange(base.map(id => slots.has(id) ? itemAt(moved, index++) : id));
+    onColumnOrderChange(base.map(id => {
+      if (!slots.has(id)) return id;
+      const nextId = moved[index++];
+      return nextId === undefined ? id : nextId;
+    }));
     setOrderNote(m('tableColumnMoved', { name: columnName(c), position: to + 1 }));
   }
   /** Pointer drag on the handle: the row under the pointer (same group only) is the drop target; the move is committed on release. */

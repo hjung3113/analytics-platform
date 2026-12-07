@@ -96,7 +96,7 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
     ? [initialFacet] : Object.keys(value.rule).filter(key => {
       const picks = value.rule[key];
       if (picks === undefined) throw new TypeError('Missing facet picks');
-      return picks.length > 0;
+      return picks.length;
     })));
   useEffect(() => {
     if (!direct || !stale || status !== 'ready') return;
@@ -233,7 +233,11 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   const facetButtons = facets.map((facet, position) => {
     const open = expanded.has(facet.id);
     const picks = requiredRulePicks(rule, facet.id);
-    const first = picks.length ? valueLabel(facet.id, itemAt(picks, 0)) : null;
+    let first: string | null = null;
+    for (const pick of picks) {
+      first = valueLabel(facet.id, pick);
+      break;
+    }
     const count = Object.hasOwn(rule, facet.id) ? picks.length : (universes.get(facet.id)?.length ?? 0);
     let caption = ready ? m('fsFacetCount', { count }) : '—';
     if (first !== null) caption = picks.length === 1 ? first : m('fsFacetMore', { first, count: picks.length - 1 });

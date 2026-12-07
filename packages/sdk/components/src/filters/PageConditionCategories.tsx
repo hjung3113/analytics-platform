@@ -38,13 +38,12 @@ function arrayValue(value: PageConditionValue | undefined): readonly string[] {
   return Array.isArray(value) ? value : [];
 }
 function localValues(category: PageConditionCategory, values: PageConditionValues): PageConditionValues {
+  const ownKeys = pageConditionKeys(category).filter(key => Object.hasOwn(values, key));
   const local: Record<string, PageConditionValue> = {};
-  for (const key of pageConditionKeys(category)) {
-    if (Object.hasOwn(values, key)) {
-      Object.defineProperty(local, key, {
-        value: values[key], enumerable: true, configurable: true, writable: true,
-      });
-    }
+  for (const key of ownKeys) {
+    Object.defineProperty(local, key, {
+      value: values[key], enumerable: true, configurable: true, writable: true,
+    });
   }
   return local;
 }
