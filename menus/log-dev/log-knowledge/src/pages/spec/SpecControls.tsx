@@ -10,7 +10,7 @@ export function useSpecWords() {
 }
 /** Localized text of the spec actions' closed error vocabulary (the catalog's `fieldErrorText` pattern). */
 const SPEC_CODE_TEXT: Record<string, Text> = {
-  required: specMessages.fieldRequired,
+  required: commonMessages.fieldRequired,
   too_long: specMessages.valueTooLong,
   too_large: specMessages.valueTooLarge,
   malformed: specMessages.checkTheFormat,

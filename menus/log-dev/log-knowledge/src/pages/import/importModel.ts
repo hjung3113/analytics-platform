@@ -1,9 +1,11 @@
+import { catalogMessages, commonMessages, importMessages, itemBadgeMessages, modelsMessages } from '../../messages';
 /**
  * Pure rules of the catalog import wizard (#1195 c): Korean sentences for every server answer, the paste refusal mapping, the step list,
  * the distinct new maker / process count, the conflict guide, and the three loops that talk to the server (read every page, resolve in
  * batches, apply until done). No React: the screens call these with their action and fetch functions.
  */
-import { formatNumber, type ActionResult, type ApiResponse, type ColumnFilter, type FieldError, isAnswered } from '@ap/contracts';
+import { type ActionResult, type ApiResponse, type ColumnFilter, type FieldError, type Text, isAnswered } from '@ap/contracts';
+import type { Lang } from '@ap/kernel';
 import type { ImportApplyCounts, ImportApplyResult, ImportApplyStatus, ImportDetail, ImportJobStatus, ImportPlanState, ImportResolveInput, ImportRowView, ImportStepResult } from '../../endpoints';
 
 export const PASTE_ROW_LIMIT = 1000;
@@ -11,16 +13,18 @@ export const DETAIL_PAGE_SIZE = 200;
 export const RESOLVE_BATCH = 500;
 export const BUSY_WAIT_MS = 2000;
 export const BUSY_TRIES = 30;
-export const TEMPLATE_HEADER = '설비사명\t공정명\t모델명';
+export const importHeaders = (lang: Lang = 'ko'): readonly string[] => [
+  importMessages.makerHeader[lang], importMessages.processHeader[lang], importMessages.modelHeader[lang],
+];
+export const TEMPLATE_HEADER = importHeaders('ko').join('\t');
 export const EXAMPLE = {
-  header: ['설비사명', '공정명', '모델명'],
   rows: [['Alpha Semicap', 'Etch, Deposition', 'Alpha 300'], ['Beta Systems', 'Planarization', 'Beta 40']],
 } as const;
 
 // ---- steps ------------------------------------------------------------------------------------------------------
 
 export type StepId = 1 | 2 | 3 | 4;
-export const STEP_LABEL: Record<StepId, string> = { 1: '목록 붙여넣기', 2: '검사 결과', 3: '확인 필요 행 정리', 4: '적용 결과' };
+export const STEP_LABEL: Record<StepId, Text> = { 1: importMessages.pasteStep, 2: importMessages.checkResults, 3: importMessages.resolveStep, 4: importMessages.applyResults };
 /** Step 3 exists only when the check found rows that need a decision. */
 export const stepSkipped = (step: StepId, conflicts: number): boolean => step === 3 && conflicts === 0;
 export const nextStep = (step: StepId, conflicts: number): StepId => (step === 2 && conflicts === 0 ? 4 : ((step + 1) as StepId));
@@ -28,97 +32,105 @@ export const previousStep = (step: StepId, conflicts: number): StepId => (step =
 
 // ---- labels and sentences ---------------------------------------------------------------------------------------
 
-export const PLAN_LABEL: Record<ImportPlanState, string> = { pending: '검사 전', new: '새로 추가', update: '변경', unchanged: '그대로', conflict: '확인 필요', error: '오류' };
-export const APPLY_LABEL: Record<ImportApplyStatus, string> = {
-  applied: '반영', unchanged: '그대로', skipped: '건너뜀', excluded: '제외', unresolved: '정리 안 됨', conflict: '충돌', failed: '실패',
+export const PLAN_LABEL: Record<ImportPlanState, Text> = { pending: importMessages.pending, new: importMessages.new, update: importMessages.updated, unchanged: importMessages.unchanged, conflict: importMessages.reviewNeeded, error: importMessages.error };
+export const APPLY_LABEL: Record<ImportApplyStatus, Text> = {
+  applied: importMessages.applied, unchanged: importMessages.unchanged, skipped: importMessages.skipped, excluded: importMessages.excluded, unresolved: importMessages.unresolved, conflict: importMessages.conflict, failed: importMessages.failed,
 };
-export const JOB_STATUS_LABEL: Record<ImportJobStatus, string> = {
-  uploaded: '올림', mapped: '검사 전', validated: '검사 완료', review_required: '확인 필요', applying: '적용 중', completed: '완료', partial_failure: '일부 실패', failed: '실패', cancelled: '취소',
+export const JOB_STATUS_COPY: Record<ImportJobStatus, Text> = {
+  uploaded: importMessages.uploaded, mapped: importMessages.pending, validated: importMessages.checked, review_required: importMessages.reviewNeeded, applying: importMessages.applying, completed: importMessages.completed, partial_failure: importMessages.partialFailure, failed: importMessages.failed, cancelled: importMessages.cancelled,
 };
+export const JOB_STATUS_LABEL = Object.fromEntries(Object.entries(JOB_STATUS_COPY).map(([status, text]) => [status, text.ko])) as Record<ImportJobStatus, string>;
 /** Column names as the owner's sheet writes them; the server's field ids never show. */
-export const FIELD_LABEL: Record<string, string> = {
-  vendor_name: '설비사명', vendor_code: '설비사명', model_name: '모델명', model_code: '모델명', process_names: '공정명', process_codes: '공정명', process_name: '공정명', process_code: '공정명',
+export const FIELD_LABEL: Record<string, Text> = {
+  vendor_name: importMessages.makerName, vendor_code: importMessages.makerName, model_name: modelsMessages.name, model_code: modelsMessages.name, process_names: importMessages.processName, process_codes: importMessages.processName, process_name: importMessages.processName, process_code: importMessages.processName,
 };
 
 /** Row error and conflict codes of the plan (contract §Catalog import: validate, §by names). */
-export const PLAN_ERROR_SENTENCE: Record<string, string> = {
-  required: '값이 비어 있습니다.',
-  malformed: '쓸 수 없는 문자가 들어 있습니다.',
-  too_long: '이름이 너무 깁니다. 64자 이하로 줄여 주세요.',
-  duplicate: '이미 같은 이름이 있습니다.',
-  duplicate_in_file: '붙여넣은 목록에 같은 설비사·모델이 이미 있습니다.',
-  not_found: '카탈로그에서 찾을 수 없습니다.',
-  inactive: '비활성 항목입니다.',
-  parent_missing: '카탈로그에 없는 설비사입니다.',
-  parent_inactive: '비활성 상태인 항목입니다.',
-  process_missing: '카탈로그에 없는 공정입니다.',
-  process_inactive: '비활성 상태인 공정입니다.',
-  ambiguous_name: '같은 이름으로 읽히는 모델이 카탈로그에 둘 이상 있습니다.',
-  ambiguous_parent: '같은 이름으로 읽히는 설비사·공정이 카탈로그에 둘 이상 있습니다.',
-  formula: '수식 칸은 읽지 않습니다.',
-  merged: '병합된 칸은 읽지 않습니다.',
-  unsupported_cell: '읽을 수 없는 칸입니다.',
+const planErrorCopy: Record<string, Text> = {
+  required: importMessages.required,
+  malformed: importMessages.malformed,
+  too_long: importMessages.nameTooLong,
+  duplicate: importMessages.duplicateName,
+  duplicate_in_file: importMessages.duplicateInFile,
+  not_found: importMessages.missing,
+  inactive: importMessages.inactive,
+  parent_missing: importMessages.missingMaker,
+  parent_inactive: importMessages.inactiveMaker,
+  process_missing: importMessages.missingProcess,
+  process_inactive: importMessages.inactiveProcess,
+  ambiguous_name: importMessages.ambiguousModel,
+  ambiguous_parent: importMessages.ambiguousParent,
+  formula: importMessages.formula,
+  merged: importMessages.merged,
+  unsupported_cell: importMessages.unsupportedCell,
 };
-export const PLAN_ERROR_CODES: readonly string[] = Object.keys(PLAN_ERROR_SENTENCE);
-export const PLAN_FALLBACK = '이 행은 확인이 필요합니다.';
+export const PLAN_ERROR_CODES: readonly string[] = Object.keys(planErrorCopy);
+export const PLAN_ERROR_SENTENCE = Object.fromEntries(Object.entries(planErrorCopy).map(([code, text]) => [code, text.ko]));
+export const PLAN_FALLBACK = importMessages.rowNeedsReview.ko;
 
 /** Apply-time failure codes of a row (`applyError`). */
-export const APPLY_ERROR_SENTENCE: Record<string, string> = {
-  plan_changed: '검사 뒤에 목록이 바뀌어 반영하지 않았습니다. 다시 검사하세요.',
-  parent_missing: '설비사가 카탈로그에 없어 반영하지 못했습니다.',
-  parent_inactive: '설비사가 비활성이라 반영하지 못했습니다.',
-  process_missing: '공정이 카탈로그에 없어 반영하지 못했습니다.',
-  process_inactive: '공정이 비활성이라 반영하지 못했습니다.',
-  ambiguous_parent: '같은 이름의 설비사·공정이 둘 이상이라 반영하지 못했습니다.',
-  taken: '같은 이름이 그 사이 먼저 등록되었습니다.',
-  stale_target: '카탈로그의 모델이 그 사이 바뀌었습니다.',
-  target_missing: '반영할 카탈로그 모델이 그 사이 없어졌습니다.',
-  inactive_target: '카탈로그의 모델이 비활성입니다.',
-  identity_conflict: '이미 다른 항목에 연결된 이름입니다.',
-  unexpected: '예상하지 못한 오류로 반영하지 못했습니다.',
+const applyErrorCopy: Record<string, Text> = {
+  plan_changed: importMessages.planChanged,
+  parent_missing: importMessages.applyMissingMaker,
+  parent_inactive: importMessages.applyInactiveMaker,
+  process_missing: importMessages.applyMissingProcess,
+  process_inactive: importMessages.applyInactiveProcess,
+  ambiguous_parent: importMessages.applyAmbiguousParent,
+  taken: importMessages.nameTaken,
+  stale_target: importMessages.modelChanged,
+  target_missing: importMessages.modelGone,
+  inactive_target: importMessages.modelInactive,
+  identity_conflict: importMessages.nameLinked,
+  unexpected: importMessages.applyUnexpected,
 };
-export const APPLY_ERROR_CODES: readonly string[] = Object.keys(APPLY_ERROR_SENTENCE);
-export const APPLY_FALLBACK = '반영하지 못했습니다. 다시 적용해 보세요.';
+export const APPLY_ERROR_CODES: readonly string[] = Object.keys(applyErrorCopy);
+export const APPLY_ERROR_SENTENCE = Object.fromEntries(Object.entries(applyErrorCopy).map(([code, text]) => [code, text.ko]));
+export const APPLY_FALLBACK = importMessages.applyFailed.ko;
 
-export function rowErrorText(error: { field: string; code: string }): string {
-  const column = FIELD_LABEL[error.field];
-  const sentence = PLAN_ERROR_SENTENCE[error.code] ?? PLAN_FALLBACK;
+export function rowErrorText(error: { field: string; code: string }, lang: Lang = 'ko'): string {
+  const column = FIELD_LABEL[error.field]?.[lang];
+  const sentence = (planErrorCopy[error.code] ?? importMessages.rowNeedsReview)[lang];
   return column ? `‘${column}’ ${sentence}` : sentence;
 }
-export const applyErrorText = (code: string | null): string => (code === null ? '' : (APPLY_ERROR_SENTENCE[code] ?? APPLY_FALLBACK));
+export const applyErrorText = (code: string | null, lang: Lang = 'ko'): string => (code === null ? '' : (applyErrorCopy[code] ?? importMessages.applyFailed)[lang]);
 
 /** A refused or unanswered import action with no field errors to show. */
-export function actionFailureText(outcome: string): string {
-  if (outcome === 'forbidden') return '이 작업을 할 권한이 없습니다.';
-  if (outcome === 'not_found') return '가져오기 작업을 찾을 수 없습니다. 처음부터 다시 붙여넣어 주세요.';
-  if (outcome === 'invalid') return '입력을 확인해 주세요.';
-  return '서버에서 답을 받지 못했습니다. 잠시 후 다시 시도하세요.';
+export function actionFailureCopy(outcome: string): Text {
+  if (outcome === 'forbidden') return catalogMessages.forbidden;
+  if (outcome === 'not_found') return importMessages.jobNotFound;
+  if (outcome === 'invalid') return commonMessages.invalid;
+  return importMessages.noServerAnswer;
 }
 
 // ---- paste refusal ----------------------------------------------------------------------------------------------
 
 /** File-level refusal codes of `importPaste` (contract §paste). */
-const PASTE_SENTENCE: Record<string, (headers: string[]) => string> = {
-  missing_header: headers => (headers.length > 0 ? `${headers.map(h => `‘${h}’`).join(', ')} 머리글이 없습니다. 첫 줄에 설비사명, 모델명(공정명은 선택) 머리글이 있어야 합니다.` : '필요한 머리글이 없습니다.'),
-  duplicate_header: headers => `${headers.map(h => `‘${h}’`).join(', ')} 머리글이 같은 열로 겹칩니다. 한 열만 남겨 주세요.`,
-  invalid_headers: () => '비어 있는 머리글이 있습니다. 첫 줄의 모든 칸에 열 이름을 적어 주세요.',
-  empty: () => '붙여넣은 내용이 없습니다.',
-  too_many_columns: () => '열이 너무 많습니다. 설비사명 · 공정명 · 모델명 열만 복사해 주세요.',
-  unreadable: () => '줄마다 칸 수가 달라 읽을 수 없습니다. 엑셀에서 열을 그대로 복사했는지 확인하세요.',
-  too_many_rows: () => `한 번에 ${formatNumber(PASTE_ROW_LIMIT, 'ko')}행까지 가져올 수 있습니다. 나누어 붙여넣어 주세요.`,
-  file_too_large: () => '내용이 너무 큽니다. 나누어 붙여넣어 주세요.',
-  required: () => '붙여넣은 내용이 없습니다.',
+const PASTE_SENTENCE: Record<string, (headers: string[]) => Text> = {
+  missing_header: headers => (headers.length > 0 ? importMessages.missingNamedHeaders(headers) : importMessages.missingHeaders),
+  duplicate_header: headers => importMessages.duplicateHeaders(headers),
+  invalid_headers: () => importMessages.blankHeaders,
+  empty: () => importMessages.emptyPaste,
+  too_many_columns: () => importMessages.tooManyColumns,
+  unreadable: () => importMessages.unevenColumns,
+  too_many_rows: () => importMessages.tooManyRows(PASTE_ROW_LIMIT),
+  file_too_large: () => importMessages.pasteTooLarge,
+  required: () => importMessages.emptyPaste,
 };
 export const PASTE_REFUSAL_CODES: readonly string[] = [...Object.keys(PASTE_SENTENCE), 'busy'];
-export const BUSY_TEXT = '잠시 후 다시 시도하세요.';
+
 
 /** A refused paste as one sentence. `busy` is the retry-later answer: the button stays usable. */
-export function pasteRefusalText(errors: readonly FieldError[]): { text: string; busy: boolean } {
+export function pasteRefusalCopy(errors: readonly FieldError[]): { text: Text; busy: boolean } {
   const top = errors.find(e => e.path.length === 1 && e.path[0] === 'text');
-  if (top?.code === 'busy') return { text: BUSY_TEXT, busy: true };
+  if (top?.code === 'busy') return { text: importMessages.retryLater, busy: true };
   const headers = errors.filter(e => e.path[1] === 'headers' && typeof e.path[2] === 'string').map(e => e.path[2] as string);
   const sentence = top ? PASTE_SENTENCE[top.code] : undefined;
-  return { text: sentence ? sentence(headers) : '붙여넣은 내용을 읽지 못했습니다. 엑셀에서 머리글 행과 함께 다시 복사해 주세요.', busy: false };
+  return { text: sentence ? sentence(headers) : importMessages.unreadablePaste, busy: false };
+}
+
+export function pasteRefusalText(errors: readonly FieldError[], lang: Lang = 'ko'): { text: string; busy: boolean } {
+  const { text, busy } = pasteRefusalCopy(errors);
+  return { text: text[lang], busy };
 }
 
 // ---- row cells ---------------------------------------------------------------------------------------------------
@@ -160,25 +172,28 @@ export function conflictKind(row: Pick<ImportRowView, 'errors' | 'targetId'>): C
   if (codes.includes('parent_inactive')) return 'parent_inactive';
   return 'inactive_model';
 }
-export const CONFLICT_GUIDE: Record<ConflictKind, { why: string; fix: string }> = {
+export const CONFLICT_GUIDE: Record<ConflictKind, { why: Text; fix: Text }> = {
   ambiguous_name: {
-    why: '카탈로그에 같은 이름으로 읽히는 모델이 둘 이상 있어 어느 쪽인지 정할 수 없습니다.',
-    fix: '카탈로그에서 두 모델 중 하나의 이름을 바꾼 뒤 「다시 검사」를 누르세요.',
+    why: importMessages.ambiguousModelWhy,
+    fix: importMessages.ambiguousModelFix,
   },
   ambiguous_parent: {
-    why: '카탈로그에 같은 이름으로 읽히는 설비사 또는 공정이 둘 이상 있어 어느 쪽인지 정할 수 없습니다.',
-    fix: '카탈로그에서 이름이 겹치는 설비사·공정 중 하나의 이름을 바꾼 뒤 「다시 검사」를 누르세요.',
+    why: importMessages.ambiguousParentWhy,
+    fix: importMessages.ambiguousParentFix,
   },
   parent_inactive: {
-    why: '이름이 같은 설비사 또는 공정이 카탈로그에 있지만 비활성입니다. 비활성 항목은 새로 만들지 않습니다.',
-    fix: '카탈로그에서 그 설비사·공정을 다시 활성화한 뒤 「다시 검사」를 누르세요.',
+    why: importMessages.inactiveParentWhy,
+    fix: importMessages.inactiveParentFix,
   },
   inactive_model: {
-    why: '같은 모델이 카탈로그에 있지만 비활성입니다.',
-    fix: '카탈로그에서 그 모델을 다시 활성화한 뒤 「다시 검사」를 누르세요.',
+    why: importMessages.inactiveModelWhy,
+    fix: importMessages.inactiveModelFix,
   },
 };
-export const conflictText = (row: Pick<ImportRowView, 'errors' | 'targetId'>): { why: string; fix: string } => CONFLICT_GUIDE[conflictKind(row)];
+export function conflictText(row: Pick<ImportRowView, 'errors' | 'targetId'>, lang: Lang = 'ko'): { why: string; fix: string } {
+  const { why, fix } = CONFLICT_GUIDE[conflictKind(row)];
+  return { why: why[lang], fix: fix[lang] };
+}
 
 // ---- loops -------------------------------------------------------------------------------------------------------
 
@@ -263,20 +278,20 @@ export async function runApplyLoop(input: {
 }
 
 export const APPLY_END_TEXT = {
-  conflict_plan_version: '검사한 뒤에 가져오기 작업이 바뀌었습니다. 「다시 검사」로 확인한 뒤 적용하세요. 아무것도 적용하지 않았습니다.',
-  conflict_state: '이 가져오기 작업은 지금 적용할 수 없는 상태입니다. 「다시 검사」로 확인하세요.',
-  not_found: '가져오기 작업을 찾을 수 없습니다. 처음부터 다시 붙여넣어 주세요.',
-  busy: '다른 적용이 진행 중이라 잠시 기다렸지만 시작하지 못했습니다. 잠시 후 「적용」을 다시 누르세요.',
-  failed: '적용 중 서버 응답을 받지 못했습니다. 아래 결과를 확인하고 다시 적용하세요.',
-  stalled: '적용이 더 진행되지 않습니다. 잠시 후 「적용」을 다시 누르세요.',
+  conflict_plan_version: importMessages.planVersionConflict,
+  conflict_state: importMessages.stateConflict,
+  not_found: importMessages.jobNotFound,
+  busy: importMessages.applyBusy,
+  failed: importMessages.applyNoResponse,
+  stalled: importMessages.applyStalled,
 } as const;
-export function applyEndText(end: Exclude<ApplyEnd, { kind: 'done' | 'aborted' }>): string {
-  if (end.kind === 'conflict') return end.reason === 'plan_version' ? APPLY_END_TEXT.conflict_plan_version : APPLY_END_TEXT.conflict_state;
-  return APPLY_END_TEXT[end.kind];
+export function applyEndText(end: Exclude<ApplyEnd, { kind: 'done' | 'aborted' }>, lang: Lang = 'ko'): string {
+  if (end.kind === 'conflict') return (end.reason === 'plan_version' ? APPLY_END_TEXT.conflict_plan_version : APPLY_END_TEXT.conflict_state)[lang];
+  return APPLY_END_TEXT[end.kind][lang];
 }
 
 export const IMPORT_TABLE_MESSAGES = {
-  conflicts: '확인 필요 행', vendor: '설비사명', process: '공정명', model: '모델명', skipped: '건너뜀', skip: '건너뛰기',
-  skipRow: (row: number) => `${row}행 건너뛰기`,
-  conflictColumns: [{ label: '행', align: 'end' }, { label: '파일 값', align: 'start' }, { label: '카탈로그 쪽 상황', align: 'start' }, { label: '처리', align: 'start' }] as const,
+  conflicts: importMessages.conflictRows, vendor: importMessages.makerName, process: importMessages.processName, model: modelsMessages.name, skipped: importMessages.skipped, skip: importMessages.skip,
+  skipRow: importMessages.skipRow,
+  conflictColumns: [{ label: importMessages.row, align: 'end' }, { label: importMessages.fileValue, align: 'start' }, { label: importMessages.catalogState, align: 'start' }, { label: itemBadgeMessages.axis.processing, align: 'start' }] as const,
 };

@@ -1,4 +1,5 @@
-import { useMenuAction, usePlatform } from '@ap/kernel';
+import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
+import { useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { useHeaderOverflowDialog } from '@ap/components';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button } from '@ap/ui';
 import { itemSetArchived, type ItemDetail } from '../../endpoints';
@@ -7,28 +8,29 @@ import { itemNoLabel } from './itemModel';
 type Item = ItemDetail['item'];
 
 function ArchiveDialog({ item, archive, onClose, onCloseAutoFocus, onChanged }: { item: Item; archive: boolean; onClose: () => void; onCloseAutoFocus: (event: Event) => void; onChanged: () => void }) {
+  const { tx } = useI18n();
   const { toast } = usePlatform();
   const setArchived = useMenuAction(itemSetArchived);
   const confirm = () => {
     void setArchived.run({ id: item.id, archived: archive }, { expectedVersion: item.version }).then(res => {
-      if (res.outcome === 'ok') toast(archive ? '보관했습니다' : '보관을 해제했습니다');
-      else if (res.outcome === 'conflict') { toast('다른 사람이 먼저 고쳤습니다', { tone: 'warning', detail: '새로 불러온 뒤 다시 시도해 주세요.' }); onChanged(); }
-      else toast('저장하지 못했습니다', { tone: 'danger', detail: res.outcome === 'unknown' ? '저장됐는지 확인하지 못했습니다.' : undefined });
+      if (res.outcome === 'ok') toast(archive ? tx(itemMessages.archived) : tx(itemMessages.unarchived));
+      else if (res.outcome === 'conflict') { toast(tx(commonMessages.changedFirst), { tone: 'warning', detail: tx(modelsMessages.reloadAndRetry) }); onChanged(); }
+      else toast(tx(catalogMessages.couldNotSave), { tone: 'danger', detail: res.outcome === 'unknown' ? tx(itemMessages.saveUnknown) : undefined });
       onClose();
     }).catch(() => onClose());
   };
   return <AlertDialog open onOpenChange={open => { if (!open && !setArchived.pending) onClose(); }}>
     <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
       <AlertDialogHeader>
-        <AlertDialogTitle>{itemNoLabel(item.itemNo)}을(를) {archive ? '보관할까요?' : '보관 해제할까요?'}</AlertDialogTitle>
+        <AlertDialogTitle>{tx((archive ? itemMessages.confirmArchive : itemMessages.confirmRestore)(itemNoLabel(item.itemNo)))}</AlertDialogTitle>
         <AlertDialogDescription>
-          {archive ? '보관 후에도 Item 조회·리비전·판단 변경 이력 유지. 수정·판단 변경은 보관 해제 후 진행합니다.' : '보관 해제 후 발행 상태로 복귀. 수정·판단 변경 가능 · 이력 유지.'}
+          {archive ? tx(itemMessages.archiveHelp) : tx(itemMessages.restoreHelp)}
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={setArchived.pending}>취소</AlertDialogCancel>
+        <AlertDialogCancel disabled={setArchived.pending}>{tx(commonMessages.cancel)}</AlertDialogCancel>
         {/* A plain button, not AlertDialogAction: the dialog stays open until the write answers. */}
-        <Button type="button" disabled={setArchived.pending} onClick={confirm}>{setArchived.pending ? '저장 중…' : archive ? '보관' : '보관 해제'}</Button>
+        <Button type="button" disabled={setArchived.pending} onClick={confirm}>{setArchived.pending ? tx(commonMessages.saving) : archive ? tx(itemMessages.archive) : tx(itemMessages.restore)}</Button>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
@@ -36,10 +38,11 @@ function ArchiveDialog({ item, archive, onClose, onCloseAutoFocus, onChanged }: 
 
 /** `보관` / `보관 해제` in the page header's `⋯` menu (ADR-0035); the confirm dialog is handed to the header, which keeps it mounted after the menu closes. */
 export function ArchiveAction({ item, onChanged, disabledReason }: { item: Item; onChanged: () => void; disabledReason?: string }) {
+  const { tx } = useI18n();
   const show = useHeaderOverflowDialog();
   const archive = item.publicationState !== 'archived';
   return <Button type="button" variant="ghost" size="sm" className="w-full justify-start" disabled={disabledReason !== undefined} title={disabledReason}
     onClick={() => show?.(control => <ArchiveDialog item={item} archive={archive} onClose={control.close} onCloseAutoFocus={control.onCloseAutoFocus} onChanged={onChanged} />)}>
-    {archive ? '보관' : '보관 해제'}
+    {archive ? tx(itemMessages.archive) : tx(itemMessages.restore)}
   </Button>;
 }

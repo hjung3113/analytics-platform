@@ -208,7 +208,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
       <label className="grid gap-1 text-sm">{tx(specMessages.readATsvTxtFile)}<Input type="file" accept=".txt,text/plain" disabled={!editable} onChange={event => {
         const file = event.target.files?.[0]; if (!file) return;
         if (file.size > SPEC_SAVE_LIMITS.bodyBytes) { setProblem(specMessages.tsvFileTooLarge); return; }
-        void file.text().then(value => { setText(value); setTextDirty(true); setFileFormat('tsv'); }).catch(() => setProblem(specMessages.couldNotReadTheFile));
+        void file.text().then(value => { setText(value); setTextDirty(true); setFileFormat('tsv'); }).catch(() => setProblem(commonMessages.fileReadFailed));
       }} /></label>
     </>}
   </div>;
