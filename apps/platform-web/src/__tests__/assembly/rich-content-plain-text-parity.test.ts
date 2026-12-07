@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// `richContentPlainText` exists twice by rule (ADR-0016: `@ap/ui` must not import
+// `richContentPlainText` exists twice by rule (FO ADR-0016: `@ap/ui` must not import
 // `@ap/feature-shared`), and the composer's counter and the server's length rule
 // must count the same text (#3763). This loads both source copies, as the
 // allowlist parity test next to it does, runs both over the shared fixtures, and

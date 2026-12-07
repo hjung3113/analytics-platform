@@ -1,7 +1,7 @@
 // One plain-text derivation for a rich-content doc, shared by the composer's
 // character counter and the server's length rule so both count the same text
 // (#3763). This is a verbatim copy of
-// `packages/feature/shared/src/rich-content/plain-text.ts`: ADR-0016 forbids
+// `packages/feature/shared/src/rich-content/plain-text.ts`: FO ADR-0016 forbids
 // `@ap/ui` from importing `@ap/feature-shared`, and the assembly test
 // `apps/platform-web/src/__tests__/assembly/rich-content-plain-text-parity.test.ts`
 // runs both on the shared fixtures.
