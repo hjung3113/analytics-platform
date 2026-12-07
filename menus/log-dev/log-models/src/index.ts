@@ -30,7 +30,7 @@ export const manifests: MenuEntry[] = [
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {
-    id: 'log-validation-requests', group: groupId('logModels'), label: { ko: '검증 실행 요청', en: 'Validation requests' },
+    id: 'log-validation-requests', group: groupId('logModels'), label: { ko: '검증 실행 요청', en: 'Validation requests' }, keywords: { ko: ['검증 요청'] },
     description: { ko: 'Round 검증 실행 요청·시도·결과와 취소 이력', en: 'Round validation requests, attempts and results' },
     path: '/log/validation-requests', icon: ListChecks, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['request', 'state', 'page', 'priority', 'modelId', 'requestedFrom', 'requestedTo'],

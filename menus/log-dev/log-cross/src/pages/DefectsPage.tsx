@@ -4,6 +4,7 @@ import { PlatformDataTable, PlatformPage, StateMessage, type PlatformColumn } fr
 import {
   PlatformLink,
   usePlatform,
+  useI18n,
   useProtectedCursorList,
   useTimeNotation,
   type PageProps,
@@ -99,6 +100,8 @@ const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requ
 
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
+  const { tx } = useI18n();
+  const title = tx(copy.title);
   const [filters, setFilters] = useState(initialFilters);
   const list = useProtectedCursorList(vfDefects, {
     stacks: STACKS,
@@ -317,7 +320,7 @@ export default function DefectsPage(_props: PageProps) {
     };
 
     const controls = (
-      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={copy.title}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={title}>
         <ToolbarSelect label={copy.model} value={filters.modelId ?? 'all'} options={modelOptions} onChange={handleModelChange} />
         <ToolbarSelect label={copy.period} value={filters.period} options={periodOptions} onChange={handlePeriodChange} />
         <ToolbarSelect label={copy.sort} value={filters.order} options={orderOptions} onChange={handleOrderChange} />
@@ -356,9 +359,9 @@ export default function DefectsPage(_props: PageProps) {
         ) : (
           <div className="grid min-w-0 grid-cols-1" data-testid="vf-defects-table">
             <PlatformDataTable
-              title={copy.title}
+              title={title}
               hideTitle
-              ariaLabel={copy.title}
+              ariaLabel={title}
               getRowId={rowId}
               rows={data.rows}
               columns={defectColumns}
@@ -454,7 +457,7 @@ export default function DefectsPage(_props: PageProps) {
   }
 
   return (
-    <PlatformPage title={copy.title} description={copy.scope} layout="flow">
+    <PlatformPage title={title} description={copy.scope} layout="flow">
       {list.status === 'denied' ? (
         <Callout
           size="compact"

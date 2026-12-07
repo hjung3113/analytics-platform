@@ -15,3 +15,9 @@ it('keeps the planned partner-reviews menu out of the navigation but routable by
   expect(nav).toEqual(['log-defects']);
   expect(registry().matchRoute('/log/partner-reviews')?.menu.id).toBe('log-partner-reviews');
 });
+
+it('names the defect queue with one bilingual title the menu label and the screen share, and keeps the former name searchable (#3690, UX3-1)', () => {
+  const menu = manifests.find(m => m.id === 'log-defects')!;
+  expect(menu.label).toEqual({ ko: '로그 검증 결함 큐', en: 'Log validation defects' });
+  expect(menu.keywords).toEqual({ ko: ['결함 큐'], en: ['Defect queue'] });
+});
