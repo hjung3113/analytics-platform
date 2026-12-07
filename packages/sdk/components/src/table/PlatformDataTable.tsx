@@ -48,6 +48,7 @@ import { useRegisterPageBound } from '../pageFlow';
 import { type MatrixCellTone } from '../matrix/tones';
 import { useTableCellNavigation } from './useTableCellNavigation';
 import { TableAnalysisOutputs } from './TableAnalysisSelection';
+import { itemAt } from '../itemAt';
 
 export type { GroupedPageResult, PageGroup, PageQuery, PageResult } from '@ap/contracts';
 export { sortAndPage } from '@ap/contracts';
@@ -731,8 +732,9 @@ export function parsePageIndex(raw: string | null): { ok: true; page: number } |
 export function parseTableSort(raw: string | null, allowed: readonly string[]): { ok: true; sorting: PageSort[] } | { ok: false } {
   if (raw === null || raw === '') return { ok: true, sorting: [] };
   const m = /^([A-Za-z][A-Za-z0-9_]*):(asc|desc)$/.exec(raw);
-  if (!m || !allowed.includes(m[1])) return { ok: false };
-  return { ok: true, sorting: [{ id: m[1], desc: m[2] === 'desc' }] };
+  const id = m?.[1]; const direction = m?.[2];
+  if (!m || id === undefined || !allowed.includes(id)) return { ok: false };
+  return { ok: true, sorting: [{ id, desc: direction === 'desc' }] };
 }
 
 export function encodeTableSort(sorting: PageSort[]): string | null {

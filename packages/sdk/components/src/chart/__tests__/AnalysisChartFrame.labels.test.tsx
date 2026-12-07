@@ -8,6 +8,7 @@ import { readColorToken } from '@ap/ui/theme';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import { laneLayout } from '../chartLanes';
 import type { EChartProps } from '../EChart';
+import { itemAt } from '../../itemAt';
 
 type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation: 'horizontal' }>>;
 
@@ -33,7 +34,7 @@ const registry = createRegistry({
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
 const ROWS = ['R1', 'R2', 'R3', 'R4'];
-const bar = (id: string, color: ChartSeries['color'], values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), color, kind: 'bar', points: ROWS.map((x, i) => [x, values[i]]) });
+const bar = (id: string, color: ChartSeries['color'], values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), color, kind: 'bar', points: ROWS.map((x, i) => [x, itemAt(values, i)]) });
 // Wide segments in R1 and R4; a tiny one (a/R2), a zero (b/R2) and a null (a/R3).
 const SERIES = [bar('a', 'chart-blue', [800, 20, null, 600]), bar('b', 'chart-series-1', [100, 0, 200, 400])];
 async function mount(extra: FrameOverrides = {}) {
@@ -75,7 +76,7 @@ describe('category value marks', () => {
   const marks = { label: 'Actual <total>', byCategory: new Map([['R1', 950], ['R2', 12], ['R4', 0]]) };
   it('distinguishes the category marker from a consumer series with its former ID', async () => {
     const id = '__categoryValueMark';
-    await mount({ series: [{ ...SERIES[0], id }], horizontal: { categoryValueMarks: marks } });
+    await mount({ series: [{ ...itemAt(SERIES, 0), id }], horizontal: { categoryValueMarks: marks } });
     const { tooltip } = plotProps!.option as { tooltip: { formatter: (items: object[]) => string } };
     const marker = { seriesIndex: option().series.indexOf(categoryMark()), value: [950, 'R1'] };
     expect(plain(tooltip.formatter([marker]))).toBe('R1<br/>Actual &lt;total&gt;: 950 s');
@@ -90,8 +91,8 @@ describe('category value marks', () => {
       symbol: 'diamond', data: [[950, 'R1'], [12, 'R2'], [0, 'R4']],
     });
     expect(screen.getByRole('columnheader', { name: marks.label })).toBeVisible();
-    expect(screen.getAllByRole('row')[1].lastElementChild).toHaveTextContent('950');
-    expect(screen.getAllByRole('row')[3].lastElementChild).toHaveTextContent('—');
+    expect(screen.getAllByRole('row')[1]?.lastElementChild).toHaveTextContent('950');
+    expect(screen.getAllByRole('row')[3]?.lastElementChild).toHaveTextContent('—');
   });
 
   it('shows the category mark label beside a diamond without opening the table', async () => {
@@ -181,10 +182,10 @@ describe('totals (#580d, UX-7/8)', () => {
     await mount({ horizontal: { valueLabels: 'total' }, reaggregation: 'sum' });
     const data = total().data as { value: [number, string]; label: { formatter: string; offset: number[] }; symbol?: string; tip?: string }[];
     expect(data.map(d => d.value[1])).toEqual(ROWS);
-    expect(data[0].label.formatter).toBe('900');
-    expect(data[0].symbol).toBeUndefined();
+    expect(data[0]?.label.formatter).toBe('900');
+    expect(data[0]?.symbol).toBeUndefined();
     expect(data[2]).toMatchObject({ symbol: 'diamond', tip: 'A 미측정', label: { formatter: '≥ 200' } });
-    expect(data[2].label.formatter).not.toBe(data[0].label.formatter);
+    expect(data[2]?.label.formatter).not.toBe(data[0]?.label.formatter);
   });
   it('widens the right margin for the largest total', async () => {
     await mount({ horizontal: { valueLabels: 'total' }, reaggregation: 'sum', series: [bar('a', 'chart-blue', [99999, 1, 1, 1])] });
@@ -199,7 +200,7 @@ describe('totals (#580d, UX-7/8)', () => {
     await mount({ horizontal: { valueLabels: 'total' }, reaggregation: 'ratioOfSums', serverTotals: new Map([['R1', 0.5], ['R2', null]]) });
     const data = total().data as { value: [number, string]; label: { formatter: string } }[];
     expect(data.map(d => d.value[1])).toEqual(['R1']);
-    expect(data[0].label.formatter).toBe('0.5');
+    expect(data[0]?.label.formatter).toBe('0.5');
     expect(screen.queryByText(/합계 없음/)).toBeNull();
   });
   it('drops the server total while a series is hidden: no per-row number and the one-line 합계 없음', async () => {
@@ -209,7 +210,7 @@ describe('totals (#580d, UX-7/8)', () => {
   });
   it('names the number 표시 합계 once while a series is hidden, in the line and in the table', async () => {
     await mount({ horizontal: { valueLabels: 'total' }, reaggregation: 'sum', visibleSeriesIds: ['a'] });
-    expect((total().data as { label: { formatter: string } }[])[0].label.formatter).toBe('800');
+    expect((total().data as { label: { formatter: string } }[])[0]?.label.formatter).toBe('800');
     expect(screen.getAllByText(/^표시 합계 ·/)).toHaveLength(1);
     const rows = await tableText();
     expect(rows[0]).toContain('표시 합계');
@@ -244,30 +245,30 @@ describe('totals (#580d, UX-7/8)', () => {
   });
   it('keeps plain stacked totals at the normal gap with minMax on', async () => {
     await mount({ horizontal: { valueLabels: 'total' }, reaggregation: 'sum' });
-    const plain = (total().data as { label: { offset: number[] } }[])[0].label.offset[0];
+    const plain = (total().data as { label: { offset: number[] } }[])[0]?.label.offset[0];
     cleanup();
     await mount({ horizontal: { valueLabels: 'total', minMax: true }, reaggregation: 'sum' });
     const rows = total().data as { label: { offset: number[] } }[];
     // R1 ends with an ordinary segment. R4 ends with b's maximum.
-    expect(rows[0].label.offset[0]).toBe(plain);
-    expect(rows[3].label.offset[0]).toBe(plain);
+    expect(rows[0]?.label.offset[0]).toBe(plain);
+    expect(rows[3]?.label.offset[0]).toBe(plain);
   });
   it('keeps the total gap when a measured-zero series follows the extreme', async () => {
     const zeroTail = [bar('a', 'chart-blue', [800, 300, 100, 50]), bar('b', 'chart-series-1', [0, 0, 0, 0])];
     await mount({ series: zeroTail, horizontal: { valueLabels: 'total' }, reaggregation: 'sum' });
-    const plain = (total().data as { label: { offset: number[] } }[])[0].label.offset[0];
+    const plain = (total().data as { label: { offset: number[] } }[])[0]?.label.offset[0];
     cleanup();
     await mount({ series: zeroTail, horizontal: { valueLabels: 'total', minMax: true }, reaggregation: 'sum' });
     const rows = total().data as { label: { offset: number[] } }[];
     // a is max on R1 and min on R4; b (all zeros) is no extreme. The zero tail leaves a's end as the stack end.
-    expect(rows[0].label.offset[0]).toBe(plain);
-    expect(rows[3].label.offset[0]).toBe(plain);
-    expect(rows[1].label.offset[0]).toBe(plain);
-    expect(rows[2].label.offset[0]).toBe(plain);
+    expect(rows[0]?.label.offset[0]).toBe(plain);
+    expect(rows[3]?.label.offset[0]).toBe(plain);
+    expect(rows[1]?.label.offset[0]).toBe(plain);
+    expect(rows[2]?.label.offset[0]).toBe(plain);
   });
   it('does not shift totals in startAlign even with 최소/최대 on', async () => {
     await mount({ horizontal: { valueLabels: 'total', startAlign: true, minMax: true }, reaggregation: 'sum' });
-    const offsets = (total().data as { label: { offset: number[] } }[]).map(d => d.label.offset[0]);
+    const offsets = (total().data as { label: { offset: number[] } }[]).map(d => itemAt(d.label.offset, 0));
     expect(new Set(offsets).size).toBeLessThanOrEqual(2);
     expect(Math.max(...offsets)).toBeLessThan(4 + 8 + 1);
   });
@@ -304,7 +305,7 @@ describe('a server total follows the missing-segment policy (F2)', () => {
     const data = total().data as { value: [number, string]; symbol?: string; tip?: string; label: { formatter: string } }[];
     expect(data.map(d => d.value[1])).toEqual(['R1', 'R2']);
     expect(data[0]).toMatchObject({ symbol: 'diamond', tip: 'A 미측정', label: { formatter: '≥ 5' } });
-    expect(data[1].symbol).toBeUndefined();
+    expect(data[1]?.symbol).toBeUndefined();
   });
 });
 
@@ -377,11 +378,11 @@ describe('markLines unit and metricVersion (#580d, UX-14)', () => {
 });
 
 it('draws a complete total when the other series does not apply', async () => {
-  const a = { ...SERIES[0], notApplicable: new Set(['R3']) };
-  await mount({ series: [a, SERIES[1]], horizontal: { valueLabels: 'both' }, reaggregation: 'sum' });
+  const a = { ...itemAt(SERIES, 0), notApplicable: new Set(['R3']) };
+  await mount({ series: [a, itemAt(SERIES, 1)], horizontal: { valueLabels: 'both' }, reaggregation: 'sum' });
   const data = total().data as { label: { formatter: string }; tip?: string }[];
-  expect(data[2].label.formatter).toBe('200');
-  expect(data[2].tip).toBeUndefined();
+  expect(data[2]?.label.formatter).toBe('200');
+  expect(data[2]?.tip).toBeUndefined();
   expect(screen.queryByText(/^◇ ≥ 합계/)).toBeNull();
   expect((await tableText())[3]).toContain('R3해당 없음200200');
 });

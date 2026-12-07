@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { prepareLanes, niceTicks, densityBins, visibleRects, hitTest, segmentSummary, outlineStyle, laneTickLabel } from '../laneTimelineGeometry';
+import { itemAt } from '../../itemAt';
 const lanes = [{ id: 'a', label: 'A', segments: [{ id: 'a', start: 0, end: 100 }, { id: 'b', start: 20, end: 80, depth: 2, startBoundary: 'orphan' as const, endBoundary: 'open' as const }, { id: 'c', start: 50, end: 50 }] }];
 it('uses UTC ticks and viewport bins without mutating unsorted input', () => {
   const ticks = niceTicks([0, 10000], 500);
@@ -20,7 +21,7 @@ it.each([
   const ticks = niceTicks(view, width);
   const calendarSteps = { minute: [1, 2, 5, 10, 15, 30], hour: [1, 2, 3, 6, 12], day: [1, 2, 5, 10, 20, 50, 100, 200, 500] };
   expect(ticks.length).toBeGreaterThanOrEqual(2);
-  const step = ticks[1] - ticks[0];
+  const step = itemAt(ticks, 1) - itemAt(ticks, 0);
   if (step % 86_400_000 === 0 && calendarSteps.day.includes(step / 86_400_000)) return;
   if (step % 3_600_000 === 0 && calendarSteps.hour.includes(step / 3_600_000)) return;
   if (step % 60_000 === 0 && calendarSteps.minute.includes(step / 60_000)) return;
@@ -48,14 +49,14 @@ it('clips geometry, preserves semantic flags, selects deepest then last input on
   expect(rects.find(rect => rect.segment.id === 'c')!.width).toBe(1.5);
   expect(segmentSummary(rects.find(rect => rect.segment.id === 'b')!.segment, 'ko')).toContain('시작 미확인');
   expect(segmentSummary(rects.find(rect => rect.segment.id === 'b')!.segment, 'ko')).toContain('종료 미확인');
-  expect(segmentSummary(rects[0].segment, 'ko')).not.toContain('시작 미확인');
+  expect(segmentSummary(itemAt(rects, 0)?.segment, 'ko')).not.toContain('시작 미확인');
 });
 it('drops invalid ranges and duplicate IDs, normalizes invalid depth and sorts density copies', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const instants = [4, 1, NaN, 3];
   const model = prepareLanes([{ id: 'a', label: 'A', segments: [{ id: 'a', start: 4, end: 2 }, { id: 'b', start: 1, end: 2, depth: -1 }, { id: 'b', start: 1, end: 2 }, { id: 'c', start: NaN, end: 2 }] }], instants);
   expect(model.flat.map(item => item.segment.id)).toEqual(['b']);
-  expect(model.cols[0].depth[0]).toBe(0);
+  expect(model.cols[0]?.depth[0]).toBe(0);
   expect(model.density).toEqual([1, 3, 4]); expect(instants[0]).toBe(4);
   vi.restoreAllMocks();
 });
@@ -70,7 +71,7 @@ it('bounds canvas geometry to visible rows for 100 lanes and 2000 segments', () 
 it('orders equal-depth overlaps by last input and keeps arbitrary depth inside the row', () => {
   const model = prepareLanes([{ id: 'lane', label: 'Lane', segments: [{ id: 'first', start: 0, end: 10, depth: 80 }, { id: 'last', start: 0, end: 10, depth: 80 }] }], []);
   const rects = visibleRects(model, model.domain, 400, 24, 0);
-  expect(rects[0].height).toBe(2);
+  expect(rects[0]?.height).toBe(2);
   expect(hitTest(model, model.domain, 400, 24, 0, 200, 12)?.segment.id).toBe('last');
 });
 it('measures visible-row hit testing with 100 lanes × 2000 segments', () => {

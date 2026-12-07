@@ -1,4 +1,5 @@
 import type { AxisRange } from './useRangeBrush';
+import { itemAt } from '../itemAt';
 
 /**
  * Order-only sequence matching (#1861): time is left out, only the order of the symbols a menu declares counts. The SDK gives
@@ -52,7 +53,7 @@ function stepsOf<T>(items: readonly T[], symbol: (item: T) => string, collapseRu
 }
 
 function match<T>(lane: SequenceLane<T>, steps: readonly Step[], start: number, length: number): SequenceMatch<T> {
-  const from = steps[start].from; const to = steps[start + length - 1].to;
+  const from = itemAt(steps, start).from; const to = itemAt(steps, start + length - 1).to;
   return { laneId: lane.id, from, to, items: lane.items.slice(from, to + 1) };
 }
 
@@ -70,7 +71,7 @@ export function findSequenceMatches<T>(lanes: readonly SequenceLane<T>[], patter
     const steps = stepsOf(lane.items, options.symbol, collapse);
     for (let i = 0; i + wanted.length <= steps.length;) {
       let k = 0;
-      while (k < wanted.length && steps[i + k].symbol === wanted[k]) k++;
+      while (k < wanted.length && itemAt(steps, i + k).symbol === itemAt(wanted, k)) k++;
       if (k === wanted.length) { out.push(match(lane, steps, i, k)); i += k; } else i++;
     }
   }
@@ -143,7 +144,7 @@ export function findRepeatedSequences<T>(lanes: readonly SequenceLane<T>[], opti
       if (length === maxLength) continue;
       const grown = new Map<number, number[]>();
       for (const p of starts) {
-        const c = codes[p + length];
+        const c = itemAt(codes, p + length);
         if (c < 0) continue;
         const list = grown.get(c); if (list) list.push(p); else grown.set(c, [p]);
       }
@@ -151,7 +152,7 @@ export function findRepeatedSequences<T>(lanes: readonly SequenceLane<T>[], opti
     }
     level = next;
   }
-  found.sort((a, b) => b.length - a.length || b.starts.length - a.starts.length || a.starts[0] - b.starts[0]);
+  found.sort((a, b) => b.length - a.length || b.starts.length - a.starts.length || itemAt(a.starts, 0) - itemAt(b.starts, 0));
   // Kept sequences by each occurrence start, and each kept sequence's start set, to test cover by one sequence.
   const byStart = new Map<number, Found[]>();
   const startSets = new Map<Found, Set<number>>();
@@ -162,7 +163,7 @@ export function findRepeatedSequences<T>(lanes: readonly SequenceLane<T>[], opti
   };
   const kept: Found[] = [];
   for (const g of found) {
-    const p0 = g.starts[0];
+    const p0 = itemAt(g.starts, 0);
     let covered = false;
     for (let s = Math.max(0, p0 + g.length - maxLength); s <= p0 && !covered; s++) {
       for (const outer of byStart.get(s) ?? []) {
@@ -176,10 +177,10 @@ export function findRepeatedSequences<T>(lanes: readonly SequenceLane<T>[], opti
     for (const s of g.starts) { const list = byStart.get(s); if (list) list.push(g); else byStart.set(s, [g]); }
   }
   return kept.map(g => {
-    const [l0, k0] = at[g.starts[0]];
+    const first = itemAt(at, itemAt(g.starts, 0)); const l0 = itemAt(first, 0); const k0 = itemAt(first, 1);
     return {
-      steps: laneSteps[l0].steps.slice(k0, k0 + g.length).map(s => s.symbol),
-      matches: g.starts.map(p => { const [l, k] = at[p]; return match(laneSteps[l].lane, laneSteps[l].steps, k, g.length); }),
+      steps: itemAt(laneSteps, l0).steps.slice(k0, k0 + g.length).map(s => s.symbol),
+      matches: g.starts.map(p => { const pair = itemAt(at, p); return match(itemAt(laneSteps, itemAt(pair, 0)).lane, itemAt(laneSteps, itemAt(pair, 0)).steps, itemAt(pair, 1), g.length); }),
     };
   });
 }

@@ -10,6 +10,7 @@ import { DetailDrawer } from '../../drawer/DetailDrawer';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { useI18n } from '@ap/kernel';
 import { QueryBarStatusContext } from '../QueryBarStatus';
+import { itemAt } from '../../itemAt';
 
 const response = (outcome: ApiResponse<unknown>['outcome'] = 'error', message = 'Same response', assessments: Assessment[] = []): ApiResponse<unknown> =>
   ({ outcome, message, assessments, data: null, trust: null, correlationId: 'corr-widget',
@@ -520,13 +521,13 @@ describe('compact outcome strip on fill pages (#680)', () => {
     expect(strips[0]).toHaveAttribute('data-outcome-compact');
     expect(strips[0]).toHaveTextContent('서버 오류 ·');
     expect(strips[0]).not.toHaveTextContent('데이터를 불러오지 못했습니다');
-    const sentence = within(strips[0]).getByText('위젯 2개가 같은 이유로 열리지 않았습니다.');
+    const sentence = within(itemAt(strips, 0)).getByText('위젯 2개가 같은 이유로 열리지 않았습니다.');
     expect(sentence).toHaveAttribute('title', '위젯 2개가 같은 이유로 열리지 않았습니다.');
     expect(sentence).toHaveClass('truncate');
     expect(strips[0]).toHaveClass('border-text-danger-label');
     expect(strips[1]).toHaveClass('border-border-control');
     expect(strips[1]).toHaveTextContent('0건 ·');
-    fireEvent.click(within(strips[0]).getByRole('button', { name: '다시 시도' }));
+    fireEvent.click(within(itemAt(strips, 0)).getByRole('button', { name: '다시 시도' }));
     expect(a.refetch).toHaveBeenCalledTimes(1); expect(b.refetch).toHaveBeenCalledTimes(1);
   });
 
@@ -570,7 +571,7 @@ describe('compact outcome strip on fill pages (#680)', () => {
     const view = render(tree(false));
     const strips = screen.getAllByRole('group', { name: '위젯 상태 요약' });
     expect(strips).toHaveLength(2);
-    fireEvent.click(within(strips[0]).getByRole('button', { name: '자세히' }));
+    fireEvent.click(within(itemAt(strips, 0)).getByRole('button', { name: '자세히' }));
     const popover = screen.getByRole('dialog');
     act(() => { popover.focus(); });
     view.rerender(tree(true));
@@ -661,10 +662,10 @@ describe('multi-group banner linkage (#1994 C1)', () => {
     </Page>);
     const banners = Array.from(view.container.querySelectorAll<HTMLElement>('[data-outcome-banner]'));
     expect(banners).toHaveLength(2);
-    const [errBanner, toBanner] = banners;
-    expect(errBanner.id).toBeTruthy();
-    expect(toBanner.id).toBeTruthy();
-    expect(errBanner.id).not.toBe(toBanner.id);
+    const errBanner = itemAt(banners, 0); const toBanner = itemAt(banners, 1);
+    expect(errBanner?.id).toBeTruthy();
+    expect(toBanner?.id).toBeTruthy();
+    expect(errBanner?.id).not.toBe(toBanner?.id);
     expect(errBanner).toHaveTextContent('서버가 데이터를 보내지 못했습니다.');
     expect(errBanner).toHaveTextContent('Error A');
     expect(errBanner).toHaveTextContent('Error B');
@@ -676,12 +677,12 @@ describe('multi-group banner linkage (#1994 C1)', () => {
 
     for (const name of ['Error A', 'Error B']) {
       const state = screen.getByRole('group', { name });
-      expect(state).toHaveAttribute('aria-describedby', errBanner.id);
+      expect(state).toHaveAttribute('aria-describedby', errBanner?.id);
       expect(state).toHaveTextContent('불러오지 못함(서버 오류)');
     }
     for (const name of ['Timeout C', 'Timeout D']) {
       const state = screen.getByRole('group', { name });
-      expect(state).toHaveAttribute('aria-describedby', toBanner.id);
+      expect(state).toHaveAttribute('aria-describedby', toBanner?.id);
       expect(state).toHaveTextContent('불러오지 못함(시간 초과)');
     }
 
@@ -706,9 +707,9 @@ describe('multi-group banner linkage (#1994 C1)', () => {
     </Page>);
     const banners = Array.from(view.container.querySelectorAll<HTMLElement>('[data-outcome-banner]'));
     expect(banners).toHaveLength(2);
-    expect(banners[0].id).toBeTruthy();
-    expect(banners[1].id).toBeTruthy();
-    expect(banners[0].id).not.toBe(banners[1].id);
+    expect(banners[0]?.id).toBeTruthy();
+    expect(banners[1]?.id).toBeTruthy();
+    expect(banners[0]?.id).not.toBe(banners[1]?.id);
     const alphaBanner = document.getElementById(screen.getByRole('group', { name: 'Alpha' }).getAttribute('aria-describedby')!)!;
     const betaBanner = document.getElementById(screen.getByRole('group', { name: 'Beta' }).getAttribute('aria-describedby')!)!;
     const gammaBanner = document.getElementById(screen.getByRole('group', { name: 'Gamma' }).getAttribute('aria-describedby')!)!;
@@ -736,13 +737,13 @@ describe('multi-group banner linkage (#1994 C1)', () => {
     </OutcomeScope></div></I18nProvider>);
     const strips = Array.from(view.container.querySelectorAll<HTMLElement>('[data-outcome-banner]'));
     expect(strips).toHaveLength(2);
-    expect(strips[0].id).toBeTruthy();
-    expect(strips[1].id).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Error A' })).toHaveAttribute('aria-describedby', strips[0].id);
+    expect(strips[0]?.id).toBeTruthy();
+    expect(strips[1]?.id).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Error A' })).toHaveAttribute('aria-describedby', strips[0]?.id);
     expect(screen.getByRole('group', { name: 'Error A' })).toHaveTextContent('불러오지 못함(서버 오류)');
-    expect(screen.getByRole('group', { name: 'Timeout C' })).toHaveAttribute('aria-describedby', strips[1].id);
+    expect(screen.getByRole('group', { name: 'Timeout C' })).toHaveAttribute('aria-describedby', strips[1]?.id);
     expect(screen.getByRole('group', { name: 'Timeout C' })).toHaveTextContent('불러오지 못함(시간 초과)');
-    fireEvent.click(within(strips[0]).getByRole('button', { name: '자세히' }));
+    fireEvent.click(within(itemAt(strips, 0)).getByRole('button', { name: '자세히' }));
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('Error A');
     expect(dialog).toHaveTextContent('Error B');

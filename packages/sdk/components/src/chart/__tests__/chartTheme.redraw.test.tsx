@@ -5,6 +5,7 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
 import { mount } from './test-support';
+import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps): ReactElement => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
@@ -29,7 +30,7 @@ describe('open charts redraw when the root data-theme changes (#2723)', () => {
     root.style.setProperty('--chart-series-1', '1 2 3');
     mount({ kind: 'donut', slices: [{ id: 'a', label: 'A', value: 3 }, { id: 'b', label: 'B', value: 1 }] });
     await screen.findByRole('img');
-    const first = () => (plot.option as { series: { data: { itemStyle: { color: string } }[] }[] }).series[0].data[0].itemStyle.color;
+    const first = () => itemAt(itemAt((plot.option as { series: { data: { itemStyle: { color: string } }[] }[] }).series, 0)?.data, 0).itemStyle.color;
     expect(first()).toBe('rgb(1,2,3)');
 
     switchTheme('violet', { '--chart-series-1': '4 5 6' });

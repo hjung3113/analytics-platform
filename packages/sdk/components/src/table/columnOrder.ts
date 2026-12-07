@@ -3,6 +3,7 @@
  * columns are pinned. An empty saved order means declaration order (and, for pins, the order they were pinned in, as before).
  */
 
+import { itemAt } from '../itemAt';
 /** Saved ids that still exist keep their saved order; a column the list lacks goes right after its nearest declared predecessor; unknown ids drop. */
 export function effectiveOrder(declared: readonly string[], saved: readonly string[]): string[] {
   const known = new Set(declared);
@@ -12,7 +13,7 @@ export function effectiveOrder(declared: readonly string[], saved: readonly stri
     if (result.includes(id)) return;
     let at = 0;
     for (let i = index - 1; i >= 0; i -= 1) {
-      const found = result.indexOf(declared[i]);
+      const found = result.indexOf(itemAt(declared, i));
       if (found >= 0) { at = found + 1; break; }
     }
     result.splice(at, 0, id);
@@ -42,7 +43,7 @@ export function groupedOrder(columns: readonly GroupedColumn[], saved: readonly 
 export function groupedPins(columns: readonly GroupedColumn[], left: readonly string[], order: readonly string[], visibility: Readonly<Record<string, boolean>>, hasSavedOrder: boolean): string[] {
   if (!columns.some(c => c.columnGroup?.length)) return pinnedInOrder(left, order, hasSavedOrder);
   const pinnedGroups = new Set(columns.filter(c => left.includes(c.id) && visibility[c.id] !== false).map(c => c.columnGroup?.[0]).filter(g => g !== undefined));
-  const expanded = columns.filter(c => c.columnGroup?.length ? pinnedGroups.has(c.columnGroup[0]) : left.includes(c.id)).map(c => c.id);
+  const expanded = columns.filter(c => { if (!c.columnGroup?.length) return left.includes(c.id); const group = c.columnGroup[0]; return group !== undefined && pinnedGroups.has(group); }).map(c => c.id);
   return groupedOrder(columns, order).filter(id => expanded.includes(id));
 }
 
@@ -60,5 +61,5 @@ export function moveWithinGroup(effective: readonly string[], group: readonly st
   const sequence = [...rest.slice(0, at), id, ...rest.slice(at)];
   const members = new Set(group);
   let next = 0;
-  return effective.map(e => members.has(e) ? sequence[next++] : e);
+  return effective.map(e => members.has(e) ? itemAt(sequence, next++) : e);
 }

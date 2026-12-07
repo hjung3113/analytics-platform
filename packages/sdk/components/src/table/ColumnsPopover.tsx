@@ -11,6 +11,7 @@ import { createColumnGroup, renameColumnGroup, setColumnGroupMembers, ungroupCol
 import { columnName } from './columnDef';
 import { useTableHandleDrag } from './useTableHandleDrag';
 import { groupedOrder, moveWithinGroup } from './columnOrder';
+import { itemAt } from '../itemAt';
 
 export type ColumnsPopoverProps<T> = {
   table: Table<T>;
@@ -134,7 +135,7 @@ export function ColumnsPopover<T>({
     const moved = moveWithinGroup(sequence, sequence, c.id, to).flatMap(id => leafIds(group.find(column => column.id === id)!));
     const slots = new Set(group.flatMap(leafIds));
     let index = 0;
-    onColumnOrderChange(base.map(id => slots.has(id) ? moved[index++] : id));
+    onColumnOrderChange(base.map(id => slots.has(id) ? itemAt(moved, index++) : id));
     setOrderNote(m('tableColumnMoved', { name: columnName(c), position: to + 1 }));
   }
   /** Pointer drag on the handle: the row under the pointer (same group only) is the drop target; the move is committed on release. */
@@ -224,7 +225,7 @@ export function ColumnsPopover<T>({
       columnsOutside.current = false;
     } : undefined}>
       {editableColumnGroups && groupEditor.draft.kind === 'choose' ? <ColumnGroupChooseView editor={groupEditor} idPrefix={columnPrefsId} onSave={saveGroupMembers} onCancel={() => closeGroupEditor()}
-        columns={dataColumns.map(c => ({ id: c.id, label: columnName(c), hidden: !c.getIsVisible(), group: paths.get(c.id)?.[0] ? columnGroupLabel(columnGroups, paths.get(c.id)![0]) : undefined }))} /> : <>
+        columns={dataColumns.map(c => ({ id: c.id, label: columnName(c), hidden: !c.getIsVisible(), group: paths.get(c.id)?.[0] ? columnGroupLabel(columnGroups, itemAt(paths.get(c.id)!, 0)) : undefined }))} /> : <>
       <p id={`${columnPrefsId}-title`} className="t-card-title mb-2">{m('tableColumnPrefsTitle')}</p>
       <div className="space-y-3">
         {pinnedPrefs.length > 0 && <div>

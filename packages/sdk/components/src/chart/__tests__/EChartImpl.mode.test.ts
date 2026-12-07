@@ -57,7 +57,7 @@ describe('setOptionMode (#705)', () => {
     expect(modelOf(chart, 'grid')).toBe(grid);
     expect(modelOf(chart, 'brush')).toBe(brush);
     const dz = (chart.getOption().dataZoom as { start: number; end: number }[])[0];
-    expect([dz.start, dz.end]).toEqual([20, 80]);
+    expect([dz?.start, dz?.end]).toEqual([20, 80]);
   });
 
   it('replaced component types drop what the next option no longer has', () => {

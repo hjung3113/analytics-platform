@@ -7,6 +7,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { baselineInput, type BaselineOverrides } from '../__fixtures__/baselineInput';
+import { itemAt } from '../../itemAt';
 
 echarts.use([BarChart, CustomChart, LineChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, LabelLayout, SVGRenderer]);
 function draw(extra: BaselineOverrides, check?: (chart: ReturnType<typeof echarts.init>) => void) {
@@ -101,8 +102,8 @@ describe('ECharts draws the reading aids (#2326)', () => {
   it('draws status markers only on measured pieces', () => {
     const drawn = texts(draw({ pointStatus: () => ({ tone: 'warning', label: 'High' }) }));
     expect(drawn.filter(t => t === '◆')).toHaveLength(7);
-    expect(drawn.some(t => t.includes('최소'))).toBe(false);
-    expect(drawn.some(t => t.includes('최대'))).toBe(false);
+    expect(drawn.some(t => t?.includes('최소'))).toBe(false);
+    expect(drawn.some(t => t?.includes('최대'))).toBe(false);
   });
 });
 
@@ -115,15 +116,15 @@ it.each([26, undefined])('draws aligned run labels and separators in startAlign,
   const rowYs = [...svg.matchAll(/<text[^>]*transform="translate\([^ ]+ ([^)]+)\)"[^>]*>PM[^<]*<\/text>/g)].map(m => Number(m[1]));
   const groupYs = [...svg.matchAll(/<text[^>]*y="([^" ]+)"[^>]*>EQ[^<]*<\/text>/g)].map(m => Number(m[1]));
   expect(rowYs).toHaveLength(4);
-  expect(groupYs).toEqual([(rowYs[0] + rowYs[1]) / 2, rowYs[2], rowYs[3]]);
+  expect(groupYs).toEqual([(itemAt(rowYs, 0) + itemAt(rowYs, 1)) / 2, rowYs[2], rowYs[3]]);
   const separators = [...svg.matchAll(/<path d="M12 ([^L]+)L[^ ]+ ([^" ]+)"[^>]*ecmeta_silent="true"/g)].map(m => [Number(m[1]), Number(m[2])]);
-  expect(separators).toEqual([[(rowYs[1] + rowYs[2]) / 2, (rowYs[1] + rowYs[2]) / 2], [(rowYs[2] + rowYs[3]) / 2, (rowYs[2] + rowYs[3]) / 2]]);
+  expect(separators).toEqual([[(itemAt(rowYs, 1) + itemAt(rowYs, 2)) / 2, (itemAt(rowYs, 1) + itemAt(rowYs, 2)) / 2], [(itemAt(rowYs, 2) + itemAt(rowYs, 3)) / 2, (itemAt(rowYs, 2) + itemAt(rowYs, 3)) / 2]]);
 });
 it.each([false, true])('draws startAlign status glyphs only on real pieces, minMax=%s', minMax => {
   const drawn = texts(draw({ startAlign: true, extremes: minMax ? baselineInput().extremes : undefined, pointStatus: () => ({ tone: 'warning', label: 'High' }) }));
   expect(drawn.filter(t => t === '◆')).toHaveLength(7);
-  expect(drawn.some(t => t.includes('최소'))).toBe(false);
-  expect(drawn.some(t => t.includes('최대'))).toBe(false);
+  expect(drawn.some(t => t?.includes('최소'))).toBe(false);
+  expect(drawn.some(t => t?.includes('최대'))).toBe(false);
 });
 
 it('keeps status glyphs and a dashed outline when the minimum has a status', () => {

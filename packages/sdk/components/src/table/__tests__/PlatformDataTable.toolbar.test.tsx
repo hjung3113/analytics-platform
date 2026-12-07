@@ -10,6 +10,7 @@ import { stubCompactTableGeometry } from '../../testing';
 import { PageDensityProvider } from '../../pageDensity';
 import { InWorkspacePanelProvider } from '../../workspace/panelContext';
 import { COLLAPSE_BELOW, COLLAPSE_ORDER, collapsedControls } from '../tableToolbar';
+import { itemAt } from '../../itemAt';
 
 // Node 1217c (06 §15): the one-line toolbar, the always-present result line, the `⋯` overflow and the quick search slot.
 type Row = { id: string; line: string; qty: number };
@@ -52,7 +53,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); restoreGeometry(); });
 
 function Harness(p: { load?: ReturnType<typeof makeLoad>; subtitle?: string; search?: React.ReactNode; cols?: PlatformColumn<Row>[]; filterable?: boolean; selectAllResults?: boolean }) {
-  const cols = p.cols ?? (p.filterable ? [{ ...columns[0], filter: { kind: 'text' as const } }, columns[1]] : columns);
+  const cols = p.cols ?? (p.filterable ? [{ ...itemAt(columns, 0), filter: { kind: 'text' as const } }, itemAt(columns, 1)] : columns);
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
     <PlatformDataTable<Row> title="설비 목록" subtitle={p.subtitle} search={p.search} ariaLabel="table" columns={cols} getRowId={r => r.id} loadPage={p.load ?? makeLoad()}
       selectAllResults={p.selectAllResults} filterKey="f" preferenceKey="toolbar-test" pageSize={25} height={300} export={{ rows: async () => ({ outcome: 'ok', assessments: [], trust: null, correlationId: 'c', data }) }} />
@@ -232,7 +233,7 @@ describe('PlatformDataTable toolbar overflow (1217c, P10)', () => {
     const user = userEvent.setup();
     render(<Harness />);
     await screen.findByText(/1\/1/);
-    await user.click(screen.getAllByRole('checkbox', { name: /선택/ })[1]);
+    await user.click(itemAt(screen.getAllByRole('checkbox', { name: /선택/ }), 1));
     await user.click(within(toolbar()).getByRole('button', { name: '더보기' }));
     const item = await screen.findByRole('menuitem', { name: /1행 복사/ });
     expect(item.getAttribute('aria-keyshortcuts')).toBe('Control+C Meta+C');

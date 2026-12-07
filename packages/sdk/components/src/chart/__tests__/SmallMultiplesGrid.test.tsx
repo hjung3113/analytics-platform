@@ -9,6 +9,7 @@ import { DockChartToolbarWidth } from '../../dock/DockChartHead';
 import { SmallMultiplesGrid, type SmallMultiplesGridProps } from '../SmallMultiplesGrid';
 import type { SmallMultiplesSeries } from '../smallMultiplesPlot';
 import { QueryPanelContentContext } from '../../workspace/panelContext';
+import { itemAt } from '../../itemAt';
 
 const from = '2026-09-25T00:00:00';
 const to = '2026-09-26T00:00:00';
@@ -62,8 +63,8 @@ it.each(['click', 'Enter'] as const)('preserves URL selection and withdraws cand
 });
 
 it.each(['regular', 'compact'] as const)('fills the %s shared-axis tiles below their headers', async density => {
-  const empty = { ...series[1], points: [] };
-  render(view({ series: [series[0], empty], density }));
+  const empty = { ...itemAt(series, 1), points: [] };
+  render(view({ series: [itemAt(series, 0), empty], density }));
   await screen.findByRole('button', { name: 'Asset 0' });
 
   for (const button of [tile(0), tile(1)]) {
@@ -76,26 +77,26 @@ it.each(['regular', 'compact'] as const)('fills the %s shared-axis tiles below t
 
 it.each(['regular', 'compact'] as const)('keeps the %s shared-axis empty notice clear of bounds in an aligned plot with blank labels', async density => {
   const bounds = new Map([[from, { lower: 0, upper: 2 }]]);
-  const empty = { ...series[0], label: '', bounds, points: series[0].points.map(point => ({ ...point, y: null })) };
-  render(view({ series: [empty, { ...series[1], label: '', bounds }], density }));
+  const empty = { ...itemAt(series, 0), label: '', bounds, points: itemAt(series, 0).points.map(point => ({ ...point, y: null })) };
+  render(view({ series: [empty, { ...itemAt(series, 1), label: '', bounds }], density }));
   const grid = await screen.findByRole('grid', { name: 'Trend' });
-  const [emptyTile, populatedTile] = within(grid).getAllByRole('button');
+  const tiles = within(grid).getAllByRole('button'); const emptyTile = itemAt(tiles, 0); const populatedTile = itemAt(tiles, 1);
   const plots = [emptyTile, populatedTile].map(button => button.querySelector('svg')!);
-  expect(plots[0].querySelector('[data-small-multiple-band]')?.getAttribute('d')).toBe(
-    plots[1].querySelector('[data-small-multiple-band]')?.getAttribute('d'),
+  expect(plots[0]?.querySelector('[data-small-multiple-band]')?.getAttribute('d')).toBe(
+    plots[1]?.querySelector('[data-small-multiple-band]')?.getAttribute('d'),
   );
-  expect(plots[0].classList.value).toBe(plots[1].classList.value);
-  const header = plots[0].previousElementSibling;
+  expect(plots[0]?.classList.value).toBe(plots[1]?.classList.value);
+  const header = plots[0]?.previousElementSibling;
   expect(header).toContainElement(within(emptyTile).getByText('결과 없음'));
   // jsdom cannot measure the header. Require one reserved line even on the populated tile with no header text.
   expect(header).toHaveClass('h-lh', 'shrink-0');
-  expect(header?.className).toBe(plots[1].previousElementSibling?.className);
+  expect(header?.className).toBe(plots[1]?.previousElementSibling?.className);
   expect(emptyTile).toHaveAccessibleDescription('결과 없음');
 });
 
 it.each(['regular', 'compact'] as const)('bounds the %s shared-axis empty notice so the series label has room', async density => {
   const label = 'Asset with a long series label';
-  render(view({ series: [{ ...series[0], label, points: [] }], density }));
+  render(view({ series: [{ ...itemAt(series, 0), label, points: [] }], density }));
   const button = await screen.findByRole('button', { name: label });
   const notice = within(button).getByText('결과 없음');
 
@@ -114,12 +115,12 @@ it('recovers grid-owned focus by tile ID and clears the tab stop of a removed ti
   expect(tile(3)).toHaveFocus();
   rerender(ui(4, [...data.slice(4), ...data.slice(0, 4)]));
   expect(tile(3)).toHaveFocus();
-  rerender(ui(4, data.filter(item => item.id !== data[3].id)));
+  rerender(ui(4, data.filter(item => item.id !== data[3]?.id)));
   expect(tile(0)).toHaveFocus();
   tile(2).focus();
   const outside = screen.getByRole('button', { name: 'Outside grid' });
   outside.focus();
-  rerender(ui(2, data.filter(item => item.id !== data[2].id)));
+  rerender(ui(2, data.filter(item => item.id !== data[2]?.id)));
   rerender(ui(4));
   expect(outside).toHaveFocus();
   expect(tile(0)).toHaveAttribute('tabindex', '0');
@@ -143,7 +144,7 @@ it.each([0, 1.5, Number.MAX_SAFE_INTEGER + 1])('diagnoses invalid columns (%s) a
   try {
     render(view({ columns, series: series.slice(0, 8) }));
     const rows = await screen.findAllByRole('row');
-    expect(within(rows[0]).getAllByRole('gridcell')).toHaveLength(6);
+    expect(within(itemAt(rows, 0)).getAllByRole('gridcell')).toHaveLength(6);
     expect(diagnostic).toHaveBeenCalledWith(expect.stringMatching(/^AnalysisChart: .*columns/));
   } finally {
     diagnostic.mockRestore();
@@ -168,7 +169,7 @@ it.each([
   [to, '2026-09-25 00:00 – 2026-09-26 00:00'],
   ['2026-09-26T00:00:05', '2026-09-25 00:00:00 – 2026-09-26 00:00:05'],
 ])('formats the period with the precision required by %s', async (end, period) => {
-  render(view({ series: [{ ...series[0], points: [{ x: from, y: 0 }, { x: end, y: 1 }] }] }));
+  render(view({ series: [{ ...itemAt(series, 0), points: [{ x: from, y: 0 }, { x: end, y: 1 }] }] }));
   expect(await screen.findByRole('button', { name: '공유 축 정보' })).toHaveAccessibleDescription(`${period} 0–1 ms`);
 });
 
@@ -178,7 +179,7 @@ it('keeps all 120 tiles in input order with one scroll region and six columns by
   expect(grid.parentElement).toHaveClass('overflow-y-auto');
   const rows = within(grid).getAllByRole('row');
   expect(rows).toHaveLength(20);
-  expect(within(rows[0]).getAllByRole('gridcell')).toHaveLength(6);
+  expect(within(itemAt(rows, 0)).getAllByRole('gridcell')).toHaveLength(6);
   expect(within(grid).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(series.map(row => row.label));
 });
 
@@ -213,10 +214,10 @@ it('shares the measured period and range, draws the stepped band, and uses the w
   const warn = { tone: 'warning', label: 'Below' } as const;
   const danger = { tone: 'danger', label: 'Above' } as const;
   const middle = '2026-09-25T12:00:00';
-  const first: SmallMultiplesSeries = { ...series[0], points: [
+  const first: SmallMultiplesSeries = { ...itemAt(series, 0), points: [
     { x: to, y: 8, status: danger }, { x: middle, y: null, status: danger }, { x: from, y: 1, status: warn },
   ], bounds: new Map([[from, { lower: 2, upper: 6 }], [middle, { upper: 10 }]]) };
-  const second = { ...series[1], points: [{ x: from, y: 1 }, { x: to, y: 4 }] };
+  const second = { ...itemAt(series, 1), points: [{ x: from, y: 1 }, { x: to, y: 4 }] };
   const { rerender } = render(view({ series: [first, second] }));
   const button = await screen.findByRole('button', { name: 'Asset 0' });
   expect(button).toHaveAccessibleDescription(/Above/);
@@ -239,12 +240,12 @@ const withToolbar = (props: Partial<SmallMultiplesGridProps>) =>
 const tileOrder = () => within(screen.getByRole('grid')).getAllByRole('button').map(button => button.getAttribute('aria-label'));
 const sortOptions = [{
   id: 'odd-first', label: { ko: '홀수 우선', en: 'Odd first' },
-  compare: (a: SmallMultiplesSeries, b: SmallMultiplesSeries) => (b.points[0].y! % 2) - (a.points[0].y! % 2),
+  compare: (a: SmallMultiplesSeries, b: SmallMultiplesSeries) => (b.points[0]?.y! % 2) - (a.points[0]?.y! % 2),
 }];
 
 it.each(['radio', 'menuitemradio'] as const)('shows original order first and preserves input order on ties using %s', async role => {
   const user = userEvent.setup();
-  const data = [series[2], series[3], series[0], series[1]];
+  const data = [itemAt(series, 2), itemAt(series, 3), itemAt(series, 0), itemAt(series, 1)];
   const options = role === 'radio' ? sortOptions : [...sortOptions, {
     id: 'reverse', label: { ko: '역순', en: 'Reverse' },
     compare: (a: SmallMultiplesSeries, b: SmallMultiplesSeries) => b.label.localeCompare(a.label),
@@ -286,10 +287,10 @@ it.each([2, 4])('keeps focus and URL selection on the same series after a contro
 it('uses finite per-tile values and bounds for independent scales and labels only that mode', async () => {
   const user = userEvent.setup();
   const data = [
-    { ...series[0], points: [{ x: from, y: 1002 }, { x: to, y: 1006 }], bounds: new Map([[from, { lower: 1000.4, upper: 1007.6 }]]) },
-    { ...series[1], points: [{ x: from, y: 2004 }, { x: '2026-09-25T12:00:00', y: Infinity }, { x: to, y: 2012 }],
+    { ...itemAt(series, 0), points: [{ x: from, y: 1002 }, { x: to, y: 1006 }], bounds: new Map([[from, { lower: 1000.4, upper: 1007.6 }]]) },
+    { ...itemAt(series, 1), points: [{ x: from, y: 2004 }, { x: '2026-09-25T12:00:00', y: Infinity }, { x: to, y: 2012 }],
       bounds: new Map([[from, { lower: 2000.4, upper: 2015.6 }]]) },
-    { ...series[2], points: [{ x: from, y: 5 }, { x: to, y: 5 }] },
+    { ...itemAt(series, 2), points: [{ x: from, y: 5 }, { x: to, y: 5 }] },
   ];
   render(withToolbar({ series: data, showAxisControl: true }));
   const path = (index: number) => tile(index).querySelector('[data-small-multiple-line]')?.getAttribute('d');
@@ -315,7 +316,7 @@ it('uses finite per-tile values and bounds for independent scales and labels onl
 it.each(['hover', 'keyboard'] as const)('reveals the full independent range on %s', async gesture => {
   const user = userEvent.setup();
   const status = { tone: 'warning', label: 'High' } as const;
-  const data = [{ ...series[0], points: [{ x: from, y: 1000 }, { x: to, y: 1008, status }] }];
+  const data = [{ ...itemAt(series, 0), points: [{ x: from, y: 1000 }, { x: to, y: 1008, status }] }];
   render(withToolbar({ series: data, showAxisControl: true }));
   await user.click(screen.getByRole('radio', { name: '칸마다 축' }));
   if (gesture === 'hover') await user.hover(tile(0));
@@ -450,7 +451,7 @@ it('switches the tiles to a paged point table with bounds, status and consumer c
   expect(within(table).getByText('Module roll-up')).toBeInTheDocument();
   expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent))
     .toEqual(['이름', '시각', '값 (ms)', '하한 (ms)', '상한 (ms)', '상태', 'Note']);
-  const cells = (index: number) => within(within(table).getAllByRole('row')[index + 1]).getAllByRole('cell').map(cell => cell.textContent);
+  const cells = (index: number) => within(itemAt(within(table).getAllByRole('row'), index + 1)).getAllByRole('cell').map(cell => cell.textContent);
   expect(cells(0)).toEqual(['Asset B', '2026-09-20', '0', '1', '9', '', 'b:0']);
   expect(cells(3)).toEqual(['Asset B', '2026-09-23', '3', '1', '9', '■ 상한 초과', 'b:3']);
   expect(screen.getByText('Trend · 1/2')).toBeInTheDocument();

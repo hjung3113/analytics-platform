@@ -5,6 +5,7 @@ import { dockGroups } from '../../dock/schema';
 import { locate, panelOrder } from '../../dock/engine/tree';
 import { dockRoot } from '../../dock/workspaceGeometry';
 import { applyCommand } from '../state/commands';
+import { itemAt } from '../../itemAt';
 import { readWorkspace } from '../state/read';
 import type { Command, Ctx, WorkspaceState } from '../state/types';
 import { drawGroups, drawIds, first, fit, indexKey, mountScopes, pagehide, placeAdded, presets, readScope, tab, type Frame } from './test-support';
@@ -117,7 +118,7 @@ it.each([false, true])('keeps scope batches atomic (StrictMode=%s)', async (stri
           const changedLayout = previousRoot !== JSON.stringify(dockRoot(state.layout));
           expect(drawPanels).toEqual(changedLayout ? [incoming.slice().sort()] : []);
           if (changedLayout) {
-            const [[data]] = workspace.draws.mock.calls;
+            const [data] = itemAt(workspace.draws.mock.calls, 0);
             expect(drawGroups(data.grid.root)).toEqual(dockGroups(dockRoot(state.layout)).map(group => group.panels));
           }
         }

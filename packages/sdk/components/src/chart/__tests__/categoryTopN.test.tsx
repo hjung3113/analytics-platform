@@ -28,7 +28,7 @@ const option = () => plot.option as {
   series: { data: (number | Datum)[] }[];
   tooltip: { formatter: (params: unknown) => string };
 };
-const values = (index = 0) => option().series[index].data.map(d => typeof d === 'object' ? d.value : d);
+const values = (index = 0) => option().series[index]?.data.map(d => typeof d === 'object' ? d.value : d);
 const openTable = () => fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
 const mountKind = (spec: ChartSpec) => render(<I18nProvider><AnalysisChart chartId="topn" title="Top N" unit="ea" spec={spec} /></I18nProvider>);
 const mountFrame = (props: Partial<AnalysisChartFrameProps>) => render(<I18nProvider>
@@ -44,7 +44,7 @@ it.each(['topNBar', 'donut', 'pareto'] as const)('keeps five %s categories and r
   mountKind({ ...kindSpec(kind), reaggregation: 'sum', categoryTopN: { count: 5 } });
   await screen.findByRole('img');
   expect(values()).toEqual([12, 11, 10, 9, 8, 28]);
-  expect(option().series[0].data.at(-1)).toMatchObject({ itemStyle: { color: readColorToken('chart-remainder') } });
+  expect(option().series[0]?.data.at(-1)).toMatchObject({ itemStyle: { color: readColorToken('chart-remainder') } });
   expect(option().tooltip.formatter({ dataIndex: 5 })).toContain('기타 (7개 범주 묶음)');
 });
 
@@ -55,7 +55,7 @@ it.each(['vertical', 'horizontal'] as const)('keeps five categories and appends 
   const axis = (orientation === 'horizontal' ? option().yAxis : option().xAxis)!;
   expect(axis.data).toHaveLength(6);
   expect(axis.axisLabel?.formatter(axis.data!.at(-1)!)).toBe('기타');
-  expect(option().series[0].data.at(-1)).toMatchObject({ itemStyle: { color: readColorToken('chart-remainder') } });
+  expect(option().series[0]?.data.at(-1)).toMatchObject({ itemStyle: { color: readColorToken('chart-remainder') } });
   expect(option().tooltip.formatter([{ seriesId: 'a', seriesIndex: 0, dataIndex: 5 }])).toContain('기타 (7개 범주 묶음)');
 });
 

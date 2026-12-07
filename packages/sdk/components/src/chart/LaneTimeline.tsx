@@ -7,6 +7,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { boundaryNotes, prepareLanes, segmentText, utcTick } from './laneTimelineGeometry';
+import { itemAt } from '../itemAt';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisChartFrameParts';
 import { createLaneRenderer, type RendererState } from './laneTimelineRenderer';
@@ -143,8 +144,9 @@ export function LaneTimeline(props: LaneTimelineProps) {
     const rows = [];
     for (let i = from; i < to; i += 1) {
       const { segment, laneIndex } = model.flat[i] as LaneItem;
+      const lane = itemAt(model.lanes, laneIndex);
       rows.push({ key: segment.id, selected: segment.id === selectedItem?.segment.id, cells: [
-        model.lanes[laneIndex].label, tickText(segment.start), tickText(segment.end), segmentState(segment, model.lanes[laneIndex]) || '—', formatDurationMs(segment.end - segment.start, lang),
+        lane.label, tickText(segment.start), tickText(segment.end), segmentState(segment, lane) || '—', formatDurationMs(segment.end - segment.start, lang),
       ] });
     }
     return rows;
@@ -154,7 +156,8 @@ export function LaneTimeline(props: LaneTimelineProps) {
     const rows: (string | number | CsvVerbatim)[][] = [];
     for (let i = 0; i < model.flat.length; i += 1) {
       const { segment, laneIndex } = model.flat[i] as LaneItem;
-      rows.push([model.lanes[laneIndex].label, wallClockCsv(segment.start), wallClockCsv(segment.end), segmentState(segment, model.lanes[laneIndex]), segment.end - segment.start]);
+      const lane = itemAt(model.lanes, laneIndex);
+      rows.push([lane.label, wallClockCsv(segment.start), wallClockCsv(segment.end), segmentState(segment, lane), segment.end - segment.start]);
     }
     return rows;
   });

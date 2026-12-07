@@ -6,6 +6,7 @@ import { toMs } from './analysisChartShared';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { chartDiagnostic } from './analysisChartData';
 import { helperSeriesId } from './helperSeriesId';
+import { itemAt } from '../itemAt';
 
 export type ChartBounds = ReadonlyMap<string, { lower?: number; upper?: number }>;
 export type ChartBoundLabels = { upper?: string; lower?: string; band?: string };
@@ -85,7 +86,7 @@ export function projectChartBounds(i: BoundInput): BoundProjection | undefined {
   const entries = [...i.bounds].map(([x, bound]) => ({ x, pos: domain.position(x), bound: normalizeBound(bound) })).filter(e => Number.isFinite(e.pos)).sort((a, b) => a.pos - b.pos);
   const segments: BoundSegment[] = [];
   for (let n = 0; n < entries.length; n++) {
-    const segment = clipBoundSegment(entries[n], entries[n + 1], domain);
+    const segment = clipBoundSegment(itemAt(entries, n), entries[n + 1], domain);
     if (segment) segments.push(segment);
   }
   const values = segments.flatMap(s => [s.lower, s.upper].filter((v): v is number => v !== undefined));
@@ -93,7 +94,7 @@ export function projectChartBounds(i: BoundInput): BoundProjection | undefined {
     const pos = domain.position(x);
     if (!Number.isFinite(pos) || domain.first === undefined || domain.last === undefined || pos < domain.start || pos > domain.end) return {};
     let lo = 0; let hi = entries.length;
-    while (lo < hi) { const mid = Math.floor((lo + hi) / 2); if (entries[mid].pos <= pos) lo = mid + 1; else hi = mid; }
+    while (lo < hi) { const mid = Math.floor((lo + hi) / 2); if (itemAt(entries, mid).pos <= pos) lo = mid + 1; else hi = mid; }
     return entries[lo - 1]?.bound ?? {};
   };
   const parts: BoundPart[] = (['upper', 'lower', 'band'] as const).filter(part => segments.some(s => hasBoundPart(s, part)));
@@ -111,12 +112,13 @@ export function boundSeries(p: BoundProjection, takenSeriesIds: Set<string>): Cu
       id: helperSeriesId(`__bounds-${part}`, takenSeriesIds), name: p.labels[part], type: 'custom', silent: true, animation: false, clip: true, z: part === 'band' ? 0 : 3,
       tooltip: { show: false }, encode: { x: -1, y: -1 }, data: spans.map((_, n) => n),
       renderItem: (params, api) => {
-        const s = spans[params.dataIndex];
+        const s = itemAt(spans, params.dataIndex);
         const lower = part === 'band' ? s.lower! : s[part]!;
         const upper = part === 'band' ? s.upper! : lower;
         const a = api.coord([s.start, lower]); const b = api.coord([s.end, upper]);
-        if (part === 'band') return { type: 'rect', shape: { x: a[0], y: Math.min(a[1], b[1]), width: b[0] - a[0], height: Math.abs(b[1] - a[1]) }, style: { fill: color, opacity: CHART_BAND_OPACITY }, blur: { style: { opacity: CHART_BAND_OPACITY } } };
-        return { type: 'line', shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: color, lineWidth: 1, lineDash: BOUND_DASH[part] }, blur: { style: { opacity: 1 } } };
+        const ax = itemAt(a, 0); const ay = itemAt(a, 1); const bx = itemAt(b, 0); const by = itemAt(b, 1);
+        if (part === 'band') return { type: 'rect', shape: { x: ax, y: Math.min(ay, by), width: bx - ax, height: Math.abs(by - ay) }, style: { fill: color, opacity: CHART_BAND_OPACITY }, blur: { style: { opacity: CHART_BAND_OPACITY } } };
+        return { type: 'line', shape: { x1: ax, y1: ay, x2: bx, y2: by }, style: { stroke: color, lineWidth: 1, lineDash: BOUND_DASH[part] }, blur: { style: { opacity: 1 } } };
       },
     };
   });

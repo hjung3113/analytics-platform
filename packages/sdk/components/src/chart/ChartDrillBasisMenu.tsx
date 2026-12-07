@@ -4,6 +4,7 @@ import { drillEntryPage, useMessages, type DrillTrailStep, type MenuPlatform } f
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { revealFocused, scrollContainerOf } from '../visibleArea';
+import { itemAt } from '../itemAt';
 
 const createBasisMemory = () => new Map<string, string>();
 export const DrillBasisMemory = createContext<ReturnType<typeof createBasisMemory> | null>(null);
@@ -56,8 +57,8 @@ export function chartBasisAnchor(chart: ECharts | null, plot: HTMLElement | null
   const item = data.getItemLayout(visibleIndex);
   // ECharts 6 stores line geometry in a packed sequence of x/y pairs (including stack offsets).
   const linePoints = !item ? data.getLayout?.('points') : undefined;
-  const pair = linePoints ? [linePoints[2 * visibleIndex], linePoints[2 * visibleIndex + 1]] : item;
-  const rect = Array.isArray(pair) ? { x: pair[0], y: pair[1], width: 0, height: 0 } : pair;
+  const pair = linePoints ? [itemAt(linePoints, 2 * visibleIndex), itemAt(linePoints, 2 * visibleIndex + 1)] : item;
+  const rect = Array.isArray(pair) ? { x: itemAt(pair, 0), y: itemAt(pair, 1), width: 0, height: 0 } : pair;
   if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return undefined;
   const chartBox = chart.getDom().getBoundingClientRect();
   const plotBox = plot.getBoundingClientRect();

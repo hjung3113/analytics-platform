@@ -10,6 +10,7 @@ import {
 import { COMPONENTS_MESSAGES } from '../messages';
 import { approvalText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
+import { itemAt } from '../itemAt';
 
 /** A blocked save stays focusable (`aria-disabled`, not `disabled`), so the label takes the menu's `data-disabled` look (`opacity-50`) itself. */
 function BlockedLabel({ blocked, children }: { blocked: boolean; children: ReactNode }) {
@@ -125,7 +126,7 @@ export function ViewSelector(props: ViewSelectorProps) {
     if (shown.some(v => !v.denied && v.view.id === last.id)) return;
     lastRow.current = null;
     const rows = list.current?.querySelectorAll<HTMLElement>('[data-view-row]');
-    if (rows?.length) rows[Math.min(last.index, rows.length - 1)].focus(); else search.current?.focus();
+    if (rows?.length) itemAt(rows, Math.min(last.index, rows.length - 1)).focus(); else search.current?.focus();
   });
 
   const trackFocus = (event: FocusEvent<HTMLElement>) => {
@@ -178,7 +179,7 @@ export function ViewSelector(props: ViewSelectorProps) {
     event.preventDefault();
     if (event.key === 'ArrowUp' && from === 0) { search.current?.focus(); return; }
     const next = fromSearch ? 0 : event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : Math.min(rows.length - 1, Math.max(0, from + (event.key === 'ArrowDown' ? 1 : -1)));
-    rows[next].focus();
+    itemAt(rows, next).focus();
   };
 
   const { t, lang } = useI18n();

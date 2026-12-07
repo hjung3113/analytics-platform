@@ -40,6 +40,7 @@ import {
   type OrderedTrackItem,
   type OrderedTrackLoadState,
 } from './orderedIntervalTypes';
+import { itemAt } from '../itemAt';
 
 /** Consumer-declared order intervals. No pairing, timestamp sorting or domain interpretation. */
 export function OrderedIntervalTrack(props: OrderedIntervalTrackProps) {
@@ -276,10 +277,10 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     if (event.key === 'End') next = laneItems.at(-1) ?? focused;
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       const row = props.lanes.findIndex((lane) => lane.laneKey === focused.laneKey);
-      const lane =
-        props.lanes[
-          Math.max(0, Math.min(props.lanes.length - 1, row + (event.key === 'ArrowUp' ? -1 : 1)))
-        ];
+      const lane = itemAt(
+        props.lanes,
+        Math.max(0, Math.min(props.lanes.length - 1, row + (event.key === 'ArrowUp' ? -1 : 1))),
+      );
       next =
         visible
           .filter((item) => item.laneKey === lane.laneKey)

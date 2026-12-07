@@ -5,6 +5,7 @@ import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { useOutcomeRecovery } from '../state/OutcomeActions';
 import { outcomeIsBlocked, outcomePresentation, outcomeTone } from '../state/outcomePresentation';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { itemAt } from '../itemAt';
 
 type Widget = { id: string; response: ApiResponse<unknown> | null; retry: () => void; name?: string; status: QueryState<unknown>['status']; focus?: () => void };
 type Group = { key: string; bannerId: string; widgets: Widget[]; busy: boolean };
@@ -54,8 +55,8 @@ function createStore(scopeId: string) {
     const next = [...groups].filter(([, members]) => members.length >= 2)
       .map(([key, members]) => ({ key, bannerId: keyIds.get(key)!, widgets: members, busy: pending.has(key) || members.some(widget => widget.status === 'refreshing') }))
       .sort((a, b) => b.widgets.length - a.widgets.length);
-    if (next.length !== snapshot.length || next.some((group, i) => group.key !== snapshot[i].key || group.bannerId !== snapshot[i].bannerId || group.busy !== snapshot[i].busy ||
-      group.widgets.some((widget, j) => widget !== snapshot[i].widgets[j]) || group.widgets.length !== snapshot[i].widgets.length)) snapshot = next;
+    if (next.length !== snapshot.length || next.some((group, i) => { const previous = snapshot[i]; return previous !== undefined && (group.key !== previous.key || group.bannerId !== previous.bannerId || group.busy !== previous.busy ||
+      group.widgets.some((widget, j) => widget !== previous.widgets[j]) || group.widgets.length !== previous.widgets.length); })) snapshot = next;
     listeners.forEach(listener => listener());
   };
   const isGrouped = (id: string, key: string | null) => key !== null && [...widgets.values()].some(widget => widget.id !== id && groupingKey(widget.response) === key);
@@ -147,7 +148,7 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
       }
     };
   }, [detailsId]);
-  const response = group.widgets[0].response!;
+  const response = itemAt(group.widgets, 0).response!;
   const { outcome } = response;
   const notice = outcomePresentation(response, i18n);
   const tone = outcomeTone(response);
@@ -217,7 +218,7 @@ export function OutcomeBanners({ compact = false }: { compact?: boolean } = {}) 
   const groups = useSyncExternalStore(store?.subscribe ?? subscribeNone, store?.getSnapshot ?? emptySnapshot, emptySnapshot);
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
-  const announcement = (danger: boolean) => groups.filter(group => outcomeIsDanger(group.widgets[0].response!) === danger).map(group => {
+  const announcement = (danger: boolean) => groups.filter(group => outcomeIsDanger(itemAt(group.widgets, 0).response!) === danger).map(group => {
     const count = group.widgets.length;
     return <span key={group.key} className="block">{includesPanels(group) ? m('outcomePanelSummary', { count }) : t('sharedOutcomeSummary', { count })}{group.busy ? ` ${t('refreshing')}` : ''}</span>;
   });

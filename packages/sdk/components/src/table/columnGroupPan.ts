@@ -1,3 +1,4 @@
+import { lastAt } from '../itemAt';
 /** Pure visual travel math; offsets never enter preferences, URLs or transfers. */
 export const groupPanMax = (content: number, width: number) => Math.max(0, content - width);
 export const clampGroupPan = (offset: number, content: number, width: number) => Math.max(0, Math.min(groupPanMax(content, width), offset));
@@ -27,5 +28,5 @@ export function snapGroupPan(offset: number, widths: readonly number[], width: n
   const max = groupPanMax(content, width);
   let start = 0;
   const stops = [...widths.map(member => { const at = start; start += member; return at; }).filter(at => at < max), max];
-  return stops.reduce((best, stop) => Math.abs(stop - offset) < Math.abs(best - offset) ? stop : best, stops[0]);
+  return stops.reduce((best, stop) => Math.abs(stop - offset) < Math.abs(best - offset) ? stop : best, lastAt(stops));
 }

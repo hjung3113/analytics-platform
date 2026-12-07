@@ -15,6 +15,7 @@ import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import type { OrderedIntervalTrackProps, OrderedTrackItem } from './orderedIntervalTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
 import { paintRangeBand } from './chartMarks';
+import { itemAt } from '../itemAt';
 
 type PlotProps = Pick<
   OrderedIntervalTrackProps,
@@ -216,7 +217,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
             ((item.orderStart - props.view[0]) / (props.view[1] - props.view[0])) * bins.length,
           ),
         );
-        bins[bin]++;
+        { const count = bins[bin]; if (count !== undefined) bins[bin] = count + 1; }
       }
     const max = Math.max(1, ...bins);
     head.fillStyle = color('chart-series-1');
@@ -230,7 +231,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
     );
     ctx.fillStyle = color('--text-secondary');
     for (let row = first; row < last; row++)
-      ctx.fillText(props.lanes[row].label, 8, row * ORDER_ROW_HEIGHT - top + 16, ORDER_GUTTER - 16);
+      ctx.fillText(itemAt(props.lanes, row).label, 8, row * ORDER_ROW_HEIGHT - top + 16, ORDER_GUTTER - 16);
     ctx.save();
     ctx.beginPath();
     ctx.rect(ORDER_GUTTER, 0, plotWidth, height);

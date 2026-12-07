@@ -8,6 +8,7 @@ import { PAGE_CONDITION_ISSUE_MESSAGES, PAGE_CONDITION_MESSAGES } from './pageCo
 import { checkPageConditionOptions, type PageConditionOptions, type PageConditionOptionsLoader } from './pageConditionOptions';
 import { PageConditionTree } from './PageConditionTree';
 import { PageConditionOptionsError } from './usePageConditionOptionsLoader';
+import { itemAt } from '../itemAt';
 
 export type PageConditionCategoriesProps = {
   declaration: PageConditions;
@@ -37,7 +38,7 @@ function arrayValue(value: PageConditionValue | undefined): readonly string[] {
   return Array.isArray(value) ? value : [];
 }
 function localValues(category: PageConditionCategory, values: PageConditionValues): PageConditionValues {
-  return Object.fromEntries(pageConditionKeys(category).filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
+  return Object.fromEntries(pageConditionKeys(category).flatMap(key => { const value = values[key]; return Object.hasOwn(values, key) && value !== undefined ? [[key, value]] : []; }));
 }
 function replaceValues(category: PageConditionCategory, values: PageConditionValues, next: PageConditionValues | null): PageConditionValues {
   const result = { ...values };
@@ -261,7 +262,7 @@ function OptionConditionCategory(props: CategoryProps) {
           if (texts.some(text => text !== '' && (!NUMBER.test(text) || !Number.isFinite(Number(text))))) { setRefusal(issueMessage('invalid-range')); return; }
           const numbers = texts.map(text => text === '' ? null : Number(text));
           if (numbers.some(number => number !== null && ((kind.min !== undefined && number < kind.min) || (kind.max !== undefined && number > kind.max) || (kind.step !== undefined && !onStep(number, kind.min ?? 0, kind.step))))) { setRefusal(bounds); return; }
-          const [min, max] = numbers;
+          const [min = null, max = null] = numbers;
           if (min !== null && max !== null && min > max) { setRefusal(m('rangeOrder')); return; }
           write(kind.key, min === null && max === null ? null : { min, max });
         };
@@ -280,7 +281,7 @@ function OptionConditionCategory(props: CategoryProps) {
         })} {...common} onCommit={texts => {
           const next = { ...owned };
           for (const [index, key] of [kind.from, kind.to].entries()) {
-            const text = texts[index];
+            const text = itemAt(texts, index);
             // Native datetime-local may omit zero seconds; materialize seconds without any timezone conversion.
             const value = WALL_CLOCK_MINUTES.test(text) ? `${text}:00` : text;
             if (value === '') delete next[key]; else next[key] = [value];

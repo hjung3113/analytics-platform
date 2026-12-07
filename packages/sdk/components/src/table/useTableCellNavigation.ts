@@ -2,6 +2,7 @@ import type { FocusEvent, KeyboardEvent, MouseEvent, RefObject } from 'react';
 import { gridKeyTarget } from '../grid/gridKeyTarget';
 import type { TableCell } from './PlatformDataTable';
 import type { useTableContextState } from './useTableContextState';
+import { itemAt } from '../itemAt';
 
 type Options = Pick<ReturnType<typeof useTableContextState>, 'pending' | 'focusedCell'> & {
   viewport: RefObject<HTMLDivElement | null>;
@@ -142,7 +143,7 @@ export function useTableCellNavigation({ viewport, pending, focusedCell, enabled
     if (next === null) return;
     event.preventDefault();
     if (next === 'stay') return;
-    const target = { row: rows[next.row], column: columns[next.column] };
+    const target = { row: itemAt(rows, next.row), column: itemAt(columns, next.column) };
     onSelect?.(target);
     if (!focus(target)) {
       pending.current = target;

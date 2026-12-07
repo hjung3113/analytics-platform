@@ -30,7 +30,7 @@ it('default donut keeps rendering, events, local selection and CSV unchanged', a
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-  expect({ html: view.container.innerHTML.replace(/_r_[^_]+_/g, '_id_'), option: JSON.parse(JSON.stringify(plot.option)), events: Object.keys(plot.onEvents ?? {}), csv: vi.mocked(downloadChartCsv).mock.calls[0].slice(1) }).toMatchSnapshot();
+  expect({ html: view.container.innerHTML.replace(/_r_[^_]+_/g, '_id_'), option: JSON.parse(JSON.stringify(plot.option)), events: Object.keys(plot.onEvents ?? {}), csv: vi.mocked(downloadChartCsv).mock.calls[0]?.slice(1) }).toMatchSnapshot();
 });
 
 it('follows selectedId, allows a local override until it changes, and keeps Details explicit', async () => {
@@ -39,7 +39,7 @@ it('follows selectedId, allows a local override until it changes, and keeps Deta
   const view = mount(spec); await screen.findByRole('img');
   expect(summary()).toHaveTextContent('Alpha · 1개 선택');
   const series = () => (plot.option.series as { data: { itemStyle: { borderWidth: number } }[] }[])[0];
-  expect(series().data.map(d => d.itemStyle.borderWidth)).toEqual([1.5, 0]);
+  expect(series()?.data.map(d => d.itemStyle.borderWidth)).toEqual([1.5, 0]);
   const centre = view.container.querySelector('.pointer-events-none')!;
   expect(centre).toHaveTextContent('Alpha30 ea30%');
   select(1);
@@ -53,7 +53,7 @@ it('follows selectedId, allows a local override until it changes, and keeps Deta
   expect(summary()).toHaveTextContent('Alpha · 1개 선택');
   view.update(spec);
   expect(summary()).toHaveTextContent('Alpha · 1개 선택');
-  expect(series().data.map(d => d.itemStyle.borderWidth)).toEqual([1.5, 0]);
+  expect(series()?.data.map(d => d.itemStyle.borderWidth)).toEqual([1.5, 0]);
   fireEvent.click(within(summary()).getByRole('button', { name: '상세' }));
   expect(onSliceClick).toHaveBeenCalledExactlyOnceWith('a');
   expect(onSelectedChange).toHaveBeenCalledTimes(2);

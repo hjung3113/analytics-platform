@@ -19,6 +19,7 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import { Button, DetailPanelSlotProvider, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, SurfacePauseScope, useDetailPanelSlotHost } from '@ap/ui';
 import type { EChartProps } from '../EChart';
 import * as nextAnalysisBridge from '../NextAnalysisBridge';
+import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
@@ -74,7 +75,7 @@ it('creates a URL range with the chart form, edits it through the chip, and clea
   expect(document.activeElement).toBe(chip);
   await user.keyboard('{Enter}');
   const picker = screen.getByRole('dialog');
-  fireEvent.click(within(picker).getAllByRole('combobox')[0]);
+  fireEvent.click(itemAt(within(picker).getAllByRole('combobox'), 0));
   fireEvent.click(await screen.findByRole('option', { name: 'Group: B · Bravo' }));
   fireEvent.click(within(picker).getByRole('button', { name: '적용' }));
   expect(search().get('range')).toBe('b/a');
@@ -165,7 +166,7 @@ it.each(['chip edit', 'deep link'] as const)('keeps an equal time range out of t
   if (source === 'chip edit') {
     fireEvent.click(screen.getByRole('button', { name: `date ${from} – ${end}` }));
     const picker = within(screen.getByRole('dialog'));
-    fireEvent.change(picker.getAllByRole('textbox')[1], { target: { value: from } });
+    fireEvent.change(itemAt(picker.getAllByRole('textbox'), 1), { target: { value: from } });
     fireEvent.click(picker.getByRole('button', { name: '적용' }));
   }
   // The chip may hold the zero-length range; the time-axis chart neither draws nor offers it as a period.

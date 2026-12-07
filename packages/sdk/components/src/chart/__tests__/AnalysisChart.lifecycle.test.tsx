@@ -78,7 +78,7 @@ it('keeps rectangle mode across empty activation events, option replacement and 
 });
 it('sizes cells from the laid-out grid and recomputes after resize', async () => {
   mount(); await screen.findByRole('img');
-  const size = () => (currentOption as { series: { symbolSize: number[] }[] }).series[0].symbolSize;
+  const size = () => (currentOption as { series: { symbolSize: number[] }[] }).series[0]?.symbolSize;
   await waitFor(() => expect(size()).toEqual([298, 118]));
   act(() => { rect = { width: 300, height: 120 }; resize(); });
   expect(size()).toEqual([148, 58]);

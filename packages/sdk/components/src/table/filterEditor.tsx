@@ -12,6 +12,7 @@ import { addDays, inclusiveDay, type FilterLimit } from './columnFilters';
 import { FILTER_OP_LABELS } from './filterOps';
 import type { InstantEntry, ResolvedFilterField } from './filterFields';
 import { instantToLocalField, localFieldToInstant, type LocalFieldFailure } from './zonedInstant';
+import { itemAt } from '../itemAt';
 
 /** `keep`: the instant bounds the draft opened with (full ISO), used while the user has not edited that bound's text. */
 type Draft = { op: ColumnFilterOp; a: string; b: string; picked: string[]; keep?: { a?: [string, string]; b?: [string, string] } };
@@ -74,7 +75,7 @@ function fromLocalInput(text: string, kept: [string, string] | undefined, entry:
 function initialDraft(spec: ColumnFilterSpec, active: ColumnFilter | undefined, entry: InstantEntry | undefined): Draft {
   const ops = allowedOps(spec);
   const preferred = DEFAULT_OP[spec.kind];
-  const empty: Draft = { op: ops.includes(preferred) ? preferred : ops[0], a: '', b: '', picked: [] };
+  const empty: Draft = { op: ops.includes(preferred) ? preferred : itemAt(ops, 0), a: '', b: '', picked: [] };
   if (!active) return empty;
   const base = { ...empty, op: active.op };
   if (active.op === 'isEmpty' || active.op === 'isNotEmpty') return base;

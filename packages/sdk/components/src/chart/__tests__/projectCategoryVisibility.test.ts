@@ -33,8 +33,8 @@ it('normalizes after aggregating Other and hides empty rows only in the plot', (
     [['large', 75], ['empty', null], [other, 75]],
     [['large', 25], ['empty', null], [other, 25]],
   ]);
-  expect(table.series[0].notApplicable?.has('empty')).toBe(true);
-  expect(table.series[1].notApplicable?.has('empty')).toBeFalsy();
+  expect(table.series[0]?.notApplicable?.has('empty')).toBe(true);
+  expect(table.series[1]?.notApplicable?.has('empty')).toBeFalsy();
   expect(plot.percent).toBe(true);
   expect(plot.other).toBe(table.other);
   expect(plot.categories).toEqual(['large', other]);
@@ -51,12 +51,12 @@ it('keeps an all-not-applicable Other in the table and removes it from the plot'
     ...input, sourcePoints: row.points, visibleSeries: [row], categoryTopN: { count: 1 },
   });
   const other = '__categoryOther';
-  expect(table.series[0].points).toEqual([['zero', 0], [other, null]]);
-  expect(table.series[0].notApplicable).toEqual(new Set([other]));
+  expect(table.series[0]?.points).toEqual([['zero', 0], [other, null]]);
+  expect(table.series[0]?.notApplicable).toEqual(new Set([other]));
   expect(table.other?.key).toBe(other);
   expect(plot.other).toBeUndefined();
   expect(plot.hiddenCategories).toEqual(new Set([other]));
-  expect(plot.series[0].points).toEqual([['zero', 0]]);
+  expect(plot.series[0]?.points).toEqual([['zero', 0]]);
 });
 
 it('uses the table for totals and projects category marks and the active row onto the plot', () => {

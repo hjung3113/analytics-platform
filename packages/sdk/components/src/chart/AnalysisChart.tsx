@@ -35,6 +35,7 @@ import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heat
 import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
 import { releaseFocusLater } from '../state/releaseFocusLater';
 import { fittedSplit, type FittedSplit } from './valueAxisTicks';
+import { itemAt } from '../itemAt';
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
@@ -358,7 +359,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       if (value === null) return tone(colors.unknown);
       if (scale?.type === 'threshold' && validThreshold) return tone(value < scale.breaks[0] ? colors.good : value < scale.breaks[1] ? colors.warn : colors.critical);
       const fraction = domain[1] === domain[0] ? 0.5 : (value - domain[0]) / (domain[1] - domain[0]);
-      return tone(ramp[Math.max(0, Math.min(4, Math.round(fraction * 4)))]);
+      return tone(itemAt(ramp, Math.max(0, Math.min(4, Math.round(fraction * 4)))));
     }
     const fillColor = (cell: HeatmapCell) => categories ? tone(categoryTokens(cell).fill) : cellColor(cell.value);
     const cellLabel = (cell: HeatmapCell) => {
@@ -382,7 +383,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap' ? {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
         const c = cells[params.dataIndex];
-        return c && [`${c.x} · ${c.y}: ${valueText(c.value)}`, categories ? rows[params.dataIndex].categoryLabel : undefined, c.status ? statusText(c.status) : undefined];
+        return c && [`${c.x} · ${c.y}: ${valueText(c.value)}`, categories ? itemAt(rows, params.dataIndex).categoryLabel : undefined, c.status ? statusText(c.status) : undefined];
       }),
       grid: { top: 16, bottom: 16, left: 16, right: 16, containLabel: true },
       xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
@@ -440,9 +441,9 @@ export function AnalysisChart(p: AnalysisChartProps) {
     : m('chartDonutSummary', { count: rows.length, total: format(total), unit: p.unit }));
   const selectedRows = useMemo(() => rows.filter(row => activeSet.has(row.key)), [rows, activeSet]);
   const controlledRow = controlledKey === null ? undefined : rows.find(row => row.key === controlledKey);
-  const useTableSelection = canPreferTableSelection && selectionFromTable
-    && selectedRows.length === 1 && selectedRows[0].value !== null;
-  const controlledActionRow = useTableSelection ? selectedRows[0] : controlledRow;
+  const onlySelected = selectedRows.length === 1 ? selectedRows[0] : undefined;
+  const useTableSelection = canPreferTableSelection && selectionFromTable && onlySelected !== undefined && onlySelected.value !== null;
+  const controlledActionRow = useTableSelection ? onlySelected : controlledRow;
   const controlledActionRows = controlledActionRow ? [controlledActionRow] : [];
   const actionRows = controlledCellSupplied ? controlledActionRows : selectedRows;
   const summaryRows = actionRows;
@@ -465,7 +466,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     const range = (labels: string[], axis: 'x' | 'y') => {
       const chosen = new Set(selectedRows.map(row => row[axis]));
       const selectedLabels = labels.filter(label => chosen.has(label));
-      return selectedLabels.length === 1 ? selectedLabels[0] : `${selectedLabels[0]}–${selectedLabels.at(-1)}`;
+      return selectedLabels.length === 1 ? itemAt(selectedLabels, 0) : `${itemAt(selectedLabels, 0)}–${selectedLabels.at(-1)}`;
     };
     selectionSummary = m('chartHeatmapRangeSelection', { count: active.length, yRange: range(spec.yLabels, 'y'), xRange: range(spec.xLabels, 'x') });
   }
@@ -475,7 +476,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const canDrill = rowDrill;
   const plotKey = (seriesIndex: number, dataIndex: number) =>
     extended ? extended.seriesKeys[seriesIndex]?.[dataIndex] : rows[dataIndex]?.key;
-  const selectedCell = spec.kind === 'heatmap' && actionRows.length === 1 ? cells.find(cell => keyOf(cell.x, cell.y) === actionRows[0].key) : undefined;
+  const selectedCell = spec.kind === 'heatmap' && actionRows.length === 1 ? cells.find(cell => keyOf(cell.x, cell.y) === itemAt(actionRows, 0).key) : undefined;
   const selectedActionRow = actionRows.length === 1 ? actionRows[0] : undefined;
   const showDisabledHeatmapDetails = controlledCellSupplied && spec.kind === 'heatmap' && !!spec.onCellClick;
   const activateCell = (gesture: 'click' | 'dblclick', params: { componentType?: string; seriesIndex?: number; dataIndex: number }) => {
@@ -505,7 +506,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const pivotLabel = scale?.type === 'diverging' ? scale.pivotLabel ?? m('chartTarget', { pivot: format(scale.pivot) }) : undefined;
   const kindLegend = <>{spec.kind === 'heatmap' && <div className={cn('px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
         {categorical && <div className="flex flex-wrap gap-3">{categoryLegend}</div>}
-        {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex gap-3">{scale.labels.map((label, i) => <span key={i} className="flex items-center gap-1"><Swatch color={token([colors.good, colors.warn, colors.critical][i])} />{label}</span>)}</div> : <>
+        {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex gap-3">{scale.labels.map((label, i) => <span key={i} className="flex items-center gap-1"><Swatch color={token(itemAt([colors.good, colors.warn, colors.critical], i))} />{label}</span>)}</div> : <>
           <HeatmapRamp ramp={ramp} />
           <div className="relative flex justify-between">
             <span>{format(domain[0])}</span>
@@ -525,7 +526,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     {spec.kind === 'heatmap' && <>
       {categorical && categoryLegend}
       {!categorical && (scale?.type === 'threshold' && validThreshold ? scale.labels.map((label, i) => <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
-        <Swatch color={token([colors.good, colors.warn, colors.critical][i])} fixed /><ChartLegendLabel name={label} />
+        <Swatch color={token(itemAt([colors.good, colors.warn, colors.critical], i))} fixed /><ChartLegendLabel name={label} />
       </span>) : <>
         <span>{format(domain[0])}</span>
         <HeatmapRamp ramp={ramp} inline />
@@ -675,7 +676,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {/* Narrow panels (#3655): the chart tables' cell spacing (`FrameTable`'s `px-3`) and one line per cell except the long-text columns (`wrapColumns`); the table scrolls sideways instead of wrapping. No vertical padding, so wide panels keep their row height. */}
       {table && <div className="overflow-auto px-4 py-2"><table tabIndex={spec.kind === 'histogram' ? 0 : undefined} className="t-body w-full"><caption className="t-caption">{p.title} · {p.unit}</caption>
         <thead className="bg-surface-sunken"><tr>{(selectionEnabled ? [...headers, m('chartSelect')] : headers).map((h, i) => <th key={h} scope="col" className={cn('t-table-header', !wrapColumns.includes(i) && 'whitespace-nowrap', 'px-3', numericColumns.includes(i) && 'text-right')}>{h}</th>)}</tr></thead>
-        <tbody>{rows.map((row, i) => <tr key={row.key}>{tableValues[i].map((value, j) => <td key={j} className={cn(!wrapColumns.includes(j) && 'whitespace-nowrap', 'px-3', numericColumns.includes(j) && 'text-right tabular-nums')}>{value}</td>)}{selectionEnabled && <td className="whitespace-nowrap px-3"><div className="flex items-center gap-1">
+        <tbody>{rows.map((row, i) => <tr key={row.key}>{itemAt(tableValues, i).map((value, j) => <td key={j} className={cn(!wrapColumns.includes(j) && 'whitespace-nowrap', 'px-3', numericColumns.includes(j) && 'text-right tabular-nums')}>{value}</td>)}{selectionEnabled && <td className="whitespace-nowrap px-3"><div className="flex items-center gap-1">
           {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: row.label })} checked={activeSet.has(row.key)} onCheckedChange={() => toggle(row.key, 'table')} />}
           {row.drill && <Button size="toolbar" variant="ghost" onClick={row.drill}>{m('chartDetails')}</Button>}
         </div></td>}</tr>)}</tbody>

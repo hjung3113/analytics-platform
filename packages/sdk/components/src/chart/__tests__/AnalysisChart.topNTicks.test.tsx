@@ -8,6 +8,7 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
 import { topNData } from '../topNBar';
 import { fittedSplit, MIN_TICK_PITCH } from '../valueAxisTicks';
+import { itemAt } from '../../itemAt';
 
 echarts.use([BarChart, GridComponent, MarkLineComponent, TooltipComponent, SVGRenderer]);
 
@@ -75,7 +76,7 @@ it('draws no overlapping x-axis tick labels in a narrow panel (#3467)', async ()
   // At least two labels: a gap is a property of a pair, and `every` over no gaps would pass unpainted (#3467 review C3).
   await waitFor(() => { expect(drawnXLabels(chart).length).toBeGreaterThanOrEqual(2); });
   const boxes = drawnXLabels(chart);
-  const gaps = boxes.slice(1).map((box, i) => +(box.x - (boxes[i].x + boxes[i].width)).toFixed(1));
+  const gaps = boxes.slice(1).map((box, i) => +(box.x - (itemAt(boxes, i)?.x + itemAt(boxes, i)?.width)).toFixed(1));
   expect(gaps.every(gap => gap >= 0), `label lefts ${boxes.map(box => box.x.toFixed(1))}, rights ${boxes.map(box => (box.x + box.width).toFixed(1))}`).toBe(true);
   // The drawn plot width reached the projection: the Frame's rule over the grid ECharts laid out.
   const plotWidth = chart.getModel().getComponent('grid').coordinateSystem!.getRect().width;

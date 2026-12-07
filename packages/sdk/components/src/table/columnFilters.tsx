@@ -10,11 +10,12 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { FILTER_OP_LABELS } from './filterOps';
 import { pruneUnmet, type InstantEntry, type ResolvedFilterField } from './filterFields';
 import type { TableViewChange } from './useTableView';
+import { itemAt } from '../itemAt';
 
 /** Wall-clock `YYYY-MM-DD` ± days (UTC arithmetic on the calendar date only — never an instant, 06 §6.3). */
 export function addDays(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+  const parts = ymd.split('-').map(Number);
+  return new Date(Date.UTC(itemAt(parts, 0), itemAt(parts, 1) - 1, itemAt(parts, 2) + days)).toISOString().slice(0, 10);
 }
 
 const WALL_CLOCK_DAY = /^\d{4}-\d{2}-\d{2}$/;

@@ -13,6 +13,7 @@ import { describeFilter } from './columnFilters';
 import type { FilterLimit } from './columnFilters';
 import { FilterEditorContent, FilterEditorForm } from './filterEditor';
 import { pinnedInRank, pruneUnmet, requiresIssue, unmetRequirement, type ResolvedFilterField } from './filterFields';
+import { itemAt } from '../itemAt';
 
 type Apply = (id: string, next: ColumnFilter | null) => void;
 type Limit = (id: string, next: ColumnFilter) => FilterLimit | null;
@@ -86,7 +87,7 @@ function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: r
     event.preventDefault();
     const at = items.indexOf(document.activeElement as HTMLElement);
     const next = event.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
-    items[next].focus();
+    itemAt(items, next).focus();
   };
   return <Popover open={open} onOpenChange={next => { setOpen(next); setChosen(null); setQuery(''); }}>
     <PopoverTrigger asChild>

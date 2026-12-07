@@ -3,6 +3,7 @@ import { histogramBins, histogramData } from '../histogram';
 import type { HistogramSpec } from '../AnalysisChart';
 import { statusColor } from '../chartStatus';
 import { token } from '../EChart';
+import { itemAt } from '../../itemAt';
 
 afterEach(() => vi.restoreAllMocks());
 const base = { kind: 'histogram', xUnit: 's', xLabel: 'Duration' } as const;
@@ -78,9 +79,9 @@ describe('histogram binning', () => {
   it('keeps one centred bin for a single decimal value with an explicit width', () => {
     const bins = histogramBins({ ...base, values: [0.1], binning: { width: 0.1 } });
     expect(bins).toHaveLength(1);
-    expect(bins[0].count).toBe(1);
-    expect(bins[0].start).toBeCloseTo(0.05, 12);
-    expect(bins[0].end).toBeCloseTo(0.15, 12);
+    expect(bins[0]?.count).toBe(1);
+    expect(bins[0]?.start).toBeCloseTo(0.05, 12);
+    expect(bins[0]?.end).toBeCloseTo(0.15, 12);
   });
   it('caps count allocation and rejects excessive width allocations with diagnostics', () => {
     const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -97,10 +98,10 @@ describe('histogram binning', () => {
   });
   it('validates supplied bins in input order without changing their widths or sorting', () => {
     const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(histogramBins({ ...base, bins: [bins[0], { start: 0.5, end: 1.5, count: 2 },
+    expect(histogramBins({ ...base, bins: [itemAt(bins, 0), { start: 0.5, end: 1.5, count: 2 },
       { start: 2, end: 2, count: 2 }, { start: 2, end: 3, count: -1 },
       { start: 2, end: 3, count: 1.5 }, { start: 2, end: Infinity, count: 1 },
-      { start: 3, end: 5, count: 2 + 1e-12 }, bins[1]] })).toEqual([bins[0], { start: 3, end: 5, count: 2 }]);
+      { start: 3, end: 5, count: 2 + 1e-12 }, itemAt(bins, 1)] })).toEqual([bins[0], { start: 3, end: 5, count: 2 }]);
     expect(diagnostic).toHaveBeenCalled();
   });
   it.each([
@@ -125,8 +126,8 @@ it('shares bin status, count and percentage across plot, tooltip, table and CSV'
   expect(option.tooltip.formatter({ dataIndex: 1 })).toContain('1–2 s');
   expect(option.tooltip.formatter({ dataIndex: 1 })).toContain('25%');
   expect(option.tooltip.formatter({ dataIndex: 1 })).toContain('Consumer judgement');
-  expect(option.series[0].data[1].itemStyle.color).toBe(statusColor(status));
-  expect(option.series[1].data[0].label.formatter).toContain('■');
+  expect(itemAt(itemAt(option.series, 0)?.data, 1).itemStyle.color).toBe(statusColor(status));
+  expect(itemAt(itemAt(option.series, 1)?.data, 0).label.formatter).toContain('■');
   expect(data.seriesKeys.every(keys => keys.length === 0)).toBe(true);
 });
 
@@ -140,14 +141,14 @@ it('marks each contiguous status run once at its first tallest bin while retaini
     },
   }, 'en');
   const option = data.option([]) as unknown as Option;
-  expect(option.series[1].data).toMatchObject([{ value: [1.5, 5] }, { value: [6.5, 8] }]);
+  expect(option.series[1]?.data).toMatchObject([{ value: [1.5, 5] }, { value: [6.5, 8] }]);
   expect(data.legend.filter(entry => entry.status).map(entry => entry.status!.label)).toEqual(['Under', 'Over']);
   for (const index of [0, 1, 4, 5, 6, 7, 8, 9]) {
     const label = index < 2 ? 'Under' : 'Over';
     expect(option.tooltip.formatter({ dataIndex: index })).toContain(`${label} · Bin ${index}`);
-    expect(data.tableValues[index].at(-1)).toBe(`■ ${label} · Bin ${index}`);
-    expect(data.csvValues[index].slice(-2)).toEqual([`■ ${label}`, `Bin ${index}`]);
-    expect(option.series[0].data[index].itemStyle.color).toBe(statusColor({ tone: 'danger', label }));
+    expect(data.tableValues[index]?.at(-1)).toBe(`■ ${label} · Bin ${index}`);
+    expect(data.csvValues[index]?.slice(-2)).toEqual([`■ ${label}`, `Bin ${index}`]);
+    expect(itemAt(itemAt(option.series, 0)?.data, index).itemStyle.color).toBe(statusColor({ tone: 'danger', label }));
   }
 });
 
@@ -160,7 +161,7 @@ it.each([
     bins: [{ start: 0, end: 1, count: 1 }, { start: second.start, end: second.start + 1, count: 2 }],
     binStatus: bin => bin.start === 0 ? { tone: 'danger', label: 'Over' } : { tone: second.tone, label: second.label },
   }, 'en');
-  expect((data.option([]) as unknown as Option).series[1].data).toMatchObject([
+  expect((data.option([]) as unknown as Option).series[1]?.data).toMatchObject([
     { value: [0.5, 1] }, { value: [second.start + 0.5, 2] },
   ]);
 });
@@ -170,7 +171,7 @@ it.each([true, false])('lets the consumer decide whether a zero-count bin joins 
     bins: [1, 0, 2].map((count, start) => ({ start, end: start + 1, count })),
     binStatus: bin => statusOnEmpty || bin.count > 0 ? { tone: 'danger', label: 'Over' } : undefined,
   }, 'en');
-  const markers = (data.option([]) as unknown as Option).series[1].data;
+  const markers = (data.option([]) as unknown as Option).series[1]?.data;
   expect(markers).toMatchObject(statusOnEmpty ? [{ value: [2.5, 2] }] : [{ value: [0.5, 1] }, { value: [2.5, 2] }]);
 });
 
@@ -179,7 +180,7 @@ it('retains a marker for an entirely zero-count status run', () => {
     bins: [0, 1].map(start => ({ start, end: start + 1, count: 0 })),
     binStatus: () => ({ tone: 'danger', label: 'Over' }),
   }, 'en');
-  expect((data.option([]) as unknown as Option).series[1].data).toMatchObject([{ value: [0.5, 0] }]);
+  expect((data.option([]) as unknown as Option).series[1]?.data).toMatchObject([{ value: [0.5, 0] }]);
 });
 
 it('has no inferred status and draws labelled dashed reference lines with extended numeric axes', () => {
@@ -192,11 +193,11 @@ it('has no inferred status and draws labelled dashed reference lines with extend
   expect(data.csvValues[0]).toEqual([0, 1, 3, 75]);
   expect(option.xAxis).toMatchObject({ type: 'value', min: -2, max: 5 });
   expect(option.yAxis).toMatchObject({ type: 'value', min: 0, minInterval: 1, name: 'Count' });
-  expect(option.series[0].markLine.data).toEqual([
+  expect(option.series[0]?.markLine.data).toEqual([
     expect.objectContaining({ name: 'Low', xAxis: -2, lineStyle: { type: 'dashed', color: token('text-secondary') }, label: expect.objectContaining({ formatter: expect.any(Function) }) }),
     expect.objectContaining({ name: 'High', xAxis: 5, lineStyle: { type: 'dashed', color: statusColor({ tone: 'danger', label: 'High' }) }, label: expect.objectContaining({ formatter: expect.any(Function) }) }),
   ]);
-  expect(option.series[0].markLine.data.map((line: { label: { formatter: () => string } }) => line.label.formatter())).toEqual(['Low', 'High']);
+  expect(option.series[0]?.markLine.data.map((line: { label: { formatter: () => string } }) => line.label.formatter())).toEqual(['Low', 'High']);
   expect(option.brush).toBeUndefined();
   expect(option.dataZoom).toBeUndefined();
 });
@@ -204,8 +205,8 @@ it('has no inferred status and draws labelled dashed reference lines with extend
 it('draws the actual numeric bin extents, including gaps and unequal supplied widths', () => {
   const data = histogramData({ ...base, bins: [{ start: 0, end: 1, count: 2 }, { start: 3, end: 5, count: 4 }] }, 'en');
   const option = data.option([]) as unknown as Option;
-  const rect = option.series[0].renderItem({}, { value: (dim: number) => [3, 5, 4][dim], coord: ([x, y]: number[]) => [x * 10, 100 - y * 10], visual: () => 'series' });
-  expect(rect.shape).toEqual({ x: 30, y: 60, width: 20, height: 40 });
+  const rect = option.series[0]?.renderItem({}, { value: (dim: number) => itemAt([3, 5, 4], dim), coord: ([x, y]: number[]) => [(x ?? NaN) * 10, 100 - (y ?? NaN) * 10], visual: () => 'series' });
+  expect(rect?.shape).toEqual({ x: 30, y: 60, width: 20, height: 40 });
   expect(histogramData({ ...base, values: [] }, 'en').empty).toBe(true);
 });
 
@@ -216,7 +217,7 @@ it('evaluates each consumer status once for all outputs and diagnoses invalid re
     { id: 'a', value: 1, label: 'First' }, { id: 'a', value: 100, label: 'Duplicate' }, { id: 'b', value: NaN, label: 'Invalid' },
   ] }, 'en');
   const option = data.option([]) as unknown as Option;
-  expect(option.series[0].markLine.data).toHaveLength(1);
+  expect(option.series[0]?.markLine.data).toHaveLength(1);
   expect(option.xAxis).toMatchObject({ min: 0, max: 2 });
   expect(binStatus).toHaveBeenCalledTimes(2);
   expect(diagnostic).toHaveBeenCalledTimes(2);

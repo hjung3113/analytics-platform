@@ -3,6 +3,7 @@ import type { ColumnFilter } from '@ap/contracts';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
 import type { PlatformColumn } from './PlatformDataTable';
 import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS, type TableSize } from './tableSize';
+import { itemAt } from '../itemAt';
 
 export function columnKind<T>({ cellKind, filter }: PlatformColumn<T>) {
   if (cellKind) return cellKind;
@@ -28,7 +29,7 @@ export function uniformBadgeColumns<T>(columns: readonly PlatformColumn<T>[], ro
   if (rows.length === 0) return uniform;
   for (const column of columns) {
     if (columnKind(column) !== 'badge') continue;
-    const first = columnValue(column, rows[0]);
+    const first = columnValue(column, itemAt(rows, 0));
     if (first == null || first === '') continue;
     const spec = column.filter;
     // Only a one-value enum filter proves the field across pages: its options declare the field's values. A text `equals`

@@ -9,6 +9,7 @@ import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared'
 import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { isNotApplicable } from './chartApplicability';
+import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -97,7 +98,7 @@ function timeBoundaries(series: ChartSeries[], periodFrom: string | null, period
   const starts = [...new Set(series.flatMap(s => s.points.map(([x]) => x)))].sort();
   if (starts.length === 0) return [];
   const bounds = [...starts];
-  if (periodFrom && periodFrom < starts[0]) bounds.unshift(periodFrom);
+  if (periodFrom && periodFrom < itemAt(starts, 0)) bounds.unshift(periodFrom);
   if (periodTo && !bounds.includes(periodTo)) bounds.push(periodTo);
   return [...new Set(bounds)].sort();
 }
@@ -109,9 +110,9 @@ function snapOutward(fromMs: number, toMsValue: number, bounds: readonly string[
   if (bounds.length >= 2) {
     const ms = bounds.map(bound => toMs(bound));
     let lo = -1;
-    for (let i = 0; i < ms.length; i++) if (ms[i] <= fromMs) lo = i;
-    if (lo >= 0) from = bounds[lo];
-    for (let i = 0; i < ms.length; i++) if (ms[i] >= toMsValue) { to = bounds[i]; break; }
+    for (let i = 0; i < ms.length; i++) if (itemAt(ms, i) <= fromMs) lo = i;
+    if (lo >= 0) from = itemAt(bounds, lo);
+    for (let i = 0; i < ms.length; i++) if (itemAt(ms, i) >= toMsValue) { to = itemAt(bounds, i); break; }
   }
   if (from >= to) return null;
   return { from, to };
@@ -131,7 +132,7 @@ function clipToPeriod(range: Selection, periodFrom: string | null, periodTo: str
 /** A quick range ending at the query end. Hidden when the data span is shorter, or snapping would land wider than asked. */
 function presetWindow(hours: number, bounds: readonly string[], periodTo: string): Selection | null {
   if (bounds.length < 2) return null;
-  const span = toMs(bounds[bounds.length - 1]) - toMs(bounds[0]);
+  const span = toMs(lastAt(bounds)) - toMs(itemAt(bounds, 0));
   if (span < hours * HOUR_MS) return null;
   const snapped = snapOutward(toMs(periodTo) - hours * HOUR_MS, toMs(periodTo), bounds);
   if (!snapped) return null;
@@ -1001,7 +1002,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
   const oneHour = global.to ? presetWindow(1, timeBounds, global.to) : null;
   const fourHour = global.to ? presetWindow(4, timeBounds, global.to) : null;
-  const fallbackRange: Selection | null = xType === 'category' ? (realCategories.length > 0 ? { from: realCategories[0], to: realCategories[realCategories.length - 1] } : null) : timeBounds.length >= 2 ? { from: timeBounds[0], to: timeBounds[timeBounds.length - 1] } : null;
+  const fallbackRange: Selection | null = xType === 'category' ? (realCategories.length > 0 ? { from: itemAt(realCategories, 0), to: lastAt(realCategories) } : null) : timeBounds.length >= 2 ? { from: itemAt(timeBounds, 0), to: lastAt(timeBounds) } : null;
   const isRetainedRange = (next: Selection) => {
     const start = realCategories.indexOf(next.from);
     return start >= 0 && realCategories.indexOf(next.to) >= start;
@@ -1177,7 +1178,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const quickRanges = showKeyboard && <div role="group" aria-label={m('chartQuickRange')} className="flex items-center gap-1">
     {oneHour && <Button type="button" variant="ghost" size="toolbar" disabled={priorResult} onClick={() => commitRange(oneHour)}>{m('chartRange1h')}</Button>}
     {fourHour && <Button type="button" variant="ghost" size="toolbar" disabled={priorResult} onClick={() => commitRange(fourHour)}>{m('chartRange4h')}</Button>}
-    <Button type="button" variant="ghost" size="toolbar" disabled={priorResult} onClick={() => commitRange({ from: timeBounds[0], to: timeBounds[timeBounds.length - 1] })}>{t('all')}</Button>
+    <Button type="button" variant="ghost" size="toolbar" disabled={priorResult} onClick={() => commitRange({ from: itemAt(timeBounds, 0), to: lastAt(timeBounds) })}>{t('all')}</Button>
   </div>;
   const localStateNote = m(nextAnalysis ? 'chartNextAnalysisNote' : 'chartLocalStateNote');
   const equipmentSet = urlSet && (!selection || xType !== 'time') && host.outputDimension === EQUIPMENT_SELECTION_DIMENSION ? urlSet.values : null;

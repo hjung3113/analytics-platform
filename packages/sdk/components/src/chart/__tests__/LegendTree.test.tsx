@@ -41,7 +41,7 @@ describe('LegendTree', () => {
     const onVisibleChange = vi.fn();
     render(tree({ visible, onVisibleChange }));
     fireEvent.click(screen.getByText('A'));
-    const next = onVisibleChange.mock.calls[0][0] as Set<string>;
+    const next = onVisibleChange.mock.calls[0]?.[0] as Set<string>;
     expect(next).not.toBe(visible);
     expect(visible).toEqual(before);
     expect(next).toEqual(new Set(ids.length === leaves.length ? ['b', 'a', 'unknown'] : [...before, ...leaves.slice(0, 3)]));
@@ -338,12 +338,12 @@ describe('LegendTree', () => {
     const onExpandedChange = vi.fn();
     const view = render(tree({ onExpandedChange }));
     fireEvent.keyDown(row('a'), { key: 'Enter' });
-    const next = onExpandedChange.mock.calls[0][0] as Set<string>;
+    const next = onExpandedChange.mock.calls[0]?.[0] as Set<string>;
     expect(next).toEqual(new Set(['a.1', 'a.1.x']));
     view.rerender(tree({ onExpandedChange, visible: new Set(leaves) }));
     expect(screen.queryByText('A1')).toBeNull();
     fireEvent.keyDown(row('a'), { key: 'Enter' });
-    expect(onExpandedChange.mock.calls[1][0]).not.toBe(next);
+    expect(onExpandedChange.mock.calls[1]?.[0]).not.toBe(next);
     expect(next).toEqual(new Set(['a.1', 'a.1.x']));
   });
 

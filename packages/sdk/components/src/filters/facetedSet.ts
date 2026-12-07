@@ -1,3 +1,4 @@
+import { itemAt } from '../itemAt';
 export interface FacetedSetFacet { id: string; label: string; /** Values without current item membership remain visible at a zero count. */ values?: readonly string[]; /** Selected unresolved values survive all-values normalization. */ preservePicks?: readonly string[]; /** Starts with no values selected; absence still means no filter. */ defaultSelection?: 'all' | 'none' }
 export interface FacetedSetItem { id: string; facets: Readonly<Record<string, string | readonly string[]>> }
 export interface FacetedSetValue {
@@ -11,7 +12,7 @@ export function facetValues(value: string | readonly string[] | undefined): read
 }
 
 export function rulePicks(rule: FacetedSetValue['rule'], facet: string): readonly string[] {
-  return Object.hasOwn(rule, facet) ? rule[facet] : [];
+  const picks = rule[facet]; return Object.hasOwn(rule, facet) && picks !== undefined ? picks : [];
 }
 
 /** Posting sets deduplicate multi-valued membership; rebuild only when items identity changes. */
@@ -59,7 +60,7 @@ export function sameFacetedRule(left: FacetedSetValue['rule'], right: FacetedSet
   return keys.length === Object.keys(right).length && keys.every(facet => {
     if (!Object.hasOwn(right, facet)) return false;
     const picks = new Set(right[facet]);
-    return picks.size === left[facet].length && left[facet].every(value => picks.has(value));
+    const own = left[facet]; return own !== undefined && picks.size === own.length && own.every(value => picks.has(value));
   });
 }
 
@@ -75,7 +76,7 @@ export function evaluateFacetedSet(index: FacetedSetIndex, rule: FacetedSetValue
   const failures = new Uint32Array(index.items.length);
   const matches: number[] = [];
   for (let item = 0; item < index.items.length; item++) {
-    for (const members of selected.values()) if (!members.has(item)) failures[item]++;
+    for (const members of selected.values()) if (!members.has(item)) { const count = failures[item]; if (count !== undefined) failures[item] = count + 1; }
     if (failures[item] === 0) matches.push(item);
   }
   const counts = new Map<string, Map<string, number>>();
