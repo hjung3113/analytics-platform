@@ -24,10 +24,11 @@ export function StaleBadge({ stale }: { stale: Stale | null | undefined }) {
   if (!stale) return null;
   return <div className="flex flex-wrap items-center gap-2 text-xs break-keep"><StatusBadge tone={stale.state === 'stale' ? 'warning' : 'neutral'}>{m.stale[stale.state][lang]}</StatusBadge>{stale.reasons.map(r => <span key={r}>{staleReason(r, lang)}</span>)}{stale.unknown.length ? <span className="text-text-muted">{tx(m.unknownPrefix(stale.unknown.map(r => staleReason(r, lang)).join(' · ')))}</span> : null}</div>;
 }
-export function comparisonFailureCode(data: unknown): keyof typeof m.read | undefined {
+/** The Validator error codes of the rerun comparison read; any other failed read keeps the generic message with Retry. */
+export function comparisonFailureCode(data: unknown): keyof typeof m.comparisonFailure | undefined {
   if (!data || typeof data !== 'object' || !('fieldErrors' in data) || !Array.isArray(data.fieldErrors)) return undefined;
   for (const field of data.fieldErrors) {
-    if (field && typeof field === 'object' && 'code' in field && typeof field.code === 'string' && Object.hasOwn(m.read, field.code)) return field.code as keyof typeof m.read;
+    if (field && typeof field === 'object' && 'code' in field && typeof field.code === 'string' && Object.hasOwn(m.comparisonFailure, field.code)) return field.code as keyof typeof m.comparisonFailure;
   }
   return undefined;
 }
@@ -35,13 +36,17 @@ export function ReadView<T>({ query, children, loading }: { query: ReadState<T>;
   const { tx } = useDatasetI18n();
   if (query.status === 'loading') return loading ?? <p role="status" className="text-sm text-text-secondary">{tx(m.loading)}</p>;
   const comparisonError = comparisonFailureCode(query.data);
-  if (query.status === 'error' && !query.denied && comparisonError) return <Callout tone="red" title={tx(m.read[comparisonError])}>{null}</Callout>;
+  if (query.status === 'error' && !query.denied && comparisonError) return <Callout tone="red" title={tx(m.comparisonFailure[comparisonError])}>{null}</Callout>;
   if (query.status === 'error') return <Callout tone="red" title={query.denied ? tx(m.read.denied) : tx(m.read.loadError)} action={<Button variant="secondary" size="toolbar" onClick={query.retry}>{tx(m.read.retry)}</Button>}>{null}</Callout>;
   if (!query.data) return <p role="status" className="text-sm text-text-secondary">{tx(m.read.notFound)}</p>;
   return children(query.data);
 }
-export function Choice({ label, value, onChange, options, disabled = false, fullWidth = false, visibleLabel = false, filter = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean; fullWidth?: boolean; visibleLabel?: boolean; filter?: boolean }) {
-  return <div className={fullWidth ? 'w-full' : filter ? 'w-28 shrink-0' : 'w-48 max-w-full'}>{visibleLabel ? <span className="mb-2 block text-sm">{label}</span> : null}<Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger density="compact" className="text-left" aria-label={label}><SelectValue placeholder={label} /></SelectTrigger><SelectContent>{options.map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent></Select></div>;
+/** Trigger width per language: English filter labels («Recently updated») and a run's date and state are longer than Korean. */
+const CHOICE_WIDTH = { filter: { ko: 'w-28 shrink-0', en: 'w-48 shrink-0' }, long: { ko: 'w-48 max-w-full', en: 'w-72 max-w-full' }, default: 'w-48 max-w-full' } as const;
+export function Choice({ label, value, onChange, options, disabled = false, fullWidth = false, visibleLabel = false, filter = false, long = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean; fullWidth?: boolean; visibleLabel?: boolean; filter?: boolean; long?: boolean }) {
+  const { lang } = useDatasetI18n();
+  const width = fullWidth ? 'w-full' : filter ? CHOICE_WIDTH.filter[lang] : long ? CHOICE_WIDTH.long[lang] : CHOICE_WIDTH.default;
+  return <div className={width}>{visibleLabel ? <span className="mb-2 block text-sm">{label}</span> : null}<Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger density="compact" className="text-left" aria-label={label}><SelectValue placeholder={label} /></SelectTrigger><SelectContent>{options.map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent></Select></div>;
 }
 export function Pager({ page, total, size = 25, onChange, showCount = true }: { page: number; total: number; size?: number; onChange(page: number): void; showCount?: boolean }) {
   const { tx } = useDatasetI18n();

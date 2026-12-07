@@ -122,7 +122,10 @@ export const datasetMessages = {
     loadError: { ko: '데이터를 불러오지 못했습니다.', en: 'Could not load data.' },
     retry: { ko: '다시 시도', en: 'Retry' },
     notFound: { ko: '항목을 찾을 수 없거나 읽을 수 없습니다.', en: 'Item not found or unreadable.' },
-    /** Validator error codes of the rerun comparison read. */
+  },
+
+  /** Validator error codes of the rerun comparison read; a Retry cannot fix them. */
+  comparisonFailure: {
     same_run: { ko: '같은 실행은 비교할 수 없습니다. 다른 실행을 선택해 주세요.', en: 'The same run cannot be compared with itself. Select another run.' },
     revision_mismatch: { ko: '데이터셋 Revision이 다른 실행은 비교할 수 없습니다. 같은 Revision의 실행을 선택해 주세요.', en: 'Runs of different dataset Revisions cannot be compared. Select a run of the same Revision.' },
   },

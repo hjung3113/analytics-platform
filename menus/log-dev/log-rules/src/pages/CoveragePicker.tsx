@@ -69,16 +69,18 @@ export function CoveragePicker({ modelId, softwareId, onChange }: { modelId: str
   const models = useModelOptions();
   const software = useSoftwareOptions(modelId);
   const { lang } = useI18n();
-  const [picked, setPicked] = useState<ComboboxOption | null>(null);
+  // The chosen row is kept as server data, so a retained option is labelled in the language of this render, not of the choice.
+  const [picked, setPicked] = useState<ModelOption | null>(null);
   const modelRows: ComboboxOption[] = models.rows.map(row => ({ value: row.id, label: modelLabel(row, lang) }));
-  const modelOptions = modelId && !models.rows.some(o => o.id === modelId) ? [picked?.value === modelId ? picked : { value: modelId, label: modelId }, ...modelRows] : modelRows;
+  const retained: ComboboxOption | null = modelId && !models.rows.some(o => o.id === modelId) ? picked?.id === modelId ? { value: picked.id, label: modelLabel(picked, lang) } : { value: modelId, label: modelId } : null;
+  const modelOptions = retained ? [retained, ...modelRows] : modelRows;
   const softwareOptions: ComboboxOption[] = [{ value: MODEL_BASE, label: m.modelBasisOption[lang] }, ...(softwareId && !software.rows.some(o => o.id === softwareId) ? [{ value: softwareId, label: softwareId }] : []), ...software.rows.map(row => ({ value: row.id, label: softwareLabel(row, lang) }))];
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
     <div className="flex min-w-0 items-center gap-2">
       <FieldLabel htmlFor="coverage-model">{m.model[lang]}</FieldLabel>
       {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
       <Combobox id="coverage-model" className="h-8 w-80 bg-surface-sunken px-2.5 py-0" options={modelOptions} value={modelId} filterOptions={false} onSearchChange={models.setSearch}
-        onChange={next => { setPicked(modelOptions.find(o => o.value === next) ?? null); onChange({ modelId: next, softwareId: null }); }}
+        onChange={next => { setPicked(models.rows.find(o => o.id === next) ?? null); onChange({ modelId: next, softwareId: null }); }}
         placeholder={m.selectModel[lang]} searchPlaceholder={m.searchModel[lang]} listboxLabel={m.modelList[lang]}
         {...(models.hasMore ? { footerText: m.partialList[lang] } : {})}
         emptyText={models.loading ? m.loading[lang] : models.failed ? m.couldNotLoad[lang] : m.noResults[lang]} />

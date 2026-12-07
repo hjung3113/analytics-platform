@@ -4,6 +4,8 @@ import type { Dataset, Page, ScreenProps } from './contracts';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { Choice, Pager, ReadView, TAG_LABEL, pageSummary } from './presentation';
 import { datasetMessages as m, useDatasetI18n } from './messages';
+/** Initial column widths per language; the English cell «Normal · Regression» and header «Latest Revision» are longer than Korean. */
+const COL_SIZE = { tags: { ko: 150, en: 190 }, revision: { ko: 110, en: 140 } } as const;
 
 export function DatasetsScreen(props: ScreenProps) {
   const format = useFeatureTime();
@@ -19,9 +21,9 @@ export function DatasetsScreen(props: ScreenProps) {
   const anyModel = tx(m.anyModel);
   const table = (data: Page<Dataset>, loading = false, failed = false) => props.ui.table({ title: tx(m.listTitle), rows: data.rows, loading, filterKey: JSON.stringify([q, page, status, sort]), search, summary: loading ? tx(m.loading) : failed ? tx(m.couldNotLoad) : pageSummary(data.total, page, lang), preferenceKey: 'log-datasets-list', fill: true, pagination: <Pager showCount={false} page={page} total={data.total} onChange={setPage} />, rowAction: { label: r => tx(m.openName(r.name)), open: r => props.navigate(r.id) }, columns: [
     { id: 'name', header: tx(m.colName), size: 230, sortable: false, cell: r => <div className="flex min-w-0 items-center gap-2">{props.ui.cellLink({ datasetId: r.id, children: r.name })}{r.synthetic ? <StatusBadge tone="neutral">{tx(m.synthetic)}</StatusBadge> : null}</div>, exportValue: r => r.name },
-    { id: 'tags', header: tx(m.colTags), size: 150, sortable: false, cell: r => <span className="truncate">{r.scenarioTags.map(t => TAG_LABEL[t]?.[lang] ?? t).join(' · ') || none}</span>, exportValue: r => r.scenarioTags.join(', ') },
+    { id: 'tags', header: tx(m.colTags), size: COL_SIZE.tags[lang], sortable: false, cell: r => <span className="truncate">{r.scenarioTags.map(t => TAG_LABEL[t]?.[lang] ?? t).join(' · ') || none}</span>, exportValue: r => r.scenarioTags.join(', ') },
     { id: 'models', header: tx(m.colModels), size: 180, sortable: false, cell: r => <span className="truncate">{r.modelIds.join(' · ') || anyModel}</span>, exportValue: r => r.modelIds.join(', ') || anyModel },
-    { id: 'revision', header: tx(m.colLatestRevision), size: 110, sortable: false, cell: r => r.latestRevisionSeq === null ? none : `r${r.latestRevisionSeq}`, exportValue: r => r.latestRevisionSeq },
+    { id: 'revision', header: tx(m.colLatestRevision), size: COL_SIZE.revision[lang], sortable: false, cell: r => r.latestRevisionSeq === null ? none : `r${r.latestRevisionSeq}`, exportValue: r => r.latestRevisionSeq },
     { id: 'owner', header: tx(m.colOwner), size: 100, sortable: false, cell: r => r.owner.displayName || tx(m.nameUnavailable), exportValue: r => r.owner.displayName },
     { id: 'updatedAt', header: tx(m.colUpdated), size: 170, sortable: false, cell: r => <FeatureTimestamp at={r.updatedAt} notation="list" />, exportValue: r => format.list(r.updatedAt) },
   ] });

@@ -98,7 +98,7 @@ export const rulesMessages = {
   noPreviousRevision: { ko: '비교할 이전 Revision이 없습니다.', en: 'No previous Revision to compare.' },
   added: (count: number) => ({ ko: `추가 ${count}개`, en: `${count} added` }),
   removed: (count: number) => ({ ko: `제거 ${count}개`, en: `${count} removed` }),
-  supportChanged: (count: number) => ({ ko: `지원 변경 ${count}개`, en: `${count} support changes` }),
+  supportChanged: (count: number) => ({ ko: `지원 변경 ${count}개`, en: `${count} support change${count === 1 ? '' : 's'}` }),
   changeListsTruncated: { ko: '각 변경 목록은 최대 500개까지 표시합니다. 개수는 전체 변경 기준입니다.', en: 'Each change list shows up to 500 items. Counts cover all changes.' },
   ruleSetMissingTitle: { ko: 'RuleSet을 찾을 수 없습니다', en: 'RuleSet not found' },
   detail: { ko: '상세', en: 'Detail' },

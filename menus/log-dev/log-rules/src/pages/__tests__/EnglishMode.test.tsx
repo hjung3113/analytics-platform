@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Ruler } from 'lucide-react';
 import { groupId, spaceId, type ApiResponse } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -24,6 +24,7 @@ const setDetail = { ruleSetKey: 'core', sourceSystem: 'validator', validatorVers
 const registry = createRegistry({ spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-rules' }], groups: [{ id: groupId('logRules'), label: { ko: '기준', en: 'Rules' }, icon: Ruler, space: spaceId('logDev') }], menus: [...manifests, { ...manifests[0]!, id: 'log-knowledge-spec', path: '/log/knowledge/models/:modelId/spec', pageKeys: ['module', 'event', 'software', 'returnTo'], repeatedPageKeys: [], hiddenPageKeys: [], contextResetKeys: [], primary: false }] });
 const ok = (value: unknown) => ({ outcome: 'ok', data: value, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 let data: CoverageData | null = coverage;
+const searchedModel = { id: '00000003-0000-4000-8000-000000000009', code: 'MX-9', name: 'Retired tool', vendorName: 'ACME', active: false };
 // One session per adapter: `session()` is a store snapshot, a fresh object per read loops the provider.
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session, menuQuery: async req => {
@@ -34,6 +35,8 @@ const adapter = testAdapter({ session: () => session, menuQuery: async req => {
   if (req.endpoint === 'logRules.ruleSetDetail') return ok(setDetail);
   if (req.endpoint === 'logRules.coverage') return ok(data);
   if (req.endpoint === 'logRules.coverageSummary') return ok({ rows: [{ modelId, computable: true, counts: coverage.counts, coverageDigest: 'coverage-digest' }] });
+  // A server search answers rows the unfiltered first page does not hold (C1).
+  if (req.endpoint === 'logRules.modelOptions' && (req.params as { q?: string | null }).q) return ok({ rows: [searchedModel], total: 1, page: 0, pageSize: 20 });
   if (req.endpoint === 'logRules.modelOptions') return ok({ rows: [{ id: modelId, code: 'MX-1', name: 'Etch tool', vendorName: 'ACME', active: true }, { id: 'other', code: 'MX-2', name: '', vendorName: '', active: false }], total: 2, page: 0, pageSize: 20 });
   if (req.endpoint === 'logRules.softwareOptions') return ok({ rows: [{ id: softwareId, versionLabel: '2.1', name: '', active: true }] });
   return ok(null);
@@ -57,9 +60,10 @@ function assertNoHangulUi() {
   expect(HANGUL.test(document.title)).toBe(false);
   expect(leaks).toEqual([]);
 }
+let storage: ReturnType<typeof memoryStorage>;
 let restore: () => void;
 beforeEach(() => {
-  const storage = memoryStorage();
+  storage = memoryStorage();
   storage.setItem('platform:lang', 'en');
   vi.stubGlobal('localStorage', storage);
   data = coverage;
@@ -120,7 +124,7 @@ describe('validation rules screens in English mode (#3761)', () => {
     expect(within(history).getByText('No previous Revision to compare.')).toBeTruthy();
     expect(within(history).getByText('1 added')).toBeTruthy();
     expect(within(history).getByText('1 removed')).toBeTruthy();
-    expect(within(history).getByText('1 support changes')).toBeTruthy();
+    expect(within(history).getByText('1 support change')).toBeTruthy();
     assertNoHangulUi();
   });
   it('asks to choose a model on the coverage tab', async () => {
@@ -216,8 +220,28 @@ describe('dataset routes in English mode (#3761)', () => {
     expect(await screen.findByRole('tablist', { name: 'Test dataset detail tabs' })).toBeTruthy();
     for (const name of ['Overview', 'Revision', 'Baseline', 'Regression runs', 'Comparison']) expect(screen.getByRole('tab', { name })).toBeTruthy();
     expect(screen.getAllByRole('link', { name: 'Test datasets' })).toHaveLength(1);
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(breadcrumb).getAllByText('Test datasets')).toHaveLength(1);
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Baseline' }), { button: 0, ctrlKey: false });
     expect(await screen.findByText('No draft · No Baseline is registered for this Revision.')).toBeTruthy();
+    assertNoHangulUi();
+  });
+  it('relabels a selected model that is off the first page after a live language switch', async () => {
+    storage.setItem('platform:lang', 'ko');
+    function Switch() { const { setLang } = useI18n(); return <button type="button" onClick={() => setLang('en')}>switch</button>; }
+    window.history.replaceState(null, '', `/logDev/log-rules?v=1&tab=coverage`);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><Switch /><RulesScreen params={{}} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(document.body.textContent).not.toContain('불러오는 중'));
+    const picker = screen.getByRole('combobox', { name: '모델' }) as HTMLElement;
+    fireEvent.focus(picker);
+    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    const search = await screen.findByPlaceholderText("모델 코드·이름 검색");
+    fireEvent.change(search, { target: { value: 'Retired' } });
+    await waitFor(() => expect(screen.queryByRole('listbox')?.textContent).not.toContain('Etch tool'));
+    fireEvent.click(screen.getByRole('option', { name: 'Retired tool · ACME (비활성)' }));
+    await waitFor(() => expect(picker.textContent).toBe('Retired tool · ACME (비활성)'));
+    fireEvent.click(screen.getByRole('button', { name: 'switch' }));
+    expect(picker.textContent).toBe('Retired tool · ACME (Inactive)');
     assertNoHangulUi();
   });
 });

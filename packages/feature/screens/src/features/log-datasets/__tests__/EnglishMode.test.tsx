@@ -220,6 +220,16 @@ describe('dataset screens in English mode (#3761)', () => {
     expect(revisionMismatch.getByText(/Runs of different dataset Revisions cannot be compared/)).toBeTruthy();
     assertNoHangulUi();
   });
+  it.each(['same_run', 'revision_mismatch'])('explains the comparison code %s without an ineffective Retry', code => {
+    const view = mount(<ReadView query={{ status: 'error', data: { fieldErrors: [{ path: ['toRunId'], code }] }, retry: vi.fn() }}>{() => null}</ReadView>);
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+    view.unmount();
+  });
+  it.each(['denied', 'loadError', 'retry', 'notFound', 'unknown_code'])('keeps the Retry for a failed read whose code is the UI message key %s', code => {
+    mount(<ReadView query={{ status: 'error', data: { fieldErrors: [{ path: ['toRunId'], code }] }, retry: vi.fn() }}>{() => null}</ReadView>);
+    expect(screen.getByText('Could not load data.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
   it.each([
     ['the run limit', { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['suiteId'], code: 'suite.run_limit' }] }, 'The limit of 3 concurrent runs was reached. Request again after the running requests finish.'],
     ['a conflict', { outcome: 'conflict', data: null, version: '1', fieldErrors: [] }, 'Another change was saved first. Check the latest content and write again.'],
