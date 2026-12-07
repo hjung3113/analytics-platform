@@ -3565,6 +3565,19 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.10)(happy-dom@20.14.6)(jsdom@26.1.0)(vite@8.4.1(@types/node@26.6.10)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
+  tooling/menu-spec:
+    dependencies:
+      micromark:
+        specifier: 4.0.3
+        version: 4.0.3
+    devDependencies:
+      '@ap/eslint-config':
+        specifier: workspace:*
+        version: link:../eslint
+      eslint:
+        specifier: ^10.16.0
+        version: 10.16.0(jiti@2.7.0)
+
   tooling/storybook:
     devDependencies:
       '@ap/components':

@@ -1,10 +1,10 @@
 // Menu spec status (#3768): reads one menu spec (`menus/<system>/<group>/docs/<menu>.md`, format owned by
 // docs/design/menu-dev-flow.md §4, skeleton docs/templates/menu-spec.md) and prints one line: the next stage, the empty stage
-// sections and the malformed ones, then one indented line per format error. Node builtins only, no network.
+// sections and the malformed ones, then one indented line per format error. Parsing is local.
 //
-//   node tooling/scripts/menu-spec-status.mjs <spec.md> [...]     (pnpm menu:status <spec.md>)
-//   node tooling/scripts/menu-spec-status.mjs --all               every spec under menus/*/*/docs/ (CI)
-//   node tooling/scripts/menu-spec-status.mjs --self-test
+//   node tooling/menu-spec/menu-spec-status.mjs <spec.md> [...]     (pnpm menu:status <spec.md>)
+//   node tooling/menu-spec/menu-spec-status.mjs --all               every spec under menus/*/*/docs/ (CI)
+//   node tooling/menu-spec/menu-spec-status.mjs --self-test
 //
 // Exit status: 0 = every spec is well-formed (empty stage sections are warnings: they only decide the next stage),
 // 1 = at least one format error, 2 = usage error, an unreadable file, or `--all` finding no spec.
@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse, postprocess, preprocess } from 'micromark';
 
 /** Stage sections in order, with the decision-ID prefixes each may hold. `P` is the panel-build stage (own skill), before 4. */
 export const STAGES = [
@@ -51,31 +52,34 @@ function sourceError(kind, value) {
   return null;
 }
 
-/** Drop HTML comments and fenced blocks, keeping line numbers (the template's guidance lives in comments). */
+/** Read spec lines outside literal Markdown, preserving source lines and inline values. */
 function visibleLines(text) {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  let fence = null;
-  let inComment = false;
-  return lines.map((line) => {
-    const marker = inComment ? null : /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence !== null) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && /^[ \t]*$/.test(marker[2])) fence = null;
-      return '';
-    }
-    if (marker && (marker[1][0] === '~' || !marker[2].includes('`'))) {
-      fence = marker[1];
-      return '';
-    }
-    if (!inComment && !line.includes('<!--')) return line;
-    return line.split(/(<!--|-->)/).map((part) => {
-      if (!inComment && part === '<!--') inComment = true;
-      else if (inComment && part === '-->') {
-        inComment = false;
-        return '';
-      }
-      return inComment ? '' : part;
-    }).join('');
-  });
+  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const events = postprocess(parse().document().write(preprocess()(source, undefined, true)));
+  const prose = [];
+  const values = [];
+  let offset = 0;
+  for (const [event, token] of events) {
+    if (event !== 'enter' || token.start.offset < offset) continue;
+    const { type, start, end } = token;
+    const inline = type === 'codeText';
+    const html = type === 'htmlFlow' || type === 'htmlText';
+    const comment = html && source.startsWith('<!--', start.offset);
+    if (!inline && !comment && type !== 'codeFenced' && type !== 'codeIndented') continue;
+
+    const prefix = source.slice(offset, start.offset);
+    const literal = source.slice(start.offset, end.offset);
+    const newlines = literal.replace(/[^\n]/g, '');
+    prose.push(prefix, newlines);
+    // A code span can be a value (e.g. the menu ID), but its continuation lines
+    // cannot introduce fields. Preserve indentation up to the end of the span.
+    const value = inline ? literal.replace(/\n[\s\S]*/, (rest) => rest.replace(/[^\n]/g, ' ')) : newlines;
+    values.push(prefix, value);
+    offset = end.offset;
+  }
+  const tail = source.slice(offset);
+  const proseLines = [...prose, tail].join('').split('\n');
+  return [...values, tail].join('').split('\n').map((line, index) => proseLines[index].trim() ? line : '');
 }
 
 /** The visible header ends at the first level-two heading, including an unrecognized one. */
@@ -304,7 +308,7 @@ function main(args) {
     return run(specs.map((path) => relative(process.cwd(), path)));
   }
   if (args.length === 0 || args.some((arg) => arg.startsWith('-'))) {
-    console.error('usage: node tooling/scripts/menu-spec-status.mjs <spec.md> [...] | --all | --self-test');
+    console.error('usage: node tooling/menu-spec/menu-spec-status.mjs <spec.md> [...] | --all | --self-test');
     return 2;
   }
   return run(args);
@@ -384,6 +388,8 @@ function selfTest() {
     ['결과 line outside stages 5–7', spec({ 4: '- 결과: PR #1' }), 1, '4'],
     ['empty 결과 line', spec({ 6: '- 결과: ' }), 1, '6'],
     ['decision examples in a fence or comment are ignored', spec({ 1: `${filled[1]}\n\`\`\`\n- **Z1** 예시\n\`\`\`\n<!-- - **Z2** 예시 -->` }), 0, null],
+    ['an indented code block does not add a decision field', spec({ 1: `${filled[1]}\n\n        - 이유:` }), 0, null],
+    ['a multiline inline code span does not add a header field', spec().replace('시각 출력: artifact', '시각 출력: artifact\n\n설명: `예시\n시각 출력: invalid\n`'), 0, null],
   ];
   const failures = [];
   for (const [name, text, wantErrors, wantNext] of cases) {
@@ -393,6 +399,10 @@ function selfTest() {
     if ((result.next?.token ?? null) !== wantNext) failures.push(`${name}: expected next ${wantNext}, got ${result.next?.token ?? null}`);
   }
   const checks = [];
+  const literalCommentOpener = spec().replace('메뉴:', '설명: `<!--` 예시\n\n메뉴:');
+  const direct = checkSpec(literalCommentOpener);
+  checks.push(['inline code with a literal comment opener preserves direct validation',
+    direct.errors.length === 0 && direct.next === null, `got ${JSON.stringify(direct.errors)}`]);
   const proposalCount = checkSpec(spec()).proposals;
   checks.push(['proposal count', proposalCount === 2, `expected 2, got ${proposalCount}`]);
   const line = summaryLine('x.md', checkSpec(spec({ 3: emptyLayers, 5: '' })));
@@ -445,6 +455,12 @@ function selfTest() {
     const mixedFences = findSpecs(dir);
     checks.push(['cli --all ignores malformed examples inside mixed fences',
       mixedFences.length === 2 && cli(['--all']) === 0, `found ${mixedFences.map((path) => relative(dir, path)).join(', ')}`]);
+    const firstSpec = join('menus', 'sys', 'grp', 'docs', 'x-menu.md');
+    writeFileSync(join(dir, firstSpec), literalCommentOpener);
+    const inlineCode = spawnSync(process.execPath, [self, '--all'], { cwd: dir, encoding: 'utf8' });
+    checks.push(['cli --all checks both valid specs when inline code contains a literal comment opener',
+      inlineCode.status === 0 && inlineCode.stdout.includes(`${firstSpec}: `) && inlineCode.stdout.includes(`${badSpec}: `),
+      `exit ${inlineCode.status}\n${inlineCode.stdout}`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
