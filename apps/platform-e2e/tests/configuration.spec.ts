@@ -338,6 +338,23 @@ test.describe('Configuration Context round trip with HW Time (#3485)', () => {
     }).toPass();
     await evidence(page, testInfo, 'configuration-context-returned-to-hw-time');
   });
+
+  test('smoke check: keeps the target dialog visible after navigating to HW Time (#3723)', async ({ page }) => {
+    const TARGET_DIALOG_HOLD_MS = 1_500;
+    await signInAs(page, 'engineer');
+    await open(page, '&lineNames=L2&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0105', BASE);
+    await railSection(page, '동작시간분석').click();
+    await expect(page).toHaveURL(/\/mars\/hw-time\?/);
+    const bar = queryBar(page);
+    const editor = queryEditor(page, bar);
+    const dialog = page.getByRole('dialog', { name: '대상', exact: true });
+    const fixedSummary = editor.getByRole('button', { name: '대상 고정 2대', exact: true });
+    await expandQueryBar(page, bar);
+    await fixedSummary.click();
+    await expect(dialog).toBeVisible();
+    await page.waitForTimeout(TARGET_DIALOG_HOLD_MS);
+    await expect(dialog).toBeVisible();
+  });
 });
 
 async function saveConfigurationView(page: Page, name: string) {
@@ -440,8 +457,14 @@ async function revertConfigurationView(page: Page) {
   await expandQueryBar(page);
   await queryEditor(page).getByRole('button', { name: '저장', exact: true }).click();
   await page.getByRole('menuitem', { name: '저장본으로 되돌리기', exact: true }).click();
-  const editor = page.getByRole('dialog', { name: '조회 조건', exact: true });
-  if (await editor.isVisible()) await page.keyboard.press('Escape');
+  const bar = queryBar(page);
+  const collapse = bar.getByRole('button', { name: '조회 조건 접기', exact: true });
+  const expand = bar.getByRole('button', { name: '조회 조건 펼치기', exact: true });
+  await expect(async () => {
+    if (await expand.isVisible()) return;
+    await collapse.click({ timeout: 2_000 });
+    await expect(expand).toBeVisible({ timeout: 2_000 });
+  }).toPass();
 }
 
 test.describe('Configuration equipment axis', () => {

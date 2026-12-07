@@ -14,7 +14,8 @@ async function contextEditor(page: Page, name: string) {
   if (await bar.getAttribute('data-query-bar') !== null) {
     await expandQueryBar(page, bar);
     return { locator: queryEditor(page, bar).getByRole('button', { name }), close: async () => {
-      if (await page.getByRole('dialog', { name: '조회 조건', exact: true }).isVisible()) await page.keyboard.press('Escape');
+      await bar.getByRole('button', { name: '조회 조건 접기', exact: true }).click();
+      await expect(bar.getByRole('button', { name: '조회 조건 펼치기', exact: true })).toBeVisible();
     } };
   }
   const editor = await liveContextEditor(page, bar);
