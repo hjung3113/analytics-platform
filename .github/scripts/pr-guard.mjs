@@ -14,7 +14,9 @@
 //           an open release: any `.planning/releases/v<semver>.md` on the base branch whose `v<semver>` tag does not exist yet (#3377; two
 //           releases overlap until the older one is tagged, so the scope is the union of their sections) → fails unless the PR carries
 //           `owner-ok:scope`. A PR whose head adds numbers to any open release's section needs the same label. No untagged release file or
-//           no `## 범위` section in any of them → fails (the owner picks the scope first).
+//           no `## 범위` section in any of them → fails (the owner picks the scope first). Exempt: a PR whose only changed file is
+//           `tooling/sdk/previous-bundle.json` (the SDK upgrade-gate pin, which runs after the tag when no release is open; owner 2026-12-07, #3732);
+//           the row says so. Any second file puts the PR back under the check.
 //   budget  raising either number in .github/ci-budget.json requires the ci-budget-ok label; deletion or invalid values always fail.
 //   menu    editing a menus/<system>/<group> or platform/<feature> "version" line or CHANGELOG.md fails unless that PR also deletes one
 //           changes/<issue>.md of the same menu (the release fold). An added, removed or unedited moved menu and an ap.sdk-only
@@ -42,6 +44,8 @@ export const MAX_FILES = 40;
 export const MAX_PUSHES = 3;
 export const SIZE_LABEL = 'owner-ok:size';
 export const SCOPE_LABEL = 'owner-ok:scope';
+// The SDK upgrade-gate pin PR (lead.md §Slice close 5) runs after the release tag, when no release is open (#3732).
+export const PIN_FILE = 'tooling/sdk/previous-bundle.json';
 export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|\/__snapshots__\/|\.snap$|^tooling\/sdk\/api\/|^packages\/sdk\/CHANGELOG\.md$|^packages\/sdk\/contract-schemas\/schemas\/[^/]+\.json$|^apps\/platform-api\/migrations\/meta\/\d+_snapshot\.json$)/;
 const ROUND_LINE = /^[ \t]*Round cap:[ \t]*(\S.*)$/m;
 // Fix commits name the review round they answer; round 2 is the last reviewed one (PROFILE §Review rounds).
@@ -193,8 +197,14 @@ export function scopeBaseRef(pr) {
   return pr.base.ref;
 }
 
-export function scopeVerdict({ closes, baseScope, headScope, labels }) {
+/** True when the PR's one changed file is the SDK upgrade-gate pin, modified in place: that PR has no release scope to be in. */
+export function isUpgradePinOnly(files) {
+  return files.length === 1 && files[0].filename === PIN_FILE && files[0].status === 'modified' && !files[0].previous_filename;
+}
+
+export function scopeVerdict({ closes, baseScope, headScope, labels, pinOnly = false }) {
   const waived = labels.includes(SCOPE_LABEL);
+  if (pinOnly) return { closes, missing: [], grew: [], noSection: false, waived, pinOnly, ok: true };
   if (baseScope === null) return { closes, missing: closes, grew: [], noSection: true, waived, ok: waived };
   const missing = closes.filter((n) => !baseScope.has(n));
   const grew = headScope ? [...headScope].filter((n) => !baseScope.has(n)) : [];
@@ -221,7 +231,7 @@ export function summarize({ size, rounds, scope, budget, labelEvents, releaseFil
   const rows = [
     `| size | ${mark(size.ok)} | ${size.lines} lines, ${size.files} files (cap ${MAX_LINES}/${MAX_FILES}; ${size.excluded} generated/snapshot/lockfile/release-mechanical excluded)${size.waived ? (labelsNote(size)) : ''} |`,
     `| rounds | ${mark(rounds.ok)} | ${rounds.pushes} pushes (cap ${MAX_PUSHES} without an answer)${rounds.answer ? `, Round cap: ${rounds.answer}` : rounds.over ? ', no `Round cap:` line in the PR body' : ''}${rounds.lateFixes?.length ? `; fix after review round 2${DECIDER.test(rounds.answer ?? '') ? '' : ' needs \`Round cap: lane|lead — …\`'}: ${rounds.lateFixes.map((t) => `«${t.replaceAll('|', '\\|')}»`).join(', ')}` : ''} |`,
-    `| scope | ${mark(scope.ok)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''} |`,
+    `| scope | ${mark(scope.ok)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.pinOnly ? `exempt: the PR changes only \`${PIN_FILE}\` (SDK upgrade-gate pin), so no release scope applies` : scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''} |`,
   ];
   if (docs) {
     const off = {
@@ -384,6 +394,19 @@ function selfTest() {
   assert.equal(scopeVerdict({ closes: [2529], baseScope: null, headScope: null, labels: [] }).ok, false, 'no section fails closed');
   assert.equal(scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [] }).ok, false, 'no section fails even without an issue');
   assert.equal(scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [SCOPE_LABEL] }).ok, true);
+  // SDK upgrade-gate pin: a PR whose only changed file is tooling/sdk/previous-bundle.json needs no release scope (#3732)
+  const pinFile = { filename: PIN_FILE, status: 'modified', additions: 3, deletions: 3 };
+  assert.equal(isUpgradePinOnly([pinFile]), true);
+  assert.equal(isUpgradePinOnly([pinFile, { filename: 'README.md', status: 'modified', additions: 1, deletions: 0 }]), false, 'one more file and the scope check applies again');
+  assert.equal(isUpgradePinOnly([]), false);
+  assert.equal(isUpgradePinOnly([{ ...pinFile, status: 'removed' }]), false, 'deleting the pin file is no pin');
+  assert.equal(isUpgradePinOnly([{ ...pinFile, filename: 'tooling/sdk/other.json' }]), false);
+  const noRelease = { closes: [], baseScope: null, headScope: null, labels: [] };
+  assert.equal(scopeVerdict({ ...noRelease, pinOnly: true }).ok, true, 'no open release and a pin-only PR passes');
+  assert.equal(scopeVerdict({ ...noRelease, pinOnly: false }).ok, false, 'the same PR with another file still fails closed');
+  assert.equal(scopeVerdict({ closes: [2600], baseScope: base, headScope: base, labels: [], pinOnly: true }).ok, true);
+  assert.match(summarize({ ...guardBaseFor([]), scope: scopeVerdict({ ...noRelease, pinOnly: true }) }), /\| scope \| ok \| closes nothing; exempt: the PR changes only `tooling\/sdk\/previous-bundle\.json`/);
+  assert.match(summarize({ ...guardBaseFor([]), scope: scopeVerdict({ ...noRelease, pinOnly: false }) }), /\| scope \| FAIL \| .*no `## 범위`/);
   // summary renders every row
   const text = summarize({ size: sizeVerdict([f('a.ts', 401, 0)], []), rounds: roundsVerdict(4, ''), scope: scopeVerdict({ closes: [1], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] });
   assert.match(text, /\| size \| FAIL \| 401 lines/);
@@ -506,7 +529,7 @@ async function main() {
   const docs = docsVerdict({ body: pr.body, createdAt: pr.created_at, since: docsFrom.merged_at, startClosed: docsFrom.state === 'closed' });
   const size = sizeVerdict(files, labels, pr.body);
   const rounds = roundsVerdict(runs.length, pr.body, commits.map((c) => c.commit.message.split('\n')[0]));
-  const scope = scopeVerdict({ closes: closingIssues(pr.title, pr.body), baseScope: unionScope(baseTexts), headScope: unionScope(headTexts), labels });
+  const scope = scopeVerdict({ closes: closingIssues(pr.title, pr.body), baseScope: unionScope(baseTexts), headScope: unionScope(headTexts), labels, pinOnly: isUpgradePinOnly(files) });
   const menuChangelog = menuChangelogVerdict(files);
   const text = summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs });
   console.log(text);
@@ -563,7 +586,7 @@ function local(argv) {
   const docs = docsVerdict({ body, createdAt: new Date().toISOString(), since: '1970-01-01T00:00:00Z' });
   const size = sizeVerdict(files, labels, body);
   const rounds = roundsVerdict(0, body, titles);
-  const scope = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts('HEAD')), labels });
+  const scope = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts('HEAD')), labels, pinOnly: isUpgradePinOnly(files) });
   const menuChangelog = menuChangelogVerdict(files);
   console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFiles, menuChangelog, docs }));
   if (!bodyFile) console.error('pr-guard --local: no --body-file, so the Size, Round cap and 고친 문서 lines were read from an empty body');

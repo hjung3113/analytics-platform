@@ -2,9 +2,11 @@ name: Release assets
 
 # Builds and checks the assets of an `sdk-vX.Y.Z` Release from the tag SHA, dry run by default (#2964, ADR-0143).
 # `gh workflow run release-assets.yml -f tag_sha=<full SHA> -f version=X.Y.Z [-f upload=true]`.
-# The job `sdk` only reads the repository and keeps the built assets as a workflow artifact. The job `upload` runs only when
-# the input `upload` is true AND the repository variable `RELEASE_ASSET_UPLOAD` is `enabled`; it alone may write the Release,
-# and tooling/sdk/release-assets.mjs refuses an asset name that is already on the Release (never --clobber).
+# The job `sdk` only reads the repository, builds and checks the assets once and keeps them as a workflow artifact. The job `upload`
+# runs only when the input `upload` is true AND the repository variable `RELEASE_ASSET_UPLOAD` is `enabled`; it alone may write the
+# Release. It builds nothing: it downloads that artifact and uploads those exact bytes (`release-assets.mjs --from`, which checks the
+# asset set again), so the bytes that were checked are the bytes that go up (#3726). tooling/sdk/release-assets.mjs refuses an asset
+# name that is already on the Release (never --clobber).
 on:
   workflow_dispatch:
     inputs:
@@ -73,16 +75,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag_sha }}
-      - uses: pnpm/action-setup@v6
+      # The script and the modules it imports use Node builtins only, so this job installs no dependencies.
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Build, check and upload the assets
+      # The artifact holds `release-assets/` and `release-assets-schemas/` (their common parent is the runner temp directory).
+      - name: Download the checked assets
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-v${{ inputs.version }}-assets
+          path: ${{ runner.temp }}
+      - name: Check the downloaded assets again and upload them
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_SHA: ${{ inputs.tag_sha }}
-          RELEASE_OUT: ${{ runner.temp }}/release-assets
-        run: node tooling/sdk/release-assets.mjs --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --out "$RELEASE_OUT" --upload
+          RELEASE_FROM: ${{ runner.temp }}/release-assets
+        run: node tooling/sdk/release-assets.mjs --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --from "$RELEASE_FROM" --upload

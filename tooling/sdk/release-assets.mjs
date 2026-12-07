@@ -1,11 +1,13 @@
 // Builds and checks the assets of an `sdk-vX.Y.Z` GitHub Release, and uploads them only with --upload (#2964, ADR-0143).
-// Usage: node tooling/sdk/release-assets.mjs --version X.Y.Z --sha <full tag SHA> --out <dir> [--upload]
+// Usage: node tooling/sdk/release-assets.mjs --version X.Y.Z --sha <full tag SHA> (--out <dir> | --from <dir>) [--upload]
 //
 // Runs from a detached checkout of the tag SHA (HEAD must equal --sha, the tree must be clean) and, in order, stopping at the
 // first failure with the step named: `sdk:pack` → `sdk:schemas` → sdk-kit → sdk-kit-check → the asset set. It asserts that
 // --out holds exactly the nine tarballs, ap-start-kit-<version>.tgz and SHA256SUMS, that <out>-schemas holds exactly
 // contract-schemas-<version>.tgz and SHA256SUMS-schemas, and that every checksum line matches its file.
-// --out must be outside the repository. Without --upload it prints the `gh release upload` command it would run (dry run,
+// --out must be outside the repository. With --from <dir> in place of --out nothing is built: <dir> (and <dir>-schemas) hold assets an
+// earlier run built and checked, and the checkout check, the asset-set assertion and the upload run on exactly those bytes (#3726;
+// the workflow's `upload` job downloads the `sdk` job's artifact and passes it here, so one dispatch builds once). Without --upload it prints the `gh release upload` command it would run (dry run,
 // exit 0). With --upload it requires the Release to exist, refuses an asset of a name that is already on it (never
 // --clobber), then uploads.
 import { spawnSync } from 'node:child_process';
@@ -36,21 +38,24 @@ export function parseArgs(argv) {
     const flag = argv[i];
     if (flag === '--upload') {
       options.upload = true;
-    } else if (flag === '--version' || flag === '--sha' || flag === '--out') {
+    } else if (flag === '--version' || flag === '--sha' || flag === '--out' || flag === '--from') {
       const value = argv[i + 1];
       if (!value || value.startsWith('--')) fail(`${flag} needs a value`);
       options[flag.slice(2)] = value;
       i += 1;
     } else {
-      fail(`unknown argument ${flag} (usage: release-assets --version X.Y.Z --sha <full tag SHA> --out <dir> [--upload])`);
+      fail(`unknown argument ${flag} (usage: release-assets --version X.Y.Z --sha <full tag SHA> (--out <dir> | --from <dir>) [--upload])`);
     }
   }
-  for (const required of ['version', 'sha', 'out']) {
+  for (const required of ['version', 'sha']) {
     if (!options[required]) fail(`--${required} is required`);
   }
+  if (options.out && options.from) fail('--out and --from exclude each other');
+  if (!options.out && !options.from) fail('--out is required (or --from <dir> for assets already built)');
   if (!SEMVER.test(options.version)) fail(`--version ${options.version} is not a SemVer`);
   if (!FULL_SHA.test(options.sha)) fail(`--sha ${options.sha} is not a full 40-hex commit SHA`);
-  return { version: options.version, sha: options.sha, out: resolve(options.out), upload: options.upload === true };
+  const parsed = { version: options.version, sha: options.sha, out: resolve(options.out ?? options.from), upload: options.upload === true };
+  return options.from ? { ...parsed, from: true } : parsed;
 }
 
 export function schemasDir(out) {
@@ -142,17 +147,17 @@ export function uploadPlan(tag, files) {
 }
 
 /**
- * Builds, checks and (with `upload`) uploads. `runImpl` runs a command (the real one streams the build output and throws on
- * a non-zero exit). Returns whether the assets were uploaded and the command.
+ * Builds, checks and (with `upload`) uploads. With `from`, `out` already holds the built assets: the build is skipped and the
+ * same checks run on those bytes. `runImpl` runs a command (the real one streams the build output and throws on a non-zero
+ * exit). Returns whether the assets were uploaded and the command.
  */
-export function releaseAssets({ version, sha, out, upload }, { run: runImpl = run } = {}) {
+export function releaseAssets({ version, sha, out, upload, from = false }, { run: runImpl = run } = {}) {
   if (insideRepo(out) || insideRepo(schemasDir(out))) fail(`--out ${out} is inside the repository; pass a directory outside it`);
   const head = runImpl('git', ['rev-parse', 'HEAD'], { capture: true }).trim();
   const status = runImpl('git', ['status', '--porcelain'], { capture: true });
   assertCheckout({ head, status, sha });
 
-
-  for (const step of buildSteps(version, out)) {
+  for (const step of from ? [] : buildSteps(version, out)) {
     try {
       runImpl(step.command, step.args);
     } catch (error) {
