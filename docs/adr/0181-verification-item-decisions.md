@@ -27,7 +27,7 @@ VF는 검증 작업자로 검증 요청을 가져가 실행하고, 병합한 결
 
 ## 결과
 
-- 후속 문서로 [log-lifecycle 설계](../design/features/log-lifecycle/README.md#14-vf-검토), [log-lifecycle API](../architecture/platform-api/api/log-lifecycle.md#vf-review), [05 권한 정책](../architecture/platform-api/05-permission-policy.md#vf-review-permissions), [용어집](../../GLOSSARY.md#검증-설계의-후보-용어-candidate)을 둔다. 표·필드·동작·capability·충돌 코드 이름은 각 소유 문서에 있다. `CAPABILITY_META` 반영은 #3423/#3424에 속한다.
+- 후속 문서로 [log-lifecycle 설계](../design/features/log-lifecycle/README.md#14-vf-검토), [log-lifecycle API](../architecture/platform-api/api/log-lifecycle.md#vf-review), [05 권한 정책](../architecture/platform-api/05-permission-policy.md#vf-review-permissions), [용어집](../../GLOSSARY.md#vf-검토-용어)을 둔다. 표·필드·동작·capability·충돌 코드 이름은 각 소유 문서에 있다. `CAPABILITY_META` 반영은 #3423/#3424에 속한다.
 - 정한 것 — 현행 봉투에서 `invalid`와 명시적 재조회를 사용한다. AP가 VF 교환용 `decision_digest`와 `decision_set_digest`를 계산한다. 구현 적합성은 VF 교차언어 canonical JSON 벡터와 VF-018 V2의 ID/version 대응 벡터로 확인한다. «확인된 결함» 판정은 설계에 있다.
 - 정한 것 — 항목 결정은 기존 포트로 재생하며 24시간 기록이 사라진 뒤에는 결정 정본에서 최초 `data`를 복원한다(`replayed: false`).
 - ID 재사용 코드를 하나로 통일할 필요가 생기면 공통 쓰기 계약의 별도 후속 과제로 다룬다.

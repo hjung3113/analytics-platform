@@ -120,8 +120,8 @@ _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 �
 
 아래는 [진단 리포트 설계](docs/design/features/log-lifecycle/diagnostic-report-parity.md)·[사람 등록/토론 설계](docs/design/features/log-lifecycle/validation-issues-discussion.md)의 미확정 개념이다. 정본 명칭·화면 문구를 고르는 결정이 아니며 독립 용어 검토와 소유자 확인 전에는 확정 용어로 사용하지 않는다. 예외는 **사람 등록 항목** 하나다: 그 한국어 이름만 소유자가 2026-12-07에 정했고, 다른 후보와 이 항목의 남은 설계 질문은 후보 그대로다.
 
-**사람 등록 항목** (ValidationIssue, Candidate; 한국어 이름 Decided, 소유자 2026-12-07):
-사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과와 다른 객체다.
+**사람 등록 항목** (en `Human-reported item`, 코드 `ValidationIssue`, Candidate; 한국어 이름 Decided, 소유자 2026-12-07):
+사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과·로그 검증 항목(VF 검토 항목)과 다른 객체다.
 
 **IssueOccurrence** · **LinkedEvidence** (Candidate):
 사람 등록 항목이 특정 Round에서 관찰·재발·재검증된 기록과 그 기록에 연결된 근거 위치. 근거 위치 자체의 의미는 기존 EvidenceRef를 따른다.
@@ -406,6 +406,9 @@ _Avoid_: 그룹(단독), 행 그룹(열 헤더를 말할 때).
 
 **묶음 넘김** (in-group pan):
 폭을 선언한 최상위 열 묶음 안에서 넘치는 구성 열의 헤더·본문·소계를 함께 가로로 넘겨 보는 동작. 끌기·Shift+휠·헤더의 ←/→·Home/End로 조작한다. 열 순서·저장 폭·내보내기는 바뀌지 않으며 넘김 위치는 저장하지 않는다([ADR-0166](docs/adr/0166-table-column-groups.md)).
+
+**`compact` 표 틀** (`PlatformDataTable.compact`, `compactDescription`):
+작은 보조 표에서 제목·결과 수·`⋯`(«표 설정» / `Table settings`)를 한 띠에 모으고 이동할 페이지가 없으면 페이지 이동 줄을 숨기는 선택 표 틀 옵션(#3738, [Components §15](docs/contract/components.md#15-platform-data-table-contract)). 기본값은 꺼짐(`false`)이다. 사용자 표 행 높이 설정인 `표 크기: 작게`, 72px 아이콘 동작 열인 `rowAction(..., { compact })`, 상태 카드의 `StateProps.compact`와 구별한다.
 
 **트리 행렬** (`TreeMatrix`):
 계층형 행과 평면 열이 만나는 셀 단위 비교 표면. 행과 열의 업무 의미 및 비교 판정은 사용하는 메뉴가 정한다([ADR-0169](docs/adr/0169-tree-matrix.md)).
@@ -794,6 +797,9 @@ _Avoid_: 헤더 — 제목·동작 줄(06 §8)과 섞인다. Context 바와도 �
 **페이지 조건** (`PageFilterBar`):
 메뉴 화면이 자기 페이지 키로 거는 조회 조건과 그 입력 막대(초안·적용, 접으면 한 줄 요약). 전역 Context가 아니라 그 화면에만 있다. 화면 문구도 «페이지 조건»이다([ADR-0160](docs/adr/0160-folded-analysis-workspace-query-bar.md), [06 §13](docs/contract/components.md#13-shared-component-layers)).
 _Avoid_: 페이지 필터 — 같은 막대를 부르던 옛 이름. 표의 열 필터와도 섞인다.
+
+**임시 편집기** (`retained-inline`, `data-context-editor-retained`):
+조회 편집기나 페이지 조건 편집기를 사용하는 도중 작업 영역 도구줄의 늦은 등록·해제 등으로 표면이 바뀌었을 때, 입력과 열린 대화상자를 끊지 않기 위해 닫을 때까지 조건 줄 아래에 남기는 인라인 편집기 상태(#3723·#3742, [06 §12.2](docs/contract/layout.md#122-analysis-workspace), [ADR-0160](docs/adr/0160-folded-analysis-workspace-query-bar.md)). 사용자가 명시적으로 고정한 **고정 편집기**(`pinned`, `data-context-editor-pinned`)와 다르며 표면 전환으로 자동 고정하지 않는다.
 
 **페이지 조건 레이어** (`MenuMeta.pageConditions`, Candidate):
 메뉴가 선언한 페이지 조건 범주를 순서대로 편집하는 비모달 본문 레이어. 화면 이름은 «페이지 조건»이며 범주별 요약 칩에서 연다. 전역 Context와 구별하며 선언·인코딩 원본은 [Kernel §5·§6.4](docs/contract/kernel.md#5-menu-extension-contract)다.
