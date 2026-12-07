@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { richContentPlainText, type TipTapDoc, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import { richContentPlainText } from '@ap/contract-schemas/rich-content';
+import { type TipTapDoc, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { HttpError } from '../../../lib/errors.js';
 import { sanitizeRichContentOrThrow } from '../../../lib/rich-content/sanitize-or-throw.js';
 import { unsafeText } from '../../../lib/text-safety.js';

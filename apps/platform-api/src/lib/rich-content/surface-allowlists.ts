@@ -3,17 +3,15 @@
 // Per-surface node + mark allowlists with per-attr value schemas.
 // Spec: packages/feature/screens/docs/specs/voc.md §5.7. FO ADR-0011 names this layer authoritative.
 //
-// PLAN-22 C9: the canonical data now lives in `@ap/feature-shared/rich-content/
-// allowlist.ts`. This file is a thin re-export so existing backend callers
-// (sanitize.ts and tests) keep their import paths and behavior. The FE
-// render-time sanitizer mirrors the same values locally because FO ADR-0016
-// forbids src/ui -> @ap/feature-shared imports.
-//
+// Feature-owned rules come from feature-shared. The generic comment rule comes
+// from the same SDK source used by the menu mock.
+
 // Layering note unchanged: the sanitizer enforces attr *shape* here (type,
 // format, length). Service-layer business rules (e.g. rejecting non-empty
 // attachments[] until the storage slice ships) are enforced separately in
 // conversation-service.ts.
 
+import { COMMENT_ALLOWLIST } from '@ap/contract-schemas/rich-content';
 import {
   SHARED_ALLOWLISTS,
   SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES,
@@ -38,7 +36,7 @@ export type SurfaceAllowlist = SharedSurfaceAllowlist;
 export type RichContentExtensionCapability = SharedRichContentExtensionCapability;
 export type SurfaceExtensionCapabilities = SharedSurfaceExtensionCapabilities;
 
-export const SURFACE_ALLOWLISTS: SharedAllowlists = SHARED_ALLOWLISTS;
+export const SURFACE_ALLOWLISTS: SharedAllowlists = { ...SHARED_ALLOWLISTS, comment: COMMENT_ALLOWLIST };
 export const RICH_CONTENT_EXTENSION_CAPABILITIES = SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES;
 export const SURFACE_EXTENSION_CAPABILITIES: SharedSurfaceExtensionCapabilities =
   SHARED_SURFACE_EXTENSION_CAPABILITIES;

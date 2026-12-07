@@ -1,14 +1,7 @@
 // PLAN-22 C9 — shared per-surface rich-content allowlist.
 //
-// This module is the single source of truth for which TipTap nodes/marks/attrs
-// each surface accepts. The backend authoritative sanitizer
-// (apps/platform-api/src/lib/rich-content/sanitize.ts, FO ADR-0011) imports these
-// constants directly. FO ADR-0016 forbids src/ui -> @ap/feature-shared imports, so
-// the FE render-time defence-in-depth sanitizer mirrors them locally and pins
-// the mirror with a drift test.
-//
-// Values copied verbatim from the original backend file as of PLAN-22 C9
-// extraction; the backend file now re-exports rather than re-defines.
+// Feature-owned TipTap allowlists. The server combines these with the SDK's
+// comment allowlist. The UI keeps its render-time mirror under the SDK boundary.
 
 // ── Surface enum ─────────────────────────────────────────────────────────────
 
@@ -102,7 +95,7 @@ const paletteAttr: AttrSchema = { kind: 'enum', values: RICH_CONTENT_PALETTE, re
 
 // ── Surface definitions ──────────────────────────────────────────────────────
 
-export const SHARED_ALLOWLISTS: SharedAllowlists = {
+export const SHARED_ALLOWLISTS: Omit<SharedAllowlists, 'comment'> = {
   'voc-description': {
     nodes: new Set([
       'doc', 'paragraph', 'text', 'bulletList', 'orderedList', 'listItem', 'attachmentRef',
@@ -172,28 +165,6 @@ export const SHARED_ALLOWLISTS: SharedAllowlists = {
     nodeAttrs: {
       attachmentRef: attachmentRefAttrs,
       mention: { actor_id: uuidRequired },
-      codeBlock: {
-        language: { kind: 'string', maxLen: 32, nullable: true, required: false },
-      },
-    },
-    markAttrs: { link: linkMarkAttrs },
-    allowedLinkSchemes: HTTP_ONLY,
-    maxTextBytes: 50 * 1024,
-    maxDepth: 32,
-    maxNodes: 5000,
-    maxMarks: 1000,
-  },
-
-  // Formatting of `internal-comment` without `mention` and `attachmentRef` (#3763).
-  'comment': {
-    nodes: new Set([
-      'doc', 'paragraph', 'text',
-      'codeBlock',
-      'bulletList', 'orderedList', 'listItem',
-    ]),
-    leafNodes: new Set<string>(),
-    marks: new Set(['bold', 'italic', 'code', 'link']),
-    nodeAttrs: {
       codeBlock: {
         language: { kind: 'string', maxLen: 32, nullable: true, required: false },
       },
