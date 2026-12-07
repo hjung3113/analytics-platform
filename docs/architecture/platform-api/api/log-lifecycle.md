@@ -67,11 +67,11 @@ The document and derived text stay in the comment row; the audit detail stays id
 | `body` | `too_long` | The normalized plain or derived body exceeds 4,000 characters. |
 | `body` | `secret_detected` | The plain or derived body matches the shared secret rule, including matches across formatted text nodes. |
 | `bodyRichContent` | `secret_detected` | A string in the sanitized document matches the shared secret rule. |
-| `bodyRichContent` | `disallowed_node` | The document has an invalid root or node/mark shape, uses a node or mark forbidden on the comment surface, or exceeds a sanitizer limit. |
+| `bodyRichContent` | `disallowed_node` | The document has an invalid root or node/mark shape, uses a node or mark forbidden on the comment surface, or exceeds a document limit (node count, mark count, depth or total text bytes). |
 | `bodyRichContent` | `external_image_forbidden` | An image node was supplied. |
 | `bodyRichContent` | `disallowed_attr_key` | A node or mark has an attribute outside its allowlist. |
 | `bodyRichContent` | `missing_required_attr` | A required attribute such as a link's `href` is absent. |
-| `bodyRichContent` | `invalid_attr_value` | An attribute value fails its schema. |
+| `bodyRichContent` | `invalid_attr_value` | An attribute value fails its schema, including an over-length value such as a link `href` (2,048) or a code block `language` (32 UTF-16 code units). |
 | `bodyRichContent` | `malformed` | A stored string contains NUL or an unpaired UTF-16 surrogate. |
 | `body` | `malformed` | The supplied plain body is not a string. |
 | `issueId` | `malformed` | The issue ID is absent or is not a UUID. |
