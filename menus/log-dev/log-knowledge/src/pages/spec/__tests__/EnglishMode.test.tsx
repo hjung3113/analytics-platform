@@ -149,16 +149,23 @@ it('keeps the Module tree toggle short with the Event drawer open', async () => 
   const switchLanguage = screen.getByRole('button', { name: 'Switch language' });
   fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
   await screen.findByRole('dialog', { name: 'Move' });
-  const collapse = screen.getByRole('button', { name: 'Collapse Module tree' });
-  expect(collapse.textContent).toBe('Collapse tree');
+  const collapseName = 'Collapse Module tree';
+  const collapse = screen.getByRole('button', { name: collapseName });
+  expect(collapseName).toContain(collapse.textContent);
+  expect(collapse.textContent).toBe('Collapse');
   fireEvent.click(collapse);
-  const expand = screen.getByRole('button', { name: 'Expand Module tree' });
-  expect(expand.textContent).toBe('Expand tree');
+  const expandName = 'Expand Module tree';
+  const expand = screen.getByRole('button', { name: expandName });
+  expect(expandName).toContain(expand.textContent);
+  expect(expand.textContent).toBe('Expand');
   fireEvent.click(switchLanguage);
   const expandKo = screen.getByRole('button', { name: 'Module 트리 펼치기' });
   expect(expandKo.textContent).toBe('Module 트리 펼치기');
+  expect(expandKo.hasAttribute('aria-label')).toBe(false);
   fireEvent.click(expandKo);
-  expect(screen.getByRole('button', { name: 'Module 트리 접기' }).textContent).toBe('Module 트리 접기');
+  const collapseKo = screen.getByRole('button', { name: 'Module 트리 접기' });
+  expect(collapseKo.textContent).toBe('Module 트리 접기');
+  expect(collapseKo.hasAttribute('aria-label')).toBe(false);
 });
 
 it('localizes the concept rejection marker and retained validation', async () => {

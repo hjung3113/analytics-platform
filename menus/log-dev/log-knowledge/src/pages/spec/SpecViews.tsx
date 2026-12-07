@@ -17,11 +17,12 @@ export function ChangeMark({ kind }: { kind: SpecChangeKind }) {
 const EVENT_COLUMN_SIZES = { ko: { concept: 190, changed: 150 }, en: { concept: 280, changed: 190 } } as const;
 
 export function SpecBody({ spec, modelId, freshness, onOpenEvent, conceptCounts }: { spec: Spec; modelId: string; freshness: number; onOpenEvent: (identity: string) => void; conceptCounts?: Map<string, ConceptCounts> | undefined }) {
-  const { tx, lang } = useI18n(), { pageParam, setPage } = usePlatform();
+  const { text, tx, lang } = useI18n(), { pageParam, setPage } = usePlatform();
   const selected = pageParam('module') ?? '', [collapsed, setCollapsed] = useState(false), [closed, setClosed] = useState<Set<string>>(new Set());
   const treeAction = collapsed ? specMessages.expandModuleTree : specMessages.collapseModuleTree;
+  const shortTreeAction = collapsed ? 'expandShort' : 'collapseShort';
   const treeActionName = tx(treeAction);
-  const treeActionLabel = tx({ ko: treeAction.ko, en: treeAction.shortEn });
+  const treeActionLabel = tx({ ko: treeAction.ko, en: text(shortTreeAction).en });
   const modules = modulesOf(spec), path = modulePath(spec, selected);
   const rows = useMemo(() => {
     const tree = modulesOf(spec), descendants = new Set<string>();
