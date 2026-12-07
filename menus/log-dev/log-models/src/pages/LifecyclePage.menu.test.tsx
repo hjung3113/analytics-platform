@@ -108,23 +108,43 @@ describe('F-1 list page ownership', () => {
   });
 
   it.each([
-    ['models', 'ETCH-300', [1, 2]],
-    ['requests', '14470000', [7]],
-  ] as const)('renders %s without Hangul UI copy in English mode except mock data cells (#3722)', async (route, marker, dataCols) => {
+    [
+      'models',
+      'ETCH-300',
+      () => {
+        const search = document.querySelector<HTMLInputElement>('input[type="search"][aria-label="Search model code or name"]');
+        expect(search).not.toBeNull();
+        expect(search?.placeholder).toBe('Search model code or name');
+        expect(button('Filter & sort models')).toBeTruthy();
+        expect(button('New project')).toBeTruthy();
+        expect(document.body.textContent).toContain('Unclassified');
+      },
+    ],
+    [
+      'requests',
+      '14470000',
+      async () => {
+        expect(document.querySelector('[role="group"][aria-label="Request state"]')).not.toBeNull();
+        expect(button('More filters (0)')).toBeTruthy();
+        expect(button('Run window details')).toBeTruthy();
+        click(button('14470000'));
+        await waitFor(() => expect(document.querySelector('section[aria-label="Attempt history"]')).not.toBeNull());
+        expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Request detail');
+        expect(button('Open Round results')).toBeTruthy();
+        expect(document.body.textContent).toContain('Ended requests cannot be re-run');
+      },
+    ],
+  ] as const)('renders %s without Hangul UI copy in English mode except mock data (#3722)', async (route, marker, assertRoute) => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', 'en');
     vi.stubGlobal('localStorage', storage);
     mount(route);
     await waitFor(() => expect(document.body.textContent).toContain(marker));
-    if (route === 'requests') {
-      click(button('14470000'));
-      await waitFor(() => expect(document.body.textContent).toContain('Validation request detail'));
+    await assertRoute();
+    let text = document.body.textContent ?? '';
+    for (const mockValue of ['한빛설비', '다온장비', '식각', '박막', '세정', '김개발']) {
+      text = text.replaceAll(mockValue, '');
     }
-    const clone = document.body.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('[role="row"]').forEach(row => {
-      const cells = row.querySelectorAll('[role="cell"]');
-      dataCols.forEach(idx => { cells[idx]?.replaceChildren(); });
-    });
-    expect(clone.textContent).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
+    expect(text).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
   });
 });

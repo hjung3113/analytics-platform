@@ -2,21 +2,21 @@ import type { ReactNode } from 'react';
 import type { Attempt, LifecycleText } from './contracts';
 import { sharedText, useLifecycleI18n } from './messages';
 
-const RULE_SET_STATE_BI: Record<keyof typeof RULE_SET_STATE_TEXT, LifecycleText> = {
+const RULE_SET_STATE_BI = {
   ambiguous: { ko: '여러 RuleSet에 해당 — 연결하지 않음', en: 'Matches multiple RuleSets — not linked' },
   unknown: { ko: '카탈로그에 없음', en: 'Not in catalog' },
   no_catalog: { ko: '카탈로그 미수신', en: 'Catalog not received' },
   unavailable: { ko: '규칙 세트를 확인하지 못함', en: 'Could not verify RuleSet' },
   none: { ko: '—', en: '—' },
-};
+} as const satisfies Record<string, LifecycleText>;
 /** Text of an attempt's RuleSet state when it names no single Revision (design log-rules §6.3 «연동 표시»): words, never colour alone. */
-export const RULE_SET_STATE_TEXT = {
-  ambiguous: '여러 RuleSet에 해당 — 연결하지 않음',
-  unknown: '카탈로그에 없음',
-  no_catalog: '카탈로그 미수신',
-  unavailable: '규칙 세트를 확인하지 못함',
-  none: '—',
-} as const;
+export const RULE_SET_STATE_TEXT: Record<keyof typeof RULE_SET_STATE_BI, string> = {
+  ambiguous: RULE_SET_STATE_BI.ambiguous.ko,
+  unknown: RULE_SET_STATE_BI.unknown.ko,
+  no_catalog: RULE_SET_STATE_BI.no_catalog.ko,
+  unavailable: RULE_SET_STATE_BI.unavailable.ko,
+  none: RULE_SET_STATE_BI.none.ko,
+};
 
 /**
  * The RuleSet the attempt's stored revision string names, as the server resolved it against the rule catalog (read-only; results are not

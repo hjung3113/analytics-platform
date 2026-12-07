@@ -272,22 +272,58 @@ describe('DefectsPage', () => {
   });
 
   it.each([
-    ['loaded', makeResponse({ rows: [makeDefect({ itemId: 'VF-001' })], total: 1, reconfirm: { rows: [makeReconfirm({ itemId: 'VF-004' })], total: 1, nextCursor: null, closedTotal: 1 } }), 'VF-001'],
-    ['empty', makeResponse({ rows: [], total: 0, modelCounts: [], reconfirm: { rows: [], total: 0, nextCursor: null, closedTotal: 0 } }), 'No confirmed defects.'],
-  ] as const)('leaves no Hangul UI copy in English mode (%s) (#3722)', async (_case, response, marker) => {
+    [
+      'loaded',
+      makeResponse({
+        rows: [
+          makeDefect({ itemId: 'VF-001', applyState: 'applied' }),
+          makeDefect({
+            requestId: '14470000-0000-4000-8000-000000000302',
+            itemId: 'VF-007',
+            applyState: 'changed',
+            reason: '동일한 이벤트가 두 번 기록됐습니다.',
+            confirmation: { decisionId: 'd2', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '' }, recordedAt: '2026-11-21T09:32:00Z' },
+          }),
+        ],
+        total: 2,
+        reconfirm: { rows: [makeReconfirm({ itemId: 'VF-004' })], total: 1, nextCursor: null, closedTotal: 1 },
+      }),
+      'VF-001',
+      () => {
+        expect(document.querySelector('a[aria-label="Open log validation item VF-001"]')).not.toBeNull();
+        expect(document.querySelector('a[aria-label="Open log validation item VF-004"]')).not.toBeNull();
+        expect(document.querySelector('[role="combobox"][aria-label="Model"]')).not.toBeNull();
+        expect(document.querySelector('[role="combobox"][aria-label="Confirmed period"]')).not.toBeNull();
+        expect(document.querySelector('[role="combobox"][aria-label="Sort"]')).not.toBeNull();
+        expect(document.querySelector('section[aria-label="1 awaiting reconfirmation due to changed evidence"]')).not.toBeNull();
+        expect(document.body.textContent).toContain('Name unavailable');
+      },
+    ],
+    [
+      'empty',
+      makeResponse({ rows: [], total: 0, modelCounts: [], reconfirm: { rows: [], total: 0, nextCursor: null, closedTotal: 0 } }),
+      'No confirmed defects.',
+      () => {
+        expect(document.querySelector('h1')?.textContent).toBe('Log validation defects');
+      },
+    ],
+  ] as const)('leaves no Hangul UI copy in English mode (%s) (#3722)', async (_case, response, marker, assertAccessible) => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', 'en');
     vi.stubGlobal('localStorage', storage);
     mount(() => ok(response));
     await waitFor(() => expect(document.body.textContent).toContain(marker));
-    const clone = document.body.cloneNode(true) as HTMLElement;
-    for (const [scope, cols] of [['[data-testid="vf-defects-table"]', [2, 5]], ['[data-testid="vf-defects-reconfirm"]', [3, 6]]] as const) {
-      clone.querySelectorAll(`${scope} [role="row"]`).forEach(row => {
-        const cells = row.querySelectorAll('[role="cell"]');
-        cols.forEach(idx => { cells[idx]?.replaceChildren(); });
-      });
+    assertAccessible();
+    let text = document.body.textContent ?? '';
+    for (const mockValue of [
+      '두 이벤트의 순서가 명세와 다릅니다. 전체 사유를 툴팁으로 확인합니다.',
+      '동일한 이벤트가 두 번 기록됐습니다.',
+      '필드 값이 허용 범위를 벗어납니다.',
+      '검토자 A',
+    ]) {
+      text = text.replaceAll(mockValue, '');
     }
-    expect(clone.textContent).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
+    expect(text).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
   });
 
   it('renders every column from fixture rows including fallback actor, null SW, apply badges, reason tooltip and null validationIssueId', async () => {

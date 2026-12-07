@@ -239,15 +239,41 @@ describe('MyQueuePage', () => {
   });
 
   it.each([
-    ['loaded', ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' }), makeRow({ itemId: 'VF-004', reviewKind: 'review_candidate', waitingReason: 'binding_changed' })], total: 2 })), 'VF-002'],
-    ['empty', ok(makeResponse({ rows: [], total: 0 })), 'No log validation items to decide.'],
-    ['denied', forbidden, 'Decide log validation items'],
-  ] as const)('leaves no Hangul UI copy in English mode (%s) (#3722)', async (_case, answer, marker) => {
+    [
+      'loaded',
+      ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' }), makeRow({ itemId: 'VF-004', reviewKind: 'review_candidate', waitingReason: 'binding_changed' })], total: 2 })),
+      'VF-002',
+      () => {
+        expect(document.querySelector('a[aria-label="Open log validation item VF-002"]')).not.toBeNull();
+        expect(document.querySelector('a[aria-label="Open log validation item VF-004"]')).not.toBeNull();
+        expect(document.querySelector('[role="combobox"][aria-label="Sort"]')).not.toBeNull();
+        expect(document.querySelector('[role="group"][aria-label="My log validation queue"]')).not.toBeNull();
+      },
+    ],
+    [
+      'empty',
+      ok(makeResponse({ rows: [], total: 0 })),
+      'No log validation items to decide.',
+      () => {
+        expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
+      },
+    ],
+    [
+      'denied',
+      forbidden,
+      'Decide log validation items',
+      () => {
+        expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
+        expect(document.body.textContent).toContain('You do not have permission to decide log validation items.');
+      },
+    ],
+  ] as const)('leaves no Hangul UI copy in English mode (%s) (#3722)', async (_case, answer, marker, assertAccessible) => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', 'en');
     vi.stubGlobal('localStorage', storage);
     createHarness(() => answer);
     await waitFor(() => expect(document.body.textContent).toContain(marker));
+    assertAccessible();
     expect(document.body.textContent).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
   });
 

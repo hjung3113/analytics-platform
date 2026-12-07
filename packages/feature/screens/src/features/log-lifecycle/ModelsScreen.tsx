@@ -9,8 +9,13 @@ import { CatalogChoice } from './CatalogChoice';
 import { LifecycleForm } from './forms';
 import { modelsText, sharedText, useLifecycleI18n } from './messages';
 
+const MODEL_COL_SIZE = {
+  ko: { validation: 110, gate: 90 },
+  en: { validation: 132, gate: 118 },
+} as const;
+
 export function ModelsScreen({ title, ...props }: ScreenProps & { /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
-  const { tx } = useLifecycleI18n();
+  const { lang, tx } = useLifecycleI18n();
   const ime = useImeEnterGuard();
   const { api, ui, canProject, actorId } = props;
   const navigate = useLifecycleNavigate();
@@ -32,14 +37,14 @@ export function ModelsScreen({ title, ...props }: ScreenProps & { /** The screen
       <Choice label={tx(modelsText.stage)} value={stage} onChange={setStage} options={[[ 'all', tx(modelsText.allStages) ], ...STAGES.map(s => [s, STAGE_TEXT[s] ? tx(STAGE_TEXT[s]) : s] as const), ['cancelled', STAGE_TEXT.cancelled ? tx(STAGE_TEXT.cancelled) : 'cancelled'], ['empty', tx(modelsText.noProject)]]} /><Choice label={tx(modelsText.validation)} value={validation} onChange={setValidation} options={['all', 'fail', 'incomplete', 'claimed', 'queued', 'pass', 'none'].map(v => [v, v === 'all' ? tx(modelsText.allStates) : (STATE_TEXT[v] ? tx(STATE_TEXT[v]) : v)])} />
       <CatalogChoice api={api} name="vendors" label={tx(modelsText.maker)} value={vendorId} onChange={setVendorId} /><CatalogChoice api={api} name="processes" label={tx(modelsText.process)} value={processId} onChange={setProcessId} /><Choice label={tx(modelsText.active)} value={active} onChange={setActive} options={[[ 'all', tx(sharedText.all) ], ['true', tx(modelsText.activeTrue)], ['false', tx(modelsText.activeFalse)]]} /><Choice label={tx(modelsText.sort)} value={sort} onChange={setSort} options={[[ 'code', tx(modelsText.sortCode) ], ['vendorName', tx(modelsText.sortMaker) ], ['stage', tx(modelsText.sortStage)], ['updatedAt', tx(modelsText.sortUpdated)]]} />
     </Disclosure></div>
-    {modelId && <div className="flex flex-wrap items-center gap-2 text-sm"><span>{tx(modelsText.modelId, { id: modelId })}</span><Button variant="secondary" size="toolbar" onClick={() => setModelId('')}>{tx(modelsText.clearModelId)}</Button></div>}
-    <ReadView query={query}>{data => data.rows.length === 0 ? <p role="status" className="text-sm text-text-secondary">{modelId || q || stage !== 'all' || validation !== 'all' || vendorId !== 'all' || processId !== 'all' || active !== 'all' ? tx(modelsText.emptyFiltered) : tx(modelsText.empty)}</p> : ui.table({ title: tx(modelsText.title), rows: data.rows, preferenceKey: 'log-lifecycle-models', summary: tx(modelsText.summary, { total: data.total }), pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
+    {modelId && <div className="flex flex-wrap items-center gap-2 text-sm"><span>{tx(modelsText.modelId(modelId))}</span><Button variant="secondary" size="toolbar" onClick={() => setModelId('')}>{tx(modelsText.clearModelId)}</Button></div>}
+    <ReadView query={query}>{data => data.rows.length === 0 ? <p role="status" className="text-sm text-text-secondary">{modelId || q || stage !== 'all' || validation !== 'all' || vendorId !== 'all' || processId !== 'all' || active !== 'all' ? tx(modelsText.emptyFiltered) : tx(modelsText.empty)}</p> : ui.table({ title: tx(modelsText.title), rows: data.rows, preferenceKey: 'log-lifecycle-models', summary: tx(modelsText.summary(data.total)), pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
       { id: 'model', size: 110, header: tx(modelsText.colModel), sortable: false, cell: m => <Button variant="link" size="toolbar" onClick={() => m.project ? navigate('project', m.project.projectId) : navigate('model-profile', m.id)}>{m.code}</Button> },
       { id: 'vendorName', size: 130, header: tx(modelsText.colMaker), sortable: false, cell: m => m.vendorName },
       { id: 'processes', size: 110, header: tx(modelsText.process), sortable: false, cell: m => m.processes.map(p => p.name).join(' · ') || tx(modelsText.unclassified) },
       { id: 'stage', size: 110, header: tx(modelsText.stage), sortable: false, cell: m => m.project ? <StageBadge stage={m.project.stage} /> : <span className="text-xs text-text-muted">{tx(modelsText.noProject)}</span> },
-      { id: 'validation', size: 110, header: tx(modelsText.validation), sortable: false, cell: m => <StateBadge value={m.validation} /> },
-      { id: 'gate', size: 90, header: 'Gate', sortable: false, cell: m => <GateBadge decision={m.gateDecision} /> },
+      { id: 'validation', size: MODEL_COL_SIZE[lang].validation, header: tx(modelsText.validation), sortable: false, cell: m => <StateBadge value={m.validation} /> },
+      { id: 'gate', size: MODEL_COL_SIZE[lang].gate, header: 'Gate', sortable: false, cell: m => <GateBadge decision={m.gateDecision} /> },
       { id: 'pending', size: 80, header: tx(modelsText.colPending), sortable: false, cell: m => m.pendingRequests },
       { id: 'updatedAt', size: 130, header: tx(modelsText.colUpdated), sortable: false, cell: m => <FeatureTimestamp at={m.updatedAt} notation="list" /> },
     ], rowAction: m => (!m.project || ['completed', 'cancelled'].includes(m.project.stage)) && canProject && m.active !== false ? <Button variant="secondary" size="toolbar" onClick={() => setCreating(m)}>{tx(modelsText.createProject)}</Button> : null })}</ReadView>

@@ -4,9 +4,11 @@ import { PlatformDataTable, PlatformPage, StateMessage, type PlatformColumn } fr
 import {
   PlatformLink,
   useI18n,
+  useMessages,
   usePlatform,
   useProtectedCursorList,
   useTimeNotation,
+  type Lang,
   type PageProps,
 } from '@ap/kernel';
 import {
@@ -19,7 +21,7 @@ import {
   SelectValue,
   StatusBadge,
 } from '@ap/ui';
-import { useMyQueueCopy } from '../copy';
+import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../copy';
 import {
   vfMyQueue,
   VF_MY_QUEUE_ORDERS,
@@ -40,12 +42,12 @@ const waitingReasonBadgeMeta: Record<VfWaitingReason, { tone: 'neutral' | 'warni
 };
 
 function WaitingReasonBadge({ reason }: { reason: VfWaitingReason }) {
-  const copy = useMyQueueCopy();
+  const m = useMessages(messages);
   const { tone, Icon } = waitingReasonBadgeMeta[reason];
   return (
     <StatusBadge tone={tone}>
       <Icon className="size-3" aria-hidden />
-      {copy.waitingReasonLabel[reason]}
+      {m(WAITING_REASON_KEY[reason])}
     </StatusBadge>
   );
 }
@@ -60,10 +62,10 @@ function OrderSelect({ value, options, onChange }: {
   options: readonly (readonly [VfMyQueueOrder, string])[];
   onChange(value: string): void;
 }) {
-  const copy = useMyQueueCopy();
+  const m = useMessages(messages);
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger density="compact" aria-label={copy.sort} className="w-auto">
+      <SelectTrigger density="compact" aria-label={m('sort')} className="w-auto">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -81,13 +83,18 @@ const EMPTY_RESPONSE: VfMyQueueResponse = {
   nextCursor: null,
 };
 
+const QUEUE_SIZE: Record<Lang, { item: number; waitingReason: number }> = {
+  ko: { item: 132, waitingReason: 172 },
+  en: { item: 156, waitingReason: 216 },
+};
+
 const rowId = (row: Pick<VfMyQueueRow, 'requestId' | 'itemId'>) => `${row.requestId}:${row.itemId}`;
 
 export default function MyQueuePage(_props: PageProps) {
   const { resolveLink } = usePlatform();
-  const { tx } = useI18n();
-  const copy = useMyQueueCopy();
-  const title = tx(copy.title);
+  const { lang } = useI18n();
+  const m = useMessages(messages);
+  const title = m('title');
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
   const list = useProtectedCursorList(vfMyQueue, {
     stacks: STACKS,
@@ -124,64 +131,64 @@ export default function MyQueuePage(_props: PageProps) {
   const columns = useMemo<PlatformColumn<VfMyQueueRow>[]>(() => [
     {
       id: 'round',
-      header: copy.round,
+      header: m('round'),
       size: 210,
       sortable: false,
       cell: row => (
         <span className="min-w-0">
           {roundLink(row, <><span className="font-mono text-xs">{row.modelCode}</span> · Round {row.roundSeq}</>, 'round')}
-          {` · ${copy.roundCount(row.roundPendingCount)}`}
+          {` · ${m('roundCount', { count: row.roundPendingCount })}`}
         </span>
       ),
     },
     {
       id: 'item',
-      header: copy.item,
-      size: 132,
+      header: m('item'),
+      size: QUEUE_SIZE[lang].item,
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', copy.openItem(row.itemId))}
+          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', m('openItem', { itemId: row.itemId }))}
         </span>
       ),
     },
     {
       id: 'kind',
-      header: copy.kind,
+      header: m('kind'),
       size: 112,
       sortable: false,
-      cell: row => copy.reviewKind[row.reviewKind],
+      cell: row => m(REVIEW_KIND_KEY[row.reviewKind]),
     },
     {
       id: 'waitingReason',
-      header: copy.waitingReason,
-      size: 172,
+      header: m('waitingReason'),
+      size: QUEUE_SIZE[lang].waitingReason,
       sortable: false,
       cell: row => <WaitingReasonBadge reason={row.waitingReason} />,
     },
     {
       id: 'waitingSince',
-      header: copy.waitingSince,
+      header: m('waitingSince'),
       size: 164,
       sortable: false,
       cell: row => <WaitingTime at={row.waitingSince} />,
     },
-  ], [roundLink, copy]);
+  ], [roundLink, m, lang]);
 
   const orderOptions = useMemo(
-    () => VF_MY_QUEUE_ORDERS.map((id): [VfMyQueueOrder, string] => [id, copy.orderOption[id]]),
-    [copy],
+    () => VF_MY_QUEUE_ORDERS.map((id): [VfMyQueueOrder, string] => [id, m(ORDER_OPTION_KEY[id])]),
+    [m],
   );
 
   function renderContent() {
-    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{copy.loading}</p>;
+    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{m('loading')}</p>;
     if (list.status === 'error') {
       return (
         <Callout
           size="compact"
           tone="red"
-          title={copy.loadError}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{copy.retry}</Button>}
+          title={m('loadError')}
+          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{m('retry')}</Button>}
         >
           {null}
         </Callout>
@@ -193,8 +200,8 @@ export default function MyQueuePage(_props: PageProps) {
       return (
         <StateMessage
           icon={<Inbox className="size-4" aria-hidden />}
-          title={copy.emptyTitle}
-          body={copy.emptyBody}
+          title={m('emptyTitle')}
+          body={m('emptyBody')}
         />
       );
     }
@@ -218,7 +225,7 @@ export default function MyQueuePage(_props: PageProps) {
           filterKey={JSON.stringify([order, cursor ?? null])}
           preferenceKey="log-my-queue"
           externalPagination={{
-            summary: copy.pageSummary(data.total, list.page.queue),
+            summary: m('pageSummary', { total: data.total, page: list.page.queue }),
             controls: (
               <div className="flex items-center justify-end gap-2 text-xs">
                 <Button
@@ -228,7 +235,7 @@ export default function MyQueuePage(_props: PageProps) {
                   disabled={!cursor}
                   onClick={() => list.prev('queue')}
                 >
-                  {copy.previous}
+                  {m('previous')}
                 </Button>
                 <Button
                   type="button"
@@ -237,7 +244,7 @@ export default function MyQueuePage(_props: PageProps) {
                   disabled={!data.nextCursor}
                   onClick={() => { if (data.nextCursor) list.next('queue', data.nextCursor); }}
                 >
-                  {copy.next}
+                  {m('next')}
                 </Button>
               </div>
             ),
@@ -248,16 +255,16 @@ export default function MyQueuePage(_props: PageProps) {
   }
 
   return (
-    <PlatformPage title={title} description={copy.scope} layout="flow">
+    <PlatformPage title={title} description={m('scope')} layout="flow">
       {list.status === 'denied' ? (
         <StateMessage
           icon={<LockKeyhole className="size-4" aria-hidden />}
-          title={copy.deniedTitle}
-          body={tx(copy.deniedBody)}
+          title={m('deniedTitle')}
+          body={m('deniedBody')}
         />
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
-          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={copy.cursorReset}>{null}</Callout> : null}
+          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
           {renderContent()}
         </div>
       )}
