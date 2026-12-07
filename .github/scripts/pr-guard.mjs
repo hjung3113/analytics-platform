@@ -75,7 +75,7 @@ const DOCS_LINE = /^[ \t]*고친 문서:[ \t]*(\S.*)$/m;
 const DOCS_NONE = /^없음\s*—\s*\S/;
 // The PR that introduced the intent rows (sections, release notes, review, tests, rule); its merge time is when they start. 0 = not set
 // yet, so the rows are off. The lead sets it to that PR's number in the PR itself before the merge.
-export const INTENT_FROM_PR = 0;
+export const INTENT_FROM_PR = 3774;
 export const INTENT_SECTIONS = ['왜', '무엇을 바꿨나', '먼저 볼 곳 · 위험한 곳', '일부러 안 한 것', 'Decisions', '검증'];
 const RELEASE_CHANGE_COLUMN = '사용자에게 무엇이 달라졌나';
 const RELEASE_WHY_COLUMN = '왜';
@@ -798,9 +798,10 @@ function selfTest() {
   assert.equal(intentVerdict({ ...quiet, state: 'on', body: '', releaseNotes: releaseNotesVerdict([]) }).ok, false, 'an empty body fails once the rule is on');
   for (const state of ['pending', 'before']) assert.equal(intentVerdict({ ...quiet, state, body: '', releaseNotes: releaseOf(notes('')) }).ok, true, `${state}: off`);
   assert.equal(intentVerdict({ ...quiet, state: 'dead', body: filled, releaseNotes: releaseNotesVerdict([]) }).ok, false, 'dead: every PR fails');
-  assert.match(summarize({ ...guardBase, intent: intentVerdict({ ...quiet, state: 'pending', body: '', releaseNotes: releaseNotesVerdict([]) }) }), /\| intent \| ok \| off: INTENT_FROM_PR is not set yet/);
-  assert.match(summarize({ ...guardBase, intent: intentVerdict({ ...quiet, state: 'before', body: '', releaseNotes: releaseNotesVerdict([]) }) }), /\| intent \| ok \| off: this PR was opened before #0 merged/);
-  assert.match(summarize({ ...guardBase, intent: intentVerdict({ ...quiet, state: 'dead', body: '', releaseNotes: releaseNotesVerdict([]) }) }), /\| intent \| FAIL \| #0 closed unmerged/);
+  assert.match(summarize({ ...guardBase, intent: intentVerdict({ ...quiet, state: 'pending', body: '', releaseNotes: releaseNotesVerdict([]) }) }), new RegExp(`\\| intent \\| ok \\| off until #${INTENT_FROM_PR} merges`));
+  assert.equal(offNote('pending', 0, 'INTENT_FROM_PR'), 'off: INTENT_FROM_PR is not set yet');
+  assert.match(summarize({ ...guardBase, intent: intentVerdict({ ...quiet, state: 'before', body: '', releaseNotes: releaseNotesVerdict([]) }) }), new RegExp(`\\| intent \\| ok \\| off: this PR was opened before #${INTENT_FROM_PR} merged`));
+  assert.match(summarize({ ...guardBase, intent: intentVerdict({ ...quiet, state: 'dead', body: '', releaseNotes: releaseNotesVerdict([]) }) }), new RegExp(`\\| intent \\| FAIL \\| #${INTENT_FROM_PR} closed unmerged`));
   assert.match(summarize({ ...guardBase, intent: intentVerdict({ ...quiet, state: 'on', body: filled.replace('## 왜\n사용자 문제\n', ''), releaseNotes: releaseNotesVerdict([]) }) }), /\| sections \| FAIL \| missing `## 왜`/);
   assert.match(summarize({ ...guardBase, intent: intentOn }), /\| sections \| ok \| 6 fixed sections filled \|/);
   assert.match(summarize({ ...guardBase, intent: intentVerdict({ ...quiet, state: 'on', body: filled, releaseNotes: releaseOf(notes('| #10 | #1 | 표가 줄었다 |  |')) }) }), /\| release notes \| FAIL \| \.planning\/releases\/v0\.62\.0\.md: /);
