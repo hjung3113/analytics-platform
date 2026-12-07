@@ -20,7 +20,7 @@ export function EventRelatedItems({ modelId, identity }: { modelId: string; iden
   </section>;
 }
 export function EventConceptProposer({ modelId, identity, rows, reload, open, onClose }: { modelId: string; identity: string; rows: ConceptMappingRow[]; reload: () => void; open: boolean; onClose: () => void }) {
-  const { tx } = useI18n(), { can } = usePlatform(), uid = useId(), actions = useConceptActions();
+  const { t, tx } = useI18n(), { can } = usePlatform(), uid = useId(), actions = useConceptActions();
   const [conceptId, setConceptId] = useState('new'), [label, setLabel] = useState(''), [relation, setRelation] = useState<ConceptRelation>('equivalent'), [message, setMessage] = useState<Text | null>(null), [errors, setErrors] = useState<Record<string, Text>>({}), [conflict, setConflict] = useState(false);
   const concepts = useConceptMappings({ kind: 'event', page: 0, pageSize: 200 }, open && can(SPEC_PUBLISH_PERMISSION));
   if (!can(SPEC_PUBLISH_PERMISSION)) return null;
@@ -39,7 +39,7 @@ export function EventConceptProposer({ modelId, identity, rows, reload, open, on
     <p role="status" aria-live="polite" className={message ? 'text-sm' : 'sr-only'}>{message && tx(message)}</p>
     <p role="alert" aria-live="assertive" className={conflict || Object.keys(errors).length ? 'text-sm text-text-danger-label' : 'sr-only'}>{[conflict ? tx(specMessages.conceptWriteConflict) : '', ...Object.values(errors).map(tx)].filter(Boolean).join(' ')}</p>
     {open && <section aria-label={tx(specMessages.conceptProposalForm)} className="grid gap-2"><h3 className="font-semibold">{tx(specMessages.proposeConcept)}</h3><SpecSelect label={tx(specMessages.existingOrNewConcept)} value={conceptId} options={[{ value: 'new', label: tx(specMessages.nameANewConcept) }, ...options]} onChange={setConceptId} disabled={actions.pending} />
-      {conceptId === 'new' && <SpecField id={`${uid}-label`} label={tx(specMessages.newConceptName)} value={label} onChange={setLabel} required requiredText={tx(specMessages.requiredMark)} disabled={actions.pending} error={errors['label'] && tx(errors['label'])} />}
+      {conceptId === 'new' && <SpecField id={`${uid}-label`} label={tx(specMessages.newConceptName)} value={label} onChange={setLabel} required requiredText={t('requiredMark')} disabled={actions.pending} error={errors['label'] && tx(errors['label'])} />}
       <SpecSelect label={tx(specMessages.conceptRelation)} value={relation} options={Object.entries(CONCEPT_RELATION_LABEL).map(([value, label]) => ({ value, label: tx(label) }))} onChange={value => setRelation(value as ConceptRelation)} disabled={actions.pending} />
       {conflict && <div className="text-sm"><Button size="sm" variant="secondary" onClick={() => { reload(); setConflict(false); }}>{tx(specMessages.reloadLatest)}</Button></div>}
       <div className="flex gap-2"><Button size="sm" disabled={actions.pending || !actions.ready || conflict} onClick={() => void propose()}>{actions.pending ? tx(commonMessages.saving) : tx(specMessages.addProposal)}</Button>

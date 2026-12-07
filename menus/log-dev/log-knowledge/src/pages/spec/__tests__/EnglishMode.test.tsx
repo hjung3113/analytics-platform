@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import type { ApiResponse, MenuQuery } from '@ap/contracts';
+import type { ActionResponse, ApiResponse, FieldError, MenuAction, MenuQuery } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import type { ConceptMappingRow, ModelSpecData, SpecChangeRow } from '../../../endpoints';
@@ -58,7 +58,7 @@ function LanguageSwitch() {
   return <button onClick={() => setLang('ko')}>Switch language</button>;
 }
 
-function mount(search = '', { withProposal = false } = {}) {
+function mount(search = '', { withProposal = false, fieldErrors = [] }: { withProposal?: boolean; fieldErrors?: FieldError[] } = {}) {
   window.history.replaceState(null, '', `/log/knowledge/models/${modelId}/spec?v=1${search}`);
   const query = vi.fn((request: MenuQuery) => {
     switch (request.endpoint) {
@@ -78,12 +78,20 @@ function mount(search = '', { withProposal = false } = {}) {
     }
   });
   const session = testSession(['platform:view', 'knowledge:spec-publish']);
+  const write = vi.fn(async (_request: MenuAction): Promise<ActionResponse<never>> => ({
+    outcome: 'invalid', data: null, version: null, fieldErrors, replayed: false, correlationId: 'spec-test',
+  }));
   const adapter = testAdapter({
     session: () => session,
     menuQuery: async request => query(request),
+    menuAction: write,
   });
   mountWith({ registry, adapter, slot: true, head: <LanguageSwitch />, ui: <SpecScreen params={{ modelId }} /> });
-  return query;
+  return { query, write };
+}
+
+function describedBy(field: HTMLElement) {
+  return document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent;
 }
 
 function expectEnglishDocument({ fixtureHeading }: { fixtureHeading?: HTMLElement } = {}) {
@@ -99,7 +107,7 @@ function expectEnglishDocument({ fixtureHeading }: { fixtureHeading?: HTMLElemen
 }
 
 it('names the Event view in English and relabels loaded rows without fetching again', async () => {
-  const query = mount();
+  const { query } = mount();
   await screen.findByRole('button', { name: 'Move' });
   expect(screen.getByRole('combobox', { name: 'SW version' })).toBeTruthy();
   expect(await screen.findByText('1 without a rule · 1 requirement')).toBeTruthy();
@@ -120,20 +128,53 @@ it('names the Event detail and concept proposal controls in English', async () =
   expect(screen.getByRole('combobox', { name: 'Concept relation' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Add proposal' }));
   const field = screen.getByRole('textbox', { name: 'New concept name' });
-  expect(document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Name the new concept.');
+  expect(describedBy(field)).toBe('Name the new concept.');
   expectEnglishDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Switch language' }));
   expect(await screen.findByRole('combobox', { name: '개념 관계' })).toBeTruthy();
-  expect(document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent).toBe('새 개념 이름을 써 주세요.');
+  expect(describedBy(field)).toBe('새 개념 이름을 써 주세요.');
 });
 
-it('names the concept review and its proposal actions in English', async () => {
-  mount('&tab=concept', { withProposal: true });
+it('uses the shared invalid-input wording for a concept rejection from the server', async () => {
+  mount('&drawer=event&event=ARM%2FMOVE', { fieldErrors: [{ path: ['label'], code: 'unrecognized' }] });
+  fireEvent.click(await screen.findByRole('button', { name: 'Propose a concept' }));
+  const field = screen.getByRole('textbox', { name: 'New concept name' });
+  fireEvent.change(field, { target: { value: 'Movement' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add proposal' }));
+  await waitFor(() => expect(describedBy(field)).toBe('Check the input.'));
+});
+
+it('keeps the Module tree toggle short with the Event drawer open', async () => {
+  mount();
+  const switchLanguage = screen.getByRole('button', { name: 'Switch language' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+  await screen.findByRole('dialog', { name: 'Move' });
+  const collapse = screen.getByRole('button', { name: 'Collapse Module tree' });
+  expect(collapse.textContent).toBe('Collapse tree');
+  fireEvent.click(collapse);
+  const expand = screen.getByRole('button', { name: 'Expand Module tree' });
+  expect(expand.textContent).toBe('Expand tree');
+  fireEvent.click(switchLanguage);
+  const expandKo = screen.getByRole('button', { name: 'Module 트리 펼치기' });
+  expect(expandKo.textContent).toBe('Module 트리 펼치기');
+  fireEvent.click(expandKo);
+  expect(screen.getByRole('button', { name: 'Module 트리 접기' }).textContent).toBe('Module 트리 접기');
+});
+
+it('localizes the concept rejection marker and retained validation', async () => {
+  const { write } = mount('&tab=concept', { withProposal: true });
   expect(await screen.findByRole('heading', { name: 'Concept mapping review' })).toBeTruthy();
   const card = await screen.findByRole('article', { name: 'Review mapping' });
   expect(within(card).getByRole('button', { name: 'Confirm as same concept' })).toBeTruthy();
-  expect(within(card).getByRole('button', { name: 'Reject' })).toBeTruthy();
+  fireEvent.click(within(card).getByRole('button', { name: 'Reject' }));
+  expect(within(card).getByText('· Required')).toBeTruthy();
+  fireEvent.click(within(card).getByRole('button', { name: 'Reject proposal' }));
+  expect(within(card).getByText('Enter a rejection reason.')).toBeTruthy();
   expectEnglishDocument({ fixtureHeading: within(card).getByRole('heading', { name: proposal.conceptLabel }) });
+  fireEvent.click(screen.getByRole('button', { name: 'Switch language' }));
+  expect(within(card).getByText('· 필수')).toBeTruthy();
+  expect(within(card).getByText('거절하려면 사유를 써 주세요.')).toBeTruthy();
+  expect(write).not.toHaveBeenCalled();
 });
 
 it('names release state and singular Event count in Revision history', async () => {
@@ -144,14 +185,54 @@ it('names release state and singular Event count in Revision history', async () 
 });
 
 it.each([
-  ['add', 'Add change', 'Add'],
-  ['retire', 'Retire or replace change', 'Confirm'],
-  ['confirm', 'Confirm change revalidation', 'Confirm'],
-])('names the %s change drawer and its action in English', async (mode, title, action) => {
-  mount(`&tab=changes&drawer=${mode}&change=${changeId}`);
+  { mode: 'add', title: 'Add change', action: 'Add', endpoint: 'specChangeAdd', path: ['note'] },
+  { mode: 'retire', title: 'Retire or replace change', action: 'Confirm', endpoint: 'specChangeRetire', path: ['replacement', 'note'] },
+])('relabels the rejected $mode change without losing input or writing again', async ({ mode, title, action, endpoint, path }) => {
+  const note = 'Updated timing';
+  const target = { module: 'ARM', event: 'MOVE' };
+  const drawerParams = mode === 'retire' ? `&drawer=retire&change=${changeId}` : '';
+  const { write } = mount(`&tab=changes${drawerParams}`, {
+    fieldErrors: [{ path, code: 'too_long' }, { path: ['range'], code: 'unrecognized' }],
+  });
+  const switchLanguage = screen.getByRole('button', { name: 'Switch language' });
   expect(await screen.findByRole('checkbox', { name: 'Needs revalidation only' })).toBeTruthy();
+  if (mode === 'add') {
+    await screen.findByRole('combobox');
+    fireEvent.click(screen.getByRole('button', { name: title }));
+  }
   const dialog = await screen.findByRole('dialog', { name: title });
-  expect(within(dialog).getByRole('button', { name: action })).toBeTruthy();
+  const editor = within(dialog);
+  if (mode === 'retire') {
+    fireEvent.click(editor.getByRole('checkbox', { name: 'Replace with a new change for the same target' }));
+  } else {
+    fireEvent.change(editor.getByRole('textbox', { name: 'Target (JSON)' }), { target: { value: JSON.stringify(target) } });
+  }
+  const field = editor.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note' });
+  fireEvent.change(field, { target: { value: note } });
+  fireEvent.click(editor.getByRole('button', { name: action }));
+  await waitFor(() => expect(describedBy(field)).toBe('This value is too long.'));
+  const summary = await editor.findByRole('alert');
+  expect(summary.textContent).toBe('Check the highlighted fields.\nrange: Check the input.');
+  const changeInput = expect.objectContaining({ note, target });
+  expect(write).toHaveBeenCalledWith(expect.objectContaining({
+    action: `logKnowledge.${endpoint}`,
+    input: mode === 'retire' ? expect.objectContaining({ changeId, replacement: changeInput }) : changeInput,
+  }));
+  expect(editor.getByRole('combobox', { name: 'Starts from SW' })).toBeTruthy();
+  await waitFor(expectEnglishDocument);
+  fireEvent.click(switchLanguage);
+  const localizedField = await editor.findByRole<HTMLTextAreaElement>('textbox', { name: '메모' });
+  expect(describedBy(localizedField)).toBe('너무 깁니다.');
+  expect(editor.getByRole('alert').textContent).toBe('입력 값을 확인해 주세요.\nrange: 입력을 확인해 주세요.');
+  expect(localizedField.value).toBe(note);
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('names the revalidation confirmation in English', async () => {
+  mount(`&tab=changes&drawer=confirm&change=${changeId}`);
+  expect(await screen.findByRole('checkbox', { name: 'Needs revalidation only' })).toBeTruthy();
+  const dialog = await screen.findByRole('dialog', { name: 'Confirm change revalidation' });
+  expect(within(dialog).getByRole('button', { name: 'Confirm' })).toBeTruthy();
   await waitFor(expectEnglishDocument);
 });
 
@@ -162,4 +243,29 @@ it('names the draft editor and its release confirmation portal in English', asyn
   const dialog = await screen.findByRole('dialog', { name: 'Publish specification?' });
   expect(within(dialog).getByRole('button', { name: 'Confirm publication' })).toBeTruthy();
   expectEnglishDocument();
+});
+
+it('relabels a rejected draft save without losing input or writing again', async () => {
+  const { write } = mount(`&drawer=draft&revision=${revisionId}`, {
+    fieldErrors: [{ path: ['text', 'line 2', 'column module'], code: 'required' }],
+  });
+  const switchLanguage = screen.getByRole('button', { name: 'Switch language' });
+  const editor = within(await screen.findByRole('region', { name: 'Edit spec draft' }));
+  const field = await editor.findByRole<HTMLTextAreaElement>('textbox', { name: 'Specification TSV' });
+  const tsv = 'kind\tmodule\nmodule\tArm';
+  fireEvent.change(field, { target: { value: tsv } });
+  fireEvent.click(editor.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(describedBy(field)).toBe('Line 2 · module: This field is required.'));
+  const summary = await editor.findByRole('alert');
+  expect(summary.textContent).toBe('Check the highlighted fields.');
+  expect(write).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'logKnowledge.specDraftSave',
+    input: expect.objectContaining({ revisionId, text: tsv }),
+  }));
+  fireEvent.click(switchLanguage);
+  const localizedField = await editor.findByRole<HTMLTextAreaElement>('textbox', { name: '명세 TSV' });
+  expect(describedBy(localizedField)).toBe('2행 · module: 필수 값입니다.');
+  expect(editor.getByRole('alert').textContent).toBe('입력 값을 확인해 주세요.');
+  expect(localizedField.value).toBe(tsv);
+  expect(write).toHaveBeenCalledTimes(1);
 });

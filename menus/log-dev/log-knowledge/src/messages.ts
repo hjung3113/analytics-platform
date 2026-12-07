@@ -289,7 +289,6 @@ export const catalogMessages = {
 
 /** Model specification, revisions, changes and concept review (bundle H). */
 export const specMessages = {
-  requiredMark: { ko: '· 필수', en: '· Required' },
   currentRelease: (revisionNo: number): Text => ({ ko: `현재 발행본 r${revisionNo}`, en: `Current release r${revisionNo}` }),
   openDraftByAnotherUser: (revisionNo: number): Text => ({ ko: `열린 초안 r${revisionNo} (다른 사람이 저장)`, en: `Open draft r${revisionNo} (saved by someone else)` }),
   tsvLine: (line: string): Text => ({ ko: `${line}행`, en: `Line ${line}` }),
@@ -380,7 +379,6 @@ export const specMessages = {
   reviewed: { ko: '확인됨', en: 'Reviewed' },
   revalidationExplanation: { ko: '내용을 바꾸지 않고 재검토 필요 표시만 해제합니다.', en: 'Clear the revalidation flag without changing the content.' },
   replaceWithNewChange: { ko: '같은 대상의 새 변경점으로 대체', en: 'Replace with a new change for the same target' },
-  fromSoftware: { ko: '적용 시작 SW', en: 'From software' },
   endsBeforeSoftware: { ko: '적용 종료 전 SW (미포함)', en: 'Ends before software (exclusive)' },
   noEnd: { ko: '끝 없음', en: 'No end' },
   targetKind: { ko: '대상 종류', en: 'Target kind' },
@@ -549,7 +547,6 @@ export const specMessages = {
   unknownTsvRowKind: { ko: '알 수 없는 값입니다. module, event, relation 중 하나여야 합니다.', en: 'Unknown value. Use module, event or relation.' },
   cyclicModuleHierarchy: { ko: '상위 Module이 순환합니다.', en: 'The parent Modules form a cycle.' },
   selfRelation: { ko: '관계의 양쪽이 같은 Event입니다.', en: 'Both ends of the relation are the same Event.' },
-  checkThisInput: { ko: '입력을 확인해 주세요.', en: 'Check this input.' },
   previous: { ko: '이전', en: 'Previous' },
   next: { ko: '다음', en: 'Next' },
   specificationCoverage: { ko: '명세 커버리지', en: 'Specification coverage' },
@@ -599,8 +596,8 @@ export const specMessages = {
   collapse: { ko: '접기', en: 'Collapse' },
   expand: { ko: '펼치기', en: 'Expand' },
   allModules: { ko: '모든 Module', en: 'All Modules' },
-  expandModuleTree: { ko: 'Module 트리 펼치기', en: 'Expand Module tree' },
-  collapseModuleTree: { ko: 'Module 트리 접기', en: 'Collapse Module tree' },
+  expandModuleTree: { ko: 'Module 트리 펼치기', en: 'Expand Module tree', shortEn: 'Expand tree' },
+  collapseModuleTree: { ko: 'Module 트리 접기', en: 'Collapse Module tree', shortEn: 'Collapse tree' },
   moduleHierarchy: { ko: 'Module 계층', en: 'Module hierarchy' },
   eventTableRegion: { ko: 'Event 표 영역', en: 'Event table region' },
   specificationEvents: { ko: '명세 Event 목록', en: 'Specification events' },

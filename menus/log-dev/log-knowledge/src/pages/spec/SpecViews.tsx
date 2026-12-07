@@ -19,6 +19,9 @@ const EVENT_COLUMN_SIZES = { ko: { concept: 190, changed: 150 }, en: { concept: 
 export function SpecBody({ spec, modelId, freshness, onOpenEvent, conceptCounts }: { spec: Spec; modelId: string; freshness: number; onOpenEvent: (identity: string) => void; conceptCounts?: Map<string, ConceptCounts> | undefined }) {
   const { tx, lang } = useI18n(), { pageParam, setPage } = usePlatform();
   const selected = pageParam('module') ?? '', [collapsed, setCollapsed] = useState(false), [closed, setClosed] = useState<Set<string>>(new Set());
+  const treeAction = collapsed ? specMessages.expandModuleTree : specMessages.collapseModuleTree;
+  const treeActionName = tx(treeAction);
+  const treeActionLabel = tx({ ko: treeAction.ko, en: treeAction.shortEn });
   const modules = modulesOf(spec), path = modulePath(spec, selected);
   const rows = useMemo(() => {
     const tree = modulesOf(spec), descendants = new Set<string>();
@@ -51,7 +54,7 @@ export function SpecBody({ spec, modelId, freshness, onOpenEvent, conceptCounts 
         <header className="flex flex-wrap items-center gap-2 p-3">
           <p className="min-w-0 break-words text-sm text-text-secondary">{path.join(' / ') || tx(specMessages.allModules)}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>{collapsed ? tx(specMessages.expandModuleTree) : tx(specMessages.collapseModuleTree)}</Button>
+            <Button size="sm" variant="secondary" aria-label={treeActionName === treeActionLabel ? undefined : treeActionName} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>{treeActionLabel}</Button>
             {selected && <Button size="sm" variant="ghost" onClick={() => setPage({ module: null })}>{tx(specMessages.allModules)}</Button>}
           </div>
         </header>

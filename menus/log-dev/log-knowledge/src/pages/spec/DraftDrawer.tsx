@@ -54,7 +54,7 @@ function SpecChangeSummary({ summary, revisionId, baseRevisionText }: { summary:
   </section>;
 }
 export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyChange }: { modelId: string; modelLabel: string; revisionId: string | null; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
-  const { tx, lang } = useI18n(), id = useId();
+  const { t, tx, lang } = useI18n(), id = useId();
   const { setPage } = usePlatform();
   const draft = useMenuQuery(specDraftEndpoint, { revisionId: revisionId ?? '' }, !!revisionId);
   const create = useMenuAction(specDraftCreate), save = useMenuAction(specDraftSave), publish = useMenuAction(specPublish), reject = useMenuAction(specReject);
@@ -198,8 +198,8 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     </div>}
     {/* Only a new draft submits this form (the footer's 초안 작성 names it); an open draft saves through 저장. */}
     <form id={sourceFormId} noValidate className="grid min-w-0 gap-4" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onSubmit={event => { if (revisionId || pending) { event.preventDefault(); return; } submitSource(event); }}>
-    <SpecField id={`${id}-label`} label={tx(specMessages.sourceDocument)} value={source.docLabel} onChange={docLabel => { setSource({ ...source, docLabel }); sourceCheck.clearError('docLabel'); }} disabled={!editable} error={sourceCheck.errors.docLabel ? tx(specMessages.sourceDocumentRequired) : fieldErrors['sourceDocRef.docLabel']} required requiredText={tx(specMessages.requiredMark)} />
-    <SpecField id={`${id}-version`} label={tx(specMessages.documentVersion)} value={source.docVersion} onChange={docVersion => { setSource({ ...source, docVersion }); sourceCheck.clearError('docVersion'); }} disabled={!editable} error={sourceCheck.errors.docVersion ? tx(specMessages.documentVersionRequired) : fieldErrors['sourceDocRef.docVersion']} required requiredText={tx(specMessages.requiredMark)} />
+    <SpecField id={`${id}-label`} label={tx(specMessages.sourceDocument)} value={source.docLabel} onChange={docLabel => { setSource({ ...source, docLabel }); sourceCheck.clearError('docLabel'); }} disabled={!editable} error={sourceCheck.errors.docLabel ? tx(specMessages.sourceDocumentRequired) : fieldErrors['sourceDocRef.docLabel']} required requiredText={t('requiredMark')} />
+    <SpecField id={`${id}-version`} label={tx(specMessages.documentVersion)} value={source.docVersion} onChange={docVersion => { setSource({ ...source, docVersion }); sourceCheck.clearError('docVersion'); }} disabled={!editable} error={sourceCheck.errors.docVersion ? tx(specMessages.documentVersionRequired) : fieldErrors['sourceDocRef.docVersion']} required requiredText={t('requiredMark')} />
     <SpecField id={`${id}-link`} label={tx(specMessages.sourceLinkOptional)} value={source.link} onChange={link => setSource({ ...source, link })} disabled={!editable} error={fieldErrors['sourceDocRef.link']} />
     </form>
     {revisionId && <>

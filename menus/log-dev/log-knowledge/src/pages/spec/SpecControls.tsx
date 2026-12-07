@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useI18n, type Lang } from '@ap/kernel';
 import type { FieldError, Text } from '@ap/contracts';
 import { Button, FieldLabel, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
-import { specMessages } from '../../messages';
+import { commonMessages, specMessages } from '../../messages';
 
 export function useSpecWords() {
   const { tx } = useI18n();
@@ -58,7 +58,7 @@ export function specFieldErrors(errors: readonly FieldError[], route: FieldRoute
   for (const error of errors) {
     const known = SPEC_CODE_TEXT[error.code];
     const more = error.path[1] === 'more_errors' && error.path[0] === 'text';
-    const reason = more ? tx(specMessages.tsvErrorTotal(error.code)) : known ? tx(known) : tx(specMessages.checkThisInput);
+    const reason = more ? tx(specMessages.tsvErrorTotal(error.code)) : tx(known ?? commonMessages.invalid);
     const target = route(error.path), where = more ? '' : place(target?.path ?? error.path);
     const line = where ? `${where}: ${reason}` : reason;
     // The server's total-error marker is kept apart from the detail-line budget: the display cut never replaces it.

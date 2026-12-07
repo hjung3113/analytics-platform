@@ -4,7 +4,7 @@ import { useI18n, useMenuAction, useMenuFetch } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { modelSpecEndpoint, specChangeAdd, specChangeConfirm, specChangeRetire, specChangesEndpoint, SPEC_CHANGE_LIMITS, type SoftwareRow, type SpecChangeAddInput, type SpecChangeKind, type SpecChangeRow, type SpecTargetKind } from '../../endpoints';
-import { commonMessages, specMessages } from '../../messages';
+import { commonMessages, modelsMessages, specMessages } from '../../messages';
 import { ChangeComparison } from './ChangeComparison';
 import { targetOf } from './specModel';
 import { SpecField, SpecSelect, specFieldErrors, type FieldRoute } from './SpecControls';
@@ -137,7 +137,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
         {mode === 'confirm' ? <p className="text-sm">{tx(specMessages.revalidationExplanation)}</p> : <>
           {mode === 'retire' && <label className="flex items-center gap-2 text-sm"><Checkbox checked={replace} onCheckedChange={value => setReplace(value === true)} disabled={disabled} />{tx(specMessages.replaceWithNewChange)}</label>}
           {(mode === 'add' || replace) && <>
-            <SpecSelect label={tx(specMessages.fromSoftware)} value={input.softwareId} options={software.map(s => ({ value: s.id, label: s.versionLabel }))} onChange={value => change('softwareId', value)} disabled={disabled} />
+            <SpecSelect label={tx(modelsMessages.startSw)} value={input.softwareId} options={software.map(s => ({ value: s.id, label: s.versionLabel }))} onChange={value => change('softwareId', value)} disabled={disabled} />
             <SpecSelect label={tx(specMessages.endsBeforeSoftware)} value={input.end} options={[{ value: 'none', label: tx(specMessages.noEnd) }, ...software.map(s => ({ value: s.id, label: s.versionLabel }))]} onChange={value => change('end', value)} disabled={disabled} />
             <SpecSelect label={tx(specMessages.targetKind)} value={input.targetKind} options={['module', 'event', 'field', 'relation'].map(value => ({ value, label: value }))} onChange={value => change('targetKind', value as SpecTargetKind)} disabled={disabled || mode === 'retire'} />
             <SpecField id={`${uid}-target`} label={tx(specMessages.targetJson)} value={input.target} onChange={value => change('target', value)} multiline disabled={disabled || mode === 'retire'} error={fieldError('target')} hint={example('target')} />

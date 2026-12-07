@@ -5,7 +5,7 @@
  */
 import type { ActionResult, FieldError } from '@ap/contracts';
 import { CONCEPT_LIMITS, type ConceptKind, type ConceptMappingRow, type ConceptRelation, type ConceptReviewState, type ConceptSuggestion } from '../../endpoints';
-import { specMessages } from '../../messages';
+import { commonMessages, specMessages } from '../../messages';
 
 export type Words = { ko: string; en: string };
 export const CONCEPT_RELATION_LABEL: Record<ConceptRelation, Words> = { equivalent: specMessages.sameConcept, related: specMessages.relatedConcept };
@@ -111,7 +111,7 @@ const CODE_TEXT: Record<string, Words> = {
 /** Field errors keyed by wire path (`pairWith.target`), with texts for the closed code vocabulary. */
 export function conceptFieldErrors(errors: readonly FieldError[]): Record<string, Words> {
   const out: Record<string, Words> = {};
-  for (const e of errors) out[e.path.join('.')] ??= CODE_TEXT[e.code] ?? specMessages.checkThisInput;
+  for (const e of errors) out[e.path.join('.')] ??= CODE_TEXT[e.code] ?? commonMessages.invalid;
   return out;
 }
 
