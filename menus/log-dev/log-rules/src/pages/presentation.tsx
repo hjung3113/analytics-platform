@@ -1,33 +1,51 @@
 import { AlertTriangle, Check, HelpCircle, Inbox, Minus } from 'lucide-react';
 import { StateMessage } from '@ap/components';
 import { StatusBadge, type Tone } from '@ap/ui';
-import { COVERAGE_LABEL, SUPPORT_LABEL, REASON_COPY, type CoverageReason, type CoverageState, type Scope, type Support } from '../endpoints';
+import { useI18n, type Lang } from '@ap/kernel';
+import type { Text } from '@ap/contracts';
+import { rulesMessages } from '../messages';
+import type { CoverageReason, CoverageState, Scope, Support } from '../endpoints';
 
 const SUPPORT_TONE: Record<Support, Tone> = { supported: 'success', partial: 'warning', unsupported: 'danger', unknown: 'neutral' };
-export function SupportBadge({ value }: { value: Support }) { return <StatusBadge tone={SUPPORT_TONE[value]}>{SUPPORT_LABEL[value]}</StatusBadge>; }
+export function SupportBadge({ value }: { value: Support }) { return <BadgeText tone={SUPPORT_TONE[value]} text={rulesMessages.support[value]} />; }
 export function CoverageBadge({ value }: { value: CoverageState }) {
   const Icon = value === 'covered' ? Check : value === 'partial' ? Minus : value === 'unknown' ? HelpCircle : AlertTriangle;
-  return <StatusBadge tone={value === 'covered' ? 'success' : value === 'unsupported' ? 'danger' : value === 'unknown' ? 'neutral' : 'warning'}><Icon className="size-3" aria-hidden />{COVERAGE_LABEL[value]}</StatusBadge>;
+  return <BadgeText tone={value === 'covered' ? 'success' : value === 'unsupported' ? 'danger' : value === 'unknown' ? 'neutral' : 'warning'} icon={<Icon className="size-3" aria-hidden />} text={rulesMessages.coverage[value]} />;
+}
+function BadgeText({ tone, icon, text }: { tone: Tone; icon?: React.ReactNode; text: Text }) {
+  const { tx } = useI18n();
+  return <StatusBadge tone={tone}>{icon}{tx(text)}</StatusBadge>;
 }
 export function EmptyNote({ title, body }: { title: string; body?: string }) {
   return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={title} body={body} />;
 }
-export function ReasonState({ reason }: { reason: CoverageReason }) { return <EmptyNote title="계산할 수 없음" body={REASON_COPY[reason]} />; }
-export function fullScope(scope: Scope | null): string {
-  if (!scope) return 'Validator가 지원 범위를 보고하지 않았습니다';
-  return Object.entries(scope).map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`).join(' · ') || '지원 범위 선언 없음';
+export function ReasonState({ reason }: { reason: CoverageReason }) {
+  const { tx } = useI18n();
+  return <EmptyNote title={tx(rulesMessages.notComputable)} body={tx(rulesMessages.reason[reason])} />;
+}
+/**
+ * `lang` defaults to Korean for callers outside a render (tests); every screen passes the language it reads from `useI18n()`.
+ * A missing or empty scope is prose, so the two helpers share the one "nothing declared" text.
+ */
+const scopeParts = (scope: Scope | null): string[] | null => {
+  if (!scope || Object.keys(scope).length === 0) return null;
+  return Object.entries(scope).map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+};
+export function fullScope(scope: Scope | null, lang: Lang = 'ko'): string {
+  return scopeParts(scope)?.join(' · ') || (scope ? rulesMessages.noScope[lang] : rulesMessages.scopeNotReported[lang]);
 }
 /** The list compares scope size and short values; exact declarations stay in the drawer. */
-export function scopeSummary(scope: Scope | null): string {
-  if (!scope || Object.keys(scope).length === 0) return fullScope(scope);
-  return [scope.modelIds?.length ? `모델 ${scope.modelIds.length}개` : null,
+export function scopeSummary(scope: Scope | null, lang: Lang = 'ko'): string {
+  if (!scope || Object.keys(scope).length === 0) return fullScope(scope, lang);
+  const m = rulesMessages;
+  return [scope.modelIds?.length ? m.modelCount(scope.modelIds.length)[lang] : null,
     scope.softwareRange ? `SW ${scope.softwareRange}` : null,
-    scope.inputFormats?.join(', '), scope.logTypes?.length ? `로그 유형 ${scope.logTypes.length}개` : null,
-    scope.processes?.length ? `공정 ${scope.processes.length}개` : null].filter(Boolean).join(' · ') || '지원 범위 선언 없음';
+    scope.inputFormats?.join(', '), scope.logTypes?.length ? m.logTypeCount(scope.logTypes.length)[lang] : null,
+    scope.processes?.length ? m.processCount(scope.processes.length)[lang] : null].filter(Boolean).join(' · ') || m.noScope[lang];
 }
-export function ScopeText({ scope, summary = false }: { scope: Scope | null; summary?: boolean }) {
-  const text = summary ? scopeSummary(scope) : fullScope(scope);
-  return !scope || Object.keys(scope).length === 0 || text === '지원 범위 선언 없음'
+export function ScopeText({ scope, summary = false, lang = 'ko' }: { scope: Scope | null; summary?: boolean; lang?: Lang }) {
+  const text = summary ? scopeSummary(scope, lang) : fullScope(scope, lang);
+  return scopeParts(scope) === null || text === rulesMessages.noScope[lang]
     ? <span className={summary ? 'block truncate break-keep text-text-muted' : 'break-keep text-text-muted'}>{text}</span>
     : summary ? <span className="t-mono block truncate">{text}</span> : <Original>{text}</Original>;
 }
