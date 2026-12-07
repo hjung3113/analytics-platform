@@ -6,7 +6,7 @@ import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } fro
 import { COMPONENTS_MESSAGES } from '../messages';
 import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
-import { bindInlineEditorEscape, focusFirstEditorField, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
+import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
 
@@ -456,7 +456,6 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const pinLabel = m(pinned ? 'unpin' : 'pin');
   const compact = useCompactPageDensity();
   const pin = useRef<HTMLButtonElement>(null);
-  const popover = useRef<HTMLDivElement>(null);
   const focusPin = useRef(false);
   const { host: localHost, adopt } = useMovableHost({ enabled: !extension, restoreFocus: shown });
   const [localEvents] = useState(() => new WeakSet<Event>());
@@ -469,9 +468,10 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     setState('closed');
     focusOpener();
   };
+  // The pin comes first in DOM order, as before it moved to the row end: it stays the popover's first focus, so an info tip
+  // at the start of the content cannot open on that focus and take the first Escape. The grid places it at the row end.
   const body = <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-    <div ref={extension?.adopt ?? adopt} className="min-w-0" />
-    <div className="flex items-center gap-1">
+    <div className="col-start-2 row-start-1 flex items-center gap-1">
       <PinTooltip label={pinLabel} onEscapeKeyDown={event => {
         // Pressing Escape on the pin itself still closes the editor.
         const surface = pin.current?.closest('[data-context-editor-pinned], [data-context-editor-retained], [role="dialog"]');
@@ -490,6 +490,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
       </PinTooltip>
       {state === 'retained' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
+    <div ref={extension?.adopt ?? adopt} className="col-start-1 row-start-1 min-w-0" />
   </div>;
   useLayoutEffect(() => {
     if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
@@ -509,8 +510,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>
       </span></PopoverAnchor>
-      <PopoverContent ref={popover} align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
-        onOpenAutoFocus={event => focusFirstEditorField(event, popover.current)}
+      <PopoverContent align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
         onInteractOutside={event => {
           if (event.defaultPrevented) return;
           const target = event.target;
