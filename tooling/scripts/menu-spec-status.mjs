@@ -3,11 +3,15 @@
 // sections and the malformed ones, then one indented line per format error. Node builtins only, no network.
 //
 //   node tooling/scripts/menu-spec-status.mjs <spec.md> [...]     (pnpm menu:status <spec.md>)
+//   node tooling/scripts/menu-spec-status.mjs --all               every spec under menus/*/*/docs/ (CI)
 //   node tooling/scripts/menu-spec-status.mjs --self-test
 //
 // Exit status: 0 = every spec is well-formed (empty stage sections are warnings: they only decide the next stage),
-// 1 = at least one format error, 2 = usage error or an unreadable file.
-import { readFileSync, realpathSync } from 'node:fs';
+// 1 = at least one format error, 2 = usage error, an unreadable file, or `--all` finding no spec.
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Stage sections in order, with the decision-ID prefixes each may hold. `P` is the panel-build stage (own skill), before 4. */
@@ -28,13 +32,20 @@ export const LAYERS = ['계약 고정', '기본값', '메뉴 고유'];
 export const VISUAL_MODES = ['artifact', 'file'];
 const SOURCE_KINDS = ['소유자', '제안', '계약'];
 
-const DATE = /\(\d{4}-\d{2}-\d{2}\b[^)]*\)/;
-/** Where an owner decision is recorded when its words were not kept: a link, an ADR or an issue. */
-const RECORD = /\]\(|ADR-\d{4}|#\d+/;
+/** The trailing `(YYYY-MM-DD[, #issue])` group of an owner source; what it holds never counts as the quote or the record. */
+const TRAILING_DATE = /\s*\(\d{4}-\d{2}-\d{2}\b[^)]*\)\s*$/;
+/** Where an owner decision is recorded when its words were not kept: a link, an ADR or an issue, leading the value. */
+const RECORD = /^(\[[^\]]+\]\(|ADR-\d{4}|#\d+)/;
+/** A spec is a menus/<system>/<group>/docs/*.md file with this header line; those folders hold other design docs too. */
+const SPEC_HEADER = /^메뉴:\s*`[^`]*`\s*$/m;
 /** Why a source value is malformed, or null. */
 function sourceError(kind, value) {
   if (!value.trim()) return `${kind}: is empty`;
-  if (kind === '소유자' && !((/«[^»]+»/.test(value) || RECORD.test(value)) && DATE.test(value))) return '소유자: needs a «quote» (or, for an older decision, the link/ADR/#issue that records it) and a (YYYY-MM-DD) date';
+  if (kind === '소유자') {
+    const date = TRAILING_DATE.exec(value);
+    const body = date ? value.slice(0, date.index).trim() : '';
+    if (!date || !(/«[^»]+»/.test(body) || RECORD.test(body))) return '소유자: needs a «quote» (or, for an older decision, a leading link/ADR-NNNN/#issue that records it) before a trailing (YYYY-MM-DD) date';
+  }
   if (kind === '계약' && !(/\]\(/.test(value) || /§\s*\d/.test(value))) return '계약: needs a link or a § reference to the contract';
   return null;
 }
@@ -61,6 +72,7 @@ export function checkSpec(text) {
   let menu = null;
   let visual = null;
   let section = null;
+  let lastToken = null; // token of the last recognised ## section: an unknown section's error belongs to it
   let layer = null; // current ### heading inside a section
   let layerSource = null; // `확인:` source of the current ### subsection
   let decision = null;
@@ -91,13 +103,14 @@ export function checkSpec(text) {
       const token = /^(\S+?)\.\s/.exec(heading2[1])?.[1];
       const stageIndex = STAGES.findIndex((stage) => stage.token === token);
       const def = stageIndex >= 0 ? STAGES[stageIndex] : token === APPENDIX.token ? APPENDIX : null;
-      if (!def) { fail(line, null, `unknown section «${heading2[1]}»: stage sections are ${STAGES.map((s) => `«## ${s.token}. …»`).join(' ')} and «## 부록. …»`); section = null; return; }
+      if (!def) { fail(line, lastToken ?? '1', `unknown section «${heading2[1]}»: stage sections are ${STAGES.map((s) => `«## ${s.token}. …»`).join(' ')} and «## 부록. …»`); section = null; return; }
       if (sections.has(def.token)) { fail(line, def.token, `section ${def.token} appears twice`); section = null; return; }
       const rank = def === APPENDIX ? STAGES.length : stageIndex;
       if (rank < order) fail(line, def.token, `section ${def.token} is out of order (stages run ${STAGES.map((s) => s.token).join(' → ')})`);
       order = Math.max(order, rank);
-      section = { def, line, filled: false };
+      section = { def, line, filled: false, layers: new Map() };
       sections.set(def.token, section);
+      lastToken = def.token;
       return;
     }
     if (header) {
@@ -114,13 +127,18 @@ export function checkSpec(text) {
       closeDecision();
       layer = heading3[1].trim();
       layerSource = null;
-      if (section.def.layered && !LAYERS.includes(layer)) fail(line, stage, `section ${stage} groups items by layer: «### ${LAYERS.join('», «### ')}», not «${layer}»`);
+      if (section.def.layered) {
+        if (!LAYERS.includes(layer)) fail(line, stage, `section ${stage} groups items by layer: «### ${LAYERS.join('», «### ')}», not «${layer}»`);
+        else if (!section.layers.has(layer)) section.layers.set(layer, { filled: false });
+      }
       return;
     }
     const none = /^(?:- )?해당 없음(?:\s*:\s*(.*))?$/.exec(raw.trim());
     if (none && !/^\s{2,}/.test(raw)) {
       closeDecision();
       if (!none[1]?.trim()) fail(line, stage, '«해당 없음» needs a reason: «해당 없음: <이유>»');
+      else if (section.def.layered && !section.layers.has(layer)) fail(line, stage, `«해당 없음» in section ${stage} sits under one layer heading (### ${LAYERS.join(' / ')})`);
+      else if (section.def.layered) section.layers.get(layer).filled = true;
       else section.filled = true;
       return;
     }
@@ -142,6 +160,11 @@ export function checkSpec(text) {
       else section.filled = true;
       return;
     }
+    if (/^(?:[*+]\s+|\d+[.)]\s+)?\*\*[A-Z]\d+\*\*/.test(raw)) {
+      closeDecision();
+      fail(line, stage, 'a decision reads «- **<letter><number>** <decision>», with «- », not another list marker or none');
+      return;
+    }
     if (/^- \*\*/.test(raw)) {
       closeDecision();
       const match = /^- \*\*([A-Z])(\d+)\*\*\s+(\S.*)$/.exec(raw);
@@ -152,9 +175,12 @@ export function checkSpec(text) {
       if (section.def.layered && !LAYERS.includes(layer)) fail(line, stage, `${id}: sits under no layer heading (### ${LAYERS.join(' / ')})`);
       decision = { id, line, stage, layer, sources: [], reason: null };
       if (!decisions.has(id)) decisions.set(id, decision);
-      section.filled = true;
+      if (!section.def.layered) section.filled = true;
+      else if (section.layers.has(layer)) section.layers.get(layer).filled = true;
       return;
     }
+    // Any other unindented line (a free bullet, a table, prose) ends the decision, so lines under it do not attach.
+    if (/^\S/.test(raw)) { closeDecision(); return; }
     const sub = /^\s{2,}- (.*)$/.exec(raw);
     if (sub && decision) {
       const field = /^(이유|소유자|제안|계약):\s*(.*)$/.exec(sub[1]);
@@ -187,26 +213,81 @@ export function checkSpec(text) {
   if (!visual) fail(1, '1', `header needs «시각 출력: ${VISUAL_MODES.join(' | ')}» (asked once at the start of stage 1)`);
   else if (!VISUAL_MODES.includes(visual.value)) fail(visual.line, '1', `시각 출력: is ${VISUAL_MODES.join(' or ')}, not «${visual.value}»`);
   for (const stage of STAGES) if (!sections.has(stage.token)) fail(1, stage.token, `section «## ${stage.token}. ${stage.title}» is missing`);
+  for (const current of sections.values()) {
+    if (!current.def.layered) continue;
+    for (const name of LAYERS) if (!current.layers.has(name)) fail(current.line, current.def.token, `section ${current.def.token} needs the layer heading «### ${name}»`);
+    // An empty layer is a warning like an empty section: the section stays the next stage until every layer holds something.
+    current.filled = LAYERS.every((name) => current.layers.get(name)?.filled);
+  }
 
   const erred = new Set(errors.map((error) => error.stage).filter(Boolean));
   const empty = STAGES.filter((stage) => sections.has(stage.token) && !sections.get(stage.token).filled).map((stage) => stage.token);
   const next = STAGES.find((stage) => !sections.get(stage.token)?.filled || erred.has(stage.token)) ?? null;
-  return { errors, empty, malformed: STAGES.map((s) => s.token).filter((token) => erred.has(token)), next, proposals };
+  return { errors, empty, malformed: [...STAGES, APPENDIX].map((s) => s.token).filter((token) => erred.has(token)), next, proposals };
 }
 
 export function summaryLine(path, result) {
   const next = result.next ? `다음 단계 ${result.next.token} ${result.next.title}` : '다음 단계 없음(모든 단계 채움)';
   const empty = result.empty.length ? `빈 절 ${result.empty.join(',')}` : '빈 절 없음';
-  const malformed = result.errors.length ? `형식 오류 ${result.errors.length}(${result.malformed.join(',') || '머리'})` : '형식 오류 0';
+  const malformed = result.errors.length ? `형식 오류 ${result.errors.length}(${result.malformed.join(',')})` : '형식 오류 0';
   return `${path}: ${next} · ${empty} · ${malformed} · 제안 ${result.proposals}`;
+}
+
+/** Absolute paths of every spec under `<root>/menus/<system>/<group>/docs/`, found by the `메뉴:` header line, sorted. */
+export function findSpecs(root) {
+  const dirs = (path) => { try { return readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return []; } };
+  const found = [];
+  for (const system of dirs(join(root, 'menus'))) {
+    for (const group of dirs(join(root, 'menus', system))) {
+      const docs = join(root, 'menus', system, group, 'docs');
+      let entries;
+      try { entries = readdirSync(docs, { withFileTypes: true }); } catch { continue; }
+      for (const entry of entries) {
+        const path = join(docs, entry.name);
+        if (entry.isFile() && entry.name.endsWith('.md') && SPEC_HEADER.test(readFileSync(path, 'utf8'))) found.push(path);
+      }
+    }
+  }
+  return found.sort();
+}
+
+/** Check each path, print its summary and errors, and return the exit status. */
+function run(paths) {
+  let code = 0;
+  for (const path of paths) {
+    let text;
+    try { text = readFileSync(path, 'utf8'); } catch (error) { console.error(`${path}: cannot read (${error.code ?? error.message})`); code = 2; continue; }
+    const result = checkSpec(text);
+    console.log(summaryLine(path, result));
+    for (const error of result.errors) console.log(`  ${path}:${error.line}: ${error.message}`);
+    if (result.errors.length && code === 0) code = 1;
+  }
+  return code;
+}
+
+function main(args) {
+  if (args.length === 1 && args[0] === '--self-test') return selfTest();
+  if (args.length === 1 && args[0] === '--all') {
+    const specs = findSpecs(process.cwd());
+    if (specs.length === 0) { console.error('--all: no spec (a menus/*/*/docs/*.md file with a «메뉴: `<id>`» line) under the current directory'); return 2; }
+    return run(specs.map((path) => relative(process.cwd(), path)));
+  }
+  if (args.length === 0 || args.some((arg) => arg.startsWith('-'))) {
+    console.error('usage: node tooling/scripts/menu-spec-status.mjs <spec.md> [...] | --all | --self-test');
+    return 2;
+  }
+  return run(args);
 }
 
 function selfTest() {
   const head = '# X 메뉴 명세\n\n메뉴: `x-menu`\n시각 출력: artifact\n';
+  /** Stage 2/3 body: the three layer headings, each holding `over[name]` or «해당 없음». */
+  const layers = (over = {}) => LAYERS.map((name) => `### ${name}\n${over[name] ?? '해당 없음: 없음'}`).join('\n');
+  const emptyLayers = layers(Object.fromEntries(LAYERS.map((name) => [name, ''])));
   const filled = {
     1: '- **Q1** 질문\n  - 이유: r\n  - 소유자: «그렇게» (2026-12-08)',
-    2: '### 계약 고정\n- **D1** 벽시계 시각\n  - 계약: [Kernel §6.3](x)\n### 메뉴 고유\n- **D2** 단위는 설비\n  - 이유: r\n  - 제안: 팀장',
-    3: '### 메뉴 고유\n- **P1** 히트맵\n  - 이유: r\n  - 제안: 팀장',
+    2: layers({ '계약 고정': '- **D1** 벽시계 시각\n  - 계약: [Kernel §6.3](x)', '메뉴 고유': '- **D2** 단위는 설비\n  - 이유: r\n  - 제안: 팀장' }),
+    3: layers({ '메뉴 고유': '- **P1** 히트맵\n  - 이유: r\n  - 제안: 팀장' }),
     P: '해당 없음: SDK 부품으로 충분',
     4: '- **S1** 한 화면\n  - 이유: r\n  - 소유자: «한 화면» (2026-11-16, #2350)',
     5: '- 결과: `menus/x/src/index.ts`',
@@ -214,43 +295,58 @@ function selfTest() {
     7: '해당 없음: 견본 메뉴',
   };
   const spec = (over = {}, extra = '') => head + STAGES.map((s) => `\n## ${s.token}. ${s.title}\n\n${over[s.token] ?? filled[s.token]}\n`).join('') + extra;
+  const ordered = (tokens) => head + tokens.map((t) => `\n## ${t}. ${STAGES.find((s) => s.token === t).title}\n\n${filled[t]}\n`).join('');
+  const owner = (value) => spec({ 1: `- **Q1** 질문\n  - 이유: r\n  - 소유자: ${value}` });
   const cases = [
     // [name, text, expected errors (count or 'any'), expected next token or null]
     ['complete spec', spec(), 0, null],
-    ['template with every section empty: warnings only, next is 1', spec(Object.fromEntries(STAGES.map((s) => [s.token, '<!-- 안내 -->']))), 0, '1'],
-    ['empty stage 3 makes it next', spec({ 3: '' }), 0, '3'],
+    ['template with every section empty: warnings only, next is 1', spec(Object.fromEntries(STAGES.map((s) => [s.token, s.token === '2' || s.token === '3' ? emptyLayers : '<!-- 안내 -->']))), 0, '1'],
+    ['empty stage 3 makes it next', spec({ 3: emptyLayers }), 0, '3'],
     ['missing section', spec().replace(/\n## 6\. 조립\n\n- 결과: PR #1\n/, ''), 1, '6'],
-    ['section out of order', head + ['1', '3', '2', 'P', '4', '5', '6', '7'].map((t) => `\n## ${t}. ${STAGES.find((s) => s.token === t).title}\n\n${filled[t]}\n`).join(''), 1, '2'],
+    ['section out of order', ordered(['1', '3', '2', 'P', '4', '5', '6', '7']), 1, '2'],
+    ['each section behind the furthest one is out of order', ordered(['1', '4', '2', '3', 'P', '5', '6', '7']), 3, '2'],
     ['duplicate section', spec({}, `\n## 7. 모양 마무리\n\n${filled[7]}\n`), 1, '7'],
-    ['unknown section', spec({}, '\n## 열린 질문\n\n- x\n'), 1, null],
+    ['unknown section belongs to the section before it', spec({}, '\n## 열린 질문\n\n- x\n'), 1, '7'],
     ['appendix with 해당 없음 passes', spec({}, '\n## 부록. 게시 후 URL 항목\n\n해당 없음: 게시 전\n'), 0, null],
     ['no 메뉴 line', spec().replace('메뉴: `x-menu`\n', ''), 1, '1'],
     ['메뉴 not a backticked id', spec().replace('`x-menu`', 'X Menu'), 1, '1'],
     ['no 시각 출력 line', spec().replace('시각 출력: artifact\n', ''), 1, '1'],
     ['bad 시각 출력 value', spec().replace('시각 출력: artifact', '시각 출력: a2ui'), 1, '1'],
     ['malformed decision ID', spec({ 4: '- **S-1** 한 화면\n  - 이유: r\n  - 제안: x' }), 1, '4'],
+    ['decision under «* » is a format error', spec({ 4: `${filled[4]}\n* **S2** 다른 결정` }), 1, '4'],
+    ['decision under «1. » is a format error', spec({ 4: `${filled[4]}\n1. **S2** 다른 결정` }), 1, '4'],
     ['ID prefix not allowed in the section', spec({ 4: '- **Q9** 한 화면\n  - 이유: r\n  - 제안: x' }), 1, '4'],
     ['duplicate ID', spec({ 4: `${filled[4]}\n- **Q1** 다시\n  - 이유: r\n  - 제안: x` }), 2, '4'],
     ['decision without a source', spec({ 1: '- **Q1** 질문\n  - 이유: r' }), 1, '1'],
+    ['source under a free bullet does not attach to the decision above', spec({ 1: '- **Q1** 질문\n  - 이유: r\n- 메모\n  - 제안: x' }), 1, '1'],
     ['decision with two sources', spec({ 1: `${filled[1]}\n  - 제안: x` }), 1, '1'],
-    ['owner quote without «»', spec({ 1: '- **Q1** 질문\n  - 이유: r\n  - 소유자: 그렇게 (2026-12-08)' }), 1, '1'],
-    ['older owner decision cited by its record', spec({ 1: '- **Q1** 질문\n  - 이유: r\n  - 소유자: [ADR-0078](x) (2026-11-16)' }), 0, null],
-    ['owner quote without a date', spec({ 1: '- **Q1** 질문\n  - 이유: r\n  - 소유자: «그렇게»' }), 1, '1'],
+    ['owner quote without «»', owner('그렇게 (2026-12-08)'), 1, '1'],
+    ['older owner decision cited by its link', owner('[ADR-0078](x) (2026-11-16)'), 0, null],
+    ['older owner decision cited by its ADR', owner('ADR-0078 (2026-11-16)'), 0, null],
+    ['older owner decision cited by its #issue', owner('#2350 캡처 검토 (2026-11-16)'), 0, null],
+    ['#issue inside the date is no record', owner('내가 그냥 정함 (2026-12-08, #3768)'), 1, '1'],
+    ['«quote» inside the date is no quote', owner('내가 그냥 정함 (2026-12-08, «그렇게»)'), 1, '1'],
+    ['a record must lead the value', owner('내가 정함, ADR-0078 참고 (2026-12-08)'), 1, '1'],
+    ['owner quote without a date', owner('«그렇게»'), 1, '1'],
     ['decision without a reason', spec({ 1: '- **Q1** 질문\n  - 소유자: «그렇게» (2026-12-08)' }), 1, '1'],
     ['empty reason', spec({ 1: '- **Q1** 질문\n  - 이유: \n  - 소유자: «그렇게» (2026-12-08)' }), 1, '1'],
-    ['contract item needs no reason but needs a reference', spec({ 2: '### 계약 고정\n- **D1** 벽시계\n  - 계약: 그냥' }), 1, '2'],
-    ['계약 고정 item with an owner source', spec({ 2: '### 계약 고정\n- **D1** 벽시계\n  - 이유: r\n  - 소유자: «x» (2026-12-08)' }), 1, '2'],
-    ['layered section decision outside a layer', spec({ 2: '- **D1** 단위\n  - 이유: r\n  - 제안: x' }), 1, '2'],
-    ['unknown layer heading', spec({ 3: '### 깊이 1\n- **P1** 히트맵\n  - 이유: r\n  - 제안: x' }), 2, '3'],
+    ['contract item needs no reason but needs a reference', spec({ 2: layers({ '계약 고정': '- **D1** 벽시계\n  - 계약: 그냥' }) }), 1, '2'],
+    ['계약 고정 item with an owner source', spec({ 2: layers({ '계약 고정': '- **D1** 벽시계\n  - 이유: r\n  - 소유자: «x» (2026-12-08)' }) }), 1, '2'],
+    ['layered section decision outside a layer', spec({ 2: `- **D1** 단위\n  - 이유: r\n  - 제안: x\n${layers()}` }), 1, '2'],
+    ['layered section 해당 없음 outside a layer', spec({ 3: `해당 없음: 없음\n${layers()}` }), 1, '3'],
+    ['unknown layer heading', spec({ 3: `${layers()}\n### 깊이 1\n- **P1** 히트맵\n  - 이유: r\n  - 제안: x` }), 2, '3'],
+    ['missing layer headings are errors', spec({ 3: '### 메뉴 고유\n- **P1** 히트맵\n  - 이유: r\n  - 제안: x' }), 2, '3'],
+    ['one empty layer keeps the section next, without an error', spec({ 2: filled[2].replace('### 기본값\n해당 없음: 없음', '### 기본값\n') }), 0, '2'],
     ['free ### headings outside layered sections', spec({ 4: `### 깊이 1\n${filled[4]}` }), 0, null],
-    ['확인 line confirms a defaults list', spec({ 2: '### 기본값\n확인: 소유자: «기본값 그대로» (2026-12-08)\n- **D1** maxRows 120\n  - 이유: r' }), 0, null],
+    ['확인 line confirms a defaults list', spec({ 2: layers({ 기본값: '확인: 소유자: «기본값 그대로» (2026-12-08)\n- **D1** maxRows 120\n  - 이유: r' }) }), 0, null],
     ['확인 line outside a ### list', spec({ 1: `확인: 소유자: «x» (2026-12-08)\n${filled[1]}` }), 1, '1'],
-    ['확인 line with a malformed owner quote', spec({ 2: '### 기본값\n확인: 소유자: 그대로\n- **D1** maxRows 120\n  - 이유: r' }), 1, '2'],
+    ['확인 line with a malformed owner quote', spec({ 2: layers({ 기본값: '확인: 소유자: 그대로\n- **D1** maxRows 120\n  - 이유: r' }) }), 1, '2'],
     ['superseded decision kept with its replacement', spec({ 4: `- **S1** 네 View\n  - 이유: r\n  - 소유자: «x» (2026-10-24)\n  - superseded by S2 — 한 화면\n- **S2** 한 화면\n  - 이유: r\n  - 소유자: «y» (2026-11-16)` }), 0, null],
     ['superseded by an unknown ID', spec({ 4: `${filled[4]}\n  - superseded by S9 — 이유` }), 1, '4'],
     ['superseded by itself', spec({ 4: `${filled[4]}\n  - superseded by S1 — 이유` }), 1, '4'],
     ['superseded without a reason', spec({ 4: `${filled[4]}\n  - superseded by S2\n- **S2** 새 결정\n  - 이유: r\n  - 제안: x` }), 1, '4'],
     ['해당 없음 without a reason', spec({ P: '해당 없음' }), 1, 'P'],
+    ['indented 해당 없음 is a detail of the decision', spec({ 1: `${filled[1]}\n  - 해당 없음` }), 0, null],
     ['결과 line outside stages 5–7', spec({ 4: '- 결과: PR #1' }), 1, '4'],
     ['empty 결과 line', spec({ 6: '- 결과: ' }), 1, '6'],
     ['decision examples in a fence or comment are ignored', spec({ 1: `${filled[1]}\n\`\`\`\n- **Z1** 예시\n\`\`\`\n<!-- - **Z2** 예시 -->` }), 0, null],
@@ -262,30 +358,44 @@ function selfTest() {
     if (count !== wantErrors) failures.push(`${name}: expected ${wantErrors} error(s), got ${count}: ${result.errors.map((e) => `${e.line} ${e.message}`).join(' | ')}`);
     if ((result.next?.token ?? null) !== wantNext) failures.push(`${name}: expected next ${wantNext}, got ${result.next?.token ?? null}`);
   }
+  const checks = [];
   const proposalCount = checkSpec(spec()).proposals;
-  if (proposalCount !== 2) failures.push(`proposal count: expected 2, got ${proposalCount}`);
-  const line = summaryLine('x.md', checkSpec(spec({ 3: '', 5: '' })));
-  if (line !== 'x.md: 다음 단계 3 패널 정의 · 빈 절 3,5 · 형식 오류 0 · 제안 1') failures.push(`summary line: got «${line}»`);
+  checks.push(['proposal count', proposalCount === 2, `expected 2, got ${proposalCount}`]);
+  const line = summaryLine('x.md', checkSpec(spec({ 3: emptyLayers, 5: '' })));
+  checks.push(['summary line', line === 'x.md: 다음 단계 3 패널 정의 · 빈 절 3,5 · 형식 오류 0 · 제안 1', `got «${line}»`]);
+  const appendixLine = summaryLine('x.md', checkSpec(spec({}, '\n## 부록. 게시 후 URL 항목\n\n해당 없음: 게시 전\n\n## 열린 질문\n')));
+  checks.push(['unknown section after the appendix is labelled 부록', appendixLine.endsWith('형식 오류 1(부록) · 제안 2'), `got «${appendixLine}»`]);
+
+  // CLI: exit statuses and `--all` discovery, on temporary files.
+  const dir = mkdtempSync(join(tmpdir(), 'menu-spec-status-'));
+  try {
+    const self = fileURLToPath(import.meta.url);
+    const cli = (args, cwd = dir) => spawnSync(process.execPath, [self, ...args], { cwd, encoding: 'utf8' }).status;
+    const good = join(dir, 'good.md');
+    const bad = join(dir, 'bad.md');
+    writeFileSync(good, spec());
+    writeFileSync(bad, spec({ 1: '- **Q1** 질문' }));
+    for (const [args, want] of [[[good], 0], [[bad], 1], [[good, bad], 1], [[join(dir, 'missing.md')], 2], [[bad, join(dir, 'missing.md')], 2], [[], 2], [['--nope'], 2]]) {
+      const got = cli(args);
+      checks.push([`cli ${args.map((arg) => arg.replace(dir, '<tmp>')).join(' ') || '(no args)'}`, got === want, `expected exit ${want}, got ${got}`]);
+    }
+    const docs = join(dir, 'menus', 'sys', 'grp', 'docs');
+    mkdirSync(docs, { recursive: true });
+    writeFileSync(join(docs, 'notes.md'), '# 설계 메모\n\n메뉴 하나의 다른 설계 문서다.\n');
+    checks.push(['cli --all with no spec', cli(['--all']) === 2, 'expected exit 2']);
+    writeFileSync(join(docs, 'x-menu.md'), spec());
+    const specs = findSpecs(dir).map((path) => relative(dir, path));
+    checks.push(['--all finds specs by their 메뉴 line only', specs.join() === join('menus', 'sys', 'grp', 'docs', 'x-menu.md'), `got ${specs.join()}`]);
+    checks.push(['cli --all with a good spec', cli(['--all']) === 0, 'expected exit 0']);
+    writeFileSync(join(docs, 'y-menu.md'), spec({ 1: '- **Q1** 질문' }));
+    checks.push(['cli --all with a bad spec', cli(['--all']) === 1, 'expected exit 1']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  for (const [name, ok, detail] of checks) if (!ok) failures.push(`${name}: ${detail}`);
   if (failures.length > 0) { console.error(failures.join('\n')); return 1; }
-  console.log(`menu-spec-status self-test: ${cases.length + 2} cases ok`);
+  console.log(`menu-spec-status self-test: ${cases.length + checks.length} cases ok`);
   return 0;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const args = process.argv.slice(2);
-  if (args.includes('--self-test')) process.exit(selfTest());
-  if (args.length === 0 || args.some((arg) => arg.startsWith('-'))) {
-    console.error('usage: node tooling/scripts/menu-spec-status.mjs <spec.md> [...] | --self-test');
-    process.exit(2);
-  }
-  let code = 0;
-  for (const path of args) {
-    let text;
-    try { text = readFileSync(path, 'utf8'); } catch (error) { console.error(`${path}: cannot read (${error.code ?? error.message})`); code = 2; continue; }
-    const result = checkSpec(text);
-    console.log(summaryLine(path, result));
-    for (const error of result.errors) console.log(`  ${path}:${error.line}: ${error.message}`);
-    if (result.errors.length && code === 0) code = 1;
-  }
-  process.exit(code);
-}
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exit(main(process.argv.slice(2)));

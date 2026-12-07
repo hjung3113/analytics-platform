@@ -6,7 +6,7 @@ Decision lines read:
   - 이유: <why>
   - 소유자: «<owner's words>» (YYYY-MM-DD, #issue)   or   - 제안: <who, where>   or   - 계약: <contract doc link or §>
   - superseded by Q2 — <why>   (only when a later decision replaced it; keep the old one)
-A section or ### list with nothing to decide holds one line: 해당 없음: <reason>. Structure only: no real equipment IDs or values. -->
+A section or ### list with nothing to decide holds one line: 해당 없음: <reason>. Sections 2 and 3 keep all three ### layers; an empty layer keeps the section open. Structure only: no real equipment IDs or values. -->
 
 메뉴: `<menu-id>`
 시각 출력: <artifact | file>
@@ -36,11 +36,12 @@ value-state set (n/a, unmeasured, null, unjudgeable + reason), hierarchy source 
 
 ### 계약 고정
 
-<!-- P, source 계약: only. Display inputs never refetch; Drawer vs Modal (components §20); malformed page keys are rejected, not repaired. -->
+<!-- P, source 계약: only (Decided contract sections). Drawer vs Modal (components §20); malformed page keys are rejected, not repaired. -->
 
 ### 기본값
 
-<!-- P: chart Top N and «기타», export bundle (table/CSV/Workbook, §15), per-type default interactions (chart §16). -->
+<!-- P: display inputs never refetch (Kernel §5 panel declaration, Candidate #2433), chart Top N and «기타», export bundle (table/CSV/Workbook, §15),
+per-type default interactions (chart §16). -->
 
 ### 메뉴 고유
 
