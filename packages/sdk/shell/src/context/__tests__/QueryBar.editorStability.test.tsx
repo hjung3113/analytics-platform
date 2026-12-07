@@ -152,6 +152,9 @@ it('keeps the query editor open with Apply disabled after switching Scope follow
   expect(queryPopover()).toBeVisible();
 
   const scope = screen.getByRole('button', { name: 'Scope: MEM' });
+  act(() => { scope.focus(); });
+  await advance(1);
+  expect(queryPopover()).toBeVisible();
   // Open without a pending outside pointer-down so Radix reports the menu's autofocus in jsdom.
   fireEvent.keyDown(scope, { key: 'ArrowDown' });
   await advance(1);
@@ -163,6 +166,12 @@ it('keeps the query editor open with Apply disabled after switching Scope follow
   expect(params.get('scopeId')).toBe('FDRY');
   expect(params.has('lineNames')).toBe(false);
   expect(screen.getByRole('button', { name: '적용' })).toBeDisabled();
+  expect(queryPopover()).toBeVisible();
+
+  // The Scope exception covers only the selector: an unrelated outside press still collapses the editor.
+  await act(async () => { pointerDown(document.body); fireEvent.click(document.body); });
+  await advance(1);
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
 });
 
 it('preserves TargetPicker and sibling controls across workspace unregister and editor pin toggles', async () => {
