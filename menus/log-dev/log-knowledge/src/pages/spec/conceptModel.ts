@@ -5,13 +5,14 @@
  */
 import type { ActionResult, FieldError } from '@ap/contracts';
 import { CONCEPT_LIMITS, type ConceptKind, type ConceptMappingRow, type ConceptRelation, type ConceptReviewState, type ConceptSuggestion } from '../../endpoints';
+import { commonMessages, specMessages } from '../../messages';
 
 export type Words = { ko: string; en: string };
-export const CONCEPT_RELATION_LABEL: Record<ConceptRelation, Words> = { equivalent: { ko: '같은 개념', en: 'Same concept' }, related: { ko: '관련 개념', en: 'Related concept' } };
-export const CONCEPT_STATE_LABEL: Record<ConceptReviewState, Words> = { proposed: { ko: '검토 대기', en: 'Awaiting review' }, confirmed: { ko: '확인됨', en: 'Confirmed' }, rejected: { ko: '기각됨', en: 'Rejected' } };
-export const CONCEPT_ORIGIN_LABEL: Record<ConceptMappingRow['origin'], Words> = { human: { ko: '사람 제안', en: 'Proposed by a person' }, similarity: { ko: '유사도 제안', en: 'Proposed by similarity' } };
-export const CONCEPT_TARGET_STATE_LABEL: Record<ConceptMappingRow['targetState'], Words> = { present: { ko: '현행 명세에 있음', en: 'In the current specification' }, target_gone: { ko: '대상 사라짐', en: 'Target gone' } };
-export const CONCEPT_KIND_LABEL: Record<ConceptKind, Words> = { module: { ko: 'Module', en: 'Module' }, event: { ko: 'Event', en: 'Event' } };
+export const CONCEPT_RELATION_LABEL: Record<ConceptRelation, Words> = { equivalent: specMessages.sameConcept, related: specMessages.relatedConcept };
+export const CONCEPT_STATE_LABEL: Record<ConceptReviewState, Words> = { proposed: specMessages.awaitingReview, confirmed: specMessages.mappingConfirmed, rejected: specMessages.mappingRejected };
+export const CONCEPT_ORIGIN_LABEL: Record<ConceptMappingRow['origin'], Words> = { human: specMessages.proposedByAPerson, similarity: specMessages.proposedBySimilarity };
+export const CONCEPT_TARGET_STATE_LABEL: Record<ConceptMappingRow['targetState'], Words> = { present: specMessages.inTheCurrentSpecification, target_gone: specMessages.targetGone };
+export const CONCEPT_KIND_LABEL: Record<ConceptKind, Words> = { module: specMessages.module, event: specMessages.eventKind };
 export const REJECT_REASON_MAX = CONCEPT_LIMITS.rejectReason;
 
 const STATE_RANK: Record<ConceptReviewState, number> = { proposed: 0, confirmed: 1, rejected: 2 };
@@ -76,10 +77,10 @@ export type ReviewOutcome =
 export function reviewOutcome(result: Pick<ActionResult<unknown>, 'outcome' | 'fieldErrors'>): ReviewOutcome {
   switch (result.outcome) {
     case 'ok': return { kind: 'done' };
-    case 'conflict': return { kind: 'conflict', keepReason: true, message: { ko: '다른 사람이 먼저 바꿨습니다. 최신 상태를 불러온 뒤 다시 판단해 주세요.', en: 'Someone changed this first. Reload the latest state and decide again.' } };
+    case 'conflict': return { kind: 'conflict', keepReason: true, message: specMessages.reviewWriteConflict };
     case 'invalid': return { kind: 'invalid', fieldErrors: conceptFieldErrors(result.fieldErrors) };
-    case 'forbidden': return { kind: 'forbidden', message: { ko: '명세 관리 권한을 관리자에게 요청하세요.', en: 'Ask an administrator for specification management permission.' } };
-    default: return { kind: 'failed', message: { ko: '결과를 확인하지 못했습니다. 최신 상태를 확인해 주세요.', en: 'The result could not be confirmed. Check the latest state.' } };
+    case 'forbidden': return { kind: 'forbidden', message: specMessages.specWriteDenied };
+    default: return { kind: 'failed', message: specMessages.conceptResultUnknown };
   }
 }
 
@@ -95,22 +96,22 @@ export function recoverConflict(stale: Pick<ConceptMappingRow, 'id'>, fresh: rea
 }
 
 const CODE_TEXT: Record<string, Words> = {
-  required: { ko: '필수 값입니다.', en: 'This field is required.' },
-  too_long: { ko: '너무 깁니다.', en: 'This value is too long.' },
-  malformed: { ko: '형식을 확인해 주세요.', en: 'Check the format.' },
-  required_one: { ko: '기존 개념과 새 개념 이름 중 하나만 정해 주세요.', en: 'Pick an existing concept or name a new one, not both.' },
-  same_target: { ko: '같은 대상끼리는 짝지을 수 없습니다.', en: 'A target cannot be paired with itself.' },
-  not_found: { ko: '찾을 수 없습니다.', en: 'Not found.' },
-  none_published: { ko: '발행된 명세가 없습니다.', en: 'No published specification.' },
-  kind_mismatch: { ko: '개념의 종류(Module/Event)가 대상과 다릅니다.', en: 'The concept is of another kind.' },
-  already_mapped: { ko: '이 개념에 이미 연결된 대상입니다.', en: 'This target is already on the concept.' },
-  already_rejected: { ko: '이미 기각된 짝 · 재제안 제외', en: 'Rejected pair · excluded from proposals' },
-  already_confirmed: { ko: '이미 확인된 같은 개념이 있습니다.', en: 'A same-concept mapping is already confirmed.' },
+  required: specMessages.fieldRequired,
+  too_long: specMessages.valueTooLong,
+  malformed: specMessages.checkTheFormat,
+  required_one: specMessages.chooseOneConcept,
+  same_target: specMessages.sameTargetPair,
+  not_found: specMessages.notFound,
+  none_published: specMessages.noReleasedSpecification,
+  kind_mismatch: specMessages.conceptKindMismatch,
+  already_mapped: specMessages.targetAlreadyMapped,
+  already_rejected: specMessages.rejectedPairExcludedFromProposals,
+  already_confirmed: specMessages.equivalentMappingConfirmed,
 };
 /** Field errors keyed by wire path (`pairWith.target`), with texts for the closed code vocabulary. */
 export function conceptFieldErrors(errors: readonly FieldError[]): Record<string, Words> {
   const out: Record<string, Words> = {};
-  for (const e of errors) out[e.path.join('.')] ??= CODE_TEXT[e.code] ?? { ko: '입력을 확인해 주세요.', en: 'Check this input.' };
+  for (const e of errors) out[e.path.join('.')] ??= CODE_TEXT[e.code] ?? commonMessages.invalid;
   return out;
 }
 
