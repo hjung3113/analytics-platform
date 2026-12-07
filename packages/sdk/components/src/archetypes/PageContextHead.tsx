@@ -81,7 +81,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const body = bodyHost ? createPortal(<PageHeadBody notes={notes} extension={<div ref={adopt} />} />, bodyHost) : null;
   const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => setState(next && !pinned ? 'popover' : 'closed')}>
     <PopoverTrigger asChild><Button ref={popoverTrigger} type="button" variant="secondary" size="toolbar" className="max-w-80 break-keep" title={summaryText}
-      aria-expanded={open || pinned} {...(pinned ? { 'aria-controls': contentId } : {})}>
+      aria-expanded={open || pinned} aria-haspopup={pinned ? false : 'dialog'} {...(pinned ? { 'aria-controls': contentId } : {})}>
       <span className="shrink-0 font-normal text-text-secondary">{m('workspacePageConditions')}</span>
       <span className="min-w-0 truncate">{summary.map(item => <span key={item.key}>
         <span aria-hidden className="text-text-muted"> · </span><span className="font-normal text-text-secondary">{item.label}</span> <span className="font-medium text-text-primary">{item.value}</span>

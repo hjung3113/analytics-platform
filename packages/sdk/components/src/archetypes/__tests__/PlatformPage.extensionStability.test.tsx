@@ -186,9 +186,11 @@ it('keeps contextExtension DOM node, typed input state and focus across registra
 const pageEditorName = '페이지 조건';
 const openPageEditor = () => fireEvent.click(screen.getByRole('button', { name: /^페이지 조건/ }));
 
-function renderExtensionPage(initialExtension: ReactNode, { workspace, folded = true }: { workspace: boolean; folded?: boolean }) {
+function renderExtensionPage(initialExtension: ReactNode, {
+  workspace, folded = true, contextBar = <MockQueryBar folded={folded} />,
+}: { workspace: boolean; folded?: boolean; contextBar?: ReactNode }) {
   const adapter = testAdapter();
-  const slots = { contextBar: <MockQueryBar folded={folded} /> };
+  const slots = { contextBar };
   const page = (show: boolean, extension: ReactNode) => <I18nProvider>
     <PlatformProvider registry={registry} adapter={adapter} slots={slots}>
       <PlatformPage layout="fill" contextExtension={extension} contextNotes={['페이지 안내']}
@@ -312,4 +314,49 @@ it('keeps the focused filter expanded when the workspace falls back to an inline
   update(false);
   expect(input).toBeVisible();
   expect(input).toHaveFocus();
+});
+
+function QueryBarWithoutPinnedTarget() {
+  useReportQueryBarStatus({ folded: true, editing: false, reasonKeys: [] });
+  return <section aria-label="조회 조건">
+    <WorkspaceQueryBarRow render={active => active
+      ? <WorkspaceQueryBarRow line={{
+          query: [], queryOpen: false, queryEditorId: 'q', onQueryChip: () => {}, queryHandle: <button type="button">조회</button>,
+          actions: null, chip: { query: '', page: '' },
+        }} />
+      : <WorkspaceQueryBarRow />} />
+  </section>;
+}
+
+it('pins below the chip row and keeps input focus when the host omits pinnedTarget', async () => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<StatefulExtension />, { workspace: false, contextBar: <QueryBarWithoutPinnedTarget /> });
+  openPageEditor();
+  const input = within(screen.getByRole('dialog', { name: pageEditorName })).getByRole('textbox', { name: '메모' });
+  await user.type(input, 'draft');
+  expect(input).toHaveFocus();
+
+  update(true);
+  const chipRow = screen.getByRole('region', { name: '조회 조건' }).querySelector('[data-workspace-query-row]');
+  const pinned = screen.getByRole('region', { name: pageEditorName });
+  expect(chipRow).toBeInTheDocument();
+  expect(chipRow).not.toContainElement(pinned);
+  expect(within(pinned).getByRole('textbox', { name: '메모' })).toBe(input);
+  expect(input).toHaveValue('draft');
+  expect(input).toHaveFocus();
+});
+
+it('advertises a dialog only when the head disclosure can open a popover', async () => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<StatefulExtension />, { workspace: true });
+  openPageEditor();
+  const input = screen.getByRole('textbox', { name: '메모' });
+  input.focus();
+
+  update(false);
+  const disclosure = screen.getByRole('button', { name: /^페이지 조건/ });
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  expect(disclosure).toHaveAttribute('aria-haspopup', 'false');
+  await user.keyboard('{Escape}');
+  expect(disclosure).toHaveAttribute('aria-haspopup', 'dialog');
 });

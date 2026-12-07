@@ -145,6 +145,7 @@ function ContextLine(props: LineProps & {
   const { t } = useI18n();
   const previewGestures = useReadOnlyPreviewGestures();
   const compact = useCompactPageDensity();
+  const [fallbackPinnedTarget, setFallbackPinnedTarget] = useState<HTMLDivElement | null>(null);
   const pageEditor = useLineEditor(page.extension);
   const live = useLineEditor();
   const { trigger: pageTrigger } = pageEditor;
@@ -370,7 +371,7 @@ function ContextLine(props: LineProps & {
         </div>
       </div>
       {page.extension && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
-        pinnedTarget={pinnedTarget} fallback={moreTrigger} extension={page.extension}>
+        pinnedTarget={pinnedTarget ?? fallbackPinnedTarget} fallback={moreTrigger} extension={page.extension}>
         {pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}
       </LineEditor>}
       <div ref={setParameterTarget} className="shrink-0 empty:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />
@@ -390,6 +391,7 @@ function ContextLine(props: LineProps & {
       </Popover>}
       {actions}
     </div>
+    {!pinnedTarget && <div ref={setFallbackPinnedTarget} className="empty:hidden" />}
   </>;
 }
 
@@ -486,7 +488,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
         {state === 'popover' && body}
       </PopoverContent>
     </Popover>
-    {pinned && (pinnedTarget ? createPortal(pinned, pinnedTarget) : extension && pinned)}
+    {pinned && pinnedTarget && createPortal(pinned, pinnedTarget)}
     {state === 'closed' && <div hidden ref={extension?.adopt ?? adopt} />}
     {localHost && createPortal(<TransientOverlayScope active={shown}>
       <div className="contents" onFocusCapture={recordLocalEvent} onPointerDownCapture={recordLocalEvent}>{content}</div>
