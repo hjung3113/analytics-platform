@@ -6,7 +6,10 @@ import { formatQuerySummary, summaryPreset } from '../filters/querySummary';
 import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExtension } from '../filters/QueryBarExtension';
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
-import { WorkspaceQueryBarContext } from './WorkspaceQueryBar';
+import { WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
+import { isInlineEditor, usePageExtension, type PageExtensionSurface } from './usePageExtension';
+import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
+import { createPortal } from 'react-dom';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { PageContextHead, PageHeadBody } from './PageContextHead';
 import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, ServerCrash, Star } from 'lucide-react';
@@ -14,7 +17,7 @@ import { cloneElement, createContext, isValidElement, useCallback, useContext, u
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useArrivalFocus, useHostPlatform } from '@ap/kernel/host';
-import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
 import { DataTrustIndicator } from '../state/DataTrustIndicator';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
@@ -178,7 +181,7 @@ export const PlatformPageTitleLead = createContext<ReactNode>(null);
 function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = [], layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
-  const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector } = useHostPlatform();
+  const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector, session } = useHostPlatform();
   const detailFullscreen = useContext(DetailPanelFullscreenContext);
   const covered = detailFullscreen?.expanded === true;
   const conditionPreset = useConditionPreset();
@@ -350,6 +353,16 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const liveCandidate = !inPane && menu.query?.mode !== 'apply' && Boolean(slots.contextBar);
   const livePageEditor = liveCandidate && !gate && appliedSummary !== undefined;
   const contextLineReady = (workspaceActive || livePageEditor) && toolbarTarget !== null;
+  let extensionSurface: PageExtensionSurface = 'none';
+  if (headVisible) {
+    if (contextLineReady) extensionSurface = 'line';
+    else if (layout === 'flow') extensionSurface = 'flow';
+    else extensionSurface = workspaceCandidate && parameterTarget ? 'head' : 'inline';
+  }
+  const extensionKey = JSON.stringify([session.user.id, menu.id, scope.scopeId]);
+  const renderExtension = headVisible && contextExtension != null && typeof contextExtension !== 'boolean';
+  const pageExtension = usePageExtension(extensionSurface, extensionKey, renderExtension);
+  const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
   const failedKey = queryResult?.failed && errorGuidance(queryResult.message).blocked ? 'sharedOutcomeBlocked' : 'stateError';
   const completion = queryResult?.completedAt != null
@@ -377,15 +390,15 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   </OutcomeScope>;
   const queryRow = {
     status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded: shownBarStatus?.folded === true,
-    line: { active: workspaceActive, extension: contextExtension, notes,
+    line: { active: workspaceActive, extension: hasExtension && contextLineReady ? pageExtension : null, notes,
       noticeStatus: completion ? <p className="mb-2 t-caption text-text-secondary">{completion}</p> : workspaceStatus,
       summary: [...pageSummary.values()], pending: pending ? t('pageFilterPendingChanges') : '',
-      issues: issueCount > 0 ? t('pageIssuesCount', { count: issueCount }) : '', publishSummary, registerToolbar },
+      issues: issueCount > 0 ? t('pageIssuesCount', { count: issueCount }) : '', registerToolbar },
   };
   // Scope the live line bridge to the host slot. Workspace toolbars, declared triggers and KPI tiles still belong to the page.
   const liveBar = liveCandidate ? <WorkspaceQueryBarContext.Provider value={{
     ...queryRow, status: null, live: { pinnedTarget: livePinTarget },
-    line: { ...queryRow.line, active: true, extension: livePageEditor ? contextExtension : undefined,
+    line: { ...queryRow.line, active: true, extension: livePageEditor ? queryRow.line.extension : null,
       notes: livePageEditor ? notes : [], summary: livePageEditor ? queryRow.line.summary : [] },
   }}>{slots.contextBar}</WorkspaceQueryBarContext.Provider> : slots.contextBar;
   return <WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
@@ -460,10 +473,20 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     </section>}
     {!gate && conditionTrigger && <PageConditionTriggerSlot>{conditionTrigger}</PageConditionTriggerSlot>}
     {!contextLineReady && headVisible && (layout === 'fill'
-      ? <PageContextHead key={menu.id} menuId={menu.id} notes={notes} extension={contextExtension}
+      ? <PageContextHead key={menu.id} menuId={menu.id} notes={notes} extension={pageExtension}
           summary={headSummary}
           pendingChanges={pending} issueCount={issueCount} />
-      : <div className={cn(pageInsetX(density === 'compact'), 'pt-3')}><PageHeadBody notes={notes} extension={contextExtension} /></div>)}
+      : <div className={cn(pageInsetX(density === 'compact'), 'pt-3')}><PageHeadBody notes={notes} extension={renderExtension && <div ref={pageExtension.adopt} />} /></div>)}
+    {renderExtension && pageExtension.host && createPortal(
+      <WorkspacePageFilterSummaryContext.Provider value={contextLineReady ? publishSummary : null}>
+        <PageFilterExpandedContext.Provider value={extensionSurface === 'head' || extensionSurface === 'line' || isInlineEditor(pageExtension.state)}>
+          <TransientOverlayScope active={pageExtension.overlayActive}>
+            <div className="contents" onFocusCapture={pageExtension.recordInteraction} onPointerDownCapture={pageExtension.recordInteraction}>{contextExtension}</div>
+          </TransientOverlayScope>
+        </PageFilterExpandedContext.Provider>
+      </WorkspacePageFilterSummaryContext.Provider>,
+      pageExtension.host, extensionKey,
+    )}
     {!gate && conditionLayer}
     <div data-platform-page-content tabIndex={-1} data-body-inset={bodyInset === 'none' ? 'none' : undefined} className={cn(conditionLayer && 'isolate', layout === 'fill' ? 'flex flex-1 flex-col' : 'flex-1', fixedFill && bounding > 0 && 'min-h-0', bodyInset === 'none' ? undefined : [pageInsetX(density === 'compact'), density === 'compact' ? 'pb-4 pt-3' : 'pb-9 pt-7'])}>{gate
       ? bodyInset === 'none' ? <div className={cn(pageInsetX(density === 'compact'), density === 'compact' ? 'pb-4 pt-3' : 'pb-9 pt-7')}>{gate}</div> : gate

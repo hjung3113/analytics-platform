@@ -802,6 +802,8 @@ export const COMPONENTS_MESSAGES = {
   pageDescription: { ko: '설명', en: 'Description' },
   pageAppliedQueryConditions: { ko: '적용된 조회 조건', en: 'Applied query conditions' },
   workspacePageConditions: { ko: '페이지 조건', en: 'Page conditions' },
+  pinEditor: { ko: '편집기 고정', en: 'Pin editor' },
+  unpinEditor: { ko: '편집기 고정 해제', en: 'Unpin editor' },
   workspaceScreenLayout: { ko: '화면 배치', en: 'Screen layout' },
   workspaceQueryCompleted: { ko: '요약 조회 완료', en: 'Summary response completed' },
   workspaceRegion: { ko: '작업 영역', en: 'Panel workspace' },

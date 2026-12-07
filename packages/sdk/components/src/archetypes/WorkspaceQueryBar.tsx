@@ -6,7 +6,7 @@ import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } fro
 import { COMPONENTS_MESSAGES } from '../messages';
 import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope } from '@ap/ui';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
-import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
+import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
 
@@ -16,13 +16,12 @@ export const WorkspacePageFilterSummaryContext = createContext<PublishSummary | 
 
 type ContextLinePage = {
   active: boolean;
-  extension: ReactNode;
+  extension: PageExtension | null;
   notes: readonly ReactNode[];
   noticeStatus: ReactNode;
   summary: readonly PageFilterSummaryItem[];
   pending: string;
   issues: string;
-  publishSummary: PublishSummary;
   registerToolbar: () => () => void;
 };
 
@@ -43,8 +42,8 @@ const MESSAGES = {
   more: { ko: '나머지 조건', en: 'Remaining conditions' },
   moreCount: { ko: '조건 {count}개 더 보기', en: '{count} more conditions' },
   moreOne: { ko: '조건 1개 더 보기', en: '1 more condition' },
-  pin: { ko: '편집기 고정', en: 'Pin editor' },
-  unpin: { ko: '편집기 고정 해제', en: 'Unpin editor' },
+  pin: COMPONENTS_MESSAGES.pinEditor,
+  unpin: COMPONENTS_MESSAGES.unpinEditor,
 };
 
 type QueryEditor =
@@ -146,7 +145,8 @@ function ContextLine(props: LineProps & {
   const { t } = useI18n();
   const previewGestures = useReadOnlyPreviewGestures();
   const compact = useCompactPageDensity();
-  const pageEditor = useLineEditor();
+  const [fallbackPinnedTarget, setFallbackPinnedTarget] = useState<HTMLDivElement | null>(null);
+  const pageEditor = useLineEditor(page.extension);
   const live = useLineEditor();
   const { trigger: pageTrigger } = pageEditor;
   const queryExpanded = props.liveEditor ? live.shown : props.queryOpen;
@@ -327,7 +327,7 @@ function ContextLine(props: LineProps & {
           const text = <><span className="text-text-secondary">{item.label}</span><span className="min-w-0 font-medium text-text-primary">{item.value}</span></>;
           return <li key={chipKey(item)} ref={overflowItem}>
             {!previewGestures && liveEditor && (item.tone === 'query' || hasPageEditor)
-              ? <button type="button" title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={editor.shown} aria-controls={editor.id}
+              ? <button type="button" title={label} aria-label={label} aria-haspopup={item.tone === 'page' && editor.inline ? false : 'dialog'} aria-expanded={editor.shown} aria-controls={editor.id}
                   className={className} onClick={() => openFromOverflow(editor)}>{text}</button>
               : <span role="group" aria-label={label} className={className}>{text}</span>}
           </li>;
@@ -359,7 +359,7 @@ function ContextLine(props: LineProps & {
             if (!queryChip && !hasPageEditor) return <span key={key} role="group" aria-label={label} title={label} className={chipClass(item)}><ChipText item={item} /></span>;
             return <button key={key} ref={visibleChip} data-context-chip type="button" className={chipClass(item)} title={label}
               aria-label={!queryChip && pageState ? `${label} · ${pageState}` : label}
-              aria-haspopup="dialog" aria-expanded={queryChip ? queryExpanded : pageEditor.shown}
+              aria-haspopup={!queryChip && pageEditor.inline ? false : 'dialog'} aria-expanded={queryChip ? queryExpanded : pageEditor.shown}
               aria-controls={queryChip ? queryId : pageEditor.id}
               onClick={event => {
                 if (!queryChip) pageEditor.toggle(event.currentTarget);
@@ -370,12 +370,8 @@ function ContextLine(props: LineProps & {
           {previewGestures ? <TransientOverlayScope active detached>{overflow}</TransientOverlayScope> : overflow}
         </div>
       </div>
-      {hasPageEditor && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
-        pinnedTarget={pinnedTarget} fallback={moreTrigger} content={
-          <WorkspacePageFilterSummaryContext.Provider value={page.publishSummary}>
-            <PageFilterExpandedContext.Provider value>{page.extension}</PageFilterExpandedContext.Provider>
-          </WorkspacePageFilterSummaryContext.Provider>
-        }>
+      {page.extension && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
+        pinnedTarget={pinnedTarget ?? fallbackPinnedTarget} fallback={moreTrigger} extension={page.extension}>
         {pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}
       </LineEditor>}
       <div ref={setParameterTarget} className="shrink-0 empty:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />
@@ -395,12 +391,15 @@ function ContextLine(props: LineProps & {
       </Popover>}
       {actions}
     </div>
+    {!pinnedTarget && <div ref={setFallbackPinnedTarget} className="empty:hidden" />}
   </>;
 }
 
-function useLineEditor() {
+function useLineEditor(control?: Pick<PageExtension, 'state' | 'setState'> | null) {
   const id = useId();
-  const [state, setState] = useState<'closed' | 'popover' | 'pinned'>('closed');
+  const [localState, setLocalState] = useState<EditorState>('closed');
+  const state = control?.state ?? localState;
+  const setState = control?.setState ?? setLocalState;
   const opener = useRef<HTMLButtonElement | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const outside = useRef(false);
@@ -415,43 +414,64 @@ function useLineEditor() {
     setState('popover');
     return true;
   };
-  return { id, state, setState, opener, trigger, outside, shown, toggle };
+  return { id, state, setState, opener, trigger, outside, shown, inline: isInlineEditor(state), toggle };
 }
 
-function LineEditor({ editor, label, handle, className, content, children, pinnedTarget, fallback, handleRef }: {
+function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, handleRef }: {
   editor: ReturnType<typeof useLineEditor>;
   label: string;
   handle: string;
   className: string;
-  content: ReactNode;
+  content?: ReactNode;
+  extension?: PageExtension;
   children: ReactNode;
   pinnedTarget?: HTMLDivElement | null;
   fallback: React.RefObject<HTMLButtonElement | null>;
   handleRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
-  const { id, state, setState, opener, trigger, outside, shown, toggle } = editor;
+  const { id, state, setState, opener, trigger, outside, shown, inline, toggle } = editor;
   const m = useMessages(MESSAGES);
+  const { t } = useI18n();
+  const pinned = state === 'pinned';
+  const pinLabel = m(pinned ? 'unpin' : 'pin');
   const compact = useCompactPageDensity();
   const pin = useRef<HTMLButtonElement>(null);
-  const [host] = useState(() => typeof document === 'undefined' ? null : document.createElement('div'));
+  const focusPin = useRef(false);
+  const [localHost] = useState(() => extension || typeof document === 'undefined' ? null : document.createElement('div'));
+  const [localEvents] = useState(() => new WeakSet<Event>());
+  const ownedEvents = extension?.ownedEvents ?? localEvents;
+  const host = extension ? extension.host : localHost;
   const focusOpener = () => {
     const target = opener.current?.isConnected ? opener.current : trigger.current ?? fallback.current;
     target?.focus({ preventScroll: true });
   };
+  const closeInline = () => {
+    setState('closed');
+    focusOpener();
+  };
   const adopt = (node: HTMLDivElement | null) => { if (host && node && host.parentElement !== node) node.appendChild(host); };
   const body = <>
     <div className="mb-2 flex justify-end">
-      <Button ref={pin} type="button" variant="ghost" size="toolbar" title={m(state === 'pinned' ? 'unpin' : 'pin')}
-        onClick={() => setState(state === 'pinned' ? 'popover' : 'pinned')}>
-        {state === 'pinned' ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
-        {m(state === 'pinned' ? 'unpin' : 'pin')}
+      <Button ref={pin} type="button" variant="ghost" size="toolbar" title={pinLabel}
+        onClick={() => {
+          focusPin.current = state === 'popover';
+          setState(pinned ? 'popover' : 'pinned');
+        }}>
+        {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
+        {pinLabel}
       </Button>
+      {state === 'retained-inline' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
-    <div ref={adopt} />
+    <div ref={extension?.adopt ?? adopt} />
   </>;
   useLayoutEffect(() => {
-    if (state === 'pinned') pin.current?.focus({ preventScroll: true });
+    if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
+    focusPin.current = false;
   }, [state, pinnedTarget]);
+  const inlineRegion = inline && <section role="region" id={id} aria-label={label} data-context-editor-pinned={pinned || undefined}
+    className={cn('border-b border-border-chrome bg-surface-band py-2', compact ? 'px-4' : 'px-3')}
+    ref={node => bindInlineEditorEscape(node, closeInline)}>{body}</section>;
+  const recordLocalEvent = (event: { nativeEvent: Event }) => { localEvents.add(event.nativeEvent); };
   return <>
     <Popover open={state === 'popover'} onOpenChange={open => { if (!open) setState('closed'); }}>
       <PopoverAnchor asChild><span className="flex shrink-0">
@@ -459,21 +479,14 @@ function LineEditor({ editor, label, handle, className, content, children, pinne
           trigger.current = node;
           if (handleRef) handleRef.current = node;
         }} type="button" className={cn(className, FOCUS)} title={handle}
-          aria-label={handle} aria-haspopup="dialog" aria-expanded={shown} aria-controls={id}
+          aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>
       </span></PopoverAnchor>
       <PopoverContent align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
-        onFocusOutside={event => {
-          if (event.target instanceof Element && event.target.closest('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) event.preventDefault();
-        }}
         onInteractOutside={event => {
           if (event.defaultPrevented) return;
           const target = event.target;
-          // Retained controls render in a sibling React portal, so Radix sees their nested dialogs as outside.
-          const dialog = target instanceof Element ? target.closest('[role="dialog"][id]') : null;
-          const ownedDialog = dialog && host && Array.from(host.querySelectorAll('[aria-haspopup="dialog"][aria-expanded="true"]'))
-            .some(control => control.getAttribute('aria-controls') === dialog.id);
-          if (ownedDialog || (target instanceof Node && (opener.current?.contains(target) || trigger.current?.contains(target)))) event.preventDefault();
+          if (ownedEvents.has(event.detail.originalEvent) || (target instanceof Node && (opener.current?.contains(target) || trigger.current?.contains(target)))) event.preventDefault();
           else outside.current = true;
         }}
         onCloseAutoFocus={event => {
@@ -483,15 +496,10 @@ function LineEditor({ editor, label, handle, className, content, children, pinne
         {state === 'popover' && body}
       </PopoverContent>
     </Popover>
-    {state === 'pinned' && pinnedTarget && createPortal(<section role="region" id={id} aria-label={label} data-context-editor-pinned
-      className={cn('border-b border-border-chrome bg-surface-band py-2', compact ? 'px-4' : 'px-3')} onKeyDown={event => {
-        if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setState('closed');
-        focusOpener();
-      }}>{body}</section>, pinnedTarget)}
-    {state === 'closed' && <div hidden ref={adopt} />}
-    {host && createPortal(<TransientOverlayScope active={shown}>{content}</TransientOverlayScope>, host)}
+    {inlineRegion && pinnedTarget && createPortal(inlineRegion, pinnedTarget)}
+    {state === 'closed' && <div hidden ref={extension?.adopt ?? adopt} />}
+    {localHost && createPortal(<TransientOverlayScope active={shown}>
+      <div className="contents" onFocusCapture={recordLocalEvent} onPointerDownCapture={recordLocalEvent}>{content}</div>
+    </TransientOverlayScope>, localHost)}
   </>;
 }
