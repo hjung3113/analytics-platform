@@ -7,7 +7,7 @@ import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testMenu, testSpace } from '@ap/kernel/testing';
-import { Dialog, DialogContent, DialogTitle, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
+import { Dialog, DialogContent, DialogTitle, InfoTip, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { PlatformPage } from '../PlatformPage';
 import { WorkspaceQueryBarRow } from '../WorkspaceQueryBar';
 import { PageFilterBar } from '../../filters/PageFilterBar';
@@ -478,4 +478,22 @@ it.each([
   expect(previous.isConnected).toBe(false);
   openPageEditor();
   expect(screen.getByRole('textbox', { name: '메모' })).toHaveValue('');
+});
+
+it('closes the keyboard-opened workspace page editor on the first Escape when its content starts with an info tip', async () => {
+  const user = userEvent.setup();
+  renderExtensionPage(<div>
+    <span>집계 단위 <InfoTip label="설명">이 화면의 집계 단위입니다.</InfoTip></span>
+    <RadioGroup aria-label="집계 단위" defaultValue="day">
+      <label><RadioGroupItem value="hour" />시</label>
+      <label><RadioGroupItem value="day" />일</label>
+    </RadioGroup>
+  </div>, { workspace: true });
+  const disclosure = screen.getByRole('button', { name: /^페이지 조건/ });
+  disclosure.focus();
+  await user.keyboard('{Enter}');
+  await screen.findByRole('dialog', { name: pageEditorName });
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: pageEditorName })).toBeNull();
+  expect(disclosure).toHaveFocus();
 });

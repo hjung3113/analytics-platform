@@ -509,6 +509,13 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           onClick={event => toggle(event.currentTarget)}>{children}</button>
       </span></PopoverAnchor>
       <PopoverContent align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
+        onOpenAutoFocus={event => {
+          // Start on the pin, as before it moved to the row end: Radix's first tabbable can be an info tip at the start of
+          // the content, whose focus-opened tooltip would take the first Escape and leave the editor open.
+          if (!pin.current) return;
+          event.preventDefault();
+          pin.current.focus({ preventScroll: true });
+        }}
         onInteractOutside={event => {
           if (event.defaultPrevented) return;
           const target = event.target;
