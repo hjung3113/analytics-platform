@@ -1,8 +1,8 @@
-import { Fragment, useCallback, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useId, useLayoutEffect, useReducer, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Button, DecisionReasonField, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
-  requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type Tone,
+  requiredDecisionReasonError, useImeEnterGuard, type Tone,
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 
@@ -25,7 +25,7 @@ export interface StatusChangeTarget {
 export type StatusChangeValues = Record<string, string> & { reason?: string };
 export type StatusChangeResult = 'ok' | 'conflict' | {
   fieldErrors: Record<string, string>;
-  /** Error for the target choice. Defaults to the error at fieldErrors.toState. */
+  /** Error for the target choice itself. */
   targetError?: string;
 };
 
@@ -50,16 +50,110 @@ export interface StatusChangeControlProps {
   messages?: StatusChangeMessages;
 }
 
-type TargetSelection = { targetId: string };
-type Draft = { selection: TargetSelection | null; values: StatusChangeValues };
-type Submission =
-  | { kind: 'idle' | 'pending' | 'conflict' | 'error' }
-  | { kind: 'invalid'; targetError: string | undefined; unlinked?: boolean };
-const EMPTY_DRAFT: Draft = { selection: null, values: {} };
+/** Each choice has a fresh identity that owns its draft, errors and field callbacks. */
+interface Selection {
+  readonly targetId: string;
+}
 
-function ownsFocus(element: HTMLElement): boolean {
-  const { activeElement, body } = element.ownerDocument;
-  return activeElement === body || element.contains(activeElement);
+type Outcome = StatusChangeResult | 'error';
+
+interface Feedback {
+  fields: Readonly<Record<string, string>>;
+  reasonRequired?: true;
+  target?: string;
+  notice?: 'conflict' | 'error';
+}
+interface Panel {
+  selection: Selection | null;
+  values: StatusChangeValues;
+  feedback: Feedback;
+}
+
+type FocusIntent =
+  | { kind: 'enter' }
+  | { kind: 'leave' }
+  | { kind: 'invalid' }
+  | { kind: 'settle'; feedback: Feedback };
+
+interface State {
+  panel: Panel | null;
+  locked: boolean;
+  focus: FocusIntent | null;
+}
+
+type Action =
+  | { type: 'open' }
+  | { type: 'cancel' }
+  | { type: 'withdraw' }
+  | { type: 'unavailable' }
+  | { type: 'choose'; targetId: string }
+  | { type: 'edit'; selection: Selection; key: string; value: string }
+  | { type: 'invalid'; selection: Selection }
+  | { type: 'submit'; selection: Selection }
+  | { type: 'settle'; selection: Selection; outcome: Outcome }
+  | { type: 'unlinked'; feedback: Feedback };
+
+const NO_FEEDBACK: Feedback = { fields: {} };
+const CHOOSING: Panel = { selection: null, values: {}, feedback: NO_FEEDBACK };
+const CLOSED: State = { panel: null, locked: false, focus: null };
+const INVALID_CONTROL = '[aria-invalid="true"]:not(:disabled)';
+
+function feedbackFor(outcome: Exclude<Outcome, 'ok'>): Feedback {
+  if (outcome === 'conflict' || outcome === 'error') return { fields: {}, notice: outcome };
+  return { fields: outcome.fieldErrors, target: outcome.targetError };
+}
+
+function reduceStatusChange(state: State, action: Action): State {
+  const { panel } = state;
+  switch (action.type) {
+    // Declarations: they discard the selection at once and leave the request lock alone.
+    case 'withdraw':
+      return panel ? { ...state, panel: CHOOSING } : state;
+    case 'unavailable':
+      return { ...state, panel: null };
+    // Every response unlocks the control. Failure feedback belongs to the selection that sent the request.
+    case 'settle': {
+      if (action.outcome === 'ok') {
+        return { panel: null, locked: false, focus: { kind: 'settle', feedback: NO_FEEDBACK } };
+      }
+      if (!panel || panel.selection !== action.selection) {
+        return { panel, locked: false, focus: { kind: 'settle', feedback: NO_FEEDBACK } };
+      }
+      const feedback = feedbackFor(action.outcome);
+      return { panel: { ...panel, feedback }, locked: false, focus: { kind: 'settle', feedback } };
+    }
+    case 'unlinked':
+      if (panel?.feedback !== action.feedback) return state;
+      return { ...state, panel: { ...panel, feedback: { ...panel.feedback, notice: 'error' } } };
+    default:
+  }
+  // User actions wait for the request to settle.
+  if (state.locked) return state;
+  switch (action.type) {
+    case 'open':
+      return panel ? state : { panel: CHOOSING, locked: false, focus: { kind: 'enter' } };
+    case 'cancel':
+      return panel ? { panel: null, locked: false, focus: { kind: 'leave' } } : state;
+    case 'choose':
+      return panel ? { ...state, panel: { ...CHOOSING, selection: { targetId: action.targetId } } } : state;
+    default:
+  }
+  if (!panel || panel.selection !== action.selection) return state;
+  switch (action.type) {
+    case 'edit': {
+      const { [action.key]: _cleared, ...fields } = panel.feedback.fields;
+      const feedback = {
+        ...panel.feedback,
+        fields,
+        reasonRequired: action.key === 'reason' ? undefined : panel.feedback.reasonRequired,
+      };
+      return { ...state, panel: { ...panel, values: { ...panel.values, [action.key]: action.value }, feedback } };
+    }
+    case 'invalid':
+      return { ...state, panel: { ...panel, feedback: { fields: {}, reasonRequired: true } }, focus: { kind: 'invalid' } };
+    case 'submit':
+      return { ...state, panel: { ...panel, feedback: NO_FEEDBACK }, locked: true };
+  }
 }
 
 /** An inline status change whose available actions and command come from the consumer. */
@@ -78,8 +172,8 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
   const selectedTargetRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-  const editableSelection = useRef<TargetSelection | null>(null);
+  // Guard a second submit from the same render while the reducer update is pending.
+  const inFlight = useRef(false);
   const attachTrigger = useCallback((node: HTMLButtonElement | null) => {
     const previous = triggerRef.current;
     // A refresh can remove the trigger after a successful submission has already focused it.
@@ -88,142 +182,87 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
     }
     triggerRef.current = node;
   }, []);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [submission, setSubmission] = useState<Submission>({ kind: 'idle' });
+  const [{ panel, locked, focus }, dispatch] = useReducer(reduceStatusChange, CLOSED);
   const available = !disabled && targets.length > 0;
-  const open = available && draft !== null;
-  const pending = submission.kind === 'pending';
-  const { selection, values } = draft ?? EMPTY_DRAFT;
-  const target = targets.find((option) => option.id === selection?.targetId);
+  const selection = panel?.selection ?? null;
+  const target = selection ? targets.find((option) => option.id === selection.targetId) : undefined;
+  // Reconcile declarations in the render that withdraws the selection.
+  if (panel && !available) dispatch({ type: 'unavailable' });
+  else if (selection && !target) dispatch({ type: 'withdraw' });
+  const { values, feedback } = panel ?? CHOOSING;
   const ime = useImeEnterGuard();
-  const { errors, handleSubmit, clearError, clearErrors, setServerErrors } = useValidatedSubmit<StatusChangeValues>({
-    validate(nextValues) {
-      if (target?.reason !== 'required') return {};
-      return requiredDecisionReasonError(nextValues.reason ?? '') ? { reason: 'required' } : {};
-    },
-    async onValid(nextValues, event) {
-      if (!target || !selection || editableSelection.current !== selection) return;
-      editableSelection.current = null;
-      restoreFocus.current = ownsFocus(event.currentTarget);
-      setSubmission({ kind: 'pending' });
-      const { reason, ...fields } = nextValues;
-      const payload = target.reason !== 'forbidden' && reason?.trim() ? { ...fields, reason } : fields;
-      let result: StatusChangeResult;
-      try {
-        result = await onSubmit(target.id, payload);
-      } catch {
-        editableSelection.current = selection;
-        setSubmission({ kind: 'error' });
-        return;
-      }
-      switch (result) {
-        case 'ok':
-          resetDraft(null);
-          break;
-        case 'conflict':
-          editableSelection.current = selection;
-          setSubmission({ kind: 'conflict' });
-          break;
-        default: {
-          const { toState, ...fieldErrors } = result.fieldErrors;
-          editableSelection.current = selection;
-          setSubmission({ kind: 'invalid', targetError: result.targetError ?? toState });
-          // Clearing the validation hook's form reference preserves focus the user moved elsewhere.
-          const control = controlRef.current;
-          if (control && !ownsFocus(control)) clearErrors();
-          setServerErrors(fieldErrors);
-        }
-      }
-    },
-  });
 
   useLayoutEffect(() => {
-    if (open) firstTargetRef.current?.focus();
-  }, [open]);
-
-  useLayoutEffect(() => {
-    const form = formRef.current;
-    if (!form || submission.kind !== 'invalid') return;
-    if (submission.targetError) {
-      if (ownsFocus(form)) selectedTargetRef.current?.focus();
-    } else if (!submission.unlinked && !form.querySelector('[aria-invalid="true"]:not(:disabled)')) {
-      setSubmission({ ...submission, unlinked: true });
-    }
-  }, [submission]);
-
-  useLayoutEffect(() => {
-    if (!restoreFocus.current || (open && pending)) return;
-    restoreFocus.current = false;
     const control = controlRef.current;
-    if (!control) return;
-    const { activeElement, body } = control.ownerDocument;
-    if (!open && ownsFocus(control)) {
-      (triggerRef.current ?? statusRef.current)?.focus();
-    } else if (open && activeElement === body) {
-      (submitRef.current ?? firstTargetRef.current)?.focus();
+    if (!focus || !control) return;
+    const form = formRef.current;
+    const anchor = triggerRef.current ?? statusRef.current;
+    const invalid = form?.querySelector<HTMLElement>(INVALID_CONTROL);
+    if (focus.kind === 'enter') firstTargetRef.current?.focus();
+    else if (focus.kind === 'leave') anchor?.focus();
+    else if (focus.kind === 'invalid') invalid?.focus();
+    else {
+      const { feedback } = focus;
+      const linked = feedback.target !== undefined || invalid != null;
+      if (form && !linked && Object.keys(feedback.fields).length > 0) dispatch({ type: 'unlinked', feedback });
+      const { activeElement, body } = control.ownerDocument;
+      const dropped = activeElement === body;
+      if (!dropped && !control.contains(activeElement)) return;
+      if (!form) anchor?.focus();
+      else if (feedback.target !== undefined) selectedTargetRef.current?.focus();
+      else if (invalid) invalid.focus();
+      else if (dropped) (submitRef.current ?? firstTargetRef.current)?.focus();
     }
-  }, [open, pending]);
+  }, [focus]);
 
-  useLayoutEffect(() => {
-    if (pending || draft === null) return;
-    if (!available) resetDraft(null);
-    else if (selection && !target) resetDraft(EMPTY_DRAFT);
-  });
-
-  function close() {
-    restoreFocus.current = true;
-    resetDraft(null);
-  }
-
-  function resetDraft(next: Draft | null) {
-    editableSelection.current = next?.selection ?? null;
-    clearErrors();
-    setSubmission({ kind: 'idle' });
-    setDraft(next);
-  }
-
-  function changeTarget(id: string) {
-    resetDraft({ selection: { targetId: id }, values: {} });
-  }
-
-  function setValue(key: string, value: string) {
-    // Clear an error only after checking that this callback still owns the draft.
-    if (!selection || editableSelection.current !== selection) return;
-    clearError(key);
-    setDraft((current) => current?.selection === selection ? {
-      ...current, values: { ...current.values, [key]: value },
-    } : current);
+  async function send(sent: Selection, payload: StatusChangeValues) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    dispatch({ type: 'submit', selection: sent });
+    let outcome: Outcome;
+    try {
+      outcome = await onSubmit(sent.targetId, payload);
+    } catch {
+      outcome = 'error';
+    }
+    inFlight.current = false;
+    dispatch({ type: 'settle', selection: sent, outcome });
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     if (event.target !== event.currentTarget || event.defaultPrevented) return;
     event.preventDefault();
-    if (!target || editableSelection.current !== selection) return;
-    setSubmission({ kind: 'idle' });
-    handleSubmit(values)(event);
+    if (!target || !selection || locked) return;
+    const { reason, ...fields } = values;
+    if (target.reason === 'required' && requiredDecisionReasonError(reason ?? '')) {
+      dispatch({ type: 'invalid', selection });
+      return;
+    }
+    const payload = target.reason !== 'forbidden' && reason?.trim() ? { ...fields, reason } : fields;
+    void send(selection, payload);
+  }
+
+  function setValue(key: string, value: string) {
+    if (selection) dispatch({ type: 'edit', selection, key, value });
   }
 
   function handleEscape(event: KeyboardEvent<HTMLElement>) {
-    if (!open || event.key !== 'Escape' || event.defaultPrevented) return;
+    if (!panel || event.key !== 'Escape' || event.defaultPrevented) return;
     if (!event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!pending) close();
+    dispatch({ type: 'cancel' });
   }
 
   let formError: string | undefined;
-  if (submission.kind === 'conflict') formError = messages?.conflict ?? m('statusChangeConflict');
-  if (submission.kind === 'error' || (submission.kind === 'invalid' && submission.unlinked)) {
-    formError = messages?.error ?? m('statusChangeError');
-  }
-  const targetError = submission.kind === 'invalid' ? submission.targetError : undefined;
-  const { reason: reasonIssue, ...slotIssues } = errors;
-  const fieldErrors = Object.fromEntries(Object.entries(slotIssues).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  if (feedback.notice === 'conflict') formError = messages?.conflict ?? m('statusChangeConflict');
+  if (feedback.notice === 'error') formError = messages?.error ?? m('statusChangeError');
+  const targetError = feedback.target;
+  const { reason: reasonIssue, ...fieldErrors } = feedback.fields;
   const reasonLabel = messages?.reasonLabel ?? m('statusChangeReason');
-  let reasonError = reasonIssue;
-  if (reasonIssue && submission.kind === 'idle') {
-    reasonError = messages?.reasonRequired ?? m('statusChangeReasonRequired');
-  }
+  const reasonError = feedback.reasonRequired ? messages?.reasonRequired ?? m('statusChangeReasonRequired') : reasonIssue;
+  const open = panel !== null;
+  const pending = locked;
 
   return (
     <div ref={controlRef} className="flex flex-col items-start gap-2">
@@ -243,7 +282,7 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
           disabled={pending}
-          onClick={open ? close : () => setDraft(EMPTY_DRAFT)}
+          onClick={() => dispatch({ type: open ? 'cancel' : 'open' })}
           onKeyDown={handleEscape}
         >
           {triggerLabel ?? m('statusChangeTrigger')}
@@ -273,7 +312,7 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
               aria-invalid={targetError ? true : undefined}
               aria-describedby={targetError ? targetErrorId : undefined}
               value={target?.id ?? null}
-              onValueChange={changeTarget}
+              onValueChange={(targetId) => dispatch({ type: 'choose', targetId })}
               disabled={pending}
             >
               {targets.map((option, index) => {
@@ -331,7 +370,7 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
           {formError && <p role="alert" className="break-keep text-xs text-text-danger-label">{formError}</p>}
           <div className="flex flex-wrap gap-2">
             {target && <Button ref={submitRef} type="submit" size="sm" loading={pending}>{target.label}</Button>}
-            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={close}>
+            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => dispatch({ type: 'cancel' })}>
               {messages?.cancelLabel ?? t('cancel')}
             </Button>
           </div>

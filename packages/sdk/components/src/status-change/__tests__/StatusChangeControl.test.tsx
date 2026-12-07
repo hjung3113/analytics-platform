@@ -267,7 +267,6 @@ describe('StatusChangeControl', () => {
   });
 
   it.each<Extract<StatusChangeResult, object>>([
-    { fieldErrors: { toState: 'Choose a different status' } },
     { fieldErrors: {}, targetError: 'Choose a different status' },
   ])('links a server target error to the choice group and focuses the selected radio (%j)', async (result) => {
     const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockResolvedValue(result);
@@ -494,5 +493,194 @@ describe('StatusChangeControl', () => {
     expect(englishReason).toHaveAccessibleDescription('Explain the choice');
     await user.click(switchLanguage);
     expect(reasonField()).toHaveAccessibleDescription('Explain the choice');
+  });
+});
+
+const lateOutcomes = {
+  conflict: (response: ReturnType<typeof pendingResponse>) => response.resolve('conflict'),
+  'field error': (response: ReturnType<typeof pendingResponse>) => response.resolve({ fieldErrors: { note: 'Review the note' } }),
+  'target error': (response: ReturnType<typeof pendingResponse>) => response.resolve({ fieldErrors: {}, targetError: 'Choose another' }),
+  rejection: (response: ReturnType<typeof pendingResponse>) => response.reject(new Error('Internal error')),
+} as const;
+
+describe('StatusChangeControl request and selection lifecycle', () => {
+  it.each(Object.entries(lateOutcomes))(
+    'a target withdrawn and restored during submission stays discarded after a late %s',
+    async (_label, settle) => {
+      let updateOldNote: StatusChangeFields['setValue'] | undefined;
+      const response = pendingResponse();
+      const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValueOnce(response.promise).mockResolvedValue('ok');
+      const withNote = targets.map((target) => ({
+        ...target,
+        renderFields: (api: StatusChangeFields) => {
+          updateOldNote = api.setValue;
+          return renderNote(api);
+        },
+      }));
+      const { user, view, props } = renderControl({ targets: withNote, onSubmit });
+      const trigger = screen.getByRole('button', { name: '상태 변경' });
+      await openTarget(user, 'Accept');
+      await user.type(screen.getByRole('textbox', { name: 'Note' }), 'Old note');
+      await user.type(reasonField(), 'Old reason');
+      const savedUpdater = updateOldNote;
+      expect(savedUpdater).toBeDefined();
+      await user.click(screen.getByRole('button', { name: 'Accept' }));
+
+      view.rerender(<StatusChangeControl {...props} targets={[withNote[1]!]} />);
+      view.rerender(<StatusChangeControl {...props} targets={withNote} />);
+      // The request lock outlives the discarded selection.
+      expect(trigger).toBeDisabled();
+      expect(screen.getByRole('radio', { name: 'Accept' })).toBeDisabled();
+      expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+      expect(screen.queryByRole('textbox')).toBeNull();
+
+      await act(async () => settle(response));
+
+      expect(trigger).toBeEnabled();
+      expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('radiogroup')).not.toHaveAttribute('aria-invalid');
+      expect(screen.queryByRole('textbox')).toBeNull();
+
+      await selectTarget(user, 'Accept');
+      act(() => savedUpdater?.('note', 'Late note'));
+      const note = screen.getByRole('textbox', { name: 'Note' });
+      expect(note).toHaveValue('');
+      expect(note).not.toHaveAccessibleDescription();
+      expect(reasonField()).toHaveValue('');
+      await user.type(reasonField(), 'New reason');
+      await user.click(screen.getByRole('button', { name: 'Accept' }));
+      expect(onSubmit).toHaveBeenCalledTimes(2);
+      expect(onSubmit).toHaveBeenNthCalledWith(2, 'accept', { reason: 'New reason' });
+    },
+  );
+
+  it.each([
+    { scenario: 'disabled and enabled again', update: { disabled: true } },
+    { scenario: 'left without targets and given them back', update: { targets: [] } },
+  ])('a control $scenario during submission stays closed after a late conflict', async ({ update }) => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValueOnce(response.promise).mockResolvedValue('ok');
+    const { user, view, props } = renderControl({ targets: targetsWithNote, onSubmit });
+    await openTarget(user, 'Return');
+    await user.type(screen.getByRole('textbox', { name: 'Note' }), 'Old note');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+
+    view.rerender(<StatusChangeControl {...props} {...update} />);
+    view.rerender(<StatusChangeControl {...props} />);
+    const trigger = screen.getByRole('button', { name: '상태 변경' });
+    expect(trigger).toBeDisabled();
+    expect(screen.queryByRole('group', { name: '상태 변경' })).toBeNull();
+
+    await act(async () => response.resolve('conflict'));
+    expect(trigger).toBeEnabled();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('group', { name: '상태 변경' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await openTarget(user, 'Return');
+    expect(screen.getByRole('textbox', { name: 'Note' })).toHaveValue('');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<Extract<StatusChangeResult, object>>([
+    { fieldErrors: { toState: 'Pick an owner' }, targetError: 'Choose a different status' },
+    { fieldErrors: { toState: 'Pick an owner' } },
+  ])('keeps a menu field error under the key toState on the menu field (%j)', async (result) => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockResolvedValue(result);
+    const withOwner = [{
+      ...targets[1],
+      renderFields: ({ values, setValue, errors, disabled }: StatusChangeFields) => (
+        <FormField label="Owner" error={errors.toState}>
+          {(control) => <Input {...control} value={values.toState ?? ''} disabled={disabled} onChange={(event) => setValue('toState', event.target.value)} />}
+        </FormField>
+      ),
+    }];
+    const { user } = renderControl({ targets: withOwner, onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+
+    const group = screen.getByRole('radiogroup', { name: '변경할 상태' });
+    const owner = screen.getByRole('textbox', { name: 'Owner' });
+    expect(owner).toHaveAccessibleDescription('Pick an owner');
+    expect(screen.queryByRole('alert')).toBeNull();
+    if (result.targetError) {
+      expect(group).toHaveAccessibleDescription('Choose a different status');
+      expect(within(group).getByRole('radio', { name: 'Return' })).toHaveFocus();
+    } else {
+      expect(group).not.toHaveAttribute('aria-invalid');
+      expect(group).not.toHaveAccessibleDescription();
+      expect(owner).toHaveFocus();
+    }
+  });
+
+  it('reports a toState field error no menu field shows as one form error', async () => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockResolvedValue({ fieldErrors: { toState: 'Choose a different status' } });
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    expect(screen.getByRole('radiogroup')).not.toHaveAttribute('aria-invalid');
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('상태를 변경하지 못했습니다. 다시 시도하세요.');
+  });
+
+  it.each(['cancel', 'trigger'] as const)('an explicit close via the %s button returns focus even from outside the control', async (method) => {
+    const { user } = renderControl();
+    render(<button type="button">Outside action</button>);
+    const trigger = screen.getByRole('button', { name: '상태 변경' });
+    await openTarget(user, 'Accept');
+    const outside = screen.getByRole('button', { name: 'Outside action' });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    // Activation that does not move focus first.
+    fireEvent.click(method === 'cancel' ? screen.getByRole('button', { name: '취소' }) : trigger);
+
+    expect(screen.queryByRole('group', { name: '상태 변경' })).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('sends one command for two submit events in the same batch', async () => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValue(response.promise);
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    const panel = screen.getByRole('group', { name: '상태 변경' });
+    act(() => {
+      panel.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      panel.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await act(async () => response.resolve('ok'));
+  });
+
+  it.each(['conflict', 'ok'] as const)('ignores a field callback while the command is in flight (%s)', async (outcome) => {
+    let update: StatusChangeFields['setValue'] | undefined;
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValueOnce(response.promise).mockResolvedValue('ok');
+    const withNote = [{
+      ...targets[1],
+      renderFields: (api: StatusChangeFields) => {
+        update = api.setValue;
+        return renderNote(api);
+      },
+    }];
+    const { user } = renderControl({ targets: withNote, onSubmit });
+    await openTarget(user, 'Return');
+    const note = screen.getByRole('textbox', { name: 'Note' });
+    await user.type(note, 'Sent note');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+
+    act(() => update?.('note', 'Written during the request'));
+    expect(note).toHaveValue('Sent note');
+    await act(async () => response.resolve(outcome));
+    if (outcome === 'ok') {
+      await openTarget(user, 'Return');
+      expect(screen.getByRole('textbox', { name: 'Note' })).toHaveValue('');
+    } else {
+      expect(note).toHaveValue('Sent note');
+      await user.click(screen.getByRole('button', { name: 'Return' }));
+      expect(onSubmit).toHaveBeenNthCalledWith(2, 'return', { note: 'Sent note' });
+    }
   });
 });
