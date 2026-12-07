@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { layoutRevision, validateLayout } from '@eqv/core';
 import { I18nProvider } from '@ap/kernel';
+import { memoryStorage } from '@ap/kernel/testing';
 import ModelTopViewBody from '../src/model-topview-body';
 import { ModelTopView } from '../src/model-topview';
 
@@ -13,8 +14,12 @@ const document = JSON.parse(readFileSync(resolve(process.cwd(), '../../../menus/
 const HANGUL = /[ㄱ-ㆎ가-힣]/;
 const inEnglish = (ui: React.ReactElement) => render(<I18nProvider>{ui}</I18nProvider>);
 
-beforeEach(() => { localStorage.setItem('platform:lang', 'en'); });
-afterEach(() => { cleanup(); localStorage.clear(); });
+beforeEach(() => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', 'en');
+  vi.stubGlobal('localStorage', storage);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('ModelTopView in English mode', () => {
   it('names the zoom controls and the disclosure in English', async () => {
