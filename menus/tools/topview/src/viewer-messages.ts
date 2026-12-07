@@ -10,5 +10,5 @@ export const VIEWER_MESSAGES = {
   fit: { ko: '맞춤', en: 'Fit' },
   revisionChecking: { ko: 'Revision을 확인하는 중', en: 'Checking the Revision' },
   revisionMismatch: { ko: 'Top View 확인에 같은 Revision 필요', en: 'Top View needs the same Revision' },
-  disclosure: { ko: '개략도 · 실측 아님 · 제조사 도면 아님', en: 'Schematic · not to scale · not a manufacturer drawing' },
+  disclosure: { ko: '개략도 · 실측 아님 · 제조사 도면 아님', en: 'Schematic · not from measurements · not a manufacturer drawing' },
 } satisfies Record<string, Text>;

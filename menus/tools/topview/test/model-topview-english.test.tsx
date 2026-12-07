@@ -29,7 +29,7 @@ describe('ModelTopView in English mode', () => {
     expect(screen.getByRole('status').textContent).toBe('Checking the Revision');
     await waitFor(() => expect(container.querySelector('svg')).not.toBeNull(), { timeout: 5000 });
     for (const name of ['Zoom in', 'Zoom out', 'Fit']) expect(screen.getByRole('button', { name })).toBeTruthy();
-    expect(screen.getByText('Schematic · not to scale · not a manufacturer drawing')).toBeTruthy();
+    expect(screen.getByText('Schematic · not from measurements · not a manufacturer drawing')).toBeTruthy();
     expect(HANGUL.test(container.textContent ?? '')).toBe(false);
   });
 
