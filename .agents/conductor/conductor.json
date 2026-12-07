@@ -1,7 +1,10 @@
 {
-  "engine_api": 2,
+  "engine_api": 3,
   "review_plan": {
     "base": "origin/main",
+    "guides": {
+      "file": "AGENTS.md"
+    },
     "test": {
       "regex": "(__tests__/|\\.test\\.|\\.spec\\.|^apps/platform-e2e/|test-support/|/fixtures/)"
     },
