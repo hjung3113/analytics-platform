@@ -11,6 +11,7 @@ Integration owns frontend route composition for Evidence, Coverage, Links, and i
 ## Invariants
 
 - Missing-link queues are policy-driven, not automatic guilt for every unlinked record.
+- **INT-01** · `packages/feature/screens/src/features/integration/components/EntityRelationRow.tsx` · A link the DTO marks hidden renders as a row with the «권한 제한» label, not as an ordinary link row · a hidden link must not read as a visible one · check: `packages/feature/screens/src/features/integration/routes/__tests__/LinksRoute.test.tsx`
 - Visibility must respect backend-provided link summaries and permission states.
 
 ## Rules

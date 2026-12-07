@@ -658,6 +658,23 @@ export const validationIssues = logLifecycleSchema.table('validation_issue', {
     bodyCheck: check('validation_issue_body_check', sql`char_length(${t.body}) between 1 and 8000 and coalesce(char_length(${t.expected}), 0) <= 8000 and coalesce(char_length(${t.actual}), 0) <= 8000 and coalesce(char_length(${t.repro}), 0) <= 8000`),
   }));
 
+/** Per-workspace allocator of `validation_issue_number.display_no` (`VI-<n>`), written by the AFTER INSERT trigger on `validation_issue`. */
+export const validationIssueCounters = logLifecycleSchema.table('validation_issue_counter', {
+  workspaceId: uuid('workspace_id').primaryKey().references(() => workspaces.id),
+  lastIssueNo: integer('last_issue_no').notNull(),
+});
+
+/** Append-only display numbers (`VI-<n>`) for human validation issues (#3763a); keeps `validation_issue` untouched on backfill (ADR-0177). */
+export const validationIssueNumbers = logLifecycleSchema.table('validation_issue_number', {
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
+  issueId: uuid('issue_id').primaryKey(),
+  displayNo: integer('display_no').notNull(),
+}, (t) => ({
+  workspaceDisplayNoUq: unique('validation_issue_number_workspace_display_no_uq').on(t.workspaceId, t.displayNo),
+  validation_issue_number_issue_fk: foreignKey({ name: 'validation_issue_number_issue_fk', columns: [t.workspaceId, t.issueId], foreignColumns: [validationIssues.workspaceId, validationIssues.id] }).onDelete('restrict'),
+  displayNoCheck: check('validation_issue_number_display_no_check', sql`${t.displayNo} > 0`),
+}));
+
 export const validationIssueOccurrences = logLifecycleSchema.table('validation_issue_occurrence', {
     id: uuid('id').primaryKey().defaultRandom(),
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
@@ -708,6 +725,7 @@ export const validationIssueComments = logLifecycleSchema.table('validation_issu
     issueId: uuid('issue_id').notNull(),
     authorActorId: uuid('author_actor_id').notNull().references(() => actors.id),
     body: text('body').notNull(),
+    bodyRichContent: jsonb('body_rich_content'),
     correctsCommentId: uuid('corrects_comment_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   }, (t) => ({

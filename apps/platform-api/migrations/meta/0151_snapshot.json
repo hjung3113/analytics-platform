@@ -1,5 +1,5 @@
 {
-  "id": "4e4e548a-8a81-477f-afe4-cdc614c271f4",
+  "id": "4a7a001e-a960-4c61-91c4-8ff4817a8b1e",
   "prevId": "d59e4d92-e6cd-4e8f-83e3-4b4a0f9afdbe",
   "version": "7",
   "dialect": "postgresql",
@@ -4892,10 +4892,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "equipment_equipment_id_check": {
-          "name": "equipment_equipment_id_check",
-          "value": "\"eqv\".\"equipment\".\"equipment_id\" ~ '^[A-Za-z0-9]{1,10}$'"
-        },
         "equipment_label_check": {
           "name": "equipment_label_check",
           "value": "char_length(btrim(\"eqv\".\"equipment\".\"label\")) between 1 and 200"
@@ -24045,6 +24041,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "body_rich_content": {
+          "name": "body_rich_content",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "corrects_comment_id": {
           "name": "corrects_comment_id",
           "type": "uuid",
@@ -24181,6 +24183,46 @@
           "value": "\"log_lifecycle\".\"validation_issue_comment\".\"corrects_comment_id\" is null or \"log_lifecycle\".\"validation_issue_comment\".\"corrects_comment_id\" <> \"log_lifecycle\".\"validation_issue_comment\".\"id\""
         }
       },
+      "isRLSEnabled": false
+    },
+    "log_lifecycle.validation_issue_counter": {
+      "name": "validation_issue_counter",
+      "schema": "log_lifecycle",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "last_issue_no": {
+          "name": "last_issue_no",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "validation_issue_counter_workspace_id_workspaces_id_fk": {
+          "name": "validation_issue_counter_workspace_id_workspaces_id_fk",
+          "tableFrom": "validation_issue_counter",
+          "tableTo": "workspaces",
+          "schemaTo": "core",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "log_lifecycle.validation_issue_event": {
@@ -24507,6 +24549,82 @@
         "validation_issue_evidence_ref_hash_check": {
           "name": "validation_issue_evidence_ref_hash_check",
           "value": "\"log_lifecycle\".\"validation_issue_evidence_ref\".\"file_sha256\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "log_lifecycle.validation_issue_number": {
+      "name": "validation_issue_number",
+      "schema": "log_lifecycle",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "display_no": {
+          "name": "display_no",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "validation_issue_number_workspace_id_workspaces_id_fk": {
+          "name": "validation_issue_number_workspace_id_workspaces_id_fk",
+          "tableFrom": "validation_issue_number",
+          "tableTo": "workspaces",
+          "schemaTo": "core",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "validation_issue_number_issue_fk": {
+          "name": "validation_issue_number_issue_fk",
+          "tableFrom": "validation_issue_number",
+          "tableTo": "validation_issue",
+          "schemaTo": "log_lifecycle",
+          "columnsFrom": [
+            "workspace_id",
+            "issue_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "validation_issue_number_workspace_display_no_uq": {
+          "name": "validation_issue_number_workspace_display_no_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id",
+            "display_no"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "validation_issue_number_display_no_check": {
+          "name": "validation_issue_number_display_no_check",
+          "value": "\"log_lifecycle\".\"validation_issue_number\".\"display_no\" > 0"
         }
       },
       "isRLSEnabled": false

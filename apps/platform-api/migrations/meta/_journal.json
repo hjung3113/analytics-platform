@@ -1062,8 +1062,15 @@
     {
       "idx": 151,
       "version": "7",
-      "when": 1796659936312,
-      "tag": "0151_eqv_equipment_id_check",
+      "when": 1796659010382,
+      "tag": "0151_validation_issue_number",
+      "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "7",
+      "when": 1796666669660,
+      "tag": "0152_eqv_equipment_id_check",
       "breakpoints": true
     }
   ]

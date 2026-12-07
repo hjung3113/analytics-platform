@@ -1,11 +1,12 @@
 # log-knowledge module
 
-## Invariants of the port
+## Invariants
 
 - The caller passes a verified workspace; the port decides no permission — the caller owns the entry permission. Object access requires the trailing `viewerActorId`: a model or SW version hidden from that actor answers like a missing one. Every caller, including a system Actor, passes the viewer.
 - Every statement is scoped to `workspace_id`; reads `knowledge.*` only; writes nothing.
-- A pin and the data derived with it come from one read under `lockModelChanges`, never from two separate calls. Keep callers aligned with the required viewer argument (log-lifecycle and log-rules use the same barrel).
-- Keys are used exactly as stored. A key containing `/` makes a requirement key ambiguous: the port answers `ambiguous_key` instead of returning it.
+- A derived pin and the data computed with it come from one read under `lockModelChanges`, never from two separate calls. Keep callers aligned with the required viewer argument (log-lifecycle and log-rules use the same barrel).
+- **LKN-01** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · Keys are used exactly as stored: a key containing `/` makes a requirement key ambiguous, and the port answers `ambiguous_key` instead of returning it · a guessed key would attach rules to the wrong requirement · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
+- **LKN-02** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · A spec pin and the requirement keys come from one read: a change committed while the read waits on the model lock appears in both · two separate calls could pair a pin with the keys of another revision · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
 
 ## Draft evidence intake
 

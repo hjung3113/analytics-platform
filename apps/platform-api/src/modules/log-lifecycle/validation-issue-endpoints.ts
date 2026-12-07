@@ -1,11 +1,51 @@
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
 import type { MenuEndpointDeclaration } from '../menu-dispatch/types.js';
-import { holdsPlatformPermission } from '../platform-port/permissions.js';
+import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { VALIDATION_ISSUE_PARAM_KEYS, parseValidationIssueParams, type ValidationIssueRead } from './domain/validation-issue-params.js';
+import {
+  LEGAL_ISSUE_PAIRS,
+  allowedTransitionsFor,
+  currentIssueState,
+  transitionPolicy,
+  type IssueState,
+  type TransitionCapability,
+  type ViewerTransitionRights,
+} from './domain/validation-issue-states.js';
+import { viewerOf } from '../log-knowledge/index.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
+import { actorIsHuman } from './repositories/gate.js';
+import { discussionVisible } from './repositories/validation-issue-read.js';
 import { createValidationIssueReader } from './validation-issue-read.js';
+
+/** Evaluates transition rights at most once per request (<= 2 capability checks and at most 1 actor lookup). */
+async function viewerTransitionRights(
+  deps: LogLifecycleDeps,
+  actor: PlatformActor,
+  current: IssueState,
+): Promise<ViewerTransitionRights> {
+  const policies = LEGAL_ISSUE_PAIRS[current].map(transitionPolicy);
+  const capabilities: Record<TransitionCapability, boolean> = {
+    'lifecycle.issue.triage': false,
+    'lifecycle.gate.decide': false,
+  };
+  if (policies.some((p) => p.capabilities.includes('lifecycle.issue.triage'))) {
+    capabilities['lifecycle.issue.triage'] = await holdsMenuPermission(deps.checkService, actor, 'lifecycle.issue.triage');
+  }
+  if (
+    policies.some(
+      (p) =>
+        p.capabilities.includes('lifecycle.gate.decide') &&
+        p.capabilities.every((c) => c === 'lifecycle.gate.decide' || capabilities[c]),
+    )
+  ) {
+    capabilities['lifecycle.gate.decide'] = await holdsMenuPermission(deps.checkService, actor, 'lifecycle.gate.decide');
+  }
+  const needsHuman = policies.some((p) => p.humanOnly && p.capabilities.every((c) => capabilities[c]));
+  const isHuman = needsHuman ? await actorIsHuman(deps.db, actor.workspace_id, actor.actor_id) : false;
+  return { capabilities, isHuman };
+}
 
 export function validationIssueEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclaration[] {
   const reader = createValidationIssueReader(deps);
@@ -33,7 +73,15 @@ export function validationIssueEndpoints(deps: LogLifecycleDeps): MenuEndpointDe
         if (!detail) return { outcome: 'ok', data: null };
         const occurrences = await reader.occurrences(actor, q.issueId, options);
         // Both projections rejudge visibility; a revocation between them returns no cached original.
-        return { outcome: 'ok', data: occurrences ? { ...detail, occurrences } : null };
+        if (!occurrences) return { outcome: 'ok', data: null };
+        const current = currentIssueState(detail.state);
+        const rights = await viewerTransitionRights(deps, actor, current);
+        // Rejudge object visibility after rights lookups so a revocation during the wait returns no cached detail/occurrences.
+        if (!(await discussionVisible(deps.db, viewerOf(actor), { kind: 'issue', id: q.issueId }))) {
+          return { outcome: 'ok', data: null };
+        }
+        const allowedTransitions = allowedTransitionsFor(current, detail.lastTransition?.seq ?? 0, rights);
+        return { outcome: 'ok', data: { ...detail, occurrences, allowedTransitions } };
       } catch (e) {
         if (e instanceof HttpError && e.code === 'validation.failed') return { outcome: 'error', data: null, message: 'cursor_invalid' };
         throw e;
