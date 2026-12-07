@@ -33,7 +33,7 @@ pnpm sdk:api --report
 - 출력은 `tooling/sdk/api/<패키지>.<진입점>.api.txt`의 unified diff입니다. `-` 줄이 릴리스 기준, `+` 줄이 지금 빌드입니다.
 - 지우거나 바꾼 줄이 있으면 4단계 조각에 이전 방법을 적습니다.
 - `stale snapshot: …`은 진입점이 없어졌다는 뜻입니다.
-- PR CI는 `--report`만 돌리고 실패하지 않습니다. `pnpm sdk:api --update`는 릴리스 담당자가 릴리스 때 돌리며, PR에서 돌리지 않습니다([`ci.yml`](../../.github/workflows/ci.yml)의 SDK public API snapshots 단계, [packages/sdk/AGENTS.md](../../packages/sdk/AGENTS.md)). `CHANGELOG.md`와 `tooling/sdk/api/*.api.txt`도 PR에서 고치지 않습니다.
+- PR CI는 `--report`만 돌리고 실패하지 않습니다. 다만 `main` push CI는 `pnpm sdk:api --declared`로 엄격히 비교하므로, 조각의 둘째 칸에 빠진 패키지가 있으면 PR은 통과해도 병합 뒤 `main`이 실패합니다. `pnpm sdk:api --update`는 릴리스 담당자가 릴리스 때 돌리며, PR에서 돌리지 않습니다([`ci.yml`](../../.github/workflows/ci.yml)의 SDK public API snapshots 단계, [packages/sdk/AGENTS.md](../../packages/sdk/AGENTS.md)). `CHANGELOG.md`와 `tooling/sdk/api/*.api.txt`도 PR에서 고치지 않습니다.
 
 ## 4. 변경 조각 쓰기
 
@@ -81,7 +81,7 @@ pnpm sdk:consumer-check <같은 폴더>
 
 ## 끝났다는 신호
 
-- `pnpm sdk:api --report`가 낸 diff마다 조각 줄이 있고 `pnpm sdk:changelog --check`가 통과한다.
+- `pnpm sdk:api --report`가 낸 diff의 모든 패키지가 조각 둘째 칸에 적혀 있고 `pnpm sdk:changelog --check`가 통과한다(`main` push의 `pnpm sdk:api --declared` 기준).
 - `pnpm sdk:test`와 패키지 `test`가 통과한다.
 - 배포 모양을 바꿨다면 `pnpm sdk:pack`과 `pnpm sdk:consumer-check`가 통과한다.
 - PR에서 고치지 않은 것: `packages/sdk/CHANGELOG.md`, `tooling/sdk/api/*.api.txt`.

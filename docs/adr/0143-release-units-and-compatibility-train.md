@@ -24,7 +24,7 @@
 - **(B) 모두 한 묶음.** 서버 이미지와 마이그레이션이 준비되지 않아 v0.36.0을 막는다.
 - **(C) 호환 매트릭스와 협상.** 지원 조합이 늘고 시험 비용이 곱해진다. 소유자가 «N, N-1만»으로 정했다.
 
-**구현됨** — 코어 서버 이미지 묶음의 형식과 검사는 [ADR-0177](0177-core-server-release-unit-image-tarballs.md)을 따른다. 시작 키트의 `sbom.cdx.json`은 [#2893](https://github.com/hjung3113/analytics-platform/issues/2893)에서 추가했다. 이전 키트의 설치 검사 호환은 [반입 묶음 안내](../integration/approved-release-bundle.md#설치-검사)를 따른다. `sdk-v*` Release의 SDK 자산 올리기는 [#2964](https://github.com/hjung3113/analytics-platform/issues/2964)에서 [`release-assets.yml`](../../.github/workflows/release-assets.yml)(수동 실행, 기본은 dry run)로 옮겼다. 태그 SHA의 checkout에서 tarball 아홉, 시작 키트와 `SHA256SUMS`, 스키마 묶음과 `SHA256SUMS-schemas`를 `ci.yml`과 같은 검사로 빌드한다. 실제 올리기는 입력 `upload=true`이고 저장소 변수 `RELEASE_ASSET_UPLOAD`가 `enabled`일 때만 돈다(소유자가 허용할 때까지 꺼 두었다). 태그와 Release 만들기, 코어 서버 이미지는 사람이 한다(이미지는 데스크톱 호스트, [`lead.md`](../../.agents/conductor/lead.md) §Slice close 4).
+**구현됨** — 코어 서버 이미지 묶음의 형식과 검사는 [ADR-0177](0177-core-server-release-unit-image-tarballs.md)을 따른다. 시작 키트의 `sbom.cdx.json`은 [#2893](https://github.com/hjung3113/analytics-platform/issues/2893)에서 추가했다. 이전 키트의 설치 검사 호환은 [반입 묶음 안내](../integration/approved-release-bundle.md#설치-검사)를 따른다. `sdk-v*` Release의 SDK 자산 올리기는 [#2964](https://github.com/hjung3113/analytics-platform/issues/2964)에서 [`release-assets.yml`](../../.github/workflows/release-assets.yml)(수동 실행, 기본은 dry run)로 옮겼다. 태그 SHA의 checkout에서 tarball 아홉, 시작 키트와 `SHA256SUMS`, 스키마 묶음과 `SHA256SUMS-schemas`를 `ci.yml`과 같은 검사로 빌드한다. 실제 올리기는 입력 `upload=true`이고 저장소 변수 `RELEASE_ASSET_UPLOAD`가 `enabled`일 때만 돈다(첫 dry run이 초록인 것을 확인한 뒤 릴리스 담당자가 켠다, #2964). 태그와 Release 만들기, 코어 서버 이미지는 사람이 한다(이미지는 데스크톱 호스트, [`lead.md`](../../.agents/conductor/lead.md) §Slice close 4).
 
 ## Deferred (구현 안 함)
 

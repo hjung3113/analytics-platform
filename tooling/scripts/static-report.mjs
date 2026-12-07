@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // #2181: a report, with one gate: the runtime cycle count may not rise above RUNTIME_CYCLE_LIMIT (exit 3). Counts what knip finds unused (files, exports, types, dependencies) across the workspace and what
 // madge finds circular inside the SDK (packages/sdk), once with type-only imports and once without (the runtime cycles).
-// CI runs it on main pushes and manual runs only (the `static-report` job); a PR never waits on it. The counts feed the
-// decision in #2181 whether knip or the cycle count becomes a check step; until then a rising number is a signal, not a failure.
+// CI runs it on main pushes and manual runs only (the `static-report` job); a PR never waits on it.
+// Knip stays report-only under #2181.
 // Separate from tooling/scripts/quality-report.mjs (#3219), which lists source patterns for review rounds.
 //
 //   node tooling/scripts/static-report.mjs [--out <dir>]   writes knip.json, cycles.json, cycles-runtime.json and summary.md to <dir>
