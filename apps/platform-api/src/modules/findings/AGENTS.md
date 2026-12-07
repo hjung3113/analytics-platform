@@ -6,12 +6,13 @@ Findings owns Finding records, evidence highlights, finding status, evidence-fir
 
 ## Invariants
 
-- Evidence source must remain traceable after conversion to Task Request, Task, or Milestone.
-- A Finding can be not actionable; do not force every Finding into execution.
+- **FND-01** · `apps/platform-api/src/modules/findings` · A Finding keeps its immutable source columns and its source link after conversion, so the evidence stays traceable · a converted record without its source cannot be audited back · check: `apps/platform-api/src/modules/findings/__tests__/create-finding.integration.test.ts`
+- **FND-02** · `apps/platform-api/src/modules/findings` · A Finding can be not actionable: the list keeps the `execution=none` filter and nothing forces every Finding into execution · not every Finding is worth executing · check: `apps/platform-api/src/modules/findings/__tests__/create-finding.integration.test.ts`
 - Impact and confidence are decision inputs, not automatic priority engines.
-- Finding progress notes are the append-only `finding.finding_comments` timeline in `docs/adr/history/feedbackops/0049-finding-task-progress-notes.md`; Task progress notes are not this module's table.
-  - `GET /findings/:id/comments` is Admin, or a Developer with `finding.read` (`requireElevatedRole: true`; a User is denied before grants, even with `finding.read`).
-  - `POST /findings/:id/comments` is `finding.manage` with `requireElevatedRole: false`, so an explicit grant is enough, including for a User.
+- **FND-03** · `apps/platform-api/src/modules/findings/comments.ts` · Finding progress notes are the Finding-owned `finding.finding_comments` timeline (ADR in `docs/adr/history/feedbackops/0049-finding-task-progress-notes.md`): a note creates one row with its audit row, a status change creates one `status_change` row with the reason, and a no-op status change creates none; Task progress notes are not this module's table · the two timelines belong to two owners · check: `apps/platform-api/src/modules/findings/__tests__/progress-comments.integration.test.ts`
+  - The timeline is append-only; no test attempts an UPDATE or a DELETE on it.
+- **FND-04** · `apps/platform-api/src/modules/findings/comments.ts` · `GET /findings/:id/comments` is Admin, or a Developer with `finding.read` (`requireElevatedRole: true`; a User is denied before grants, even with `finding.read`) · history is an operator read · check: `apps/platform-api/src/modules/findings/__tests__/progress-comments.integration.test.ts`
+- **FND-05** · `apps/platform-api/src/modules/findings/comments.ts` · `POST /findings/:id/comments` is `finding.manage` with `requireElevatedRole: false`, so an explicit grant is enough, including for a User · a grantee may add a note without the elevated role · check: `apps/platform-api/src/modules/findings/__tests__/progress-comments.integration.test.ts`
 
 ## Cross-System Rules
 

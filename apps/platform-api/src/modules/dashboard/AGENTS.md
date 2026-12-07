@@ -7,8 +7,9 @@
 
 ## Invariants
 
-- Each actionable row must explain why it appears and what the next action is.
-- Dashboard must not mutate source records directly.
+- **DSH-01** · `apps/platform-api/src/modules/dashboard/service.ts` · Every actionable queue a summary renders carries a severity and names its `next_action` route (the six queues of the test) · a count without a destination is not actionable · check: `apps/platform-api/src/modules/dashboard/__tests__/summary.integration.test.ts`
+  - Each queue also states why it appears; the test does not assert that value.
+- **DSH-02** · `apps/platform-api/src/modules/dashboard/area-report.ts` · A dashboard read writes no source record and no audit row · the dashboard reports on owner modules and never mutates them · check: `apps/platform-api/src/modules/dashboard/__tests__/area-report.integration.test.ts`
 - Dashboard completeness indicators must account for missing links and permission limits.
 - Missing-link queues are policy-driven by workspace policy, Managed System policy, Analytics Area policy, severity rules, or explicit workflow configuration.
 
