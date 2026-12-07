@@ -115,9 +115,8 @@ export function boundSeries(p: BoundProjection, takenSeriesIds: Set<string>): Cu
         const s = itemAt(spans, params.dataIndex);
         const lower = part === 'band' ? s.lower! : s[part]!;
         const upper = part === 'band' ? s.upper! : lower;
-        const a = api.coord([s.start, lower]); const b = api.coord([s.end, upper]);
-        const ax = itemAt(a, 0); const ay = itemAt(a, 1); const bx = itemAt(b, 0); const by = itemAt(b, 1);
-        if (part === 'band') return { type: 'rect', shape: { x: ax, y: Math.min(ay, by), width: bx - ax, height: Math.abs(by - ay) }, style: { fill: color, opacity: CHART_BAND_OPACITY }, blur: { style: { opacity: CHART_BAND_OPACITY } } };
+        const [ax, ay] = api.coord([s.start, lower]); const [bx, by] = api.coord([s.end, upper]);
+        if (part === 'band') return { type: 'rect', shape: { x: ax, y: Math.min(ay ?? NaN, by ?? NaN), width: (bx ?? NaN) - (ax ?? NaN), height: Math.abs((by ?? NaN) - (ay ?? NaN)) }, style: { fill: color, opacity: CHART_BAND_OPACITY }, blur: { style: { opacity: CHART_BAND_OPACITY } } };
         return { type: 'line', shape: { x1: ax, y1: ay, x2: bx, y2: by }, style: { stroke: color, lineWidth: 1, lineDash: BOUND_DASH[part] }, blur: { style: { opacity: 1 } } };
       },
     };

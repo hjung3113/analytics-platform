@@ -85,13 +85,13 @@ function categoryGroups(groups: ChartRowGroups, order: readonly string[], takenS
       // ECharts hands a custom item the raw index of its datum.
       const { value, name, labelWidth } = data[params.dataIndex]!;
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
-      const left = itemAt(api.coord([value[0]! - HALF_CELL, 0]), 0);
-      const right = itemAt(api.coord([value[1]! + HALF_CELL, 0]), 0);
+      const left = api.coord([value[0]! - HALF_CELL, 0])[0];
+      const right = api.coord([value[1]! + HALF_CELL, 0])[0];
       const bottom = grid.y + grid.height;
       // A group narrower than its own label drops the label instead of overprinting its neighbours; the divider stays.
-      const fits = right - left >= labelWidth + GROUP_LABEL_ROOM;
+      const fits = (right ?? NaN) - (left ?? NaN) >= labelWidth + GROUP_LABEL_ROOM;
       return { type: 'group', children: [
-        ...(fits ? [{ type: 'text' as const, style: { x: (left + right) / 2, y: bottom + GROUP_LABEL_OFFSET, text: name, fill: theme.axisLabel.color, ...font, align: 'center' as const, verticalAlign: 'middle' as const } }] : []),
+        ...(fits ? [{ type: 'text' as const, style: { x: ((left ?? NaN) + (right ?? NaN)) / 2, y: bottom + GROUP_LABEL_OFFSET, text: name, fill: theme.axisLabel.color, ...font, align: 'center' as const, verticalAlign: 'middle' as const } }] : []),
         ...(value[0]! > 0 ? [{ type: 'line' as const, shape: { x1: left, x2: left, y1: grid.y, y2: bottom + GROUP_LABEL_OFFSET }, style: { stroke: theme.splitLine.lineStyle.color, lineWidth: 1 } }] : []),
       ] };
     },
@@ -206,7 +206,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
       const theme = chartTheme();
       const series = (original.series as ScatterSeriesOption[]).map((series, s) => ({ ...series,
         data: (series.data as { value: number[]; itemStyle: { color: string; borderColor: string; borderWidth: number } }[]).map((datum, d) => {
-          const key = itemAt(itemAt(base.seriesKeys, s), d);
+          const key = itemAt(base.seriesKeys, s)[d];
           const record = pointForDatum(s, d);
           const point = record?.point;
           const labeled = record === undefined ? datum : { ...datum, tooltipText: datumTooltipText(headers, itemAt(tableValues, record.rowIndex)) };

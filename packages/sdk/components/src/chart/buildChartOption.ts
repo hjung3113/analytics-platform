@@ -88,10 +88,12 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
     series: [
       { type: 'custom', clip: true, emphasis: { disabled: true }, encode: { x: [0, 1], y: 2 },
         renderItem: (params: { dataIndex: number }, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; visual: (key: string) => string }) => {
-          const topLeft = api.coord([api.value(0), api.value(2)]); const left = itemAt(topLeft, 0); const top = itemAt(topLeft, 1);
-          const bottomRight = api.coord([api.value(1), 0]); const right = itemAt(bottomRight, 0); const baseline = itemAt(bottomRight, 1);
-          const selected = selectedKey !== undefined && itemAt(rows, params.dataIndex)?.key === selectedKey;
-          return { type: 'rect', shape: { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, baseline - top) },
+          const [left, top] = api.coord([api.value(0), api.value(2)]);
+          const [right, baseline] = api.coord([api.value(1), 0]);
+          const selected = selectedKey !== undefined && rows[params.dataIndex]?.key === selectedKey;
+          const width = Math.max(0, (right ?? NaN) - (left ?? NaN));
+          const height = Math.max(0, (baseline ?? NaN) - (top ?? NaN));
+          return { type: 'rect', shape: { x: left, y: top, width, height },
             style: { fill: api.visual('color'), ...(selected ? { stroke: token('chart-selection-outline'), lineWidth: selectionRing(selected) } : {}) } };
         },
         data: bins.map((bin, i) => ({ value: [bin.start, bin.end, bin.count], itemStyle: { color: itemAt(rows, i).status ? statusColor(itemAt(rows, i).status!) : token('chart-series-1') } })),

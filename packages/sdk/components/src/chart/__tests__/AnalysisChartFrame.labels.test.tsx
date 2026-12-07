@@ -245,26 +245,26 @@ describe('totals (#580d, UX-7/8)', () => {
   });
   it('keeps plain stacked totals at the normal gap with minMax on', async () => {
     await mount({ horizontal: { valueLabels: 'total' }, reaggregation: 'sum' });
-    const plain = (total().data as { label: { offset: number[] } }[])[0]?.label.offset[0];
+    const plain = itemAt(total().data as { label: { offset: number[] } }[], 0).label.offset[0];
     cleanup();
     await mount({ horizontal: { valueLabels: 'total', minMax: true }, reaggregation: 'sum' });
     const rows = total().data as { label: { offset: number[] } }[];
     // R1 ends with an ordinary segment. R4 ends with b's maximum.
-    expect(rows[0]?.label.offset[0]).toBe(plain);
-    expect(rows[3]?.label.offset[0]).toBe(plain);
+    expect(itemAt(rows, 0).label.offset[0]).toBe(plain);
+    expect(itemAt(rows, 3).label.offset[0]).toBe(plain);
   });
   it('keeps the total gap when a measured-zero series follows the extreme', async () => {
     const zeroTail = [bar('a', 'chart-blue', [800, 300, 100, 50]), bar('b', 'chart-series-1', [0, 0, 0, 0])];
     await mount({ series: zeroTail, horizontal: { valueLabels: 'total' }, reaggregation: 'sum' });
-    const plain = (total().data as { label: { offset: number[] } }[])[0]?.label.offset[0];
+    const plain = itemAt(total().data as { label: { offset: number[] } }[], 0).label.offset[0];
     cleanup();
     await mount({ series: zeroTail, horizontal: { valueLabels: 'total', minMax: true }, reaggregation: 'sum' });
     const rows = total().data as { label: { offset: number[] } }[];
     // a is max on R1 and min on R4; b (all zeros) is no extreme. The zero tail leaves a's end as the stack end.
-    expect(rows[0]?.label.offset[0]).toBe(plain);
-    expect(rows[3]?.label.offset[0]).toBe(plain);
-    expect(rows[1]?.label.offset[0]).toBe(plain);
-    expect(rows[2]?.label.offset[0]).toBe(plain);
+    expect(itemAt(rows, 0).label.offset[0]).toBe(plain);
+    expect(itemAt(rows, 3).label.offset[0]).toBe(plain);
+    expect(itemAt(rows, 1).label.offset[0]).toBe(plain);
+    expect(itemAt(rows, 2).label.offset[0]).toBe(plain);
   });
   it('does not shift totals in startAlign even with 최소/최대 on', async () => {
     await mount({ horizontal: { valueLabels: 'total', startAlign: true, minMax: true }, reaggregation: 'sum' });

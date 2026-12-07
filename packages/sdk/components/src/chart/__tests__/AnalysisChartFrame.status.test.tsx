@@ -66,7 +66,7 @@ describe('Frame stack and area options (#2737)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mount({ stackMode: 'stack', reaggregation });
     await screen.findByRole('img');
-    expect(plottedSeries()[0]?.stack).toBeUndefined();
+    expect(itemAt(plottedSeries(), 0).stack).toBeUndefined();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/stackMode.*reaggregation/));
   });
 
@@ -166,7 +166,7 @@ describe('Frame stack and area options (#2737)', () => {
     await screen.findByRole('img');
     expect(plottedSeries()[0]?.areaStyle).toEqual({ opacity: 0.09 });
     view.update({ areaFill: false });
-    expect(plottedSeries()[0]?.areaStyle).toBeUndefined();
+    expect(itemAt(plottedSeries(), 0).areaStyle).toBeUndefined();
     view.update({ areaFill: true, series: [itemAt(series, 0), { ...itemAt(series, 1), kind: 'bar' }] });
     expect(plottedSeries().slice(0, 2).map(s => s.areaStyle)).toEqual([{ opacity: 0.09 }, undefined]);
   });

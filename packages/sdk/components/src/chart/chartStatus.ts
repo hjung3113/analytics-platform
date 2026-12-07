@@ -52,7 +52,7 @@ export function statusFill(fill: string, opacity: number) {
   const rgb = (color: string) => color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
   const foreground = rgb(fill); const surface = rgb(token('surface-card'));
   if (!foreground || !surface) return fill;
-  return `rgb(${foreground.map((v, n) => v * opacity + itemAt(surface, n) * (1 - opacity)).join(',')})`;
+  return `rgb(${foreground.map((v, n) => v * opacity + (surface[n] ?? NaN) * (1 - opacity)).join(',')})`;
 }
 /** Keep severity hue; a second, neutral stroke separates a low-contrast outline from its fill. */
 export function statusBacking(status: ChartStatus, fill: string) {

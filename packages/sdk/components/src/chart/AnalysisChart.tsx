@@ -359,7 +359,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
       if (value === null) return tone(colors.unknown);
       if (scale?.type === 'threshold' && validThreshold) return tone(value < scale.breaks[0] ? colors.good : value < scale.breaks[1] ? colors.warn : colors.critical);
       const fraction = domain[1] === domain[0] ? 0.5 : (value - domain[0]) / (domain[1] - domain[0]);
-      return tone(itemAt(ramp, Math.max(0, Math.min(4, Math.round(fraction * 4)))));
+      const shade = ramp[Math.max(0, Math.min(4, Math.round(fraction * 4)))];
+      return shade === undefined ? undefined : tone(shade);
     }
     const fillColor = (cell: HeatmapCell) => categories ? tone(categoryTokens(cell).fill) : cellColor(cell.value);
     const cellLabel = (cell: HeatmapCell) => {
@@ -393,7 +394,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
         value: [xIndex.get(c.x) ?? -1, yIndex.get(c.y) ?? -1, c.value],
         itemStyle: cellStyle(c),
         ...(categories || (c.status && !borderOnly) ? { label: { ...cellLabel(c), position: 'inside' } } : {}),
-      })) }, ...heatmapStatusOutlines(cells.flatMap(c => c.status ? [{ value: [xIndex.get(c.x) ?? -1, yIndex.get(c.y) ?? -1, c.value], status: c.status, fill: fillColor(c), ...(categories ? { opacity: 1 } : {}) }] : []), heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length), new Set())],
+      })) }, ...heatmapStatusOutlines(cells.flatMap(c => {
+        if (!c.status) return [];
+        const fill = fillColor(c);
+        if (fill === undefined) throw new TypeError('Heatmap status requires a fill color');
+        return [{ value: [xIndex.get(c.x) ?? -1, yIndex.get(c.y) ?? -1, c.value], status: c.status, fill, ...(categories ? { opacity: 1 } : {}) }];
+      }), heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length), new Set())],
     } : {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
         const row = rows[params.dataIndex];
@@ -503,10 +509,14 @@ export function AnalysisChart(p: AnalysisChartProps) {
     <Swatch color={token(HEATMAP_CATEGORY_TOKENS[category.tone].fill)} fixed={chrome === 'standard'} />
     {chrome === 'standard' ? <ChartLegendLabel name={category.label[lang]} /> : category.label[lang]}
   </span>);
+  const thresholdColors: readonly ThemeColorToken[] = [colors.good, colors.warn, colors.critical];
   const pivotLabel = scale?.type === 'diverging' ? scale.pivotLabel ?? m('chartTarget', { pivot: format(scale.pivot) }) : undefined;
   const kindLegend = <>{spec.kind === 'heatmap' && <div className={cn('px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
         {categorical && <div className="flex flex-wrap gap-3">{categoryLegend}</div>}
-        {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex gap-3">{scale.labels.map((label, i) => <span key={i} className="flex items-center gap-1"><Swatch color={token(itemAt([colors.good, colors.warn, colors.critical], i))} />{label}</span>)}</div> : <>
+        {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex gap-3">{scale.labels.map((label, i) => {
+          const shade = thresholdColors[i];
+          return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
+        })}</div> : <>
           <HeatmapRamp ramp={ramp} />
           <div className="relative flex justify-between">
             <span>{format(domain[0])}</span>
@@ -525,9 +535,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const standardLegend = <>
     {spec.kind === 'heatmap' && <>
       {categorical && categoryLegend}
-      {!categorical && (scale?.type === 'threshold' && validThreshold ? scale.labels.map((label, i) => <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
-        <Swatch color={token(itemAt([colors.good, colors.warn, colors.critical], i))} fixed /><ChartLegendLabel name={label} />
-      </span>) : <>
+      {!categorical && (scale?.type === 'threshold' && validThreshold ? scale.labels.map((label, i) => {
+        const shade = thresholdColors[i];
+        return <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
+          <Swatch color={shade === undefined ? undefined : token(shade)} fixed /><ChartLegendLabel name={label} />
+        </span>;
+      }) : <>
         <span>{format(domain[0])}</span>
         <HeatmapRamp ramp={ramp} inline />
         {pivotLabel !== undefined && <ChartLegendLabel name={pivotLabel} />}
@@ -696,7 +709,7 @@ function HeatmapRamp({ ramp, inline = false }: { ramp: ThemeColorToken[]; inline
   return <div aria-hidden={inline || undefined} className={inline ? 'h-2 w-20 shrink-0 rounded' : 'h-2 w-full rounded'} style={{ background: `linear-gradient(to right, ${ramp.map(c => token(c)).join(', ')})` }} />;
 }
 
-function Swatch({ color, unknown = false, fixed = false }: { color: string; unknown?: boolean; fixed?: boolean }) {
+function Swatch({ color, unknown = false, fixed = false }: { color: string | undefined; unknown?: boolean; fixed?: boolean }) {
   // eslint-disable-next-line shadcn/no-inline-styles -- swatch reflects runtime chart tokens; unknown matches the canvas dashed border
   return <span aria-hidden className={cn('inline-block size-3', fixed && 'shrink-0')} style={{ backgroundColor: color, border: unknown ? `1px dashed ${token(colors.pattern)}` : undefined }} />;
 }

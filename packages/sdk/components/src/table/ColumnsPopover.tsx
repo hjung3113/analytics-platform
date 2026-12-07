@@ -225,7 +225,10 @@ export function ColumnsPopover<T>({
       columnsOutside.current = false;
     } : undefined}>
       {editableColumnGroups && groupEditor.draft.kind === 'choose' ? <ColumnGroupChooseView editor={groupEditor} idPrefix={columnPrefsId} onSave={saveGroupMembers} onCancel={() => closeGroupEditor()}
-        columns={dataColumns.map(c => ({ id: c.id, label: columnName(c), hidden: !c.getIsVisible(), group: paths.get(c.id)?.[0] ? columnGroupLabel(columnGroups, itemAt(paths.get(c.id)!, 0)) : undefined }))} /> : <>
+        columns={dataColumns.map(c => {
+          const group = paths.get(c.id)?.[0];
+          return { id: c.id, label: columnName(c), hidden: !c.getIsVisible(), group: group ? columnGroupLabel(columnGroups, group) : undefined };
+        })} /> : <>
       <p id={`${columnPrefsId}-title`} className="t-card-title mb-2">{m('tableColumnPrefsTitle')}</p>
       <div className="space-y-3">
         {pinnedPrefs.length > 0 && <div>

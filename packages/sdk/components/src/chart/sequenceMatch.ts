@@ -71,7 +71,7 @@ export function findSequenceMatches<T>(lanes: readonly SequenceLane<T>[], patter
     const steps = stepsOf(lane.items, options.symbol, collapse);
     for (let i = 0; i + wanted.length <= steps.length;) {
       let k = 0;
-      while (k < wanted.length && itemAt(steps, i + k).symbol === itemAt(wanted, k)) k++;
+      while (k < wanted.length && itemAt(steps, i + k).symbol === wanted[k]) k++;
       if (k === wanted.length) { out.push(match(lane, steps, i, k)); i += k; } else i++;
     }
   }

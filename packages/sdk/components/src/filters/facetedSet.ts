@@ -11,8 +11,13 @@ export function facetValues(value: string | readonly string[] | undefined): read
   return Array.isArray(value) ? value : [];
 }
 
-export function rulePicks(rule: FacetedSetValue['rule'], facet: string): readonly string[] {
-  const picks = rule[facet]; return Object.hasOwn(rule, facet) && picks !== undefined ? picks : [];
+export function rulePicks(rule: FacetedSetValue['rule'], facet: string): readonly string[] | undefined {
+  return Object.hasOwn(rule, facet) ? rule[facet] : [];
+}
+export function requiredRulePicks(rule: FacetedSetValue['rule'], facet: string): readonly string[] {
+  const picks = rulePicks(rule, facet);
+  if (picks === undefined) throw new TypeError('Missing facet picks');
+  return picks;
 }
 
 /** Posting sets deduplicate multi-valued membership; rebuild only when items identity changes. */
@@ -42,7 +47,7 @@ export function buildFacetedSetIndex(items: readonly FacetedSetItem[], declaredF
 type FacetedSetIndex = ReturnType<typeof buildFacetedSetIndex>;
 
 export function facetUniverse(index: FacetedSetIndex, rule: FacetedSetValue['rule'], facet: string): readonly string[] {
-  return [...new Set([...(index.facets.get(facet)?.keys() ?? []), ...rulePicks(rule, facet)])];
+  return [...new Set([...(index.facets.get(facet)?.keys() ?? []), ...requiredRulePicks(rule, facet)])];
 }
 
 /** All is an absent condition; empty picks remain draft-only none. */
@@ -60,7 +65,9 @@ export function sameFacetedRule(left: FacetedSetValue['rule'], right: FacetedSet
   return keys.length === Object.keys(right).length && keys.every(facet => {
     if (!Object.hasOwn(right, facet)) return false;
     const picks = new Set(right[facet]);
-    const own = left[facet]; return own !== undefined && picks.size === own.length && own.every(value => picks.has(value));
+    const own = left[facet];
+    if (own === undefined) throw new TypeError('Missing facet picks');
+    return picks.size === own.length && own.every(value => picks.has(value));
   });
 }
 

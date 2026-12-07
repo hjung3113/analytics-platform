@@ -3,7 +3,6 @@ import type { ColumnFilter } from '@ap/contracts';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
 import type { PlatformColumn } from './PlatformDataTable';
 import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS, type TableSize } from './tableSize';
-import { itemAt } from '../itemAt';
 
 export function columnKind<T>({ cellKind, filter }: PlatformColumn<T>) {
   if (cellKind) return cellKind;
@@ -27,16 +26,18 @@ export function columnMinWidth<T>(column: PlatformColumn<T>, size: TableSize) {
 export function uniformBadgeColumns<T>(columns: readonly PlatformColumn<T>[], rows: readonly T[], filters: readonly ColumnFilter[], { complete }: { complete: boolean }) {
   const uniform = new Set<string>();
   if (rows.length === 0) return uniform;
-  for (const column of columns) {
-    if (columnKind(column) !== 'badge') continue;
-    const first = columnValue(column, itemAt(rows, 0));
-    if (first == null || first === '') continue;
-    const spec = column.filter;
-    // Only a one-value enum filter proves the field across pages: its options declare the field's values. A text `equals`
-    // compares `String(raw)`, so raw '7' and 7 both match and the shortcut cannot prove one value.
-    const exact = !complete && !column.value && typeof first === 'string' && filters.some(filter => filter.id === column.id
-      && spec?.kind === 'enum' && spec.cell !== 'many' && filter.op === 'in' && filter.value.length === 1 && filter.value[0] === first);
-    if ((complete || exact) && rows.every(row => Object.is(columnValue(column, row), first))) uniform.add(column.id);
+  for (const firstRow of rows.slice(0, 1)) {
+    for (const column of columns) {
+      if (columnKind(column) !== 'badge') continue;
+      const first = columnValue(column, firstRow);
+      if (first == null || first === '') continue;
+      const spec = column.filter;
+      // Only a one-value enum filter proves the field across pages: its options declare the field's values. A text `equals`
+      // compares `String(raw)`, so raw '7' and 7 both match and the shortcut cannot prove one value.
+      const exact = !complete && !column.value && typeof first === 'string' && filters.some(filter => filter.id === column.id
+        && spec?.kind === 'enum' && spec.cell !== 'many' && filter.op === 'in' && filter.value.length === 1 && filter.value[0] === first);
+      if ((complete || exact) && rows.every(row => Object.is(columnValue(column, row), first))) uniform.add(column.id);
+    }
   }
   return uniform;
 }

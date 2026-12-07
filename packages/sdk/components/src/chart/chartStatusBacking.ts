@@ -52,7 +52,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
     });
     if (!pieces.length) return [];
     const renderItem: RenderItem = (params, api) => {
-      const piece = itemAt(pieces, Number(api.value(3)));
+      const pieceIndex = Number(api.value(3));
       const category = Number(api.value(0));
       const start = Number(api.value(1)); const end = Number(api.value(2));
       const layouts = api.barLayout!({ count, barMaxWidth: BAR_MAX_WIDTH, barMinWidth: 1, barGap, barCategoryGap });
@@ -66,17 +66,18 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
           if (!plot || !('width' in plot) || typeof plot.width !== 'number') return;
           band = plot.width * SINGLE_TIME_BAND_RATIO;
         } else {
-          band = Math.abs(itemAt(api.size!([interval, 0]) as number[], 0));
+          band = Math.abs((api.size!([interval, 0]) as number[])[0] ?? NaN);
         }
         const width = Math.max(1, Math.min(BAR_MAX_WIDTH, band * (1 - CATEGORY_GAP) / (count + (count - 1) * BAR_GAP)));
         const totalWidth = width * (count + (count - 1) * BAR_GAP);
         const slotIndex = alignedByIndex || (input.stacked && highlightedValues.size > 0) ? 0 : slot;
         layout = { width, offset: -totalWidth / 2 + slotIndex * width * (1 + BAR_GAP) };
       }
+      const piece = itemAt(pieces, pieceIndex);
       const { width, offset } = layout;
       const from = api.coord(input.horizontal ? [start, category] : [category, start]);
       const to = api.coord(input.horizontal ? [end, category] : [category, end]);
-      const fromX = itemAt(from, 0); const fromY = itemAt(from, 1); const toX = itemAt(to, 0); const toY = itemAt(to, 1);
+      const [fromX = NaN, fromY = NaN] = from; const [toX = NaN, toY = NaN] = to;
       const length = input.horizontal ? Math.abs(toX - fromX) : Math.abs(toY - fromY);
       const rect = (inset: number) => input.horizontal
         ? { x: Math.min(fromX, toX) + inset, y: fromY + offset + inset, width: Math.max(0, length - 2 * inset), height: Math.max(0, width - 2 * inset) }

@@ -129,9 +129,11 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     </I18nProvider>;
     const view = render(tree(''));
     await screen.findByRole('img');
+    const click = plotProps?.onEvents?.click;
+    if (!click) throw new TypeError('Missing click handler');
     act(() => {
-      plotProps?.onEvents?.click?.({ seriesId: 'time', dataIndex: 0 }, {} as never);
-      plotProps?.onEvents?.click?.({ seriesId: 'rate', dataIndex: 0, event: { event: { shiftKey: true } } }, {} as never);
+      click({ seriesId: 'time', dataIndex: 0 }, {} as never);
+      click({ seriesId: 'rate', dataIndex: 0, event: { event: { shiftKey: true } } }, {} as never);
     });
     const installed = plotProps!.option;
     const selectedLabels = () => SERIES.map(({ id }) => {
@@ -157,7 +159,9 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     </I18nProvider>;
     const view = render(tree(''));
     await screen.findByRole('img');
-    act(() => { plotProps?.onEvents?.click?.({ seriesId: 'time', dataIndex: 0 }, {} as never); });
+    const click = plotProps?.onEvents?.click;
+    if (!click) throw new TypeError('Missing click handler');
+    act(() => { click({ seriesId: 'time', dataIndex: 0 }, {} as never); });
     const installed = plotProps!.option;
     view.rerender(tree('!'));
     expect(plotProps!.option).toBe(installed);
@@ -228,7 +232,9 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
   it('keeps per-series summaries on their own unit and never adds across axes', async () => {
     mount({ vertical: { rightAxis } });
     fireEvent.click(await screen.findByRole('button', { name: '구간 선택' }));
-    plotProps?.onEvents?.brushEnd?.({ areas: [{ coordRange: [Date.parse('2026-08-31T00:00:00Z'), Date.parse('2026-09-03T00:00:00Z')] }] }, { dispatchAction: () => {} } as never);
+    const brushEnd = plotProps?.onEvents?.brushEnd;
+    if (!brushEnd) throw new TypeError('Missing brushEnd handler');
+    brushEnd({ areas: [{ coordRange: [Date.parse('2026-08-31T00:00:00Z'), Date.parse('2026-09-03T00:00:00Z')] }] }, { dispatchAction: () => {} } as never);
     const summary = await screen.findByRole('region', { name: '선택 요약' });
     expect(summary.textContent).toContain('Time: n=2 · avg 15 · max 20 s');
     expect(summary.textContent).toContain('Rate: n=2 · avg 63 · max 75 %');

@@ -173,7 +173,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
         tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
           let index: number | undefined = p.dataIndex;
           if (p.seriesIndex === 1) index = outliers[p.dataIndex]?.group;
-          else if (p.seriesIndex === 2) index = itemAt(medianGroups, p.dataIndex);
+          else if (p.seriesIndex === 2) index = medianGroups[p.dataIndex];
           const values = index === undefined ? undefined : tableValues[index];
           return values && tooltipValueSegments(headers, values);
         }),

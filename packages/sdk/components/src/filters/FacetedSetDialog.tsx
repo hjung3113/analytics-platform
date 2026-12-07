@@ -5,7 +5,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Label, SkeletonRows, StatusBadge, cn } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { buildFacetedSetIndex, evaluateFacetedSet, facetUniverse, facetValues, normalizeFacetedRule, outsideFixedIds, rulePicks, sameFacetedRule, type FacetedSetFacet, type FacetedSetItem, type FacetedSetValue } from './facetedSet';
+import { buildFacetedSetIndex, evaluateFacetedSet, facetUniverse, facetValues, normalizeFacetedRule, outsideFixedIds, requiredRulePicks, rulePicks, sameFacetedRule, type FacetedSetFacet, type FacetedSetItem, type FacetedSetValue } from './facetedSet';
 import { itemAt } from '../itemAt';
 
 export interface FacetedSetDialogProps {
@@ -65,7 +65,7 @@ type Index = ReturnType<typeof buildFacetedSetIndex>;
 
 function facetCheckedState(rule: FacetedSetValue['rule'], facet: string, defaultSelection: 'all' | 'none', universeSize: number): boolean | 'indeterminate' {
   if (!Object.hasOwn(rule, facet)) return defaultSelection === 'all';
-  const picks = rulePicks(rule, facet);
+  const picks = requiredRulePicks(rule, facet);
   if (!picks.length) return false;
   return picks.length === universeSize ? true : 'indeterminate';
 }
@@ -93,7 +93,11 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   const queriedRule = useMemo(() => normalizeFacetedRule(index, queriedDraft), [index, queriedDraft]);
   const stale = !sameFacetedRule(rule, queriedRule);
   const [expanded, setExpanded] = useState(() => new Set(initialFacet && facets.some(facet => facet.id === initialFacet)
-    ? [initialFacet] : Object.keys(value.rule).filter(key => value.rule[key]?.length)));
+    ? [initialFacet] : Object.keys(value.rule).filter(key => {
+      const picks = value.rule[key];
+      if (picks === undefined) throw new TypeError('Missing facet picks');
+      return picks.length > 0;
+    })));
   useEffect(() => {
     if (!direct || !stale || status !== 'ready') return;
     const timer = setTimeout(() => {
@@ -140,13 +144,13 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   const changePick = (facet: string, pick: string) => {
     setDraft(previous => {
       const facetDefinition = facets.find(item => item.id === facet);
-      const picks = Object.hasOwn(previous.rule, facet) ? rulePicks(previous.rule, facet) : facetDefinition?.defaultSelection === 'none' ? [] : facetUniverse(index, previous.rule, facet);
+      const picks = Object.hasOwn(previous.rule, facet) ? requiredRulePicks(previous.rule, facet) : facetDefinition?.defaultSelection === 'none' ? [] : facetUniverse(index, previous.rule, facet);
       const next = picks.includes(pick) ? picks.filter(value => value !== pick) : [...picks, pick];
       return { ...previous, rule: normalizeFacetedRule(index, { ...previous.rule, [facet]: next }) };
     });
   };
   const addPick = (facet: string, pick: string) => {
-    setDraft(previous => ({ ...previous, rule: normalizeFacetedRule(index, { ...previous.rule, [facet]: [...new Set([...(rulePicks(previous.rule, facet)), pick])] }) }));
+    setDraft(previous => ({ ...previous, rule: normalizeFacetedRule(index, { ...previous.rule, [facet]: [...new Set([...requiredRulePicks(previous.rule, facet), pick])] }) }));
     setExpanded(previous => new Set([...previous, facet])); setSearch('');
   };
   const onlyPick = (facet: string, pick: string) => setDraft(previous => ({ ...previous, rule: normalizeFacetedRule(index, { ...previous.rule, [facet]: [pick] }) }));
@@ -155,7 +159,7 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
     const facetDefinition = facets.find(item => item.id === facet);
     if (facetDefinition?.defaultSelection === 'none') {
       const universe = facetUniverse(index, previous.rule, facet);
-      const current = Object.hasOwn(rule, facet) ? rulePicks(rule, facet) : [];
+      const current = Object.hasOwn(rule, facet) ? requiredRulePicks(rule, facet) : [];
       if (current.length === universe.length) delete rule[facet];
       else rule[facet] = universe;
       return { ...previous, rule };
@@ -207,8 +211,8 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   }, [query, status, facets, evaluation.counts, queried.matches, index, valueLabel, formatCount, itemKindLabel, m]);
   const onSaved = (selection: { facetId: string; value: string }) => {
     const { facetId, value } = selection;
-    setDraft(previous => ({ ...previous, rule: { ...previous.rule, [facetId]: [...new Set([...rulePicks(previous.rule, facetId), value])] } }));
-    setQueriedDraft(previous => ({ ...previous, [facetId]: [...new Set([...rulePicks(previous, facetId), value])] }));
+    setDraft(previous => ({ ...previous, rule: { ...previous.rule, [facetId]: [...new Set([...requiredRulePicks(previous.rule, facetId), value])] } }));
+    setQueriedDraft(previous => ({ ...previous, [facetId]: [...new Set([...requiredRulePicks(previous, facetId), value])] }));
     setExpanded(previous => new Set([...previous, facetId]));
   };
   const submitSave = async () => {
@@ -228,7 +232,7 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   const applyDisabled = !ready || pending || invalidRule || settings?.applyDisabled;
   const facetButtons = facets.map((facet, position) => {
     const open = expanded.has(facet.id);
-    const picks = rulePicks(rule, facet.id);
+    const picks = requiredRulePicks(rule, facet.id);
     const first = picks.length ? valueLabel(facet.id, itemAt(picks, 0)) : null;
     const count = Object.hasOwn(rule, facet.id) ? picks.length : (universes.get(facet.id)?.length ?? 0);
     let caption = ready ? m('fsFacetCount', { count }) : '—';

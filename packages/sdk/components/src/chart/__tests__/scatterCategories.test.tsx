@@ -91,7 +91,7 @@ describe('scatter categories (#2332)', () => {
   it.each([{ upper: 5 }, { lower: -2 }, {}])('only advertises the bounds present: %j', bound => {
     const p = scatterData(category({ bounds: new Map([['a', bound]]), boundLabels: { upper: 'Ceiling', lower: 'Floor', band: 'Allowed' } }), 'en', 's');
     expect(p.legend.map(l => l.label)).toEqual(['G', ...('upper' in bound ? ['Ceiling'] : []), ...('lower' in bound ? ['Floor'] : [])]);
-    expect((p.option([]) as Option).series[0]?.markArea?.data ?? []).toHaveLength(0);
+    expect(itemAt((p.option([]) as Option).series, 0).markArea?.data ?? []).toHaveLength(0);
     expect(p.csvValues[1]?.slice(-2)).toEqual(['', '']);
   });
   it('shares row group labels across the second axis line, table, CSV and summary', () => {

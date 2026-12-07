@@ -2,7 +2,6 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import type { ChartSeries } from './AnalysisChartFrame';
 import type { ChartOptionInput } from './buildChartOption';
 import { chartMarkFontSize } from './chartMarks';
-import { itemAt } from '../itemAt';
 
 type EmptyCategoryInput = Pick<ChartOptionInput, 'horizontal' | 'xType' | 'categories' | 'displayed' | 'emptyCategoryLabel'>;
 const LABEL_GAP = 4;
@@ -40,8 +39,9 @@ export function emptyCategorySeries(categories: readonly string[], labels: Reado
     renderItem: (params, api) => {
       const grid = params.coordSys as { type: string; x: number; width: number };
       const index = Number(api.value(0));
+      const category = categories[index];
       return { type: 'text', style: {
-        x: grid.x + LABEL_GAP, y: itemAt(api.coord([0, index]), 1), text: labels.get(itemAt(categories, index)),
+        x: grid.x + LABEL_GAP, y: api.coord([0, index])[1], text: category === undefined ? undefined : labels.get(category),
         fill: color, fontSize, verticalAlign: 'middle',
         width: Math.max(0, grid.width - LABEL_GAP), overflow: 'truncate',
       } };

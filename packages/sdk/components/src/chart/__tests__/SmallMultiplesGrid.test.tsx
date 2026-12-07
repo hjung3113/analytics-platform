@@ -81,16 +81,21 @@ it.each(['regular', 'compact'] as const)('keeps the %s shared-axis empty notice 
   render(view({ series: [empty, { ...itemAt(series, 1), label: '', bounds }], density }));
   const grid = await screen.findByRole('grid', { name: 'Trend' });
   const tiles = within(grid).getAllByRole('button'); const emptyTile = itemAt(tiles, 0); const populatedTile = itemAt(tiles, 1);
-  const plots = [emptyTile, populatedTile].map(button => button.querySelector('svg')!);
-  expect(plots[0]?.querySelector('[data-small-multiple-band]')?.getAttribute('d')).toBe(
-    plots[1]?.querySelector('[data-small-multiple-band]')?.getAttribute('d'),
+  const plots = [emptyTile, populatedTile].map(button => {
+    const svg = button.querySelector('svg');
+    if (!svg) throw new TypeError('Missing plot svg');
+    return svg;
+  });
+  const emptyPlot = itemAt(plots, 0); const populatedPlot = itemAt(plots, 1);
+  expect(emptyPlot.querySelector('[data-small-multiple-band]')?.getAttribute('d')).toBe(
+    populatedPlot.querySelector('[data-small-multiple-band]')?.getAttribute('d'),
   );
-  expect(plots[0]?.classList.value).toBe(plots[1]?.classList.value);
-  const header = plots[0]?.previousElementSibling;
+  expect(emptyPlot.classList.value).toBe(populatedPlot.classList.value);
+  const header = emptyPlot.previousElementSibling;
   expect(header).toContainElement(within(emptyTile).getByText('결과 없음'));
   // jsdom cannot measure the header. Require one reserved line even on the populated tile with no header text.
   expect(header).toHaveClass('h-lh', 'shrink-0');
-  expect(header?.className).toBe(plots[1]?.previousElementSibling?.className);
+  expect(header?.className).toBe(populatedPlot.previousElementSibling?.className);
   expect(emptyTile).toHaveAccessibleDescription('결과 없음');
 });
 

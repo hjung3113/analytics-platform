@@ -93,7 +93,8 @@ describe('LOD vs the exact painter (oracle)', () => {
           edge++;
           // Allowed difference: LOD paints one opaque colour, that of the maximum-coverage rect of the top depth (ties to the highest input index), where the exact painter blends the touching rects.
           expect(pixelColours(b)).toEqual([[colorOfRect(winner.rect), 1]]);
-          if (colorOfRect(winner.rect) !== [...a?.entries()].sort((x, y) => y[1] - x[1])[0]?.[0]) edgeDiffers++;
+          if (!a) throw new TypeError('Missing exact pixel');
+          if (colorOfRect(winner.rect) !== itemAt([...a.entries()].sort((x, y) => y[1] - x[1]), 0)[0]) edgeDiffers++;
         }
       }
     }

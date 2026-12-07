@@ -131,7 +131,7 @@ it('keeps the plotted baseline within the current period when compare adds earli
 it('keeps interleaved compare lines and their symbols without allocating padding', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const { before, after } = await compareAlternatingTimes();
-  expect(after[0]).toMatchObject({ data: before[0]?.data, showSymbol: true, stack: undefined });
+  expect(after[0]).toMatchObject({ data: itemAt(before, 0).data, showSymbol: true, stack: undefined });
   expect(after[1]).toMatchObject({ showSymbol: true, stack: undefined, data: hours.filter((_, n) => n % 2 === 0).map((x, n) => [Date.parse(`${x}Z`), n * 2]) });
   expect(warn).toHaveBeenCalledWith(expect.stringMatching(/matching timestamps/i));
 });

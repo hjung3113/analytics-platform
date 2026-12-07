@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, useI18n } from '@ap/kernel';
 import { LegendTree, type LegendTreeNode, type LegendTreeProps, type LegendTreeSort } from '../../index';
+import { itemAt } from '../../itemAt';
 
 const nodes: LegendTreeNode[] = [
   { id: 'a', label: 'A', children: [
@@ -343,7 +344,7 @@ describe('LegendTree', () => {
     view.rerender(tree({ onExpandedChange, visible: new Set(leaves) }));
     expect(screen.queryByText('A1')).toBeNull();
     fireEvent.keyDown(row('a'), { key: 'Enter' });
-    expect(onExpandedChange.mock.calls[1]?.[0]).not.toBe(next);
+    expect(itemAt(onExpandedChange.mock.calls, 1)[0]).not.toBe(next);
     expect(next).toEqual(new Set(['a.1', 'a.1.x']));
   });
 

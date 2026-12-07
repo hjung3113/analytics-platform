@@ -2,7 +2,6 @@ import type { ECharts, Model, SeriesModel } from 'echarts/core';
 import type { BarSeriesOption } from 'echarts/charts';
 import { CHART_TOOLTIP_FIT } from './EChart';
 import { cutTooltipLines, type TooltipLine } from './chartTooltipRows';
-import { itemAt } from '../itemAt';
 
 type Pixel = readonly [number, number];
 type PlottedPoint = { seriesIndex: number; dataIndex: number; category: string | number; value: number };
@@ -40,7 +39,7 @@ function valueExtent(instance: ECharts, point: PlottedPoint, horizontal: boolean
   const value = data && stacked ? Number(data.get(stacked, index)) : point.value;
   if (!Number.isFinite(value)) return undefined;
   const pixels = instance.convertToPixel({ seriesIndex }, horizontal ? [value, category] : [category, value]);
-  const pixel = pixels ? itemAt(pixels, horizontal ? 0 : 1) : undefined;
+  const pixel = pixels?.[horizontal ? 0 : 1];
   return typeof pixel === 'number' && Number.isFinite(pixel) ? [pixel, pixel] : undefined;
 }
 

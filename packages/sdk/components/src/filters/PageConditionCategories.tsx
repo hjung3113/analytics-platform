@@ -38,7 +38,15 @@ function arrayValue(value: PageConditionValue | undefined): readonly string[] {
   return Array.isArray(value) ? value : [];
 }
 function localValues(category: PageConditionCategory, values: PageConditionValues): PageConditionValues {
-  return Object.fromEntries(pageConditionKeys(category).flatMap(key => { const value = values[key]; return Object.hasOwn(values, key) && value !== undefined ? [[key, value]] : []; }));
+  const local: Record<string, PageConditionValue> = {};
+  for (const key of pageConditionKeys(category)) {
+    if (Object.hasOwn(values, key)) {
+      Object.defineProperty(local, key, {
+        value: values[key], enumerable: true, configurable: true, writable: true,
+      });
+    }
+  }
+  return local;
 }
 function replaceValues(category: PageConditionCategory, values: PageConditionValues, next: PageConditionValues | null): PageConditionValues {
   const result = { ...values };

@@ -49,7 +49,8 @@ it.each([false, true])('shows escaped empty category text in the axis tooltip, s
     });
     chart.setOption({ ...buildChartOption(input), animation: false });
     const hoverRow = (index: number) => {
-      const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [0, index]) as [number, number];
+      const [x, y] = chart.convertToPixel({ gridIndex: 0 }, [0, index]);
+      if (x === undefined || y === undefined) throw new TypeError('Missing pixel coordinates');
       chart.dispatchAction({ type: 'showTip', x: x + 5, y });
       chart.getZr().flush();
     };

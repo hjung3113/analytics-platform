@@ -13,7 +13,9 @@ export function effectiveOrder(declared: readonly string[], saved: readonly stri
     if (result.includes(id)) return;
     let at = 0;
     for (let i = index - 1; i >= 0; i -= 1) {
-      const found = result.indexOf(itemAt(declared, i));
+      const predecessor = declared[i];
+      if (predecessor === undefined) continue;
+      const found = result.indexOf(predecessor);
       if (found >= 0) { at = found + 1; break; }
     }
     result.splice(at, 0, id);

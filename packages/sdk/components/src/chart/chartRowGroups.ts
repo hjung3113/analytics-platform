@@ -8,7 +8,6 @@ import { measureChartText, type ChartTextFont } from './chartTextMeasure';
 import { ROW_LABEL_ROOM, rowAxisLabelWidth, rowLabelWidths } from './analysisChartGeometry';
 import { labelDatum, labelTooltip } from './chartLabelData';
 import { helperSeriesId } from './helperSeriesId';
-import { itemAt } from '../itemAt';
 
 /** A reading aid only: the category remains the identity; no hierarchy, collapse or group values. */
 export type ChartRowGroups = {
@@ -109,8 +108,8 @@ export function rowLabelSeries(groups: ChartRowGroups, layout: ReturnType<typeof
     renderItem: (params: RenderParams, api: RenderApi) => {
       const { value } = data[params.dataIndex]!;
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
-      const pitch = Math.abs(itemAt(api.size!([0, 1]) as number[], 1));
-      const center = itemAt(api.coord([0, value[0]!]), 1);
+      const pitch = Math.abs((api.size!([0, 1]) as number[])[1] ?? NaN);
+      const center = api.coord([0, value[0]!])[1] ?? NaN;
       const top = Math.max(grid.y, center - pitch / 2);
       const bottom = Math.min(grid.y + grid.height, center + pitch / 2);
       if (bottom <= top || layout.rowWidth <= 0) return;
@@ -135,9 +134,9 @@ export function rowGroupSeries(header: string, layout: ReturnType<typeof rowGrou
       // ECharts hands a custom item the raw index of its datum.
       const { value, name } = data[params.dataIndex]!;
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
-      const pitch = Math.abs(itemAt(api.size!([0, 1]) as number[], 1));
-      const start = itemAt(api.coord([0, value[0]!]), 1) - pitch / 2;
-      const end = itemAt(api.coord([0, value[1]!]), 1) + pitch / 2;
+      const pitch = Math.abs((api.size!([0, 1]) as number[])[1] ?? NaN);
+      const start = (api.coord([0, value[0]!])[1] ?? NaN) - pitch / 2;
+      const end = (api.coord([0, value[1]!])[1] ?? NaN) + pitch / 2;
       const top = Math.max(grid.y, start); const bottom = Math.min(grid.y + grid.height, end);
       if (bottom <= top) return;
       const x = Math.max(0, Math.min(grid.x, grid.x - layout.gutter + LABEL_GAP));
