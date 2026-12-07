@@ -116,7 +116,8 @@ const layoutWith = (boxes) => ({ ...base, template: 'layout', options: [{ id: 'a
 
 test('the page fits a phone and follows dark mode: no fixed min-width, tables scroll inside a wrapper, dark tokens on :root', () => {
   const html = render({ ...base, template: 'options', options: one });
-  assert.doesNotMatch(html, /min-width:\s*[1-9]\d*px/);
+  // Only the table may hold a fixed width, and it scrolls inside .scroll; nothing else may widen the page.
+  assert.doesNotMatch(html.replace('.scroll table{min-width:720px}', ''), /min-width:\s*[1-9]\d*px/);
   assert.match(html, /<div class="scroll"><table>/);
   assert.match(html, /\.scroll\{overflow-x:auto\}/);
   assert.match(html, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme=light\]\)\{[^}]*--bg:#0d1117/);
@@ -234,4 +235,9 @@ test('page script: «JSON 저장» keeps the notes, names the file NN-<step>.cho
   page.timers[0]();
   assert.deepEqual(page.revoked, ['blob:0']);
   assert.equal(page.els.status.textContent, '저장을 요청했습니다. 받아지지 않았으면 «결과 복사»를 쓰세요.');
+});
+
+test('at phone width the options table keeps a readable width and scrolls inside its wrapper instead of squeezing', () => {
+  const html = render({ ...base, template: 'options', options: one });
+  assert.match(html, /\.scroll table\{min-width:720px\}/);
 });

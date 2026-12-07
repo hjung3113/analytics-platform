@@ -115,7 +115,7 @@ const CSS = `
 @media (max-width:600px){body{padding:16px}}
 header{margin-bottom:16px}h1{font-size:20px;margin:0 0 4px}.meta{color:var(--muted);font-size:12px}
 fieldset{border:0;margin:0;padding:0;min-width:0}legend.q{font-size:15px;padding:0;margin:0 0 12px}
-.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{border:1px solid var(--line);padding:8px;vertical-align:top;text-align:left}th{background:var(--soft);font-weight:600}
+.scroll{overflow-x:auto}.scroll table{min-width:720px}table{border-collapse:collapse;width:100%}th,td{border:1px solid var(--line);padding:8px;vertical-align:top;text-align:left}th{background:var(--soft);font-weight:600}
 ul{margin:0;padding-left:18px}.list b:empty{display:none}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:12px}.card{border:1px solid var(--line);border-radius:6px;padding:12px}.card.wide{margin-bottom:12px}
 .card img{max-width:100%;border:1px solid var(--line);margin-top:8px}.piece{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--muted);margin:4px 0}
