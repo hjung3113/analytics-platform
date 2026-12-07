@@ -2,7 +2,7 @@ import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { TargetPicker, TARGET_KEYS, type TargetPickerRequest } from './TargetPicker';
 import { useCustomGroupOptions } from './customGroupOptions';
 import { createPortal } from 'react-dom';
-import { Fragment, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
 import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
@@ -64,20 +64,9 @@ function useStableSlot(slot: ReactNode) {
   return { adopt, portal: host && slot ? createPortal(slot, host) : null, present: host !== null };
 }
 
-type WorkspaceEditorMode = 'popover' | 'pinned' | 'deferred';
-
-function hasOwnedOpenDialog(host: HTMLElement | null): boolean {
-  return Boolean(host?.querySelector('[aria-haspopup="dialog"][aria-expanded="true"]'));
-}
-
 function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
   const stableView = useStableSlot(viewSlot);
   const stableHistory = useStableSlot(historySlot);
-  const [editorHost] = useState(() => typeof document === 'undefined' ? null : Object.assign(document.createElement('div'), { className: 'contents' }));
-  const adoptEditor = useCallback((parent: HTMLElement | null) => {
-    if (editorHost && parent && editorHost.parentElement !== parent) parent.appendChild(editorHost);
-  }, [editorHost]);
-  const [targetDialogOpen, setTargetDialogOpen] = useState(false);
   const builtInView = isValidElement(viewSlot) && viewSlot.type === SavedViewControl;
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
   const platform = useHostPlatform();
@@ -109,9 +98,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   // `null` = no stored choice yet. Without one, an arrival whose URL already carries an applied query starts collapsed (#1892);
   // a bar that cannot run yet (required conditions missing) starts expanded. A stored choice always wins.
   const collapsePreference = useCollapsePreference(preference, '', { defaultCollapsed: board ? true : null, persist: !board });
-  const [editorMode, setEditorMode] = useState<WorkspaceEditorMode>('popover');
-  const [seenWorkspace, setSeenWorkspace] = useState(workspace);
-  const pinned = editorMode === 'pinned';
+  const [pinned, setPinned] = useState(false);
   const [pagePinTarget, setPagePinTarget] = useState<HTMLDivElement | null>(null);
   const queryOpener = useRef<HTMLButtonElement | null>(null);
   const interactedOutside = useRef(false);
@@ -125,16 +112,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const setChoice = (open: boolean) => collapsePreference.choose(!open);
   // Until the decision is taken an address with an applied period is drawn collapsed already, so the common deep link has no open-then-fold flash.
   const expanded = choice ?? !(global.from !== null && global.to !== null);
-  let nextEditorMode = editorMode;
-  if (workspace !== seenWorkspace) {
-    setSeenWorkspace(workspace);
-    // Defer mounting the workspace popover while an editor-owned modal dialog is already open,
-    // so the popover does not stack above the dialog in DOM/DismissableLayer order.
-    if (workspace && expanded && targetDialogOpen && editorMode === 'popover') nextEditorMode = 'deferred';
-    else if (!workspace && editorMode === 'deferred') nextEditorMode = 'popover';
-  }
-  if (nextEditorMode === 'deferred' && (!expanded || !targetDialogOpen)) nextEditorMode = 'popover';
-  if (nextEditorMode !== editorMode) setEditorMode(nextEditorMode);
   // The pinned workspace still uses the context line's overflow as the tools' opener.
   const overflowTools = !expanded || (workspace && pinned);
   if (!overflowTools && tool !== null) setTool(null);
@@ -187,7 +164,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     if (!board) collapsePreference.toggle(!open);
     if (!open) {
       if (workspace) {
-        setEditorMode('popover');
+        setPinned(false);
         if (pinned) focusQueryHandle();
       } else disclosure.current?.focus();
     }
@@ -337,11 +314,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const carried = querySummaryItems(g, summaryOptions).filter(item => item.key !== 'membershipBasis' && (['lot', 'ppid', 'recipe', 'metric'].includes(item.contextKey) || cap[item.contextKey] !== 'apply' || (item.key.startsWith('condition:') && outside.includes(item.key.slice('condition:'.length)))));
   const content = <div ref={editor} id={workspace ? undefined : `${id}-editor`} className={`grid min-w-0 gap-3 ${workspace ? 'pb-2' : `${inset} pb-2`}`} onKeyDown={event => {
     // Child Radix popovers handle their first Escape before it reaches this inline surface.
-    if ((!workspace || pinned) && event.key === 'Escape' && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)) {
-      event.preventDefault();
-      if (pinned) event.stopPropagation();
-      toggle(false);
-    }
+    if (!workspace && event.key === 'Escape' && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)) { event.preventDefault(); toggle(false); }
   }}>
     <div role="group" aria-label={m('queryPeriodAndScope')} className="flex min-w-0 flex-wrap items-start gap-3">
       {cap.time === 'apply' && <div role="group" aria-label={t('period')} className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs text-text-secondary">
@@ -350,7 +323,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         <PeriodFields dates={dates} onChange={editPeriod} disabled={pendingDefault} invalid={invalid('time') || periodInputInvalid} reasonId={reasonId} />
       </div>}
       {TARGET_KEYS.some(key => cap[key] === 'apply') && <div className="grid min-w-0 gap-1">
-        <TargetPicker compact openRequest={targetRequest} onRequestHandled={clearTargetRequest} onOpenChange={setTargetDialogOpen} disabled={pendingDefault} global={g} cap={cap} onChange={write} presetAxes={activePreset?.axes} invalid={TARGET_KEYS.some(invalid) || (targetRequired && invalid('required.anyContext')) || groups.blocked.length > 0} reasonId={reasonId} groups={groups} />
+        <TargetPicker compact openRequest={targetRequest} onRequestHandled={clearTargetRequest} disabled={pendingDefault} global={g} cap={cap} onChange={write} presetAxes={activePreset?.axes} invalid={TARGET_KEYS.some(invalid) || (targetRequired && invalid('required.anyContext')) || groups.blocked.length > 0} reasonId={reasonId} groups={groups} />
         {cap.roomNames === 'apply' && roomRequest(g.roomNames, t('roomNames'))}
       </div>}
       {switcher && <ConditionPresetSelector preset={switcher} global={g} disabled={pendingDefault} />}
@@ -363,8 +336,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     </div>}
     {board && <><p className="text-xs [overflow-wrap:anywhere]">{m('queryEditingConditions')} · {summary}</p><p className="text-xs [overflow-wrap:anywhere]">{m('queryAppliedConditions')} · {applied}</p>{actions}{issues}<Button type="button" variant="ghost" size="toolbar" onClick={() => toggle(false)}>{t('close')}</Button></>}
   </div>;
-  const editorSlot = editorHost ? <div ref={adoptEditor} className="contents" /> : content;
-  const editorPortal = <Fragment key="editor">{expanded && editorHost ? createPortal(content, editorHost) : null}</Fragment>;
   const trigger = <Button ref={disclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
   if (workspace) {
     const appliedPreset = summaryPreset(conditionPreset, 'applied');
@@ -390,18 +361,18 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     };
     const editorBody = <>
       <div className="mb-2 flex justify-end">
-        <Button ref={pinTrigger} type="button" variant="ghost" size="toolbar" title={pinLabel} onClick={() => setEditorMode(current => current === 'pinned' ? 'popover' : 'pinned')}>
+        <Button ref={pinTrigger} type="button" variant="ghost" size="toolbar" title={pinLabel} onClick={() => setPinned(!pinned)}>
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{pinLabel}
         </Button>
       </div>
-      {editorSlot}
+      {content}
       {issues}
       {actions}
     </>;
     return <>
       <section role="region" aria-label={region} data-query-bar data-query-bar-collapsed data-canvas-band
         className={cn('sticky z-20 min-w-0 bg-surface-band', shareStickyTop ?? 'top-12.5')}>
-        <Popover open={expanded && editorMode === 'popover'} onOpenChange={open => { if (!open) toggle(false); }}>
+        <Popover open={expanded && !pinned} onOpenChange={open => { if (!open) toggle(false); }}>
           <WorkspaceQueryBarRow line={{
             query: chips, queryOpen: expanded, queryEditorId: editorId, chip: CONDITION_CHIP,
             onQueryChip: event => toggleFrom(event.currentTarget),
@@ -422,7 +393,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto"
             onOpenAutoFocus={event => {
               event.preventDefault();
-              if (hasOwnedOpenDialog(editorHost)) return;
               focusEditor(focusOnOpen.current ?? 'first');
               focusOnOpen.current = null;
             }}
@@ -432,29 +402,26 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             }}
             onInteractOutside={event => {
               if (event.defaultPrevented) return;
-              // Retained editor controls render in a sibling portal, so Radix treats their modal dialogs as outside.
-              if (hasOwnedOpenDialog(editorHost) || (event.target instanceof Node && queryOpener.current?.contains(event.target))) event.preventDefault();
+              if (event.target instanceof Node && queryOpener.current?.contains(event.target)) event.preventDefault();
               else interactedOutside.current = true;
             }}
             onCloseAutoFocus={event => {
               event.preventDefault();
-              if (!pinned && !interactedOutside.current && !hasOwnedOpenDialog(editorHost)) focusQueryHandle();
+              if (!pinned && !interactedOutside.current) focusQueryHandle();
             }}>
-            {expanded && editorMode === 'popover' && editorBody}
+            {expanded && !pinned && editorBody}
           </PopoverContent>
         </Popover>
       </section>
       <div ref={setPagePinTarget} className="empty:hidden" />
       {!expanded && <span id={reasonId} className="sr-only">{reasons.map(reason => reason.reason).join(' · ')}</span>}
-      {expanded && (pinned || editorMode === 'deferred') && <section role="region" aria-label={region} id={editorId} data-context-editor-pinned={pinned ? '' : undefined}
-        aria-hidden={editorMode === 'deferred' || undefined}
+      {pinned && expanded && <section role="region" aria-label={region} id={editorId} data-context-editor-pinned
         className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} onKeyDown={event => {
           if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
           event.preventDefault();
           event.stopPropagation();
           toggle(false);
         }}>{editorBody}</section>}
-      {editorPortal}
       <QueryBarTools.Provider key="history" value={builtInHistory ? tools : null}>{stableHistory.portal}</QueryBarTools.Provider>
       <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
     </>;
@@ -463,7 +430,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const sticky = !board && !expanded;
   return <><section role="region" aria-label={label?.region ?? m('queryConditionsTitle')} data-query-bar data-canvas-band data-query-bar-collapsed={sticky ? '' : undefined} className={cn('min-w-0 border-b border-border-chrome bg-surface-band', sticky && ['sticky z-20', shareStickyTop ?? 'top-[50px]'])}>
     <div className={board ? `flex h-12 min-w-0 items-center gap-2 overflow-x-auto ${inset}` : `flex min-h-12 min-w-0 items-center gap-2 ${expanded ? 'flex-wrap' : ''} ${inset}`}>
-      {board ? <Popover open={expanded} onOpenChange={toggle}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" side="bottom" className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto" onOpenAutoFocus={event => { event.preventDefault(); if (!hasOwnedOpenDialog(editorHost)) focusEditor(focusOnOpen.current ?? 'first'); }} onFocusOutside={event => { if (event.target instanceof Element && event.target.closest('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) event.preventDefault(); }} onInteractOutside={event => { if (!event.defaultPrevented && hasOwnedOpenDialog(editorHost)) event.preventDefault(); }} onCloseAutoFocus={event => { event.preventDefault(); if (!hasOwnedOpenDialog(editorHost)) disclosure.current?.focus(); }}>{editorSlot}</PopoverContent></Popover> : trigger}
+      {board ? <Popover open={expanded} onOpenChange={toggle}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" side="bottom" className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto" onOpenAutoFocus={event => { event.preventDefault(); focusEditor(focusOnOpen.current ?? 'first'); }} onCloseAutoFocus={event => { event.preventDefault(); disclosure.current?.focus(); }}>{content}</PopoverContent></Popover> : trigger}
       {!expanded && <div ref={setFoldedLane} className="relative flex min-w-0 flex-1 items-center">
         {board
           ? <Button type="button" variant="ghost" size="toolbar" className="min-w-0 shrink justify-start" aria-label={m('queryViewFullConditions')} onClick={() => toggle(true)}><span className="truncate">{foldedText}</span></Button>
@@ -477,11 +444,10 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       {expanded && <ShareControl compact={false} align="start" />}
     </div>
     {!board && !expanded && <WorkspaceQueryBarRow />}
-    {!board && expanded && editorSlot}
+    {!board && expanded && content}
     {(!board || !expanded) && <div className={reasons.length ? `${inset} pb-2` : undefined}>{issues}</div>}
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
-    {editorPortal}
     <QueryBarTools.Provider key="history" value={builtInHistory ? tools : null}>{stableHistory.portal}</QueryBarTools.Provider>
     <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
   </>;
