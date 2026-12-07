@@ -54,28 +54,30 @@ export function parseLog(text) {
 }
 
 /**
- * Per-file fix counts over commits given newest first. A rename moves the fixes recorded under the old path, in older commits,
- * to the file's current path. Only files for which keep(path) holds are returned, those with at least minFixes fixes, sorted by
- * count (then path), each with the subjects of its `titles` most recent fix commits.
+ * Per-file fix counts over commits given newest first (children before parents). The walk keeps, for each path name, which
+ * file of the newest tree that name meant at the commit being read: a rename hands the old name to the renamed file, and an
+ * add (or a rename's destination) ends the name's history, so fixes to an older file that once had the same name never count
+ * for the new one. Only files for which keep(path) holds are returned, those with at least minFixes fixes, sorted by count
+ * (then path), each with the subjects of its `titles` most recent fix commits.
  */
 export function tally(commits, { keep, minFixes = MIN_FIXES, titles = RECENT_TITLES }) {
-  const renamed = new Map(); // old path -> newer path
-  const current = (file) => {
-    const seen = new Set();
-    while (renamed.has(file) && !seen.has(file)) { seen.add(file); file = renamed.get(file); }
-    return file;
-  };
+  const meant = new Map(); // path name at the commit being read -> file in the newest tree, or null for a file no longer there
+  const fileOf = (name) => (meant.has(name) ? meant.get(name) : name);
   const counts = new Map();
   for (const { subject, changes } of commits) {
+    const files = changes.map((change) => fileOf(change.path));
     if (isFixSubject(subject)) {
-      for (const file of new Set(changes.map((change) => current(change.path)))) {
+      for (const file of new Set(files.filter((file) => file !== null))) {
         const entry = counts.get(file) ?? { fixes: 0, titles: [] };
         entry.fixes += 1;
         if (entry.titles.length < titles) entry.titles.push(subject);
         counts.set(file, entry);
       }
     }
-    for (const change of changes) if (change.from && change.from !== change.path) renamed.set(change.from, current(change.path));
+    // Before this commit: every added or rename-destination name meant another file, and every renamed source meant the file
+    // the rename produced. Destinations first, so a swap (a -> b, b -> a) in one commit maps both names.
+    changes.forEach((change) => { if (change.status.startsWith('A') || change.from) meant.set(change.path, null); });
+    changes.forEach((change, i) => { if (change.from) meant.set(change.from, files[i]); });
   }
   return [...counts].filter(([file, entry]) => entry.fixes >= minFixes && keep(file))
     .sort(([a, x], [b, y]) => y.fixes - x.fixes || (a < b ? -1 : 1));
@@ -127,18 +129,20 @@ function write({ ref, days, out }) {
   const sha = git(['rev-parse', '--verify', `${ref}^{commit}`]).trim();
   const until = git(['log', '-1', '--format=%cI', sha]).trim();
   const since = new Date(Date.parse(until) - days * 86_400_000).toISOString();
-  const log = git(['log', sha, `--since=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%s`]);
+  // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date.
+  const log = git(['log', sha, '--topo-order', `--since-as-filter=${since}`, `--until=${until}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%s`]);
   const tracked = new Set(git(['ls-tree', '-r', '--name-only', sha]).split('\n').filter(Boolean));
   const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file) });
   writeFileSync(path.resolve(ROOT, out), render({ ref: sha, until: until.slice(0, 10), days, minFixes: MIN_FIXES, files }));
   console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${until.slice(0, 10)} -> ${out}`);
 }
 
-function reportFiles(dir) {
+/** Every `*REPORT*.md` under dir. An unreadable folder throws: a missing report folder must not read as «no citation». */
+export function reportFiles(dir) {
   const found = [];
   const walk = (folder) => {
     let entries;
-    try { entries = readdirSync(folder, { withFileTypes: true }); } catch { return; }
+    try { entries = readdirSync(folder, { withFileTypes: true }); } catch (error) { throw new Error(`cannot read report folder ${folder}: ${error.code ?? error.message}`); }
     for (const entry of entries) {
       const full = path.join(folder, entry.name);
       if (entry.isDirectory()) walk(full);
@@ -174,8 +178,10 @@ function report({ out, reports, since }) {
 function main() {
   let options;
   try { options = parseArgs(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exit(2); }
-  if (options.report) report({ ...options, since: options.since && new Date(options.since).toISOString() });
-  else write(options);
+  try {
+    if (options.report) report({ ...options, since: options.since && new Date(options.since).toISOString() });
+    else write(options);
+  } catch (error) { console.error(`hotspots: ${error.message}`); process.exit(2); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main();

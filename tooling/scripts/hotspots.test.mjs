@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
-import { isFixSubject, isHotspotCandidate, parseArgs, parseLog, render, tally, uncited, uncovered } from './hotspots.mjs';
+import { isFixSubject, isHotspotCandidate, MIN_FIXES, parseArgs, parseLog, RECENT_TITLES, render, reportFiles, tally, uncited, uncovered } from './hotspots.mjs';
 
 const RS = '\x1e';
 
@@ -50,6 +53,58 @@ test('tally moves fixes made under an old path to the renamed file, through a ch
     { subject: 'fix: 1', changes: [{ status: 'M', path: 'a.ts' }] },
   ];
   assert.deepEqual(tally(commits, { keep: () => true, minFixes: 1 }), [['c.ts', { fixes: 3, titles: ['fix: 3', 'fix: 2', 'fix: 1'] }]]);
+});
+
+const fixOn = (n, status, file, from) => ({ subject: `fix: ${n}`, changes: [{ status, path: file, ...(from ? { from } : {}) }] });
+
+test('tally does not give a re-created path the fixes of the file that had the name before', () => {
+  const commits = [
+    fixOn(5, 'M', 'x.ts'),
+    fixOn(4, 'A', 'x.ts'), // the current x.ts starts here
+    { subject: 'chore: drop', changes: [{ status: 'D', path: 'x.ts' }] },
+    fixOn(3, 'M', 'x.ts'), fixOn(2, 'M', 'x.ts'), fixOn(1, 'M', 'x.ts'), // an older file of the same name
+  ];
+  assert.deepEqual(tally(commits, { keep: () => true, minFixes: 1 }), [['x.ts', { fixes: 2, titles: ['fix: 5', 'fix: 4'] }]]);
+});
+
+test('tally does not give a rename destination the fixes of an older file of that name, and maps a swap', () => {
+  const reused = [
+    fixOn(3, 'M', 'b.ts'),
+    { subject: 'refactor: move', changes: [{ status: 'R100', path: 'b.ts', from: 'a.ts' }] },
+    fixOn(2, 'M', 'a.ts'),
+    fixOn(1, 'M', 'b.ts'), // the b.ts that existed before a.ts took its name
+  ];
+  assert.deepEqual(tally(reused, { keep: () => true, minFixes: 1 }), [['b.ts', { fixes: 2, titles: ['fix: 3', 'fix: 2'] }]]);
+  const swap = [
+    { subject: 'refactor: swap', changes: [{ status: 'R100', path: 'b.ts', from: 'a.ts' }, { status: 'R100', path: 'a.ts', from: 'b.ts' }] },
+    fixOn(1, 'M', 'a.ts'), // today's b.ts
+  ];
+  assert.deepEqual(tally(swap, { keep: () => true, minFixes: 1 }), [['b.ts', { fixes: 1, titles: ['fix: 1'] }]]);
+});
+
+test('tally defaults: a hotspot needs MIN_FIXES (4) fixes and keeps RECENT_TITLES (5) titles', () => {
+  assert.equal(MIN_FIXES, 4);
+  assert.equal(RECENT_TITLES, 5);
+  const commits = (n) => Array.from({ length: n }, (_, i) => fixOn(n - i, 'M', 'a.ts'));
+  assert.deepEqual(tally(commits(3), { keep: () => true }), [], 'three fixes are below the floor');
+  const [[, entry]] = tally(commits(7), { keep: () => true });
+  assert.deepEqual(entry, { fixes: 7, titles: ['fix: 7', 'fix: 6', 'fix: 5', 'fix: 4', 'fix: 3'] });
+});
+
+test('reportFiles finds report files in nested folders and refuses a folder it cannot read', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hotspots-'));
+  try {
+    mkdirSync(path.join(dir, 'wave', 'state'), { recursive: true });
+    writeFileSync(path.join(dir, 'wave', 'W-1-FINAL-REPORT.md'), 'x');
+    writeFileSync(path.join(dir, 'wave', 'state', 'W-2-REPORT.md'), 'x');
+    writeFileSync(path.join(dir, 'wave', 'W-1-TASK.md'), 'x');
+    assert.deepEqual(reportFiles(dir).map((file) => path.relative(dir, file)).sort(), ['wave/W-1-FINAL-REPORT.md', 'wave/state/W-2-REPORT.md']);
+    mkdirSync(path.join(dir, 'empty'));
+    assert.deepEqual(reportFiles(path.join(dir, 'empty')), [], 'an empty folder is no reports, not an error');
+    assert.throws(() => reportFiles(path.join(dir, 'missing')), /cannot read report folder/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('render writes one file entry per line and parses back', () => {
