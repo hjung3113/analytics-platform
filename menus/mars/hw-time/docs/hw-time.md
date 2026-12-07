@@ -9,7 +9,7 @@
 
 - **Q1** 사용자는 설비·공정 엔지니어이고, Module·Motion 동작 시간의 산포에서 HTM 기준 밖 동작과 그 설비를 찾는다. 기본 단위는 설비 하나다.
   - 이유: MARS의 대표 메뉴이고 MCC·RCC와 같은 단위를 쓴다.
-  - 소유자: [GLOSSARY 동작시간분석](../../../../GLOSSARY.md) (2026-11-05)
+  - 제안: 역채움, [GLOSSARY 동작시간분석](../../../../GLOSSARY.md)(그중 «기본 단위는 설비 하나»만 소유자 2026-11-05 기록)
 - **Q2** 어느 설비 × Module이 HTM 밖인가, 판정 상태별로 얼마나 되는가.
   - 이유: 넓게 보고 좁힐 곳을 고르는 첫 질문이다.
   - 제안: 역채움, 패널 `heatmap`·`donut`·`pareto` 선언에서 읽음
@@ -86,14 +86,12 @@
   - 제안: 계층 ID 문법 #3347, 설비 ID 규칙 #3448
 - **D14** Recipe/PPID 분할은 자리만 두고 `none` 하나만 연다.
   - 이유: 서버가 Recipe/PPID별 통계를 아직 내지 않는다.
-  - 소유자: 분할 예약, `menus/mars/hw-time/src/shared/useHwTimeFilter.ts` `HW_TIME_SPLITS` (2026-11-16, #2336)
+  - 제안: 조건 층 설계 #2336의 분할 예약, `menus/mars/hw-time/src/shared/useHwTimeFilter.ts` `HW_TIME_SPLITS`
 
 ## 3. 패널 정의
 
 ### 계약 고정
 
-- **P1** 체크(Module·Motion 거르기)와 판정·날짜 강조는 표시 입력이라 다시 조회하지 않는다. 조회 입력이 같은 패널은 같은 응답을 나눈다.
-  - 계약: [Kernel §5 패널 선언](../../../../docs/contract/kernel.md#5-menu-extension-contract)
 - **P2** 형식이 틀린 page 키(거르기, `sort`, `row`, `trend`, `date`)는 고치지 않고 거절해 알린다.
   - 계약: [Kernel §6.4](../../../../docs/contract/kernel.md), `usePageKeyRules`
 - **P3** 원본 표의 행 상세는 서랍이고 `focus` 키만 따른다.
@@ -103,6 +101,9 @@
 
 확인: 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
 
+- **P1** 체크(Module·Motion 거르기)와 판정·날짜 강조는 표시 입력이라 다시 조회하지 않는다. 조회 입력이 같은 패널은 같은 응답을 나눈다.
+  - 이유: 거르기와 강조마다 다시 조회하면 같은 응답을 여러 번 읽는다.
+  - 제안: 역채움, `menus/mars/hw-time/src/panels.ts` `queryInputs`·`displayInputs`; SDK 동작은 [Kernel §5 패널 선언](../../../../docs/contract/kernel.md#5-menu-extension-contract)(Candidate, #2433)
 - **P4** 원본 표는 표·CSV 내보내기를 켜고 내보내기 엔드포인트(행 120)를 쓴다. Motion 판정 표는 CSV를 끈다.
   - 이유: 원본 표만 밖에서 다시 볼 행이다.
 - **P5** 가로 막대는 행이 많으면 높이를 고정하고 안에서 스크롤한다(`rowPitch`). 범주 확대 대신 Brush를 둔다.
@@ -134,7 +135,7 @@
 - **P13** 추세 패널을 Configuration에 빌려준다. 받는 쪽은 Context와 Module·Motion 값을 묶고, 추세의 날짜 범위 출력(`trendRange`)은 받는 화면의 page 키에만 쓴다.
   - 이유: 설정 변경일과 동작시간 변화를 한 화면에서 맞춰 본다(#2763).
   - 제안: [ADR-0176](../../../../docs/adr/0176-user-analysis-menu-one-definition-two-homes.md) 빌린 패널의 출력, `menus/mars/configuration/src/index.ts` `lentPanels`
-- **P14** «종류로 만들기»에 측정 둘(Module 평균, Motion 평균, 재집계 없음), 나누기 하나(설비), 시간 축 하루를 낸다. Module·Motion 나누기는 내지 않는다.
+- **P14** «종류로 만들기»에 지표 둘(Module 평균, Motion 평균, 재집계 없음), 기준 하나(설비), 시간 축 하루를 낸다. Module·Motion 기준은 내지 않는다.
   - 이유: 서버가 설비를 넘는 Module별 값과 Motion별 일별 값을 내지 않아 그릴 수 없다.
   - 제안: #2761, `menus/mars/hw-time/src/chartFields.ts`
 - **P15** 패널을 더하면 고정(기본 켬)하고, 고정 집합은 반복·숨김 page 키 `pins`에 싣는다.
