@@ -1,15 +1,15 @@
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import { Info } from 'lucide-react';
 import { formatNumber, type ActionResult } from '@ap/contracts';
-import { useMenuAction, useMenuQuery, useMessages, usePlatform } from '@ap/kernel';
+import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, type Lang } from '@ap/kernel';
 import { DetailDrawer, StateMessage } from '@ap/components';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Skeleton, Textarea } from '@ap/ui';
 import { usePageKeys } from './pageKeys';
-import { evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer } from '../endpoints';
+import { evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer, type SourceState } from '../endpoints';
 import { evidenceFor, exportRange, sourceReadable } from './explorerModel';
 import { KnowledgeHandoffDialog, knowledgeHandoffBlock } from './KnowledgeHandoffDialog';
 import { useSourceRead } from './useSourceRead';
-import { EXPLORER_MESSAGES } from '../messages';
+import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 
 const SAMPLE_SET_MAX_FILES = 1000;
 const SAMPLE_TEXT_MAX_LENGTH = 200;
@@ -19,26 +19,48 @@ const SAMPLE_LINE_OFFSET = 1;
 const INVESTIGATION_LIST_PAGE_SIZE = 200;
 const RECENT_SOURCE_LIMIT = 5;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
-const SOURCE_REASON: Record<string, string> = { source_not_connected: 'Source가 연결되지 않았습니다.', source_missing: '파일을 찾을 수 없습니다.', capability_not_held: '원본 조회 권한이 없습니다.', source_owner_not_granted: '이 Source의 접근 권한이 없습니다.', source_denied: 'Source 접근 권한이 철회되었습니다.', parser_not_connected: 'Parser가 연결되지 않았습니다.', periods_not_supported: '기간 행 미지원', capability_missing: '이 조회 미지원' };
+const SOURCE_REASON_KEYS: Record<string, ExplorerMessageKey> = {
+  source_not_connected: 'sourceReasonNotConnected',
+  source_missing: 'sourceReasonMissing',
+  capability_not_held: 'sourceReasonCapabilityNotHeld',
+  source_owner_not_granted: 'sourceReasonOwnerNotGranted',
+  source_denied: 'sourceReasonDenied',
+  parser_not_connected: 'sourceReasonParserNotConnected',
+  periods_not_supported: 'sourceReasonPeriodsNotSupported',
+  capability_missing: 'sourceReasonCapabilityMissing',
+};
+const SOURCE_STATE_KEYS: Record<Exclude<SourceState, 'ok'>, ExplorerMessageKey> = {
+  partial: 'sourceStatePartial',
+  truncated: 'sourceStateTruncated',
+  source_absent: 'sourceStateAbsent',
+  permission_denied: 'sourceStateDenied',
+  unsupported: 'sourceStateUnsupported',
+};
 export function SourceNotice({ answer }: { answer: SourceAnswer | null | undefined }) {
+  const t = useMessages(EXPLORER_MESSAGES);
   if (!answer || answer.state === 'ok') return null;
-  const labels = { partial: '일부 결과 · 원본 범위를 모두 읽지 못했습니다.', truncated: '원문 잘림 · 줄당 8,000자 한도입니다.', source_absent: '원본 없음 · Source 연결 또는 파일을 확인하세요.', permission_denied: '권한 철회 · 원문을 열 수 없습니다.', unsupported: '미지원 · Source의 보기 미지원' };
-  return <StateMessage compact icon={<Info aria-hidden className="size-4" />} tone={answer.state === 'permission_denied' ? 'warning' : 'neutral'} title={labels[answer.state]} body={answer.reason ? SOURCE_REASON[answer.reason] : undefined} />;
+  return <StateMessage compact icon={<Info aria-hidden className="size-4" />} tone={answer.state === 'permission_denied' ? 'warning' : 'neutral'} title={t(SOURCE_STATE_KEYS[answer.state])} body={answer.reason && SOURCE_REASON_KEYS[answer.reason] ? t(SOURCE_REASON_KEYS[answer.reason]) : undefined} />;
 }
-export const HANDOFF_CONFIRM = '근거 위치 참조만 전달 · 공식 FAIL·지식 발행은 별도 확정 · 받는 쪽에서 원본 접근 권한 재확인';
-const HANDOFF_ERROR: Record<string, string> = { source_unavailable: '원본 연결을 확인할 수 없어 넘기지 못했습니다', source_forbidden: '원본 접근 권한이 없습니다', round_closed: '닫힌 Round입니다', not_in_sample_set: 'Round 샘플 목록에 없는 파일이 있습니다', forbidden: '넘기기 권한이 없습니다' };
+const HANDOFF_ERROR_KEYS: Record<string, ExplorerMessageKey> = {
+  source_unavailable: 'handoffErrSourceUnavailable',
+  source_forbidden: 'handoffErrSourceForbidden',
+  round_closed: 'handoffErrRoundClosed',
+  not_in_sample_set: 'handoffErrNotInSampleSet',
+  forbidden: 'handoffErrForbidden',
+};
 /** Why 「Round」 is not offered, in the order a person can act on it; null = offered. */
-export function roundHandoffBlock(investigation: Investigation): string | null {
-  if (investigation.origin !== 'round' || !investigation.roundId) return 'Round에서 시작한 조사만';
-  if (!investigation.handoff?.round) return '넘기기 권한 없음';
-  if (investigation.status !== 'open') return '열린 조사만';
-  if (investigation.evidence.length === 0) return '담은 근거 위치 없음';
+export function roundHandoffBlock(investigation: Investigation): ExplorerMessageKey | null {
+  if (investigation.origin !== 'round' || !investigation.roundId) return 'roundHandoffOnlyRound';
+  if (!investigation.handoff?.round) return 'handoffNoPermission';
+  if (investigation.status !== 'open') return 'handoffOnlyOpen';
+  if (investigation.evidence.length === 0) return 'handoffNoEvidence';
   return null;
 }
 type HandoffAnswer = ActionResult<HandoffResult>;
-function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFocus }: { investigation: Investigation; onOpenChange: (open: boolean) => void; onDone: (message: string) => void; onCloseAutoFocus: (event: Event) => void }) {
+function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFocus }: { investigation: Investigation; onOpenChange: (open: boolean) => void; onDone: (message: MessageRef) => void; onCloseAutoFocus: (event: Event) => void }) {
+  const t = useMessages(EXPLORER_MESSAGES);
   const send = useMenuAction(evidenceHandoff);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<MessageRef | null>(null);
   const [busy, setBusy] = useState(false);
   // An unknown answer is uncertain: the next click resends the same request (same idempotency key), never a new handoff.
   const [again, setAgain] = useState<null | (() => Promise<HandoffAnswer>)>(null);
@@ -46,47 +68,48 @@ function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFo
   const refs = investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256 }));
   function settle(r: HandoffAnswer) {
     setBusy(false);
-    if (r.outcome === 'ok' && r.data?.targetKind === 'round') { setAgain(null); onDone(`Round에 ${r.data.handedOff}개 넘김 · 이미 있던 위치 ${r.data.alreadyAttached}개 · 원본 없음 ${r.data.byStatus.unresolved}개`); return; }
-    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain(() => r.retry!); setError(r.outcome === 'unknown' ? '응답을 받지 못했습니다. 넘겨졌는지 확인할 수 없어 같은 요청으로 다시 시도합니다.' : '넘기지 못했습니다. 같은 요청으로 다시 시도하세요.'); return; }
+    if (r.outcome === 'ok' && r.data?.targetKind === 'round') { setAgain(null); onDone(msg('roundHandoffDone', { handedOff: r.data.handedOff, alreadyAttached: r.data.alreadyAttached, unresolved: r.data.byStatus.unresolved })); return; }
+    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain(() => r.retry!); setError(msg(r.outcome === 'unknown' ? 'handoffUnknown' : 'handoffRetryError')); return; }
     setAgain(null);
-    setError(r.outcome === 'conflict' ? '조사가 바뀌었습니다. 다시 열어 주세요' : r.outcome === 'forbidden' ? HANDOFF_ERROR.forbidden! : HANDOFF_ERROR[r.fieldErrors[0]?.code ?? ''] ?? '근거 위치를 넘기지 못했습니다');
+    setError(msg(r.outcome === 'conflict' ? 'investigationChangedReopen' : r.outcome === 'forbidden' ? 'handoffErrForbidden' : HANDOFF_ERROR_KEYS[r.fieldErrors[0]?.code ?? ''] ?? 'handoffFailed'));
   }
-  function fail() { setBusy(false); setAgain(null); setError('근거 위치를 넘기지 못했습니다'); }
+  function fail() { setBusy(false); setAgain(null); setError(msg('handoffFailed')); }
   function confirm() {
     if (!investigation.roundId) return;
-    setError(''); setBusy(true);
+    setError(null); setBusy(true);
     if (again) { void again().then(settle).catch(fail); return; }
     void send.run({ id: investigation.id, refs, target: { kind: 'round', roundId: investigation.roundId } }, { expectedVersion: investigation.version }).then(settle).catch(fail);
   }
-  return <AlertDialog open onOpenChange={open => { if (!open && !pending) onOpenChange(false); }}><AlertDialogContent onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }}><AlertDialogHeader><AlertDialogTitle>Round에 근거 위치 {refs.length}개 넘기기</AlertDialogTitle><AlertDialogDescription className="break-keep">근거 위치 참조만 전달 · 공식 FAIL·기술 지식은 별도 확정</AlertDialogDescription></AlertDialogHeader>
-    <p className="break-keep text-xs text-text-secondary">fileRef · line · fileSha256만 전달 · 본문 없음</p>
-    {error && <p role="alert" className="break-keep text-sm text-text-danger-label">{error}</p>}
-    <AlertDialogFooter><AlertDialogCancel disabled={pending}>취소</AlertDialogCancel>{/* A plain button, not AlertDialogAction: a refusal keeps the dialog open. */}<Button disabled={pending} onClick={confirm}>{pending ? '전달 중…' : again ? '같은 요청 다시 시도' : '참조 전달'}</Button></AlertDialogFooter>
+  return <AlertDialog open onOpenChange={open => { if (!open && !pending) onOpenChange(false); }}><AlertDialogContent onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }}><AlertDialogHeader><AlertDialogTitle>{t(refs.length === 1 ? 'roundHandoffTitleOne' : 'roundHandoffTitle', { count: refs.length })}</AlertDialogTitle><AlertDialogDescription className="break-keep">{t('roundHandoffDescription')}</AlertDialogDescription></AlertDialogHeader>
+    <p className="break-keep text-xs text-text-secondary">{t('roundHandoffNote')}</p>
+    {error && <p role="alert" className="break-keep text-sm text-text-danger-label">{t(error.key, error.params)}</p>}
+    <AlertDialogFooter><AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>{/* A plain button, not AlertDialogAction: a refusal keeps the dialog open. */}<Button disabled={pending} onClick={confirm}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : t('roundHandoffConfirm')}</Button></AlertDialogFooter>
   </AlertDialogContent></AlertDialog>;
 }
 export function BasketDrawer({ investigation, onClose, onVersion }: { investigation: Investigation; onClose: () => void; onVersion: (version: string) => void }) {
   const { setPage } = usePlatform();
+  const t = useMessages(EXPLORER_MESSAGES);
   const keys = usePageKeys();
   const remove = useMenuAction(evidenceRemove);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<MessageRef | null>(null);
   const [round, setRound] = useState(false);
   const [knowledge, setKnowledge] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const block = roundHandoffBlock(investigation);
   const knowledgeBlock = knowledgeHandoffBlock(investigation);
-  return <DetailDrawer title="근거 위치 바구니" subtitle={`담은 근거 위치 ${investigation.evidence.length}/100`} onClose={onClose} tabs={[{ id: 'basket', label: '근거 위치', content: <div className="flex flex-col gap-4 break-keep text-sm">
-    <p className="text-xs text-text-secondary">{HANDOFF_CONFIRM}</p>
-    <DropdownMenu><DropdownMenuTrigger asChild><Button ref={trigger} variant="secondary" size="toolbar">넘기기</Button></DropdownMenuTrigger><DropdownMenuContent align="start" side="bottom" className="min-w-64"><DropdownMenuGroup>
-      <DropdownMenuItem disabled={block !== null} onSelect={() => setRound(true)}>{block ? `Round · ${block}` : 'Round'}</DropdownMenuItem><DropdownMenuItem disabled={knowledgeBlock !== null} onSelect={() => setKnowledge(true)}>{knowledgeBlock ? `지식 초안 · ${knowledgeBlock}` : '지식 초안'}</DropdownMenuItem><DropdownMenuItem disabled>결함 · 수신 대상 없음</DropdownMenuItem>
+  return <DetailDrawer title={t('basketTitle')} subtitle={t('basketSubtitle', { count: investigation.evidence.length })} onClose={onClose} tabs={[{ id: 'basket', label: t('evidenceLocation'), content: <div className="flex flex-col gap-4 break-keep text-sm">
+    <p className="text-xs text-text-secondary">{t('handoffConfirmNotice')}</p>
+    <DropdownMenu><DropdownMenuTrigger asChild><Button ref={trigger} variant="secondary" size="toolbar">{t('handoffButton')}</Button></DropdownMenuTrigger><DropdownMenuContent align="start" side="bottom" className="min-w-64"><DropdownMenuGroup>
+      <DropdownMenuItem disabled={block !== null} onSelect={() => setRound(true)}>{block ? t('handoffRoundBlocked', { reason: t(block) }) : 'Round'}</DropdownMenuItem><DropdownMenuItem disabled={knowledgeBlock !== null} onSelect={() => setKnowledge(true)}>{knowledgeBlock ? t('handoffKnowledgeBlocked', { reason: t(knowledgeBlock) }) : t('handoffKnowledge')}</DropdownMenuItem><DropdownMenuItem disabled>{t('handoffDefectUnavailable')}</DropdownMenuItem>
     </DropdownMenuGroup></DropdownMenuContent></DropdownMenu>
     {round && <RoundHandoffDialog investigation={investigation} onOpenChange={open => { if (!open) setRound(false); }} onDone={message => { setRound(false); setNotice(message); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />}
     {knowledge && <KnowledgeHandoffDialog investigation={investigation} onClose={() => setKnowledge(false)} onDone={message => { setKnowledge(false); setNotice(message); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />}
-    {investigation.evidence.length === 0 && <p className="text-text-secondary">담은 근거 위치가 없습니다.</p>}
+    {investigation.evidence.length === 0 && <p className="text-text-secondary">{t('basketEmpty')}</p>}
     {investigation.evidence.map(({ ref, state }) => <div key={`${ref.fileRef}:${ref.line}`} className="flex items-start gap-2">
       <div className="min-w-0 flex-1"><Button variant="link" size="sm" disabled={state.code === 'no_access'} onClick={() => { const file = investigation.sampleSet?.files.find(f => f.fileRef === ref.fileRef); if (file) setPage({ [keys.focus]: `${file.order}:${ref.line}`, [keys.drawer]: 'record' }); }}>{ref.fileRef}:{ref.line}</Button>
-        <p className="text-xs text-text-secondary">파일 해시</p><p className="t-mono break-all">{ref.fileSha256}</p>{ref.note && <p>{ref.note}</p>}{state.code === 'no_access' && <p className="text-xs text-text-secondary">원본 접근 불가 · {state.reason}</p>}</div>
-      <Button variant="ghost" size="toolbar" disabled={!investigation.canInvestigate || investigation.status !== 'open' || remove.pending} onClick={() => { void remove.run({ id: investigation.id, ref: { fileRef: ref.fileRef, line: ref.line } }, { expectedVersion: investigation.version }).then(r => { if (r.outcome === 'ok' && r.version) onVersion?.(r.version); setNotice(r.outcome === 'ok' ? '근거 위치를 뺐습니다.' : r.outcome === 'conflict' ? '조사가 변경되었습니다. 새 버전을 확인하고 다시 시도하세요.' : r.outcome === 'unknown' ? '응답을 받지 못했습니다. 근거 위치 삭제 여부를 다시 확인하세요.' : '근거 위치를 빼지 못했습니다.'); }).catch(() => undefined); }}>빼기</Button>
-    </div>)}<p role="status" className="text-xs text-text-secondary">{notice}</p>
+        <p className="text-xs text-text-secondary">{t('fileHash')}</p><p className="t-mono break-all">{ref.fileSha256}</p>{ref.note && <p>{ref.note}</p>}{state.code === 'no_access' && <p className="text-xs text-text-secondary">{t('sourceNoAccess', { reason: state.reason })}</p>}</div>
+      <Button variant="ghost" size="toolbar" disabled={!investigation.canInvestigate || investigation.status !== 'open' || remove.pending} onClick={() => { void remove.run({ id: investigation.id, ref: { fileRef: ref.fileRef, line: ref.line } }, { expectedVersion: investigation.version }).then(r => { if (r.outcome === 'ok' && r.version) onVersion?.(r.version); setNotice(msg(r.outcome === 'ok' ? 'evidenceRemoved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'evidenceRemoveUnknown' : 'evidenceRemoveFailed')); }).catch(() => undefined); }}>{t('removeEvidence')}</Button>
+    </div>)}<p role="status" className="text-xs text-text-secondary">{notice ? t(notice.key, notice.params) : ''}</p>
   </div> }]} />;
 }
 export type RoundStartLocation = 'toolbar' | 'drawer';
@@ -190,11 +213,12 @@ export function RoundStartButton({ action, location, focus }: { action: RoundSta
 }
 
 export function RecordDrawer({ investigation, set, selection, blocked, embedded = false, roundStart, onDenied, onClose, onVersion }: { onVersion?: (version: string) => void; blocked: boolean; embedded?: boolean; roundStart?: RoundStartController; onDenied: () => void; investigation: Investigation; set: SampleSet; selection: { fileRef: string; line: number }; onClose: () => void }) {
+  const t = useMessages(EXPLORER_MESSAGES);
   const location = { fileRef: selection.fileRef, line: selection.line }; // the read contracts reject unknown keys such as fileOrder
   const windowRead = useSourceRead(windowEndpoint, { sourceOwner: set.sourceOwner, ...location, before: 3, after: 3, ...(investigation.roundId ? { roundId: investigation.roundId } : {}) });
   const parsedRead = useSourceRead(parsedEndpoint, { sourceOwner: set.sourceOwner, ...location });
   const add = useMenuAction(evidenceAdd);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<MessageRef | null>(null);
   const windowData = windowRead.response?.data;
   const parsed = parsedRead.response?.data;
   // A refusal from either read hides every source-derived field in this drawer, including the other request's older answer.
@@ -206,37 +230,38 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   const writable = investigation.canInvestigate && investigation.status === 'open' && !!row && !!ref && !already && investigation.evidence.length < 100;
   const selectedFile = set.files.find(item => item.fileRef === selection.fileRef);
   const startFocus = selectedFile ? String(selectedFile.order) + ':' + selection.line : undefined;
-  return <DetailDrawer id={`${selection.fileRef}:${selection.line}`} title="레코드 상세" onClose={onClose} tabs={[{ id: 'record', label: '레코드 상세', content: <div className="flex flex-col gap-5 break-keep text-xs">
-    <section className="flex flex-col gap-2"><h3 className="text-xs font-semibold text-text-secondary">근거 위치</h3><p className="t-mono break-all">{selection.fileRef}:{selection.line}</p><p className="text-text-secondary">파일 해시</p><p className="t-mono break-all">{ref?.fileSha256}</p>
+  return <DetailDrawer id={`${selection.fileRef}:${selection.line}`} title={t('recordDetailTitle')} onClose={onClose} tabs={[{ id: 'record', label: t('recordDetailTitle'), content: <div className="flex flex-col gap-5 break-keep text-xs">
+    <section className="flex flex-col gap-2"><h3 className="text-xs font-semibold text-text-secondary">{t('evidenceLocation')}</h3><p className="t-mono break-all">{selection.fileRef}:{selection.line}</p><p className="text-text-secondary">{t('fileHash')}</p><p className="t-mono break-all">{ref?.fileSha256}</p>
       {embedded && roundStart && <RoundStartButton action={roundStart} location="drawer" focus={startFocus} />}
-      {!embedded && <><Button variant="secondary" size="toolbar" disabled={!writable || add.pending} onClick={() => { if (!ref) return; void add.run({ id: investigation.id, ref }, { expectedVersion: investigation.version }).then(r => { if (r.outcome === 'ok' && r.version) onVersion?.(r.version); setNotice(r.outcome === 'ok' ? '근거 위치를 담았습니다.' : r.outcome === 'conflict' ? '조사가 변경되었습니다. 새 버전을 확인하고 다시 시도하세요.' : r.outcome === 'unknown' ? '응답을 받지 못했습니다. 근거 위치 저장 여부를 다시 확인하세요.' : '근거 위치를 담지 못했습니다.'); }).catch(() => undefined); }}>{already ? '담은 근거 위치' : '근거 위치 담기'}</Button>
-      {!investigation.canInvestigate && <p>조사 쓰기 권한이 없습니다.</p>}<p role="status">{notice}</p></>}
+      {!embedded && <><Button variant="secondary" size="toolbar" disabled={!writable || add.pending} onClick={() => { if (!ref) return; void add.run({ id: investigation.id, ref }, { expectedVersion: investigation.version }).then(r => { if (r.outcome === 'ok' && r.version) onVersion?.(r.version); setNotice(msg(r.outcome === 'ok' ? 'evidenceAddedNotice' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'evidenceAddUnknown' : 'evidenceAddFailed')); }).catch(() => undefined); }}>{already ? t('evidenceAddedLabel') : t('addEvidenceButton')}</Button>
+      {!investigation.canInvestigate && <p>{t('roundInvestigationPermission')}</p>}<p role="status">{notice ? t(notice.key, notice.params) : ''}</p></>}
     </section>
-    {windowRead.loading || parsedRead.loading ? <div aria-busy="true"><Skeleton className="h-16" /><p>원문 불러오는 중</p></div> : null}
+    {windowRead.loading || parsedRead.loading ? <div aria-busy="true"><Skeleton className="h-16" /><p>{t('loadingSource')}</p></div> : null}
     {denied ? <SourceNotice answer={{ state: 'permission_denied', reason: null, synthetic: false, label: null }} /> : <><SourceNotice answer={windowData} /><SourceNotice answer={parsed} />
-      {windowRead.failed && <Button variant="secondary" size="toolbar" onClick={windowRead.retry}>원문 다시 시도</Button>}
-      {row && <><section><h3 className="text-xs font-semibold text-text-secondary">원문 줄</h3><pre className="mt-2 whitespace-pre-wrap break-all t-mono">{row.text}</pre>{row.timeReversal && <p>시간 역전 · 파일 순서 유지</p>}</section>
-        <details><summary>앞뒤 줄</summary>{windowData?.rows.map(r => <pre key={`${r.fileRef}:${r.line}`} className="mt-2 whitespace-pre-wrap break-all t-mono">{r.line} {r.text}</pre>)}</details></>}
-      {!parsedRead.loading && parsedRead.failed && <Button variant="secondary" size="toolbar" onClick={parsedRead.retry}>Parser 다시 시도</Button>}
-      {parsed && sourceReadable(parsed.state) && <><section><h3 className="text-xs font-semibold text-text-secondary">추출 필드</h3><dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{Object.entries(parsed.extractedFields ?? {}).map(([k, v]) => <div key={k} className="contents"><dt className="text-text-secondary">{k}</dt><dd className="min-w-0 break-all">{v}</dd></div>)}</dl></section>
-        <section><h3 className="text-xs font-semibold text-text-secondary">Parser 입력·출력</h3><p className="mt-2 text-text-secondary">입력</p><pre className="whitespace-pre-wrap break-all t-mono">{parsed.parserIn}</pre><p className="mt-3 text-text-secondary">출력</p><pre className="whitespace-pre-wrap break-all t-mono">{parsed.parserOut}</pre></section></>}
+      {windowRead.failed && <Button variant="secondary" size="toolbar" onClick={windowRead.retry}>{t('retrySource')}</Button>}
+      {row && <><section><h3 className="text-xs font-semibold text-text-secondary">{t('sourceLineHeading')}</h3><pre className="mt-2 whitespace-pre-wrap break-all t-mono">{row.text}</pre>{row.timeReversal && <p>{t('timeReversalNote')}</p>}</section>
+        <details><summary>{t('surroundingLines')}</summary>{windowData?.rows.map(r => <pre key={`${r.fileRef}:${r.line}`} className="mt-2 whitespace-pre-wrap break-all t-mono">{r.line} {r.text}</pre>)}</details></>}
+      {!parsedRead.loading && parsedRead.failed && <Button variant="secondary" size="toolbar" onClick={parsedRead.retry}>{t('retryParser')}</Button>}
+      {parsed && sourceReadable(parsed.state) && <><section><h3 className="text-xs font-semibold text-text-secondary">{t('extractedFields')}</h3><dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{Object.entries(parsed.extractedFields ?? {}).map(([k, v]) => <div key={k} className="contents"><dt className="text-text-secondary">{k}</dt><dd className="min-w-0 break-all">{v}</dd></div>)}</dl></section>
+        <section><h3 className="text-xs font-semibold text-text-secondary">{t('parserInOut')}</h3><p className="mt-2 text-text-secondary">{t('parserInput')}</p><pre className="whitespace-pre-wrap break-all t-mono">{parsed.parserIn}</pre><p className="mt-3 text-text-secondary">{t('parserOutput')}</p><pre className="whitespace-pre-wrap break-all t-mono">{parsed.parserOut}</pre></section></>}
     </>}
   </div> }]} />;
 }
 
 /** No export adapter exists yet. Keep the confirmed range/limit dialog and an honest disabled reason; never bypass PlatformAdapter. */
 export function ExportDialog({ open, onOpenChange, set, querySummary, onCloseAutoFocus }: { onCloseAutoFocus?: (event: Event) => void; open: boolean; onOpenChange: (open: boolean) => void; set: SampleSet; querySummary: string }) {
+  const t = useMessages(EXPLORER_MESSAGES);
   const [rows, setRows] = useState('200');
   const [format, setFormat] = useState('csv');
   const range = exportRange(Number(rows));
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent onCloseAutoFocus={onCloseAutoFocus}><DialogHeader><DialogTitle>현재 범위 내보내기</DialogTitle><DialogDescription>샘플 목록·현재 조건·줄 범위를 확인하세요.</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={t('close')} onCloseAutoFocus={onCloseAutoFocus}><DialogHeader><DialogTitle>{t('exportTitle')}</DialogTitle><DialogDescription>{t('exportDescription')}</DialogDescription></DialogHeader>
     <div className="flex flex-col gap-3 break-keep text-sm"><p>{[...set.files].sort((a, b) => a.order - b.order).map(f => f.fileRef).join(' → ')}</p><p>{querySummary}</p>
-      <Label htmlFor="explorer-export-rows">파일 순서 → 줄 번호 기준 첫 N행</Label><Input id="explorer-export-rows" type="number" min={1} max={10000} value={rows} onChange={e => setRows(e.target.value)} aria-invalid={!range} />
-      {!range && <p role="alert">1–10,000행 범위를 입력하세요. 초과 범위를 자르지 않습니다.</p>}
-      <Label htmlFor="explorer-export-format">형식</Label><Select value={format} onValueChange={setFormat}><SelectTrigger id="explorer-export-format"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="csv">CSV</SelectItem><SelectItem value="jsonl">JSONL</SelectItem></SelectGroup></SelectContent></Select>
-      <p className="text-xs text-text-secondary">행 10,000 · 5MB · 일일 20회 · 동시 1건. 권한과 남은 한도는 요청마다 다시 확인합니다.</p>
-      <p id="explorer-export-reason" className="text-xs text-text-secondary">현재 어댑터는 내보내기 미지원 · 연결·내보내기 권한 필요</p>
-    </div><DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>닫기</Button><Button disabled aria-describedby="explorer-export-reason">내보내기</Button></DialogFooter>
+      <Label htmlFor="explorer-export-rows">{t('exportRowsLabel')}</Label><Input id="explorer-export-rows" type="number" min={1} max={10000} value={rows} onChange={e => setRows(e.target.value)} aria-invalid={!range} />
+      {!range && <p role="alert">{t('exportRowsError')}</p>}
+      <Label htmlFor="explorer-export-format">{t('exportFormatLabel')}</Label><Select value={format} onValueChange={setFormat}><SelectTrigger id="explorer-export-format"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="csv">CSV</SelectItem><SelectItem value="jsonl">JSONL</SelectItem></SelectGroup></SelectContent></Select>
+      <p className="text-xs text-text-secondary">{t('exportLimits')}</p>
+      <p id="explorer-export-reason" className="text-xs text-text-secondary">{t('exportAdapterUnsupported')}</p>
+    </div><DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{t('close')}</Button><Button disabled aria-describedby="explorer-export-reason">{t('exportButton')}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
 
@@ -244,29 +269,29 @@ function hasSampleControl(value: string) {
   return /[\u0000-\u001f\u007f-\u009f]/u.test(value) || /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u.test(value);
 }
 
-function sampleFieldMessage(code: string, field: string) {
-  const messages: Record<string, Record<string, string>> = {
-    title: { required: '조사 이름을 입력하세요.', too_long: `조사 이름은 ${SAMPLE_TEXT_MAX_LENGTH}자 이내로 입력하세요.` },
-    sourceOwner: { required: 'Source 소유자를 입력하세요.', malformed: '형식을 확인해 주세요.', too_long: `${SAMPLE_OWNER_MAX_LENGTH}자 이하로 입력하세요.` },
-    files: { required: '파일을 하나 이상 입력하세요.', too_many: `파일 참조는 ${formatNumber(SAMPLE_SET_MAX_FILES, 'ko')}개까지 입력할 수 있습니다.`, malformed: '파일 목록 형식을 확인해 주세요.', order_invalid: '파일 순서를 확인하세요.' },
-    fileRef: { required: '파일 참조를 입력하세요.', malformed: '제어 문자를 포함할 수 없습니다.', too_long: `${formatNumber(SAMPLE_FILE_REF_MAX_LENGTH, 'ko')}자 이하로 입력하세요.`, duplicate: '중복된 파일 참조입니다.' },
-    sha256: { malformed: '소문자 16진수 64자리로 입력하세요.' },
+function sampleFieldMessage(code: string, field: string, lang: Lang): MessageRef {
+  const messages: Record<string, Record<string, MessageRef>> = {
+    title: { required: msg('sampleTitleRequired'), too_long: msg('sampleTitleTooLong', { limit: SAMPLE_TEXT_MAX_LENGTH }) },
+    sourceOwner: { required: msg('sampleOwnerRequired'), malformed: msg('sampleOwnerMalformed'), too_long: msg('sampleMaxLength', { limit: SAMPLE_OWNER_MAX_LENGTH }) },
+    files: { required: msg('sampleFilesRequired'), too_many: msg('sampleFilesTooMany', { limit: formatNumber(SAMPLE_SET_MAX_FILES, lang) }), malformed: msg('sampleFilesMalformed'), order_invalid: msg('sampleFilesOrderInvalid') },
+    fileRef: { required: msg('sampleFileRefRequired'), malformed: msg('sampleControlChars'), too_long: msg('sampleMaxLength', { limit: formatNumber(SAMPLE_FILE_REF_MAX_LENGTH, lang) }), duplicate: msg('sampleFileRefDuplicate') },
+    sha256: { malformed: msg('sampleSha256Malformed') },
   };
-  return messages[field]?.[code] ?? '입력 형식을 확인해 주세요.';
+  return messages[field]?.[code] ?? msg('sampleInputInvalid');
 }
 
-function sampleFieldErrors(errors: readonly { path: readonly string[]; code: string }[]) {
-  const mapped: Record<string, string> = {};
+function sampleFieldErrors(errors: readonly { path: readonly string[]; code: string }[], lang: Lang) {
+  const mapped: Record<string, MessageRef> = {};
   for (const error of errors) {
     const [root, section, index, field] = error.path;
-    if (root === 'title') { mapped.title = sampleFieldMessage(error.code, 'title'); continue; }
+    if (root === 'title') { mapped.title = sampleFieldMessage(error.code, 'title', lang); continue; }
     if (root !== 'sampleSet') continue;
-    if (section === 'sourceOwner') { mapped.sourceOwner = sampleFieldMessage(error.code, 'sourceOwner'); continue; }
+    if (section === 'sourceOwner') { mapped.sourceOwner = sampleFieldMessage(error.code, 'sourceOwner', lang); continue; }
     if (section !== 'files') continue;
-    if (index === undefined) { mapped.files = sampleFieldMessage(error.code, 'files'); continue; }
+    if (index === undefined) { mapped.files = sampleFieldMessage(error.code, 'files', lang); continue; }
     const line = Number(index) + SAMPLE_LINE_OFFSET;
-    if (Number.isInteger(line) && line > 0 && (field === 'fileRef' || field === 'sha256')) mapped[`file:${line}:${field}`] = sampleFieldMessage(error.code, field);
-    else mapped.files = sampleFieldMessage(error.code, 'files');
+    if (Number.isInteger(line) && line > 0 && (field === 'fileRef' || field === 'sha256')) mapped[`file:${line}:${field}`] = sampleFieldMessage(error.code, field, lang);
+    else mapped.files = sampleFieldMessage(error.code, 'files', lang);
   }
   return mapped;
 }
@@ -314,6 +339,7 @@ export function SampleDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; onOpenChange: (open: boolean) => void; identity: string }) {
   const create = useMenuAction(investigationCreate);
   const { can, navigate, linkTo } = usePlatform();
+  const { lang } = useI18n();
   const t = useMessages(EXPLORER_MESSAGES);
   const recentIdentity = identity;
   const [recentState, dispatchRecent] = useReducer(recentSourcesReducer, { identity: recentIdentity, page: 0, rows: [], loaded: 0, status: 'idle', processedPage: null, responseKey: null });
@@ -324,13 +350,13 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const selectedSource = useMenuQuery(investigationDetailEndpoint, { investigationId: selectedSourceId ?? '' }, { enabled: open && !!selectedSourceId });
   const [manualOpen, setManualOpen] = useState(false);
-  const [sourceError, setSourceError] = useState('');
+  const [sourceError, setSourceError] = useState<MessageRef | null>(null);
   const prefilledSourceId = useRef<string | null>(null);
   const [title, setTitle] = useState('');
   const [sourceOwner, setOwner] = useState('');
   const [text, setText] = useState('');
-  const [error, setError] = useState('');
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<MessageRef | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, MessageRef>>({});
   // An unknown answer is uncertain: the next click resends the same request (same idempotency key), never a new create.
   const [again, setAgain] = useState<null | (() => Promise<ActionResult<{ id: string }>>)>(null);
   const recentSources = recentRows.filter(row => row.origin === 'standalone' && row.status === 'open')
@@ -343,12 +369,12 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
       dispatchRecent({ type: 'reset', identity: recentIdentity });
       setSelectedSourceId(null);
       prefilledSourceId.current = null;
-      setSourceError('');
+      setSourceError(null);
       setManualOpen(false);
       setTitle('');
       setOwner('');
       setText('');
-      setError('');
+      setError(null);
       setFieldErrors({});
       setAgain(null);
       return;
@@ -372,72 +398,72 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     if (!open || !selectedSourceId || selectedSource.status !== 'done' || prefilledSourceId.current === selectedSourceId) return;
     const source = selectedSource.response?.outcome === 'ok' ? selectedSource.response.data : null;
     if (!source || source.id !== selectedSourceId || source.origin !== 'standalone' || source.status !== 'open' || !source.sampleSet) {
-      setSourceError(t('recentSourceError'));
+      setSourceError(msg('recentSourceError'));
       return;
     }
     prefilledSourceId.current = selectedSourceId;
     setOwner(source.sampleSet.sourceOwner);
     setText(source.sampleSet.files.slice().sort((a, b) => a.order - b.order).map(file => file.fileRef + '\t' + file.sha256).join('\n'));
-    setSourceError('');
-    setError('');
+    setSourceError(null);
+    setError(null);
     setFieldErrors({});
     setAgain(null);
-  }, [open, selectedSourceId, selectedSource.status, selectedSource.response, t]);
+  }, [open, selectedSourceId, selectedSource.status, selectedSource.response]);
 
   function chooseRecentSource(id: string) {
     if (id === selectedSourceId) selectedSource.refetch();
     prefilledSourceId.current = null;
     setSelectedSourceId(id);
     setManualOpen(true);
-    setSourceError('');
+    setSourceError(null);
   }
 
-  const edit = (set: (value: string) => void) => (value: string) => { set(value); setAgain(null); setError(''); setFieldErrors({}); };
+  const edit = (set: (value: string) => void) => (value: string) => { set(value); setAgain(null); setError(null); setFieldErrors({}); };
   const editSource = (set: (value: string) => void) => (value: string) => { if (selectedSourceId) prefilledSourceId.current = selectedSourceId; edit(set)(value); };
   function settle(r: ActionResult<{ id: string }>) {
-    if (r.outcome === 'ok' && r.data) { setAgain(null); setTitle(''); setOwner(''); setText(''); setError(''); setFieldErrors({}); setSelectedSourceId(null); setManualOpen(false); onOpenChange(false); navigate(linkTo('log-explorer-view', { params: { investigationId: r.data.id } })); return; }
-    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain(() => r.retry!); setError(r.outcome === 'unknown' ? '응답을 받지 못했습니다. 만들어졌는지 확인할 수 없어 같은 요청으로 다시 시도합니다.' : '조사를 만들지 못했습니다. 같은 요청으로 다시 시도하세요.'); return; }
+    if (r.outcome === 'ok' && r.data) { setAgain(null); setTitle(''); setOwner(''); setText(''); setError(null); setFieldErrors({}); setSelectedSourceId(null); setManualOpen(false); onOpenChange(false); navigate(linkTo('log-explorer-view', { params: { investigationId: r.data.id } })); return; }
+    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain(() => r.retry!); setError(msg(r.outcome === 'unknown' ? 'createUnknown' : 'createRetryError')); return; }
     setAgain(null);
-    const mapped = sampleFieldErrors(r.fieldErrors);
+    const mapped = sampleFieldErrors(r.fieldErrors, lang);
     setFieldErrors(mapped);
     if (Object.keys(mapped).some(key => key === 'sourceOwner' || key === 'files' || key.startsWith('file:'))) setManualOpen(true);
-    setError(Object.keys(mapped).length ? '' : '조사를 만들지 못했습니다. 입력과 권한을 확인하세요.');
+    setError(Object.keys(mapped).length ? null : msg('createFailed'));
   }
   function submit() {
     setManualOpen(true);
     if (again) { void again().then(settle).catch(() => undefined); return; }
     const lines = text.trim() ? text.trim().split('\n') : [];
     const files = lines.map((line, i) => { const at = line.lastIndexOf('\t'); return { fileRef: at < 0 ? '' : line.slice(0, at).trim(), sha256: at < 0 ? '' : line.slice(at + 1).trim(), order: i + 1 }; });
-    const localErrors: Record<string, string> = {};
+    const localErrors: Record<string, MessageRef> = {};
     const titleValue = title.trim();
     const owner = sourceOwner.trim();
-    if (!titleValue) localErrors.title = '조사 이름을 입력하세요.';
-    else if ([...titleValue].length > SAMPLE_TEXT_MAX_LENGTH) localErrors.title = sampleFieldMessage('too_long', 'title');
-    if (!owner) localErrors.sourceOwner = sampleFieldMessage('required', 'sourceOwner');
-    else if (hasSampleControl(owner)) localErrors.sourceOwner = '제어 문자를 포함할 수 없습니다.';
-    else if ([...owner].length > SAMPLE_OWNER_MAX_LENGTH) localErrors.sourceOwner = sampleFieldMessage('too_long', 'sourceOwner');
-    if (!files.length) localErrors.files = sampleFieldMessage('required', 'files');
-    else if (files.length > SAMPLE_SET_MAX_FILES) localErrors.files = sampleFieldMessage('too_many', 'files');
+    if (!titleValue) localErrors.title = sampleFieldMessage('required', 'title', lang);
+    else if ([...titleValue].length > SAMPLE_TEXT_MAX_LENGTH) localErrors.title = sampleFieldMessage('too_long', 'title', lang);
+    if (!owner) localErrors.sourceOwner = sampleFieldMessage('required', 'sourceOwner', lang);
+    else if (hasSampleControl(owner)) localErrors.sourceOwner = sampleFieldMessage('malformed', 'fileRef', lang);
+    else if ([...owner].length > SAMPLE_OWNER_MAX_LENGTH) localErrors.sourceOwner = sampleFieldMessage('too_long', 'sourceOwner', lang);
+    if (!files.length) localErrors.files = sampleFieldMessage('required', 'files', lang);
+    else if (files.length > SAMPLE_SET_MAX_FILES) localErrors.files = sampleFieldMessage('too_many', 'files', lang);
     else {
       const seen = new Set<string>();
       files.forEach((file, index) => {
         const lineNumber = index + SAMPLE_LINE_OFFSET;
         const fileRef = file.fileRef;
-        if (!fileRef) localErrors[`file:${lineNumber}:fileRef`] = sampleFieldMessage('required', 'fileRef');
-        else if (hasSampleControl(fileRef)) localErrors[`file:${lineNumber}:fileRef`] = '제어 문자를 포함할 수 없습니다.';
-        else if ([...fileRef].length > SAMPLE_FILE_REF_MAX_LENGTH) localErrors[`file:${lineNumber}:fileRef`] = sampleFieldMessage('too_long', 'fileRef');
-        else if (seen.has(fileRef)) localErrors[`file:${lineNumber}:fileRef`] = sampleFieldMessage('duplicate', 'fileRef');
+        if (!fileRef) localErrors[`file:${lineNumber}:fileRef`] = sampleFieldMessage('required', 'fileRef', lang);
+        else if (hasSampleControl(fileRef)) localErrors[`file:${lineNumber}:fileRef`] = sampleFieldMessage('malformed', 'fileRef', lang);
+        else if ([...fileRef].length > SAMPLE_FILE_REF_MAX_LENGTH) localErrors[`file:${lineNumber}:fileRef`] = sampleFieldMessage('too_long', 'fileRef', lang);
+        else if (seen.has(fileRef)) localErrors[`file:${lineNumber}:fileRef`] = sampleFieldMessage('duplicate', 'fileRef', lang);
         else seen.add(fileRef);
-        if (!SHA256_HEX.test(file.sha256)) localErrors[`file:${lineNumber}:sha256`] = sampleFieldMessage('malformed', 'sha256');
+        if (!SHA256_HEX.test(file.sha256)) localErrors[`file:${lineNumber}:sha256`] = sampleFieldMessage('malformed', 'sha256', lang);
       });
     }
-    if (Object.keys(localErrors).length) { setFieldErrors(localErrors); setError(''); return; }
+    if (Object.keys(localErrors).length) { setFieldErrors(localErrors); setError(null); return; }
     setFieldErrors({});
     void create.run({ title: title.trim(), origin: 'standalone', sampleSet: { sourceOwner: sourceOwner.trim(), files } }).then(settle).catch(() => undefined);
   }
   const fileErrorKeys = Object.keys(fieldErrors).filter(key => key.startsWith('file:'));
   const filesDescribedBy = [fieldErrors.files ? 'explorer-files-error' : '', ...fileErrorKeys.map(key => `explorer-files-line-${key.split(':')[1]}-${key.split(':')[2]}-error`)].filter(Boolean).join(' ') || undefined;
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent><DialogHeader><DialogTitle>조사 만들기</DialogTitle><DialogDescription>Source 소유자가 제공한 파일 참조와 SHA-256을 읽을 순서대로 입력하세요. 참조만 저장합니다.</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{t('createInvestigation')}</DialogTitle><DialogDescription>{t('createInvestigationDescription')}</DialogDescription></DialogHeader>
     <section aria-labelledby="explorer-recent-heading" className="grid gap-2">
       <h3 id="explorer-recent-heading" className="text-sm font-semibold">{t('recentSources')}</h3>
       {recentLoading && <p role="status" className="text-xs text-text-secondary">{t('recentSourcesLoading')}</p>}
@@ -447,19 +473,19 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
         <Button type="button" variant={selectedSourceId === source.id ? 'secondary' : 'ghost'} size="sm" onClick={() => chooseRecentSource(source.id)}>{source.title}</Button>
       </li>)}</ul>}
       {selectedSourceId && (selectedSource.status === 'loading' || selectedSource.status === 'refreshing') && <p role="status" className="text-xs text-text-secondary">{t('recentSourceLoading')}</p>}
-      {sourceError && <p role="alert" className="text-xs text-text-danger-label">{sourceError}</p>}
+      {sourceError && <p role="alert" className="text-xs text-text-danger-label">{t(sourceError.key, sourceError.params)}</p>}
     </section>
-    <Label htmlFor="explorer-title">조사 이름</Label><Input id="explorer-title" aria-invalid={!!fieldErrors.title || undefined} aria-describedby={fieldErrors.title ? 'explorer-title-error' : undefined} value={title} onChange={e => edit(setTitle)(e.target.value)} maxLength={SAMPLE_OWNER_MAX_LENGTH} />
-    {fieldErrors.title && <p id="explorer-title-error" className="text-xs text-text-danger-label">{fieldErrors.title}</p>}
+    <Label htmlFor="explorer-title">{t('investigationTitleLabel')}</Label><Input id="explorer-title" aria-invalid={!!fieldErrors.title || undefined} aria-describedby={fieldErrors.title ? 'explorer-title-error' : undefined} value={title} onChange={e => edit(setTitle)(e.target.value)} maxLength={SAMPLE_OWNER_MAX_LENGTH} />
+    {fieldErrors.title && <p id="explorer-title-error" className="text-xs text-text-danger-label">{t(fieldErrors.title.key, fieldErrors.title.params)}</p>}
     <details open={manualOpen} onToggle={event => setManualOpen(event.currentTarget.open)} className="grid gap-2">
       <summary className="cursor-pointer text-sm font-medium">{t('directInput')}</summary>
-    <Label htmlFor="explorer-owner">Source 소유자</Label><Input id="explorer-owner" aria-invalid={!!fieldErrors.sourceOwner || undefined} aria-describedby={fieldErrors.sourceOwner ? 'explorer-owner-error' : undefined} value={sourceOwner} onChange={e => editSource(setOwner)(e.target.value)} maxLength={SAMPLE_OWNER_MAX_LENGTH} />
-    {fieldErrors.sourceOwner && <p id="explorer-owner-error" className="text-xs text-text-danger-label">{fieldErrors.sourceOwner}</p>}
-    <Label htmlFor="explorer-files">파일 참조 · 탭 · SHA-256 · 한 줄에 한 파일</Label><Textarea id="explorer-files" aria-invalid={!!filesDescribedBy || undefined} aria-describedby={filesDescribedBy} value={text} onChange={e => editSource(setText)(e.target.value)} />
+    <Label htmlFor="explorer-owner">{t('sourceOwnerLabel')}</Label><Input id="explorer-owner" aria-invalid={!!fieldErrors.sourceOwner || undefined} aria-describedby={fieldErrors.sourceOwner ? 'explorer-owner-error' : undefined} value={sourceOwner} onChange={e => editSource(setOwner)(e.target.value)} maxLength={SAMPLE_OWNER_MAX_LENGTH} />
+    {fieldErrors.sourceOwner && <p id="explorer-owner-error" className="text-xs text-text-danger-label">{t(fieldErrors.sourceOwner.key, fieldErrors.sourceOwner.params)}</p>}
+    <Label htmlFor="explorer-files">{t('fileListLabel')}</Label><Textarea id="explorer-files" aria-invalid={!!filesDescribedBy || undefined} aria-describedby={filesDescribedBy} value={text} onChange={e => editSource(setText)(e.target.value)} />
     </details>
-    {fieldErrors.files && <p id="explorer-files-error" className="text-xs text-text-danger-label">{fieldErrors.files}</p>}
-    {fileErrorKeys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(key => { const [, line, field] = key.split(':'); return <p key={key} id={`explorer-files-line-${line}-${field}-error`} className="text-xs text-text-danger-label">{line}행 {field === 'fileRef' ? '파일 참조' : 'SHA-256'}: {fieldErrors[key]}</p>; })}
-    {error && <p role="alert" className="text-sm">{error}</p>}{!can(investigationCreate.permission) && <p className="text-xs text-text-secondary">조사 쓰기 권한이 없습니다.</p>}
-    <DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>취소</Button><Button disabled={create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? '같은 요청 다시 시도' : '조사 만들기'}</Button></DialogFooter>
+    {fieldErrors.files && <p id="explorer-files-error" className="text-xs text-text-danger-label">{t(fieldErrors.files.key, fieldErrors.files.params)}</p>}
+    {fileErrorKeys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(key => { const [, line, field] = key.split(':'); const ref = fieldErrors[key]!; return <p key={key} id={`explorer-files-line-${line}-${field}-error`} className="text-xs text-text-danger-label">{t('sampleFileLineError', { line, field: t(field === 'fileRef' ? 'fieldFileRef' : 'fieldSha256'), message: t(ref.key, ref.params) })}</p>; })}
+    {error && <p role="alert" className="text-sm">{t(error.key, error.params)}</p>}{!can(investigationCreate.permission) && <p className="text-xs text-text-secondary">{t('roundInvestigationPermission')}</p>}
+    <DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{t('cancel')}</Button><Button disabled={create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
