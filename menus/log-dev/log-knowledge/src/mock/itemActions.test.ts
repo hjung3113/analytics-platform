@@ -5,6 +5,7 @@ import { SPEC_PUBLISH_PERMISSION, CATALOG_MANAGE_PERMISSION, EVIDENCE_SOURCE_KIN
 import { logKnowledgeActionsMock, logKnowledgeMock, resetCatalog, resetItems } from './index';
 import { allItems, allLinks, itemById, latestRevision } from './items';
 import { all } from './store';
+import { itemCommentDocuments } from './__tests__/item-comment-documents';
 
 type Row = Record<string, unknown>;
 const action = (id: string): AnyMockAction => logKnowledgeActionsMock.find(a => a.spec.id === `logKnowledge.${id}`)!;
@@ -247,6 +248,25 @@ describe('registration with the mock adapter', () => {
     }
     expect(specs.at(-1)).toMatchObject({ permission: 'platform:view', invalidates: [itemActivityEndpoint] });
     expect(specs.map(s => s.concurrency)).toEqual(['none', 'version', 'version', 'none', 'version', 'none']);
+  });
+
+  it.each(itemCommentDocuments)('applies the comment document contract to $name', async ({ input, saved, error }) => {
+    const a = adapter();
+    setRole('viewer');
+    const id = itemId(1);
+    const result = await send(a, 'itemComment', { id, bodyRichContent: input });
+    if (error) {
+      expect(result).toMatchObject({ outcome: 'invalid', fieldErrors: [error] });
+    } else {
+      expect(result).toMatchObject({ outcome: 'ok' });
+      const { commentId } = result.data as { commentId: string };
+      const page = await a.menuQuery({
+        endpoint: 'logKnowledge.itemActivity', context: {}, params: { itemId: id, categories: ['comment'] },
+      });
+      const { rows } = page.data as { rows: { id: string; body: string; bodyRichContent: unknown }[] };
+      const entry = rows.find((row) => row.id === `comment:${commentId}`);
+      expect({ body: entry?.body, bodyRichContent: entry?.bodyRichContent }).toEqual(saved);
+    }
   });
 
   it('lets a viewer add a comment, keeps the Item version, and binds the activity cursor', async () => {

@@ -179,8 +179,13 @@ and published Revisions. `attachment` is reserved and currently yields no entrie
 
 Results have `{ rows, olderCursor? }`. The first page selects the newest entries. Pages return rows in ascending
 `(at, kind rank, id)` order, with comment, assessment, and revision in that rank order. Pass `olderCursor` as `cursor` for
-the preceding page. Cursors bind the workspace, actor, Item, limit and sorted category filter, and expire after 30 minutes.
-Each page checks current Item visibility. A rejected cursor replies with `outcome: error` and `message: cursor_invalid`.
+the preceding page. The first page sets a time boundary that excludes entries with later timestamps from the cursor walk.
+Each page reads a fresh database snapshot and checks current Item visibility. An entry with a timestamp at or before
+the boundary that commits after the first page can appear on a later page if its ordering key is older than that page's cursor key.
+
+Cursors bind the workspace, actor, Item, limit and sorted category filter. They expire after 30 minutes and are valid
+only on the issuing server instance during its lifetime. After a restart or on another instance, the server rejects the
+cursor with `outcome: error` and `message: cursor_invalid`. On `cursor_invalid`, the client starts again from the first page.
 
 All entries carry `kind`, `id`, `at` (UTC with microsecond precision), and `actorId`.
 

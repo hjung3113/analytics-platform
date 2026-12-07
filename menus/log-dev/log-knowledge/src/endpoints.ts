@@ -7,7 +7,7 @@
  * Reads speak the table filter model (ADR-0105): every filter travels in `filters`, each field's wire meaning is its
  * `ColumnFilterSpec` below. With no `active` condition a read answers every row; the screen pins `active in [true]`.
  */
-import { defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type Text } from '@ap/contracts';
+import { COMMENT_BODY_MAX, defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type Text } from '@ap/contracts';
 import { itemStateMessages } from './itemStateMessages';
 
 /** The one UUID check of this menu's pages and mock: case-insensitive and anchored, so an upper-case id from a pasted link is accepted like the lower-case one (#1393 Q5, #3551). */
@@ -523,7 +523,7 @@ export const itemDetailEndpoint = defineEndpoint<ItemDetailParams, ItemDetail | 
 });
 export const ITEM_ACTIVITY_CATEGORIES = ['comment', 'history', 'attachment'] as const;
 export const ITEM_ACTIVITY_LIMITS = { pageDefault: 50, pageMax: 100, cursorMax: 4096 } as const;
-export const ITEM_COMMENT_BODY_MAX = 4000;
+export const ITEM_COMMENT_BODY_MAX = COMMENT_BODY_MAX;
 export type ItemActivityCategory = (typeof ITEM_ACTIVITY_CATEGORIES)[number];
 export type ItemCommentDoc = { type: 'doc'; content?: unknown[] };
 export type ItemCommentInput = { id: string; bodyRichContent: ItemCommentDoc; correctsCommentId?: string | null };

@@ -1,7 +1,7 @@
+import { COMMENT_BODY_MAX } from '@ap/contract-schemas/rich-content';
 import { describe, expect, it } from 'vitest';
 import {
   KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS,
-  KNOWLEDGE_ITEM_COMMENT_BODY_MAX,
 } from '@ap/feature-shared';
 
 import {
@@ -193,7 +193,7 @@ describe('log knowledge item reads vs the server', () => {
     expect(ITEM_ACTIVITY_CATEGORIES).toEqual(KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES);
     expect(ITEM_ACTIVITY_KINDS_BY_CATEGORY).toEqual(KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY);
     expect(ITEM_ACTIVITY_LIMITS).toEqual(KNOWLEDGE_ITEM_ACTIVITY_LIMITS);
-    expect(ITEM_COMMENT_BODY_MAX).toEqual(KNOWLEDGE_ITEM_COMMENT_BODY_MAX);
+    expect(ITEM_COMMENT_BODY_MAX).toEqual(COMMENT_BODY_MAX);
   });
 
   it('items: same filter fields, operators, multiple, cell and enum values, and the same sort ids', () => {

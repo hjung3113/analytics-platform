@@ -1,11 +1,11 @@
-import { randomUuidV4, type FieldError } from '@ap/contracts';
+import { normalizeCommentDocument, randomUuidV4, type FieldError } from '@ap/contracts';
 import {
   compareFields, defineMockAction, defineMockEndpoint, keysetPage, MockActionInvalid, MockRequestError, signedCursor,
 } from '@ap/mock-server';
 import {
   isUuid, itemActivityEndpoint, itemComment, ITEM_ACTIVITY_CATEGORIES, ITEM_ACTIVITY_KINDS_BY_CATEGORY,
-  ITEM_ACTIVITY_LIMITS, ITEM_COMMENT_BODY_MAX, type AssessmentDimension, type ItemActivityEntry, type ItemActivityParams,
-  type ItemCommentDoc, type ItemCommentInput,
+  ITEM_ACTIVITY_LIMITS, type AssessmentDimension, type ItemActivityEntry, type ItemActivityParams,
+  type ItemCommentInput,
 } from '../endpoints';
 import { itemById } from './items';
 
@@ -82,48 +82,6 @@ export const itemActivityMock = defineMockEndpoint(itemActivityEndpoint, {
 });
 
 const field = (name: string, code: string): FieldError => ({ path: [name], code });
-const proseNodes: ReadonlySet<unknown> = new Set(['doc', 'paragraph', 'text', 'codeBlock', 'bulletList', 'orderedList', 'listItem']);
-const proseMarks: ReadonlySet<unknown> = new Set(['bold', 'italic', 'code', 'link']);
-const COMMENT_DOC_DEPTH_MAX = 32;
-const unsafe = /[\u0000\uD800-\uDFFF]/u;
-
-function validNode(value: unknown, depth = 0): boolean {
-  if (depth > COMMENT_DOC_DEPTH_MAX || !value || typeof value !== 'object') return false;
-  const { type, text, content, marks } = value as Record<string, unknown>;
-  return proseNodes.has(type) && (type === 'text' ? typeof text === 'string' && !unsafe.test(text) : text === undefined) &&
-    (content === undefined || (Array.isArray(content) && content.every((node) => validNode(node, depth + 1)))) &&
-    (marks === undefined || (Array.isArray(marks) && marks.every((mark) => mark && typeof mark === 'object' && proseMarks.has((mark as Record<string, unknown>).type))));
-}
-
-function validDoc(value: unknown): value is ItemCommentDoc {
-  return Boolean(value && typeof value === 'object' && 'type' in value && value.type === 'doc' && validNode(value));
-}
-
-// The mock layer can only import contracts and mock-server. Mirror the comment surface's
-// plain-text projection here, with the HTTP and mock tests pinning the same behavior.
-function plainText(doc: ItemCommentDoc): string {
-  const lines: string[] = [];
-  let line = '';
-  function visit(value: unknown, blockDepth: number): void {
-    const node = value as { type: string; text?: string; content?: unknown[] };
-    const block = node.type === 'paragraph' || node.type === 'listItem' || node.type === 'codeBlock';
-    if (block && blockDepth === 0 && line !== '') {
-      lines.push(line);
-      line = '';
-    }
-    const start = lines.length;
-    if (node.type === 'text') line += node.text ?? '';
-    else for (const child of node.content ?? []) visit(child, blockDepth + Number(block));
-    if (block && (line !== '' || (blockDepth === 0 && lines.length === start))) {
-      lines.push(line);
-      line = '';
-    }
-  }
-  visit(doc, 0);
-  lines.push(line);
-  return lines.join('\n').trim();
-}
-
 function validateComment(input: ItemCommentInput): FieldError[] {
   const errors: FieldError[] = [];
   if (typeof input.id !== 'string') errors.push(field('id', 'required'));
@@ -133,11 +91,8 @@ function validateComment(input: ItemCommentInput): FieldError[] {
     else if (!isUuid(input.correctsCommentId)) errors.push(field('correctsCommentId', 'malformed'));
   }
   if (errors.length) return errors;
-  if (input.bodyRichContent === undefined) return [field('bodyRichContent', 'required')];
-  if (!validDoc(input.bodyRichContent)) return [field('bodyRichContent', 'disallowed_node')];
-  const body = plainText(input.bodyRichContent);
-  if (!body) return [field('body', 'required')];
-  return [...body].length > ITEM_COMMENT_BODY_MAX ? [field('body', 'too_long')] : [];
+  const document = normalizeCommentDocument(input.bodyRichContent);
+  return document.ok ? [] : [field(document.field, document.code)];
 }
 
 export const itemCommentMock = defineMockAction(itemComment, {
@@ -151,10 +106,12 @@ export const itemCommentMock = defineMockAction(itemComment, {
       throw new MockActionInvalid([field('correctsCommentId', 'not_found')]);
     }
     const commentId = randomUuidV4();
-    const bodyRichContent = structuredClone(input.bodyRichContent);
+    const document = normalizeCommentDocument(input.bodyRichContent);
+    if (!document.ok) throw new MockActionInvalid([field(document.field, document.code)]);
+    const { body, bodyRichContent } = document;
     item.comments.push({
       id: `comment:${commentId}`, kind: 'comment', at: new Date().toISOString(), actorId: actor,
-      body: plainText(bodyRichContent), bodyRichContent, correctsCommentId,
+      body, bodyRichContent, correctsCommentId,
     });
     return { data: { commentId }, version: null };
   },

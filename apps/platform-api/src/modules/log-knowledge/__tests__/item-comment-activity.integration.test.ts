@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { itemCommentDocuments } from '../../../../../../menus/log-dev/log-knowledge/src/mock/__tests__/item-comment-documents.js';
 import { loadConfig } from '../../../config.js';
 import { createDb, dbOnClient, type DbHandle } from '../../../db/client.js';
 import { buildServer } from '../../../server.js';
@@ -10,6 +11,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs, SESSION_COOKIE_NAME } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { hashToken } from '../../api-tokens/token-format.js';
+import { lockTarget, setAccessMode } from '../repositories/access-write.js';
 import { allocateItemNo } from '../repositories/item-number.js';
 import { publishRevise } from '../repositories/item-publish.js';
 import { lockItem } from '../repositories/item-write.js';
@@ -160,6 +162,21 @@ describe.skipIf(!runIntegration)('knowledge Item comments and activity', () => {
     expect(rows).toEqual([{ body: 'Evidence on rows 42–44', body_rich_content: rich('  Evidence on rows 42–44  ') }]);
   });
 
+  it.each(itemCommentDocuments)('applies the comment document contract to $name', async ({ input, saved, error }) => {
+    const id = await seedItem();
+    const result = await act<{ commentId: string }>(reader, 'itemComment', { id, bodyRichContent: input });
+    if (error) {
+      expect(result).toMatchObject({ outcome: 'invalid', fieldErrors: [error] });
+    } else {
+      expect(result).toMatchObject({ outcome: 'ok' });
+      const { rows } = await runtime.pool.query(
+        'select body, body_rich_content as "bodyRichContent" from knowledge.item_comment where id = $1',
+        [defined(result.data).commentId],
+      );
+      expect(rows).toEqual([saved]);
+    }
+  });
+
   it('refuses 4001 plain characters', async () => {
     const id = await seedItem();
     const answer = await act(reader, 'itemComment', { id, bodyRichContent: rich('x'.repeat(4001)) });
@@ -213,6 +230,32 @@ describe.skipIf(!runIntegration)('knowledge Item comments and activity', () => {
     }
     expect(await pending).toMatchObject({ outcome: 'ok', version: null });
     expect((await read(reader, 'itemDetail', { itemId: id })).data).toMatchObject({ item: { latestRevisionNo: 2, version: '2' } });
+  });
+
+  it('rejects a waiting comment when the lock holder restricts Item access', async () => {
+    const id = await seedItem();
+    const client = await runtime.pool.connect();
+    let pending: ReturnType<typeof comment> | undefined;
+    try {
+      const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const { pid } = defined(rows[0]);
+      await dbOnClient(client).transaction(async (tx) => {
+        const item = defined(await lockTarget(tx, workspace, 'item', id));
+        pending = comment(id);
+        await expect.poll(async () => (await runtime.pool.query<{ blocked: boolean }>(
+          'select exists (select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))) as blocked', [pid],
+        )).rows[0]?.blocked).toBe(true);
+        await setAccessMode(tx, workspace, admin.id, 'item', item, 'restricted');
+      });
+    } finally {
+      client.release();
+      await pending;
+    }
+    expect(await pending).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'not_found' }] });
+    expect((await runtime.pool.query('select id from knowledge.item_comment where item_id = $1', [id])).rows).toEqual([]);
+    expect((await migrate.pool.query(
+      "select id from core.audit_log where subject_id = $1 and event_type = 'knowledge.item.commented'", [id],
+    )).rows).toEqual([]);
   });
 
   it.each([

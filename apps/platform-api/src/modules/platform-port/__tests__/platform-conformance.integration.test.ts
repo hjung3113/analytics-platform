@@ -221,6 +221,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logKnowledge.search': { q: 'STEP_PROCESS', limit: 10 },
   'logKnowledge.searchSuggest': { q: 'STEP' },
   'logKnowledge.itemDetail': { itemId: NO_ROW },
+  'logKnowledge.itemActivity': { itemId: NO_ROW },
   'logKnowledge.modelSpec': { modelId: NO_ROW },
   'logKnowledge.specCoverage': { modelId: NO_ROW },
   'logKnowledge.modelSpecRevisions': { modelId: NO_ROW, ...pagedList },

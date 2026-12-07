@@ -10,7 +10,6 @@ export interface KnowledgeItemCommentResult {
   commentId: string;
 }
 
-export const KNOWLEDGE_ITEM_COMMENT_BODY_MAX = 4000;
 
 interface ActivityEntry {
   id: string;

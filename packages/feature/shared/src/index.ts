@@ -45,7 +45,6 @@ export {
   KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES,
   KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY,
   KNOWLEDGE_ITEM_ACTIVITY_LIMITS,
-  KNOWLEDGE_ITEM_COMMENT_BODY_MAX,
   type KnowledgeItemActivityCategory,
   type KnowledgeItemActivityEntry,
   type KnowledgeItemActivityPage,
