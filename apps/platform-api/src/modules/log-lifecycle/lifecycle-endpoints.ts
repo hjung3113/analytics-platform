@@ -116,7 +116,13 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
         parentKind: 'validation_round',
         parentId: parsed.value,
       });
-      return { outcome: 'ok', data: { rows } };
+      // The documented wire fields only (LLC-16): storage fields such as `sha256` stay inside the attachments module.
+      return {
+        outcome: 'ok',
+        data: {
+          rows: rows.map(({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }) => ({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt })),
+        },
+      };
     }),
   ];
 }

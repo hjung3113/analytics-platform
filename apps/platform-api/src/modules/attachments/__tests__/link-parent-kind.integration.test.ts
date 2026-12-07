@@ -180,6 +180,14 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
     await expect(link([atCap], parents[kind])).resolves.toMatchObject([{ id: atCap }]);
   });
 
+  it('links a hashed evidence file over the default intake cap to a validation issue (64 MiB log evidence)', async () => {
+    const big = await seed();
+    await handle.pool.query('update voc.voc_attachments set size_bytes = $2, sha256 = $3 where id = $1', [big, 64 * 1024 * 1024, 'b'.repeat(64)]);
+    const issueId = randomUUID();
+    await expect(link([big], { kind: 'validation_issue', issueId })).resolves.toMatchObject([{ id: big }]);
+    expect(await row(big)).toMatchObject({ parent_kind: 'validation_issue', parent_id: issueId });
+  });
+
   it('lists an attachment without a hash as null', async () => {
     const id = await seed();
     const roundId = randomUUID();
