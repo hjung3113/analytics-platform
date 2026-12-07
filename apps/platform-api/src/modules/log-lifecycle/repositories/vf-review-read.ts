@@ -630,20 +630,26 @@ function readLastApplies(tx: DrizzleTx, workspaceId: string, requestIds: readonl
   )).orderBy(asc(followups.requestId), desc(followups.createdAt), desc(followups.id));
 }
 
+function cloneWorkspaceVfTip(tip: WorkspaceVfTip): WorkspaceVfTip {
+  return { ...tip, recordedAt: new Date(tip.recordedAt.getTime()) };
+}
+
 /** Viewer-bound workspace VF queue reader: fixes the visible tips once and scopes every page/apply read to them. */
 export async function readWorkspaceVfQueue(
   tx: DrizzleTx,
   viewer: Viewer,
   { openOnly }: { openOnly: boolean },
 ) {
-  const boundTips = await readWorkspaceVfTips(tx, viewer, { openOnly });
+  const workspaceId = viewer.workspaceId;
+  const boundViewer: Viewer = { workspaceId, actorId: viewer.actorId };
+  const boundTips: readonly WorkspaceVfTip[] = (await readWorkspaceVfTips(tx, boundViewer, { openOnly })).map(cloneWorkspaceVfTip);
   const visibleRequestIds = new Set(boundTips.map(tip => tip.requestId));
 
   return {
-    tips: [...boundTips] as readonly WorkspaceVfTip[],
+    tips: boundTips.map(cloneWorkspaceVfTip) as readonly WorkspaceVfTip[],
     async pendingPage(options: { order: VfQueueOrder; limit: number; after: VfKeysetAfter | null }) {
-      const { pageKeys, requestCounts } = await readPendingPageKeysAndCounts(tx, viewer.workspaceId, boundTips, options);
-      const rows = await readPendingItemsByKey(tx, viewer.workspaceId, pageKeys, options.order);
+      const { pageKeys, requestCounts } = await readPendingPageKeysAndCounts(tx, workspaceId, boundTips, options);
+      const rows = await readPendingItemsByKey(tx, workspaceId, pageKeys, options.order);
       return { rows, requestCounts };
     },
     defectsPage(options: {
@@ -655,12 +661,16 @@ export async function readWorkspaceVfQueue(
       afterConfirmed: VfKeysetAfter | null;
       afterReconfirm: VfKeysetAfter | null;
     }) {
-      return readDefectsPage(tx, viewer.workspaceId, boundTips, options);
+      return readDefectsPage(tx, workspaceId, boundTips, options);
     },
     async lastApplies(requestIds: readonly string[]) {
-      const outside = requestIds.find(id => !visibleRequestIds.has(id));
-      if (outside !== undefined) throw new VfQueueScopeError(outside);
-      return readLastApplies(tx, viewer.workspaceId, requestIds);
+      const ids = Array.from(requestIds);
+      for (const id of ids) {
+        if (typeof id !== 'string' || !visibleRequestIds.has(id)) {
+          throw new VfQueueScopeError(String(id));
+        }
+      }
+      return readLastApplies(tx, workspaceId, ids);
     },
   };
 }

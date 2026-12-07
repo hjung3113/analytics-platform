@@ -1166,6 +1166,139 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
+  it('isolates readWorkspaceVfQueue closures from mutated tip elements and viewer.workspaceId (#3725)', async () => {
+    const visibleOpen = await createTarget();
+    const visibleClosed = await createTarget();
+    const deniedOpen = await createTarget();
+    for (const target of [visibleOpen, visibleClosed, deniedOpen]) {
+      await publishViaRepo(target, [makeItem('item-1'), makeItem('item-2')], { revision: 'rev-0' });
+      const decision = await decideItem(target, 'item-1');
+      const followupId = randomUUID();
+      const decisionSetDigest = vfDecisionSetDigest([decision]);
+      await migrate.db.transaction(async tx => {
+        await tx.insert(vfFollowupRequests).values({
+          id: followupId, kind: 'apply', workspaceId, requestId: target.requestId,
+          creationCommandId: randomUUID(), requestedByActorId: reviewer.id, verdictRevision: 'rev-0',
+          creationInput: { requestId: target.requestId, verdictRevision: 'rev-0', kind: 'apply', decisionSetDigest },
+          decisionSetDigest, frozenDecisions: [decision],
+        });
+        await tx.update(vfFollowupRequests).set({
+          state: 'succeeded', attemptNo: 1, workerActorId: reviewer.id, resultDigest: digestA,
+          resultOutcome: 'succeeded',
+          resultResponse: { followupId, attemptNo: 1, state: 'succeeded', resultDigest: digestA },
+          exportDigest: digestA, reportRef: artifact,
+        }).where(eq(vfFollowupRequests.id, followupId));
+      });
+    }
+    await closeRound(visibleClosed.roundId);
+    await sql(`insert into knowledge.object_access_rule
+      (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
+      values ($1,'model',$2,'actor',$3,'deny',$3)`, [workspaceId, deniedOpen.modelId, reviewer.id]);
+
+    const otherWorkspaceId = randomUUID();
+    const viewer = viewerOf({ workspace_id: workspaceId, actor_id: reviewer.id });
+
+    await runtime.db.transaction(async tx => {
+      const allQueue = await readWorkspaceVfQueue(tx, viewer, { openOnly: false });
+      expect(allQueue.tips.map(t => t.requestId).sort()).toEqual([visibleOpen.requestId, visibleClosed.requestId].sort());
+
+      for (const tip of allQueue.tips) {
+        tip.requestId = deniedOpen.requestId;
+        tip.verdictRevision = 'rev-tampered';
+        tip.snapshotDigest = digestB;
+        tip.modelId = deniedOpen.modelId;
+        tip.roundStatus = 'closed';
+        tip.recordedAt.setUTCFullYear(1999);
+      }
+      viewer.workspaceId = otherWorkspaceId;
+
+      const defects = await allQueue.defectsPage({
+        modelId: undefined, periodStartMs: null, anchorMs: Date.now(), order: 'newest', limit: 50,
+        afterConfirmed: null, afterReconfirm: null,
+      });
+      expect(defects.confirmed.map(r => r.item.requestId).sort()).toEqual([visibleOpen.requestId, visibleClosed.requestId].sort());
+      expect(defects.reconfirm).toEqual([]);
+      expect(defects.modelCounts.map(m => m.modelId).sort()).toEqual([visibleOpen.modelId, visibleClosed.modelId].sort());
+
+      const applies = await allQueue.lastApplies([visibleOpen.requestId]);
+      expect(applies.map(a => a.requestId)).toEqual([visibleOpen.requestId]);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+
+    viewer.workspaceId = workspaceId;
+    await runtime.db.transaction(async tx => {
+      const openQueue = await readWorkspaceVfQueue(tx, viewer, { openOnly: true });
+      const tip = defined(openQueue.tips[0]);
+      tip.requestId = deniedOpen.requestId;
+      tip.verdictRevision = 'rev-tampered';
+      tip.snapshotDigest = digestB;
+      tip.recordedAt.setUTCFullYear(1999);
+      viewer.workspaceId = otherWorkspaceId;
+
+      const pending = await openQueue.pendingPage({ order: 'oldest', limit: 50, after: null });
+      expect(pending.rows.map(r => ({ requestId: r.item.requestId, itemId: r.item.itemId }))).toEqual([
+        { requestId: visibleOpen.requestId, itemId: 'item-2' },
+      ]);
+      expect(pending.requestCounts).toEqual([{ requestId: visibleOpen.requestId, pendingCount: 1 }]);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  it('validates a defensive copy of requestIds in lastApplies against sparse holes and post-call mutation (#3725)', async () => {
+    const visibleOpen = await createTarget();
+    const visibleClosed = await createTarget();
+    const deniedOpen = await createTarget();
+    for (const target of [visibleOpen, visibleClosed, deniedOpen]) {
+      await publishViaRepo(target, [makeItem('item-1')], { revision: 'rev-0' });
+      const decision = await decideItem(target, 'item-1');
+      const followupId = randomUUID();
+      const decisionSetDigest = vfDecisionSetDigest([decision]);
+      await migrate.db.transaction(async tx => {
+        await tx.insert(vfFollowupRequests).values({
+          id: followupId, kind: 'apply', workspaceId, requestId: target.requestId,
+          creationCommandId: randomUUID(), requestedByActorId: reviewer.id, verdictRevision: 'rev-0',
+          creationInput: { requestId: target.requestId, verdictRevision: 'rev-0', kind: 'apply', decisionSetDigest },
+          decisionSetDigest, frozenDecisions: [decision],
+        });
+        await tx.update(vfFollowupRequests).set({
+          state: 'succeeded', attemptNo: 1, workerActorId: reviewer.id, resultDigest: digestA,
+          resultOutcome: 'succeeded',
+          resultResponse: { followupId, attemptNo: 1, state: 'succeeded', resultDigest: digestA },
+          exportDigest: digestA, reportRef: artifact,
+        }).where(eq(vfFollowupRequests.id, followupId));
+      });
+    }
+    await closeRound(visibleClosed.roundId);
+    await sql(`insert into knowledge.object_access_rule
+      (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
+      values ($1,'model',$2,'actor',$3,'deny',$3)`, [workspaceId, deniedOpen.modelId, reviewer.id]);
+
+    const viewer = viewerOf({ workspace_id: workspaceId, actor_id: reviewer.id });
+
+    await runtime.db.transaction(async tx => {
+      const allQueue = await readWorkspaceVfQueue(tx, viewer, { openOnly: false });
+
+      const sparseWithDenied = new Array<string>(3);
+      sparseWithDenied[0] = visibleOpen.requestId;
+      sparseWithDenied[2] = deniedOpen.requestId;
+      expect(1 in sparseWithDenied).toBe(false);
+      await expect(allQueue.lastApplies(sparseWithDenied)).rejects.toThrow(VfQueueScopeError);
+
+      const trailingHole = new Array<string>(2);
+      trailingHole[0] = visibleOpen.requestId;
+      expect(1 in trailingHole).toBe(false);
+      await expect(allQueue.lastApplies(trailingHole)).rejects.toThrow(VfQueueScopeError);
+
+      const explicitUndefined = [visibleOpen.requestId, undefined as unknown as string];
+      await expect(allQueue.lastApplies(explicitUndefined)).rejects.toThrow(VfQueueScopeError);
+
+      const callerIds = [visibleOpen.requestId];
+      const pendingApplies = allQueue.lastApplies(callerIds);
+      callerIds[0] = deniedOpen.requestId;
+      callerIds.push(visibleClosed.requestId);
+      const applies = await pendingApplies;
+      expect(applies.map(a => a.requestId)).toEqual([visibleOpen.requestId]);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
   describe('waiting_since single-writer trigger spec (#3727)', () => {
     const rootAt = '2026-11-02T00:00:00.000Z';
     const parentAt = '2026-11-01T00:00:00.000Z';
