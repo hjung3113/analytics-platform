@@ -91,6 +91,16 @@ it('opens the same history and evidence drawer from the unlinked list', async ()
   await userEvent.setup().click(screen.getByRole('button', { name: '근거 1 · sample.log:12' }));
   expect(screen.getByRole('dialog', { name: '근거 위치' })).toHaveTextContent('abc');
 });
+it('requests compact framing for rule results and unlinked opinions with their one-page totals in the header', () => {
+  const { table } = setup();
+  const parts = table.mock.calls.map(([p]) => p);
+  expect(parts.find(p => p.preferenceKey === 'log-lifecycle-rule-results-workbench')).toMatchObject({
+    compact: true, summary: '2건 · 전체 규칙 2건', pagination: null,
+  });
+  expect(parts.find(p => p.preferenceKey === 'log-lifecycle-unlinked-opinions')).toMatchObject({
+    compact: true, summary: '1건', pagination: null,
+  });
+});
 it('keeps the compact result table without opinion UI or reads for opinionCount zero', () => {
   const { read, table } = setup({ opinionCount: 0 });
   expect(screen.queryByRole('combobox', { name: '의견 등급' })).toBeNull();

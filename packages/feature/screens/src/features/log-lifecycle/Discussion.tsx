@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { Button, Checkbox, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { Button, Card, Checkbox, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
 import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
-import { formCopy } from './messages';
+import { formCopy, pageCopy } from './messages';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
@@ -170,11 +170,24 @@ export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, n
   return <ol aria-label={label} className="grid gap-3">{pages.map((cursor, i) => <FeedPage<T, D> key={cursor ?? 'first'} api={api} name={name} params={params} cursor={cursor} last={i === pages.length - 1} select={select} render={render} empty={empty} onMore={next => setCursors(old => old.includes(next) ? old : [...old, next])} onRestart={restart} />)}</ol>;
 }
 /** One page of the Round's issue table; a page answered again is a new snapshot, so the table returns to its first page (C2). */
-export function IssueTablePage({ api, roundId, cursor, onRefresh, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
+export function IssueTablePage({ api, roundId, cursor, onRefresh, pageControls, description, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
   const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}) });
   useRefreshed(query.completedAt, onRefresh);
-  if (cursor && query.status === 'error') return <div className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">다음 페이지를 읽지 못했습니다. 목록이 바뀌었거나 이어 읽기 시간이 지났을 수 있습니다.</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>처음부터 다시 보기</Button></div>;
-  return <ReadView query={query}>{children}</ReadView>;
+  const data = query.data;
+  if (query.status === 'done' && data && (data.rows.length > 0 || cursor || data.nextCursor)) return children(data);
+  const readOutcome = <ReadView query={query}>{() => <p role="status" className="text-xs text-text-secondary">{pageCopy.validationIssuesEmpty}</p>}</ReadView>;
+  const outcome = cursor && query.status !== 'done' ? <div className="grid gap-2">
+    {query.status === 'error' ? <p role="alert" className="text-xs text-text-danger-label">{pageCopy.validationIssuesLaterPageError}</p> : readOutcome}
+    <Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>{pageCopy.validationIssuesRestart}</Button>
+  </div> : readOutcome;
+  return <Card className="min-w-0">
+    <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 px-2 py-1.5">
+      <h2 className="text-sm font-semibold">{pageCopy.validationIssues}</h2>
+      {pageControls}
+    </div>
+    <div className="min-w-0 px-2 pb-2 whitespace-normal wrap-anywhere">{description}</div>
+    <div className="border-t border-border-subtle p-3">{outcome}</div>
+  </Card>;
 }
 function CommentItem({ comment, actorId }: { comment: DiscussionComment; actorId: string }) {
   return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId)} · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? ' · 이전 댓글 정정' : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
@@ -217,7 +230,7 @@ export function IssueDrawer({ api, ui, round, issueId, actorId, canContribute, c
 }
 
 /** Registration without a rule: title and free description (optional expected/actual/repro). Saved → its thread opens. */
-export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<ScreenProps, 'ui'> & { round: RoundDetail; controller: DiscussionController; onClose(): void; onSaved(issueId: string): void }) {
+export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, onSaved }: Pick<ScreenProps, 'ui'> & { round: RoundDetail; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onSaved(issueId: string): void }) {
   const ime = useImeEnterGuard();
   const key = `register:${round.id}`;
   const { draft, result } = controller.slot(key);
@@ -246,7 +259,7 @@ export function IssueRegister({ ui, round, controller, onClose, onSaved }: Pick<
     <WriteFeedback controller={controller} slotKey={key} />
     <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>닫기</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? '저장 중…' : '항목 등록'}</Button></div>
   </form>;
-  return ui.drawer({ title: '항목 등록', subtitle: `Round ${round.seq}`, body, requestClose: onClose });
+  return ui.drawer({ title: '항목 등록', subtitle: `Round ${round.seq}`, body, requestClose: onClose, returnFocusRef });
 }
 
 /**

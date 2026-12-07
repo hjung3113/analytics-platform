@@ -21,8 +21,11 @@ export type Collapsible = typeof COLLAPSE_ORDER[number];
 /** Toolbar width (px) below which the control at the same index of COLLAPSE_ORDER is in `⋯`: wide panes keep everything, a 220px board cell keeps only the title and `⋯`. */
 export const COLLAPSE_BELOW: Record<Collapsible, number> = { copy: 640, group: 520, size: 470, columns: 420, export: 300 };
 
-/** What is in `⋯` at this toolbar width; an unmeasured width (null) collapses nothing. */
-export function collapsedControls(width: number | null): ReadonlySet<Collapsible> {
+const allControls = new Set(COLLAPSE_ORDER);
+
+/** What is in `⋯` at this toolbar width; compact frames collapse every action at any width. */
+export function collapsedControls(width: number | null, { compact }: { compact?: boolean } = {}): ReadonlySet<Collapsible> {
+  if (compact) return allControls;
   if (width === null || width <= 0) return new Set();
   return new Set(COLLAPSE_ORDER.filter(key => width < COLLAPSE_BELOW[key]));
 }
@@ -109,11 +112,11 @@ export function TableSizeSubmenu({ value, onChange }: { lang: Lang; value: Table
 }
 
 /** `⋯`: the controls that no longer fit, as menu items in toolbar order. Rendered only when something collapsed. */
-export function MoreMenu({ children, onCloseAutoFocus, triggerRef }: { lang: Lang; children: ReactNode; onCloseAutoFocus?: (event: Event) => void; triggerRef?: Ref<HTMLButtonElement> }) {
+export function MoreMenu({ children, onCloseAutoFocus, triggerRef, compact }: { lang: Lang; children: ReactNode; onCloseAutoFocus?: (event: Event) => void; triggerRef?: Ref<HTMLButtonElement>; compact?: boolean }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button ref={triggerRef} variant="secondary" size="toolbar" data-table-more aria-label={m('tableMore')}><MoreHorizontal className="size-3.5" aria-hidden /></Button>
+      <Button ref={triggerRef} variant="secondary" size="toolbar" data-table-more aria-label={m(compact ? 'tableSettings' : 'tableMore')}><MoreHorizontal className="size-3.5" aria-hidden /></Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="min-w-48" onCloseAutoFocus={onCloseAutoFocus}>{children}</DropdownMenuContent>
   </DropdownMenu>;
@@ -155,9 +158,11 @@ type TableToolbarProps<T> = {
   className: string;
   children: ReactNode;
   summary: ReactNode;
+  pageControls: ReactNode;
   merged: boolean;
   controlsRef?: Ref<HTMLDivElement>;
   overflow: ReadonlySet<Collapsible>;
+  compact?: boolean;
   columns: Omit<ColumnsPopoverProps<T>, 'columnsIn' | 'moreMenu' | 'moreButton' | 'columnsOutside'>;
   groupColumns: GroupOption[];
   groupBy: string | null;
@@ -179,7 +184,7 @@ type TableToolbarProps<T> = {
 };
 
 export function TableToolbar<T>({
-  visible, toolbarRef, className, children, summary, merged, controlsRef, overflow, columns,
+  visible, toolbarRef, className, children, summary, pageControls, merged, controlsRef, overflow, compact, columns,
   groupColumns, groupBy, changeGroup, tableSize, setTableSize, canExport, exporting, copying,
   exportNote, copyNote, selectedCount, copySelectionCount, allSelected, filteredCount, runExport, runCopy, onExportOpenChange,
 }: TableToolbarProps<T>) {
@@ -222,7 +227,7 @@ export function TableToolbar<T>({
       {exportItems('filtered', filteredCount)}
     </DropdownMenuGroup>
   </>;
-  const moreMenu = hasMore ? <MoreMenu lang={lang} triggerRef={moreButton} onCloseAutoFocus={event => {
+  const moreMenu = hasMore ? <MoreMenu lang={lang} compact={compact} triggerRef={moreButton} onCloseAutoFocus={event => {
     // 「컬럼」 chosen in `⋯`: the popover opens after the menu closed, so the menu's focus return does not take focus from it.
     if (!openColumnsAfterMenu.current) return;
     openColumnsAfterMenu.current = false;
@@ -274,7 +279,7 @@ export function TableToolbar<T>({
       {children}
       <div className={cn('flex items-center gap-2', merged ? 'ml-auto min-w-0 max-w-full flex-wrap justify-end' : 'shrink-0')}>
         {summary}
-        {controlsRef ? <div ref={controlsRef} data-table-controls className="flex shrink-0 items-center gap-2">{toolbarActions}</div> : toolbarActions}
+        {controlsRef ? <div ref={controlsRef} data-table-controls className={cn('flex shrink-0 items-center gap-2', pageControls && 'max-w-full flex-wrap justify-end')}>{pageControls}{toolbarActions}</div> : toolbarActions}
       </div>
     </div>}
   </ColumnsPopoverStateProvider>;

@@ -34,6 +34,7 @@ type DetailDrawerProps = {
   focusOnOpen?: boolean;
   /** Close this drawer when another registrant takes the detail slot. */
   closeOnSuperseded?: boolean;
+  /** Focus return target. If the opener becomes unavailable, the drawer checks the ref again when it closes. */
   returnFocusRef?: RefObject<HTMLElement | null>;
   /** Restore a trigger that can move or remount. Return false to use the normal drawer fallback. */
   returnFocus?: () => boolean;
@@ -152,6 +153,13 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
   useLayoutEffect(() => {
     if (firstOpener.current === undefined) firstOpener.current = document.activeElement as HTMLElement | null;
     const opener = returnFocusRef?.current ?? firstOpener.current;
+    const available = (element: HTMLElement | null): element is HTMLElement => !!element?.isConnected
+      && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"]');
+    const restoreFocus = () => {
+      if (returnFocusLatest.current?.()) return;
+      const target = available(opener) ? opener : returnFocusRef?.current ?? null;
+      detailFocusFallback(target, paneId, available)?.focus({ preventScroll: true });
+    };
     // Arrival with focus= leaves the title focused (§26). Same-screen open still moves here.
     // No provider means a locally mounted drawer, which still claims the close button.
     const claim = (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current;
@@ -173,11 +181,6 @@ function DetailContent({ identity, focusOnOpen, superseded, id: recordId, title,
       const explicitReturn = returnFocusRef !== undefined || returnFocusLatest.current !== undefined;
       const restore = inside || focusInside.current || (claim && (document.activeElement === document.body || explicitReturn));
       if (!restore) return;
-      const available = (element: HTMLElement | null): element is HTMLElement => !!element?.isConnected
-        && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"]');
-      const restoreFocus = () => {
-        if (!returnFocusLatest.current?.()) detailFocusFallback(opener, paneId, available)?.focus({ preventScroll: true });
-      };
       const restoreIfUnclaimed = () => {
         const unclaimed = document.activeElement === document.body || document.activeElement === null;
         if (unclaimed && ownsFocusReturn()) restoreFocus();

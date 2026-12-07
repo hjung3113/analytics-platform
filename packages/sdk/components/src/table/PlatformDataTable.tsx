@@ -163,6 +163,10 @@ type TableBaseProps<T> = {
   title: ReactNode;
   /** The page already shows the title: keep h2 screen-reader only; without quick search merge filters/results into the toolbar. Panels keep their existing layout. Default false. */
   hideTitle?: boolean;
+  /** Compact frame. Share the title and result summary band, group table actions under Table settings, and omit the built-in pager for a single page. With externalPagination, the caller supplies controls only when navigation is available. Default false. */
+  compact?: boolean;
+  /** Visible description below the compact toolbar and before the table body. Wraps as needed. Omit to keep the existing frame. Ignored outside compact mode. */
+  compactDescription?: ReactNode;
   /** The page supplies the toolbar, result summary and column visibility. Unspecified columns are visible. */
   pageOwnedToolbar?: { columnVisibility?: Readonly<Record<string, boolean>> };
   /** Controlled selection. Providing onSelectCell enables grid navigation for displayed data cells. */
@@ -192,8 +196,9 @@ type TableBaseProps<T> = {
   search?: ReactNode;
   /**
    * Page controls slot (06 §15, #2299): screen keys outside the table filter model (a view switch, a range) placed in the toolbar line —
-   * after the quick search in two bands, before the filter line in the merged band. Column conditions stay in `filterFields` (ADR-0105).
-   * No width cap; the controls wrap. Does not change when the band merges. Default: none.
+   * after the quick search in two bands, before the filter line in the merged band. A compact frame with a visible title places
+   * these page controls or actions between the result summary and Table settings. Column conditions stay in `filterFields` (ADR-0105).
+   * The controls wrap. Default: none.
    */
   pageControls?: ReactNode;
   rowAction?: (row: T, context: { compact: boolean }) => ReactNode;
@@ -321,12 +326,15 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const embedded = useEmbeddedChrome();
   // #2310: every table outside a workspace panel is one band when it fits — [title ⓘ][search][page controls][filters] … [count · trust][controls].
   // A titled or searchable table falls back to its two bands when the measured lead, page controls, filter basis, count and controls do not fit
-  // (`mergeToolbar` below); a hidden title without search always merges (R2, #1234). Workspace panels keep two bands.
-  const canMerge = !inPanel && !p.pageOwnedToolbar;
-  const alwaysMerge = canMerge && !!p.hideTitle && !p.search;
+  // (`mergeToolbar` below); a hidden title without search always merges (R2, #1234). Workspace panels keep two bands unless compact is on.
+  const canMerge = (!inPanel || !!p.compact) && !p.pageOwnedToolbar;
+  const descriptionByCount = canMerge && !!p.hideTitle && !p.search;
+  const alwaysMerge = canMerge && (!!p.compact || descriptionByCount);
   // The visible title and the quick search lead the band; a hidden title keeps ⓘ beside the result count (R2).
   const titleShown = !inPanel && !p.hideTitle;
-  const hasLead = canMerge && !alwaysMerge;
+  const hasLead = canMerge && !descriptionByCount;
+  const pageControlsOnRight = !!p.compact && titleShown;
+  const hasLeftPageControls = !!p.pageControls && !pageControlsOnRight;
   const { route, toast } = usePlatform();
   const { screenMode } = useHostPlatform();
   // §15: a workspace panel or board pane body scrolls too, so the row area chains the wheel outward at its edge; flow pages and drawers contain it.
@@ -350,10 +358,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const toolbar = useElementSize();
   // Lead, controls, page controls and count keep their own widths in both layouts, so the band choice cannot feed back into its input.
   const toolbarControls = useElementSize(canMerge);
-  const pageControls = useElementSize(canMerge && !!p.pageControls);
+  const pageControls = useElementSize(canMerge && hasLeftPageControls);
   const lead = useElementSize(hasLead);
   // P10 measures the whole toolbar content box, including the merged filter/result band; thresholds and order stay unchanged.
-  const overflow = collapsedControls(toolbar.width);
+  const overflow = collapsedControls(toolbar.width, { compact: p.compact });
   const countSpan = useElementSize();
   const refreshSpan = useElementSize();
   const probe = useCommittedElementSize();
@@ -417,7 +425,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     toolbar: toolbar.width, controls: toolbarControls.width, pageControls: pageControls.width, lead: lead.width,
     count: countSpan.width, status: statusLine.width, probe: shown?.trust ? probe.width : null, refresh: refreshSpan.width,
   }, {
-    canMerge, alwaysMerge, hasLead, hasPageControls: !!p.pageControls, hasSubtitle: !!p.subtitle,
+    canMerge, alwaysMerge, hasLead, hasPageControls: hasLeftPageControls, hasSubtitle: descriptionByCount && !!p.subtitle,
     hasFilters: filterFields.length > 0, refreshing,
   });
   // The table's result joins the page's OutcomeScope like a QueryView does; the toolbar <h2> already names it, so the grouped state hides the name line (§306).
@@ -564,7 +572,14 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     view.change({ page: 0 }, 'reset');
   };
   const toggleGroup = (key: string) => setCollapsed(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
-  const pager = useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId });
+  const [compactPagerShown, setCompactPagerShown] = useState(false);
+  // A new Context can clear the page count while a read is pending. Keep the pager mounted until focus can move on settle.
+  const showCompactPager = !!p.compact && !p.externalPagination && (pageCount > 1 || (loading && compactPagerShown));
+  if (compactPagerShown !== showCompactPager) setCompactPagerShown(showCompactPager);
+  const showPager = p.externalPagination
+    ? p.externalPagination.controls != null || (!p.compact && !p.pageOwnedToolbar)
+    : !p.compact || showCompactPager;
+  const pager = useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId, showPager });
 
   const columnLayout = useColumnGroupLayout({ table, model: columnGroups, sizing: preferences.sizing, fitWidth: fit.width, columnDividers: p.columnDividers, preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
   const { displayedSize } = columnLayout;
@@ -589,17 +604,24 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // No `ok` result yet (new Context loading, refused page): the count is unknown, so the group label says “필터 결과 전체” with no number.
   const filteredCount = shown?.outcome === 'ok' ? data.total : null;
   const descriptionId = `${columnPrefsId}-description`;
-  const filterLine = filterFields.length > 0 && <div className={cn('min-w-0 flex-1', mergeToolbar && hasLead ? 'basis-40' : (!mergeToolbar || !!p.pageControls) && 'basis-80')}><FilterLine fields={filterFields} filters={columnFilters.filters} lang={lang} dropped={droppedNote.dropped} onChange={droppedNote.change} onClear={() => { columnFilters.clear(); droppedNote.reset(); }} limit={columnFilters.limit} check={p.urlState?.validate} /></div>;
-  const resultCount = <span ref={countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && 'ml-auto')}>{!shown || (loading && outOfRange) ? t('loading')
-        : !success ? '—'
-        : p.externalPagination ? p.externalPagination.summary
-        : outOfRange
-          ? m('tableSummaryOutOfRange', { total: formatNumber(data.total, lang), pages: pageCount })
-          : m('tableSummaryPage', { total: formatNumber(data.total, lang), page: shownPage + 1, pages: pageCount })}</span>;
+  const filterLine = filterFields.length > 0 && <div className={cn('min-w-0 flex-1', mergeToolbar && hasLead ? 'basis-40' : (!mergeToolbar || hasLeftPageControls) && 'basis-80')}><FilterLine fields={filterFields} filters={columnFilters.filters} lang={lang} dropped={droppedNote.dropped} onChange={droppedNote.change} onClear={() => { columnFilters.clear(); droppedNote.reset(); }} limit={columnFilters.limit} check={p.urlState?.validate} /></div>;
+  const pageControlsNode = p.pageControls && <div ref={pageControlsOnRight ? undefined : pageControls.ref} data-table-page-controls className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{p.pageControls}</div>;
+  let resultSummary: ReactNode = t('loading');
+  if (shown && !(loading && outOfRange)) {
+    if (!success) resultSummary = '—';
+    else if (p.externalPagination) resultSummary = p.externalPagination.summary;
+    else {
+      const total = formatNumber(data.total, lang);
+      if (p.compact && pageCount === 1) resultSummary = m('tableSummaryCount', { total });
+      else if (outOfRange) resultSummary = m('tableSummaryOutOfRange', { total, pages: pageCount });
+      else resultSummary = m('tableSummaryPage', { total, page: shownPage + 1, pages: pageCount });
+    }
+  }
+  const resultCount = <span ref={countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && 'ml-auto')}>{resultSummary}</span>;
   const resultLine = (
     <div ref={statusLine.ref} data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')} aria-live={groupedOutcome ? 'off' : 'polite'}>
       {!mergeToolbar && filterLine}
-      {alwaysMerge ? <span className="inline-flex items-center gap-2"><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCount}</span> : resultCount}
+      {descriptionByCount ? <span className="inline-flex items-center gap-2"><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCount}</span> : resultCount}
       <span className="relative flex min-w-0 flex-wrap items-center gap-2">
         {/* Measure the same label before and during refresh, so showing it does not schedule a width update. */}
         <span ref={refreshSpan.ref} aria-hidden={!refreshing || undefined} role={refreshing && !groupedOutcome ? 'status' : undefined}
@@ -621,10 +643,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
 
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
     {p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
-    {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels retain two bands. */}
-    <TableToolbar visible={!p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', embedded ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
-      summary={mergeToolbar && resultLine} merged={mergeToolbar} controlsRef={canMerge ? toolbarControls.ref : undefined}
-      overflow={overflow} groupColumns={groupColumns} groupBy={groupBy} changeGroup={changeGroup}
+    {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels use two bands by default. */}
+    <TableToolbar visible={!p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', (embedded || p.compact) ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
+      summary={mergeToolbar && resultLine} pageControls={pageControlsOnRight && pageControlsNode} merged={mergeToolbar} controlsRef={canMerge ? toolbarControls.ref : undefined}
+      overflow={overflow} compact={p.compact} groupColumns={groupColumns} groupBy={groupBy} changeGroup={changeGroup}
       tableSize={tableSize} setTableSize={setTableSize}
       columns={{
         table, columns: p.columns, sourceColumns: source.columns, columnGroups: p.columnGroups, declaredGroups: props.columnGroups,
@@ -636,7 +658,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       selectedCount={selectedCount} copySelectionCount={selectedIds.length} allSelected={!!selectionState.all} filteredCount={filteredCount}
       runExport={runExport} runCopy={runCopy} onExportOpenChange={open => setOverlayOpen(o => ({ ...o, export: open }))}>
       {/* With page controls the merged left group wraps: the filters (basis 320) drop under the controls instead of shrinking to nothing. */}
-      <div className={cn('flex min-w-0 flex-1 items-center gap-2', mergeToolbar && (p.pageControls || hasLead) && 'flex-wrap', mergeToolbar && (leftBasis !== null ? 'basis-(--ap-table-left-basis)' : filterFields.length > 0 ? 'basis-80' : !p.pageControls && !hasLead && 'sr-only'))}
+      <div className={cn('flex min-w-0 flex-1 items-center gap-2', mergeToolbar && (hasLeftPageControls || hasLead) && 'flex-wrap', mergeToolbar && (leftBasis !== null ? 'basis-(--ap-table-left-basis)' : filterFields.length > 0 ? 'basis-80' : !hasLeftPageControls && !hasLead && 'sr-only'))}
         style={leftBasis === null ? undefined : { '--ap-table-left-basis': `${leftBasis}px` } as CSSProperties}>
         {/* The lead keeps one shape (title ⓘ, fixed-width search) in both layouts so its measured width does not depend on the band choice. */}
         {hasLead
@@ -646,12 +668,15 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
             </div>
           : <ToolbarTitle title={p.title} subtitle={mergeToolbar ? undefined : p.subtitle} srOnly={inPanel || !!p.hideTitle} lang={lang} descriptionId={descriptionId} />}
         {!hasLead && p.search && <div data-table-search className="min-w-0 max-w-xs flex-1">{p.search}</div>}
-        {p.pageControls && <div ref={pageControls.ref} data-table-page-controls className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{p.pageControls}</div>}
+        {!pageControlsOnRight && pageControlsNode}
         {mergeToolbar && filterLine}
       </div>
     </TableToolbar>
 
     {!p.pageOwnedToolbar && !mergeToolbar && resultLine}
+
+    {p.compact && p.compactDescription != null && typeof p.compactDescription !== 'boolean' &&
+      <div className="min-w-0 shrink-0 px-2 pb-2 whitespace-normal wrap-anywhere">{p.compactDescription}</div>}
 
     <SelectAllBar lang={lang} pageRows={data.rows.length} total={data.total} offer={selectionState.offerAll} all={selectionState.all} excluded={selectionState.excludedIds.length} onSelectAll={selectionState.selectAll} onClear={clearSelection} />
 
@@ -679,8 +704,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       groupResize={groupResize} setGroupWidth={setGroupWidth} filterFields={filterFields}
       columnFilters={columnFilters} droppedNote={droppedNote} />
 
-    <TablePager pager={pager} pageOwnedToolbar={!!p.pageOwnedToolbar} externalPagination={p.externalPagination} fill={p.fill}
-      loading={loading} effectivePage={effectivePage} onPageChange={page => view.change({ page }, 'user')} />
+    {showPager && <TablePager pager={pager} externalPagination={p.externalPagination} fill={p.fill}
+      loading={loading} effectivePage={effectivePage} onPageChange={page => view.change({ page }, 'user')} />}
   </section>;
   return hasOutputs ? <TableAnalysisOutputs columns={outputColumns}>{tableSection}</TableAnalysisOutputs> : tableSection;
 }
