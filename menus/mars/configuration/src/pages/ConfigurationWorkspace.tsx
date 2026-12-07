@@ -143,8 +143,9 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
   const { pageParam, resolveLink, setPage, session, revision, global } = usePlatform();
   const context = useQueryContext();
   const m = useMessages(MESSAGES);
+  const workspaceRoot = useRef<HTMLDivElement>(null);
   const matrixRoot = useRef<HTMLDivElement>(null);
-  const returnHwTrendFocus = useRef(false);
+  const returningFrom = useRef<'hw-time' | 'configuration' | null>(null);
   const hwKey = pageParam(HW_TREND_ITEM_KEY);
   // Both slots follow the URL target. A saved graph or a close while comparing controls which slots use it.
   const target = hwKey === HW_TREND_CLOSED ? null : hwKey ?? itemId;
@@ -169,17 +170,18 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `linkedReveal` is rebuilt each render; its seq and `reveal` identify it.
   }, [linkedReveal?.seq, reveal]);
   useEffect(() => {
-    if (hwItem !== null || !returnHwTrendFocus.current) return;
+    const closing = returningFrom.current;
+    if (closing === null || (closing === 'hw-time' ? hwItem !== null : itemId !== null)) return;
     const root = matrixRoot.current;
     const selected = root?.querySelector<HTMLElement>('[role="gridcell"][aria-selected="true"]');
     if (selected && !selected.closest('[hidden], [inert], [aria-hidden="true"]')
       && (typeof selected.checkVisibility !== 'function' || selected.checkVisibility({ visibilityProperty: true }))) {
       selected.focus();
     } else {
-      focusPageFallback(root);
+      focusPageFallback(root ?? workspaceRoot.current);
     }
-    returnHwTrendFocus.current = false;
-  }, [hwItem]);
+    returningFrom.current = null;
+  }, [hwItem, itemId]);
 
   function openTrend(id: string, linkedMotion?: LinkedMotion | null) {
     hwPanels.openOriginal();
@@ -187,18 +189,19 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
     setReveal(current => ({ panelId: trend.id, itemId: id, seq: (current?.seq ?? 0) + 1, restoreHidden: true, restoreLinked: Boolean(linkedMotion) }));
   }
   function closeTrend() {
-    setExplained(null);
+    returningFrom.current = 'configuration';
+    setExplained(current => current === trend.id ? null : current);
     const keepTarget = comparison !== null || (values && verdict.allowed);
     setPage({ [TREND_ITEM_KEY]: null, [HW_TREND_ITEM_KEY]: keepTarget ? mappingItem : null });
   }
   function followSelection(id: string, linkedMotion?: LinkedMotion | null) {
     // The matrix reports a selection on focus. Returning focus after close must keep the comparison's target.
-    if (returnHwTrendFocus.current || (!originalOpen && !comparison) || mappingItem === id || verdict.reason?.kind === 'not-registered') return;
+    if (returningFrom.current !== null || (!originalOpen && !comparison) || mappingItem === id || verdict.reason?.kind === 'not-registered') return;
     const unlinked = itemId || comparison ? HW_TREND_CLOSED : null;
     setPage({ [HW_TREND_ITEM_KEY]: linkedMotion ? id : unlinked }, { replace: true });
   }
   function closeHwTrend() {
-    returnHwTrendFocus.current = true;
+    returningFrom.current = 'hw-time';
     hwPanels.closeOriginal();
     setPage({ [HW_TREND_ITEM_KEY]: comparison ? target : itemId && HW_TREND_CLOSED });
   }
@@ -287,7 +290,7 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
     setReveal(current => ({ panelId, itemId: hwItem, seq: (current?.seq ?? 0) + 1, restoreHidden: true }));
     return panelId;
   }
-  return <PanelWorkspace panels={panels} presets={PRESETS} initialPreset="comparison" initialMode="stack" compactBelow={0}
+  return <div ref={workspaceRoot} className="contents"><PanelWorkspace panels={panels} presets={PRESETS} initialPreset="comparison" initialMode="stack" compactBelow={0}
     persistKey="configuration-analysis" label={MESSAGES.conditions} revealRequest={linkedReveal ?? reveal}
     analysisPanelAddition={addPeriod ? {
       items: [{ id: HW_TIME_PANEL_ID, title: MESSAGES.hwTimeTrend, again: 'hold', slots: [HW_TIME_PANEL_ID, HW_TIME_COMPARISON_ID] }],
@@ -296,5 +299,5 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
       toolbarDraft: () => ({ source: HW_TIME_TREND, inputs: { [COMPARISON_OPTIONS.holdTime.key]: { shape: 'range', from: addPeriod.from, to: addPeriod.to } } }),
       onAdd: addHwTime,
     } : undefined}
-    panelMenuItems={id => id === HW_TIME_PANEL_ID || id === HW_TIME_COMPARISON_ID ? [] : [{ id: 'recipe', label: PANEL_RECIPE_ITEM, onSelect: () => setExplained(id) }]} />;
+    panelMenuItems={id => id === HW_TIME_PANEL_ID || id === HW_TIME_COMPARISON_ID ? [] : [{ id: 'recipe', label: PANEL_RECIPE_ITEM, onSelect: () => setExplained(id) }]} /></div>;
 }

@@ -143,6 +143,7 @@ export function returnToGroupMenu(trigger: HTMLElement, layout: Element, panelId
   const menu = shown(trigger) ? trigger : groupMenu(layout, panelId);
   if (!shown(menu)) return false;
   programmaticFocus(() => { menu.focus({ preventScroll: true }); });
+  if (document.activeElement !== menu) return false;
   menuClaims.get(layout)?.release();
   // The engine's own focus moves and focus on this group's (new) menu keep the claim.
   const onFocus = (event: FocusEvent) => {

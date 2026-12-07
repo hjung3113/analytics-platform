@@ -6,7 +6,7 @@ import { formatQuerySummary, summaryPreset } from '../filters/querySummary';
 import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExtension } from '../filters/QueryBarExtension';
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
-import { WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
+import { focusQueryRowFallback, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { isInlineEditor, usePageExtension, type PageExtensionSurface } from './usePageExtension';
 import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
 import { createPortal } from 'react-dom';
@@ -23,6 +23,7 @@ import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '..
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
 import { type HeaderYield, nextHeaderYield, openHeaderYield } from './headerYield';
 import { drillDestinationOf, focusPageFallback } from '../state/pageFocus';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../StateView';
@@ -277,6 +278,12 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   useLayoutEffect(() => { measureRef.current(); }, [headerYield, shareArrival]);
   const arrivalTargetRef = useRef(arrivalTarget);
   useLayoutEffect(() => { arrivalTargetRef.current = arrivalTarget; });
+  function focusPageDestination(target: HTMLElement) {
+    programmaticHeadingFocus.current = target === heading.current;
+    if (programmaticHeadingFocus.current) setHeadingTooltipOpen(false);
+    try { target.focus({ preventScroll: true }); }
+    finally { programmaticHeadingFocus.current = false; }
+  }
   // A palette selection remains pending until Dialog's close autofocus completes; the hook reads it again then.
   useArrivalFocus(request => {
     // A pane takes no automatic arrival focus; its explicit drill/return requests still land inside the pane.
@@ -285,11 +292,16 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     const registered = request === 'drill' ? null : arrivalTargetRef.current?.();
     const target = currentStep ?? (registered?.isConnected ? registered : null) ?? heading.current;
     if (!target) { if (inPane) focusPageFallback(root.current); return; }
-    programmaticHeadingFocus.current = target === heading.current;
-    if (programmaticHeadingFocus.current) setHeadingTooltipOpen(false);
-    try { target.focus({ preventScroll: true }); }
-    finally { programmaticHeadingFocus.current = false; }
+    focusPageDestination(target);
   }, { rereadKey: url });
+  // If contextExtension unmounts while focus is inside its portaled controls, keep focus in the query row or page fallback (#3684).
+  const watchExtensionContent = useDetachFocusFallback(() => focusQueryRowFallback(root.current));
+  // If the favorite button disappears while focused, keep focus on the adjacent heading without opening its tooltip (#3684).
+  const watchFavoriteButton = useDetachFocusFallback(() => {
+    const target = heading.current;
+    if (target?.isConnected) focusPageDestination(target);
+    else focusPageFallback(root.current);
+  });
   const menu = route!.menu;
   // `분석 보드에 열기…` (docs/16 §6): the app's slot item, only on the main screen of a menu that declares board support and the user can open.
   const boardEntry = !inPane && menu.features.board === true && canOpen(menu.id) ? slots.boardEntry : null;
@@ -435,7 +447,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
           }}><TooltipTrigger asChild>
             <h1 ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className="min-w-28 shrink truncate t-section-title text-text-primary">{titleResolved}</h1>
           </TooltipTrigger><TooltipContent>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>
-          {favoriteTarget && <button type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
+          {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
             aria-label={isFavorite ? t('removeFavorite') : t('addFavorite')} title={isFavorite ? t('removeFavorite') : t('addFavorite')}
             className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
             <Star className={cn('size-3.5', isFavorite && 'fill-accent-warn text-accent-warn')} aria-hidden />
@@ -481,7 +493,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       <WorkspacePageFilterSummaryContext.Provider value={contextLineReady ? publishSummary : null}>
         <PageFilterExpandedContext.Provider value={extensionSurface === 'head' || extensionSurface === 'line' || isInlineEditor(pageExtension.state)}>
           <TransientOverlayScope active={pageExtension.overlayActive}>
-            <div className="contents" onFocusCapture={pageExtension.recordInteraction} onPointerDownCapture={pageExtension.recordInteraction}>{contextExtension}</div>
+            <div ref={watchExtensionContent} className="contents" onFocusCapture={pageExtension.recordInteraction} onPointerDownCapture={pageExtension.recordInteraction}>{contextExtension}</div>
           </TransientOverlayScope>
         </PageFilterExpandedContext.Provider>
       </WorkspacePageFilterSummaryContext.Provider>,

@@ -15,7 +15,7 @@ interface DetailPanelSlot {
   setHost: (host: HTMLElement | null) => void;
   /** The shell reports another visible right-hand surface (the VOC drawer) so in-memory expansion can serve it too. */
   setSurfaceVisible: (visible: boolean) => void;
-  register: (key: string, onSuperseded: (winner: string, sameScope: boolean) => void, paused?: boolean, localExpansion?: boolean, scope?: () => string | undefined) => () => void;
+  register: (key: string, onSuperseded: (winner: string, sameScope: boolean) => void, paused: boolean, localExpansion: boolean, scope: () => string | undefined) => (removed: boolean) => void;
   /** Brings a listed registrant in front as a new takeover; nothing when it is already in front, paused or not listed (#3662). */
   reveal: (key: string) => void;
 }
@@ -67,17 +67,65 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
   const pausedRef = useRef(new Set<string>());
   const [pausedKeys, setPausedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const syncPaused = useCallback(() => setPausedKeys(new Set(pausedRef.current)), []);
-  const unregister = useCallback((key: string) => {
+  // A closed registrant is a content registrant whose node is `null`: it wins the slot but renders nothing.
+  const open = activeKey !== undefined && contents.get(activeKey) !== null && !pausedKeys.has(activeKey);
+  const committedPortals = useRef(new Set<string>());
+  // The dock host is the private event boundary between the slot and portaled drawer bodies.
+  // Only the exposed registrant can claim the outgoing body's focus return, once.
+  const focusHandover = useRef<{
+    recipient: string;
+    destination: { close: HTMLButtonElement | null } | null;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!host) return;
+    function offer(event: Event) {
+      const handover = focusHandover.current;
+      if (handover && !handover.destination) handover.destination = (event as CustomEvent<{ close: HTMLButtonElement | null }>).detail;
+    }
+    function claim(event: Event) {
+      const handover = focusHandover.current;
+      if (!handover?.destination || handover.recipient !== keys.current.at(-1)) return;
+      handover.destination.close = (event as CustomEvent<HTMLButtonElement>).detail;
+      focusHandover.current = null;
+      event.preventDefault();
+    }
+    host.addEventListener('platform:detail-offer-focus-return', offer);
+    host.addEventListener('platform:detail-claim-focus-return', claim);
+    return () => {
+      host.removeEventListener('platform:detail-offer-focus-return', offer);
+      host.removeEventListener('platform:detail-claim-focus-return', claim);
+    };
+  }, [host]);
+  useLayoutEffect(() => {
+    // Registration can batch multiple takeovers before any of their bodies commit.
+    if (host && open && activeKey !== undefined && portals.current.has(activeKey)) {
+      committedPortals.current.add(activeKey);
+    }
+    // A returning body claims during its layout setup below this provider. Expire unused offers
+    // after that commit so a body that appears later cannot inherit an old close.
+    if (focusHandover.current?.recipient === activeKey) focusHandover.current = null;
+  }, [activeKey, host, open]);
+  const unregister = useCallback((key: string, removed = false) => {
+    const wasInFront = keys.current.at(-1) === key && !pausedRef.current.has(key);
     portals.current.delete(key);
+    if (removed) committedPortals.current.delete(key);
     setLocalKeys(previous => { if (!previous.has(key)) return previous; const next = new Set(previous); next.delete(key); return next; });
     if (pausedRef.current.delete(key)) syncPaused();
     keys.current = keys.current.filter(existing => existing !== key);
+    const next = keys.current.at(-1);
+    if (wasInFront || focusHandover.current?.recipient === key) {
+      focusHandover.current = removed && wasInFront && next !== undefined
+        && committedPortals.current.has(next) && !pausedRef.current.has(next)
+        ? { recipient: next, destination: null }
+        : null;
+    }
     // The registrant back in front resumes; it is no longer part of a handoff chain.
     handedOff.current = handedOff.current.filter(existing => existing !== key && existing !== keys.current.at(-1));
-    setActiveKey(keys.current.at(-1));
+    setActiveKey(next);
   }, [syncPaused]);
   // Puts a registrant (new, or listed and revealed) in front and tells the one it displaces.
   const bringToFront = useCallback((key: string, visible: boolean, scope?: string) => {
+    focusHandover.current = null;
     if (visible) setActivation(count => count + 1);
     const outgoing = keys.current.at(-1);
     warnOnOverlap(keys.current.length);
@@ -112,11 +160,11 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
     }
     bringToFront(key, visible, scope);
   }, [syncPaused, bringToFront]);
-  const register = useCallback((key: string, onSuperseded: (winner: string, sameScope: boolean) => void, paused = false, localExpansion = false, scope: () => string | undefined = () => undefined) => {
+  const register = useCallback<DetailPanelSlot['register']>((key, onSuperseded, paused, localExpansion, scope) => {
     if (localExpansion) setLocalKeys(previous => new Set(previous).add(key));
     portals.current.set(key, { notify: onSuperseded, scope });
     takeSlot(key, true, paused, scope());
-    return () => unregister(key);
+    return removed => unregister(key, removed);
   }, [takeSlot, unregister]);
   // Decided against the list at request time: a registrant already in front (or back in front in this same commit) stays as it is.
   const reveal = useCallback((key: string) => {
@@ -161,8 +209,6 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
       if (!paused && keys.current.at(-1) === key && (portals.current.has(key) || shown.current.get(key) === true)) setActivation(count => count + 1);
     },
   }), [takeSlot, unregister, syncPaused]);
-  // A closed registrant is a content registrant whose node is `null`: it wins the slot but renders nothing.
-  const open = activeKey !== undefined && contents.get(activeKey) !== null && !pausedKeys.has(activeKey);
   const [localExpanded, setLocalExpanded] = useState(false);
   // In-memory expansion serves any visible surface the shell reports (the VOC drawer registers no detail), not only an open detail.
   const [surfaceVisible, setSurfaceVisible] = useState(false);
@@ -248,7 +294,13 @@ export function useDetailPanelSlot(options?: {
   useInsertionEffect(() => { scope.current = options?.scope; });
   const readScope = useCallback(() => scope.current, []);
   // Register before paint so a deep link does not briefly show a full-width main without its detail.
-  useLayoutEffect(() => register?.(key, supersede, pausedAtRegister.current, localExpansion, readScope), [register, key, supersede, localExpansion, readScope]);
+  const removed = useRef(false);
+  // Insertion effects are not replayed by StrictMode. Only a real removal can offer focus return.
+  useInsertionEffect(() => () => { removed.current = true; }, []);
+  useLayoutEffect(() => {
+    const unregister = register?.(key, supersede, pausedAtRegister.current, localExpansion, readScope);
+    return () => { unregister?.(removed.current); };
+  }, [register, key, supersede, localExpansion, readScope]);
   // `reveal`: the slot decides at request time whether this registrant is already in front.
   const slotReveal = slot?.reveal;
   const reveal = options?.reveal;

@@ -30,11 +30,13 @@ const option = { series: [{ id: 'a', type: 'line', data: [1] }] };
 it('a failed first draw disposes the engine, disconnects the observer and registers no handlers, once, even if zrender throws on dispose', () => {
   engine.setOption.mockImplementation(() => { throw new Error('no context'); });
   engine.disposeThrows = true;
-  const { unmount } = render(<I18nProvider><EChartImpl option={option} ariaLabel="plot" onEvents={{ click: () => {} }} /></I18nProvider>);
+  const onReady = vi.fn();
+  const { unmount } = render(<I18nProvider><EChartImpl option={option} ariaLabel="plot" onEvents={{ click: () => {} }} onReady={onReady} /></I18nProvider>);
   expect(engine.dispose).toHaveBeenCalledTimes(1);
   expect(engine.handlerDispose).toHaveBeenCalledTimes(1);
   expect(observers.disconnect).toHaveBeenCalledTimes(1);
   expect(engine.on).not.toHaveBeenCalled();
+  expect(onReady).not.toHaveBeenCalled();
   unmount();
   expect(engine.dispose).toHaveBeenCalledTimes(1);
 });

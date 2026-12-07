@@ -1095,6 +1095,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       checkService,
       ruleCoverage,
       runnerPool: importApplyRunnerPool,
+      log: toJobLog(app.log),
       ...(opts.logKnowledgeImport?.applyBudgetMs !== undefined ? { applyBudgetMs: opts.logKnowledgeImport.applyBudgetMs } : {}),
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
     }),

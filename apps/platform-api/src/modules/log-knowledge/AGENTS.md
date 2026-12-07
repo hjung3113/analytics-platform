@@ -7,6 +7,7 @@
 - A derived pin and the data computed with it come from one read under `lockModelChanges`, never from two separate calls. Keep callers aligned with the required viewer argument (log-lifecycle and log-rules use the same barrel).
 - **LKN-01** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · Keys are used exactly as stored: a key containing `/` makes a requirement key ambiguous, and the port answers `ambiguous_key` instead of returning it · a guessed key would attach rules to the wrong requirement · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
 - **LKN-02** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · A spec pin and the requirement keys come from one read: a change committed while the read waits on the model lock appears in both · two separate calls could pair a pin with the keys of another revision · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
+- **LKN-03** · `apps/platform-api/src/modules/log-knowledge/repositories/search-analyze.ts` · A bulk write (import apply pass that saved rows, completed backfill generation, generation switch, retired-generation purge) refreshes the search tables' statistics once after it commits, outside its transaction and time-bounded, and a refresh failure leaves the committed write and its result intact · stale statistics after a bulk load make the planner rescan the workspace for every row, and a failed refresh must never undo or fail an import · check: `apps/platform-api/src/modules/log-knowledge/__tests__/search-analyze.test.ts`
 
 ## Draft evidence intake
 
@@ -30,6 +31,7 @@
 - Writers enqueue in the same transaction at the single write functions: `item-write.ts` (`insertItem`, `appendRevision`, `setPublicationState`), `access-write.ts`, `concept.ts` (`reviewMapping`), `catalog-write.ts` (`updateRow`, `setRowActive`); all go through `repositories/search-outbox.ts`.
   - A new write that changes published state, the latest Revision, an owner, a concept mapping or an access rule calls it too.
 - The consumer (`repositories/search-index.ts`, jobs in `search-index-jobs.ts`) is a service path: it takes no actor, never reads or writes an access rule, and builds a document only from the source's current values under a per-Item advisory lock.
+- Post-bulk statistics refresh (#3441): after a bulk write commits (catalog import apply, a completed backfill drain, a generation switch, or a retired-generation purge — never per single-Item edit), callers invoke `knowledge.analyze_search_tables()` (`SECURITY DEFINER`, migration 0153, `EXECUTE` for `platform_app` only) outside the write transaction. The refresh has bounded lock and statement waits. See [search operations §5.3](../../../../../docs/design/features/log-knowledge-search/README.md#53-재색인롤백searchport-교체).
 
 ## Search read
 

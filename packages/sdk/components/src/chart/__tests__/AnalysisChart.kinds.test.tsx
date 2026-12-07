@@ -328,9 +328,8 @@ it('replays a scatter brush activated before the lazy renderer supplies its inst
   const view = mount(scatter); await screen.findByRole('img');
   fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
   const dispatchAction = vi.fn();
-  RealPlot = props => <EChartImpl {...props} onReady={instance => {
+  RealPlot = props => <EChartImpl {...props} onInit={instance => {
     instance.dispatchAction = dispatchAction;
-    props.onReady?.(instance);
   }} />;
   view.update(scatter);
   expect(dispatchAction).toHaveBeenCalledWith({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'rect', brushMode: 'single' } }, { silent: true });
