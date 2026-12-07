@@ -29,6 +29,7 @@
 - Writers enqueue in the same transaction at the single write functions: `item-write.ts` (`insertItem`, `appendRevision`, `setPublicationState`), `access-write.ts`, `concept.ts` (`reviewMapping`), `catalog-write.ts` (`updateRow`, `setRowActive`); all go through `repositories/search-outbox.ts`.
   - A new write that changes published state, the latest Revision, an owner, a concept mapping or an access rule calls it too.
 - The consumer (`repositories/search-index.ts`, jobs in `search-index-jobs.ts`) is a service path: it takes no actor, never reads or writes an access rule, and builds a document only from the source's current values under a per-Item advisory lock.
+- Post-bulk statistics refresh (#3441): after a bulk write commits (catalog import apply, a completed backfill drain, a generation switch, or a retired-generation purge — never per single-Item edit), callers invoke `knowledge.analyze_search_tables()` (`SECURITY DEFINER`, migration 0151, `EXECUTE` for `platform_app` only) outside the write transaction and log-and-continue on failure.
 
 ## Search read
 

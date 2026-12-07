@@ -8,6 +8,7 @@ import type { PgBoss } from 'pg-boss';
 
 import type { Db } from '../../db/client.js';
 import { type JobLog, JOB_WORK_OPTIONS, withJobLogging } from '../../lib/job-log.js';
+import { type AnalyzeLog, analyzeSearchTables } from './repositories/search-analyze.js';
 import { BACKFILL_BATCH, DRAIN_BATCH, type DrainResult, backfillWorkspace, drainBatch, ensureBackfill, pruneDone, purgeRetiredGenerations, workspaceIds } from './repositories/search-index.js';
 
 export const SEARCH_DRAIN_QUEUE = 'knowledge.search.drain';
@@ -22,6 +23,7 @@ export interface DrainLoopOptions {
   pollMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  log?: AnalyzeLog;
 }
 
 /** Drains until the outbox has nothing due, then polls again until `maxMs` is used up. Returns the summed counts. */
@@ -31,7 +33,10 @@ export async function drainLoop(db: Db, options: DrainLoopOptions = {}): Promise
   const deadline = now() + (options.maxMs ?? 55_000);
   const total: DrainResult = { claimed: 0, done: 0, failed: 0, dead: 0 };
   for (;;) {
-    const batch = await drainBatch(db, { batchSize: options.batchSize ?? DRAIN_BATCH });
+    const batch = await drainBatch(db, {
+      batchSize: options.batchSize ?? DRAIN_BATCH,
+      ...(options.log ? { log: options.log } : {}),
+    });
     total.claimed += batch.claimed;
     total.done += batch.done;
     total.failed += batch.failed;
@@ -45,14 +50,16 @@ export async function drainLoop(db: Db, options: DrainLoopOptions = {}): Promise
 }
 
 /** One backfill pass over every workspace (resumes where a workspace stopped; a finished one costs two reads). */
-export async function backfillAll(db: Db, batchSize = BACKFILL_BATCH): Promise<{ workspaces: number; enqueued: number }> {
+export async function backfillAll(db: Db, batchSize = BACKFILL_BATCH, log?: AnalyzeLog): Promise<{ workspaces: number; enqueued: number }> {
   let enqueued = 0;
+  let purged = 0;
   const ids = await workspaceIds(db);
   for (const id of ids) {
     await db.transaction((tx) => ensureBackfill(tx, id));
-    enqueued += (await backfillWorkspace(db, id, batchSize)).enqueued;
-    await purgeRetiredGenerations(db, id);
+    enqueued += (await backfillWorkspace(db, id, batchSize, 10_000, log)).enqueued;
+    purged += await purgeRetiredGenerations(db, id);
   }
+  if (purged > 0) await analyzeSearchTables(db, 'search_generation_purge', log);
   return { workspaces: ids.length, enqueued };
 }
 
@@ -65,7 +72,7 @@ export async function registerSearchIndexJobs(boss: PgBoss, deps: { db: Db; log:
     SEARCH_DRAIN_QUEUE,
     JOB_WORK_OPTIONS,
     withJobLogging(deps.log, SEARCH_DRAIN_QUEUE, async () => {
-      const result = await drainLoop(deps.db);
+      const result = await drainLoop(deps.db, { log: deps.log });
       await pruneDone(deps.db);
       deps.log.info('knowledge.search.drain run', { ...result });
     }),
@@ -74,7 +81,7 @@ export async function registerSearchIndexJobs(boss: PgBoss, deps: { db: Db; log:
     SEARCH_BACKFILL_QUEUE,
     JOB_WORK_OPTIONS,
     withJobLogging(deps.log, SEARCH_BACKFILL_QUEUE, async () => {
-      const result = await backfillAll(deps.db);
+      const result = await backfillAll(deps.db, BACKFILL_BATCH, deps.log);
       deps.log.info('knowledge.search.backfill run', { ...result });
     }),
   );

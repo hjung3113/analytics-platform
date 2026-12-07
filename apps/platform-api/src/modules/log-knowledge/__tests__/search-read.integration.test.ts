@@ -109,7 +109,7 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
   // hash and merge joins off reproduces that plan shape without waiting for autovacuum. Returns, per scan of a named table, the rows it
   // read over all its loops: a probe by key reads one row per loop, a scan re-run per outer row reads every match per loop (#3415, #3416).
   // A CTE scan is reported as `cte:<name>` with its loop count: a set computed once must not be re-scanned per outer row either.
-  async function staleStatsReads(statement: { text: string; params: unknown[] }, relations: readonly string[]): Promise<{ relation: string; rows: number; loops?: number }[]> {
+  async function staleStatsReads(statement: { text: string; params: unknown[] }, relations: readonly string[]): Promise<{ relation: string; rows: number; perLoop?: number; loops?: number }[]> {
     const client = await dbHandle.pool.connect();
     try {
       await client.query('begin');
@@ -117,12 +117,16 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
       await client.query('set local enable_mergejoin = off');
       const plan = (await client.query(`explain (analyze, format json) ${statement.text}`, statement.params)).rows[0]['QUERY PLAN'][0].Plan;
       await client.query('rollback');
-      const read: { relation: string; rows: number; loops?: number }[] = [];
+      const read: { relation: string; rows: number; perLoop?: number; loops?: number }[] = [];
       const walk = (node: Record<string, unknown>) => {
         const n = (key: string) => (node[key] as number | undefined) ?? 0;
         const relation = node['Relation Name'] as string | undefined;
         if (node['Node Type'] === 'CTE Scan') read.push({ relation: `cte:${String(node['CTE Name'])}`, rows: n('Actual Rows'), loops: n('Actual Loops') });
-        if (relation && relations.includes(relation)) read.push({ relation, rows: n('Actual Loops') * (n('Actual Rows') + n('Rows Removed by Filter') + n('Rows Removed by Index Recheck')) });
+        if (relation && relations.includes(relation)) {
+          const perLoop = n('Actual Rows') + n('Rows Removed by Filter') + n('Rows Removed by Index Recheck');
+          const loops = n('Actual Loops');
+          read.push({ relation, rows: loops * perLoop, perLoop, loops });
+        }
         for (const child of (node.Plans as Record<string, unknown>[] | undefined) ?? []) walk(child);
       };
       walk(plan);
@@ -466,6 +470,70 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
     expect(scans.filter((r) => r.rows > (size.get(r.relation) ?? 0))).toEqual([]);
     // A set the statement computes once is scanned once: a nested loop over two sets re-scans the inner one per outer row.
     expect(read.filter((r) => r.relation.startsWith('cte:') && (r.loops ?? 0) > 1)).toEqual([]);
+  });
+
+  it('after a backfill generation (no manual analyze), every statement the search sends reads each table at most 1 row/loop or the whole table once (#3441)', async () => {
+    const word = `${TAG.toLowerCase()}postbulkword`;
+    const owned = await model(ws, `${TAG}-POSTBULK`);
+    const sw = await one(
+      `insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by) values ($1,$2,'pb1','pb1','',$3,$3) returning id`,
+      [ws, owned, creator],
+    );
+    const made: string[] = [];
+    for (let n = 0; n < 12; n += 1) {
+      made.push(
+        await item(ws, n % 2 === 0 ? { model: owned } : { software: sw }, `${word} item ${n}`, {
+          relations: n % 3 === 0 ? [['observed', 'PB/EVT_A', 'PB/EVT_B']] : n % 3 === 1 ? [['observed', 'PB/EVT_B', 'PB/EVT_A']] : [],
+        }),
+      );
+    }
+    await sql(
+      `insert into knowledge.item_link (workspace_id, source_item_id, target_item_id, link_kind, created_by) values ($1,$2,$3,'related',$4)`,
+      [ws, made[0], made[1], creator],
+    );
+
+    await sql('delete from knowledge.search_backfill_progress where workspace_id = $1', [ws]);
+    try {
+      // Real bulk backfill + drain path with NO manual ANALYZE in the test.
+      await backfillWorkspace(dbHandle.db, ws);
+      for (;;) if ((await drainBatch(dbHandle.db, { workspaceId: ws })).claimed === 0) break;
+
+      const { db: recorder, statements } = recording();
+      for (const inp of [
+        input({ q: word }),
+        input({ q: `${word}x` }),
+        input({ q: 'EVT_A before EVT_B', includeOpposite: true }),
+      ]) {
+        const out = await runSearch(recorder, view(viewerA), inp);
+        expect(out.ok).toBe(true);
+      }
+      await runSuggest(recorder, view(viewerA), word.slice(0, 6), null);
+
+      expect(statements.some((st) => st.text.includes('hits_raw'))).toBe(true);
+      expect(statements.some((st) => st.text.includes('knowledge.equipment_model m'))).toBe(true);
+      expect(statements.some((st) => st.text.includes('knowledge.item_link'))).toBe(true);
+      expect(statements.some((st) => st.text.includes('per_item'))).toBe(true);
+
+      const tables = ['search_document', 'knowledge_item', 'knowledge_item_revision', 'software_version', 'equipment_model'] as const;
+      const size = new Map<string, number>();
+      for (const table of tables) size.set(table, Number((await sql(`select count(*) as n from knowledge.${table}`)).rows[0].n));
+      expect(size.get('knowledge_item')).toBeGreaterThanOrEqual(made.length);
+
+      const violations: { relation: string; perLoop: number; loops: number; rows: number; tableSize: number; sql: string }[] = [];
+      for (const st of statements) {
+        const scans = (await staleStatsReads(st, tables)).filter((r) => !r.relation.startsWith('cte:'));
+        for (const r of scans) {
+          const perLoop = r.perLoop ?? r.rows;
+          const tableSize = size.get(r.relation) ?? 0;
+          if (perLoop > 1 && r.rows > tableSize) {
+            violations.push({ relation: r.relation, perLoop, loops: r.loops ?? 0, rows: r.rows, tableSize, sql: st.text.slice(0, 120) });
+          }
+        }
+      }
+      expect(violations).toEqual([]);
+    } finally {
+      await sql('delete from knowledge.search_backfill_progress where workspace_id = $1', [ws]);
+    }
   });
 
   it('the response has no exact total; `capped` ignores hidden Items and flips only above 100 VISIBLE matches', async () => {

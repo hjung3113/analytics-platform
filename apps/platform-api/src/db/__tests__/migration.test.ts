@@ -13,6 +13,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { SEARCH_ANALYZED_TABLES } from '../../modules/log-knowledge/repositories/search-analyze.js';
+
 const MIGRATIONS_DIR = join(__dirname, '..', '..', '..', 'migrations');
 
 describe('migrations directory', () => {
@@ -403,6 +405,24 @@ describe('migrations directory', () => {
       expect(sql).toContain(`'${status}'`);
     }
     expect(sql).not.toMatch(/DROP TABLE/i);
+  });
+
+  it('#3441 migration 0151 installs SECURITY DEFINER knowledge.analyze_search_tables() for platform_app only', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, '0151_analyze_search_tables.sql'), 'utf8');
+    expect(sql).toMatch(/CREATE FUNCTION knowledge\.analyze_search_tables\(\)/);
+    expect(sql).toMatch(/SECURITY DEFINER/);
+    expect(sql).toMatch(/SET search_path = pg_catalog, pg_temp/);
+    expect(sql).toMatch(/REVOKE ALL ON FUNCTION knowledge\.analyze_search_tables\(\) FROM PUBLIC/);
+    expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION knowledge\.analyze_search_tables\(\) TO platform_app/);
+    for (const table of SEARCH_ANALYZED_TABLES) {
+      expect(sql, `missing ANALYZE for knowledge.${table}`).toMatch(
+        new RegExp(`ANALYZE\\s+knowledge\\.${table};`),
+      );
+    }
+    const journal = JSON.parse(readFileSync(join(MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8'));
+    expect(journal.entries).toContainEqual(
+      expect.objectContaining({ idx: 151, tag: '0151_analyze_search_tables' }),
+    );
   });
 });
 

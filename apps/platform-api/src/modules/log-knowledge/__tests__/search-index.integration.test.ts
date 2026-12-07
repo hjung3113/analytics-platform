@@ -16,6 +16,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { MAX_ATTEMPTS } from '../domain/search-normalize.js';
+import { SEARCH_ANALYZED_TABLES } from '../repositories/search-analyze.js';
 import { enqueueItems } from '../repositories/search-outbox.js';
 import { setPublicationState } from '../repositories/item-write.js';
 import {
@@ -450,6 +451,93 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     expect(requeue.data.requeued).toBeGreaterThanOrEqual(1);
     expect((await rows(`select state from knowledge.search_outbox where item_id = $1 order by outbox_id`, [item])).map((r) => r.state)).toEqual(['done', 'pending']);
     await sql(`update knowledge.equipment_model set access_mode = 'internal' where id = $1`, [mainModel]);
+  });
+
+  it('knowledge.analyze_search_tables() is a platform_migrate SECURITY DEFINER function callable only by platform_app (#3441)', async () => {
+    const res = await migrate.pool.query<{
+      owner: string;
+      definer: boolean;
+      app_exec: boolean;
+      public_exec: boolean;
+      config: string[] | null;
+    }>(
+      `select r.rolname as owner,
+              p.prosecdef as definer,
+              has_function_privilege('platform_app', p.oid, 'EXECUTE') as app_exec,
+              has_function_privilege('public', p.oid, 'EXECUTE') as public_exec,
+              p.proconfig as config
+         from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+         join pg_roles r on r.oid = p.proowner
+        where n.nspname = 'knowledge' and p.proname = 'analyze_search_tables'`,
+    );
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toEqual({
+      owner: 'platform_migrate',
+      definer: true,
+      app_exec: true,
+      public_exec: false,
+      config: ['search_path=pg_catalog, pg_temp'],
+    });
+  });
+
+  it('analyzes the touched search tables after a backfill generation completes, not after a single-Item publish (#3441)', async () => {
+    const readAnalyzeStats = async () => {
+      const client = await migrate.pool.connect();
+      try {
+        await client.query('select pg_stat_clear_snapshot()');
+        return (
+          await client.query<{ relname: string; last_analyze: Date | string | null; analyzed_at: Date | string | null }>(
+            `select relname, last_analyze, greatest(last_analyze, last_autoanalyze) as analyzed_at
+               from pg_stat_user_tables
+              where schemaname = 'knowledge' and relname = any($1::text[])
+              order by relname`,
+            [[...SEARCH_ANALYZED_TABLES]],
+          )
+        ).rows;
+      } finally {
+        client.release();
+      }
+    };
+    const toDate = (v: Date | string | null) => (v instanceof Date ? v : v ? new Date(v) : null);
+
+    await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
+    for (let i = 0; i < 6; i += 1) await newItem(ws, actorId, modelId, `${TAG} analyze bulk ${i}`);
+    await backfillWorkspace(dbHandle.db, ws);
+    await drainAll();
+
+    const gen1Write = toDate((await rows(`select max(indexed_at) as ts from knowledge.search_document where workspace_id = $1`, [ws]))[0]?.ts as Date | string | null);
+    expect(gen1Write).not.toBeNull();
+    const afterGen1 = await readAnalyzeStats();
+    expect(afterGen1.map((r) => r.relname)).toEqual([...SEARCH_ANALYZED_TABLES].sort());
+    const staleAfterGen1 = afterGen1.filter((r) => {
+      const ts = toDate(r.analyzed_at);
+      return !ts || ts.getTime() < (gen1Write as Date).getTime();
+    });
+    expect(staleAfterGen1).toEqual([]);
+
+    // A single-Item publish drain must NOT re-run explicit ANALYZE (autovacuum handles single-Item edits).
+    const beforeSingle = toDate(afterGen1.find((r) => r.relname === 'search_document')?.last_analyze ?? null);
+    const single = await newItem(ws, actorId, modelId, `${TAG} single publish`);
+    await dbHandle.db.transaction((tx) => enqueueItems(tx, ws, [single], 'published'));
+    await drainAll();
+    const afterSingle = await readAnalyzeStats();
+    const afterSingleTs = toDate(afterSingle.find((r) => r.relname === 'search_document')?.last_analyze ?? null);
+    expect(afterSingleTs?.getTime()).toBe(beforeSingle?.getTime());
+
+    // A reindex generation switch also leaves fresh statistics after the new generation's writes.
+    expect((await startReindex(dbHandle.db, ws)).ok).toBe(true);
+    await backfillWorkspace(dbHandle.db, ws);
+    await drainAll();
+    expect((await switchGeneration(dbHandle.db, ws)).ok).toBe(true);
+    const gen2Write = toDate((await rows(`select max(indexed_at) as ts from knowledge.search_document where workspace_id = $1 and index_generation = 2`, [ws]))[0]?.ts as Date | string | null);
+    expect(gen2Write).not.toBeNull();
+    const afterGen2 = await readAnalyzeStats();
+    const staleAfterGen2 = afterGen2.filter((r) => {
+      const ts = toDate(r.analyzed_at);
+      return !ts || ts.getTime() < (gen2Write as Date).getTime();
+    });
+    expect(staleAfterGen2).toEqual([]);
   });
 });
 
