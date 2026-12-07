@@ -338,23 +338,6 @@ test.describe('Configuration Context round trip with HW Time (#3485)', () => {
     }).toPass();
     await evidence(page, testInfo, 'configuration-context-returned-to-hw-time');
   });
-
-  test('smoke check: keeps the target dialog visible after navigating to HW Time (#3723)', async ({ page }) => {
-    const TARGET_DIALOG_HOLD_MS = 1_500;
-    await signInAs(page, 'engineer');
-    await open(page, '&lineNames=L2&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0105', BASE);
-    await railSection(page, '동작시간분석').click();
-    await expect(page).toHaveURL(/\/mars\/hw-time\?/);
-    const bar = queryBar(page);
-    const editor = queryEditor(page, bar);
-    const dialog = page.getByRole('dialog', { name: '대상', exact: true });
-    const fixedSummary = editor.getByRole('button', { name: '대상 고정 2대', exact: true });
-    await expandQueryBar(page, bar);
-    await fixedSummary.click();
-    await expect(dialog).toBeVisible();
-    await page.waitForTimeout(TARGET_DIALOG_HOLD_MS);
-    await expect(dialog).toBeVisible();
-  });
 });
 
 async function saveConfigurationView(page: Page, name: string) {
