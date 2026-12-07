@@ -49,7 +49,7 @@ function DatasetDrawer(parts: Parameters<Presentation['drawer']>[0]) {
 function DatasetPageFrame(parts: Parameters<Presentation['page']>[0]) {
   const { linkTo } = usePlatform();
   // The Registry already supplies the list parent crumb on both hidden detail routes.
-  const crumbs = parts.crumbs?.filter(c => c.label !== '테스트 데이터셋').map(c => ({ label: c.label, ...(c.datasetId ? { href: linkTo('log-dataset', { params: { datasetId: c.datasetId } }) } : {}) }));
+  const crumbs = parts.crumbs?.filter(c => c.id !== 'datasets').map(c => ({ label: c.label, ...(c.datasetId ? { href: linkTo('log-dataset', { params: { datasetId: c.datasetId } }) } : {}) }));
   return <PlatformPage layout="fill" title={parts.title} crumbs={crumbs} primaryAction={parts.primaryAction}>{parts.children}</PlatformPage>;
 }
 function DatasetCellLink(parts: Parameters<Presentation['cellLink']>[0]) {
@@ -72,5 +72,5 @@ export default function DatasetsPage({ params = {} }: PageProps) {
   const identity = JSON.stringify([user.id, revision, params.datasetId]);
   const runNavigation = { current: rememberedRuns?.identity === identity ? rememberedRuns.current : { suiteId: '', page: 0, suitePage: 0 }, change(next: { suiteId: string; page: number; suitePage: number }) { runNavigation.current = next; rememberedRuns = { identity, current: next }; } };
   const props = { api, ui, runNavigation, actorId: user.id, canManage: can(DATASET_MANAGE), canApprove: can(DATASET_APPROVE), canRun: can(DATASET_RUN), navigate: navigateDataset };
-  return <MenuQueryHost time={time}><div key={`${user.id}:${revision}:${params.datasetId ?? 'list'}`} className="flex min-h-0 min-w-0 flex-1 flex-col break-keep">{invalid ? <PlatformPage><p role="alert" className="text-sm">{m.invalidId[lang]}</p></PlatformPage> : params.datasetId ? <DatasetScreen {...props} datasetId={params.datasetId} {...(params.suiteRunId ? { suiteRunId: params.suiteRunId } : {})} /> : <DatasetsScreen {...props} />}</div></MenuQueryHost>;
+  return <MenuQueryHost time={time} lang={lang}><div key={`${user.id}:${revision}:${params.datasetId ?? 'list'}`} className="flex min-h-0 min-w-0 flex-1 flex-col break-keep">{invalid ? <PlatformPage><p role="alert" className="text-sm">{m.invalidId[lang]}</p></PlatformPage> : params.datasetId ? <DatasetScreen {...props} datasetId={params.datasetId} {...(params.suiteRunId ? { suiteRunId: params.suiteRunId } : {})} /> : <DatasetsScreen {...props} />}</div></MenuQueryHost>;
 }

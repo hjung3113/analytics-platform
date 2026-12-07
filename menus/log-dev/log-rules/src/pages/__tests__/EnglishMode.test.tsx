@@ -8,7 +8,8 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../../index';
-import { NOT_COMPUTABLE_REASONS, type CatalogStatus, type CoverageData, type RuleDetail } from '../../endpoints';
+import { DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN, NOT_COMPUTABLE_REASONS, datasetEndpoints, type CatalogStatus, type CoverageData, type RuleDetail } from '../../endpoints';
+import DatasetsPage from '../DatasetsPage';
 import RulesScreen from '../RulesScreen';
 
 /** English mode (#3761): every menu-owned string comes from `messages.ts`; mock data stays as the server sent it. */
@@ -170,6 +171,53 @@ describe('validation rules screens in English mode (#3761)', () => {
     await act(async () => {});
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Specification coverage' }), { button: 0, ctrlKey: false });
     expect((await screen.findAllByText('Select a model')).length).toBeGreaterThan(0);
+    assertNoHangulUi();
+  });
+});
+
+/** The dataset routes (`/log/datasets`, `/log/datasets/:datasetId`) draw the feature package's screens through `DatasetsPage`; fixtures are ASCII, so any Hangul is a leak. */
+const DS_ID = '00000005-0000-4000-8000-000000000001';
+const DS_AT = '2026-11-08T11:40:00Z';
+const dsOwner = { id: 'owner', displayName: 'Owner Kim' };
+const dsRow = { id: DS_ID, name: 'Power recovery 01', purpose: 'Regression samples', owner: dsOwner, shareScope: 'private', modelIds: [], scenarioTags: ['normal'], status: 'active', synthetic: true, revisionCount: 1, latestRevisionSeq: 3, version: '1', createdAt: DS_AT, updatedAt: DS_AT };
+const dsRevision = { id: '00000005-0000-4000-8000-000000000002', seq: 3, sourceOwner: 'team', fileCount: 2, digest: 'sha256:abc', inputMeta: {}, note: null, createdBy: dsOwner, createdAt: DS_AT, availability: 'available', availabilityChecked: true, baselines: { draftCount: 0, supersededCount: 0, approved: null } };
+const dsSuite = { id: '00000005-0000-4000-8000-000000000003', name: 'Regression bundle', itemCount: 1, engineProfileRef: null, lastRunAt: DS_AT, version: '1' };
+const dsReads: Record<string, unknown> = {
+  datasets: { rows: [dsRow], total: 1 },
+  datasetDetail: { ...dsRow, revisions: [dsRevision] },
+  suites: { rows: [dsSuite], total: 1 },
+  suiteDetail: { ...dsSuite, items: [] },
+  suiteRuns: { rows: [{ id: '00000005-0000-4000-8000-000000000004', suiteId: dsSuite.id, state: 'succeeded', createdAt: DS_AT, engineProfileRef: null, items: [] }], total: 1 },
+  baselines: { rows: [], total: 0 },
+};
+const dsEndpointName = Object.fromEntries(Object.entries(datasetEndpoints).map(([name, spec]) => [spec.id, name]));
+function mountDatasets(params: { datasetId?: string } = {}) {
+  const menu = manifests.find(m => m.id === (params.datasetId ? 'log-dataset' : 'log-datasets'))!;
+  window.history.replaceState(null, '', menu.path.replace(':datasetId', params.datasetId ?? ''));
+  const registry = createRegistry({ permissions: [DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN], spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-datasets' }], groups: [{ id: groupId('logRules'), label: { ko: '기준', en: 'Rules' }, icon: Ruler, space: spaceId('logDev') }], menus: manifests });
+  const session = testSession(['platform:view', DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN]);
+  const adapter = testAdapter({ session: () => session, menuQuery: async req => ok(dsReads[dsEndpointName[req.endpoint] ?? req.endpoint] ?? null) });
+  Element.prototype.scrollIntoView = vi.fn();
+  return render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><DatasetsPage params={params} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+}
+describe('dataset routes in English mode (#3761)', () => {
+  it('names the dataset list and its row action in English', async () => {
+    mountDatasets();
+    expect(await screen.findByRole('link', { name: 'Power recovery 01' })).toBeTruthy();
+    const table = screen.getByRole('table', { name: 'Test datasets' });
+    for (const header of ['Name', 'Tags', 'Model scope', 'Latest Revision', 'Owner', 'Updated']) expect(within(table).getAllByRole('columnheader', { name: header }).length).toBeGreaterThan(0);
+    expect(within(table).getByText('Synthetic')).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: 'Search datasets' })).toBeTruthy();
+    expect(screen.getByText('1 item · page 1/1')).toBeTruthy();
+    assertNoHangulUi();
+  });
+  it('names the dataset detail, its tabs and the Baseline tab in English without a duplicate crumb', async () => {
+    mountDatasets({ datasetId: DS_ID });
+    expect(await screen.findByRole('tablist', { name: 'Test dataset detail tabs' })).toBeTruthy();
+    for (const name of ['Overview', 'Revision', 'Baseline', 'Regression runs', 'Comparison']) expect(screen.getByRole('tab', { name })).toBeTruthy();
+    expect(screen.getAllByRole('link', { name: 'Test datasets' })).toHaveLength(1);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Baseline' }), { button: 0, ctrlKey: false });
+    expect(await screen.findByText('No draft · No Baseline is registered for this Revision.')).toBeTruthy();
     assertNoHangulUi();
   });
 });
