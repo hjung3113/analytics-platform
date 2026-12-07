@@ -1,4 +1,4 @@
-import { importMessages, itemMessages, modelsMessages } from '../../messages';
+import { commonMessages, importMessages, itemMessages, modelsMessages } from '../../messages';
 import { useI18n, type Lang } from '@ap/kernel';
 import { useMemo } from 'react';
 import type { ApiResponse, ColumnFilter, ColumnFilterSpec, GroupedPageResult, TableQuery } from '@ap/contracts';
@@ -40,7 +40,7 @@ export function importColumns(mode: 'plan' | 'result', mapping: Record<string, s
     const note = (row: ImportRowView) => planNote(row, lang);
     return [...first,
       { id: 'planState', header: importMessages.checkResults[lang], size: IMPORT_STATE_SIZE[lang], sortable: false, filter: planSpec(lang), filterPinned: 1, exportValue: r => PLAN_LABEL[r.planState][lang], cell: r => <StatusBadge tone={PLAN_TONE[r.planState]}>{PLAN_LABEL[r.planState][lang]}</StatusBadge> },
-      { id: 'note', header: itemMessages.content[lang], size: 360, sortable: false, cell: note, exportValue: note }];
+      { id: 'note', header: commonMessages.content[lang], size: 360, sortable: false, cell: note, exportValue: note }];
   }
   const label = (r: ImportRowView) => (r.applyStatus ? APPLY_LABEL[r.applyStatus][lang] : '—');
   return [...first,

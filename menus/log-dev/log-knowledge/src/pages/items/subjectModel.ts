@@ -1,4 +1,4 @@
-import { itemMessages } from '../../messages';
+import { commonMessages, itemMessages } from '../../messages';
 /**
  * Pure view model of the Item subject link (#1196 f, design v0.6 §15.2): the editor's picker tree (built from the owner
  * model's published spec, with search and the 20 cap), the write payload, the detail chips and their link target.
@@ -10,7 +10,7 @@ import { decodeKey, encodeKey, eventIdentity, eventsOf, modulesOf, type Spec } f
 import type { Words } from '../spec/conceptModel';
 
 export const SUBJECT_RELATION_LABEL: Record<SubjectRelation, Words> = { about: itemMessages.directlyAbout, context: itemMessages.background };
-export const SUBJECT_STATE_LABEL: Record<SubjectState, Words> = { resolved: itemMessages.linked, gone: itemMessages.targetGone, no_spec: itemMessages.noSpecification };
+export const SUBJECT_STATE_LABEL: Record<SubjectState, Words> = { resolved: itemMessages.linked, gone: commonMessages.targetGone, no_spec: itemMessages.noSpecification };
 export const SUBJECT_LIMIT = ITEM_SUBJECT_LIMITS.subjects;
 
 export type ChipTone = 'success' | 'warning' | 'neutral';
@@ -103,6 +103,6 @@ const SUBJECT_CODE: Record<string, Words> = {
   model_mismatch: itemMessages.targetModelMismatch,
   not_found: itemMessages.targetNotFound,
   malformed: itemMessages.invalidTarget,
-  required: itemMessages.requiredValue,
+  required: commonMessages.fieldRequired,
 };
 export const subjectErrorText = (code: string): Words => SUBJECT_CODE[code] ?? itemMessages.unknownSubjectError;

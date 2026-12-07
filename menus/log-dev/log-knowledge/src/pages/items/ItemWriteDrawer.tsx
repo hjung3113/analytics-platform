@@ -253,7 +253,7 @@ function ItemWriteDrawerView({ target, onClose, draftState }: { target: ItemWrit
   const subtitle = target.mode === 'create' ? tx(itemMessages.allTechnicalItems) : ownerText(target.detail.item.owner);
   const key = target.mode === 'revise' ? `revise:${target.detail.item.id}` : target.mode === 'derive' ? `derive:${target.detail.item.id}:${target.detail.revision.revisionNo}` : 'create';
   return <>
-    <DetailDrawer key={target.mode} id={id} title={title} subtitle={subtitle} copyPage={null} onClose={guard.request} tabs={[{ id: 'form', label: tx(itemMessages.content), content: <WriteFormBody key={key} target={target} draftState={draftState} guard={guard} onReload={() => { if (target.mode === 'revise') target.onReload(); }} /> }]} />
+    <DetailDrawer key={target.mode} id={id} title={title} subtitle={subtitle} copyPage={null} onClose={guard.request} tabs={[{ id: 'form', label: tx(commonMessages.content), content: <WriteFormBody key={key} target={target} draftState={draftState} guard={guard} onReload={() => { if (target.mode === 'revise') target.onReload(); }} /> }]} />
     {guard.dialog}
   </>;
 }

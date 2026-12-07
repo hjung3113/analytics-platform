@@ -20,7 +20,7 @@ const RULES = [
   { key: 'event', label: specMessages.eventKind, valid: (v: string) => v.length > 0 && v.length <= 4096 && !/[\u0000-\u001f]/u.test(v) },
   { key: 'software', label: commonMessages.swVersion, valid: (v: string) => isUuid(v) },
   { key: 'tab', label: catalogMessages.keyTab, valid: (v: string) => TABS.includes(v) },
-  { key: 'drawer', label: specMessages.drawer, valid: (v: string) => DRAWERS.includes(v) },
+  { key: 'drawer', label: commonMessages.drawer, valid: (v: string) => DRAWERS.includes(v) },
   { key: 'revision', label: specMessages.revision, valid: (v: string) => isUuid(v) },
   { key: 'review', label: specMessages.reviewFilter, valid: (v: string) => v === 'needed' },
   { key: 'change', label: specMessages.target, valid: (v: string) => v.length > 0 && v.length <= 4096 && !/[\u0000-\u001f]/u.test(v) },

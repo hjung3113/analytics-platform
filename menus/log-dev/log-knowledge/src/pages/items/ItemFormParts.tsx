@@ -113,7 +113,7 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
       </Field>
       <div className="grid grid-cols-2 gap-2">{text(i, 'sourceOwner', tx(itemMessages.sourceOwner), true)}{text(i, 'sourceRef', tx(itemMessages.reference), true)}</div>
       <div className="grid grid-cols-3 gap-2">{text(i, 'sourceVersion', tx(modelsMessages.version))}{text(i, 'contentHash', tx(itemMessages.hash))}{text(i, 'locator', tx(itemMessages.location))}</div>
-      {text(i, 'note', tx(itemMessages.note))}
+      {text(i, 'note', tx(commonMessages.note))}
     </fieldset>)}
     <div><Button type="button" size="sm" variant="secondary" disabled={rows.length >= ITEM_LIMITS.evidence} onClick={() => onChange([...rows, emptyEvidence()])}><Plus className="size-3.5" aria-hidden />{tx(itemMessages.addEvidence)}</Button>
       <span className="ml-2 text-xs text-text-muted">{rows.length}/{ITEM_LIMITS.evidence}</span></div>

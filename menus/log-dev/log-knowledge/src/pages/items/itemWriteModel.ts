@@ -46,7 +46,7 @@ export const deriveNotice = (itemNo: number, revisionNo: number, lang: Lang = 'k
 const length = (value: string): number => [...value].length;
 const FIELD_LABEL: Record<string, Text> = {
   owner: itemMessages.ownerTarget, ownerModelId: commonMessages.model, ownerSoftwareId: commonMessages.swVersion, typeCode: itemMessages.type, title: itemMessages.title, observation: itemMessages.observation, expected: itemMessages.expected,
-  analysisOpinion: itemMessages.analysisOpinion, improvement: itemMessages.improvement, changeNote: itemMessages.changeReason, evidence: itemMessages.evidence, id: itemMessages.item, sourceItemId: itemMessages.sourceItem, sourceRevisionNo: itemMessages.sourceRevision, dimension: itemMessages.assessmentAxis, newState: itemMessages.newState, rationale: itemMessages.reason,
+  analysisOpinion: itemMessages.analysisOpinion, improvement: itemMessages.improvement, changeNote: itemMessages.changeReason, evidence: commonMessages.evidence, id: itemMessages.item, sourceItemId: itemMessages.sourceItem, sourceRevisionNo: itemMessages.sourceRevision, dimension: itemMessages.assessmentAxis, newState: itemMessages.newState, rationale: itemMessages.reason,
 };
 
 /** Message of one server/client error code. */

@@ -17,7 +17,7 @@ const DRAWERS = ['revise', 'assess', 'derive'] as const;
 type DrawerKind = (typeof DRAWERS)[number];
 const RULES = [
   { key: 'rev', label: itemMessages.revision, valid: isRevisionParam },
-  { key: 'drawer', label: itemMessages.drawer, valid: (raw: string) => (DRAWERS as readonly string[]).includes(raw) },
+  { key: 'drawer', label: commonMessages.drawer, valid: (raw: string) => (DRAWERS as readonly string[]).includes(raw) },
 ];
 
 function NotFound({ revision }: { revision: number | null }) {
@@ -61,7 +61,7 @@ function Body({ detail, onAssess, assessDisabled, waitingReason, assessActionRef
       <ItemBodyBlocks revision={revision} />
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
         <SubjectChips subjects={detail.subjects} />
-        <Section title={tx(itemMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
+        <Section title={tx(commonMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
         <Section title={tx(itemMessages.linkedItems)} count={detail.links.length}><LinkList links={detail.links} /></Section>
         <Section title={tx(itemMessages.revision)} count={detail.revisions.length}>
           <RevisionList revisions={detail.revisions} latest={item.latestRevisionNo} viewing={viewing}
@@ -121,7 +121,7 @@ function WriteDrawerOwner({
   if (kind === 'revise' && archived) return null;
   if (kind === 'revise' && !latest) {
     return <DetailDrawer id={itemNoLabel(detail.item.itemNo)} title={tx(itemMessages.editItem)} copyPage={null} onClose={close}
-      tabs={[{ id: 'form', label: tx(itemMessages.content), content: latestQuery.response === null || latestQuery.response === undefined
+      tabs={[{ id: 'form', label: tx(commonMessages.content), content: latestQuery.response === null || latestQuery.response === undefined
         ? <p role="status" className="text-sm text-text-muted">{tx(itemMessages.loadingLatestRevision)}</p>
         : <div className="grid gap-3"><p role="alert" className="text-sm text-text-danger-label">{tx(itemMessages.latestRevisionFailed)}</p>
           <div className="flex gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => latestQuery.refetch()}>{tx(commonMessages.retry)}</Button><Button type="button" size="sm" variant="ghost" onClick={close}>{tx(commonMessages.close)}</Button></div></div> }]} />;

@@ -58,7 +58,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
   }, [tree]);
   const branch = (nodes: PickerNode[]): React.ReactNode => <ul className="grid gap-1">{nodes.map(n => <li key={pickId({ ...n, relation: 'about' })} className="grid gap-1">
     <div className="flex min-h-8 items-center gap-2"><span className="text-sm">{n.kind === 'module' ? tx(itemMessages.module) : 'Event'} · {n.name}</span><span className="t-mono break-all text-text-secondary">{n.key}</span>
-      {n.matched && <Button type="button" size="sm" variant="secondary" aria-label={`${n.kind === 'module' ? tx(itemMessages.module) : 'Event'} · ${n.name} ${tx(itemMessages.add)}`} disabled={disabled || capped || picks.some(p => pickId(p) === `${n.kind}|${n.key}`)} onClick={() => onChange(addPick(picks, n).picks)}>{tx(itemMessages.add)}</Button>}</div>
+      {n.matched && <Button type="button" size="sm" variant="secondary" aria-label={`${n.kind === 'module' ? tx(itemMessages.module) : 'Event'} · ${n.name} ${tx(commonMessages.add)}`} disabled={disabled || capped || picks.some(p => pickId(p) === `${n.kind}|${n.key}`)} onClick={() => onChange(addPick(picks, n).picks)}>{tx(commonMessages.add)}</Button>}</div>
     {n.children.length > 0 && <div className="ml-3 border-l border-border-subtle pl-3">{branch(n.children)}</div>}
   </li>)}</ul>;
   return <section aria-label={tx(itemMessages.selectTargets)} className="grid gap-3 rounded-md border border-border-subtle p-3">
@@ -74,7 +74,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
           <SpecSelect hideLabel label={`${p.key} ${tx(itemMessages.relationship)}`} value={p.relation} disabled={disabled || !allowed} options={Object.entries(SUBJECT_RELATION_LABEL).map(([value, label]) => ({ value, label: tx(label) }))} onChange={value => onChange(setPickRelation(picks, pickId(p), value === 'context' ? 'context' : 'about'))} />
           <Button type="button" size="sm" variant="secondary" disabled={disabled || !allowed} aria-label={`${p.key} ${tx(itemMessages.remove)}`} onClick={() => onChange(removePick(picks, pickId(p)))}>{tx(itemMessages.remove)}</Button>
           </div>
-          {gone && <p className="flex flex-wrap items-center gap-1 text-xs text-text-secondary"><StatusBadge tone="warning">{tx(itemMessages.targetGone)}</StatusBadge><span>{tx(itemMessages.removeMissingTarget)}</span></p>}
+          {gone && <p className="flex flex-wrap items-center gap-1 text-xs text-text-secondary"><StatusBadge tone="warning">{tx(commonMessages.targetGone)}</StatusBadge><span>{tx(itemMessages.removeMissingTarget)}</span></p>}
         </li>;
       })}</ul>
     </section>

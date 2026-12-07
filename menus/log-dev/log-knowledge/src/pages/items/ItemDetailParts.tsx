@@ -1,4 +1,4 @@
-import { itemBadgeMessages, itemMessages, modelsMessages } from '../../messages';
+import { commonMessages, itemBadgeMessages, itemMessages, modelsMessages } from '../../messages';
 import { ArrowRight } from 'lucide-react';
 import { useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
@@ -42,7 +42,7 @@ export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }
   const { lang, tx } = useI18n();
   if (evidence.length === 0) return <p className="rounded-md bg-surface-sunken p-3 text-sm text-text-secondary">{tx(itemMessages.noEvidence)}</p>;
   const rows = (e: ItemEvidence): [string, string | null, boolean?][] => [
-    [tx(itemMessages.source), e.sourceOwner], [tx(itemMessages.reference), e.sourceRef, true], [tx(modelsMessages.version), e.sourceVersion], [tx(itemMessages.hash), e.contentHash, true], [tx(itemMessages.location), e.locator, true], [tx(itemMessages.note), e.note],
+    [tx(itemMessages.source), e.sourceOwner], [tx(itemMessages.reference), e.sourceRef, true], [tx(modelsMessages.version), e.sourceVersion], [tx(itemMessages.hash), e.contentHash, true], [tx(itemMessages.location), e.locator, true], [tx(commonMessages.note), e.note],
   ];
   return <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{evidence.map(e => <li key={e.ordinal} className="grid gap-1 rounded-md border border-border-subtle p-2.5 text-sm">
     <span className="text-xs font-semibold text-text-secondary">{evidenceKindLabel(e.sourceKind, lang)}</span>

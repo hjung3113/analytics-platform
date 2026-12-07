@@ -124,8 +124,8 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
   const close = () => { if (dirty) setDiscard(true); else onClose(); };
   return <>
     <DetailDrawer title={mode === 'add' ? tx(specMessages.addChange) : mode === 'retire' ? tx(specMessages.retireOrReplaceChange) : tx(specMessages.confirmRevalidation)} copyPage={null} onClose={close}
-      footer={<div className="flex justify-end gap-2"><Button variant="secondary" disabled={pending} onClick={close}>{tx(commonMessages.cancel)}</Button><Button type="submit" form={formId} aria-busy={pending || undefined} disabled={disabled || noSoftware} {...(noSoftware ? { disabledReason: tx(specMessages.noStartSoftware) } : {})}>{pending ? tx(specMessages.working) : mode === 'add' ? tx(specMessages.add) : tx(specMessages.confirm)}</Button></div>}
-      tabs={[{ id: 'change', label: tx(specMessages.content), content: <form id={formId} noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4" aria-busy={pending || undefined} onSubmit={event => {
+      footer={<div className="flex justify-end gap-2"><Button variant="secondary" disabled={pending} onClick={close}>{tx(commonMessages.cancel)}</Button><Button type="submit" form={formId} aria-busy={pending || undefined} disabled={disabled || noSoftware} {...(noSoftware ? { disabledReason: tx(specMessages.noStartSoftware) } : {})}>{pending ? tx(specMessages.working) : mode === 'add' ? tx(commonMessages.add) : tx(specMessages.confirm)}</Button></div>}
+      tabs={[{ id: 'change', label: tx(commonMessages.content), content: <form id={formId} noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4" aria-busy={pending || undefined} onSubmit={event => {
         if (disabled || noSoftware) { event.preventDefault(); return; }
         // The hook checks again; the problem line needs the same verdict before it runs.
         if (Object.keys(parsed(input).errs).length > 0) setProblem(specMessages.checkTheHighlightedFields);
@@ -144,7 +144,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
             <SpecSelect label={tx(specMessages.changeKind)} value={input.changeKind} options={[['added', tx(specMessages.added)], ['changed', tx(specMessages.changed)], ['removed', tx(specMessages.removed)], ['behavior', tx(specMessages.behaviorNote)]].map(([value, label]) => ({ value: value!, label: label! }))} onChange={value => change('changeKind', value as SpecChangeKind)} disabled={disabled} />
             {['removed', 'changed'].includes(input.changeKind) && <SpecField id={`${uid}-before`} label={tx(specMessages.beforeJson)} value={input.before} onChange={value => change('before', value)} multiline disabled={disabled} error={fieldError('before')} hint={example('before')} />}
             {['added', 'changed'].includes(input.changeKind) && <SpecField id={`${uid}-after`} label={tx(specMessages.afterJson)} value={input.after} onChange={value => change('after', value)} multiline disabled={disabled} error={fieldError('after')} hint={example('after')} />}
-            <SpecField id={`${uid}-note`} label={tx(specMessages.note)} value={input.note} onChange={value => change('note', value)} multiline disabled={disabled} error={fieldError('note')} />
+            <SpecField id={`${uid}-note`} label={tx(commonMessages.note)} value={input.note} onChange={value => change('note', value)} multiline disabled={disabled} error={fieldError('note')} />
             <SpecField id={`${uid}-evidence`} label={tx(specMessages.evidenceReference)} value={input.evidenceRef} onChange={value => change('evidenceRef', value)} disabled={disabled} error={fieldError('evidenceRef')} />
           </>}
         </>}

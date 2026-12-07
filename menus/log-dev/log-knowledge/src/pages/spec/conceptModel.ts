@@ -11,7 +11,7 @@ export type Words = { ko: string; en: string };
 export const CONCEPT_RELATION_LABEL: Record<ConceptRelation, Words> = { equivalent: specMessages.sameConcept, related: specMessages.relatedConcept };
 export const CONCEPT_STATE_LABEL: Record<ConceptReviewState, Words> = { proposed: specMessages.awaitingReview, confirmed: specMessages.mappingConfirmed, rejected: specMessages.mappingRejected };
 export const CONCEPT_ORIGIN_LABEL: Record<ConceptMappingRow['origin'], Words> = { human: specMessages.proposedByAPerson, similarity: specMessages.proposedBySimilarity };
-export const CONCEPT_TARGET_STATE_LABEL: Record<ConceptMappingRow['targetState'], Words> = { present: specMessages.inTheCurrentSpecification, target_gone: specMessages.targetGone };
+export const CONCEPT_TARGET_STATE_LABEL: Record<ConceptMappingRow['targetState'], Words> = { present: specMessages.inTheCurrentSpecification, target_gone: commonMessages.targetGone };
 export const CONCEPT_KIND_LABEL: Record<ConceptKind, Words> = { module: specMessages.module, event: specMessages.eventKind };
 export const REJECT_REASON_MAX = CONCEPT_LIMITS.rejectReason;
 
@@ -96,7 +96,7 @@ export function recoverConflict(stale: Pick<ConceptMappingRow, 'id'>, fresh: rea
 }
 
 const CODE_TEXT: Record<string, Words> = {
-  required: specMessages.fieldRequired,
+  required: commonMessages.fieldRequired,
   too_long: specMessages.valueTooLong,
   malformed: specMessages.checkTheFormat,
   required_one: specMessages.chooseOneConcept,

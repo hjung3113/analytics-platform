@@ -324,7 +324,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
             <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()}>{tx(importMessages.openCsv)}</Button>
             <input ref={fileInput} type="file" accept=".csv,text/csv" aria-label={tx(importMessages.selectCsv)} tabIndex={-1} className="sr-only" onChange={e => {
               const file = e.target.files?.[0]; e.target.value = '';
-              if (file) void file.text().then(content => { setText(content); setSourceName(file.name); setError(null); }).catch(() => setError({ text: importMessages.fileReadFailed }));
+              if (file) void file.text().then(content => { setText(content); setSourceName(file.name); setError(null); }).catch(() => setError({ text: commonMessages.fileReadFailed }));
             }} />
           </div>
         </div>
