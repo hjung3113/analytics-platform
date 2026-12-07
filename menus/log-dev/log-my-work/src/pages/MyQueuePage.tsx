@@ -19,7 +19,7 @@ import {
   SelectValue,
   StatusBadge,
 } from '@ap/ui';
-import { copy } from '../copy';
+import { useMyQueueCopy } from '../copy';
 import {
   vfMyQueue,
   VF_MY_QUEUE_ORDERS,
@@ -40,6 +40,7 @@ const waitingReasonBadgeMeta: Record<VfWaitingReason, { tone: 'neutral' | 'warni
 };
 
 function WaitingReasonBadge({ reason }: { reason: VfWaitingReason }) {
+  const copy = useMyQueueCopy();
   const { tone, Icon } = waitingReasonBadgeMeta[reason];
   return (
     <StatusBadge tone={tone}>
@@ -59,6 +60,7 @@ function OrderSelect({ value, options, onChange }: {
   options: readonly (readonly [VfMyQueueOrder, string])[];
   onChange(value: string): void;
 }) {
+  const copy = useMyQueueCopy();
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger density="compact" aria-label={copy.sort} className="w-auto">
@@ -84,6 +86,7 @@ const rowId = (row: Pick<VfMyQueueRow, 'requestId' | 'itemId'>) => `${row.reques
 export default function MyQueuePage(_props: PageProps) {
   const { resolveLink } = usePlatform();
   const { tx } = useI18n();
+  const copy = useMyQueueCopy();
   const title = tx(copy.title);
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
   const list = useProtectedCursorList(vfMyQueue, {
@@ -163,11 +166,11 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => <WaitingTime at={row.waitingSince} />,
     },
-  ], [roundLink]);
+  ], [roundLink, copy]);
 
   const orderOptions = useMemo(
     () => VF_MY_QUEUE_ORDERS.map((id): [VfMyQueueOrder, string] => [id, copy.orderOption[id]]),
-    [],
+    [copy],
   );
 
   function renderContent() {

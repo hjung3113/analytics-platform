@@ -1,16 +1,32 @@
 import type { ReactNode, RefObject } from 'react';
 import type { VfReference } from './VfReview.types';
 
+export type LifecycleText = { readonly ko: string; readonly en: string };
+const koOf = (map: Record<string, LifecycleText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
-export const STAGE_LABEL: Record<string, string> = { registered: '등록', kickoff: '착수', alpha: '알파', beta: '베타', completed: '완료', cancelled: '취소' };
-export const STATE_LABEL: Record<string, string> = { queued: '요청 대기', claimed: '실행 중', succeeded: '결과 저장 완료', failed: '실행 실패', cancelled: '취소됨', expired: '만료', running: '실행 중', lease_expired: 'lease 만료', pass: '통과', fail: '실패', incomplete: '불완전', none: '검증 전', PASS: '통과', FAIL: '실패', WARN: '경고', ERROR: '오류', NOT_CHECKED: '미검증', SKIPPED: '건너뜀', NOT_APPLICABLE: '해당 없음' };
-export const GATE_LABEL: Record<string, string> = { approved: '승인', rejected: '거절', exception: '예외', none: '미결정' };
-export const RESULT_ORDER = ['FAIL', 'ERROR', 'WARN', 'NOT_CHECKED', 'SKIPPED', 'PASS', 'NOT_APPLICABLE'] as const;
-export const REASON_COPY: Record<string, string> = {
-  session_required: 'Gate 결정은 로그인한 사람만 기록할 수 있습니다.', permission_denied: 'Gate 결정 권한이 없습니다. 관리자에게 요청해 주세요.',
-  project_not_open: '개발 건이 완료되거나 취소되어 결정할 수 없습니다.', round_not_current: '최신 Round가 아니므로 결정할 수 없습니다.', round_stage_mismatch: 'Round를 연 단계와 현재 단계가 다릅니다. 현재 단계에서 새 Round를 열어 주세요.',
-  verdict_not_pass: '필수 규칙 미검증 또는 실패로 승인할 수 없습니다. 결과를 확인하거나 예외를 기록해 주세요.', software_required: '완료 승인을 위해 개발 건에 SW를 지정해 주세요.', exception_not_needed: '통과 판정이 있어 예외 대신 승인을 기록합니다.',
+export const STAGE_TEXT: Record<string, LifecycleText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
+export const STAGE_LABEL: Record<string, string> = koOf(STAGE_TEXT);
+export const STATE_TEXT: Record<string, LifecycleText> = {
+  queued: { ko: '요청 대기', en: 'Queued' }, claimed: { ko: '실행 중', en: 'Running' }, succeeded: { ko: '결과 저장 완료', en: 'Succeeded' }, failed: { ko: '실행 실패', en: 'Failed' },
+  cancelled: { ko: '취소됨', en: 'Cancelled' }, expired: { ko: '만료', en: 'Expired' }, running: { ko: '실행 중', en: 'Running' }, lease_expired: { ko: 'lease 만료', en: 'Lease expired' },
+  pass: { ko: '통과', en: 'Pass' }, fail: { ko: '실패', en: 'Fail' }, incomplete: { ko: '불완전', en: 'Incomplete' }, none: { ko: '검증 전', en: 'Not validated' },
+  PASS: { ko: '통과', en: 'Pass' }, FAIL: { ko: '실패', en: 'Fail' }, WARN: { ko: '경고', en: 'Warn' }, ERROR: { ko: '오류', en: 'Error' }, NOT_CHECKED: { ko: '미검증', en: 'Not checked' }, SKIPPED: { ko: '건너뜀', en: 'Skipped' }, NOT_APPLICABLE: { ko: '해당 없음', en: 'Not applicable' },
 };
+export const STATE_LABEL: Record<string, string> = koOf(STATE_TEXT);
+export const GATE_TEXT: Record<string, LifecycleText> = { approved: { ko: '승인', en: 'Approved' }, rejected: { ko: '거절', en: 'Rejected' }, exception: { ko: '예외', en: 'Exception' }, none: { ko: '미결정', en: 'Undecided' } };
+export const GATE_LABEL: Record<string, string> = koOf(GATE_TEXT);
+export const RESULT_ORDER = ['FAIL', 'ERROR', 'WARN', 'NOT_CHECKED', 'SKIPPED', 'PASS', 'NOT_APPLICABLE'] as const;
+export const REASON_TEXT: Record<string, LifecycleText> = {
+  session_required: { ko: 'Gate 결정은 로그인한 사람만 기록할 수 있습니다.', en: 'Only a signed-in user can record a Gate decision.' },
+  permission_denied: { ko: 'Gate 결정 권한이 없습니다. 관리자에게 요청해 주세요.', en: 'You do not have permission to decide Gates. Ask an administrator for access.' },
+  project_not_open: { ko: '개발 건이 완료되거나 취소되어 결정할 수 없습니다.', en: 'Cannot decide because the development project is completed or cancelled.' },
+  round_not_current: { ko: '최신 Round가 아니므로 결정할 수 없습니다.', en: 'Cannot decide because this is not the latest Round.' },
+  round_stage_mismatch: { ko: 'Round를 연 단계와 현재 단계가 다릅니다. 현재 단계에서 새 Round를 열어 주세요.', en: 'The Round stage differs from the current stage. Open a new Round in the current stage.' },
+  verdict_not_pass: { ko: '필수 규칙 미검증 또는 실패로 승인할 수 없습니다. 결과를 확인하거나 예외를 기록해 주세요.', en: 'Cannot approve with unchecked or failing required rules. Check the results or record an exception.' },
+  software_required: { ko: '완료 승인을 위해 개발 건에 SW를 지정해 주세요.', en: 'Assign an SW to the development project before approving completion.' },
+  exception_not_needed: { ko: '통과 판정이 있어 예외 대신 승인을 기록합니다.', en: 'Approval applies when the verdict is pass, so an exception is not needed.' },
+};
+export const REASON_COPY: Record<string, string> = koOf(REASON_TEXT);
 export type Page<T> = { rows: T[]; total: number };
 export type Model = { active?: boolean; id: string; code: string; name: string; vendorName: string; vendorId: string; processes: { id: string; name: string }[]; updatedAt: string; validation: string; pendingRequests: number; gateDecision: string | null; project: { projectId: string; stage: string; latestRound: { id: string; seq: number; status: string } | null } | null };
 export type GateDecision = { id: string; decision: string; targetStage: string; reason: string; selfApproved: boolean; decidedBy: { id: string; displayName: string }; at: string; exception: { riskAcceptedBy: string; scope: string; until?: string } | null; basis: unknown; basisSummary: { attemptCount: number; decisiveVerdict: string | null; evidenceLinkCount: number } };

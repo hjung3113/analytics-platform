@@ -19,7 +19,7 @@ import {
   SelectValue,
   StatusBadge,
 } from '@ap/ui';
-import { copy } from '../copy';
+import { useDefectsCopy } from '../copy';
 import {
   vfDefects,
   VF_DEFECTS_ORDERS,
@@ -54,6 +54,7 @@ const applyBadgeMeta: Record<VfApplyState, { tone: 'success' | 'warning' | 'neut
 };
 
 function ApplyBadge({ state }: { state: VfApplyState }) {
+  const copy = useDefectsCopy();
   const { tone, Icon } = applyBadgeMeta[state];
   return (
     <StatusBadge tone={tone}>
@@ -101,6 +102,7 @@ const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requ
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
   const { tx } = useI18n();
+  const copy = useDefectsCopy();
   const title = tx(copy.title);
   const [filters, setFilters] = useState(initialFilters);
   const list = useProtectedCursorList(vfDefects, {
@@ -203,7 +205,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => row.validationIssueId ? roundLink(row, copy.viewIssue, 'issue') : copy.noneValue,
     },
-  ], [roundLink]);
+  ], [roundLink, copy]);
 
   const reconfirmColumns = useMemo<PlatformColumn<VfReconfirmRow>[]>(() => [
     {
@@ -274,15 +276,15 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => <DefectTime at={row.previousDecision.recordedAt} />,
     },
-  ], [roundLink]);
+  ], [roundLink, copy]);
 
   const periodOptions = useMemo(
     () => VF_DEFECTS_PERIODS.map((id): [string, string] => [id, copy.periodOption[id]]),
-    [],
+    [copy],
   );
   const orderOptions = useMemo(
     () => VF_DEFECTS_ORDERS.map((id): [string, string] => [id, copy.orderOption[id]]),
-    [],
+    [copy],
   );
 
   function renderContent() {

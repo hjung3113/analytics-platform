@@ -1,5 +1,5 @@
 /** UI copy for @ap/menu-log-cross (로그 검증 결함 큐, #3427). */
-import type { Text } from '@ap/kernel';
+import { useI18n, type Lang, type Text } from '@ap/kernel';
 import type { VfApplyState, VfDefectsOrder, VfDefectsPeriod } from './endpoints';
 
 export const copy = {
@@ -57,3 +57,49 @@ export const copy = {
   previousConfirmedBy: '이전 확인',
   previousConfirmedAt: '이전 확인 시각',
 } as const;
+
+const copyEn: { [K in keyof typeof copy]: typeof copy[K] extends Text ? Text : typeof copy[K] extends (...a: infer A) => string ? (...a: A) => string : typeof copy[K] extends Record<string, string> ? Record<keyof typeof copy[K], string> : string } = {
+  title: copy.title,
+  scope: 'Confirmed defects from log validation. Decisions whose evidence changed are excluded until reconfirmed.',
+  loading: 'Loading…',
+  denied: 'You do not have permission to read this. Ask an administrator for access.',
+  loadError: 'Could not load data.',
+  retry: 'Retry',
+  cursorReset: 'List criteria changed; reloaded from the first page.',
+  emptyDefects: 'No confirmed defects.',
+  resetFilters: 'Reset filters',
+  unknownActor: 'Name unavailable',
+  noneValue: '—',
+  round: 'Model · Round',
+  item: 'Log validation item',
+  reason: 'Reason',
+  software: 'SW',
+  applied: 'Applied',
+  confirmedBy: 'Confirmed by',
+  confirmedAt: 'Confirmed at',
+  issue: 'Human-reported item',
+  viewIssue: 'Open human-reported item',
+  openItem: itemId => `Open ${itemId} Round item`,
+  applyState: { applied: 'Applied', changed: 'Changed after apply', unapplied: 'Not applied' },
+  model: 'Model',
+  allModels: 'All models',
+  modelOption: (code, count) => `${code} · ${count}`,
+  selectedModelEmpty: 'Selected model · 0',
+  period: 'Confirmed period',
+  periodOption: { all: 'All time', '7d': 'Last 7 days', '30d': 'Last 30 days' },
+  sort: 'Sort',
+  orderOption: { newest: 'Confirmed at (newest)', oldest: 'Confirmed at (oldest)' },
+  pageSummary: (total, page) => `${total} items · page ${page}`,
+  previous: 'Previous',
+  next: 'Next',
+  reconfirmHeading: total => `${total} awaiting reconfirmation due to changed evidence`,
+  reconfirmClosedCount: closedTotal => `${closedTotal} in closed Rounds`,
+  reconfirmStatus: 'Status',
+  reconfirmPending: 'Awaiting reconfirmation',
+  reconfirmReadOnly: 'Read-only',
+  previousConfirmedBy: 'Previously confirmed by',
+  previousConfirmedAt: 'Previously confirmed at',
+};
+
+const copyByLang: Record<Lang, typeof copyEn> = { ko: copy, en: copyEn };
+export const useDefectsCopy = () => copyByLang[useI18n().lang];

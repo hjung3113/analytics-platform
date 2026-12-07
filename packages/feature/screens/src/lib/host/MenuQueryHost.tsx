@@ -11,7 +11,7 @@ const cannotLink = () => false;
  * navigation and the Kernel instant notation (`time`, #2587). Links and notices stay inert because these screens reach other
  * pages through `navigate` and raise notices through the platform. Without `navigate`, navigation does nothing (#3195).
  */
-export function MenuQueryHost({ navigate = noNavigate, time, children }: { navigate?: HostNavigate; time?: HostSeam['time']; children: ReactNode }) {
-  const host = useMemo<HostSeam>(() => ({ canLink: cannotLink, Link: InertLink, notifyError: noNotice, notifySuccess: noNotice, useNavigate: () => navigate, ...(time ? { time } : {}) }), [navigate, time]);
+export function MenuQueryHost({ navigate = noNavigate, time, lang, children }: { navigate?: HostNavigate; time?: HostSeam['time']; lang?: HostSeam['lang']; children: ReactNode }) {
+  const host = useMemo<HostSeam>(() => ({ canLink: cannotLink, Link: InertLink, notifyError: noNotice, notifySuccess: noNotice, useNavigate: () => navigate, ...(time ? { time } : {}), ...(lang ? { lang } : {}) }), [navigate, time, lang]);
   return <HostSeamProvider value={host}>{children}</HostSeamProvider>;
 }

@@ -32,9 +32,9 @@ function mount(route = 'round', search = '') {
     const endpoint = logLifecycleMock.find(e => e.spec.id === q.endpoint);
     return ok(endpoint ? await endpoint.handle({ params: q.params, actor: 'admin' } as never) : null);
   } });
-  const path = manifests.find(m => m.id === (route === 'models' ? 'log-models' : route === 'project' ? 'log-model-project' : 'log-model-round'))!.path.replace(':projectId', PROJECT).replace(':roundId', ROUND);
+  const path = manifests.find(m => m.id === (route === 'models' ? 'log-models' : route === 'requests' ? 'log-validation-requests' : route === 'project' ? 'log-model-project' : 'log-model-round'))!.path.replace(':projectId', PROJECT).replace(':roundId', ROUND);
   window.history.replaceState(null, '', `${path}?v=1${search}`);
-  act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><LifecyclePage params={route === 'models' ? {} : { projectId: PROJECT, ...(route === 'round' ? { roundId: ROUND } : {}) }} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><LifecyclePage params={route === 'models' || route === 'requests' ? {} : { projectId: PROJECT, ...(route === 'round' ? { roundId: ROUND } : {}) }} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
 }
 
 
@@ -105,5 +105,26 @@ describe('F-1 list page ownership', () => {
     await waitFor(() => expect(document.querySelector('[aria-label="모델 목록"]')).toBeTruthy());
     expect(document.querySelectorAll('[data-platform-page]')).toHaveLength(1);
     expect(document.querySelectorAll('h1')).toHaveLength(1);
+  });
+
+  it.each([
+    ['models', 'ETCH-300', [1, 2]],
+    ['requests', '14470000', [7]],
+  ] as const)('renders %s without Hangul UI copy in English mode except mock data cells (#3722)', async (route, marker, dataCols) => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', storage);
+    mount(route);
+    await waitFor(() => expect(document.body.textContent).toContain(marker));
+    if (route === 'requests') {
+      click(button('14470000'));
+      await waitFor(() => expect(document.body.textContent).toContain('Validation request detail'));
+    }
+    const clone = document.body.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('[role="row"]').forEach(row => {
+      const cells = row.querySelectorAll('[role="cell"]');
+      dataCols.forEach(idx => { cells[idx]?.replaceChildren(); });
+    });
+    expect(clone.textContent).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
   });
 });

@@ -171,6 +171,10 @@ export function useHostSeam(): HostSeam {
   return seam;
 }
 
+export function useHostLang(): 'ko' | 'en' {
+  return (useContext(HostSeamContext) ?? defaultHost)?.lang ?? 'ko';
+}
+
 const useNoPermissionLinks = () => undefined;
 
 export function useHostPermissionLinks(): HostPermissionLinks {

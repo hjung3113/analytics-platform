@@ -271,6 +271,25 @@ describe('DefectsPage', () => {
     expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('Log validation defects');
   });
 
+  it.each([
+    ['loaded', makeResponse({ rows: [makeDefect({ itemId: 'VF-001' })], total: 1, reconfirm: { rows: [makeReconfirm({ itemId: 'VF-004' })], total: 1, nextCursor: null, closedTotal: 1 } }), 'VF-001'],
+    ['empty', makeResponse({ rows: [], total: 0, modelCounts: [], reconfirm: { rows: [], total: 0, nextCursor: null, closedTotal: 0 } }), 'No confirmed defects.'],
+  ] as const)('leaves no Hangul UI copy in English mode (%s) (#3722)', async (_case, response, marker) => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', storage);
+    mount(() => ok(response));
+    await waitFor(() => expect(document.body.textContent).toContain(marker));
+    const clone = document.body.cloneNode(true) as HTMLElement;
+    for (const [scope, cols] of [['[data-testid="vf-defects-table"]', [2, 5]], ['[data-testid="vf-defects-reconfirm"]', [3, 6]]] as const) {
+      clone.querySelectorAll(`${scope} [role="row"]`).forEach(row => {
+        const cells = row.querySelectorAll('[role="cell"]');
+        cols.forEach(idx => { cells[idx]?.replaceChildren(); });
+      });
+    }
+    expect(clone.textContent).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
+  });
+
   it('renders every column from fixture rows including fallback actor, null SW, apply badges, reason tooltip and null validationIssueId', async () => {
     const row1 = makeDefect({
       itemId: 'VF-001',

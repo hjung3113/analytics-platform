@@ -1,3 +1,6 @@
+import { useHostLang } from '../../lib/host/host-seam';
+import type { LifecycleText } from './contracts';
+
 /** Copy for lifecycle page composition. */
 export const pageCopy = {
   models: '모델 목록', requests: '검증 실행 요청', project: '개발 건', issueJump: '사람 등록 항목으로 이동', unknownModel: '모델 확인 불가',
@@ -38,4 +41,115 @@ export const formCopy = {
   projectRequired: '개발 건을 선택해 주세요.', roundRequired: 'Round를 선택해 주세요.',
   commentRequired: '댓글을 입력해 주세요.', issueTitleRequired: '제목을 입력해 주세요.', issueBodyRequired: '설명을 입력해 주세요.',
   tooLong: (limit: number) => `${limit}자 이하로 줄여 주세요.`,
+} as const;
+
+export function formatLifecycleText(text: LifecycleText, lang: 'ko' | 'en', params?: Record<string, string | number>): string {
+  const raw = text[lang];
+  return params ? raw.replace(/\{(\w+)\}/g, (token, name: string) => (params[name] === undefined ? token : String(params[name]))) : raw;
+}
+export function useLifecycleI18n() {
+  const lang = useHostLang();
+  return { lang, tx: (text: LifecycleText, params?: Record<string, string | number>) => formatLifecycleText(text, lang, params) };
+}
+
+export const sharedText = {
+  all: { ko: '전체', en: 'All' }, requiredMark: { ko: '· 필수', en: '· Required' }, unassigned: { ko: '미지정', en: 'Not set' }, unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' }, noVerdict: { ko: '판정 없음', en: 'No verdict' },
+  loading: { ko: '불러오는 중…', en: 'Loading…' }, denied: { ko: '읽기 권한이 없습니다. 관리자에게 요청해 주세요.', en: 'You do not have permission to read this. Ask an administrator for access.' },
+  loadError: { ko: '데이터를 불러오지 못했습니다.', en: 'Could not load data.' }, retry: { ko: '다시 시도', en: 'Retry' },
+  notFound: { ko: '항목을 찾을 수 없거나 읽을 수 없습니다.', en: 'Item not found or unreadable.' }, pageSummary: { ko: '{total}건 · {page}페이지', en: '{total} items · page {page}' },
+  previous: { ko: '이전', en: 'Previous' }, next: { ko: '다음', en: 'Next' },
+  catalogActive: { ko: ' · 적용 중', en: ' · Active' }, catalogSearch: { ko: '{label} 검색', en: 'Search {label}' }, catalogSelected: { ko: '선택한 항목', en: 'Selected item' },
+  catalogPrev: { ko: '이전 {label}', en: 'Previous {label}' }, catalogNext: { ko: '다음 {label}', en: 'Next {label}' }, ruleSetNotCurrent: { ko: '현재 아님', en: 'Not current' },
+} as const;
+
+export const modelsText = {
+  title: { ko: pageCopy.models, en: 'Model stages' }, search: { ko: '모델 코드·이름 검색', en: 'Search model code or name' }, filters: { ko: '모델 필터·정렬', en: 'Filter & sort models' },
+  stage: { ko: '개발 단계', en: 'Stage' }, allStages: { ko: '전체 단계', en: 'All stages' }, noProject: { ko: '개발 건 없음', en: 'No development project' },
+  validation: { ko: '검증 상태', en: 'Validation' }, allStates: { ko: '전체 상태', en: 'All states' }, maker: { ko: '설비사', en: 'Maker' }, process: { ko: '공정', en: 'Process' },
+  active: { ko: '활성', en: 'Active' }, activeTrue: { ko: '활성', en: 'Active' }, activeFalse: { ko: '비활성', en: 'Inactive' },
+  sort: { ko: '모델 정렬', en: 'Sort models' }, sortCode: { ko: '모델 코드순', en: 'Model code' }, sortMaker: { ko: '설비사순', en: 'Maker' }, sortStage: { ko: '개발 단계순', en: 'Stage' }, sortUpdated: { ko: '최근 갱신순', en: 'Recently updated' },
+  modelId: { ko: '모델 ID: {id}', en: 'Model ID: {id}' }, clearModelId: { ko: '모델 ID 조건 해제', en: 'Clear model ID filter' },
+  emptyFiltered: { ko: '조건에 맞는 모델이 없습니다. 검색·필터를 변경해 주세요.', en: 'No models match your filters. Change your search or filters.' }, empty: { ko: '등록된 모델이 없습니다.', en: 'No registered models.' },
+  summary: { ko: '{total}개 모델', en: '{total} models' }, colModel: { ko: '모델', en: 'Model' }, colMaker: { ko: '제조사/설비사', en: 'Maker' }, unclassified: { ko: '미분류', en: 'Unclassified' },
+  colPending: { ko: '대기 요청', en: 'Pending requests' }, colUpdated: { ko: '갱신', en: 'Updated' }, createProject: { ko: '개발 건 만들기', en: 'Create development project' },
+} as const;
+
+export const requestsText = {
+  title: { ko: pageCopy.requests, en: 'Validation requests' }, register: { ko: pageCopy.register, en: 'Register request' }, registering: { ko: '등록 중…', en: 'Registering…' },
+  registerSubtitle: { ko: 'Round의 샘플·명세 검증을 요청합니다', en: 'Request validation of this Round’s samples and specification' },
+  fixedRoundHint: { ko: 'Round {seq} · 이 Round로 고정', en: 'Round {seq} · Fixed to this Round' }, modelSearch: { ko: '모델 검색', en: 'Search models' },
+  selectProject: { ko: '개발 건 선택', en: 'Development project' }, selectOpenProject: { ko: '모델의 열린 개발 건 선택', en: 'Select an open development project' },
+  noOpenProject: { ko: '선택할 개발 건이 없습니다. 모델에서 개발 건을 먼저 만들어 주세요.', en: 'No development project to select. Create one from a model first.' },
+  selectOpenRound: { ko: '열린 Round 선택', en: 'Select an open Round' },
+  sampleReadonlyNote: { ko: 'Round의 샘플과 명세는 읽기 전용입니다. 샘플을 바꾸려면 새 Round를 열어 주세요.', en: 'A Round’s samples and specification are read-only. Open a new Round to change samples.' },
+  priority: { ko: '우선순위', en: 'Priority' }, priority0: { ko: '0 · 낮음', en: '0 · Low' }, priority1: { ko: '1 · 보통', en: '1 · Normal' }, priority2: { ko: '2 · 높음', en: '2 · High' },
+  immediate: { ko: '즉시 실행', en: 'Run immediately' },
+  immediateHelp: { ko: '시간대 밖에서도 가져갈 수 있습니다. 시작을 보장하지 않으며 우선순위와 별개입니다. 작업자 토큰이 필요합니다.', en: 'Can be claimed outside the run window. Does not guarantee immediate start and is separate from priority. Requires a worker token.' },
+  currentWindow: { ko: '현재 실행 시간대', en: 'Current run window' }, windowUnavailable: { ko: '실행 시간대를 확인하지 못했습니다.', en: 'Could not verify the run window.' },
+  windowCompact: { ko: '실행 시간대 평일 {from}–{to}', en: 'Run window weekdays {from}–{to}' }, weekendAllDay: { ko: '주말 종일', en: 'Weekends all day' }, weekendSame: { ko: '주말 동일 시간대', en: 'Weekends same hours' },
+  outside: { ko: pageCopy.outside, en: 'Outside window' }, inside: { ko: '시간대 안', en: 'Within window' }, queueInfo: { ko: pageCopy.queueInfo, en: 'Run window details' },
+  queueDetail: { ko: '시간대 {zone} · 서버 시각 {server} · 사용자당 즉시 대기 요청 동시 {limit}건까지', en: 'Zone {zone} · Server time {server} · Up to {limit} concurrent immediate queued requests per user' },
+  windowFull: { ko: '평일 {from}:00–{to}:00 · 주말 {weekend} ({zone})', en: 'Weekdays {from}:00–{to}:00 · Weekends {weekend} ({zone})' },
+  windowAllDay: { ko: '종일', en: 'all day' }, windowSameHours: { ko: '동일 시간대', en: 'same hours' },
+  windowServer: { ko: '서버 시각 {server} ({zone}) · {status} · 사용자당 즉시 대기 요청 동시 {limit}건까지', en: 'Server time {server} ({zone}) · {status} · Up to {limit} concurrent immediate queued requests per user' },
+  attemptsEmpty: { ko: '작업자가 아직 가져가지 않았습니다. 실행 시간대를 확인해 주세요.', en: 'Not yet claimed by a worker. Check the run window.' },
+  attemptHistory: { ko: '시도 이력', en: 'Attempt history' }, attemptLabel: { ko: '시도 {n}', en: 'Attempt {n}' }, attemptCol: { ko: '시도', en: 'Attempt' },
+  execState: { ko: '실행 상태', en: 'Execution' }, verdict: { ko: '서버 판정', en: 'Verdict' }, worker: { ko: '작업자', en: 'Worker' }, ruleSet: { ko: '규칙 세트', en: 'RuleSet' }, started: { ko: '시작', en: 'Started' },
+  requiredUnchecked: { ko: ' · 필수 규칙 {count}건 미검증', en: ' · {count} required rules not checked' }, manifestMismatch: { ko: ' · 샘플 매니페스트 불일치', en: ' · Sample manifest mismatch' },
+  resultEmpty: { ko: '아직 결과가 없습니다. 작업자가 실행 결과를 저장하면 표시됩니다.', en: 'No results yet. Results appear once a worker submits them.' },
+  cancelRequest: { ko: '요청 취소', en: 'Cancel request' }, drawerTitle: { ko: '검증 실행 요청 상세', en: 'Validation request detail' },
+  gateChecking: { ko: '확인 중', en: 'checking' }, gateUnavailable: { ko: '확인 불가', en: 'unavailable' },
+  priorityLine: { ko: '우선순위 {priority}', en: 'Priority {priority}' }, immediateTag: { ko: ' · 즉시', en: ' · Immediate' }, leaseExpires: { ko: 'lease 만료 ', en: 'Lease expires ' },
+  openRoundResults: { ko: 'Round 결과 열기', en: 'Open Round results' }, cancelReason: { ko: '취소 사유: {reason}', en: 'Cancellation reason: {reason}' },
+  endedNote: { ko: '종료된 요청은 다시 실행되지 않습니다. 재실행하려면 새 요청을 등록해 주세요.', en: 'Ended requests cannot be re-run. Register a new request to run again.' },
+  filters: { ko: '추가 필터 ({count})', en: 'More filters ({count})' }, modelId: { ko: '모델 ID', en: 'Model ID' },
+  modelIdInvalid: { ko: '모델 ID는 UUID 형식이어야 합니다.', en: 'Model ID must be a valid UUID.' },
+  requestedFrom: { ko: '요청 시작', en: 'Requested from' }, requestedTo: { ko: '요청 종료, 미포함', en: 'Requested to (exclusive)' }, requestState: { ko: '요청 상태', en: 'Request state' },
+  emptyFiltered: { ko: '조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.', en: 'No validation requests match your filters. Change or clear your filters.' },
+  empty: { ko: '검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.', en: 'No validation requests. Open a Round and register a request.' },
+  clearFilters: { ko: '필터 해제', en: 'Clear filters' }, colRequest: { ko: '요청', en: 'Request' }, colModelSw: { ko: '모델·SW', en: 'Model · SW' },
+  colState: { ko: '상태', en: 'State' }, colProgress: { ko: '진행', en: 'Progress' }, colAttempts: { ko: '시도', en: 'Attempts' }, colRequester: { ko: '요청자', en: 'Requester' },
+  queuedMinutes: { ko: '대기 {minutes}분', en: 'Queued {minutes}m' }, ended: { ko: '종료', en: 'Ended' }, heartbeatPrefix: { ko: '하트비트 ', en: 'Heartbeat ' }, none: { ko: '없음', en: 'None' },
+  periodRefused: {
+    gap: { ko: pageCopy.periodRefused.gap, en: 'This time does not exist due to a daylight saving time transition. Enter another time.' },
+    fold: { ko: pageCopy.periodRefused.fold, en: 'This time occurs twice due to a daylight saving time transition. Enter another time.' },
+    calendar: { ko: pageCopy.periodRefused.calendar, en: 'This date does not exist. Check the date.' },
+    format: { ko: pageCopy.periodRefused.format, en: 'Check the date and time format.' },
+    zone: { ko: pageCopy.periodRefused.zone, en: 'Could not determine the time zone.' },
+  },
+} as const;
+
+export const formText = {
+  ownerRequired: { ko: formCopy.ownerRequired, en: 'Enter an owner Actor ID.' }, reasonRequired: { ko: formCopy.reasonRequired, en: 'Enter a reason.' },
+  projectRequired: { ko: formCopy.projectRequired, en: 'Select a development project.' }, roundRequired: { ko: formCopy.roundRequired, en: 'Select a Round.' },
+  projectKind: { ko: '개발 종류', en: 'Project kind' }, kindNew: { ko: '신규', en: 'New' }, kindRedevelopment: { ko: '재개발', en: 'Redevelopment' },
+  ownerActorId: { ko: '담당 Actor ID', en: 'Owner Actor ID' }, softwareId: { ko: 'SW ID', en: 'SW ID' }, targetDate: { ko: '목표일', en: 'Target date' },
+  reason: { ko: '사유', en: 'Reason' }, close: { ko: '닫기', en: 'Close' }, saving: { ko: '저장 중…', en: 'Saving…' },
+} as const;
+
+export const writeErrorText = {
+  conflict: { ko: '다른 변경이 먼저 저장되었습니다. 최신 내용을 확인한 뒤 다시 기록해 주세요.', en: 'Another change was saved first. Review the latest data and try again.' },
+  forbidden: { ko: '이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.', en: 'You do not have permission for this action. Ask an administrator for access.' },
+  unknown: { ko: '처리 결과를 확인하지 못했습니다. 같은 요청으로 결과를 확인해 주세요.', en: 'Could not confirm the outcome. Re-check the result with the same request.' },
+  error: { ko: '저장하지 못했습니다. 입력값을 확인해 주세요.', en: 'Could not save. Please check your input.' },
+  recheck: { ko: '같은 요청 다시 확인', en: 'Re-check same request' },
+  defaultField: { ko: '입력값', en: 'Input' },
+  defaultReason: { ko: '현재 상태와 입력값을 확인해 주세요.', en: 'Check the current state and input.' },
+  fields: {
+    modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' },
+    reason: { ko: '사유', en: 'Reason' }, sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, priority: { ko: '우선순위', en: 'Priority' }, roundId: { ko: 'Round', en: 'Round' },
+    sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: { ko: '결정', en: 'Decision' }, title: { ko: '제목', en: 'Title' },
+    body: { ko: '내용', en: 'Body' }, expected: { ko: '기대', en: 'Expected' }, actual: { ko: '실제', en: 'Actual' }, repro: { ko: '재현 절차', en: 'Reproduction steps' },
+    issueId: { ko: '사람 등록 항목', en: 'Human-reported item' }, occurrenceId: { ko: '연결', en: 'Link' }, refs: { ko: '근거 위치', en: 'Evidence' },
+    firstRoundId: { ko: 'Round', en: 'Round' }, attemptId: { ko: '시도', en: 'Attempt' }, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
+  } as Record<string, LifecycleText>,
+  reasons: {
+    required: { ko: '필수 항목입니다.', en: 'Required.' }, malformed: { ko: '형식을 확인해 주세요.', en: 'Check the format.' },
+    not_found: { ko: '대상을 찾을 수 없습니다.', en: 'Target not found.' }, inactive: { ko: '비활성 대상입니다.', en: 'Target is inactive.' },
+    too_long: { ko: '입력값이 너무 깁니다.', en: 'Input is too long.' }, illegal_transition: { ko: '현재 상태에서는 변경할 수 없습니다.', en: 'Cannot change in the current state.' },
+    open_project_exists: { ko: '이미 열린 개발 건이 있습니다.', en: 'An open development project already exists.' }, open_round_exists: { ko: '이미 열린 Round가 있습니다.', en: 'An open Round already exists.' },
+    round_closed: { ko: '종료된 Round에는 요청을 등록할 수 없습니다.', en: 'Cannot register requests on a closed Round.' },
+    'queue.immediate_limit': { ko: '즉시 요청 한도에 도달했습니다.', en: 'Immediate request limit reached.' },
+    secret_detected: { ko: '비밀 정보로 보이는 값은 저장할 수 없습니다.', en: 'Values that look like secrets cannot be saved.' },
+  } as Record<string, LifecycleText>,
 } as const;

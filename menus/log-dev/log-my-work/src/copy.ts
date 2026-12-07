@@ -1,5 +1,5 @@
 /** UI copy for @ap/menu-log-my-work (내 로그 검증 대기, #3428). */
-import type { Text } from '@ap/kernel';
+import { useI18n, type Lang, type Text } from '@ap/kernel';
 import type { VfMyQueueOrder, VfReviewKind, VfWaitingReason } from './endpoints';
 
 export const copy = {
@@ -39,3 +39,33 @@ export const copy = {
   previous: '이전',
   next: '다음',
 } as const;
+
+const copyEn: { [K in keyof typeof copy]: typeof copy[K] extends Text ? Text : typeof copy[K] extends (...a: infer A) => string ? (...a: A) => string : typeof copy[K] extends Record<string, string> ? Record<keyof typeof copy[K], string> : string } = {
+  title: copy.title,
+  scope: 'Log validation items you can decide',
+  loading: 'Loading…',
+  deniedTitle: 'You do not have permission to decide log validation items.',
+  deniedBody: copy.deniedBody,
+  loadError: 'Could not load data.',
+  retry: 'Retry',
+  cursorReset: 'List criteria changed; reloaded from the first page.',
+  emptyTitle: 'No log validation items to decide.',
+  emptyBody: 'Items on hold cannot be decided and are not shown here.',
+  round: 'Model · Round',
+  roundCount: count => `${count} items`,
+  item: 'Log validation item',
+  openItem: itemId => `Open ${itemId} Round item`,
+  kind: 'Kind',
+  reviewKind: { defect_candidate: 'Defect candidate', review_candidate: 'Review candidate' },
+  waitingReason: 'Waiting reason',
+  waitingReasonLabel: { undecided: 'Decision needed', binding_changed: 'Evidence changed · Re-decide' },
+  waitingSince: 'Waiting since',
+  sort: 'Sort',
+  orderOption: { oldest: 'Waiting since (oldest)', newest: 'Waiting since (newest)' },
+  pageSummary: (total, page) => `${total} items · page ${page}`,
+  previous: 'Previous',
+  next: 'Next',
+};
+
+const copyByLang: Record<Lang, typeof copyEn> = { ko: copy, en: copyEn };
+export const useMyQueueCopy = () => copyByLang[useI18n().lang];
