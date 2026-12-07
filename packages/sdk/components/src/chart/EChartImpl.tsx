@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts/core';
 import { BarChart, BoxplotChart, CustomChart, LineChart, PieChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, DataZoomComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
@@ -429,7 +429,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const events = useRef(onEvents);
   useEffect(() => { events.current = onEvents; }, [onEvents]);
   const callbacks = useRef({ onInit, onResize });
-  useEffect(() => { callbacks.current = { onInit, onResize }; }, [onInit, onResize]);
+  // Layout effect: an attached ResizeObserver can fire before this commit's passive effects run.
+  useLayoutEffect(() => { callbacks.current = { onInit, onResize }; }, [onInit, onResize]);
   // The engine cannot start where there is no canvas 2d context (jsdom): detected by the attempt, not by sniffing the environment (#1862).
   const [unavailable, setUnavailable] = useState(false);
 
