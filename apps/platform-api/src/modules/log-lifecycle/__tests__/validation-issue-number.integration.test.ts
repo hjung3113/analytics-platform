@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
@@ -24,6 +24,8 @@ const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE);
 const tag = `VN${randomUUID().slice(0, 8)}`;
 const uuid = () => randomUUID();
 const sha = 'a'.repeat(64);
+const LOCK_OBSERVATION_MS = 3_000;
+const LOCK_POLL_INTERVAL_MS = 20;
 const tables = [
   'validation_issue_transition',
   'validation_issue_evidence_ref',
@@ -385,8 +387,15 @@ describe.skipIf(!runIntegration)('validation issue numbering & detail state read
     const id2 = uuid();
     const rolledBackId = uuid();
     const afterRollbackId = uuid();
+    let c1InTx = false;
+    let c2InTx = false;
+    let secondPending: Promise<unknown> | undefined;
     try {
+      const pid1 = defined((await c1.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]).pid;
+      const pid2 = defined((await c2.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]).pid;
+
       await c1.query('begin');
+      c1InTx = true;
       await c1.query(
         'insert into log_lifecycle.validation_issue (id, workspace_id, project_id, first_round_id, title, body, reporter_actor_id) values ($1,$2,$3,$4,$5,$6,$7)',
         [id1, WORKSPACE, projectId, roundId, 'Concurrent 1', 'Body', writer.id],
@@ -394,20 +403,36 @@ describe.skipIf(!runIntegration)('validation issue numbering & detail state read
 
       // Second transaction inserts concurrently while c1 holds the counter row lock.
       await c2.query('begin');
-      const secondPending = c2.query(
+      c2InTx = true;
+      secondPending = c2.query(
         'insert into log_lifecycle.validation_issue (id, workspace_id, project_id, first_round_id, title, body, reporter_actor_id) values ($1,$2,$3,$4,$5,$6,$7)',
         [id2, WORKSPACE, projectId, roundId, 'Concurrent 2', 'Body', writer.id],
       );
 
+      await vi.waitFor(
+        async () => {
+          const blocked = await migrate.pool.query<{ blocked: boolean }>(
+            'select $1::int = any(pg_blocking_pids($2::int)) as blocked',
+            [pid1, pid2],
+          );
+          expect(defined(blocked.rows[0]).blocked).toBe(true);
+        },
+        { timeout: LOCK_OBSERVATION_MS, interval: LOCK_POLL_INTERVAL_MS },
+      );
+
       await c1.query('commit');
+      c1InTx = false;
       await secondPending;
+      secondPending = undefined;
       await c2.query('commit');
+      c2InTx = false;
 
       const [no1, no2] = await Promise.all([displayNoOf(id1), displayNoOf(id2)]);
       expect([no1, no2].sort((a, b) => a - b)).toEqual([baseNo + 1, baseNo + 2]);
 
       // Rolled-back insert acquires baseNo + 3 in its tx, then rolls back -> next commit still gets baseNo + 3.
       await c1.query('begin');
+      c1InTx = true;
       await c1.query(
         'insert into log_lifecycle.validation_issue (id, workspace_id, project_id, first_round_id, title, body, reporter_actor_id) values ($1,$2,$3,$4,$5,$6,$7)',
         [rolledBackId, WORKSPACE, projectId, roundId, 'Rolled back', 'Body', writer.id],
@@ -422,6 +447,7 @@ describe.skipIf(!runIntegration)('validation issue numbering & detail state read
       ).display_no;
       expect(pendingNo).toBe(baseNo + 3);
       await c1.query('rollback');
+      c1InTx = false;
 
       await c2.query(
         'insert into log_lifecycle.validation_issue (id, workspace_id, project_id, first_round_id, title, body, reporter_actor_id) values ($1,$2,$3,$4,$5,$6,$7)',
@@ -429,8 +455,28 @@ describe.skipIf(!runIntegration)('validation issue numbering & detail state read
       );
       expect(await displayNoOf(afterRollbackId)).toBe(baseNo + 3);
     } finally {
-      c1.release();
-      c2.release();
+      let c1Err: unknown;
+      let c2Err: unknown;
+      try {
+        if (c1InTx) {
+          try {
+            await c1.query('rollback');
+          } catch (err) {
+            c1Err = err;
+          }
+        }
+        await secondPending?.catch(() => undefined);
+        if (c2InTx) {
+          try {
+            await c2.query('rollback');
+          } catch (err) {
+            c2Err = err;
+          }
+        }
+      } finally {
+        c1.release(c1Err instanceof Error ? c1Err : undefined);
+        c2.release(c2Err instanceof Error ? c2Err : undefined);
+      }
     }
   });
 

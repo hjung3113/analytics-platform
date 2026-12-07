@@ -26,7 +26,15 @@ const ACTOR = {
   role_level: 'developer',
 };
 
-const rights = (triage: boolean, gateDecide: boolean, isHuman: boolean): ViewerTransitionRights => ({
+const rights = ({
+  triage,
+  gateDecide,
+  isHuman,
+}: {
+  triage: boolean;
+  gateDecide: boolean;
+  isHuman: boolean;
+}): ViewerTransitionRights => ({
   capabilities: {
     'lifecycle.issue.triage': triage,
     'lifecycle.gate.decide': gateDecide,
@@ -37,8 +45,8 @@ const rights = (triage: boolean, gateDecide: boolean, isHuman: boolean): ViewerT
 describe('allowedTransitionsFor (pure policy)', () => {
   it.each(ISSUE_STATES)('returns [] for %s when viewer lacks lifecycle.issue.triage', (state) => {
     const seq = state === 'reported' ? 0 : 1;
-    expect(allowedTransitionsFor(state, seq, rights(false, true, true))).toEqual([]);
-    expect(allowedTransitionsFor(state, seq, rights(false, false, true))).toEqual([]);
+    expect(allowedTransitionsFor(state, seq, rights({ triage: false, gateDecide: true, isHuman: true }))).toEqual([]);
+    expect(allowedTransitionsFor(state, seq, rights({ triage: false, gateDecide: false, isHuman: true }))).toEqual([]);
   });
 
   it.each(ISSUE_STATES)(
@@ -49,7 +57,9 @@ describe('allowedTransitionsFor (pure policy)', () => {
         toState,
         requirements: transitionRequirements(state, toState, seq + 1),
       }));
-      expect(allowedTransitionsFor(state, seq, rights(true, true, true))).toEqual(expected);
+      expect(allowedTransitionsFor(state, seq, rights({ triage: true, gateDecide: true, isHuman: true }))).toEqual(
+        expected,
+      );
     },
   );
 
@@ -63,7 +73,7 @@ describe('allowedTransitionsFor (pure policy)', () => {
           toState,
           requirements: transitionRequirements(state, toState, seq + 1),
         }));
-      const actual = allowedTransitionsFor(state, seq, rights(true, false, true));
+      const actual = allowedTransitionsFor(state, seq, rights({ triage: true, gateDecide: false, isHuman: true }));
       expect(actual).toEqual(expected);
       expect(actual.map((t) => t.toState)).not.toContain('waived');
     },
@@ -79,14 +89,18 @@ describe('allowedTransitionsFor (pure policy)', () => {
           toState,
           requirements: transitionRequirements(state, toState, seq + 1),
         }));
-      const actual = allowedTransitionsFor(state, seq, rights(true, true, false));
+      const actual = allowedTransitionsFor(state, seq, rights({ triage: true, gateDecide: true, isHuman: false }));
       expect(actual).toEqual(expected);
       expect(actual.map((t) => t.toState)).not.toContain('waived');
     },
   );
 
   it('computes seq + 1 requirements: first transition reported -> investigating has optional reason, later ones require reason', () => {
-    const fromReported = allowedTransitionsFor('reported', 0, rights(true, false, true));
+    const fromReported = allowedTransitionsFor(
+      'reported',
+      0,
+      rights({ triage: true, gateDecide: false, isHuman: true }),
+    );
     expect(fromReported).toEqual([
       {
         toState: 'investigating',
@@ -110,7 +124,11 @@ describe('allowedTransitionsFor (pure policy)', () => {
       },
     ]);
 
-    const fromFixRequested = allowedTransitionsFor('fix_requested', 2, rights(true, true, true));
+    const fromFixRequested = allowedTransitionsFor(
+      'fix_requested',
+      2,
+      rights({ triage: true, gateDecide: true, isHuman: true }),
+    );
     const fixVerified = fromFixRequested.find((t) => t.toState === 'fix_verified');
     expect(fixVerified?.requirements).toEqual({
       reason: 'required',
@@ -141,14 +159,17 @@ describe('validationIssueDetail endpoint projection (displayNo, stateVersion, al
     heldCapabilities: readonly string[];
     actorType: string;
     hideOnOccurrences?: boolean;
+    hideAfterRights?: boolean;
   }) {
     const askedCapabilities: string[] = [];
+    const events: string[] = [];
     let actorLookups = 0;
     let executeCall = 0;
 
     const checkService = {
       checkCapability: async (_actor: unknown, capability: string) => {
         askedCapabilities.push(capability);
+        events.push(`capability:${capability}`);
         return opts.heldCapabilities.includes(capability)
           ? { allow: true, via: 'direct_grant' }
           : { allow: false, reason: 'no_grant', requestable: null };
@@ -211,6 +232,11 @@ describe('validationIssueDetail endpoint projection (displayNo, stateVersion, al
         if (executeCall === 6) return { rows: [{ snapshot: '2026-12-07T00:02:00Z' }] };
         // 7: readIssueOccurrences rows
         if (executeCall === 7) return { rows: [] };
+        // 8: final discussionVisible recheck after transition-rights lookups
+        if (executeCall === 8) {
+          events.push('postRightsVisibility');
+          return { rows: opts.hideAfterRights ? [] : [{ id: ISSUE_ID }] };
+        }
         throw new Error(`unexpected execute call #${executeCall}`);
       },
       select: () => ({
@@ -218,6 +244,7 @@ describe('validationIssueDetail endpoint projection (displayNo, stateVersion, al
           where: () => ({
             limit: async () => {
               actorLookups += 1;
+              events.push('actorLookup');
               return [{ type: opts.actorType }];
             },
           }),
@@ -247,6 +274,7 @@ describe('validationIssueDetail endpoint projection (displayNo, stateVersion, al
     return {
       run: () => detailEndpoint.handle(args),
       askedCapabilities,
+      events,
       getActorLookups: () => actorLookups,
     };
   }
@@ -265,10 +293,77 @@ describe('validationIssueDetail endpoint projection (displayNo, stateVersion, al
       displayNo: 12,
       state: 'investigating',
       stateVersion: '2',
-      allowedTransitions: allowedTransitionsFor('investigating', 2, rights(true, true, true)),
+      allowedTransitions: [
+        {
+          toState: 'fix_requested',
+          requirements: {
+            reason: 'required',
+            assigneeActorId: 'required',
+            basisCommentId: 'optional',
+            occurrenceId: 'forbidden',
+            duplicateOfIssueId: 'forbidden',
+          },
+        },
+        {
+          toState: 'vendor_inquiry',
+          requirements: {
+            reason: 'required',
+            assigneeActorId: 'required',
+            basisCommentId: 'optional',
+            occurrenceId: 'forbidden',
+            duplicateOfIssueId: 'forbidden',
+          },
+        },
+        {
+          toState: 'on_hold',
+          requirements: {
+            reason: 'required',
+            assigneeActorId: 'required',
+            basisCommentId: 'required',
+            occurrenceId: 'forbidden',
+            duplicateOfIssueId: 'forbidden',
+          },
+        },
+        {
+          toState: 'by_design',
+          requirements: {
+            reason: 'required',
+            assigneeActorId: 'required',
+            basisCommentId: 'optional',
+            occurrenceId: 'forbidden',
+            duplicateOfIssueId: 'forbidden',
+          },
+        },
+        {
+          toState: 'waived',
+          requirements: {
+            reason: 'required',
+            assigneeActorId: 'required',
+            basisCommentId: 'required',
+            occurrenceId: 'forbidden',
+            duplicateOfIssueId: 'forbidden',
+          },
+        },
+        {
+          toState: 'dismissed',
+          requirements: {
+            reason: 'required',
+            assigneeActorId: 'required',
+            basisCommentId: 'optional',
+            occurrenceId: 'forbidden',
+            duplicateOfIssueId: 'optional',
+          },
+        },
+      ],
     });
     expect(h.askedCapabilities).toEqual(['lifecycle.issue.triage', 'lifecycle.gate.decide']);
     expect(h.getActorLookups()).toBe(1);
+    expect(h.events).toEqual([
+      'capability:lifecycle.issue.triage',
+      'capability:lifecycle.gate.decide',
+      'actorLookup',
+      'postRightsVisibility',
+    ]);
   });
 
   it('returns [] and makes only 1 capability check when viewer has no triage', async () => {
@@ -353,7 +448,28 @@ describe('validationIssueDetail endpoint projection (displayNo, stateVersion, al
       data: {
         state: 'reported',
         stateVersion: '0',
-        allowedTransitions: allowedTransitionsFor('reported', 0, rights(true, false, true)),
+        allowedTransitions: [
+          {
+            toState: 'investigating',
+            requirements: {
+              reason: 'optional',
+              assigneeActorId: 'required',
+              basisCommentId: 'optional',
+              occurrenceId: 'forbidden',
+              duplicateOfIssueId: 'forbidden',
+            },
+          },
+          {
+            toState: 'dismissed',
+            requirements: {
+              reason: 'required',
+              assigneeActorId: 'optional',
+              basisCommentId: 'optional',
+              occurrenceId: 'forbidden',
+              duplicateOfIssueId: 'optional',
+            },
+          },
+        ],
       },
     });
     expect(fresh.askedCapabilities).toEqual(['lifecycle.issue.triage']);
@@ -370,6 +486,24 @@ describe('validationIssueDetail endpoint projection (displayNo, stateVersion, al
     expect(await h.run()).toEqual({ outcome: 'ok', data: null });
     expect(h.askedCapabilities).toEqual([]);
     expect(h.getActorLookups()).toBe(0);
+    expect(h.events).toEqual([]);
+  });
+
+  it('re-checks object visibility after transition-rights lookups and returns null when revoked during the wait', async () => {
+    const h = setupEndpoint({
+      state: 'investigating',
+      seq: 1,
+      heldCapabilities: ['lifecycle.issue.triage', 'lifecycle.gate.decide'],
+      actorType: 'internal_member',
+      hideAfterRights: true,
+    });
+    expect(await h.run()).toEqual({ outcome: 'ok', data: null });
+    expect(h.events).toEqual([
+      'capability:lifecycle.issue.triage',
+      'capability:lifecycle.gate.decide',
+      'actorLookup',
+      'postRightsVisibility',
+    ]);
   });
 });
 

@@ -13,8 +13,10 @@ import {
   type TransitionCapability,
   type ViewerTransitionRights,
 } from './domain/validation-issue-states.js';
+import { viewerOf } from '../log-knowledge/index.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
 import { actorIsHuman } from './repositories/gate.js';
+import { discussionVisible } from './repositories/validation-issue-read.js';
 import { createValidationIssueReader } from './validation-issue-read.js';
 
 /** Evaluates transition rights at most once per request (<= 2 capability checks and at most 1 actor lookup). */
@@ -74,6 +76,10 @@ export function validationIssueEndpoints(deps: LogLifecycleDeps): MenuEndpointDe
         if (!occurrences) return { outcome: 'ok', data: null };
         const current = currentIssueState(detail.state);
         const rights = await viewerTransitionRights(deps, actor, current);
+        // Rejudge object visibility after rights lookups so a revocation during the wait returns no cached detail/occurrences.
+        if (!(await discussionVisible(deps.db, viewerOf(actor), { kind: 'issue', id: q.issueId }))) {
+          return { outcome: 'ok', data: null };
+        }
         const allowedTransitions = allowedTransitionsFor(current, detail.lastTransition?.seq ?? 0, rights);
         return { outcome: 'ok', data: { ...detail, occurrences, allowedTransitions } };
       } catch (e) {
