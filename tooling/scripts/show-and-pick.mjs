@@ -5,7 +5,7 @@
 // Pattern after Anthropic's playground plugin (Apache-2.0, single-file HTML + copy-back); no code copied.
 // Usage: node tooling/scripts/show-and-pick.mjs <decision.json> [--out <file.html>] [--text]
 // Input shape and the four templates: .agents/skills/menu-show-and-pick/SKILL.md.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -193,7 +193,7 @@ function main(argv) {
   console.log(out);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     main(process.argv.slice(2));
   } catch (error) {
