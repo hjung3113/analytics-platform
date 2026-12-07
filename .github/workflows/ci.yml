@@ -673,7 +673,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/scripts
+          # .agents/conductor: conductor.json's lanes.tier_full_regex decides the review row (#3746).
+          sparse-checkout: |
+            .github/scripts
+            .agents/conductor
       - name: Size, round and scope caps
         if: ${{ github.event_name == 'pull_request' }}
         env:

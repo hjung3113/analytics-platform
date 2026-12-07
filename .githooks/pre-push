@@ -1,0 +1,31 @@
+#!/bin/sh
+# Pre-push (#3746): runs only `pnpm pr:check` (test location + PR guard on the local diff); no tests, no agent review.
+# Body source: the open PR's body, title and labels for this branch when `gh` can read them; otherwise `--diff-only`, where the
+# body rows show «not checked» and only the diff rows (size, scope, menu changelog, release notes, test location) can fail.
+# PR_BODY_FILE=<path> checks the body you are about to send instead of the open PR's.
+# Escape: `git push --no-verify`. CI's `PR guard` job decides; this hook only saves a red run. Rules: PROFILE.md §Verify 8.
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if [ -n "${PR_BODY_FILE:-}" ]; then
+  echo "pre-push: pnpm pr:check --body-file $PR_BODY_FILE" >&2
+  pnpm -s pr:check --body-file "$PR_BODY_FILE"
+  exit $?
+fi
+
+body=$(mktemp "${TMPDIR:-/tmp}/pr-body.XXXXXX") || exit 1
+trap 'rm -f "$body"' EXIT
+state=$(command -v gh >/dev/null 2>&1 && gh pr view --json state -q .state 2>/dev/null)
+if [ "$state" = OPEN ] && gh pr view --json body -q .body >"$body" 2>/dev/null; then
+  title=$(gh pr view --json title -q .title)
+  labels=$(gh pr view --json labels -q '[.labels[].name] | join(",")')
+  echo "pre-push: pnpm pr:check against the open PR's body" >&2
+  if [ -n "$labels" ]; then
+    pnpm -s pr:check --body-file "$body" --title "$title" --labels "$labels"
+  else
+    pnpm -s pr:check --body-file "$body" --title "$title"
+  fi
+  exit $?
+fi
+echo "pre-push: no open PR readable for this branch; pnpm pr:check --diff-only" >&2
+pnpm -s pr:check --diff-only
