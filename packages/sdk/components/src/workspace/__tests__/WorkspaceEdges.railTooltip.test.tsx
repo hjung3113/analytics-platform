@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { WorkspaceEdges, type WorkspaceEdgeItem } from '../WorkspaceEdges';
 
 const item = (id: string): WorkspaceEdgeItem => ({ id, title: id, summary: '' });
@@ -11,6 +11,17 @@ const offsetOf = async () => {
 };
 
 describe('left rail tooltip offset (#3705)', () => {
+  afterEach(() => { cleanup(); document.documentElement.style.fontSize = ''; });
+  it.each([
+    { id: 'a', offset: 43 },
+    { id: 'b', offset: 4 },
+  ])('measures the $id item top in rem: $offset px under a 20px root, the 36px header fixed', async ({ id, offset }) => {
+    document.documentElement.style.fontSize = '20px';
+    render(rail([item('a'), item('b')]));
+    await userEvent.hover(screen.getByRole('button', { name: id }));
+    const transform = await offsetOf();
+    await waitFor(() => expect(transform()).toMatch(new RegExp(`, ${offset}px\\)$`)));
+  });
   it('follows the trigger when items are added in front of it while its tooltip is open', async () => {
     const { rerender } = render(rail([item('a')]));
     await userEvent.hover(screen.getByRole('button', { name: 'a' }));

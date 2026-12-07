@@ -11,12 +11,18 @@ const TOP_LABEL = 't-card-title truncate break-keep';
 // Clearance from the top chips or the top of the left rail to the dock header.
 const EDGE_TOOLTIP_OFFSET = 48;
 const MIN_RAIL_TOOLTIP_OFFSET = 4;
-// The rail's `py-1` and `gap-1` around `icon-sm` (32px) buttons: the top of item `index` inside the rail.
-const RAIL_PADDING = 4;
-const RAIL_PITCH = 32 + 4;
+// The rail's `py-1` and `gap-1` around `icon-sm` (`h-8`) buttons, in Tailwind spacing units (0.25rem), so they scale
+// with the root font size while the dock header they must clear is a fixed 36px (`--spacing-36`).
+const RAIL_PADDING_UNITS = 1;
+const RAIL_PITCH_UNITS = 8 + 1;
+function rootFontSize() {
+  const px = typeof document === 'undefined' ? Number.NaN : Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return Number.isFinite(px) && px > 0 ? px : 16;
+}
 /** Only the rail items beside the dock header need to clear it; the rest sit just below their trigger. */
-function railTooltipOffset(index: number) {
-  return Math.max(MIN_RAIL_TOOLTIP_OFFSET, EDGE_TOOLTIP_OFFSET - (RAIL_PADDING + index * RAIL_PITCH));
+function railTooltipOffset(index: number, rootPx: number) {
+  const top = (RAIL_PADDING_UNITS + index * RAIL_PITCH_UNITS) * rootPx / 4;
+  return Math.max(MIN_RAIL_TOOLTIP_OFFSET, EDGE_TOOLTIP_OFFSET - top);
 }
 
 function edgeButton(rail: HTMLDivElement, id: string) {
@@ -55,6 +61,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
   const vertical = edge === 'left';
   const iconOnly = vertical || compact;
   const entries = items.map(item => ({ ...item, text: item.summary ? `${item.title} · ${item.summary}` : item.title }));
+  const rootPx = vertical ? rootFontSize() : 16;
   const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
     const previous = vertical ? 'ArrowUp' : 'ArrowLeft';
     const next = vertical ? 'ArrowDown' : 'ArrowRight';
@@ -98,7 +105,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
           </Button>
         </TooltipTrigger>
         {showTip && <TooltipContent side="bottom" align="start"
-          sideOffset={vertical ? railTooltipOffset(index) : EDGE_TOOLTIP_OFFSET} portal={!vertical} onEscapeKeyDown={onTooltipEscape}>
+          sideOffset={vertical ? railTooltipOffset(index, rootPx) : EDGE_TOOLTIP_OFFSET} portal={!vertical} onEscapeKeyDown={onTooltipEscape}>
           {vertical ? item.title : item.text}
         </TooltipContent>}
       </Tooltip>;
