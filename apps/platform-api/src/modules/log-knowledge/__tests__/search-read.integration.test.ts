@@ -76,18 +76,19 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
     workspaceId: string,
     owner: { model?: string; software?: string },
     title: string,
-    over: { observation?: string; access?: string; archived?: boolean; relations?: [string, string, string][]; subjects?: [string, string][]; modelForSubject?: string } = {},
+    over: { observation?: string; access?: string; archived?: boolean; relations?: [string, string, string][]; subjects?: [string, string][]; modelForSubject?: string; creatorId?: string } = {},
   ): Promise<string> {
+    const creatorId = over.creatorId ?? creator;
     const no = (itemNos.get(workspaceId) ?? 0) + 1;
     itemNos.set(workspaceId, no);
     const id = await one(
       `insert into knowledge.knowledge_item (workspace_id, item_no, owner_model_id, owner_software_id, latest_revision_no, publication_state, access_mode, created_by, updated_by)
        values ($1,$2,$3,$4,1,$5,$6,$7,$7) returning id`,
-      [workspaceId, no, owner.model ?? null, owner.software ?? null, over.archived ? 'archived' : 'published', over.access ?? 'internal', creator],
+      [workspaceId, no, owner.model ?? null, owner.software ?? null, over.archived ? 'archived' : 'published', over.access ?? 'internal', creatorId],
     );
     await sql(
       `insert into knowledge.knowledge_item_revision (workspace_id, item_id, revision_no, title, type_code, observation, published_by, published_at) values ($1,$2,1,$3,'anomaly',$4,$5, now() + ($6 || ' seconds')::interval)`,
-      [workspaceId, id, title, over.observation ?? 'obs', creator, String(++tick)],
+      [workspaceId, id, title, over.observation ?? 'obs', creatorId, String(++tick)],
     );
     let ordinal = 0;
     for (const [kind, source, target] of over.relations ?? []) {
@@ -237,6 +238,24 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
     tokenNoRead = await mkToken(['knowledge.draft.create']);
   });
 
+  async function cleanupKnowledge(workspaceIds: string[], extra: { items: string[]; model: string | null; vendor: string | null } = { items: [], model: null, vendor: null }) {
+    await sql('delete from knowledge.search_document where workspace_id = any($1) or item_id = any($2)', [workspaceIds, extra.items]);
+    await sql('delete from knowledge.search_outbox where workspace_id = any($1)', [workspaceIds]).catch(() => undefined);
+    await sql('delete from knowledge.search_backfill_progress where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.search_index_pointer where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.item_link where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.object_access_rule where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.spec_concept_mapping where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.common_concept where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.item_event_relation_record where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.item_revision_subject where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.knowledge_item_revision where workspace_id = any($1) or item_id = any($2)', [workspaceIds, extra.items]);
+    await sql('delete from knowledge.knowledge_item where workspace_id = any($1) or id = any($2)', [workspaceIds, extra.items]);
+    await sql('delete from knowledge.software_version where workspace_id = any($1)', [workspaceIds]);
+    await sql('delete from knowledge.equipment_model where workspace_id = any($1) or id = $2::uuid', [workspaceIds, extra.model]);
+    await sql('delete from knowledge.vendor where workspace_id = any($1) or id = $2::uuid', [workspaceIds, extra.vendor]);
+  }
+
   afterAll(async () => {
     // draft_revision refuses DELETE for every role: lift its trigger inside the cleanup transaction (the migrate role owns it).
     const cleanup = await migrate.pool.connect();
@@ -253,21 +272,7 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
     } finally {
       cleanup.release();
     }
-    await sql('delete from knowledge.search_document where workspace_id = any($1) or item_id = any($2)', [workspaces, seededItems]);
-    await sql('delete from knowledge.search_outbox where workspace_id = any($1)', [workspaces]).catch(() => undefined);
-    await sql('delete from knowledge.search_backfill_progress where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.search_index_pointer where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.item_link where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.object_access_rule where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.spec_concept_mapping where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.common_concept where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.item_event_relation_record where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.item_revision_subject where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.knowledge_item_revision where workspace_id = any($1) or item_id = any($2)', [workspaces, seededItems]);
-    await sql('delete from knowledge.knowledge_item where workspace_id = any($1) or id = any($2)', [workspaces, seededItems]);
-    await sql('delete from knowledge.software_version where workspace_id = any($1)', [workspaces]);
-    await sql('delete from knowledge.equipment_model where workspace_id = any($1) or id = $2::uuid', [workspaces, seededModel || null]);
-    await sql('delete from knowledge.vendor where workspace_id = any($1) or id = $2::uuid', [workspaces, seededVendor || null]);
+    await cleanupKnowledge(workspaces, { items: seededItems, model: seededModel || null, vendor: seededVendor || null });
     await sql('delete from core.api_tokens where actor_id = $1', [sysId]);
     await sql('delete from permission.permission_grants where actor_id = $1', [sysId]);
     for (const [table, column] of [['core.audit_log', 'actor_id'], ['core.idempotency_keys', 'actor_id'], ['core.sessions', 'actor_id'], ['core.actors', 'id']]) {
@@ -473,55 +478,68 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
   });
 
   it('after a backfill generation (no manual analyze), every statement the search sends reads each table at most 1 row/loop or the whole table once (#3441)', async () => {
-    const word = `${TAG.toLowerCase()}postbulkword`;
-    const owned = await model(ws, `${TAG}-POSTBULK`);
-    const sw = await one(
-      `insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by) values ($1,$2,'pb1','pb1','',$3,$3) returning id`,
-      [ws, owned, creator],
-    );
-    const made: string[] = [];
-    for (let n = 0; n < 12; n += 1) {
-      made.push(
-        await item(ws, n % 2 === 0 ? { model: owned } : { software: sw }, `${word} item ${n}`, {
-          relations: n % 3 === 0 ? [['observed', 'PB/EVT_A', 'PB/EVT_B']] : n % 3 === 1 ? [['observed', 'PB/EVT_B', 'PB/EVT_A']] : [],
-        }),
-      );
-    }
-    await sql(
-      `insert into knowledge.item_link (workspace_id, source_item_id, target_item_id, link_kind, created_by) values ($1,$2,$3,'related',$4)`,
-      [ws, made[0], made[1], creator],
-    );
-    // Give the Item, Revision and owner catalog heaps multiple pages so one-page scans do not beat key probes.
-    // Archived history keeps the number of hits and backfill jobs small.
-    const archivedItems = 512;
-    const revisionsPerItem = 8;
-    const lastItemNo = itemNos.get(ws) ?? 0;
-    await sql(
-      `with catalog as (
-         insert into knowledge.equipment_model (workspace_id, vendor_id, code, code_key, name, created_by, updated_by)
-         select $1, $2, code, code, code, $3, $3 from
-           (select $4 || n as code from generate_series(1, $5::int) n) models
-         returning id
-       ), versions as (
-         insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
-         select $1, id, 'History', 'HISTORY', 'History', $3, $3 from catalog
-         returning id
-       ), archived as (
-         insert into knowledge.knowledge_item (workspace_id, item_no, owner_software_id, latest_revision_no, publication_state, created_by, updated_by)
-         select $1, $6::int + row_number() over (order by id), id, $7, 'archived', $3, $3 from versions
-         returning id
-       )
-       insert into knowledge.knowledge_item_revision (workspace_id, item_id, revision_no, title, type_code, observation, published_by)
-       select $1, id, n, 'archived revision history', 'anomaly', 'obs', $3 from archived cross join generate_series(1, $7::int) n`,
-      [ws, vendor, creator, `${TAG}-HISTORY-`, archivedItems, lastItemNo, revisionsPerItem],
-    );
-    itemNos.set(ws, lastItemNo + archivedItems);
-
-    await sql('delete from knowledge.search_backfill_progress where workspace_id = $1', [ws]);
+    const sharedItemCount = async () => Number((await sql('select count(*) as n from knowledge.knowledge_item where workspace_id = $1', [ws])).rows[0].n);
+    const before = await sharedItemCount();
+    const bulkWs = randomUUID();
+    let bulkActor: string | undefined;
     try {
+      await sql('insert into core.workspaces (id, name) values ($1, $2)', [bulkWs, `${TAG}-postbulk`]);
+      bulkActor = (await insertActorRow(dbHandle, { workspaceId: bulkWs, externalId: `${TAG}-postbulk`, roleLevel: 'admin' })).id;
+      const word = `${TAG.toLowerCase()}postbulkword`;
+      const bulkVendor = await one(
+        `insert into knowledge.vendor (workspace_id, code, code_key, name, created_by, updated_by) values ($1,$2,$2,$2,$3,$3) returning id`,
+        [bulkWs, `${TAG}-PBV`, bulkActor],
+      );
+      const owned = await one(
+        `insert into knowledge.equipment_model (workspace_id, vendor_id, code, code_key, name, created_by, updated_by) values ($1,$2,$3,$3,$3,$4,$4) returning id`,
+        [bulkWs, bulkVendor, `${TAG}-PBM`, bulkActor],
+      );
+      const sw = await one(
+        `insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by) values ($1,$2,'pb1','pb1','',$3,$3) returning id`,
+        [bulkWs, owned, bulkActor],
+      );
+      const made: string[] = [];
+      for (let n = 0; n < 12; n += 1) {
+        made.push(
+          await item(bulkWs, n % 2 === 0 ? { model: owned } : { software: sw }, `${word} item ${n}`, {
+            creatorId: bulkActor,
+            relations: n % 3 === 0 ? [['observed', 'PB/EVT_A', 'PB/EVT_B']] : n % 3 === 1 ? [['observed', 'PB/EVT_B', 'PB/EVT_A']] : [],
+          }),
+        );
+      }
+      await sql(
+        `insert into knowledge.item_link (workspace_id, source_item_id, target_item_id, link_kind, created_by) values ($1,$2,$3,'related',$4)`,
+        [bulkWs, made[0], made[1], bulkActor],
+      );
+      // Give the Item, Revision and owner catalog heaps multiple pages so one-page scans do not beat key probes.
+      // Archived history keeps the number of hits and backfill jobs small.
+      const archivedItems = 512;
+      const revisionsPerItem = 8;
+      const lastItemNo = itemNos.get(bulkWs) ?? 0;
+      await sql(
+        `with catalog as (
+           insert into knowledge.equipment_model (workspace_id, vendor_id, code, code_key, name, created_by, updated_by)
+           select $1, $2, code, code, code, $3, $3 from
+             (select $4 || n as code from generate_series(1, $5::int) n) models
+           returning id
+         ), versions as (
+           insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
+           select $1, id, 'History', 'HISTORY', 'History', $3, $3 from catalog
+           returning id
+         ), archived as (
+           insert into knowledge.knowledge_item (workspace_id, item_no, owner_software_id, latest_revision_no, publication_state, created_by, updated_by)
+           select $1, $6::int + row_number() over (order by id), id, $7, 'archived', $3, $3 from versions
+           returning id
+         )
+         insert into knowledge.knowledge_item_revision (workspace_id, item_id, revision_no, title, type_code, observation, published_by)
+         select $1, id, n, 'archived revision history', 'anomaly', 'obs', $3 from archived cross join generate_series(1, $7::int) n`,
+        [bulkWs, bulkVendor, bulkActor, `${TAG}-HISTORY-`, archivedItems, lastItemNo, revisionsPerItem],
+      );
+      itemNos.set(bulkWs, lastItemNo + archivedItems);
+
       // Real bulk backfill + drain path with NO manual ANALYZE in the test.
-      await backfillWorkspace(dbHandle.db, ws);
-      for (;;) if ((await drainBatch(dbHandle.db, { workspaceId: ws })).claimed === 0) break;
+      await backfillWorkspace(dbHandle.db, bulkWs);
+      for (;;) if ((await drainBatch(dbHandle.db, { workspaceId: bulkWs })).claimed === 0) break;
 
       const { db: recorder, statements } = recording();
       for (const inp of [
@@ -529,10 +547,10 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
         input({ q: `${word}x` }),
         input({ q: 'EVT_A before EVT_B', includeOpposite: true }),
       ]) {
-        const out = await runSearch(recorder, view(viewerA), inp);
+        const out = await runSearch(recorder, view(bulkActor, bulkWs), inp);
         expect(out.ok).toBe(true);
       }
-      await runSuggest(recorder, view(viewerA), word.slice(0, 6), null);
+      await runSuggest(recorder, view(bulkActor, bulkWs), word.slice(0, 6), null);
 
       expect(statements.some((st) => st.text.includes('hits_raw'))).toBe(true);
       expect(statements.some((st) => st.text.includes('knowledge.equipment_model m'))).toBe(true);
@@ -557,8 +575,12 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
       }
       expect(violations).toEqual([]);
     } finally {
-      await sql('delete from knowledge.search_backfill_progress where workspace_id = $1', [ws]);
+      await cleanupKnowledge([bulkWs]);
+      if (bulkActor) await sql('delete from core.actors where id = $1', [bulkActor]);
+      await sql('delete from core.workspaces where id = $1', [bulkWs]);
+      itemNos.delete(bulkWs);
     }
+    expect(await sharedItemCount()).toBe(before);
   });
 
   it('the response has no exact total; `capped` ignores hidden Items and flips only above 100 VISIBLE matches', async () => {

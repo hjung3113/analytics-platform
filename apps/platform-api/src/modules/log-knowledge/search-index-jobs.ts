@@ -54,12 +54,15 @@ export async function backfillAll(db: Db, batchSize = BACKFILL_BATCH, log?: Anal
   let enqueued = 0;
   let purged = 0;
   const ids = await workspaceIds(db);
-  for (const id of ids) {
-    await db.transaction((tx) => ensureBackfill(tx, id));
-    enqueued += (await backfillWorkspace(db, id, batchSize, 10_000, log)).enqueued;
-    purged += await purgeRetiredGenerations(db, id);
+  try {
+    for (const id of ids) {
+      await db.transaction((tx) => ensureBackfill(tx, id));
+      enqueued += (await backfillWorkspace(db, id, batchSize, 10_000, log)).enqueued;
+      purged += await purgeRetiredGenerations(db, id);
+    }
+  } finally {
+    if (purged > 0) await analyzeSearchTables(db, 'search_generation_purge', log);
   }
-  if (purged > 0) await analyzeSearchTables(db, 'search_generation_purge', log);
   return { workspaces: ids.length, enqueued };
 }
 

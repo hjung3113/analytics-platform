@@ -40,11 +40,11 @@ function makeFakeDb(responder: (sql: string, inTx: boolean) => { rows?: Record<s
   return { db, calls };
 }
 
-function makeFakeApplyPool(opts: { appliedCount: number; analyzeError?: Error }) {
+function makeFakeApplyPool(opts: { appliedCount: number; applyPass?: number; currentPassApplied?: number; analyzeError?: Error }) {
   const calls: RecordedCall[] = [];
   let inTx = false;
   const nowIso = new Date().toISOString();
-  const jobArrayRow = [JOB, WS, 'model', 'models.csv', 100, 'csv', '0'.repeat(64), ['code', 'name'], null, 'applying', 1, 'sealed-hash', null, 1, 1, 2, nowIso, ACTOR, nowIso, ACTOR];
+  const jobArrayRow = [JOB, WS, 'model', 'models.csv', 100, 'csv', '0'.repeat(64), ['code', 'name'], null, 'applying', 1, 'sealed-hash', null, opts.applyPass ?? 1, 1, 2, nowIso, ACTOR, nowIso, ACTOR];
   const client = {
     query: async (arg: string | { text: string; rowMode?: string }) => {
       const text = typeof arg === 'string' ? arg : arg.text;
@@ -68,6 +68,10 @@ function makeFakeApplyPool(opts: { appliedCount: number; analyzeError?: Error })
       if (lower.includes('from "knowledge"."catalog_import_job"')) return { rows: [jobArrayRow], rowCount: 1 };
       if (lower.includes('group by "knowledge"."catalog_import_row"."apply_status"')) {
         const rows = opts.appliedCount > 0 ? [['applied', opts.appliedCount]] : [['skipped', 2]];
+        return { rows, rowCount: rows.length };
+      }
+      if (lower.includes('select "row_no"') && lower.includes('"apply_status" =') && lower.includes('"apply_pass" =')) {
+        const rows = (opts.currentPassApplied ?? opts.appliedCount) > 0 ? [[1]] : [];
         return { rows, rowCount: rows.length };
       }
       if (lower.includes('count(*)::int') && lower.includes('catalog_import_row')) return { rows: [[0]], rowCount: 1 };
@@ -127,19 +131,49 @@ describe('import apply post-commit ANALYZE wiring (#3441)', () => {
     expect((await runApply(makeCtx(pool, warn), JOB, 1)).kind).toBe('ok');
     expect(warn).toHaveBeenCalledWith('knowledge.analyze_search_tables failed', { source: 'import_apply', err_name: 'Error', err_code: '55P03' });
   });
+
+  it('skips ANALYZE when the retry pass applied nothing despite earlier applied rows', async () => {
+    const { pool, calls } = makeFakeApplyPool({ appliedCount: 3, applyPass: 2, currentPassApplied: 0 });
+    expect(await runApply(makeCtx(pool, vi.fn()), JOB, 1)).toMatchObject({ kind: 'ok', progress: { counts: { applied: 3 } } });
+    expect(analyzes(calls)).toEqual([]);
+  });
 });
 
 describe('search backfill / generation post-commit ANALYZE wiring (#3441)', () => {
+  it.each(['drainBatch', 'backfillStep'] as const)('keeps the committed %s result when only the completion query fails', async (operation) => {
+    const { db, calls } = makeFakeDb((text) => {
+      if (text.includes('UPDATE knowledge.search_outbox o SET state')) {
+        return { rows: [{ outbox_id: 1, workspace_id: WS, item_id: ITEM, attempt_count: 0, reason: 'reindex', backfill_generation: 1 }] };
+      }
+      if (text.includes('FROM knowledge.search_index_pointer')) return { rows: [{ active_generation: 1 }] };
+      if (text.includes('FROM knowledge.search_backfill_progress WHERE workspace_id')) return { rows: [{ state: 'running', done_count: 2, generation: 1 }] };
+      if (text.includes('AS ready')) return Object.assign(new Error('query cancelled'), { code: '57014' });
+      return { rows: [] };
+    });
+    const warn = vi.fn();
+    if (operation === 'drainBatch') {
+      await expect(drainBatch(db, { apply: async () => undefined, log: { warn } })).resolves.toEqual({ claimed: 1, done: 1, failed: 0, dead: 0 });
+    } else {
+      await expect(backfillStep(db, WS, 2, { warn })).resolves.toEqual({ state: 'done', enqueued: 0 });
+    }
+    const check = calls.findIndex((call) => call.sql.includes('AS ready'));
+    expect(calls[check - 1]).toEqual({ sql: "SET LOCAL statement_timeout = '1s'", inTx: true });
+    expect(calls[check]?.inTx).toBe(true);
+    expect(warn).toHaveBeenCalledWith('knowledge.analyze_search_tables failed', { source: 'search_backfill', err_name: 'Error', err_code: '57014' });
+    expect(analyzes(calls)).toEqual([]);
+  });
   it.each([
-    ['completes a finished backfill', 'reindex', true, 1],
-    ['stays mid-backfill with open reindex rows', 'reindex', false, 0],
-    ['processes a single-Item published notification', 'published', true, 0],
-    ['processes a single-Item archived notification', 'archived', true, 0],
-    ['processes a single-Item access_changed notification', 'access_changed', true, 0],
-  ] as const)('drainBatch (%s) invokes ANALYZE %i time(s)', async (_label, reason, ready, expectedCalls) => {
+    ['completes a finished backfill', 'reindex', 1, true, 1],
+    ['stays mid-backfill with open backfill rows', 'reindex', 1, false, 0],
+    ['completes a backfill merged into a published notification', 'published', 1, true, 1],
+    ['processes a single-Item ops requeue', 'reindex', null, true, 0],
+    ['processes a single-Item published notification', 'published', null, true, 0],
+    ['processes a single-Item archived notification', 'archived', null, true, 0],
+    ['processes a single-Item access_changed notification', 'access_changed', null, true, 0],
+  ] as const)('drainBatch %s', async (_label, reason, backfill_generation, ready, expectedCalls) => {
     const { db, calls } = makeFakeDb((sqlText) => {
       if (sqlText.includes('UPDATE knowledge.search_outbox o SET state')) {
-        return { rows: [{ outbox_id: 1, workspace_id: WS, item_id: ITEM, attempt_count: 0, reason }] };
+        return { rows: [{ outbox_id: 1, workspace_id: WS, item_id: ITEM, attempt_count: 0, reason, backfill_generation }] };
       }
       if (sqlText.includes('AS ready')) return { rows: [{ ready }] };
       return { rows: [] };
@@ -152,7 +186,7 @@ describe('search backfill / generation post-commit ANALYZE wiring (#3441)', () =
     const { db, calls } = makeFakeDb((sqlText) => {
       if (sqlText.includes('FROM knowledge.search_index_pointer')) return { rows: [{ active_generation: 1, building_generation: null, previous_generation: null, previous_retired_at: null }] };
       if (sqlText.includes('SELECT count(*)::int AS n FROM knowledge.knowledge_item')) return { rows: [{ n: 2 }] };
-      if (sqlText.includes('FROM knowledge.search_backfill_progress WHERE workspace_id')) return { rows: [{ state: 'running', last_item_id: ITEM, done_count: 2 }] };
+      if (sqlText.includes('FROM knowledge.search_backfill_progress WHERE workspace_id')) return { rows: [{ state: 'running', last_item_id: ITEM, done_count: 2, generation: 1 }] };
       if (sqlText.includes('SELECT id FROM knowledge.knowledge_item')) return { rows: [] };
       if (sqlText.includes('AS ready')) return { rows: [{ ready: true }] };
       return { rows: [] };
@@ -195,5 +229,24 @@ describe('search backfill / generation post-commit ANALYZE wiring (#3441)', () =
     const withoutPurge = makeAllDb(0);
     await backfillAll(withoutPurge.db);
     expect(analyzes(withoutPurge.calls)).toEqual([]);
+  });
+
+  it('backfillAll refreshes statistics for an earlier purge and propagates a later workspace failure', async () => {
+    const failure = new Error('second workspace failed');
+    let purged = false;
+    const { db, calls } = makeFakeDb((text) => {
+      if (text.includes('FROM core.workspaces')) return { rows: [{ id: WS }, { id: ITEM }] };
+      if (text.includes('FROM knowledge.search_index_pointer')) {
+        return purged ? failure : { rows: [{ active_generation: 2, building_generation: null, previous_generation: 1 }] };
+      }
+      if (text.includes('FROM knowledge.search_backfill_progress')) return { rows: [{ state: 'done' }] };
+      if (text.includes('DELETE FROM knowledge.search_document')) {
+        purged = true;
+        return { rowCount: 50 };
+      }
+      return { rows: [] };
+    });
+    await expect(backfillAll(db)).rejects.toBe(failure);
+    expect(analyzes(calls)).toEqual([maintenanceCall]);
   });
 });

@@ -425,6 +425,12 @@ describe('migrations directory', () => {
       expect.objectContaining({ idx: 151, tag: '0151_analyze_search_tables' }),
     );
   });
+
+  it('#3441 migration 0151 adds nullable backfill membership and grants the outbox writer column UPDATE', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, '0151_analyze_search_tables.sql'), 'utf8');
+    expect(sql).toMatch(/ALTER TABLE knowledge\.search_outbox ADD COLUMN backfill_generation integer;/);
+    expect(sql).toMatch(/GRANT UPDATE \(backfill_generation\) ON knowledge\.search_outbox TO platform_app;/);
+  });
 });
 
 describe('migration journal', () => {

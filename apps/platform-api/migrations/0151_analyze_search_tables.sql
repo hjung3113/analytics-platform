@@ -4,7 +4,11 @@
 -- only emits a WARNING and skips the table. This SECURITY DEFINER function runs as the schema owner
 -- (`platform_migrate`), fixes search_path to `pg_catalog, pg_temp`, takes no caller-supplied table names,
 -- and grants EXECUTE to `platform_app` only.
--- No schema change or snapshot: this migration adds a function and its EXECUTE grant only.
+-- Backfill membership survives the outbox's pending-row coalescing and ops retries.
+ALTER TABLE knowledge.search_outbox ADD COLUMN backfill_generation integer;
+--> statement-breakpoint
+GRANT UPDATE (backfill_generation) ON knowledge.search_outbox TO platform_app;
+--> statement-breakpoint
 CREATE FUNCTION knowledge.analyze_search_tables()
 RETURNS void
 LANGUAGE plpgsql

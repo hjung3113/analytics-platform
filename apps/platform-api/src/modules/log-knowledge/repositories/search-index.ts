@@ -168,20 +168,20 @@ export interface DrainOptions {
   log?: AnalyzeLog;
 }
 
-/** True when any named workspace finished its backfill enqueue AND has no open `reindex` notifications left to drain. */
-async function anyBackfillGenerationDrained(db: Db, workspaces: readonly string[]): Promise<boolean> {
-  if (workspaces.length === 0) return false;
+/** True when a candidate generation finished enqueueing and every one of its notifications has succeeded. */
+async function anyBackfillGenerationDrained(tx: Tx, candidates: ReadonlyMap<string, number>): Promise<boolean> {
   const [row] = rowsOf<{ ready: boolean }>(
-    await db.execute(sql`
+    await tx.execute(sql`
       SELECT EXISTS (
         SELECT 1 FROM knowledge.search_backfill_progress p
-        WHERE p.workspace_id = ANY(${uuidArray(workspaces)})
-          AND p.state = 'done'
+        JOIN unnest(${uuidArray([...candidates.keys()])}, ${sql.param([...candidates.values()])}::int[])
+          AS candidate(workspace_id, generation) USING (workspace_id, generation)
+        WHERE p.state = 'done'
           AND NOT EXISTS (
             SELECT 1 FROM knowledge.search_outbox o
             WHERE o.workspace_id = p.workspace_id
-              AND o.reason = 'reindex'
-              AND o.state IN ('pending', 'running', 'failed')
+              AND o.backfill_generation = p.generation
+              AND o.state <> 'done'
           )
       ) AS ready`),
   );
@@ -198,8 +198,8 @@ export function errorCode(error: unknown): string {
 export async function drainBatch(db: Db, options: DrainOptions = {}): Promise<DrainResult> {
   const batchSize = options.batchSize ?? DRAIN_BATCH;
   const apply = options.apply ?? applyItem;
-  const { result, reindexedWorkspaces } = await db.transaction(async (tx) => {
-    const claimed = rowsOf<{ outbox_id: number; workspace_id: string; item_id: string; attempt_count: number; reason: string }>(
+  const { result, drainedGenerations } = await db.transaction(async (tx) => {
+    const claimed = rowsOf<{ outbox_id: number; workspace_id: string; item_id: string; attempt_count: number; backfill_generation: number | null }>(
       await tx.execute(sql`
         WITH c AS (
           SELECT outbox_id FROM knowledge.search_outbox
@@ -207,16 +207,18 @@ export async function drainBatch(db: Db, options: DrainOptions = {}): Promise<Dr
           ORDER BY outbox_id LIMIT ${batchSize} FOR UPDATE SKIP LOCKED)
         UPDATE knowledge.search_outbox o SET state = 'running', updated_at = now()
         FROM c WHERE o.outbox_id = c.outbox_id
-        RETURNING o.outbox_id, o.workspace_id, o.item_id, o.attempt_count, o.reason`),
+        RETURNING o.outbox_id, o.workspace_id, o.item_id, o.attempt_count, o.backfill_generation`),
     );
     const batchResult: DrainResult = { claimed: claimed.length, done: 0, failed: 0, dead: 0 };
-    const reindexed = new Set<string>();
+    const drainedGenerations = new Map<string, number>();
     for (const row of claimed) {
       try {
         await tx.transaction((savepoint) => apply(savepoint, row.workspace_id, row.item_id));
         await tx.execute(sql`UPDATE knowledge.search_outbox SET state = 'done', last_error = NULL, updated_at = now() WHERE outbox_id = ${row.outbox_id}`);
         batchResult.done += 1;
-        if (row.reason === 'reindex') reindexed.add(row.workspace_id);
+        if (row.backfill_generation !== null) {
+          drainedGenerations.set(row.workspace_id, Math.max(row.backfill_generation, drainedGenerations.get(row.workspace_id) ?? 0));
+        }
       } catch (error) {
         const attempts = row.attempt_count + 1;
         const dead = attempts >= MAX_ATTEMPTS;
@@ -228,10 +230,10 @@ export async function drainBatch(db: Db, options: DrainOptions = {}): Promise<Dr
         else batchResult.failed += 1;
       }
     }
-    return { result: batchResult, reindexedWorkspaces: [...reindexed] };
+    return { result: batchResult, drainedGenerations };
   });
-  if (reindexedWorkspaces.length > 0 && (await anyBackfillGenerationDrained(db, reindexedWorkspaces))) {
-    await analyzeSearchTables(db, 'search_backfill', options.log);
+  if (drainedGenerations.size > 0) {
+    await analyzeSearchTables(db, 'search_backfill', options.log, (tx) => anyBackfillGenerationDrained(tx, drainedGenerations));
   }
   return result;
 }
@@ -246,12 +248,18 @@ export async function pruneDone(db: Db, limit = 1000): Promise<number> {
 
 /** Dead rows -> a fresh `pending` row per Item (merged with an existing pending one), the dead rows are closed as `done`. Returns the Items requeued. */
 export async function requeueDead(tx: Tx, workspaceId: string): Promise<number> {
-  const dead = rowsOf<{ outbox_id: string; item_id: string }>(
-    await tx.execute(sql`SELECT outbox_id, item_id FROM knowledge.search_outbox WHERE workspace_id = ${workspaceId} AND state = 'dead' ORDER BY outbox_id FOR UPDATE`),
+  const dead = rowsOf<{ outbox_id: string; item_id: string; backfill_generation: number | null }>(
+    await tx.execute(sql`SELECT outbox_id, item_id, backfill_generation FROM knowledge.search_outbox WHERE workspace_id = ${workspaceId} AND state = 'dead' ORDER BY outbox_id FOR UPDATE`),
   );
   if (dead.length === 0) return 0;
   const itemIds = [...new Set(dead.map((d) => d.item_id))];
-  await enqueueItems(tx, workspaceId, itemIds, 'reindex');
+  const generations = new Map<string, number>();
+  for (const row of dead) {
+    if (row.backfill_generation !== null) {
+      generations.set(row.item_id, Math.max(row.backfill_generation, generations.get(row.item_id) ?? 0));
+    }
+  }
+  await enqueueItems(tx, workspaceId, itemIds, 'reindex', generations);
   // A drain may have committed another dead row since the SELECT. Close only our locked selection.
   await tx.execute(sql`UPDATE knowledge.search_outbox SET state = 'done', updated_at = now() WHERE workspace_id = ${workspaceId} AND outbox_id = ANY(${sql.param(dead.map((d) => d.outbox_id))}::bigint[])`);
   return itemIds.length;
@@ -280,19 +288,22 @@ export async function ensureBackfill(tx: Tx, workspaceId: string): Promise<void>
 
 /** One resumable keyset batch of `reindex` notifications for the published Items. The last (short or empty) page marks the run `done`. */
 export async function backfillStep(db: Db, workspaceId: string, batchSize = BACKFILL_BATCH, log?: AnalyzeLog): Promise<BackfillStep> {
-  const { step, justClosedEmpty } = await db.transaction(async (tx) => {
+  const { step, closedGeneration } = await db.transaction(async (tx) => {
     await ensureBackfill(tx, workspaceId);
-    const [progress] = rowsOf<{ state: 'running' | 'done'; last_item_id: string | null; done_count: number }>(
-      await tx.execute(sql`SELECT state, last_item_id, done_count FROM knowledge.search_backfill_progress WHERE workspace_id = ${workspaceId} FOR UPDATE`),
+    const [progress] = rowsOf<{ state: 'running' | 'done'; last_item_id: string | null; done_count: number; generation: number }>(
+      await tx.execute(sql`SELECT state, last_item_id, done_count, generation FROM knowledge.search_backfill_progress WHERE workspace_id = ${workspaceId} FOR UPDATE`),
     );
     if (!progress) throw new Error('search backfill progress missing');
-    if (progress.state === 'done') return { step: { state: 'done' as const, enqueued: 0 }, justClosedEmpty: false };
+    if (progress.state === 'done') return { step: { state: 'done' as const, enqueued: 0 }, closedGeneration: null };
     const page = rowsOf<{ id: string }>(
       await tx.execute(sql`
         SELECT id FROM knowledge.knowledge_item WHERE workspace_id = ${workspaceId} AND publication_state = 'published' AND id > ${progress.last_item_id ?? ZERO_UUID}::uuid
         ORDER BY id LIMIT ${batchSize}`),
     );
-    if (page.length > 0) await enqueueItems(tx, workspaceId, page.map((r) => r.id), 'reindex');
+    if (page.length > 0) {
+      const itemIds = page.map((r) => r.id);
+      await enqueueItems(tx, workspaceId, itemIds, 'reindex', new Map(itemIds.map((id) => [id, progress.generation])));
+    }
     const finished = page.length < batchSize;
     await tx.execute(sql`
       UPDATE knowledge.search_backfill_progress SET last_item_id = ${page.length > 0 ? page[page.length - 1]?.id ?? null : progress.last_item_id}::uuid,
@@ -300,12 +311,12 @@ export async function backfillStep(db: Db, workspaceId: string, batchSize = BACK
       WHERE workspace_id = ${workspaceId}`);
     return {
       step: { state: finished ? ('done' as const) : ('running' as const), enqueued: page.length },
-      justClosedEmpty: finished && page.length === 0 && progress.done_count > 0,
+      closedGeneration: finished && page.length === 0 && progress.done_count > 0 ? progress.generation : null,
     };
   });
   // Exact-multiple case: if the drain already finished every enqueued row before this trailing empty page closed the run, refresh stats now.
-  if (justClosedEmpty && (await anyBackfillGenerationDrained(db, [workspaceId]))) {
-    await analyzeSearchTables(db, 'search_backfill', log);
+  if (closedGeneration !== null) {
+    await analyzeSearchTables(db, 'search_backfill', log, (tx) => anyBackfillGenerationDrained(tx, new Map([[workspaceId, closedGeneration]])));
   }
   return step;
 }

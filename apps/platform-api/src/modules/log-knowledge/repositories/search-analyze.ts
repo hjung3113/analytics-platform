@@ -7,6 +7,7 @@
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
+import type { Tx } from '../../../db/tx.js';
 import { type JobLog, errorFields } from '../../../lib/job-log.js';
 
 export const SEARCH_ANALYZED_TABLES = [
@@ -40,14 +41,16 @@ export async function analyzeSearchTables(
   db: Db,
   source: AnalyzeSource,
   log?: AnalyzeLog,
+  shouldAnalyze?: (tx: Tx) => Promise<boolean>,
 ): Promise<boolean> {
   try {
-    await db.transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       // PostgreSQL arms statement_timeout before it enters the function.
       await tx.execute(sql`SET LOCAL statement_timeout = '1s'`);
+      if (shouldAnalyze && !(await shouldAnalyze(tx))) return false;
       await tx.execute(sql`SELECT knowledge.analyze_search_tables()`);
+      return true;
     });
-    return true;
   } catch (err) {
     // ANALYZE is post-commit maintenance: log bounded error fields and let the committed write succeed.
     const meta = { source, ...errorFields(err) };

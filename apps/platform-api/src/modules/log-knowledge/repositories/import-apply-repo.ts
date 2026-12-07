@@ -223,6 +223,20 @@ export async function applyCounts(tx: Tx, workspaceId: string, jobId: string, jo
   return counts;
 }
 
+export async function hasAppliedRowsInPass(tx: Tx, workspaceId: string, jobId: string, pass: number): Promise<boolean> {
+  const [row] = await tx
+    .select({ rowNo: catalogImportRows.rowNo })
+    .from(catalogImportRows)
+    .where(and(
+      eq(catalogImportRows.workspaceId, workspaceId),
+      eq(catalogImportRows.jobId, jobId),
+      eq(catalogImportRows.applyPass, pass),
+      eq(catalogImportRows.applyStatus, 'applied'),
+    ))
+    .limit(1);
+  return row !== undefined;
+}
+
 export async function startRetryPass(tx: Tx, workspaceId: string, jobId: string, actorId: string): Promise<void> {
   await tx
     .update(catalogImportJobs)

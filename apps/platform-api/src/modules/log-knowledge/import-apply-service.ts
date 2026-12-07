@@ -48,6 +48,7 @@ import {
   findVendorByKey,
   lookupParent,
   finishJob,
+  hasAppliedRowsInPass,
   lockApplyRow,
   lockJob,
   markJobSealed,
@@ -252,7 +253,7 @@ async function finish(tx: Tx, ctx: ApplyContext, jobId: string): Promise<boolean
   const counts = await applyCounts(tx, ws, jobId, job.applyPass);
   if (counts.remaining > 0) return false;
   await finishJob(tx, ws, jobId, ctx.actor.actor_id, finalJobStatus(counts));
-  return counts.applied > 0;
+  return hasAppliedRowsInPass(tx, ws, jobId, job.applyPass);
 }
 
 /** Applies eligible rows until none is left (true) or the budget is spent after at least one attempt (false). */
