@@ -656,7 +656,7 @@ describe('review-final regressions (#1809)', () => {
 describe('human validation records with the real Kernel host (#1808 N3)', () => {
   type Comment = { id: string; authorActorId: string; body: string; correctsCommentId: null; createdAt: string };
   const response = (outcome: string, data: unknown, id: string): ActionResponse<unknown> => ({ outcome, data, version: null, fieldErrors: [], replayed: false, correlationId: id }) as ActionResponse<unknown>;
-  function mountIssues() {
+  function mountIssues(readIssues?: () => Promise<ApiResponse<never>>) {
     const server = { issues: [] as ReturnType<typeof issueDetail>[], comments: [] as Comment[], actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[] };
     const listeners = new Set<() => void>();
     let actor = ID;
@@ -669,7 +669,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
         if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
         if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
         if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
-        if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: server.issues.map(i => issueRow(i.id, i.title)) });
+        if (q.endpoint === 'logLifecycle.validationIssues') return readIssues?.() ?? ok({ rows: server.issues.map(i => issueRow(i.id, i.title)) });
         if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(server.issues.find(i => i.id === p.issueId) ?? null);
         // The synthetic server pages one comment at a time so a short thread exercises the cursor.
         if (q.endpoint === 'logLifecycle.validationIssueThread') return ok(p.cursor === 'page-2' ? { rows: server.comments.slice(1) } : { rows: server.comments.slice(0, 1), ...(server.comments.length > 1 ? { nextCursor: 'page-2' } : {}) });
@@ -691,6 +691,69 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
   }
   const dialog = () => element('[role="dialog"]');
   const commentBox = () => element('textarea[id^="comment-issue"]') as HTMLTextAreaElement;
+
+  it('puts issue registration and settings in the compact title row before the description and table', async () => {
+    try {
+      extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : undefined;
+      mount('', 0, 'round', [ISSUE_CONTRIBUTE]);
+      await waitFor(() => expect(text('합성 항목')).toBe(true));
+      const card = element('section[aria-label="사람 등록 항목"]');
+      const toolbar = element('[data-table-toolbar]', card);
+      expect(toolbar.firstElementChild?.querySelector('h2')?.textContent).toBe('사람 등록 항목');
+      const actions = toolbar.lastElementChild!;
+      const summary = element('[data-table-status-line]', actions);
+      const register = button('항목 등록', card);
+      const settings = element('button[aria-label="표 설정"]', actions);
+      expect(actions.contains(register)).toBe(true);
+      expect(summary.textContent).toContain('사람 등록 항목 집계 불가 · 최근 활동순');
+      expect(summary.compareDocumentPosition(register)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(register.compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect([register.tabIndex, settings.tabIndex]).toEqual([0, 0]);
+      const description = toolbar.nextElementSibling!;
+      expect(description.textContent).toBe('사람이 등록한 관찰·검토 항목입니다. 규칙 결과·판정·Gate와 별개입니다.');
+      const header = element('[role="columnheader"]', card);
+      expect(description.compareDocumentPosition(header)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    } finally { extraRead = null; }
+  });
+
+  it('opens the existing issue registration form from a populated issue table', async () => {
+    try {
+      extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : undefined;
+      mount('', 0, 'round', [ISSUE_CONTRIBUTE]);
+      await waitFor(() => expect(text('합성 항목')).toBe(true));
+      const issues = element('[role="region"][aria-label="사람 등록 항목"]');
+      click(button('항목 등록', issues));
+      await waitFor(() => expect(document.querySelector('#issue-title')).not.toBeNull());
+      expect(dialog().querySelector('#issue-body')).not.toBeNull();
+      expect(button('항목 등록', dialog()).type).toBe('submit');
+    } finally { extraRead = null; }
+  });
+
+  it('returns focus to the current registration button when the issue list fills while the drawer is open', async () => {
+    let resolve!: (answer: ApiResponse<never>) => void;
+    const pending = new Promise<ApiResponse<never>>(done => { resolve = done; });
+    mountIssues(() => pending);
+    const issues = () => element('[role="region"][aria-label="사람 등록 항목"]');
+    await waitFor(() => expect(text('불러오는 중…', issues())).toBe(true));
+    const loadingButton = button('항목 등록', issues());
+    act(() => loadingButton.focus());
+    click(loadingButton);
+    await waitFor(() => expect(dialog().querySelector('#issue-title')).not.toBeNull());
+    const close = button('닫기', dialog());
+    act(() => close.focus());
+
+    await act(async () => resolve(ok({ rows: [issueRow(B, '합성 항목')] })));
+    await waitFor(() => expect(text('합성 항목', issues())).toBe(true));
+    expect(loadingButton.isConnected).toBe(false);
+    expect(document.activeElement).toBe(close);
+    click(close);
+
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    // DetailDrawer restores an explicit target in the task after its closing commit.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const register = button('항목 등록', issues());
+    expect(document.activeElement === register).toBe(true);
+  });
 
   it('registers without a rule, comments as another person, keeps the draft across tabs and pages the thread', async () => {
     const t = mountIssues();

@@ -4,7 +4,7 @@ import { Button, StatusBadge } from '@ap/ui';
 import type { Opinion, OpinionEvidence, OpinionListRow, OpinionSummary, Page, ScreenProps } from './contracts';
 import { opinionText, sharedText, useLifecycleI18n } from './messages';
 import { roundText } from './Round.messages';
-import { Pager, ReadView } from './presentation';
+import { hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView } from './presentation';
 
 function OpinionChips({ opinion }: { opinion: Pick<OpinionSummary, 'grade' | 'mark'> }) {
   return <><StatusBadge tone="neutral" variant="outline">{opinion.grade.label ?? opinion.grade.key}</StatusBadge>{opinion.mark ? <StatusBadge tone="neutral" variant="outline">{opinion.mark.label ?? opinion.mark.key}</StatusBadge> : null}</>;
@@ -23,11 +23,20 @@ export function OpinionHistory({ api, ui, itemKey, attemptId, onEvidence, onClos
 export function UnlinkedOpinions({ api, ui, attemptId, onOpen }: Pick<ScreenProps, 'api' | 'ui'> & { attemptId: string; onOpen(itemKey: string): void }) {
   const { tx } = useLifecycleI18n();
   const [page, setPage] = useState(0);
-  const query = api.useRead<Page<OpinionListRow>>('opinions', { attemptId, unlinked: true, page, pageSize: 25 });
-  return <section className="grid min-w-0 gap-3 break-keep"><h3 className="text-sm font-semibold">{tx(opinionText.unlinkedTitle)}</h3><ReadView query={query}>{data => data.rows.length === 0 ? <p className="text-xs text-text-secondary">{tx(opinionText.unlinkedEmpty)}</p> : ui.table({ title: tx(opinionText.unlinkedTitle), rows: data.rows.map(row => ({ ...row, id: row.itemKey })), preferenceKey: 'log-lifecycle-unlinked-opinions', pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
-    { id: 'itemKey', header: tx(opinionText.colItemKey), sortable: false, cell: row => <Button variant="link" size="toolbar" aria-label={tx(opinionText.historyAria(row.itemKey))} onClick={() => onOpen(row.itemKey)}><span className="font-mono text-xs">{row.itemKey}</span></Button> },
-    { id: 'opinion', header: tx(roundText.opinion), sortable: false, cell: row => <div className="flex flex-wrap items-center gap-2"><OpinionChips opinion={row} /></div> },
-    { id: 'query', header: tx(opinionText.makerQuery), sortable: false, cell: row => row.hasNote ? <span className="break-keep text-xs">{tx(opinionText.makerQuery)}</span> : <span className="text-xs text-text-muted">—</span> },
-    { id: 'at', header: tx(opinionText.colCreated), sortable: false, cell: row => <FeatureTimestamp at={row.at} notation="list" className="text-xs text-text-secondary" /> },
-  ] })}</ReadView></section>;
+  const query = api.useRead<Page<OpinionListRow>>('opinions', { attemptId, unlinked: true, page, pageSize: LIFECYCLE_PAGE_SIZE });
+  const hasTable = query.status === 'done' && !!query.data?.rows.length;
+  return <section className="grid min-w-0 gap-3 break-keep">
+    {!hasTable && <h3 className="text-sm font-semibold">{tx(opinionText.unlinkedTitle)}</h3>}
+    <ReadView query={query}>{data => data.rows.length === 0 ? <p className="text-xs text-text-secondary">{tx(opinionText.unlinkedEmpty)}</p> : ui.table({
+      title: tx(opinionText.unlinkedTitle), compact: true, rows: data.rows.map(row => ({ ...row, id: row.itemKey })),
+      preferenceKey: 'log-lifecycle-unlinked-opinions', summary: tx(sharedText.itemCount(data.total)),
+      pagination: hasPageNavigation(page, data.total) ? <Pager page={page} total={data.total} onChange={setPage} /> : null,
+      columns: [
+        { id: 'itemKey', header: tx(opinionText.colItemKey), sortable: false, cell: row => <Button variant="link" size="toolbar" aria-label={tx(opinionText.historyAria(row.itemKey))} onClick={() => onOpen(row.itemKey)}><span className="font-mono text-xs">{row.itemKey}</span></Button> },
+        { id: 'opinion', header: tx(roundText.opinion), sortable: false, cell: row => <div className="flex flex-wrap items-center gap-2"><OpinionChips opinion={row} /></div> },
+        { id: 'query', header: tx(opinionText.makerQuery), sortable: false, cell: row => row.hasNote ? <span className="break-keep text-xs">{tx(opinionText.makerQuery)}</span> : <span className="text-xs text-text-muted">—</span> },
+        { id: 'at', header: tx(opinionText.colCreated), sortable: false, cell: row => <FeatureTimestamp at={row.at} notation="list" className="text-xs text-text-secondary" /> },
+      ],
+    })}</ReadView>
+  </section>;
 }

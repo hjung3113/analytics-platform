@@ -5,7 +5,7 @@ import { Button, cn } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PlatformDataTableProps } from './PlatformDataTable';
 
-export function useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId }: {
+export function useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId, showPager }: {
   viewport: RefObject<HTMLDivElement | null>;
   section: RefObject<HTMLElement | null>;
   loading: boolean;
@@ -15,6 +15,7 @@ export function useTablePager({ viewport, section, loading, success, shown, effe
   pageCount: number;
   groupedOutcome: boolean;
   outcomeBannerId: string | undefined;
+  showPager: boolean;
 }) {
   const outcome = useRef<HTMLDivElement>(null);
   const previousButton = useRef<HTMLButtonElement>(null);
@@ -51,14 +52,15 @@ export function useTablePager({ viewport, section, loading, success, shown, effe
     // Focus/blur events record ownership before the mutation phase can disable the button.
     // Do not infer ownership from activeElement here: native disabled may already have cleared it.
     const owned = focusedPager.current;
-    if (!owned || !(owned === 'previous' ? previousDisabled : nextDisabled)) return;
+    const ownedDisabled = owned === 'previous' ? previousDisabled : nextDisabled;
+    if (!owned || (showPager && !ownedDisabled)) return;
     focusedPager.current = null;
     const opposite = owned === 'previous' ? nextButton.current : previousButton.current;
     const retryButton = outcome.current?.querySelector<HTMLButtonElement>('[data-outcome-retry]');
     const target = opposite && !opposite.disabled ? opposite : retryButton ?? section.current;
     target?.focus();
     // groupedOutcome: joining or leaving a group swaps the state message (and its retry button) without any other change here (#1175).
-  }, [loading, previousDisabled, nextDisabled, shown, success, groupedOutcome, outcomeBannerId, section, viewport]);
+  }, [loading, previousDisabled, nextDisabled, shown, success, groupedOutcome, outcomeBannerId, section, viewport, showPager]);
 
   return {
     previousButton, nextButton, previousDisabled, nextDisabled,
@@ -70,9 +72,8 @@ export function useTablePager({ viewport, section, loading, success, shown, effe
   };
 }
 
-export function TablePager({ pager, pageOwnedToolbar, externalPagination, fill, loading, effectivePage, onPageChange }: {
+export function TablePager({ pager, externalPagination, fill, loading, effectivePage, onPageChange }: {
   pager: ReturnType<typeof useTablePager>;
-  pageOwnedToolbar: boolean;
   externalPagination: PlatformDataTableProps<unknown>['externalPagination'];
   fill?: boolean;
   loading: boolean;
@@ -81,7 +82,7 @@ export function TablePager({ pager, pageOwnedToolbar, externalPagination, fill, 
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { previousButton, nextButton, previousDisabled, nextDisabled } = pager;
-  return (!pageOwnedToolbar || !externalPagination || externalPagination.controls != null) && <div className={cn("flex items-center justify-end gap-2 border-t border-border-subtle p-2", fill && "shrink-0")}>
+  return <div className={cn("flex items-center justify-end gap-2 border-t border-border-subtle p-2", fill && "shrink-0")}>
       {externalPagination ? externalPagination.controls : <><Button ref={previousButton} variant="secondary" size="toolbar" disabled={previousDisabled}
         aria-disabled={loading || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         onFocus={() => pager.onPagerFocus('previous')} onBlur={pager.onPagerBlur}

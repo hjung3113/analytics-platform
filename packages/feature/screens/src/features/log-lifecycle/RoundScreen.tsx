@@ -8,7 +8,7 @@ import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
 import { useGateController, GatePanel } from './GatePanel';
 import { LifecycleForm } from './forms';
 import { Attempts, QueueWindow, RequestRegister } from './RequestsScreen';
-import { Choice, Disclosure, GateBadge, Pager, ReadView, Section, StateBadge } from './presentation';
+import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView, Section, StateBadge } from './presentation';
 import { usePageValue } from './usePageValue';
 import { useRoundExecution } from './RoundExecution';
 import { RuleEvidence } from './EvidenceRows';
@@ -49,7 +49,7 @@ function RuleTable(props: ScreenProps & { round: RoundDetail; attempt: Attempt; 
   const [excerpt, setExcerpt] = useState<{ id: string; index: number; evidence?: OpinionEvidence[] } | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const appliedGrade = declared && opinionGrade !== 'all' ? opinionGrade : 'all';
-  const query = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: attempt.id, page, pageSize: 25, sorting: [{ id: sort, desc: false }], ...(result === 'all' ? {} : { results: result === 'problems' ? RESULT_ORDER.filter(r => r !== 'PASS' && r !== 'NOT_APPLICABLE') : [result] }), ...(required ? { required: true } : {}), ...(declared && opinionGrade !== 'all' ? { opinionGrade: opinionGrade === 'none' ? 'none' : opinionGrade.slice('grade:'.length) } : {}) });
+  const query = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: attempt.id, page, pageSize: LIFECYCLE_PAGE_SIZE, sorting: [{ id: sort, desc: false }], ...(result === 'all' ? {} : { results: result === 'problems' ? RESULT_ORDER.filter(r => r !== 'PASS' && r !== 'NOT_APPLICABLE') : [result] }), ...(required ? { required: true } : {}), ...(declared && opinionGrade !== 'all' ? { opinionGrade: opinionGrade === 'none' ? 'none' : opinionGrade.slice('grade:'.length) } : {}) });
   useEffect(() => { if (query.status === 'done' && query.data) onRulesLoaded(attempt.id, query.data.rows); }, [attempt.id, query.status, query.data, onRulesLoaded]);
   const openOpinion = (key: string) => { props.onOpenDetail(); setExcerpt(null); setOpinion(key); };
   const openExcerpt = (id: string, index: number) => { props.onOpenDetail(); setOpinion(null); setExcerpt({ id, index }); };
@@ -83,7 +83,13 @@ function RuleTable(props: ScreenProps & { round: RoundDetail; attempt: Attempt; 
   </div>;
   return <div className="grid min-w-0 gap-2">
     {!answered ? <ReadView query={query}>{() => null}</ReadView> : null}
-    {ui.table({ title: tx(roundText.ruleResultsTitle), hideTitle: true, fill: true, filterKey: JSON.stringify([attempt.id, result, required, sort, appliedGrade, page]), rows: data?.rows ?? [], activeRowId: item, preferenceKey: 'log-lifecycle-rule-results-workbench', pageControls, summary, emptyAction: answered ? <Button variant="secondary" size="toolbar" onClick={resetFilters}>{tx(roundText.showAll)}</Button> : null, pagination: data ? <Pager page={page} total={data.total} onChange={setPage} /> : null, columns })}
+    {ui.table({
+      title: tx(roundText.ruleResultsTitle), hideTitle: true, compact: true, fill: true, filterKey: JSON.stringify([attempt.id, result, required, sort, appliedGrade, page]),
+      rows: data?.rows ?? [], activeRowId: item, preferenceKey: 'log-lifecycle-rule-results-workbench', pageControls, summary,
+      emptyAction: answered ? <Button variant="secondary" size="toolbar" onClick={resetFilters}>{tx(roundText.showAll)}</Button> : null,
+      pagination: data && hasPageNavigation(page, data.total) ? <Pager page={page} total={data.total} onChange={setPage} /> : null,
+      columns,
+    })}
     {hasOpinions ? <UnlinkedOpinions api={api} ui={ui} attemptId={attempt.id} onOpen={openOpinion} /> : null}
     {props.detailVisible ? opinion !== null ? <OpinionHistory key={opinion} api={api} ui={ui} attemptId={attempt.id} itemKey={opinion} onClose={() => setOpinion(null)} onEvidence={evidence => { setOpinion(null); setExcerpt({ id: '', index: -1, evidence }); }} /> : excerpt ? excerpt.index >= 0 ? <Excerpt key={`${excerpt.id}:${excerpt.index}`} api={api} ui={ui} ruleResultId={excerpt.id} evidenceIndex={excerpt.index} onClose={() => setExcerpt(null)} /> : ui.drawer({ title: tx(roundText.evidenceLocationTitle), requestClose: () => setExcerpt(null), body: <div className="grid gap-3 break-keep">{excerpt.evidence?.map(e => <div key={`${e.fileRef}:${e.line}:${e.fileSha256}`} className="grid gap-1 text-xs"><p className="break-all font-mono">{e.fileRef}:{e.line}</p><p className="break-all font-mono">{e.fileSha256}</p><p>{tx(roundText.unresolvedSource)}</p></div>)}</div> }) : item ? <SelectedRuleDetail key={item} api={api} ui={ui} round={round} attempt={attempt} item={item} returnFocusRef={returnFocusRef} onClose={() => setItem('')} onExcerpt={openExcerpt} onOpinion={openOpinion} onOpenSource={props.onOpenSource} onOpenDiagnostic={props.onOpenDiagnostic} {...(props.canLink ? { link: { controller: props.discussion, onOpenIssue: props.onOpenIssue } } : {})} /> : null : null}
   </div>;
@@ -182,6 +188,23 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const issueCursor = issueCursors.at(-1);
   const firstIssuePage = useCallback(() => setIssueCursors(old => old.length ? [] : old), []);
   const canContribute = props.canContribute === true;
+  const issueRegisterRef = useRef<HTMLButtonElement>(null);
+  const bindIssueRegister = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    issueRegisterRef.current = button;
+    return () => {
+      issueRegisterRef.current = null;
+      const doc = button.ownerDocument;
+      if (doc.activeElement !== button) return;
+      // React detaches the old ref before removing its button. Wait for the replacement to attach in this commit.
+      queueMicrotask(() => {
+        const replacement = issueRegisterRef.current;
+        if (replacement && !button.isConnected && doc.activeElement === doc.body) replacement.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+  const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => { setGateOpen(false); setIssue(''); setIssueComposing(true); }}>{tx(roundText.registerItem)}</Button> : null;
+  const issueDescription = <p className="text-xs text-text-secondary">{tx(roundText.issuesDescription)}</p>;
   const [closing, setClosing] = useState(false);
   const gateController = useGateController({ api, round: r, actorId: props.actorId });
   const defectsRef = useRef<HTMLDivElement | null>(null);
@@ -222,10 +245,21 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
     <Tabs value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}><TabsList className="shrink-0 self-start" aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger value="vf-review">{vfCopy.title}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>
       <TabsContent value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
         {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={() => { setGateOpen(false); if (issue) setIssue(''); }} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
-        <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className="min-w-0 focus-visible:outline focus-visible:outline-focus-ring"><Section title={tx(roundText.issuesTitle)}>
-          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-text-secondary">{tx(roundText.issuesDescription)}</p>{canContribute ? <Button variant="secondary" size="toolbar" onClick={() => { setGateOpen(false); setIssue(''); setIssueComposing(true); }}>{tx(roundText.registerItem)}</Button> : null}</div>
-          <IssueTablePage key={issueCursor ?? 'first'} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage}>{data => data.rows.length === 0 && issueCursors.length === 0 ? <p role="status" className="text-xs text-text-secondary">{tx(roundText.noIssues)}</p> : ui.table({ title: tx(roundText.issuesTitle), fill: true, preferenceKey: 'log-lifecycle-validation-issues', rows: data.rows, activeRowId: issue, summary: `${tx(sharedText.issueTotalUnavailable)} · ${tx(roundText.recentActivityOrder)}`, pagination: <div className="flex items-center justify-end gap-2 text-xs"><span>{tx(roundText.pageNum(issueCursors.length + 1))}</span><Button variant="secondary" size="toolbar" disabled={issueCursors.length === 0} onClick={() => setIssueCursors(old => old.slice(0, -1))}>{tx(sharedText.previous)}</Button><Button variant="secondary" size="toolbar" disabled={!data.nextCursor} onClick={() => { const next = data.nextCursor; if (next) setIssueCursors(old => [...old, next]); }}>{tx(sharedText.next)}</Button></div>, columns: defectColumns })}</IssueTablePage>
-        </Section></div>
+        <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:outline focus-visible:outline-focus-ring">
+          <IssueTablePage key={issueCursor ?? 'first'} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage} pageControls={issueRegister} description={issueDescription}>{data => {
+            const next = data.nextCursor;
+            const pagination = issueCursor || next ? <div className="flex items-center justify-end gap-2 text-xs">
+              <span>{tx(roundText.pageNum(issueCursors.length + 1))}</span>
+              <Button variant="secondary" size="toolbar" disabled={!issueCursor} onClick={() => setIssueCursors(old => old.slice(0, -1))}>{tx(sharedText.previous)}</Button>
+              <Button variant="secondary" size="toolbar" disabled={!next} onClick={() => { if (next) setIssueCursors(old => [...old, next]); }}>{tx(sharedText.next)}</Button>
+            </div> : null;
+            return ui.table({
+              title: tx(roundText.issuesTitle), compact: true, compactDescription: issueDescription, pageControls: issueRegister,
+              fill: true, preferenceKey: 'log-lifecycle-validation-issues', rows: data.rows,
+              activeRowId: issue, summary: `${tx(sharedText.issueTotalUnavailable)} · ${tx(roundText.recentActivityOrder)}`, pagination, columns: defectColumns,
+            });
+          }}</IssueTablePage>
+        </div>
       </div></TabsContent>
       <TabsContent value="vf-review" className="min-w-0">
         {view === 'vf-review' && (canReadVf ? vfReview : requestId ?
@@ -251,7 +285,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       </div></TabsContent>
     </Tabs>
     {resultsVisible && !overlay ? gateOpen && canShowGate ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => setGateOpen(false), body: <GatePanel api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{vfCopy.gateSummary(vfSnapshot)}</Button> : null} /> }) : issue ? <IssueDrawer key={issue} api={api} ui={ui} round={r} issueId={issue} actorId={props.actorId} canContribute={canContribute} controller={discussion} returnFocusRef={returnFocusRef} onClose={() => setIssue('')} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : null : null}
-    {issueComposing && resultsVisible ? <IssueRegister ui={ui} round={r} controller={discussion} onClose={() => setIssueComposing(false)} onSaved={id => { setIssueComposing(false); setIssueCursors([]); setIssue(id); }} /> : null}
+    {issueComposing && resultsVisible ? <IssueRegister ui={ui} round={r} controller={discussion} returnFocusRef={issueRegisterRef} onClose={() => setIssueComposing(false)} onSaved={id => { setIssueComposing(false); setIssueCursors([]); setIssue(id); }} /> : null}
     {registering ? <RequestRegister {...props} fixedRound={{ id: r.id, seq: r.seq }} onClose={() => setRegistering(false)} /> : closing ? <LifecycleForm {...props} name="roundClose" title={tx(roundText.roundClose)} initial={{ id: r.id }} version={r.version} onClose={() => setClosing(false)} /> : null}
   </div>;
 }

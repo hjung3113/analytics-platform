@@ -1,0 +1,73 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useRef, useState, type ReactNode } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { groupId, spaceId } from '@ap/contracts';
+import { House } from 'lucide-react';
+import { DetailDrawer } from '../DetailDrawer';
+
+// #3738: `returnFocusRef` is read when the drawer closes, so an opener that was replaced while the drawer was open still gets the focus back.
+
+const registry = createRegistry({
+  spaces: [testSpace({ homeMenuId: 'home' })],
+  groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+  menus: [{ id: 'home', group: groupId('overview'), label: { ko: 'home', en: 'home' }, description: { ko: '', en: '' }, path: '/', icon: House,
+    permission: 'platform:view' as const, requiresScope: false, context: noContext, pageType: 'overview' as const, primary: true, pageKeys: [],
+    features: { export: false, savedView: false, annotate: false, compare: false, board: false } }],
+});
+const session = testSession(['platform:view']);
+const adapter = testAdapter({ session: () => session });
+beforeEach(() => {
+  vi.useFakeTimers();
+  for (const name of ['localStorage', 'sessionStorage'] as const) vi.stubGlobal(name, memoryStorage());
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+
+function SlotHost({ name }: { name: string }) {
+  const slot = useDetailPanelSlotHost();
+  return <aside ref={slot.ref} aria-label={name} />;
+}
+function Slot({ name, children }: { name: string; children?: ReactNode }) {
+  return <DetailPanelSlotProvider>{children}<SlotHost name={name} /></DetailPanelSlotProvider>;
+}
+const tree = (ui: ReactNode) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>{ui}</PlatformProvider></I18nProvider>;
+const tabs = (label: string) => [{ id: 'a', label, content: <p>{label}</p> }];
+
+
+/** The trigger is swapped for a new element (a card that re-renders its button) while the drawer is open; the ref follows the live one. */
+function Replaceable({ fallback }: { fallback?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  return <>
+    <button type="button" onClick={() => setGeneration(count => count + 1)}>replace trigger</button>
+    <button key={generation} type="button" ref={trigger} onClick={() => setOpen(true)}>{`trigger ${generation}`}</button>
+    <Slot name="one">
+      {open && <DetailDrawer title="Detail" returnFocusRef={fallback ? { current: null } : trigger} onClose={() => setOpen(false)} tabs={tabs('Body')} />}
+    </Slot>
+  </>;
+}
+
+it('closing hands focus to the element the ref points at now, not the opener that was replaced while the drawer was open', () => {
+  render(tree(<Replaceable />));
+  fireEvent.click(screen.getByRole('button', { name: 'trigger 0' }));
+  expect(screen.getByRole('dialog', { name: 'Detail' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'replace trigger' }));
+  const replacement = screen.getByRole('button', { name: 'trigger 1' });
+  fireEvent.click(screen.getByRole('button', { name: /닫기|Close/ }));
+  expect(screen.queryByRole('dialog', { name: 'Detail' })).toBeNull();
+  vi.runAllTimers();
+  expect(document.activeElement).toBe(replacement);
+});
+
+it('without a connected target the previous return focus behaviour stays', () => {
+  render(tree(<Replaceable fallback />));
+  const first = screen.getByRole('button', { name: 'trigger 0' });
+  first.focus();
+  fireEvent.click(first);
+  fireEvent.click(screen.getByRole('button', { name: /닫기|Close/ }));
+  vi.runAllTimers();
+  expect(document.activeElement).toBe(first);
+});
