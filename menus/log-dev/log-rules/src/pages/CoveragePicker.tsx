@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useMenuFetch } from '@ap/kernel';
+import { useI18n, useMenuFetch } from '@ap/kernel';
+import { rulesMessages } from '../messages';
 import { Button, Combobox, FieldLabel, type ComboboxOption } from '@ap/ui';
 import { modelOptionsEndpoint, softwareOptionsEndpoint, type ModelOption, type SoftwareOption } from '../endpoints';
 import { isAnswered } from '@ap/contracts';
 
 const PAGE = 20;
 const MODEL_BASE = '__model_base__';
-const modelLabel = (m: ModelOption) => `${m.name || m.code}${m.vendorName ? ` · ${m.vendorName}` : ''}${m.active ? '' : ' (비활성)'}`;
-const softwareLabel = (s: SoftwareOption) => `${s.versionLabel}${s.name ? ` · ${s.name}` : ''}${s.active ? '' : ' (비활성)'}`;
+const m = rulesMessages;
+const modelLabel = (option: ModelOption, lang: 'ko' | 'en') => `${option.name || option.code}${option.vendorName ? ` · ${option.vendorName}` : ''}${option.active ? '' : m.inactiveSuffix[lang]}`;
+const softwareLabel = (option: SoftwareOption, lang: 'ko' | 'en') => `${option.versionLabel}${option.name ? ` · ${option.name}` : ''}${option.active ? '' : m.inactiveSuffix[lang]}`;
 
 /** Server-searched, server-paged model options. A page that fails is a retry row, never a silent empty list. */
 function useModelOptions() {
@@ -16,16 +18,16 @@ function useModelOptions() {
   useEffect(() => { fetchRef.current = fetch; });
   const [search, setSearch] = useState('');
   const [nonce, setNonce] = useState(0);
-  const [state, setState] = useState({ search: '', options: [] as ComboboxOption[], total: 0, page: -1, loading: true, failed: false });
+  const [state, setState] = useState({ search: '', rows: [] as ModelOption[], total: 0, page: -1, loading: true, failed: false });
   const run = useCallback(async (text: string, page: number, signal: AbortSignal) => {
     setState(s => ({ ...s, loading: true, failed: false }));
     try {
       const res = await fetchRef.current({ q: text.trim() === '' ? null : text.trim(), page, pageSize: PAGE }, signal);
       if (signal.aborted) return;
       if (!isAnswered(res.outcome) || !res.data) { setState(s => ({ ...s, loading: false, failed: true })); return; }
-      const next = res.data.rows.map(m => ({ value: m.id, label: modelLabel(m) }));
+      const next = res.data.rows;
       const total = res.data.total;
-      setState(s => ({ search: text, options: page === 0 ? next : [...s.options, ...next.filter(o => !s.options.some(x => x.value === o.value))], total, page, loading: false, failed: false }));
+      setState(s => ({ search: text, rows: page === 0 ? next : [...s.rows, ...next.filter(o => !s.rows.some(x => x.id === o.id))], total, page, loading: false, failed: false }));
     } catch { if (!signal.aborted) setState(s => ({ ...s, loading: false, failed: true })); }
   }, []);
   const controller = useRef<AbortController | null>(null);
@@ -44,19 +46,19 @@ function useSoftwareOptions(modelId: string | null) {
   const fetchRef = useRef(fetch);
   useEffect(() => { fetchRef.current = fetch; });
   const [nonce, setNonce] = useState(0);
-  const [state, setState] = useState<{ modelId: string | null; options: ComboboxOption[]; failed: boolean }>({ modelId: null, options: [], failed: false });
+  const [state, setState] = useState<{ modelId: string | null; rows: SoftwareOption[]; failed: boolean }>({ modelId: null, rows: [], failed: false });
   useEffect(() => {
     if (modelId === null) return;
     const controller = new AbortController();
     void fetchRef.current({ modelId }, controller.signal).then(res => {
       if (controller.signal.aborted) return;
       const rows = isAnswered(res.outcome) ? res.data?.rows : undefined;
-      setState({ modelId, options: rows ? rows.map(s => ({ value: s.id, label: softwareLabel(s) })) : [], failed: !rows });
-    }).catch(() => { if (!controller.signal.aborted) setState({ modelId, options: [], failed: true }); });
+      setState({ modelId, rows: rows ?? [], failed: !rows });
+    }).catch(() => { if (!controller.signal.aborted) setState({ modelId, rows: [], failed: true }); });
     return () => controller.abort();
   }, [modelId, nonce]);
   const retry = () => { setState(s => ({ ...s, failed: false })); setNonce(n => n + 1); };
-  return { ...(state.modelId === modelId ? state : { modelId, options: [], failed: false }), retry };
+  return { ...(state.modelId === modelId ? state : { modelId, rows: [], failed: false }), retry };
 }
 
 /**
@@ -66,29 +68,31 @@ function useSoftwareOptions(modelId: string | null) {
 export function CoveragePicker({ modelId, softwareId, onChange }: { modelId: string | null; softwareId: string | null; onChange: (next: { modelId: string; softwareId: string | null }) => void }) {
   const models = useModelOptions();
   const software = useSoftwareOptions(modelId);
+  const { lang } = useI18n();
   const [picked, setPicked] = useState<ComboboxOption | null>(null);
-  const modelOptions = modelId && !models.options.some(o => o.value === modelId) ? [picked?.value === modelId ? picked : { value: modelId, label: modelId }, ...models.options] : models.options;
-  const softwareOptions: ComboboxOption[] = [{ value: MODEL_BASE, label: '모델 기준 (SW 버전 없음)' }, ...(softwareId && !software.options.some(o => o.value === softwareId) ? [{ value: softwareId, label: softwareId }] : []), ...software.options];
+  const modelRows: ComboboxOption[] = models.rows.map(row => ({ value: row.id, label: modelLabel(row, lang) }));
+  const modelOptions = modelId && !models.rows.some(o => o.id === modelId) ? [picked?.value === modelId ? picked : { value: modelId, label: modelId }, ...modelRows] : modelRows;
+  const softwareOptions: ComboboxOption[] = [{ value: MODEL_BASE, label: m.modelBasisOption[lang] }, ...(softwareId && !software.rows.some(o => o.id === softwareId) ? [{ value: softwareId, label: softwareId }] : []), ...software.rows.map(row => ({ value: row.id, label: softwareLabel(row, lang) }))];
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
     <div className="flex min-w-0 items-center gap-2">
-      <FieldLabel htmlFor="coverage-model">모델</FieldLabel>
+      <FieldLabel htmlFor="coverage-model">{m.model[lang]}</FieldLabel>
       {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
       <Combobox id="coverage-model" className="h-8 w-80 bg-surface-sunken px-2.5 py-0" options={modelOptions} value={modelId} filterOptions={false} onSearchChange={models.setSearch}
         onChange={next => { setPicked(modelOptions.find(o => o.value === next) ?? null); onChange({ modelId: next, softwareId: null }); }}
-        placeholder="모델 선택" searchPlaceholder="모델 코드·이름 검색" listboxLabel="모델 목록"
-        {...(models.hasMore ? { footerText: '일부만 표시. 검색하거나 옆의 더 보기를 누르세요' } : {})}
-        emptyText={models.loading ? '불러오는 중…' : models.failed ? '불러오지 못했습니다' : '결과가 없습니다'} />
-      {models.failed && <><span role="alert" className="text-xs text-text-danger-label">모델 목록을 불러오지 못했습니다</span><Button type="button" size="toolbar" variant="ghost" onClick={models.retry}>다시 시도</Button></>}
-      {!models.failed && models.hasMore && <Button type="button" size="toolbar" variant="ghost" disabled={models.loading} onClick={models.loadMore}>{models.loading ? '불러오는 중…' : '모델 더 보기'}</Button>}
+        placeholder={m.selectModel[lang]} searchPlaceholder={m.searchModel[lang]} listboxLabel={m.modelList[lang]}
+        {...(models.hasMore ? { footerText: m.partialList[lang] } : {})}
+        emptyText={models.loading ? m.loading[lang] : models.failed ? m.couldNotLoad[lang] : m.noResults[lang]} />
+      {models.failed && <><span role="alert" className="text-xs text-text-danger-label">{m.modelListFailed[lang]}</span><Button type="button" size="toolbar" variant="ghost" onClick={models.retry}>{m.retry[lang]}</Button></>}
+      {!models.failed && models.hasMore && <Button type="button" size="toolbar" variant="ghost" disabled={models.loading} onClick={models.loadMore}>{models.loading ? m.loading[lang] : m.moreModels[lang]}</Button>}
     </div>
     <div className="flex min-w-0 items-center gap-2">
-      <FieldLabel htmlFor="coverage-software">SW 버전 (선택)</FieldLabel>
+      <FieldLabel htmlFor="coverage-software">{m.swVersionOptional[lang]}</FieldLabel>
       {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
       <Combobox id="coverage-software" className="h-8 w-64 bg-surface-sunken px-2.5 py-0" options={softwareOptions} value={softwareId ?? MODEL_BASE} disabled={modelId === null}
         onChange={next => modelId && onChange({ modelId, softwareId: next === MODEL_BASE ? null : next })}
-        placeholder="모델 기준" searchPlaceholder="버전 검색" listboxLabel="SW 버전 목록"
-        emptyText="이 모델에 SW 버전이 없습니다" />
-      {software.failed && <><span role="alert" className="text-xs text-text-danger-label">SW 버전 목록을 불러오지 못했습니다</span><Button type="button" size="toolbar" variant="ghost" onClick={software.retry}>다시 시도</Button></>}
+        placeholder={m.modelBasis[lang]} searchPlaceholder={m.searchVersion[lang]} listboxLabel={m.swVersionList[lang]}
+        emptyText={m.noSwVersions[lang]} />
+      {software.failed && <><span role="alert" className="text-xs text-text-danger-label">{m.swListFailed[lang]}</span><Button type="button" size="toolbar" variant="ghost" onClick={software.retry}>{m.retry[lang]}</Button></>}
     </div>
   </div>;
 }

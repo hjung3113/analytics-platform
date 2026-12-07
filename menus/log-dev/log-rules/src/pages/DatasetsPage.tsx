@@ -1,11 +1,14 @@
 import { ExternalLink } from 'lucide-react';
 import { useCallback } from 'react';
 import { AuditTimeline, DataTrustIndicator, DetailDrawer, PlatformDataTable, PlatformPage, RowAction } from '@ap/components';
-import { PlatformLink, useMenuAction, useMenuQuery, usePlatform, useTimeNotation, type PageProps } from '@ap/kernel';
+import { PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform, useTimeNotation, type PageProps } from '@ap/kernel';
 import type { AuditEvent } from '@ap/contracts';
+import { rulesMessages } from '../messages';
 import { DatasetScreen, MenuQueryHost, DatasetsScreen, type Action, type BaselineEvent, type DatasetApi, type Params, type Presentation, type ReadState, type TableParts } from '@ap/feature-screens/operator-screens/log-datasets';
 import { DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN, datasetActions, datasetEndpoints, isUuid } from '../endpoints';
 import { isAnswered } from '@ap/contracts';
+
+const m = rulesMessages;
 
 function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> {
   const spec = datasetEndpoints[name];
@@ -21,21 +24,28 @@ function useAction(name: string): Action {
 }
 const api: DatasetApi = { useRead, useAction };
 function Table<T extends { id: string }>({ rows, title, columns, pagination, preferenceKey, fill, summary, search, pageControls, rowAction, loading, filterKey }: TableParts<T>) {
-  return <div className={fill ? 'flex min-h-0 min-w-0 flex-1 flex-col [&_[data-table-search]]:max-w-none' : 'grid min-w-0 grid-cols-1'}><PlatformDataTable title={title} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} rowsLoading={loading} filterKey={filterKey} preferenceKey={preferenceKey} fill={fill} search={search} pageControls={pageControls} rowAction={rowAction ? (r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={rowAction.label(r)} text="열기" onClick={() => rowAction.open(r)} /> : undefined} externalPagination={pagination ? { summary, controls: pagination } : undefined} /></div>;
+  const { lang } = useI18n();
+  return <div className={fill ? 'flex min-h-0 min-w-0 flex-1 flex-col [&_[data-table-search]]:max-w-none' : 'grid min-w-0 grid-cols-1'}><PlatformDataTable title={title} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} rowsLoading={loading} filterKey={filterKey} preferenceKey={preferenceKey} fill={fill} search={search} pageControls={pageControls} rowAction={rowAction ? (r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={rowAction.label(r)} text={m.open[lang]} onClick={() => rowAction.open(r)} /> : undefined} externalPagination={pagination ? { summary, controls: pagination } : undefined} /></div>;
 }
-const eventName: Record<string, string> = { created: '초안 생성', updated: '초안 변경', approved: '승인', superseded: '이전 기준으로 전환', self_approved: '자기 승인' };
-function timeline(events: BaselineEvent[], baselineId: string) {
-  const mapped: AuditEvent[] = events.map(e => ({ id: e.id, at: e.at, actor: e.actor.displayName || '이름 확인 불가', action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'dataset_baseline', id: baselineId, scopeId: null }, reason: [e.reason, e.selfApproved ? '자기 승인' : null].filter(Boolean).join(' · ') || undefined, changes: { [eventName[e.kind] ?? e.kind]: [JSON.stringify(e.before), JSON.stringify(e.after)] } }));
+/** `ui.timeline` is a render callback, so the language is read in the component it returns. */
+const timeline: Presentation['timeline'] = (events, baselineId) => <BaselineTimeline events={events} baselineId={baselineId} />;
+function BaselineTimeline({ events, baselineId }: { events: BaselineEvent[]; baselineId: string }) {
+  const { lang } = useI18n();
+  const mapped: AuditEvent[] = events.map(e => ({ id: e.id, at: e.at, actor: e.actor.displayName || m.nameUnavailable[lang], action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'dataset_baseline', id: baselineId, scopeId: null }, reason: [e.reason, e.selfApproved ? m.selfApproved[lang] : null].filter(Boolean).join(' · ') || undefined, changes: { [(m.baselineEvent as Record<string, { ko: string; en: string }>)[e.kind]?.[lang] ?? e.kind]: [JSON.stringify(e.before), JSON.stringify(e.after)] } }));
   return <AuditTimeline events={mapped} />;
 }
 const ui: Presentation = {
   page: parts => <DatasetPageFrame {...parts} />,
   cellLink: parts => <DatasetCellLink {...parts} />,
   table: parts => <Table {...parts} />,
-  drawer: parts => <DetailDrawer title={parts.title} copyPage={null} onClose={parts.requestClose} returnFocusRef={parts.returnFocusRef} footer={parts.footer} tabs={[{ id: 'detail', label: '상세', content: parts.body }]} />,
+  drawer: parts => <DatasetDrawer {...parts} />,
   timeline,
   trust: reasons => <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.map(detail => ({ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail }))} />,
 };
+function DatasetDrawer(parts: Parameters<Presentation['drawer']>[0]) {
+  const { lang } = useI18n();
+  return <DetailDrawer title={parts.title} copyPage={null} onClose={parts.requestClose} returnFocusRef={parts.returnFocusRef} footer={parts.footer} tabs={[{ id: 'detail', label: m.detail[lang], content: parts.body }]} />;
+}
 function DatasetPageFrame(parts: Parameters<Presentation['page']>[0]) {
   const { linkTo } = usePlatform();
   // The Registry already supplies the list parent crumb on both hidden detail routes.
@@ -51,6 +61,7 @@ function DatasetCellLink(parts: Parameters<Presentation['cellLink']>[0]) {
 let rememberedRuns: { identity: string; current: { suiteId: string; page: number; suitePage: number } } | undefined;
 export default function DatasetsPage({ params = {} }: PageProps) {
   const { user, revision, can, navigate, linkTo } = usePlatform();
+  const { lang } = useI18n();
   // Dataset, Revision, Baseline approval and run times are server instants: the Kernel notation in the viewer's zone (#2587).
   const time = useTimeNotation();
   const navigateDataset = useCallback((datasetId?: string, suiteRunId?: string) => {
@@ -61,5 +72,5 @@ export default function DatasetsPage({ params = {} }: PageProps) {
   const identity = JSON.stringify([user.id, revision, params.datasetId]);
   const runNavigation = { current: rememberedRuns?.identity === identity ? rememberedRuns.current : { suiteId: '', page: 0, suitePage: 0 }, change(next: { suiteId: string; page: number; suitePage: number }) { runNavigation.current = next; rememberedRuns = { identity, current: next }; } };
   const props = { api, ui, runNavigation, actorId: user.id, canManage: can(DATASET_MANAGE), canApprove: can(DATASET_APPROVE), canRun: can(DATASET_RUN), navigate: navigateDataset };
-  return <MenuQueryHost time={time}><div key={`${user.id}:${revision}:${params.datasetId ?? 'list'}`} className="flex min-h-0 min-w-0 flex-1 flex-col break-keep">{invalid ? <PlatformPage><p role="alert" className="text-sm">주소의 ID가 올바르지 않습니다.</p></PlatformPage> : params.datasetId ? <DatasetScreen {...props} datasetId={params.datasetId} {...(params.suiteRunId ? { suiteRunId: params.suiteRunId } : {})} /> : <DatasetsScreen {...props} />}</div></MenuQueryHost>;
+  return <MenuQueryHost time={time}><div key={`${user.id}:${revision}:${params.datasetId ?? 'list'}`} className="flex min-h-0 min-w-0 flex-1 flex-col break-keep">{invalid ? <PlatformPage><p role="alert" className="text-sm">{m.invalidId[lang]}</p></PlatformPage> : params.datasetId ? <DatasetScreen {...props} datasetId={params.datasetId} {...(params.suiteRunId ? { suiteRunId: params.suiteRunId } : {})} /> : <DatasetsScreen {...props} />}</div></MenuQueryHost>;
 }
