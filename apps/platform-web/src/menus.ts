@@ -194,8 +194,22 @@ const APP_RESERVED_ROOTS = ['home', 'survey', 'voc', 'notifications', 'notices',
  */
 const RETIRED_MENUS: readonly RetiredMenu[] = (['steps', 'compare', 'overview', 'table'] as const).map(view => ({ id: `hw-time-${view}`, successor: 'hw-time', paths: [`/hw-time/${view}`] }));
 
-/** The whole `createRegistry` input (spaces, groups, menus, permissions, carrySets, platformHomeMenuId, reservedRoots, retiredMenus): the Host (`startAppHost` in `main.tsx`) builds the mounted app's Registry from it. */
+/** Full declarations for mock fixtures and direct Registry tests. */
 export const declarations: CreateRegistryInput = { spaces: SPACES, groups: GROUPS, menus: placeGlobalGroups(configureHome(MENUS)), permissions: PERMISSIONS, carrySets: CARRY_SETS, platformHomeMenuId: 'home', reservedRoots: APP_RESERVED_ROOTS, retiredMenus: RETIRED_MENUS };
 
-/** Built once here for tests and any direct reader; the running app mounts the Registry the Host builds from the same `declarations` (one extra build, unchanged behaviour). */
+const MOCK_ONLY_GROUPS = new Set<GroupDef['id']>(waferRuns.map(menu => menu.group));
+
+export const mockOnlyDeclarations = {
+  groups: GROUPS.filter(group => MOCK_ONLY_GROUPS.has(group.id)),
+  menus: declarations.menus.filter(menu => MOCK_ONLY_GROUPS.has(menu.group)),
+};
+
+/** Default Host declarations and the input to the real-server declaration snapshot. */
+export const realDeclarations: CreateRegistryInput = {
+  ...declarations,
+  groups: GROUPS.filter(group => !MOCK_ONLY_GROUPS.has(group.id)),
+  menus: declarations.menus.filter(menu => !MOCK_ONLY_GROUPS.has(menu.group)),
+};
+
+/** Full Registry for tests and mock consumers that build outside the Host. */
 export const registry = createRegistry(declarations);

@@ -1,4 +1,5 @@
 import { EQUIPMENT_AXES } from '../equipmentAxes';
+import { mockOnlyDeclarations } from '../menus';
 // <gen:menu-mock-imports>
 import { analyticsMock } from '@ap/menu-analytics/mock';
 import { equipmentMock } from '@ap/menu-equipment/mock';
@@ -188,10 +189,13 @@ function configurationLendingDenialEnabled() {
 }
 
 createAssembly.configureDeclarations = input => {
-  if (!configurationLendingDenialEnabled()) return input;
+  const menus = [...input.menus, ...mockOnlyDeclarations.menus];
+  const groups = [...input.groups, ...mockOnlyDeclarations.groups];
+  if (!configurationLendingDenialEnabled()) return { ...input, groups, menus };
   return {
     ...input,
-    menus: input.menus.map(menu => menu.id === 'hw-time'
+    groups,
+    menus: menus.map(menu => menu.id === 'hw-time'
       ? { ...menu, additionalPermissions: [...(menu.additionalPermissions ?? []), 'console:access'] }
       : menu),
   };

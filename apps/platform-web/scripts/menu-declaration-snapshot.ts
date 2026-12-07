@@ -1,6 +1,6 @@
 /**
  * The app's menu declaration snapshot (#1900, ADR-0156): every non-mock build writes dist/menu-declarations.snapshot.json
- * from the same Registry input (`src/menus.ts` `declarations`) and the same menu `endpoints.ts` files the web uses. The
+ * from the same Registry input (`src/menus.ts` `realDeclarations`) and the same menu `endpoints.ts` files the web uses. The
  * core server refuses a declaration bundle whose menu-owned fields differ from it. Never written by hand.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -25,7 +25,9 @@ const sdkVersion = (): string =>
 export function menuDeclarationSnapshot() {
   return menuDeclarationSnapshotPlugin({
     registry: `${APP_ROOT}src/menus.ts`,
-    declarationModules: declarationModules(),
+    registryExport: 'realDeclarations',
+    // Wafer run count is backed only by the mock adapter.
+    declarationModules: declarationModules().filter(path => path !== `${REPO_ROOT}menus/mars/wafer-runs/src/endpoints.ts`),
     sdkVersion: sdkVersion(),
     load: async (path) => (await runnerImport<Record<string, unknown>>(path, { configFile: false, root: APP_ROOT, logLevel: 'error', resolve: { alias: { '@': FEATURE_SRC } } })).module,
   });

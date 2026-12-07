@@ -113,6 +113,56 @@ describe('waferRuns mock', () => {
     expect(detail.rows.every(module => module.runs === null && module.share === null)).toBe(true);
   });
 
+  it('drills one equipment despite a time-domain gap in the wider PHOTO population', async () => {
+    const context = { ...DAY, from: '2026-09-19T09:00:00', roomNames: ['PHOTO'] };
+    // The synthetic PHOTO population includes two equipment with late assertions.
+    const target = EQUIPMENT.filter(item => item.site === 'MEM' && item.room === 'PHOTO')
+      .map(item => item.equipmentId).sort()[2]!;
+    expect(await query('waferRuns.equipment', {}, context)).toMatchObject({
+      outcome: 'error', message: 'time_domain_unverified',
+    });
+    expect(await modules(target, context)).toMatchObject({ equipmentId: target, found: true });
+  });
+
+  it('reports measured coverage at the returned depth with synthetic provenance', async () => {
+    const overview = await query<EquipmentRuns>('waferRuns.equipment', {}, DAY);
+    const rows = overview.data!.rows;
+    const measured = rows.filter(row => row.runs !== null);
+    expect(overview.trust?.coverage).toBe(measured.length / rows.length);
+    const unmeasured = rows.find(row => row.runs === null)!;
+    const drill = await query<ModuleRuns>('waferRuns.modules', { drillEquipment: unmeasured.equipmentId }, DAY);
+    expect(drill.trust).toMatchObject({ coverage: 0, dataThrough: null, provisional: false, source: 'synthetic.wafer_runs' });
+    expect(drill.assessments).toEqual([
+      { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+      { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
+    ]);
+    const measuredDrill = await query<ModuleRuns>('waferRuns.modules', { drillEquipment: measured[0]!.equipmentId }, DAY);
+    expect(measuredDrill.trust?.coverage).toBe(1);
+    const outside = await query<ModuleRuns>('waferRuns.modules', { drillEquipment: 'FIXTURE00' }, DAY);
+    expect(outside.trust?.coverage).toBeNull();
+  });
+
+  it('preserves one rounded run at both depths over a two-minute period', async () => {
+    const id = 'PHOTO0103'; // Synthetic mock world fixture: 670 runs per day.
+    const context = { ...DAY, to: '2026-09-25T09:02:00', roomNames: ['PHOTO'] };
+    const rollup = await equipment(context);
+    expect(rollup.rows.find(row => row.equipmentId === id)?.runs).toBe(1);
+    const detail = await modules(id, context);
+    expect(detail.rows.map(row => row.runs)).toEqual([1, 0, 0, 0, 0]);
+    expect(detail.rows.map(row => row.share)).toEqual([100, 0, 0, 0, 0]);
+  });
+
+  it('keeps measured zero counts and leaves shares undefined at a zero total', () => {
+    const rows = moduleRows('PHOTO0103', 1 / 60 / 60);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every(row => row.runs === 0 && row.share === null)).toBe(true);
+  });
+
+  it('gives the extra run to the earlier Module when quotas have equal remainders', () => {
+    // This synthetic ID produces 90 runs over 135 minutes, with PM1 and PM3 tied for the last spare run.
+    expect(moduleRows('FIXTURE13', 135 / 60).map(row => row.runs)).toEqual([32, 23, 19, 16]);
+  });
+
   it('answers found: false for an equipment outside the applied population (P2)', async () => {
     const outside = EQUIPMENT.find(item => item.site === 'MEM' && item.room !== 'PHOTO')!.equipmentId;
     expect(await modules(outside, { ...DAY, roomNames: ['PHOTO'] })).toEqual({ equipmentId: outside, found: false, rows: [] });

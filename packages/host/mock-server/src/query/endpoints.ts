@@ -16,6 +16,8 @@ export type MockEndpoint<P, T> = {
   isEmpty?: (data: T) => boolean;
   /** Overrides period-based Data Trust for non-empty, well-formed mart responses. */
   provisional?: (input: { data: T; params: P; context: GlobalContext }) => boolean;
+  /** Supplies Trust and every declared assessment for a well-formed mart result, including an empty result. */
+  responseMetadata?: (data: T) => Pick<ApiResponse<T>, 'trust' | 'assessments'>;
   /** Caps submitted fixed equipment and any fixed selection proposed by time-domain recovery. */
   maxFixedEquipment?: number;
   /** Trust source shown in Data Trust; defaults like serve(). */
@@ -170,6 +172,7 @@ export async function serveEndpoint(
       sourceLogicVersionsOf: endpoint.sourceLogicVersions ? () => endpoint.sourceLogicVersions!({ context: global, params: req.params }) : undefined,
       isEmpty: endpoint.isEmpty,
       provisionalOf: endpoint.provisional ? data => endpoint.provisional!({ data, params: req.params, context: global }) : undefined,
+      responseMetadata: endpoint.responseMetadata,
       compute: ({ equipment, role }) => endpoint.handle({ equipment, context: global, params: req.params, actor: role }),
     });
   } catch (error) {

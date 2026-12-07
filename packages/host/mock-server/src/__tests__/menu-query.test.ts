@@ -998,3 +998,28 @@ it('enforces endpoint.requires in addition to spec.permission', async () => {
     perms.splice(0, perms.length, ...kept);
   }
 });
+
+it('uses endpoint response metadata only for a well-formed answer and masks unknown status', async () => {
+  const spec = makeSpec('analytics.synthetic');
+  const trust = { updatedAt: '2026-09-25T00:00:00Z', dataThrough: null, coverage: 0, provisional: false, source: 'synthetic' };
+  const assessments = [
+    { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+    { kind: 'coverage', state: 'clear', statusSource: 'synthetic', observedAt: trust.updatedAt },
+  ] as const;
+  const responseMetadata = vi.fn(() => ({ trust, assessments: [...assessments] }));
+  const endpoint = defineMockEndpoint(spec, { handle: () => ({ rows: [null] }), responseMetadata });
+  const map = new Map<string, AnyMockEndpoint>([[spec.id, endpoint]]);
+  const ask = () => serveEndpoint(map, request(spec.id));
+
+  expect(await ask()).toMatchObject({ trust, assessments });
+  expect(responseMetadata).toHaveBeenCalledWith({ rows: [null] });
+  setScenario('unknown_status');
+  expect(await ask()).toMatchObject({
+    trust: { ...trust, coverage: null },
+    assessments: spec.kinds.map(kind => ({ kind, state: 'unknown', reason: 'source_unavailable' })),
+  });
+  responseMetadata.mockClear();
+  setScenario('malformed');
+  expect(await ask()).toMatchObject({ outcome: 'ok', trust: null });
+  expect(responseMetadata).not.toHaveBeenCalled();
+});

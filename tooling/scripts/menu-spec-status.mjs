@@ -36,9 +36,9 @@ const SOURCE_KINDS = ['소유자', '제안', '계약'];
 const TRAILING_DATE = /\s*\(\d{4}-\d{2}-\d{2}\b[^)]*\)\s*$/;
 /** Where an owner decision is recorded when its words were not kept: a link, an ADR or an issue, leading the value. */
 const RECORD = /^(\[[^\]]+\]\(|ADR-\d{4}|#\d+)/;
-/** A spec is a menus/<system>/<group>/docs/*.md file with this header line; those folders hold other design docs too. */
-// Discovery takes any «메뉴:» line, so a spec whose value lost its backticks is still found and checkSpec reports the value.
-const SPEC_HEADER = /^메뉴:/m;
+// Discovery accepts a malformed value so the parser can report it.
+const MENU_LINE = /^메뉴:\s*(.*)$/;
+const SECTION_HEADING = /^## (.*)$/;
 /** Why a source value is malformed, or null. */
 function sourceError(kind, value) {
   if (!value.trim()) return `${kind}: is empty`;
@@ -61,15 +61,21 @@ function visibleLines(text) {
   });
 }
 
+/** The visible header ends at the first level-two heading, including an unrecognized one. */
+function headerLines(lines) {
+  const end = lines.findIndex((line) => SECTION_HEADING.test(line));
+  return end === -1 ? lines : lines.slice(0, end);
+}
+
 /** Parse and check one spec. Returns { errors: [{ line, stage, message }], sections: Map<token, {filled}>, next, proposals }. */
 export function checkSpec(text) {
   const lines = visibleLines(text);
+  const header = headerLines(lines);
   const errors = [];
   const fail = (line, stage, message) => errors.push({ line, stage, message });
   const sections = new Map();
   const decisions = new Map(); // id -> decision
   const supersedes = [];
-  let header = true;
   let menu = null;
   let visual = null;
   let section = null;
@@ -95,10 +101,9 @@ export function checkSpec(text) {
 
   lines.forEach((raw, index) => {
     const line = index + 1;
-    const heading2 = /^## (.*)$/.exec(raw);
+    const heading2 = SECTION_HEADING.exec(raw);
     if (heading2) {
       closeDecision();
-      header = false;
       layer = null;
       layerSource = null;
       const token = /^(\S+?)\.\s/.exec(heading2[1])?.[1];
@@ -114,8 +119,8 @@ export function checkSpec(text) {
       lastToken = def.token;
       return;
     }
-    if (header) {
-      const menuLine = /^메뉴:\s*(.*)$/.exec(raw);
+    if (index < header.length) {
+      const menuLine = MENU_LINE.exec(raw);
       if (menuLine) menu = { line, value: menuLine[1].trim() };
       const visualLine = /^시각 출력:\s*(.*)$/.exec(raw);
       if (visualLine) visual = { line, value: visualLine[1].trim() };
@@ -123,6 +128,11 @@ export function checkSpec(text) {
     }
     if (!section) return;
     const stage = section.def.token;
+    if (stage === 'P' && /^- 열린 결정:\s*\S/.test(raw)) {
+      closeDecision();
+      section.hasOpenDecision = true;
+      return;
+    }
     const heading3 = /^### (.*)$/.exec(raw);
     if (heading3) {
       closeDecision();
@@ -223,7 +233,10 @@ export function checkSpec(text) {
 
   const erred = new Set(errors.map((error) => error.stage).filter(Boolean));
   const empty = STAGES.filter((stage) => sections.has(stage.token) && !sections.get(stage.token).filled).map((stage) => stage.token);
-  const next = STAGES.find((stage) => !sections.get(stage.token)?.filled || erred.has(stage.token)) ?? null;
+  const next = STAGES.find((stage) => {
+    const section = sections.get(stage.token);
+    return !section?.filled || section.hasOpenDecision || erred.has(stage.token);
+  }) ?? null;
   return { errors, empty, malformed: [...STAGES, APPENDIX].map((s) => s.token).filter((token) => erred.has(token)), next, proposals };
 }
 
@@ -234,7 +247,7 @@ export function summaryLine(path, result) {
   return `${path}: ${next} · ${empty} · ${malformed} · 제안 ${result.proposals}`;
 }
 
-/** Absolute paths of every spec under `<root>/menus/<system>/<group>/docs/`, found by the `메뉴:` header line, sorted. */
+/** Absolute paths of every spec under `<root>/menus/<system>/<group>/docs/` with a visible `메뉴:` header, sorted. */
 export function findSpecs(root) {
   const dirs = (path) => { try { return readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return []; } };
   const found = [];
@@ -245,7 +258,7 @@ export function findSpecs(root) {
       try { entries = readdirSync(docs, { withFileTypes: true }); } catch { continue; }
       for (const entry of entries) {
         const path = join(docs, entry.name);
-        if (entry.isFile() && entry.name.endsWith('.md') && SPEC_HEADER.test(readFileSync(path, 'utf8'))) found.push(path);
+        if (entry.isFile() && entry.name.endsWith('.md') && headerLines(visibleLines(readFileSync(path, 'utf8'))).some((line) => MENU_LINE.test(line))) found.push(path);
       }
     }
   }
@@ -303,6 +316,9 @@ function selfTest() {
     ['complete spec', spec(), 0, null],
     ['template with every section empty: warnings only, next is 1', spec(Object.fromEntries(STAGES.map((s) => [s.token, s.token === '2' || s.token === '3' ? emptyLayers : '<!-- 안내 -->']))), 0, '1'],
     ['empty stage 3 makes it next', spec({ 3: emptyLayers }), 0, '3'],
+    ['no panel shortage advances to stage 4', spec({ P: '해당 없음: 기존 SDK 부품으로 구성', 4: '' }), 0, '4'],
+    ['open panel shortage keeps stage P even with an approved workaround for another panel', spec({ P: `${filled.P}\n- 열린 결정: 새 옵션 범위를 누가 정할까? 소유자`, 4: '' }), 0, 'P'],
+    ['unanswered visual output routes to stage 1', spec().replace('시각 출력: artifact', '시각 출력: <artifact | file>'), 1, '1'],
     ['missing section', spec().replace(/\n## 6\. 조립\n\n- 결과: PR #1\n/, ''), 1, '6'],
     ['section out of order', ordered(['1', '3', '2', 'P', '4', '5', '6', '7']), 1, '2'],
     ['each section behind the furthest one is out of order', ordered(['1', '4', '2', '3', 'P', '5', '6', '7']), 3, '2'],
@@ -388,6 +404,9 @@ function selfTest() {
     const specs = findSpecs(dir).map((path) => relative(dir, path));
     checks.push(['--all finds specs by their 메뉴 line only', specs.join() === join('menus', 'sys', 'grp', 'docs', 'x-menu.md'), `got ${specs.join()}`]);
     checks.push(['cli --all with a good spec', cli(['--all']) === 0, 'expected exit 0']);
+    writeFileSync(join(docs, 'examples.md'), '# 메모\n\n<!--\n메뉴: malformed comment\n-->\n\n```md\n메뉴: malformed fence\n```\n\n## 예시\n\n메뉴: outside header\n');
+    const withExamples = findSpecs(dir);
+    checks.push(['--all ignores examples outside the visible header', withExamples.length === 1 && cli(['--all']) === 0, `found ${withExamples.map((path) => relative(dir, path)).join(', ')}`]);
     writeFileSync(join(docs, 'y-menu.md'), spec({ 1: '- **Q1** 질문' }));
     checks.push(['cli --all with a bad spec', cli(['--all']) === 1, 'expected exit 1']);
     // A spec whose 메뉴 line lost its backticks must still be found and fail, not drop out of CI.

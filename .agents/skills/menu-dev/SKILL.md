@@ -20,11 +20,11 @@ Scope: read-only analysis menus, inside this repo. Speak Korean to the person; t
 | 1 | [`stages/1-questions.md`](stages/1-questions.md) |
 | 2 | [`stages/2-contract.md`](stages/2-contract.md) |
 | 3 | [`stages/3-panels.md`](stages/3-panels.md) |
-| P | Not built yet (#3771). Write each shortage as a `P` decision with `제안:` and tell the person which piece is missing; the lead decides who builds it. |
+| P | Panel building is not built yet (#3771). Status points here until `## P.` holds one of: `해당 없음: <reason>` (existing SDK pieces cover every panel), a `P` decision per shortage recording the approved workaround, or `- 열린 결정: <question and decision owner>` per unresolved shortage. Tell the person which piece is missing; the lead decides who builds it. An open decision keeps the menu at P: resume here once it is answered. |
 | 4 | [`stages/4-screen.md`](stages/4-screen.md) |
 | 5–7 | Not built yet (#3772). Stage 5 today: add the GROUPS row, run `pnpm gen:menu <group> --menu <id> --label-ko <ko> --label-en <en> --page-type <archetype>` (`tooling/gen-menu/src/cli.ts`), then [`docs/guides/first-menu-screen.md`](../../../docs/guides/first-menu-screen.md). Hand steps the generator leaves: endpoints and mock, `@ap/ui` in the package's dependencies when a panel uses it, the CODEOWNERS line, a `changes/<issue>.md` fragment, a PARAMS row in `apps/platform-web/src/__tests__/query/server-conformance.test.ts` for each endpoint with page params, the new group in the group-order pin of `apps/platform-web/src/__tests__/assembly/workspace-assembly.test.tsx`, and `features: { ...NO_FEATURES, savedView: false }` for an analysis Apply menu without saved views (Kernel «Analysis 기본값»). Record what you ran as `- 결과:` lines. Stage 7 is for product menus only (`menus/AGENTS.md`); a sample menu writes `해당 없음: 견본 메뉴`. |
 
-A format error in an earlier section goes first: fix it with the person before moving on.
+A format error in an earlier section goes first: fix it with the person before moving on. One exception: the template's unanswered `시각 출력: <artifact | file>` line is not a repair job; it is stage 1's one-time choice (pattern step 5), so open stage 1 and ask it there.
 
 ## The pattern every stage follows
 

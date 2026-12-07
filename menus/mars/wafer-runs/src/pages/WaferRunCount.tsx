@@ -19,7 +19,8 @@ function RunBars({ chartId, title, points, onDrill }: {
   return <AnalysisChartFrame
     chartId={chartId} title={title} description={m('description')} series={series} unit={m('unit')}
     valueFormat={value => formatNumber(value, lang)} xType="category" orientation="horizontal"
-    horizontal={{ rowLabelWidth: 'auto', valueLabels: 'total' }} canApplyRange={false} reaggregation="none"
+    horizontal={{ rowLabelWidth: 'auto', valueLabels: 'total', emptyCategoryLabel: m('unmeasured') }}
+    canApplyRange={false} reaggregation="none"
     pointActivation={onDrill ? { on: 'dblclick', onActivate: point => onDrill(point.x) } : undefined} />;
 }
 
@@ -28,6 +29,10 @@ function ShareTable({ equipmentId, rows }: { equipmentId: string; rows: readonly
   const { lang } = useI18n();
   const m = useMessages(MESSAGES);
   const count = (value: RunCount) => value === null ? m('unmeasured') : formatNumber(value, lang);
+  const share = (row: ModuleRunRow) => {
+    if (row.share !== null) return `${formatNumber(row.share, lang, { decimals: 1 })}%`;
+    return m(row.runs === null ? 'unmeasured' : 'zeroTotalShare');
+  };
   return <Table density="compact">
     <TableCaption>{m('shareCaption', { equipment: equipmentId })}</TableCaption>
     <TableHeader><TableRow>
@@ -36,7 +41,7 @@ function ShareTable({ equipmentId, rows }: { equipmentId: string; rows: readonly
     <TableBody>{rows.map(row => <TableRow key={row.moduleId}>
       <TableCell>{row.moduleId}</TableCell>
       <TableCell align="end">{count(row.runs)}</TableCell>
-      <TableCell align="end">{row.share === null ? m('unmeasured') : `${formatNumber(row.share, lang, { decimals: 1 })}%`}</TableCell>
+      <TableCell align="end">{share(row)}</TableCell>
     </TableRow>)}</TableBody>
   </Table>;
 }

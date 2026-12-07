@@ -77,7 +77,7 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 - **D9** 건수와 비율은 서버가 계산한다. 화면은 다시 합치거나 나누지 않는다(재집계 없음). 표본이 아니라 전체 모집단이다.
   - 이유: 두 화면이 같은 숫자를 다르게 세지 않게 한다.
   - 제안: menu-dev walk (agent as developer)
-- **D10** 값 상태: 건수는 0 이상의 정수, 수집이 없으면 미측정(값 `null`, 상태 `unmeasured`)이다. 미측정을 0으로 바꾸지 않는다. 해당 없음과 판정 불가는 없다.
+- **D10** 건수는 0 이상의 정수다. 수집이 없으면 미측정(값 `null`, 상태 `unmeasured`)으로 표시한다. 측정된 설비의 전체 건수가 0이면 Module 건수는 0, 비율은 `null`로 보내고 「전체 0건」으로 표시한다.
   - 이유: 0건과 수집 없음을 섞으면 수집이 빠진 설비가 «정비 뒤로»로 읽힌다(Q4).
   - 제안: menu-dev walk (agent as developer)
 - **D11** 설비와 Module 목록은 적용된 Scope·Context 모집단의 응답에서 온다. 고정 목록이 아니다.
@@ -107,7 +107,7 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 - **P5** Q2와 Q3은 가로 막대 하나(`AnalysisChartFrame`, `orientation: 'horizontal'`)가 깊이마다 답한다. 기존 부품이다. 목록 표와 합계 카드는 고르지 않았다.
   - 이유: «어디가 가장 많나»는 길이 비교가 가장 빨리 읽히고, 표는 같은 답을 늦게 준다. 후보 화면: `03-panels.html`(선택 `bar`).
   - 제안: menu-dev walk (agent as developer)
-- **P6** Q4는 `DataTrustIndicator`(응답의 `trust`)가 답하고, 미측정 설비는 막대에서 값 `null`(미측정 표식)로 보인다. 기존 부품이다.
+- **P6** Q4는 `DataTrustIndicator`(응답의 `trust`)가 답한다. 미측정 설비와 Module의 값은 `null`로 유지하고 가로 막대의 `emptyCategoryLabel`로 「미측정」을 표시한다.
   - 이유: 데이터 기준 시각과 수집 빠짐은 플랫폼 어휘로 보인다.
   - 제안: menu-dev walk (agent as developer)
 - **P7** Q3의 Module 비율은 깊이 2에서 막대 아래 작은 읽기 전용 표(`@ap/ui` `Table`: Module, 건수, 비율)로 보인다. 막대 값 라벨에 두 번째 값을 싣는 부품이 없어 우회한 것이다(§P).
@@ -178,7 +178,7 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 
 <!-- D: mock realism only. Machine output is shown with «- 결과: <path or PR>». -->
 
-- **D12** mock은 Scope 마스터의 설비 ID마다 ID 해시로 값을 정한다: 하루 건수 대부분 600–1,000(열에 하나씩 200–599, 1,001–1,500), Module 3–6개, 1위 Module 25–40%, 설비 약 5%는 미측정(null). 설비 값은 Module 합이다. 좁혀도 같은 설비는 같은 값이고, 기간에 비례한다. 결과 스위치: 빈 결과(`isEmpty`), 64대 초과 `too_large`, 범위 밖 설비 `found: false`.
+- **D12** mock은 Scope 마스터의 설비 ID를 해시해 하루 건수(대부분 600–1,000, 열에 하나씩 200–599와 1,001–1,500), Module 3–6개와 배정 비중(1위 25–40%), 미측정 설비(약 5%)를 정한다. 기간에 비례한 설비 건수를 한 번 반올림하고, Module 순서로 동률을 푸는 최대 나머지법으로 배정한다. Module 합과 설비 건수는 같고, 대상을 좁혀도 같은 설비의 값이 유지된다. Coverage는 현재 깊이에서 반환한 행 중 측정된 비율이다(빈 모집단은 미확인). 갱신 시각은 응답 생성 시각, 원천은 `synthetic.wafer_runs`다. 데이터 기준 시각과 별도 수집·커버리지 평가는 미확인이다. 빈 결과는 `isEmpty`, 64대 초과는 `too_large`, 범위 밖 설비는 `found: false`로 응답한다.
   - 이유: Q5의 범위를 따르고 실제 ID·값을 쓰지 않는다(공개 저장소). 해시는 위치가 아니라 ID에서 나와 대상을 좁혀도 값이 흔들리지 않는다.
   - 제안: menu-dev walk (agent as developer)
 - 결과: `menus/mars/wafer-runs/` (`pnpm gen:menu waferRuns --menu wafer-run-count`), `src/endpoints.ts`, `src/index.ts`, `src/mock/index.ts`, `apps/platform-web/src/menus.ts`(GROUPS 행), `.github/CODEOWNERS`, `changes/3770.md`

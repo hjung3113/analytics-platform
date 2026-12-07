@@ -1,7 +1,7 @@
 /** Mock server half of the waferRuns endpoints (@ap/menu-wafer-runs). The app composition root registers this list via
  * '@ap/menu-wafer-runs/mock' → createMockAdapter({ endpoints, registry }); pages never import this module.
  * Deterministic synthetic data built from the ranges in the spec (docs/wafer-run-count.md Q5): no real IDs or values. */
-import { periodHours } from '@ap/contracts';
+import { periodHours, type ApiResponse } from '@ap/contracts';
 import { MockRequestError, defineMockEndpoint, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
 import { WAFER_RUNS_MAX_ROWS, waferRuns, type EquipmentRunRow, type ModuleRunRow } from '../endpoints';
 
@@ -23,25 +23,36 @@ function runsPerDay(seed: number): number {
   return 600 + (seed >>> 12) % 401;
 }
 
-/** 3–6 Modules; the top one holds 25–40% of the equipment's runs and the rest share what is left, each less than the top. */
-function moduleShares(seed: number): number[] {
+/** Integer weights keep equal quota remainders equal. The top share is at least an even split plus 5 percentage points. */
+function moduleWeights(seed: number): number[] {
   const count = 3 + (seed >>> 4) % 4;
-  const top = Math.max(0.25 + ((seed >>> 16) % 16) / 100, 1 / count + 0.05);
-  const weights = Array.from({ length: count - 1 }, (_, i) => count + 2 - i);
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  return [top, ...weights.map(weight => (1 - top) * weight / total)];
+  const topPercent = 25 + (seed >>> 16) % 16;
+  const shareScale = 100 * count;
+  const topShare = Math.max(topPercent * count, 100 + 5 * count);
+  const otherWeights = Array.from({ length: count - 1 }, (_, i) => count + 2 - i);
+  const otherWeightTotal = otherWeights.reduce((sum, weight) => sum + weight, 0);
+  return [topShare * otherWeightTotal, ...otherWeights.map(weight => (shareScale - topShare) * weight)];
 }
 
-/** Module counts for one equipment over `hours`; the equipment count is their sum (Q5 calculation rule). */
+function equipmentCount(seed: number, hours: number): number | null {
+  return isUnmeasured(seed) ? null : Math.round(runsPerDay(seed) * hours / 24);
+}
+
+/** Allocate the rounded equipment total by largest remainder. Stable sort breaks ties in Module order. */
 export function moduleRows(equipmentId: string, hours: number): ModuleRunRow[] {
   const seed = seedOf(equipmentId);
-  const shares = moduleShares(seed);
-  const ids = shares.map((_, i) => `PM${i + 1}`);
-  if (isUnmeasured(seed)) return ids.map(moduleId => ({ moduleId, runs: null, share: null }));
-  const total = Math.round(runsPerDay(seed) * hours / 24);
-  const counts = shares.map(share => Math.round(total * share));
-  const sum = counts.reduce((a, b) => a + b, 0);
-  return ids.map((moduleId, i) => ({ moduleId, runs: counts[i]!, share: sum === 0 ? 0 : Math.round(counts[i]! / sum * 1000) / 10 }));
+  const weights = moduleWeights(seed);
+  const ids = weights.map((_, i) => `PM${i + 1}`);
+  const total = equipmentCount(seed, hours);
+  if (total === null) return ids.map(moduleId => ({ moduleId, runs: null, share: null }));
+  const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+  const numerators = weights.map(weight => total * weight);
+  const counts = numerators.map(numerator => Math.floor(numerator / weightTotal));
+  const remaining = total - counts.reduce((sum, count) => sum + count, 0);
+  const priority = numerators.map((numerator, i) => ({ i, remainder: numerator % weightTotal }))
+    .sort((a, b) => b.remainder - a.remainder);
+  for (const { i } of priority.slice(0, remaining)) counts[i] = counts[i]! + 1;
+  return ids.map((moduleId, i) => ({ moduleId, runs: counts[i]!, share: total === 0 ? null : Math.round(counts[i]! / total * 1000) / 10 }));
 }
 
 /** Depth 1 rows for resolved equipment IDs (master order); more than the row cap is `too_large` (D4). */
@@ -49,19 +60,32 @@ export function equipmentRows(equipmentIds: readonly string[], hours: number): E
   if (equipmentIds.length > WAFER_RUNS_MAX_ROWS.equipment) {
     throw new MockRequestError(`${equipmentIds.length} equipment, over the limit of ${WAFER_RUNS_MAX_ROWS.equipment}`, 'too_large');
   }
-  return equipmentIds.map(equipmentId => {
-    const modules = moduleRows(equipmentId, hours);
-    return { equipmentId, runs: modules[0]!.runs === null ? null : modules.reduce((sum, row) => sum + row.runs!, 0) };
-  });
+  return equipmentIds.map(equipmentId => ({ equipmentId, runs: equipmentCount(seedOf(equipmentId), hours) }));
 }
 
 /** `requiredContext: ['time']` guarantees both ends before a handler runs. */
 const hoursOf = (context: { from: string | null; to: string | null }): number => periodHours(context) ?? 0;
 
+type RunRows = { rows: readonly { runs: EquipmentRunRow['runs'] }[] };
+
+function responseMetadata(kinds: typeof waferRuns.equipment.kinds, { rows }: RunRows): Pick<ApiResponse<RunRows>, 'trust' | 'assessments'> {
+  return {
+    trust: {
+      updatedAt: new Date().toISOString(), // The synthetic result was generated for this request.
+      dataThrough: null,
+      coverage: rows.length ? rows.filter(row => row.runs !== null).length / rows.length : null,
+      provisional: false,
+      source: 'synthetic.wafer_runs',
+    },
+    assessments: kinds.map(kind => ({ kind, state: 'unknown', reason: 'source_unavailable' })),
+  };
+}
+
 export const waferRunsMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(waferRuns.equipment, {
     handle: ({ equipment, context }) => ({ rows: equipmentRows([...new Set(equipment.map(item => item.equipmentId))], hoursOf(context)) }),
     isEmpty: data => data.rows.length === 0,
+    responseMetadata: data => responseMetadata(waferRuns.equipment.kinds, data),
   }),
   defineMockEndpoint(waferRuns.modules, {
     handle: ({ equipment, context, params }) => {
@@ -70,6 +94,7 @@ export const waferRunsMock: readonly AnyMockEndpoint[] = [
       return { equipmentId: id, found: true, rows: moduleRows(id, hoursOf(context)) };
     },
     validate: ({ params }) => typeof params.drillEquipment === 'string' && params.drillEquipment.trim() !== '' ? null : 'drillEquipment must be a non-empty string',
+    responseMetadata: data => responseMetadata(waferRuns.modules.kinds, data),
   }),
 ];
 

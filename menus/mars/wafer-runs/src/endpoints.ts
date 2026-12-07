@@ -25,7 +25,7 @@ export type RunCount = number | null;
 export type EquipmentRunRow = { equipmentId: string; runs: RunCount };
 export type EquipmentRuns = { rows: EquipmentRunRow[] };
 
-/** D8 grain `module`: one row per Module of the requested equipment; `share` is its percent of the equipment total (D9). */
+/** D8 grain `module`: one row per Module; `share` is null for unmeasured counts and zero equipment totals (D10). */
 export type ModuleRunRow = { moduleId: string; runs: RunCount; share: number | null };
 /** `found: false` when the requested equipment is not in the applied population: the page says so instead of showing zeros (P2). */
 export type ModuleRuns = { equipmentId: string; found: boolean; rows: ModuleRunRow[] };
@@ -36,16 +36,15 @@ const common = {
   context: WAFER_RUNS_CONTEXT,
   requiredContext: ['time'],
   kinds: ['collection', 'coverage'],
-  mergeTimeDomain: true,
 } as const;
 
 export const waferRuns = {
   /** Depth 1 (Q2, Q4). */
   equipment: defineEndpoint<Record<never, true>, EquipmentRuns>({
-    ...common, id: 'waferRuns.equipment', paramKeys: {},
+    ...common, id: 'waferRuns.equipment', paramKeys: {}, mergeTimeDomain: true,
   }),
   /** Depth 2 (Q3, Q4). */
   modules: defineEndpoint<ModuleRunParams, ModuleRuns>({
-    ...common, id: 'waferRuns.modules', paramKeys: { drillEquipment: true },
+    ...common, id: 'waferRuns.modules', paramKeys: { drillEquipment: true }, mergeTimeDomain: false,
   }),
 } as const;

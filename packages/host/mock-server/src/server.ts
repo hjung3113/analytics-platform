@@ -180,6 +180,8 @@ export type ServeOptions<T> = {
   isEmpty?: (data: T) => boolean;
   /** @internal Menu-owned Data Trust verdict, after successful non-empty computation. */
   provisionalOf?: (data: T) => boolean;
+  /** @internal Menu-owned metadata for the returned result. */
+  responseMetadata?: (data: T) => Pick<ApiResponse<T>, 'trust' | 'assessments'>;
 };
 
 export type TimeDomainMergeResult =
@@ -231,6 +233,7 @@ export function evaluateTimeDomainMerge(
 }
 
 const OBSERVED = '2026-09-26T08:58:00+09:00';
+const unknownAssessment = (kind: AssessmentKind): Assessment => ({ kind, state: 'unknown', reason: 'source_unavailable' });
 
 /** A paged result (`PageResult`): an object with a `rows` array and a numeric `total`. */
 function isPageResult(value: unknown): value is { rows: unknown[]; total: number } {
@@ -254,11 +257,11 @@ function finish<T>(args: {
 }): ApiResponse<T> {
   const kinds = args.kinds ?? ['collection', 'processing_delay', 'coverage'];
   const assessments: Assessment[] = kinds.map(kind => {
-    if (args.scenario === 'unknown_status' || kind === 'collection') return { kind, state: 'unknown', reason: 'source_unavailable' };
+    if (args.scenario === 'unknown_status' || kind === 'collection') return unknownAssessment(kind);
     if (kind === 'processing_delay') return { kind, state: 'clear', statusSource: 'mart-watermark', observedAt: OBSERVED };
     if (kind === 'coverage') return { kind, state: 'clear', statusSource: 'coverage-service', observedAt: OBSERVED, detail: '98.7%' };
     if (kind === 'time_domain' && args.verifiedDomain) return { kind, state: 'clear', statusSource: 'time-domain-registry', observedAt: OBSERVED, detail: args.verifiedDomain };
-    return { kind, state: 'unknown', reason: 'source_unavailable' };
+    return unknownAssessment(kind);
   });
   return {
     correlationId: args.correlationId,
@@ -375,6 +378,17 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   }
   const empty = (mart && s === 'empty')
     || (s !== 'malformed' && o.isEmpty?.(data) === true);
+  if (mart && o.responseMetadata) {
+    const envelope = { correlationId, data, outcome: empty ? 'empty' : 'ok' } as const;
+    if (s === 'malformed') return { ...envelope, trust: null, assessments: (o.kinds ?? []).map(unknownAssessment) };
+    const metadata = o.responseMetadata(data);
+    if (s !== 'unknown_status') return { ...envelope, ...metadata };
+    return {
+      ...envelope,
+      trust: metadata.trust && { ...metadata.trust, coverage: null },
+      assessments: metadata.assessments.map(({ kind }) => unknownAssessment(kind)),
+    };
+  }
   const metricVersion = o.metricVersionOf ? o.metricVersionOf() : o.metricVersion;
   return finish({
     correlationId,

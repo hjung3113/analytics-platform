@@ -14,4 +14,5 @@ export const MESSAGES = {
   runsColumn: { ko: '건수', en: 'Runs' },
   shareColumn: { ko: '비율', en: 'Share' },
   unmeasured: { ko: '미측정', en: 'Unmeasured' },
+  zeroTotalShare: { ko: '전체 0건', en: 'Zero total' },
 } satisfies Record<string, Text>;
