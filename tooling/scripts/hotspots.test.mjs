@@ -121,6 +121,18 @@ test('reportFiles finds report files in nested folders and refuses a folder it c
   }
 });
 
+test('reportFiles counts a slice-close report named in lower case', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hotspots-'));
+  try {
+    mkdirSync(path.join(dir, 'v061'));
+    writeFileSync(path.join(dir, 'v061', 'rq-report.md'), 'x');
+    writeFileSync(path.join(dir, 'v061', 'rq-task.md'), 'x');
+    assert.deepEqual(reportFiles(dir).map((file) => path.relative(dir, file)), ['v061/rq-report.md']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('render writes one file entry per line and parses back', () => {
   const files = [['a.ts', { fixes: 5, titles: ['fix: x'] }], ['b.ts', { fixes: 4, titles: [] }]];
   const text = render({ ref: 'abc', until: '2026-12-08', days: 90, minFixes: 4, files });

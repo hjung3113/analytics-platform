@@ -1,4 +1,5 @@
 import { Suspense, lazy } from 'react';
+import { useI18n } from '@ap/kernel';
 import type { ModelTopViewProps } from './model-topview-body';
 
 /**
@@ -10,5 +11,6 @@ export type { ModelTopViewProps };
 const Body = lazy(() => import('./model-topview-body'));
 
 export function ModelTopView(props: ModelTopViewProps) {
-  return <Suspense fallback={<p role="status" className="break-keep rounded-md border border-border-subtle bg-surface-sunken px-3 py-4 text-sm text-text-secondary">불러오는 중</p>}><Body {...props} /></Suspense>;
+  const { t } = useI18n();
+  return <Suspense fallback={<p role="status" className="break-keep rounded-md border border-border-subtle bg-surface-sunken px-3 py-4 text-sm text-text-secondary">{t('loading')}</p>}><Body {...props} /></Suspense>;
 }

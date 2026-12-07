@@ -73,15 +73,15 @@ function RegisterEquipmentDialog({ rows, onClose }: { rows: readonly FleetRowDto
       </DialogHeader>
       <form noValidate id="register-equipment-form" className="space-y-3" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} aria-busy={run.pending || undefined} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <div className="space-y-1"><FieldLabel htmlFor="register-equipment-id" required>설비 ID</FieldLabel>
-          <Input ref={idInput} inputSize="toolbar" id="register-equipment-id" autoComplete="off" spellCheck={false} placeholder="PM01" value={equipmentId} disabled={run.pending}
+          <Input ref={idInput} inputSize="toolbar" id="register-equipment-id" autoComplete="off" spellCheck={false} placeholder="PM01" value={equipmentId} disabled={run.pending} aria-required
             aria-invalid={shownIdProblem ? true : undefined} aria-describedby={shownIdProblem ? 'register-equipment-id-error' : undefined}
             onChange={(event) => setEquipmentId(event.target.value)} onBlur={() => setIdTouched(true)} />
           <p id="register-equipment-id-error" aria-live="polite" className="text-xs text-text-danger">{shownIdProblem ?? ''}</p></div>
         <div className="space-y-1"><FieldLabel htmlFor="register-equipment-label" required>이름</FieldLabel>
-          <Input inputSize="toolbar" id="register-equipment-label" autoComplete="off" maxLength={EQUIPMENT_LABEL_MAX} value={label} disabled={run.pending} onChange={(event) => setLabel(event.target.value)} /></div>
+          <Input inputSize="toolbar" id="register-equipment-label" autoComplete="off" maxLength={EQUIPMENT_LABEL_MAX} value={label} disabled={run.pending} aria-required onChange={(event) => setLabel(event.target.value)} /></div>
         <div className="space-y-1"><FieldLabel htmlFor="register-equipment-model" required>Model</FieldLabel>
           <Select value={pair} onValueChange={setPair} disabled={run.pending || models.length === 0}>
-            <SelectTrigger id="register-equipment-model" density="compact"><SelectValue placeholder={models.length === 0 ? '고를 Model이 없습니다' : 'Model을 고르세요'} /></SelectTrigger>
+            <SelectTrigger id="register-equipment-model" density="compact" aria-required><SelectValue placeholder={models.length === 0 ? '고를 Model이 없습니다' : 'Model을 고르세요'} /></SelectTrigger>
             <SelectContent>{models.map(([key, model]) => <SelectItem key={key} value={key}>{model.text}</SelectItem>)}</SelectContent>
           </Select>
           <p className="text-xs text-text-muted">{models.length === 0 ? '등록할 Model이 아직 없습니다. EV 개발 도구에서 첫 설비를 등록하세요.' : 'Fleet에 있는 설비사·Model 중에서 고릅니다.'}</p></div>

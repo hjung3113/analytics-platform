@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { cleanup, render as renderBare, screen, waitFor } from '@testing-library/react';
+import { I18nProvider } from '@ap/kernel';
 import { layoutRevision, validateLayout } from '@eqv/core';
 import ModelTopViewBody, { DISCLOSURE, MISMATCH_TEXT } from '../src/model-topview-body';
 import { ModelTopView } from '../src/model-topview';
@@ -13,6 +15,8 @@ const FIXTURE = resolve(MOCK_DIR, 'topview-fixture.json');
 const MOCK = resolve(MOCK_DIR, 'topview.ts');
 const document = JSON.parse(readFileSync(FIXTURE, 'utf8')) as unknown;
 afterEach(cleanup);
+// The app always renders the Top View inside the shell's I18nProvider; the body reads its copy from it.
+const render = (ui: ReactElement) => renderBare(<I18nProvider>{ui}</I18nProvider>);
 
 describe('Hub mock Top View fixture', () => {
   it('passes validateLayout and its stored Revision hash equals layoutRevision(document)', async () => {
