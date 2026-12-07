@@ -114,10 +114,19 @@ export function TableSizeSubmenu({ value, onChange }: { lang: Lang; value: Table
 /** `⋯`: the controls that no longer fit, as menu items in toolbar order. Rendered only when something collapsed. */
 export function MoreMenu({ children, onCloseAutoFocus, triggerRef, compact }: { lang: Lang; children: ReactNode; onCloseAutoFocus?: (event: Event) => void; triggerRef?: Ref<HTMLButtonElement>; compact?: boolean }) {
   const m = useMessages(COMPONENTS_MESSAGES);
-  return <DropdownMenu>
+  const label = m(compact ? 'tableSettings' : 'tableMore');
+  const trigger = (
     <DropdownMenuTrigger asChild>
-      <Button ref={triggerRef} variant="secondary" size="toolbar" data-table-more aria-label={m(compact ? 'tableSettings' : 'tableMore')}><MoreHorizontal className="size-3.5" aria-hidden /></Button>
+      <Button ref={triggerRef} variant="secondary" size="toolbar" data-table-more aria-label={label}><MoreHorizontal className="size-3.5" aria-hidden /></Button>
     </DropdownMenuTrigger>
+  );
+  return <DropdownMenu>
+    {compact ? <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider> : trigger}
     <DropdownMenuContent align="end" className="min-w-48" onCloseAutoFocus={onCloseAutoFocus}>{children}</DropdownMenuContent>
   </DropdownMenu>;
 }

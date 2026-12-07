@@ -54,6 +54,25 @@ describe('log lifecycle screens', () => {
     render(<Component {...props({ [name]: { rows: [], total: 0 } })} />);
     expect(screen.getByText(name === 'models' ? '등록된 모델이 없습니다.' : '검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBeVisible();
   });
+  it('extends only colliding request IDs to the shortest unique prefix on the current page', async () => {
+    const first = 'aaaaaaaa-a000-4000-8000-000000000001';
+    const second = 'aaaaaaaa-a100-4000-8000-000000000002';
+    const third = 'aaaaaaaa-b000-4000-8000-000000000003';
+    const unique = 'bbbbbbbb-b000-4000-8000-000000000004';
+    const rows = [first, second, third, unique].map(id => ({ ...gateRequestDetail, id }));
+    const p = props({ requests: { rows, total: 26 } });
+    const view = render(<RequestsScreen {...p} />);
+    const table = within(screen.getByRole('table', { name: '검증 실행 요청' }));
+    expect(table.getAllByRole('button').map(button => button.textContent)).toEqual([
+      'aaaaaaaa-a0', 'aaaaaaaa-a1', 'aaaaaaaa-b', 'bbbbbbbb',
+    ]);
+    await userEvent.setup().click(table.getByRole('button', { name: 'aaaaaaaa-a1' }));
+    expect(p.setSelection).toHaveBeenCalledWith(second);
+
+    const remaining = props({ requests: { rows: [{ ...gateRequestDetail, id: second }], total: 26 } });
+    view.rerender(<MenuQueryHost navigate={vi.fn()}><RequestsScreen {...remaining} /></MenuQueryHost>);
+    expect(within(screen.getByRole('table', { name: '검증 실행 요청' })).getByRole('button', { name: 'aaaaaaaa' })).toBeVisible();
+  });
   it.each([ModelsScreen, RequestsScreen, ProjectScreen])('shows read errors and permission denials', Component => {
     const p = props({}, { status: 'error', denied: true });
     render(<Component {...p} projectId={ID} />);
@@ -302,7 +321,7 @@ describe('Round and request states', () => {
     render(<RoundScreen {...p} project={project} roundId={ID} />);
     expect(screen.queryByText('짧은 합성 로그')).toBeNull();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'R-001 상세 열기' }));
+    await user.click(screen.getByRole('button', { name: 'R-001 · 해석 가능 상세 열기' }));
     await user.click(screen.getByRole('button', { name: '발췌 보기' }));
     expect(screen.getByText(kind === 'denied' ? /권한 없음 · 이 원본/ : kind === 'deleted' ? /^발췌 상태 알 수 없음/ : '짧은 합성 로그')).toBeVisible();
     // A body deleted between the state read and the explicit read never claims a cause (R3).

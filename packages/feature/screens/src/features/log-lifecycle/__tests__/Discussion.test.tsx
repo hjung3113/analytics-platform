@@ -290,7 +290,7 @@ const evidenceOk = () => Promise.resolve(ok({ id: 'occ-new', issueId: ISSUE, cou
 const occurrenceInput = { issueId: ISSUE, roundId: ROUND, attemptId: 'attempt', ruleResultId: 'rule-result' };
 const evidenceInput = { occurrenceId: 'occ-new', refs: [{ fileRef: 'synthetic/sample-01.log', line: 7, fileSha256: sha }] };
 async function openRuleAndPick(user: ReturnType<typeof userEvent.setup>, title = '합성 관찰 항목') {
-  await user.click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
+  await user.click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   const drawer = within(screen.getByRole('dialog'));
   await user.click(within(drawer.getByRole('list', { name: '연결할 사람 등록 항목' })).getByRole('button', { name: new RegExp(title) }));
   return drawer;
@@ -308,7 +308,7 @@ it('offers link candidates from the whole development project with «더 보기�
   const earlier = { ...issueRow, id: 'earlier-issue', firstRoundId: 'earlier-round', title: '이전 Round 항목' };
   const t = setup({ canLink: true, reads: { validationIssues: p => p.projectId ? p.cursor === 'p-2' ? page([earlier]) : page(Array.from({ length: 50 }, (_, i) => ({ ...issueRow, id: `p${i}`, title: `후보 ${i}` })), 'p-2') : page([]) } });
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
+  await user.click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   const drawer = within(screen.getByRole('dialog'));
   const list = within(drawer.getByRole('list', { name: '연결할 사람 등록 항목' }));
   expect(list.queryByText('이전 Round 항목')).toBeNull();
@@ -341,7 +341,7 @@ it('reports the finished link after an evidence retry, even when the rule drawer
   await user.click(drawer.getByRole('button', { name: '규칙 결과 연결' }));
   await drawer.findByRole('button', { name: '같은 요청 다시 확인' });
   await user.click(drawer.getByRole('button', { name: '상세 닫기' }));
-  await user.click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
+  await user.click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   const reopened = within(screen.getByRole('dialog'));
   expect(reopened.getByRole('button', { name: '규칙 결과 연결' })).toBeDisabled();
   await user.click(reopened.getByRole('button', { name: '같은 요청 다시 확인' }));
@@ -387,7 +387,7 @@ it('offers a restart from the first page when a later cursor page fails', async 
 });
 it('omits the link section without the link capability', async () => {
   setup({ canContribute: true });
-  await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
+  await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   expect(within(screen.getByRole('dialog')).queryByText('사람 등록 항목 연결')).toBeNull();
 });
 

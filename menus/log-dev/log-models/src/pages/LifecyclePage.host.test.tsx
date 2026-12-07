@@ -132,7 +132,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     });
     await ready();
     const evidenceReads = () => t.queries.filter(q => q.endpoint === 'logLifecycle.evidenceStates');
-    click(element('button[aria-label="R-002 상세 열기"]'));
+    click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
     await waitFor(() => expect(button('발췌 보기')).toBeTruthy());
     expect(evidenceReads()).toHaveLength(1);
     expect(evidenceReads()[0]?.params).toEqual({ ruleResultId: rules[1]?.id });
@@ -141,7 +141,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
     revoked = true;
-    click(element('button[aria-label="R-002 상세 열기"]'));
+    click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
     // Immediately after reopening, the previous answer is not shown while the new read is pending.
     expect(document.querySelector('[role="dialog"]')?.textContent ?? '').not.toContain('발췌 열람 전');
     await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('근거 상태를 읽을 수 없습니다'));
@@ -167,7 +167,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     const network = (online: boolean) => act(() => { window.dispatchEvent(new Event(online ? 'online' : 'offline')); });
     try {
       await ready();
-      click(element('button[aria-label="R-002 상세 열기"]'));
+      click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
       await waitFor(() => expect(button('발췌 보기')).toBeTruthy());
       click(button('발췌 보기'));
       await waitFor(() => expect(dialog()).toContain(BODY));
@@ -195,7 +195,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
       // Offline reopen of the rule drawer: no cached `not_loaded` row or 발췌 보기 button, no request until online.
       const before = reads('evidenceStates');
       network(false);
-      click(element('button[aria-label="R-002 상세 열기"]'));
+      click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
       await waitFor(() => expect(dialog()).toContain('R-002'));
       await act(async () => { await settleQueries(); });
       expect(dialog()).not.toContain('발췌 열람 전');
@@ -480,10 +480,10 @@ describe('Round «원본/시퀀스» tab (#1475)', () => {
 describe('result-first selection (#1809)', () => {
   it('pins the request, completed attempt and rule UUID in a single URL write and restores focus on close', async () => {
     const t = mount('&result=all'); await ready(); t.history.mockClear();
-    const opener = element('button[aria-label="R-002 상세 열기"]');
+    const opener = element('button[aria-label="R-002 · 기대 상세 열기"]');
     click(opener);
     await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toMatch(/R-002\s*규칙 상세/));
-    expect(element('button[aria-label="R-002 상세 열기"]')).toBe(opener);
+    expect(element('button[aria-label="R-002 · 기대 상세 열기"]')).toBe(opener);
     expect(query().get('request')).toBe(ID);
     expect(query().get('attempt')).toBe(ID);
     expect(query().get('rule')).toBe(rules[1]?.id);
@@ -504,9 +504,9 @@ describe('result-first selection (#1809)', () => {
   });
   it('restores the previous selected rule when the browser goes back', async () => {
     mount('&result=all'); await ready();
-    click(element('button[aria-label="R-001 상세 열기"]'));
+    click(element('button[aria-label="R-001 · 기대 상세 열기"]'));
     await waitFor(() => expect(query().get('rule')).toBe(rules[0]?.id));
-    click(element('button[aria-label="R-002 상세 열기"]'));
+    click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
     await waitFor(() => expect(query().get('rule')).toBe(rules[1]?.id));
     await act(async () => { window.history.back(); await new Promise(resolve => setTimeout(resolve, 20)); });
     await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toMatch(/R-001\s*규칙 상세/));
@@ -541,7 +541,7 @@ describe('review-final regressions (#1809)', () => {
     activateRoundTab('설정·이력');
     expect(document.querySelector('input[id^="gate-reason"]')).toBeNull();
     activateRoundTab('결과·결함');
-    click(element('button[aria-label="R-002 상세 열기"]'));
+    click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
     await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toMatch(/R-002\s*규칙 상세/));
     click(button('Gate 결정'));
     click(button('같은 요청 다시 확인'));
@@ -559,7 +559,7 @@ describe('review-final regressions (#1809)', () => {
     click(button('Gate 결정 기록'));
     click(button('기록', element('[role="alertdialog"]')));
     await waitFor(() => expect(t.sent).toHaveLength(1));
-    click(element('button[aria-label="R-002 상세 열기"]'));
+    click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
     await waitFor(() => expect(document.querySelector('input[id^="gate-reason"]')).toBeNull());
     await act(async () => { t.sent[0]!.resolve({ outcome: 'ok', data: null, fieldErrors: [], version: '8', replayed: false, correlationId: 'gate-inflight' }); await settleQueries(); });
     click(button('Gate 결정'));
@@ -567,7 +567,7 @@ describe('review-final regressions (#1809)', () => {
   });
   it('keeps selected rule detail across next page, reload and Back independently from table membership', async () => {
     mount('&result=all'); await ready();
-    click(element('button[aria-label="R-002 상세 열기"]'));
+    click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
     await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toMatch(/R-002\s*규칙 상세/));
     click(button('다음', rulesRegion()));
     await waitFor(() => expect(text('R-026')).toBe(true));
@@ -948,7 +948,7 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
   it('reads only on the diagnostic tab, selects with one history push and round-trips from a rule in one patch', async () => {
     const t = mount('', 1, 'round', diagnosticRead); await ready();
     expect(t.queries.filter(q => q.endpoint.includes('diagnostic'))).toHaveLength(0);
-    click(element('button[aria-label="R-002 상세 열기"]'));
+    click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
     await waitFor(() => expect(text('이 규칙의 진단 보기')).toBe(true));
     const before = t.history.mock.calls.length;
     click(button('이 규칙의 진단 보기'));

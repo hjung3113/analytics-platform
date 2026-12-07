@@ -55,7 +55,7 @@ it('keeps the same table and controls through loading and error', () => {
     mounted.update({ status });
     expect(screen.getByRole('table', { name: '규칙 결과' })).toBe(table);
     expect(screen.getByTestId('controls')).toBe(controls);
-    expect(within(table).queryByRole('button', { name: 'SYN-R001 상세 열기' }) !== null).toBe(status === 'done');
+    expect(within(table).queryByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }) !== null).toBe(status === 'done');
   }
 });
 it('changes the table read identity with the result scope so the previous read\'s rows are dropped', () => {
@@ -72,7 +72,7 @@ it('returns from zero problems to all results through the empty action', () => {
   const table = screen.getByRole('table', { name: '규칙 결과' });
   fireEvent.click(screen.getByRole('button', { name: '전체 보기' }));
   expect(screen.getByRole('table', { name: '규칙 결과' })).toBe(table);
-  expect(screen.getByRole('button', { name: 'SYN-R001 상세 열기' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' })).toBeVisible();
 });
 it.each([true, false])('declares the Gate primary only with permission=%s', canGate => {
   const mounted = setup(); mounted.update({ canGate });
@@ -113,7 +113,7 @@ it.each([
   const mounted = setup(); const table = screen.getByRole('table', { name: '규칙 결과' });
   mounted.update(patch);
   expect(screen.getByRole('table', { name: '규칙 결과' })).toBe(table);
-  expect(within(table).queryByRole('button', { name: 'SYN-R001 상세 열기' })).toBeNull();
+  expect(within(table).queryByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' })).toBeNull();
   const feedback = screen.getByTestId('table-frame').previousElementSibling;
   expect(feedback).toHaveTextContent(message);
   expect(feedback).toBeVisible();

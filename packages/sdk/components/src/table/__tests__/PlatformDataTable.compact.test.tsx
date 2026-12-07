@@ -52,6 +52,28 @@ function HelperTable({ compact, readings = rows, externalPagination, pageOwnedTo
 const region = () => screen.getByRole('region', { name: '보조 목록' });
 const settings = () => screen.getByRole('button', { name: '표 설정' });
 
+it('contains the hidden refresh notice while keeping it measurable', async () => {
+  render(<HelperTable compact />);
+  await screen.findByText('2건');
+  const notice = screen.getByText('같은 조건으로 갱신 중');
+  expect(notice).toHaveAttribute('aria-hidden', 'true');
+  expect(notice).toHaveClass('w-max');
+  expect(notice.parentElement).toHaveClass('absolute', 'w-0', 'overflow-hidden');
+});
+
+it.each([
+  { lang: 'ko', name: '표 설정' },
+  { lang: 'en', name: 'Table settings' },
+])('shows the compact settings label on hover ($lang)', async ({ lang, name }) => {
+  localStorage.setItem('platform:lang', lang);
+  render(<HelperTable compact />);
+  await screen.findByRole('cell', { name: 'first' });
+  const trigger = screen.getByRole('button', { name });
+  await userEvent.setup().hover(trigger);
+  expect(await screen.findByRole('tooltip', { name })).toBeVisible();
+  expect(trigger).toHaveAccessibleName(name);
+});
+
 it('keeps the default wide toolbar and one-page pager', async () => {
   render(<HelperTable />);
   await screen.findByText('2건 · 1/1 페이지');
