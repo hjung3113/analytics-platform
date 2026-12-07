@@ -47,6 +47,7 @@ type PrependSnapshot = {
   scroller: Element | null;
   top: number;
   olderFocused: boolean;
+  olderVisible: boolean;
 };
 
 // The pre-commit snapshot reads the live position just before rows move, even if the reader
@@ -62,12 +63,22 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
 
     const anchor = this.list.current?.firstElementChild;
     if (!(anchor instanceof HTMLElement)) return null;
-    const scroller = scrollContainerOf(anchor) ?? anchor.ownerDocument.scrollingElement;
+    const container = scrollContainerOf(anchor);
+    const older = this.older.current;
+    const olderFocused = older?.matches(':focus') === true;
+    let olderVisible = false;
+    if (olderFocused) {
+      const scrollportTop = container ? container.getBoundingClientRect().top + container.clientTop : 0;
+      const scrollportBottom = scrollportTop + (container?.clientHeight ?? window.innerHeight);
+      const { top, bottom } = older.getBoundingClientRect();
+      olderVisible = scrollportTop < scrollportBottom && bottom > scrollportTop && top < scrollportBottom;
+    }
     return {
       anchor,
-      scroller,
+      scroller: container ?? anchor.ownerDocument.scrollingElement,
       top: anchor.getBoundingClientRect().top,
-      olderFocused: this.older.current?.matches(':focus') === true,
+      olderFocused,
+      olderVisible,
     };
   }
 
@@ -80,7 +91,7 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
     const target = this.props.hasOlder ? this.older.current : this.list.current?.firstElementChild;
     if (!(target instanceof HTMLElement)) return;
     if (!this.props.hasOlder) target.focus({ preventScroll: true });
-    if (target.matches(':focus')) revealFocused(target);
+    if (snapshot.olderVisible && target.matches(':focus')) revealFocused(target);
   }
 
   render() {

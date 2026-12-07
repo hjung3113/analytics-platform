@@ -1,5 +1,6 @@
 import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RichCommentComposer, type RichCommentComposerProps } from '../../index';
 
@@ -30,6 +31,11 @@ function paste(editor: HTMLElement, content: Record<string, string>) {
 }
 
 const submitButton = () => screen.getByRole('button', { name: 'Send' });
+
+function CountingTool() {
+  const [count, setCount] = useState(0);
+  return <button type="button" onClick={() => setCount(previous => previous + 1)}>Tool count {count}</button>;
+}
 
 describe('RichCommentComposer', () => {
   it('submits the rich doc once, locks editing while pending and clears on success', async () => {
@@ -74,6 +80,7 @@ describe('RichCommentComposer', () => {
 
     fireEvent.click(submitButton());
     expect(await screen.findByRole('alert')).toHaveTextContent(error);
+    expect(await findEditor()).toBe(editor);
     expect(editor).toHaveTextContent('keep me');
     expect(submitButton()).toBeEnabled();
     fireEvent.click(submitButton());
@@ -204,6 +211,33 @@ describe('RichCommentComposer', () => {
     expect(submitButton()).toHaveAccessibleDescription('댓글 내용을 입력해 주세요.');
     fireEvent.keyDown(nextEditor, { key: 'Enter', ctrlKey: true });
     expect(onSubmit).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the caller toolbar state while resetting the sent draft and link warning', async () => {
+    vi.spyOn(window, 'prompt').mockReturnValue('javascript:alert(1)');
+    const { onSubmit } = renderComposer({ toolbar: <CountingTool /> });
+    let finish: (value: 'ok') => void = () => {};
+    onSubmit.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const editor = await findEditor();
+    const tool = screen.getByRole('button', { name: 'Tool count 0' });
+    fireEvent.click(tool);
+    expect(tool).toHaveTextContent('Tool count 1');
+
+    const now = vi.spyOn(Date, 'now');
+    paste(editor, { 'text/plain': 'sent comment' });
+    fireEvent.click(screen.getByRole('button', { name: '링크' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('링크 주소를 확인해 주세요.');
+    now.mockReturnValue(Date.now() + 1_000);
+    fireEvent.click(submitButton());
+    expect(onSubmit).toHaveBeenCalledOnce();
+    await act(async () => { finish('ok'); });
+
+    const nextEditor = await findEditor();
+    expect(nextEditor.textContent).toBe('');
+    fireEvent.keyDown(nextEditor, { key: 'z', code: 'KeyZ', ctrlKey: true });
+    expect(nextEditor.textContent).toBe('');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tool count 1' })).toBe(tool);
   });
 
   it('clears the link address warning when the draft is sent', async () => {

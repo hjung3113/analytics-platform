@@ -1,7 +1,8 @@
 import { useMessages } from '@ap/kernel';
-import { Button, RichEditor, richContentPlainText, useImeEnterGuard, type RichEditorSurface, type TipTapDoc, type TipTapEditor } from '@ap/ui';
+import { Button, RichEditor, richContentPlainText, useImeEnterGuard, useMovableHost, type RichEditorSurface, type TipTapDoc, type TipTapEditor } from '@ap/ui';
 import { Bold, Code, Italic, Link, List } from 'lucide-react';
 import { useEffect, useId, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { COMPONENTS_MESSAGES } from '../messages';
 
 export interface RichCommentComposerProps {
@@ -79,7 +80,7 @@ function CommentToolbar({ editor, disabled, editorRegion, children }: {
         <List className="size-4" aria-hidden />, () => { editor.chain().focus().toggleBulletList().run(); })}
       {editor.schema.marks.link && tool(m('commentLink'), editor.isActive('link'),
         <Link className="size-4" aria-hidden />, editLink)}
-      {children && <div className="flex items-center gap-0.5" inert={disabled || undefined}>{children}</div>}
+      {children}
     </div>
     {invalidLink && <p role="alert" className="t-caption px-2 pt-1 text-text-danger-label">{m('commentLinkInvalid')}</p>}
   </>;
@@ -102,6 +103,8 @@ export function RichCommentComposer({
   const inFlight = useRef(false);
   const compositionActive = useRef(false);
   const ime = useImeEnterGuard();
+  // The keyed editor replaces the toolbar row. The caller's controls keep their own portal host.
+  const { host: toolbarHost, adopt: adoptToolbar } = useMovableHost({ enabled: Boolean(toolbar), className: 'contents' });
   const reasonId = useId();
   const submitting = submission.status === 'submitting';
   const readOnly = disabled || submitting;
@@ -125,7 +128,7 @@ export function RichCommentComposer({
       if (result === 'ok') {
         const region = editorRegion.current;
         if (region?.matches(':focus-within')) region.focus({ preventScroll: true });
-        // A new TipTap instance starts a fresh undo stack and resets the toolbar's draft-local warning.
+        // A new TipTap instance starts a fresh undo stack and resets the built-in link warning.
         nextDraftVersion();
         setDraft(null);
         setSubmission({ status: 'idle' });
@@ -161,7 +164,10 @@ export function RichCommentComposer({
           setDraft(doc);
           if (submission.status === 'error') setSubmission({ status: 'idle' });
         }}
-        toolbar={editor => <CommentToolbar editor={editor} disabled={readOnly} editorRegion={editorRegion}>{toolbar}</CommentToolbar>} />
+        toolbar={editor => <CommentToolbar editor={editor} disabled={readOnly} editorRegion={editorRegion}>
+          {toolbarHost && <div className="flex items-center gap-0.5" inert={readOnly || undefined} ref={adoptToolbar} />}
+        </CommentToolbar>} />
+      {toolbarHost && createPortal(toolbar, toolbarHost)}
     </div>
     {submission.status === 'error' && <p role="alert" className="t-caption break-keep text-text-danger-label">
       {submission.message ?? m('commentSubmitError')}
