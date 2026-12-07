@@ -6,8 +6,8 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { layoutRevision, validateLayout } from '@eqv/core';
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
-import ModelTopViewBody from '../src/model-topview-body';
-import { ModelTopView } from '../src/model-topview';
+import ModelTopViewBody from '../../src/model-topview-body';
+import { ModelTopView } from '../../src/model-topview';
 
 // The model profile shows this Top View inside menu-log-knowledge; in English mode its controls and notes must be English too (#3761).
 const document = JSON.parse(readFileSync(resolve(process.cwd(), '../../../menus/log-dev/log-knowledge/src/mock/topview-fixture.json'), 'utf8')) as unknown;
