@@ -23,11 +23,15 @@ export interface StatusChangeTarget {
 }
 
 export type StatusChangeValues = Record<string, string> & { reason?: string };
-export type StatusChangeResult = 'ok' | 'conflict' | {
-  fieldErrors: Record<string, string>;
-  /** Error for the target choice itself. */
-  targetError?: string;
-};
+export type StatusChangeResult =
+  | 'ok'
+  | 'conflict'
+  /** A rejection. Blank messages count as absent; with none left the control shows its generic error. */
+  | {
+      fieldErrors: Record<string, string>;
+      /** Error for the target choice itself. */
+      targetError?: string;
+    };
 
 export interface StatusChangeMessages {
   targetLabel?: string;
@@ -43,6 +47,7 @@ export interface StatusChangeControlProps {
   current: { label: string; tone: Tone };
   triggerLabel?: string;
   targets: readonly StatusChangeTarget[];
+  /** Called once per submit. A synchronous throw is handled like a rejected promise. */
   onSubmit(targetId: string, values: StatusChangeValues): Promise<StatusChangeResult>;
   disabled?: boolean;
   disabledReason?: string;
@@ -98,9 +103,18 @@ const CHOOSING: Panel = { selection: null, values: {}, feedback: NO_FEEDBACK };
 const CLOSED: State = { panel: null, locked: false, focus: null };
 const INVALID_CONTROL = '[aria-invalid="true"]:not(:disabled)';
 
+function hasMessage(message: unknown): message is string {
+  return typeof message === 'string' && message.trim().length > 0;
+}
+
 function feedbackFor(outcome: Exclude<Outcome, 'ok'>): Feedback {
   if (outcome === 'conflict' || outcome === 'error') return { fields: {}, notice: outcome };
-  return { fields: outcome.fieldErrors, target: outcome.targetError };
+  const target = hasMessage(outcome.targetError) ? outcome.targetError : undefined;
+  const fields = Object.fromEntries(
+    Object.entries(outcome.fieldErrors).filter(([, message]) => hasMessage(message)),
+  );
+  if (target === undefined && Object.keys(fields).length === 0) return { fields, notice: 'error' };
+  return { fields, target };
 }
 
 function reduceStatusChange(state: State, action: Action): State {
@@ -221,7 +235,7 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
     dispatch({ type: 'submit', selection: sent });
     let outcome: Outcome;
     try {
-      outcome = await onSubmit(sent.targetId, payload);
+      outcome = await (async () => onSubmit(sent.targetId, payload))();
     } catch {
       outcome = 'error';
     }

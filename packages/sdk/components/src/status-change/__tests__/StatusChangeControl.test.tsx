@@ -684,3 +684,184 @@ describe('StatusChangeControl request and selection lifecycle', () => {
     }
   });
 });
+
+const genericFailure = '상태를 변경하지 못했습니다. 다시 시도하세요.';
+const retainedNote = 'Retain this note';
+
+function submitEvent() {
+  return new Event('submit', { bubbles: true, cancelable: true });
+}
+
+function dropSubmitFocus() {
+  // Simulate the browser dropping focus when the focused submit button is disabled.
+  document.body.tabIndex = -1;
+  document.body.focus();
+  document.body.removeAttribute('tabindex');
+}
+
+function expectGenericFailure() {
+  const alerts = screen.getAllByRole('alert');
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]).toHaveTextContent(genericFailure);
+}
+
+describe('StatusChangeControl synchronous command failures (C10)', () => {
+  it.each([
+    { retry: 'succeeds', succeeds: true },
+    { retry: 'throws again', succeeds: false },
+  ])('N7a sends one command in the failed batch when an explicit retry $retry', async ({ succeeds }) => {
+    function throwSynchronously(): never {
+      throw new Error('Command failed before returning a promise');
+    }
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>(throwSynchronously)
+      .mockImplementationOnce(throwSynchronously);
+    if (succeeds) onSubmit.mockResolvedValueOnce('ok');
+    const { user } = renderControl({ targets: targetsWithNote, onSubmit });
+    await openTarget(user, 'Return');
+    const note = screen.getByRole('textbox', { name: 'Note' });
+    await user.type(note, retainedNote);
+    const form = screen.getByRole('group', { name: '상태 변경' });
+
+    await act(async () => {
+      form.dispatchEvent(submitEvent());
+      form.dispatchEvent(submitEvent());
+    });
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expectGenericFailure();
+    expect(note).toHaveValue(retainedNote);
+    expect(screen.getByRole('radio', { name: 'Return' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '상태 변경' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit).toHaveBeenNthCalledWith(2, 'return', { note: retainedNote });
+    if (succeeds) {
+      expect(form).not.toBeInTheDocument();
+    } else {
+      expectGenericFailure();
+    }
+  });
+
+  it('N7b calls immediately, commits the lock and restores submit focus after a synchronous throw', async () => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockImplementationOnce(() => { throw new Error('Command failed before returning a promise'); })
+      .mockResolvedValueOnce('ok');
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    const form = screen.getByRole('group', { name: '상태 변경' });
+    const submit = screen.getByRole('button', { name: 'Return' });
+    submit.focus();
+
+    act(() => { form.dispatchEvent(submitEvent()); });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(submit).toBeDisabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    dropSubmitFocus();
+    await act(async () => {});
+
+    expectGenericFailure();
+    expect(submit).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onSubmit).toHaveBeenNthCalledWith(2, 'return', {});
+    expect(form).not.toBeInTheDocument();
+  });
+});
+
+describe('StatusChangeControl rejection feedback (C11)', () => {
+  it.each<{ rejection: string; result: Extract<StatusChangeResult, object> }>([
+    { rejection: 'an empty error map', result: { fieldErrors: {} } },
+    { rejection: 'an empty target message', result: { fieldErrors: {}, targetError: '' } },
+    { rejection: 'a whitespace-only target message', result: { fieldErrors: {}, targetError: ' \n ' } },
+    { rejection: 'a whitespace-only Note message', result: { fieldErrors: { note: '   ' } } },
+    { rejection: 'empty Note and target messages', result: { fieldErrors: { note: '' }, targetError: '' } },
+    { rejection: 'an undefined Note message from a consumer', result: { fieldErrors: { note: undefined as unknown as string } } },
+  ])('N8a shows a form error and allows a focused retry after $rejection', async ({ result }) => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockReturnValueOnce(response.promise)
+      .mockResolvedValueOnce('ok');
+    const { user } = renderControl({ targets: targetsWithNote, onSubmit });
+    await openTarget(user, 'Return');
+    const note = screen.getByRole('textbox', { name: 'Note' });
+    await user.type(note, retainedNote);
+    const submit = screen.getByRole('button', { name: 'Return' });
+    await user.click(submit);
+    dropSubmitFocus();
+
+    await act(async () => response.resolve(result));
+
+    expectGenericFailure();
+    const group = screen.getByRole('radiogroup', { name: '변경할 상태' });
+    expect(group).not.toHaveAttribute('aria-invalid');
+    expect(group).not.toHaveAccessibleDescription();
+    expect(within(group).getByRole('radio', { name: 'Return' })).toBeChecked();
+    expect(note).toHaveValue(retainedNote);
+    expect(note).not.toHaveAttribute('aria-invalid', 'true');
+    expect(note).not.toHaveAccessibleDescription();
+    expect(submit).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    expect(onSubmit).toHaveBeenNthCalledWith(2, 'return', { note: retainedNote });
+  });
+
+  it.each([
+    { message: 'empty', targetError: '' },
+    { message: 'whitespace-only', targetError: '  ' },
+  ])('N8b keeps submit focus and shows a form error for an unlinked field when the target message is $message', async ({ targetError }) => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockResolvedValue({ fieldErrors: { note: 'Review the note' }, targetError });
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    const submit = screen.getByRole('button', { name: 'Return' });
+    await user.click(submit);
+
+    expectGenericFailure();
+    expect(screen.getByRole('radiogroup')).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByRole('radio', { name: 'Return' })).not.toHaveAccessibleDescription();
+    expect(submit).toHaveFocus();
+  });
+
+  it('N8c focuses the field with a visible error when the other messages are blank', async () => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockResolvedValue({ fieldErrors: { note: 'Review the note', other: '' }, targetError: ' ' });
+    const { user } = renderControl({ targets: targetsWithNote, onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+
+    const note = screen.getByRole('textbox', { name: 'Note' });
+    expect(note).toHaveAccessibleDescription('Review the note');
+    expect(note).toHaveFocus();
+    expect(screen.getByRole('radiogroup')).not.toHaveAttribute('aria-invalid');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('N8d uses the visible target error as the linked failure when the field has no control', async () => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockResolvedValue({ fieldErrors: { note: 'Review the note' }, targetError: 'Choose a different status' });
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+
+    const group = screen.getByRole('radiogroup', { name: '변경할 상태' });
+    expect(group).toHaveAccessibleDescription('Choose a different status');
+    expect(within(group).getByRole('radio', { name: 'Return' })).toHaveFocus();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('N8e unlocks without feedback when an empty rejection arrives for a withdrawn selection', async () => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValue(response.promise);
+    const { user, view, props } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    view.rerender(<StatusChangeControl {...props} targets={[targets[0]]} />);
+
+    await act(async () => response.resolve({ fieldErrors: {} }));
+
+    expect(screen.getByRole('button', { name: '상태 변경' })).toBeEnabled();
+    expect(screen.queryByRole('radio', { checked: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
