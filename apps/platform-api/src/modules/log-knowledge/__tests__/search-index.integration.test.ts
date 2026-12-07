@@ -76,6 +76,11 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     return id;
   }
   const outboxOf = (item: string) => rows('select state, reason, attempt_count, last_error, available_at from knowledge.search_outbox where item_id = $1 order by outbox_id', [item]);
+  const applyOutboxMigration = async () => {
+    const migration = readFileSync(new URL('../../../../migrations/0153_analyze_search_tables.sql', import.meta.url), 'utf8');
+    const step = /-- BACKFILL_SEARCH_OUTBOX begin\n([\s\S]*?)-- BACKFILL_SEARCH_OUTBOX end/.exec(migration)?.[1]?.trim();
+    if (step) await sql(step);
+  };
   const lastAnalyze = async (table: string) => Number((await sql(
     `select extract(epoch from last_analyze) as ts from pg_stat_user_tables where schemaname = 'knowledge' and relname = $1`, [table],
   )).rows[0]?.ts);
@@ -591,6 +596,78 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
       return !ts || ts.getTime() < (gen2Write as Date).getTime();
     });
     expect(staleAfterGen2).toEqual([]);
+  });
+
+  it('migration 0153 refreshes stats when the last pre-upgrade backfill row drains', async () => {
+    await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
+    const item = await newItem(ws, actorId, modelId, `${TAG} pre-upgrade last row`);
+    expect(await backfillStep(dbHandle.db, ws, 2)).toEqual({ state: 'done', enqueued: 1 });
+    await sql('update knowledge.search_outbox set backfill_generation = null where workspace_id = $1 and item_id = $2', [ws, item]);
+
+    await applyOutboxMigration();
+    const before = await lastAnalyze('search_document');
+    expect(await drainBatch(dbHandle.db, { workspaceId: ws })).toMatchObject({ claimed: 1, done: 1 });
+    await expect.poll(() => lastAnalyze('search_document')).toBeGreaterThan(before);
+  });
+
+  it('migration 0153 defers refresh until both tagged and pre-upgrade backfill rows drain', async () => {
+    await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
+    const legacy = await newItem(ws, actorId, modelId, `${TAG} pre-upgrade row`);
+    const tagged = await newItem(ws, actorId, modelId, `${TAG} tagged row`);
+    expect(await backfillStep(dbHandle.db, ws, 3)).toEqual({ state: 'done', enqueued: 2 });
+    await sql(
+      `update knowledge.search_outbox set backfill_generation = null, available_at = 'infinity'
+       where workspace_id = $1 and item_id = $2`,
+      [ws, legacy],
+    );
+
+    await applyOutboxMigration();
+    const before = await lastAnalyze('search_document');
+    expect(await drainBatch(dbHandle.db, { workspaceId: ws })).toMatchObject({ claimed: 1, done: 1 });
+    expect(await outboxOf(tagged)).toMatchObject([{ state: 'done' }]);
+    expect(await outboxOf(legacy)).toMatchObject([{ state: 'pending' }]);
+    expect(await lastAnalyze('search_document')).toBe(before);
+
+    await sql('update knowledge.search_outbox set available_at = now() where workspace_id = $1 and item_id = $2', [ws, legacy]);
+    expect(await drainBatch(dbHandle.db, { workspaceId: ws })).toMatchObject({ claimed: 1, done: 1 });
+    await expect.poll(() => lastAnalyze('search_document')).toBeGreaterThan(before);
+  });
+
+  it('migration 0153 scopes membership to unfinished reindex rows with workspace progress', async () => {
+    const otherActor = await insertActorRow(dbHandle, { workspaceId: emptyWs, externalId: `${TAG}-upgrade`, roleLevel: 'admin' });
+    actorIds.push(otherActor.id);
+    const otherVendor = await one(
+      `insert into knowledge.vendor (workspace_id, code, code_key, name, created_by, updated_by)
+       values ($1,'UPGRADE','upgrade','Upgrade vendor',$2,$2) returning id`,
+      [emptyWs, otherActor.id],
+    );
+    const otherModel = await one(
+      `insert into knowledge.equipment_model (workspace_id, vendor_id, code, code_key, name, created_by, updated_by)
+       values ($1,$2,'UPGRADE','upgrade','Upgrade model',$3,$3) returning id`,
+      [emptyWs, otherVendor, otherActor.id],
+    );
+    const otherItem = await newItem(emptyWs, otherActor.id, otherModel, `${TAG} no progress`);
+    const item = await newItem(ws, actorId, modelId, `${TAG} scoped membership`);
+    expect(await startReindex(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { buildingGeneration: 2 } });
+    await sql(
+      `insert into knowledge.search_outbox (workspace_id, item_id, reason, state)
+       values ($1,$2,'reindex','pending'), ($1,$2,'reindex','failed'), ($1,$2,'reindex','dead'),
+              ($1,$2,'reindex','done'), ($1,$2,'published','failed'), ($3,$4,'reindex','pending')`,
+      [ws, item, emptyWs, otherItem],
+    );
+
+    await applyOutboxMigration();
+    expect(await rows(
+      'select item_id, reason, state, backfill_generation from knowledge.search_outbox where item_id in ($1,$2) order by outbox_id',
+      [item, otherItem],
+    )).toEqual([
+      { item_id: item, reason: 'reindex', state: 'pending', backfill_generation: 2 },
+      { item_id: item, reason: 'reindex', state: 'failed', backfill_generation: 2 },
+      { item_id: item, reason: 'reindex', state: 'dead', backfill_generation: 2 },
+      { item_id: item, reason: 'reindex', state: 'done', backfill_generation: null },
+      { item_id: item, reason: 'published', state: 'failed', backfill_generation: null },
+      { item_id: otherItem, reason: 'reindex', state: 'pending', backfill_generation: null },
+    ]);
   });
 });
 

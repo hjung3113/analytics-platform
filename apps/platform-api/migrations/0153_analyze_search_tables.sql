@@ -7,6 +7,17 @@
 -- Backfill membership survives the outbox's pending-row coalescing and ops retries.
 ALTER TABLE knowledge.search_outbox ADD COLUMN backfill_generation integer;
 --> statement-breakpoint
+-- Keep unfinished pre-upgrade backfill rows in their workspace's current progress generation.
+-- A queued single-Item ops reindex also matches and may trigger one extra idempotent ANALYZE.
+-- BACKFILL_SEARCH_OUTBOX begin
+UPDATE knowledge.search_outbox AS o
+SET backfill_generation = p.generation
+FROM knowledge.search_backfill_progress AS p
+WHERE o.workspace_id = p.workspace_id
+  AND o.reason = 'reindex'
+  AND o.state <> 'done';
+-- BACKFILL_SEARCH_OUTBOX end
+--> statement-breakpoint
 GRANT UPDATE (backfill_generation) ON knowledge.search_outbox TO platform_app;
 --> statement-breakpoint
 CREATE FUNCTION knowledge.analyze_search_tables()
