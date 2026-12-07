@@ -80,7 +80,11 @@ export function CoveragePicker({ modelId, softwareId, onChange }: { modelId: str
       <FieldLabel htmlFor="coverage-model">{m.model[lang]}</FieldLabel>
       {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
       <Combobox id="coverage-model" className="h-8 w-80 bg-surface-sunken px-2.5 py-0" options={modelOptions} value={modelId} filterOptions={false} onSearchChange={models.setSearch}
-        onChange={next => { setPicked(models.rows.find(o => o.id === next) ?? null); onChange({ modelId: next, softwareId: null }); }}
+        onChange={next => {
+          const fetched = models.rows.find(row => row.id === next);
+          setPicked(previous => fetched ?? (previous?.id === next ? previous : null));
+          onChange({ modelId: next, softwareId: null });
+        }}
         placeholder={m.selectModel[lang]} searchPlaceholder={m.searchModel[lang]} listboxLabel={m.modelList[lang]}
         {...(models.hasMore ? { footerText: m.partialList[lang] } : {})}
         emptyText={models.loading ? m.loading[lang] : models.failed ? m.couldNotLoad[lang] : m.noResults[lang]} />

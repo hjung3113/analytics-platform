@@ -11,7 +11,7 @@ import { usePageWriter } from './usePageWriter';
 
 const m = rulesMessages;
 /** Initial column widths per language; the English headers «Support» and «Support scope summary» are longer than Korean. */
-const COL_SIZE = { support: { ko: 100, en: 120 }, scopeSummary: { ko: 180, en: 220 } } as const;
+const COL_SIZE = { support: { ko: 100, en: 140 }, scopeSummary: { ko: 180, en: 220 } } as const;
 
 const FIELD_LABELS = { ruleSetKey: 'RuleSet', support: m.field.support, scope: m.field.scope, requirementIds: m.field.requirementIds, targetCount: m.field.targetText } as const;
 const unsafe = (value: string) => value.includes('\u0000') || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value);

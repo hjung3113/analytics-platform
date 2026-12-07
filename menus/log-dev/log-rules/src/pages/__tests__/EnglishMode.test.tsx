@@ -244,4 +244,25 @@ describe('dataset routes in English mode (#3761)', () => {
     expect(picker.textContent).toBe('Retired tool · ACME (Inactive)');
     assertNoHangulUi();
   });
+  it('keeps the retained off-page model label after reselection and a live language switch', async () => {
+    storage.setItem('platform:lang', 'ko');
+    function Switch() { const { setLang } = useI18n(); return <button type="button" onClick={() => setLang('en')}>switch</button>; }
+    window.history.replaceState(null, '', '/logDev/log-rules?v=1&tab=coverage');
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><Switch /><RulesScreen params={{}} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+    const picker = await screen.findByRole('combobox', { name: '모델' });
+    const retainedLabel = 'Retired tool · ACME (비활성)';
+    fireEvent.focus(picker);
+    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    const search = await screen.findByPlaceholderText('모델 코드·이름 검색');
+    fireEvent.change(search, { target: { value: 'Retired' } });
+    fireEvent.click(await screen.findByRole('option', { name: retainedLabel }));
+
+    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    await screen.findByRole('option', { name: 'Etch tool · ACME' });
+    fireEvent.click(screen.getByRole('option', { name: retainedLabel }));
+    expect(picker.textContent).toBe(retainedLabel);
+
+    fireEvent.click(screen.getByRole('button', { name: 'switch' }));
+    expect(picker.textContent).toBe('Retired tool · ACME (Inactive)');
+  });
 });

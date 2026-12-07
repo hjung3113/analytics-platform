@@ -15,11 +15,17 @@ export function DatasetsScreen(props: ScreenProps) {
   const [status, setStatus] = useState('active');
   const [sort, setSort] = useState('updatedAt');
   const query = props.api.useRead<Page<Dataset>>('datasets', { q: q || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: status === 'all' ? [] : [{ id: 'status', op: 'in', value: [status] }] });
-  const search = <div className="flex min-w-0 items-center gap-2"><SearchInput className="min-w-0 flex-1" value={q} size="toolbar" onValueChange={v => { setQ(v.slice(0, 200)); setPage(0); }} placeholder={tx(m.searchPlaceholder)} aria-label={tx(m.searchDatasets)} /><Choice filter label={tx(m.stateFilter)} value={status} onChange={v => { setStatus(v); setPage(0); }} options={['active', 'archived', 'all'].map(v => [v, v === 'active' ? tx(m.state.active) : v === 'archived' ? tx(m.state.archived) : tx(m.allStates)])} /><Choice filter label={tx(m.sort)} value={sort} onChange={v => { setSort(v); setPage(0); }} options={[[ 'updatedAt', tx(m.sortUpdated) ], [ 'name', tx(m.sortName) ]]} /></div>;
+  const searchInput = <SearchInput className="min-w-0 flex-1" value={q} size="toolbar" onValueChange={v => { setQ(v.slice(0, 200)); setPage(0); }} placeholder={tx(m.searchPlaceholder)} aria-label={tx(m.searchDatasets)} />;
+  const choices = <>
+    <Choice filter label={tx(m.stateFilter)} value={status} onChange={v => { setStatus(v); setPage(0); }} options={['active', 'archived', 'all'].map(v => [v, v === 'active' ? tx(m.state.active) : v === 'archived' ? tx(m.state.archived) : tx(m.allStates)])} />
+    <Choice filter label={tx(m.sort)} value={sort} onChange={v => { setSort(v); setPage(0); }} options={[['updatedAt', tx(m.sortUpdated)], ['name', tx(m.sortName)]]} />
+  </>;
+  const search = <div className="flex min-w-0 items-center gap-2">{searchInput}{lang === 'ko' ? choices : null}</div>;
+  const pageControls = lang === 'en' ? choices : undefined;
   const ready = query.status === 'done' ? query.data : null;
   const none = tx(m.none);
   const anyModel = tx(m.anyModel);
-  const table = (data: Page<Dataset>, loading = false, failed = false) => props.ui.table({ title: tx(m.listTitle), rows: data.rows, loading, filterKey: JSON.stringify([q, page, status, sort]), search, summary: loading ? tx(m.loading) : failed ? tx(m.couldNotLoad) : pageSummary(data.total, page, lang), preferenceKey: 'log-datasets-list', fill: true, pagination: <Pager showCount={false} page={page} total={data.total} onChange={setPage} />, rowAction: { label: r => tx(m.openName(r.name)), open: r => props.navigate(r.id) }, columns: [
+  const table = (data: Page<Dataset>, loading = false, failed = false) => props.ui.table({ title: tx(m.listTitle), rows: data.rows, loading, filterKey: JSON.stringify([q, page, status, sort]), search, pageControls, summary: loading ? tx(m.loading) : failed ? tx(m.couldNotLoad) : pageSummary(data.total, page, lang), preferenceKey: 'log-datasets-list', fill: true, pagination: <Pager showCount={false} page={page} total={data.total} onChange={setPage} />, rowAction: { label: r => tx(m.openName(r.name)), open: r => props.navigate(r.id) }, columns: [
     { id: 'name', header: tx(m.colName), size: 230, sortable: false, cell: r => <div className="flex min-w-0 items-center gap-2">{props.ui.cellLink({ datasetId: r.id, children: r.name })}{r.synthetic ? <StatusBadge tone="neutral">{tx(m.synthetic)}</StatusBadge> : null}</div>, exportValue: r => r.name },
     { id: 'tags', header: tx(m.colTags), size: COL_SIZE.tags[lang], sortable: false, cell: r => <span className="truncate">{r.scenarioTags.map(t => TAG_LABEL[t]?.[lang] ?? t).join(' · ') || none}</span>, exportValue: r => r.scenarioTags.join(', ') },
     { id: 'models', header: tx(m.colModels), size: 180, sortable: false, cell: r => <span className="truncate">{r.modelIds.join(' · ') || anyModel}</span>, exportValue: r => r.modelIds.join(', ') || anyModel },
