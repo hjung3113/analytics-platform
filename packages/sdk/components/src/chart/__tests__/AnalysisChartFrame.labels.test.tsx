@@ -178,6 +178,20 @@ it.each(['full', 'standard'] as const)('shows a single min/max key when outlines
 });
 
 describe('totals (#580d, UX-7/8)', () => {
+  it('passes totalUnit to the plot and updates it with the resolved unit', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const view = await mount({ horizontal: { valueLabels: 'total', totalUnit: true }, reaggregation: 'sum' });
+    const label = () => {
+      const datum = total().data?.[0];
+      return datum && typeof datum === 'object' ? datum.label?.formatter : undefined;
+    };
+    expect(label()).toBe('900 s');
+    view.update({ unit: '초' });
+    expect(label()).toBe('900 초');
+    view.update({ unit: '초', horizontal: { totalUnit: false } });
+    expect(label()).toBe('900');
+  });
+
   it('draws a row total for an additive measure and marks a row with a null as partial', async () => {
     await mount({ horizontal: { valueLabels: 'total' }, reaggregation: 'sum' });
     const data = total().data as { value: [number, string]; label: { formatter: string; offset: number[] }; symbol?: string; tip?: string }[];

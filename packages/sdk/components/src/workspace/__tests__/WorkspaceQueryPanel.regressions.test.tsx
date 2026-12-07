@@ -72,14 +72,14 @@ async function mount({ chart = false, zoomOnly = false, twoGroups = false, local
   const tab = await screen.findByRole('tab', { name: title.ko });
   const body = (await screen.findByRole('button', { name: 'A' })).closest('section')!;
   const head = within(tab.closest('.dv-tabs-and-actions-container') as HTMLElement);
-  if (chart) await head.findByRole('button', { name: '더보기' });
+  if (chart) await head.findByRole('button', { name: / 더보기$/ });
   return { body, head, update: (value: QueryState<string>) => act(() => update(value)) };
 }
 
 it.each(['error', 'more'] as const)('returns focus when the dock %s trigger disappears', async trigger => {
   const { body, head, update } = await mount({ chart: trigger === 'more' });
   if (trigger === 'error') update(query('done', error));
-  act(() => head.getByRole('button', { name: trigger === 'error' ? '불러오지 못함' : '더보기' }).focus());
+  act(() => head.getByRole('button', { name: trigger === 'error' ? '불러오지 못함' : / 더보기$/ }).focus());
   update(trigger === 'error' ? query('done', ok) : query('loading'));
   expect([body, head.getByRole('button', { name: '추세 동작' })]).toContain(document.activeElement);
 });

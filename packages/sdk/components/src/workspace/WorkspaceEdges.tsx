@@ -8,8 +8,8 @@ export type WorkspaceEdgeItem = { id: string; title: string; summary: string; ic
 const TOP_ROW_SPACING = 'gap-1 px-1.5';
 const TOP_CHIP = 'max-w-80 min-w-0 shrink-0';
 const TOP_LABEL = 't-card-title truncate break-keep';
-// Clear the 36–40px dock header plus the seam between it and the chip row.
-const TOP_TOOLTIP_OFFSET = 48;
+// Clear the 36–40px dock header from both the top chips and the first left rail icon.
+const EDGE_TOOLTIP_OFFSET = 48;
 
 /** One tab stop per toolbar; arrow keys change focus, Enter/Space open a non-modal peek. */
 export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEscape, style }: {
@@ -85,8 +85,8 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
             {!iconOnly && <span className={TOP_LABEL}>{item.text}</span>}
           </Button>
         </TooltipTrigger>
-        {showTip && <TooltipContent side={vertical ? 'right' : 'bottom'} align={vertical ? undefined : 'start'}
-          sideOffset={vertical ? undefined : TOP_TOOLTIP_OFFSET} portal={!vertical} onEscapeKeyDown={onTooltipEscape}>
+        {showTip && <TooltipContent side="bottom" align="start"
+          sideOffset={EDGE_TOOLTIP_OFFSET} portal={!vertical} onEscapeKeyDown={onTooltipEscape}>
           {vertical ? item.title : item.text}
         </TooltipContent>}
       </Tooltip>;

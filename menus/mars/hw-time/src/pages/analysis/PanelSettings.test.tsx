@@ -496,8 +496,8 @@ it('saves the active default publisher and can hold a selection from the chart a
   }
   fireEvent.click(await screen.findByRole('tab', { name: /Motion별/ }));
   const chart = within((await screen.findByTestId('hw-module-motions')).closest('section')!);
-  fireEvent.click(chart.getByRole('button', { name: '더보기' }));
-  const pointTools = await screen.findByRole('dialog', { name: '더보기' });
+  fireEvent.click(chart.getByRole('button', { name: / 더보기$/ }));
+  const pointTools = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   fireEvent.click(within(pointTools).getByRole('button', { name: '선택에 지점 추가' }));
   fireEvent.keyDown(pointTools, { key: 'Escape' });
   expect(new URLSearchParams(window.location.search).get(MOTION_EQUIPMENT_KEY)).toBe('PHOTO0103');
@@ -571,8 +571,8 @@ it('restores a saved raw table with empty inputs in Ignore mode after a chart se
   await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
 
-  fireEvent.click(await screen.findByRole('button', { name: '더보기' }));
-  const pointTools = await screen.findByRole('dialog', { name: '더보기' });
+  fireEvent.click(await screen.findByRole('button', { name: / 더보기$/ }));
+  const pointTools = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   fireEvent.click(within(pointTools).getByRole('button', { name: '선택에 지점 추가' }));
   fireEvent.keyDown(pointTools, { key: 'Escape' });
   expect(new URLSearchParams(window.location.search).getAll(MOTION_EQUIPMENT_KEY)).toEqual([equipment[0]]);

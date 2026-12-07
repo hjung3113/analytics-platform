@@ -31,8 +31,8 @@ it.each(['full', 'standard'] as const)('keeps table and More accessible during a
   const apply = screen.getByRole('button', { name: '분석 구간으로 적용' });
   expect(apply).toHaveProperty('disabled', true);
   expect(apply).toHaveAccessibleDescription('시간축에서만 분석 구간으로 적용할 수 있습니다.');
-  fireEvent.click(within(toolbar).getByRole('button', { name: '더보기' }));
-  expect(await screen.findByRole('dialog', { name: '더보기' })).toBeTruthy();
+  fireEvent.click(within(toolbar).getByRole('button', { name: / 더보기$/ }));
+  expect(await screen.findByRole('dialog', { name: / 더보기 메뉴$/ })).toBeTruthy();
 });
 
 it('retains tied first place, selects a ranking bar, adds with Shift and drills with Enter', async () => {
@@ -161,9 +161,9 @@ it.each(['full', 'standard'] as const)('selects and adds points with the keyboar
   const user = userEvent.setup();
   render(<I18nProvider><AnalysisChartFrame chartId="plain" title="Plain" chrome={chrome} xType="category" unit="s" series={[categorySeries]} /></I18nProvider>);
   await screen.findByRole('img');
-  screen.getByRole('button', { name: '더보기' }).focus();
+  screen.getByRole('button', { name: / 더보기$/ }).focus();
   await user.keyboard('{Enter}');
-  const tools = await screen.findByRole('dialog', { name: '더보기' });
+  const tools = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   const picker = within(tools).getByRole('combobox', { name: '차트 지점 선택' });
   expect(picker).toHaveFocus();
   await user.tab();
@@ -363,8 +363,8 @@ it('opens quick ranges from Brush at rest and keeps them beside the selected sum
   expect(summary.classList.contains('sr-only')).toBe(false);
   expect(within(summary).getByText(/선택 구간:/)).toBeTruthy();
   fireEvent.keyDown(editor, { key: 'Escape' });
-  fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-  const more = await screen.findByRole('dialog', { name: '더보기' });
+  fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
+  const more = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   expect(within(more).queryByRole('group', { name: '빠른 구간 선택' })).toBeNull();
   expect(within(summary).getByRole('button', { name: '4시간' })).toBeVisible();
 });

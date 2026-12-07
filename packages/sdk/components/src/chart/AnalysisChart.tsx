@@ -554,7 +554,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       <Swatch color={token(row.color!)} fixed /><ChartLegendLabel name={row.label}>{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</ChartLegendLabel>
     </span>)}
   </>;
-  const rankingToolbar = spec.kind === 'topNBar' && <ChartInteractionToolbar compact={compactChrome} reserveCorner={section !== null}
+  const rankingToolbar = spec.kind === 'topNBar' && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
     heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} metricVersion={p.metricVersion}
       compact={compact || compactChrome} hideTitle={compactChrome} />}
@@ -598,7 +598,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   useDockChartHead(titleId, { mounted: rendered, acceptsHead: false });
   if (!rendered) return null;
   const toolbarButtonSize = compactChrome ? 'icon-xs' : 'toolbar';
-  const categoryToolbar = !topN && <ChartInteractionToolbar compact={compactChrome} reserveCorner={section !== null}
+  const categoryToolbar = !topN && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
     heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} metricVersion={p.metricVersion}
       compact={compact || compactChrome} hideTitle={compactChrome} />}

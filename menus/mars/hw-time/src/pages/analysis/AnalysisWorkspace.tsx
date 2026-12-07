@@ -280,6 +280,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
         revealActive: true,
         onActiveCategoryChange: (row, via) => setPage({ row }, { replace: true, preserveSelectionUndo: !!analysisSelectionOutput && via === 'pointer' }),
         valueLabels: 'both',
+        totalUnit: true,
       }} emphasisFocus="none" size="fill" fillMin={CHART_FILL_MIN}
       canApplyRange={false} reaggregation="sum" pointStatus={statusOf}
       pointActivation={drillLevel ? { on: 'dblclick', onActivate: drill, skipBasisOnDoubleClick: true } : undefined} pointActions={pointActions} />

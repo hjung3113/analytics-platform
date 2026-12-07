@@ -53,7 +53,7 @@ describe('category projection (#2020)', () => {
     await screen.findByRole('img');
     const values = (dataOf('b') as unknown[]).map(d => (Array.isArray(d) ? d[1] : (d as { value?: unknown })?.value ?? d));
     expect(values.map(v => (Array.isArray(v) ? v[1] : v))).toEqual([1, null, 3]);
-    fireEvent.click(screen.getByRole('button', { name: '더보기' }));
+    fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
     fireEvent.click(await screen.findByRole('button', { name: /표로 보기/ }));
     const row = screen.getByRole('cell', { name: 'b' }).closest('tr')!;
     expect(within(row).getAllByRole('cell').map(c => c.textContent)).toEqual(['b', '2', '—']);

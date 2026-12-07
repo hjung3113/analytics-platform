@@ -249,7 +249,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it.each(['pointer', 'keyboard'] as const)('opens a compact %s menu without opening panel tools', async opener => {
     const user = userEvent.setup();
     await mount({ chrome: 'standard', pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }] });
-    const more = screen.getByRole('button', { name: '더보기' });
+    const more = screen.getByRole('button', { name: / 더보기$/ });
     const surface = screen.getByRole('group', { name: '차트 지점' });
     surface.focus();
     if (opener === 'keyboard') {
@@ -266,7 +266,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await waitFor(() => expect(surface).toHaveFocus());
 
     await user.click(more);
-    const tools = screen.getByRole('dialog', { name: '더보기' });
+    const tools = screen.getByRole('dialog', { name: / 더보기 메뉴$/ });
     const trigger = within(tools).getByRole('button', { name: '지점 동작' });
     await user.click(trigger);
     expect(await screen.findByRole('menuitem', { name: 'Inspect' })).toBeVisible();

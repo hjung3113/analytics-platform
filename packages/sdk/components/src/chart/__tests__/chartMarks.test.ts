@@ -6,7 +6,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
-import { CHART_ECHARTS_THEME, CHART_HEIGHTS, lineSymbolShown } from '../chartMarks';
+import { CHART_ECHARTS_THEME, CHART_HEIGHTS, chartGroupFont, lineSymbolShown, rowAxisFont } from '../chartMarks';
 import { analysisChartHeight } from '../../archetypes/AnalysisSectionContext';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { chartPointKey } from '../chartStatus';
@@ -25,6 +25,9 @@ const series = (id: string, kind: 'bar' | 'line', extra: Partial<ChartSeries> = 
 const frame = (displayed: ChartSeries[], extra = {}) => buildChartOption(baselineInput({ displayed, horizontal: false, stacked: false, rowPitch: undefined, activeCategory: null, extremes: undefined, markLines: [], ...extra })) as { graphic?: { left: number; bottom?: number; top?: number; silent: boolean }[]; series: { id: string; itemStyle?: { borderRadius?: unknown }; areaStyle?: { opacity: number }; lineStyle?: { width: number }; showSymbol?: boolean }[] };
 
 describe('chart theme defaults (#2725)', () => {
+  it('uses the row label font family for group labels', () => {
+    expect(chartGroupFont().fontFamily).toBe(rowAxisFont().fontFamily);
+  });
   it('draws grid lines on the value axis only, no ticks, no value axis line, 12px axis text', () => {
     resolved(frame([series('a', 'bar')]), model => {
       const x = model.getComponent('xAxis', 0); const y = model.getComponent('yAxis', 0);

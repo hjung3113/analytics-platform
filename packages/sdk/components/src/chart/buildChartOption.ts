@@ -25,7 +25,8 @@ import { helperSeriesId } from './helperSeriesId';
 import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
-import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
+import { measureChartText } from './chartTextMeasure';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { valueAxisLabel } from './valueAxis';
@@ -224,6 +225,8 @@ export type ChartOptionInput = {
   extremes?: ReadonlyMap<string, SeriesExtremes>;
   /** Horizontal stacked only; absent = no value labels and the option is unchanged. */
   valueLabels?: ValueLabels;
+  /** Append the axis unit to bar-end total labels and measure the resulting text. */
+  totalUnit?: boolean;
   selectedPointKeys?: readonly string[];
   /** Rendered text for selected plot data, keyed by series and datum index. */
   selectedPointText?: ReadonlyMap<string, string>;
@@ -419,9 +422,14 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const bounds = projectChartBounds(i);
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
-  // Room for the widest total and its partial marker.
-  const textOf = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
-  const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => labelWidth(`≥ ${textOf(x, t)}`))) + TOTAL_GAP + PARTIAL_MARKER : 0;
+  const totalSuffix = i.totalUnit && i.unit ? ` ${i.unit}` : '';
+  const formattedTotal = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
+  const textOf = (x: string, t: RowTotal) => `${t.partial ? '≥ ' : ''}${formattedTotal(x, t)}${totalSuffix}`;
+  const totalFont = totalTexts && totalSuffix ? chartFontFamily() : undefined;
+  const totalWidth = (x: string, t: RowTotal) => totalFont
+    ? Math.ceil(measureChartText(textOf(x, t), { fontFamily: totalFont, fontSize: markFontSize, fontWeight: t.partial ? 400 : 'bold' }))
+    : labelWidth(`≥ ${formattedTotal(x, t)}`); // Keep the existing gutter when no unit suffix is drawn.
+  const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => totalWidth(x, t))) + TOTAL_GAP + PARTIAL_MARKER : 0;
   const rawGridRight = 20 + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
   // Shrink the right totals gutter first when the chart cannot hold it, so `grid.left + grid.right <= chartWidth` holds at any width (#3470).
   const gridRight = groups ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
@@ -468,7 +476,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           value: [lanes ? lanes.span : stackEnd(i.displayed, x), x],
           ...(t.partial ? {
             symbol: 'diamond', symbolSize: PARTIAL_MARKER, itemStyle: { color: 'transparent', borderColor: palette.totalText, borderWidth: 1.5 },
-            tip: missingText(t), label: { show: true, position: 'right', offset, formatter: `≥ ${text}`, fontWeight: 'normal', fontStyle: 'italic' },
+            tip: missingText(t), label: { show: true, position: 'right', offset, formatter: text, fontWeight: 'normal', fontStyle: 'italic' },
           } : { tooltip: { show: false }, label: { show: true, position: 'right', offset, formatter: text } }),
         }];
       }),

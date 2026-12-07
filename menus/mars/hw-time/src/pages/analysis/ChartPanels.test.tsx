@@ -102,7 +102,7 @@ it.each([['moduleSeconds', 20], ['motionSeconds', 4]] as const)('keeps equipment
   const table = within(await chart.findByRole('table'));
   expect(table.getByRole('row', { name: /PHOTO0103/ }).textContent).toContain(String(measured));
   expect(table.queryByRole('row', { name: /PHOTO0105/ })?.textContent ?? '').toContain('—');
-  fireEvent.click(chart.getByRole('button', { name: '더보기' }));
+  fireEvent.click(chart.getByRole('button', { name: / 더보기$/ }));
   const picker = within(await screen.findByRole('combobox', { name: '차트 지점 선택' }));
   expect(picker.getByRole('option', { name: /PHOTO0103/ })).toBeTruthy();
   expect(picker.queryByRole('option', { name: /PHOTO0105/ })).toBeNull();

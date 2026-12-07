@@ -11,6 +11,12 @@ const chart = (id: string) => JSON.parse(screen.getByTestId(id).textContent!);
 const RUN_URL = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1&pins=scatter';
 
 describe('HW Time optional panels and projections', () => {
+  it('opts the row-pitch bars into unit-suffixed totals', async () => {
+    await renderOverview('&moduleType=PM&pins=heatmap');
+    expect(chart('hw-current')).toMatchObject({ rowPitch: expect.any(Number), totalUnit: true });
+    expect(chart('hw-previous')).toMatchObject({ rowPitch: expect.any(Number), totalUnit: true });
+  });
+
   it('keeps run settings collapsed until opened, with independent per-panel controls', async () => {
     await renderOverview(RUN_URL);
     const scatter = await screen.findByTestId('hw-overview-scatter');

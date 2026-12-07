@@ -51,8 +51,8 @@ describe('Chart chrome levels (#2372)', () => {
       // Export stays on the toolbar at every chrome level for every kind (#2736).
       expect(within(screen.getByRole('toolbar')).getByRole('button', { name: '내보내기' })).toBeVisible();
       if (expected === 'full') { cleanup(); continue; }
-      fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-      const more = screen.getByRole('dialog', { name: '더보기' });
+      fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
+      const more = screen.getByRole('dialog', { name: / 더보기 메뉴$/ });
       expect(within(more).queryByRole('button', { name: '내보내기' })).toBeNull();
       if (expected === 'minimal') expect(within(more).getByLabelText('범례')).toBeVisible();
       if (expected === 'standard') {
@@ -73,7 +73,7 @@ describe('Chart chrome levels (#2372)', () => {
     expect(within(legend).getByText('Check')).toBeVisible();
     expect(legend.querySelectorAll('[data-chart-bound-legend]')).toHaveLength(3);
     expect(screen.getByText('Wrong unit 기준선은 단위가 달라 표시하지 않음')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '더보기' }));
+    fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
     const more = screen.getByRole('dialog');
     expect(more.querySelector('[data-chart-notes]')).toBeNull();
     expect(within(more).queryByRole('group', { name: '범례' })).toBeNull();
@@ -219,7 +219,7 @@ describe('Chart chrome levels (#2372)', () => {
     await user.keyboard('{Enter}');
     expect(screen.getByRole('dialog')).toBeVisible();
     expect(toolbar.closest('header')).not.toHaveClass('opacity-0');
-    expect(within(toolbar).getByRole('button', { name: '더보기' })).not.toHaveAttribute('tabindex', '-1');
+    expect(within(toolbar).getByRole('button', { name: / 더보기$/ })).not.toHaveAttribute('tabindex', '-1');
   });
   it.each(['full', 'minimal'] as const)('%s ignores standard-only placement, caption and hover tools', chrome => {
     for (const kind of ['frame', 'heatmap', 'donut']) {
