@@ -322,14 +322,20 @@ test.describe('Configuration Context round trip with HW Time (#3485)', () => {
     await expect(page).toHaveURL(/\/mars\/hw-time\?/);
     expect(readTargets()).toEqual(targets);
     await expandQueryBar(page, bar);
-    // The returning HW Time workspace can still be mounting its query bar under load; a click before that is lost.
+    // The returning HW Time workspace can still be mounting its query bar under load; a click before that is lost, and the
+    // target picker it re-creates shortly after takes an open dialog with it (#3659). Open the dialog and read it in one
+    // retried block: the result table must be settled with its first row drawn before the checkboxes are looked for, and a
+    // dialog lost mid-read opens again and is read again. The checks themselves are unchanged.
     await expect(fixedSummary).toBeVisible();
+    const results = dialog.getByRole('table', { name: '검색 결과', exact: true });
     await expect(async () => {
       if (!(await dialog.isVisible())) await fixedSummary.click();
       await expect(dialog).toBeVisible({ timeout: 1000 });
+      await expect(results).toHaveAttribute('data-stale', 'false', { timeout: 1000 });
+      await expect(results.getByRole('row').nth(1)).toBeVisible({ timeout: 1000 });
+      await expect(dialog.getByRole('group', { name: 'Line', exact: true }).getByRole('checkbox', { name: line, exact: true })).toBeChecked({ timeout: 1000 });
+      for (const id of units) await expect(dialog.getByRole('checkbox', { name: `${id} 선택`, exact: true })).toBeChecked({ timeout: 1000 });
     }).toPass();
-    await expect(dialog.getByRole('group', { name: 'Line', exact: true }).getByRole('checkbox', { name: line, exact: true })).toBeChecked();
-    for (const id of units) await expect(dialog.getByRole('checkbox', { name: `${id} 선택`, exact: true })).toBeChecked();
     await evidence(page, testInfo, 'configuration-context-returned-to-hw-time');
   });
 });
