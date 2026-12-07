@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fillVisibleRects, hitTest, laneWindow, prepareLanes, RectBuffer, segmentSummary, segmentText, visibleRects } from '../laneTimelineGeometry';
 import { GUTTER } from '../laneTimelineModel';
 import { oldHitTest, oldPrepareLanes, oldVisibleRects, randomLanes, rng } from './laneTimelineOracle';
+import { itemAt } from '../../itemAt';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -68,12 +69,12 @@ describe('window query cost', () => {
     const stats = { scanned: 0 }; const out: number[] = [];
     const started = performance.now();
     const first = _name.startsWith('long segments that') ? 1_500_000 : 100_000; const step = _name.startsWith('long segments that') ? 1 : 9_000;
-    for (let q = 0; q < 200; q++) { out.length = 0; const a = first + q * step; laneWindow(model.cols[0], a, a + 200, out, stats); }
+    for (let q = 0; q < 200; q++) { out.length = 0; const a = first + q * step; laneWindow(itemAt(model.cols, 0), a, a + 200, out, stats); }
     const elapsed = performance.now() - started;
     // Linear would scan 200k per query; the index scans the long side list plus a short run.
-    expect(stats.scanned / 200).toBeLessThan(model.cols[0].count / 20);
+    expect(stats.scanned / 200).toBeLessThan(itemAt(model.cols, 0)?.count / 20);
     // Same answer as a linear scan.
-    out.length = 0; laneWindow(model.cols[0], first, first + 200, out);
+    out.length = 0; laneWindow(itemAt(model.cols, 0), first, first + 200, out);
     const want = segments.flatMap((s, i) => (s.end >= first && s.start <= first + 200 ? [i] : []));
     expect(out.sort((x, y) => x - y)).toEqual(want);
     console.info(`LaneTimeline ${_name}: ${(stats.scanned / 200).toFixed(0)} scanned/query, ${(elapsed / 200).toFixed(3)} ms/query`);
@@ -97,7 +98,7 @@ describe('validation and diagnostics are unchanged', () => {
   ])('%s', (_name, segments, message, kept) => {
     const { model, messages } = run(segments);
     expect(messages).toEqual([message]); expect(model.flat).toHaveLength(kept);
-    if (kept) { expect(model.cols[0].depth[0]).toBe(0); expect(model.cols[0].color[0]).toBe(0); }
+    if (kept) { expect(model.cols[0]?.depth[0]).toBe(0); expect(model.cols[0]?.color[0]).toBe(0); }
   });
   it('drops a duplicate lane id (and its segments) and ID duplicates across lanes', () => {
     const { model, messages } = run([{ id: 'x', start: 0, end: 1 }], [{ id: 'a', label: 'dup', segments: [{ id: 'y', start: 0, end: 1 }] }, { id: 'b', label: 'B', segments: [{ id: 'x', start: 0, end: 1 }, { id: 'z', start: 0, end: 2 }] }]);
@@ -111,7 +112,7 @@ describe('validation and diagnostics are unchanged', () => {
   });
   it('keeps the explicit token as an index, never a resolved colour', () => {
     const { model } = run([{ id: 'x', start: 0, end: 1, colorToken: 'chart-series-2' }, { id: 'y', start: 0, end: 1, neutral: true }]);
-    expect(model.tokens).toEqual(['chart-series-2']); expect(Array.from(model.cols[0].color)).toEqual([1, 0]);
+    expect(model.tokens).toEqual(['chart-series-2']); expect(Array.from(itemAt(model.cols, 0)?.color)).toEqual([1, 0]);
   });
 });
 
@@ -120,9 +121,9 @@ describe('model access', () => {
     const lanes = randomLanes(9, 3, 30); const model = prepareLanes(lanes, []);
     expect(model.flat).toHaveLength(90); expect(model.flat[90]).toBeUndefined();
     expect(model.flat.map(i => i.index)).toEqual(Array.from({ length: 90 }, (_, i) => i));
-    const item = model.flat[47]; expect(item.laneIndex).toBe(1); expect(model.byId.get(item.segment.id)).toEqual(item);
+    const item = itemAt(model.flat, 47); expect(item?.laneIndex).toBe(1); expect(model.byId.get(item?.segment.id)).toEqual(item);
     expect(model.byId.get('missing')).toBeUndefined();
-    expect(item.segment).toBe(lanes[1].segments[17]); // the caller's own object
+    expect(item?.segment).toBe(lanes[1]?.segments[17]); // the caller's own object
   });
   it('byId resolves every id of a larger model and rejects near-miss ids', () => {
     const model = prepareLanes(randomLanes(11, 5, 800), []);
@@ -133,9 +134,9 @@ describe('model access', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const segment = { id: 'b', start: 0, end: 1, depth: -1 };
     const model = prepareLanes([{ id: 'a', label: 'A', segments: [segment] }], []);
-    const text = segmentText(model, model.flat[0], undefined, 'en');
+    const text = segmentText(model, itemAt(model.flat, 0), undefined, 'en');
     expect(text).toContain('Depth 0'); expect(text).not.toContain('Depth -1');
-    expect(model.flat[0].segment).toBe(segment);
+    expect(model.flat[0]?.segment).toBe(segment);
     expect(segmentSummary(segment, 'en')).toContain('Depth -1');
   });
 });
@@ -155,7 +156,7 @@ describe.skipIf(!process.env.LANE_BENCH)('bench', () => {
       visibleRects(model, model.domain, 600, 2400, 0); const queried = heap();
       model.byId.get('s0-1'); const mapped = heap();
       const mb = (n: number) => (n / 1e6).toFixed(2);
-      console.info(`BENCH ${count}: input floor ${mb(afterInput - base)} MB; cold columns ${mb(cold - before)} MB (${((cold - before) / count).toFixed(1)} B/seg); +queried indexes ${mb(queried - cold)} MB; +first-id map ${mb(mapped - queried)} MB; model total ${mb(mapped - before)} MB (${((mapped - before) / count).toFixed(1)} B/seg); input+model ${mb(mapped - base)} MB; old prepare ${oldMs.toFixed(1)} ms, new prepare ${newMs.toFixed(1)} ms`);
+      console.info(`BENCH ${count}: input floor ${mb(afterInput - base)} MB; cold columns ${mb(cold - before)} MB (${((cold - before) / count).toFixed(1)} B/seg); +queried indexes ${mb(queried - cold)} MB; +first-id map ${mb(mapped - queried)} MB; model total ${mb(mapped - before)} MB (${((mapped - before) / count).toFixed(1)} B/seg); input+model ${mb(mapped - base)} MB; old prepare ${oldMs?.toFixed(1)} ms, new prepare ${newMs?.toFixed(1)} ms`);
       expect(model.flat.length + input.length).toBe(count + 100);
     }
   });

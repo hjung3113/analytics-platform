@@ -7,6 +7,7 @@ import { Card } from '@ap/ui';
 import { QueryView } from '../StateView';
 import { Panel } from '../archetypes/Panel';
 import { DockLayout } from '../dock/DockLayout';
+import { itemAt } from '../itemAt';
 
 vi.mock('../dock/DockEngine', () => new Promise(() => {}));
 afterEach(cleanup);
@@ -24,11 +25,11 @@ const rootBlock = tokens.slice(tokens.indexOf(':root'), tokens.indexOf('}', toke
 function tokenRgb(name: string): number[] {
   const match = new RegExp(`${name}:\\s*([^;]+);`).exec(rootBlock + semantic);
   if (!match) throw new Error(`token ${name} not found`);
-  const value = match[1].trim();
+  const value = itemAt(match, 1).trim();
   const ref = /^var\((--[\w-]+)\)$/.exec(value);
-  if (ref) return tokenRgb(ref[1]);
-  const channels = value.split(/\s+/).map(Number);
-  if (channels.length !== 3 || channels.some(Number.isNaN)) throw new Error(`token ${name} is not an RGB triple: ${value}`);
+  if (ref) return tokenRgb(itemAt(ref, 1));
+  const channels = value?.split(/\s+/).map(Number);
+  if (channels?.length !== 3 || channels?.some(Number.isNaN)) throw new Error(`token ${name} is not an RGB triple: ${value}`);
   return channels;
 }
 

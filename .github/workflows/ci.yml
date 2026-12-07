@@ -181,6 +181,8 @@ jobs:
           node --test apps/platform-e2e/tests-kit/*.test.mjs
           # #2181: the quality report's finders (unit test only; the report itself, jscpd included, stays out of PR CI).
           node --test tooling/scripts/quality-report.test.mjs
+          # #3747: fix hotspots for review tiers (unit test only; the lead regenerates the file at slice close).
+          node --test tooling/scripts/hotspots.test.mjs
       - run: pnpm lint
         if: ${{ env.DOCS_ONLY != 'true' }}
       - name: Additional feature static gates
@@ -673,7 +675,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/scripts
+          # .agents/conductor: conductor.json's lanes.tier_full_regex decides the review row (#3746).
+          sparse-checkout: |
+            .github/scripts
+            .agents/conductor
       - name: Size, round and scope caps
         if: ${{ github.event_name == 'pull_request' }}
         env:

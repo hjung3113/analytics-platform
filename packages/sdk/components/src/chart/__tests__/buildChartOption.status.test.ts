@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildChartOption } from '../buildChartOption';
 import { chartPointKey } from '../chartStatus';
 import { barStatusRing, baselineInput } from '../__fixtures__/baselineInput';
+import { itemAt } from '../../itemAt';
 
 const status = { tone: 'danger' as const, label: '<상한 초과>', reason: 'Recipe <script> & "unknown"' };
 type Datum = { value: number; itemStyle: { color: string; borderColor: string; borderWidth: number; borderType?: string | number[]; shadowColor?: string }; label: { formatter: string; rich: object } };
@@ -27,7 +28,7 @@ describe('consumer bar statuses (#2326)', () => {
     expect(tip).not.toContain('<script>');
   });
   it('keeps the line itself unchanged while adding opt-in line status overlays', () => {
-    const input = baselineInput({ horizontal: false, displayed: [{ ...baselineInput().displayed[0], kind: 'line' }] });
+    const input = baselineInput({ horizontal: false, displayed: [{ ...itemAt(baselineInput().displayed, 0), kind: 'line' }] });
     const plain = JSON.parse(JSON.stringify(buildChartOption(input)));
     const withStatus = JSON.parse(JSON.stringify(buildChartOption(baselineInput({ ...input, statuses: undefined, pointStatus: () => status }))));
     expect(withStatus.series[0]).toEqual(plain.series[0]);
@@ -39,7 +40,7 @@ it.each(['category', 'time'] as const)('supports unstacked vertical %s bars and 
   const x = xType === 'time' ? '2026-11-16T09:00:00' : 'R1';
   const input = baselineInput({ xType, horizontal: false, stacked: false, displayed: [{ id: 'v', name: 'V', color: 'chart-blue', kind: 'bar', axis: 'right', points: [[x, 8]] }], pointStatus: () => status, rightAxis: { unit: '%', valueFormat: v => `p${v}` } });
   const option = buildChartOption(input) as unknown as Option;
-  expect((option.series[0].data[0] as Datum).label.formatter).toContain('■');
+  expect((option.series[0]?.data[0] as Datum).label.formatter).toContain('■');
   expect(option.tooltip.formatter([{ seriesId: 'v', name: x, value: 8 }])).toContain('p8 %');
 });
 it('escapes group headers, group names and short row labels in HTML tooltips', () => {
@@ -61,7 +62,7 @@ it('keeps status styling fixed when the active row changes, including startAlign
   const spacer = active.series.find(s => s.id === '__spacer-1')!;
   expect(spacer.data.every(d => typeof d === 'number')).toBe(true);
   const bars = [{ seriesId: 'a', name: 'R1', value: 800 }, { seriesId: 'b', name: 'R1', value: 100 }];
-  const tip = active.tooltip.formatter([bars[0], { seriesId: spacer.id, name: 'R1', value: 1 }, bars[1]]);
+  const tip = active.tooltip.formatter([itemAt(bars, 0), { seriesId: spacer.id, name: 'R1', value: 1 }, itemAt(bars, 1)]);
   expect(tip).toBe(active.tooltip.formatter(bars));
   expect(tip.match(/■/g)).toHaveLength(2);
 });
@@ -75,11 +76,11 @@ it('keeps the selection, active-row and Min/Max borders when the chip outlines t
   const option = (highlightedValues?: string[]) => buildChartOption({ ...input, highlightedValues }) as unknown as Option;
   const nativeBars = (o: Option) => o.series.filter(s => s.id === 'a' || s.id === 'b').map(s => s.data);
   const plain = nativeBars(option());
-  expect(plain[0][3]).toMatchObject({ itemStyle: { borderWidth: 1.5 } });
-  expect(plain[0][0]).toMatchObject({ itemStyle: { borderColor: 'max', borderWidth: 3 } });
-  expect(plain[0][1]).toMatchObject({ itemStyle: { borderColor: 'min', borderWidth: 3 } });
-  expect(plain[1][2]).toMatchObject({ itemStyle: { borderColor: 'bStroke', borderWidth: 2 } });
-  expect(plain[1][3]).toBe(400);
+  expect(plain[0]?.[3]).toMatchObject({ itemStyle: { borderWidth: 1.5 } });
+  expect(plain[0]?.[0]).toMatchObject({ itemStyle: { borderColor: 'max', borderWidth: 3 } });
+  expect(plain[0]?.[1]).toMatchObject({ itemStyle: { borderColor: 'min', borderWidth: 3 } });
+  expect(plain[1]?.[2]).toMatchObject({ itemStyle: { borderColor: 'bStroke', borderWidth: 2 } });
+  expect(plain[1]?.[3]).toBe(400);
   const styles = (bars: ReturnType<typeof nativeBars>) => bars.map(data => data.map(datum => datum && typeof datum === 'object' ? datum.itemStyle : datum));
   expect(styles(nativeBars(option(['R1', 'R2', 'R3', 'R4'])))).toEqual(styles(plain));
 });

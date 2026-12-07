@@ -4,20 +4,21 @@ import { describe, expect, it } from 'vitest';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { SEGMENT_LABEL_FILLS, labelFitsSegment, resolveRowTotals, segmentLabelStyle, shortNumber } from '../chartValueLabels';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { itemAt } from '../../itemAt';
 
 const css = ['tokens.css', 'platform-tokens.css'].map(f => readFileSync(resolve(process.cwd(), '../ui/src/styles', f), 'utf8')).join('\n');
 /** `--name: R G B;` or `--name: var(--other);` from the single :root palette. */
 function rgbOf(name: string): [number, number, number] {
   const m = new RegExp(`--${name}:\\s*([^;]+);`).exec(css);
   if (!m) throw new Error(`token ${name} not found`);
-  const value = m[1].trim();
+  const value = itemAt(m, 1).trim();
   const ref = /^var\(--([\w-]+)\)$/.exec(value);
-  if (ref) return rgbOf(ref[1]);
-  const [r, g, b] = value.split(/\s+/).slice(0, 3).map(Number);
-  return [r, g, b];
+  if (ref) return rgbOf(itemAt(ref, 1));
+  const channels = value.split(/\s+/).slice(0, 3).map(Number);
+  return [itemAt(channels, 0), itemAt(channels, 1), itemAt(channels, 2)];
 }
-const luminance = ([r, g, b]: number[]) => { const c = [r, g, b].map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
-const contrast = (a: number[], b: number[]) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+const luminance = (rgb: number[]) => { const c = rgb.map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * itemAt(c, 0) + 0.7152 * itemAt(c, 1) + 0.0722 * itemAt(c, 2); };
+const contrast = (a: number[], b: number[]) => { const sorted = [luminance(a), luminance(b)].sort((x, y) => y - x); const hi = itemAt(sorted, 0); const lo = itemAt(sorted, 1); return (hi + 0.05) / (lo + 0.05); };
 
 const tokens = (css.match(/--(?:chart|cat)-[\w-]+(?=:)/g) ?? []).map(t => t.slice(2));
 

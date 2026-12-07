@@ -1,4 +1,4 @@
-import { occurrenceOverlapsWindow, type OccurrenceBatch, type ReplayInput } from '@eqv/core';
+import { equipmentIdSchema, occurrenceOverlapsWindow, type OccurrenceBatch, type ReplayInput } from '@eqv/core';
 /**
  * The Sample Window import verdict and Inventory build of the EV dev tool (`@eqv/core`), for the 설비 온보딩 menu mock: the app's mock
  * assembly hands them to `setSampleWindowImport` (mock code and the app may not import `@eqv/core` directly). Dev and tests only.
@@ -25,8 +25,15 @@ const PAGE_SIZE = 15;
 const FIRST_PAGE_WATERMARK = { seq: 30, at: '2026-01-01T10:13:00.000' };
 const NEXT_PAGE = 'p2';
 
-/** The fixture context for `eqsynth01`; any other equipment gets a ready context with no Binding. */
+function assertMockEquipmentId(equipmentId: string): void {
+  if (!equipmentIdSchema.safeParse(equipmentId).success) {
+    throw new RangeError('equipmentId must be a valid EquipmentID');
+  }
+}
+
+/** The fixture context for `eqsynth01`; any other valid equipment gets a ready context with no Binding. */
 export function eqvMockContext(equipmentId: string): Omit<ReplayInput, 'batch'> {
+  assertMockEquipmentId(equipmentId);
   if (equipmentId === EQV_MOCK_EQUIPMENT) return { layouts, bindings, mappings };
   return { layouts: [], mappings: [], bindings: { schemaVersion: '0.4', equipmentId, bindings: [] } };
 }
@@ -34,6 +41,7 @@ export function eqvMockContext(equipmentId: string): Omit<ReplayInput, 'batch'> 
 /** The fixture occurrences overlapping the requested window, in Record Sequence order, paged like a server would. */
 export function eqvMockEvents(params: { equipmentId: string; from: string; to: string; continuationToken?: string }): OccurrenceBatch {
   const { equipmentId, continuationToken } = params;
+  assertMockEquipmentId(equipmentId);
   const from = `${params.from}.000`;
   const to = `${params.to}.000`;
   const { occurrences, issues, watermark, ...rest } = batch;

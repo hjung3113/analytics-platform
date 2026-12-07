@@ -7,6 +7,7 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import type { EChartProps } from '../EChart';
 import { exportRegistry } from './test-support';
+import { itemAt } from '../../itemAt';
 
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 
@@ -53,7 +54,7 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
   });
 
   it('keeps one axis and no warning without the option', async () => {
-    mount({ series: [SERIES[0]] });
+    mount({ series: [itemAt(SERIES, 0)] });
     await screen.findByRole('img');
     expect(Array.isArray(option().yAxis)).toBe(false);
     expect(console.warn).not.toHaveBeenCalled();
@@ -128,14 +129,16 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     </I18nProvider>;
     const view = render(tree(''));
     await screen.findByRole('img');
+    const click = plotProps?.onEvents?.click;
+    if (!click) throw new TypeError('Missing click handler');
     act(() => {
-      plotProps!.onEvents!.click({ seriesId: 'time', dataIndex: 0 }, {} as never);
-      plotProps!.onEvents!.click({ seriesId: 'rate', dataIndex: 0, event: { event: { shiftKey: true } } }, {} as never);
+      click({ seriesId: 'time', dataIndex: 0 }, {} as never);
+      click({ seriesId: 'rate', dataIndex: 0, event: { event: { shiftKey: true } } }, {} as never);
     });
     const installed = plotProps!.option;
     const selectedLabels = () => SERIES.map(({ id }) => {
       const series = option().series.find(s => s.id === id) as Plotted & { data: { label?: { text: string } }[] };
-      return series.data[0].label?.text;
+      return series.data[0]?.label?.text;
     });
     expect(selectedLabels()).toEqual(['10 s', '50 %']);
 
@@ -148,7 +151,7 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
   });
 
   it('keeps the option when only a value hidden behind a selected bar\'s status glyph changes its text', async () => {
-    const bars: ChartSeries[] = [{ ...SERIES[0], kind: 'bar' }];
+    const bars: ChartSeries[] = [{ ...itemAt(SERIES, 0), kind: 'bar' }];
     const pointStatus = () => ({ tone: 'danger' as const, label: '초과' });
     const tree = (suffix: string) => <I18nProvider>
       <AnalysisChartFrame chartId="selected-status" title="Bars" series={bars} unit="s" valueFormat={value => `${value}${suffix}`}
@@ -156,7 +159,9 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     </I18nProvider>;
     const view = render(tree(''));
     await screen.findByRole('img');
-    act(() => { plotProps!.onEvents!.click({ seriesId: 'time', dataIndex: 0 }, {} as never); });
+    const click = plotProps?.onEvents?.click;
+    if (!click) throw new TypeError('Missing click handler');
+    act(() => { click({ seriesId: 'time', dataIndex: 0 }, {} as never); });
     const installed = plotProps!.option;
     view.rerender(tree('!'));
     expect(plotProps!.option).toBe(installed);
@@ -166,7 +171,7 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     const tree = (unit: string) => <I18nProvider>
       <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
         <AnalysisChartFrame chartId="live-unit" title="Dual" unit="s" vertical={{ rightAxis }}
-          series={[SERIES[0], { ...SERIES[1], unit }]} />
+          series={[itemAt(SERIES, 0), { ...itemAt(SERIES, 1), unit }]} />
       </DeclaredQueryPanelContext.Provider>
     </I18nProvider>;
     const view = render(tree('%'));
@@ -197,10 +202,10 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
     const table = screen.getByRole('table');
     expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'Time (s)', 'Rate (%)']);
-    expect(within(table).getAllByRole('row')[1].textContent).toContain('10');
-    expect(within(table).getAllByRole('row')[1].textContent).toContain('50');
+    expect(within(table).getAllByRole('row')[1]?.textContent).toContain('10');
+    expect(within(table).getAllByRole('row')[1]?.textContent).toContain('50');
     view.unmount();
-    mount({ series: [SERIES[0]] });
+    mount({ series: [itemAt(SERIES, 0)] });
     fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
     expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'Time']);
   });
@@ -227,7 +232,9 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
   it('keeps per-series summaries on their own unit and never adds across axes', async () => {
     mount({ vertical: { rightAxis } });
     fireEvent.click(await screen.findByRole('button', { name: '구간 선택' }));
-    plotProps!.onEvents!.brushEnd({ areas: [{ coordRange: [Date.parse('2026-08-31T00:00:00Z'), Date.parse('2026-09-03T00:00:00Z')] }] }, { dispatchAction: () => {} } as never);
+    const brushEnd = plotProps?.onEvents?.brushEnd;
+    if (!brushEnd) throw new TypeError('Missing brushEnd handler');
+    brushEnd({ areas: [{ coordRange: [Date.parse('2026-08-31T00:00:00Z'), Date.parse('2026-09-03T00:00:00Z')] }] }, { dispatchAction: () => {} } as never);
     const summary = await screen.findByRole('region', { name: '선택 요약' });
     expect(summary.textContent).toContain('Time: n=2 · avg 15 · max 20 s');
     expect(summary.textContent).toContain('Rate: n=2 · avg 63 · max 75 %');

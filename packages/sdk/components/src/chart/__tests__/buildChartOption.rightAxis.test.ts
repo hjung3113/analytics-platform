@@ -23,7 +23,7 @@ describe('right value axis (#1657)', () => {
     const axes = o.yAxis as { name: string; position?: string; min: number }[];
     expect(axes).toHaveLength(2);
     expect(axes.map(a => a.name)).toEqual(['s', '%']);
-    expect(axes[1].position).toBe('right');
+    expect(axes[1]?.position).toBe('right');
     expect(o.series.find(s => s.id === 'a')!.yAxisIndex).toBeUndefined();
     expect(o.series.find(s => s.id === 'b')!.yAxisIndex).toBe(1);
   });

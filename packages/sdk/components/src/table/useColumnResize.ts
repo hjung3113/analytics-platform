@@ -3,6 +3,7 @@ import type { Column, ColumnSizingState, Header, OnChangeFn } from '@tanstack/re
 import { usePlatform, useQueryContext } from '@ap/kernel';
 import { renderedWidth } from './columnSizing';
 import { useTableHandleDrag } from './useTableHandleDrag';
+import { itemAt } from '../itemAt';
 
 const MIN_RESIZE_RATIO = -0.999999;
 
@@ -41,7 +42,7 @@ export function useColumnResize<T>(
     const handle = event.currentTarget;
     const target = event.target instanceof Element ? event.target : handle;
     const pointer = recordedPointer?.handle === handle && recordedPointer.target === target ? recordedPointer : undefined;
-    const startX = touch ? Math.round(event.touches[0].clientX) : event.clientX;
+    const startX = touch ? Math.round(itemAt(event.touches, 0).clientX) : event.clientX;
     const rendered = Object.fromEntries(header.getLeafHeaders().map(leaf => [leaf.column.id, widthOf(leaf.column)]));
     const total = Object.values(rendered).reduce((sum, width) => sum + width, 0);
     const owner = handle.ownerDocument;
@@ -66,7 +67,7 @@ export function useColumnResize<T>(
     };
 
     if (touch) {
-      const identifier = event.touches[0].identifier;
+      const identifier = itemAt(event.touches, 0).identifier;
       const isStartingTouch = (point: Touch) => point.identifier === identifier;
       const handleTouch = (e: TouchEvent) => {
         const point = Array.from(e.touches).find(isStartingTouch);

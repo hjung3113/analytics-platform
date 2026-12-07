@@ -50,7 +50,7 @@ describe('EChart lazy chunk readiness (P1)', () => {
     expect(screen.getByRole('button', { name: '구간 선택' })).toHaveAttribute('aria-pressed', 'true');
 
     await screen.findByTestId('chart-plot', {}, { timeout: 2000 });
-    await waitFor(() => expect(implState.instances[0].dispatchAction).toHaveBeenCalledWith({
+    await waitFor(() => expect(implState.instances[0]?.dispatchAction).toHaveBeenCalledWith({
       type: 'takeGlobalCursor', key: 'brush',
       brushOption: { brushType: 'lineX', brushMode: 'single' },
     }), { timeout: 2000 });

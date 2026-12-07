@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import { AnalysisChart } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
+import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => {
@@ -104,7 +105,7 @@ it('ignores a rejected time sample even when a selectable sample shares its time
   const onDrill = vi.fn();
   const pointActions = vi.fn(() => [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }]);
   render(<I18nProvider><AnalysisChartFrame chartId="duplicate-time" title="Trend" unit="ea"
-    series={[{ ...timeSeries[0], points: [[start, 1], [start, 2]] }]}
+    series={[{ ...itemAt(timeSeries, 0), points: [[start, 1], [start, 2]] }]}
     isPointSelectable={point => point.value === 1} pointActivation={{ on: 'click', onActivate: onDrill }} pointActions={pointActions} /></I18nProvider>);
   await screen.findByRole('img');
   const rejected = { seriesId: 'time', dataIndex: 1, event: { event: { preventDefault: vi.fn() } } };
@@ -312,9 +313,9 @@ it.each(['chart identity', 'missing data', 'unselectable data'] as const)('clear
   const view = render(tree('plain'));
   await screen.findByRole('img');
   act(() => plot.onEvents?.click?.({ seriesId: 's', dataIndex: 1 }, {} as never));
-  const optionData = () => (plot.option as { series: { data: unknown[] }[] }).series[0].data;
+  const optionData = () => (plot.option as { series: { data: unknown[] }[] }).series[0]?.data;
   expect(screen.getByText('B · Series · 2 s', { selector: 'p' })).toBeInTheDocument();
-  expect(optionData()[1]).toMatchObject({ label: { show: true } });
+  expect(optionData()?.[1]).toMatchObject({ label: { show: true } });
   if (change === 'chart identity') view.rerender(tree('replacement'));
   else if (change === 'missing data') view.rerender(tree('plain', { ...categorySeries, points: [['A', 1], ['C', 3]] }));
   else view.rerender(tree('plain', categorySeries, point => point.x !== 'B'));
@@ -431,7 +432,7 @@ it('falls back to the frame unit and warns only in development when a series uni
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
     render(<I18nProvider><AnalysisChartFrame chartId="window" title="Window" unit="ea"
-      series={[{ ...timeSeries[0], id: 'missing', unit: undefined }]} /></I18nProvider>);
+      series={[{ ...itemAt(timeSeries, 0), id: 'missing', unit: undefined }]} /></I18nProvider>);
     await screen.findByRole('img');
     const messages = warn.mock.calls.filter(([message]) => String(message).includes('has no unit'));
     expect(messages).toEqual(expectUnitWarning ? [[expect.stringContaining('series "missing" has no unit')]] : []);
@@ -447,7 +448,7 @@ it('uses warning severity only in development for both missing-unit paths', asyn
   const messages = (calls: unknown[][]) => calls.filter(([message]) => String(message).includes('has no unit'));
   try {
     render(<I18nProvider>
-      <AnalysisChartFrame chartId="frame" title="Frame" unit="ea" series={[{ ...timeSeries[0], id: 'missing', unit: undefined }]} />
+      <AnalysisChartFrame chartId="frame" title="Frame" unit="ea" series={[{ ...itemAt(timeSeries, 0), id: 'missing', unit: undefined }]} />
       <AnalysisChart chartId="ranking" title="Ranking" unit=" " spec={{ kind: 'topNBar', defaultExpanded: true, items: [{ id: 'a', label: 'Alpha', value: 2, colorToken: 'chart-blue' }] }} />
     </I18nProvider>);
     await screen.findAllByRole('img');

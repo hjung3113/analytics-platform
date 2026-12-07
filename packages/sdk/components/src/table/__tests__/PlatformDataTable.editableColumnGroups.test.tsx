@@ -34,7 +34,7 @@ let restore: () => void;
 beforeEach(() => { restore = stubCompactTableGeometry(1100); vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('PointerEvent', MouseEvent); });
 afterEach(() => { cleanup(); restore(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 const mount = async (enabled = true) => { const view = render(<Harness enabled={enabled} />); await screen.findByRole('button', { name: 'ready' }); return view; };
-const leaves = () => [...screen.getByRole('table').querySelectorAll('[role=rowgroup]')[0].lastElementChild!.querySelectorAll('[data-column]')].map(el => el.getAttribute('data-column'));
+const leaves = () => [...(screen.getByRole('table').querySelectorAll('[role=rowgroup]')[0]?.lastElementChild?.querySelectorAll('[data-column]') ?? [])].map(el => el.getAttribute('data-column'));
 const header = (id: string) => screen.getByRole('table').querySelector<HTMLElement>(`[role=columnheader][data-column="${id}"]`)!;
 const stored = () => JSON.parse(localStorage.getItem(key)!);
 async function start() { await userEvent.click(screen.getByRole('button', { name: '컬럼' })); await userEvent.click(screen.getByRole('button', { name: '묶음 만들기' })); }

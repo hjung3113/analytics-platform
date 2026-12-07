@@ -2,14 +2,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PageConditionCategory, PageConditions, PageConditionOptionsResponse } from '@ap/contracts';
+import type { PageConditionCategory, PageConditionGroupedOptionsResponse, PageConditionOptionsResponse, PageConditions } from '@ap/contracts';
 import { decodePageConditions, I18nProvider, type PageConditionValues } from '@ap/kernel';
 import { PageConditionCategories, type PageConditionCategoriesProps } from '../PageConditionCategories';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const text = (ko: string) => ({ ko, en: ko });
-const options = [{ value: 'a', label: text('Alpha') }, { value: 'b', label: text('Beta') }];
-const categories: PageConditionCategory[] = [
+type Six<T> = [T, T, T, T, T, T];
+type Pair<T> = [T, T];
+const options: Pair<{ value: string; label: { ko: string; en: string } }> = [{ value: 'a', label: text('Alpha') }, { value: 'b', label: text('Beta') }];
+const categories: Six<PageConditionCategory> = [
   { id: 'single', label: text('분류'), kind: { type: 'select', key: 'single', options: { static: options } } },
   { id: 'many', label: text('대상'), kind: { type: 'multi', key: 'many', options: { static: options } } },
   { id: 'query', label: text('검색'), kind: { type: 'search', key: 'query' } },
@@ -19,7 +21,7 @@ const categories: PageConditionCategory[] = [
     { id: 'module', key: 'modules', label: text('Module') }, { id: 'motion', key: 'motions', label: text('Motion') },
   ] } },
 ];
-const grouped = { groups: [{ id: 'g', label: text('Group'), lists: { module: [options[0]], motion: [options[1]] } }] };
+const grouped: { groups: [PageConditionGroupedOptionsResponse['groups'][number]] } = { groups: [{ id: 'g', label: text('Group'), lists: { module: [options[0]], motion: [options[1]] } }] };
 function mount(props: Partial<PageConditionCategoriesProps> = {}) {
   const onChange = vi.fn();
   const view = render(<I18nProvider><PageConditionCategories declaration={{ categories }} values={{}} inputsKey="session:scope:1" onChange={onChange} loadOptions={async () => grouped} {...props} /></I18nProvider>);
@@ -279,17 +281,17 @@ describe('page condition options', () => {
     const props = { declaration: { categories: [dynamic] }, values: {}, inputsKey: 'first', onChange: vi.fn(), loadOptions: loader };
     const view = render(<I18nProvider><PageConditionCategories {...props} /></I18nProvider>);
     await waitFor(() => expect(pending).toHaveLength(1));
-    await act(async () => pending[0].resolve({ options }));
+    await act(async () => pending[0]?.resolve({ options }));
     view.rerender(<I18nProvider><PageConditionCategories {...props} inputsKey="second" /></I18nProvider>);
-    expect(pending[0].signal.aborted).toBe(true);
+    expect(pending[0]?.signal.aborted).toBe(true);
     expect(screen.queryByRole('checkbox', { name: 'Alpha' })).toBeNull();
     await waitFor(() => expect(pending).toHaveLength(2));
     view.rerender(<I18nProvider><PageConditionCategories {...props} inputsKey="third" /></I18nProvider>);
-    expect(pending[1].signal.aborted).toBe(true);
-    await act(async () => pending[1].resolve({ options: [{ value: 'late', label: text('Late') }] }));
+    expect(pending[1]?.signal.aborted).toBe(true);
+    await act(async () => pending[1]?.resolve({ options: [{ value: 'late', label: text('Late') }] }));
     expect(screen.queryByRole('checkbox', { name: 'Late' })).toBeNull();
     view.unmount();
-    expect(pending[2].signal.aborted).toBe(true);
+    expect(pending[2]?.signal.aborted).toBe(true);
   });
   it('a new inline loader on rerender does not reload; a retry calls the latest one (#2955)', async () => {
     const first = vi.fn().mockRejectedValue(new Error('offline'));
@@ -342,7 +344,7 @@ describe('page condition recovery and boundaries', () => {
     expect(onChange).toHaveBeenLastCalledWith('period', null);
   });
   it('preserves a grouped value in another group and uses explicit empty for the last unchecked list value', async () => {
-    const loadOptions = async () => ({ groups: [grouped.groups[0], { id: 'h', label: text('Other'), lists: { module: [{ value: 'c', label: text('Gamma') }], motion: [] } }] });
+    const loadOptions = async (): Promise<PageConditionGroupedOptionsResponse> => ({ groups: [grouped.groups[0], { id: 'h', label: text('Other'), lists: { module: [{ value: 'c', label: text('Gamma') }], motion: [] } }] });
     const { onChange } = mount({ declaration: { categories: [categories[5]] }, values: { modules: ['a', 'c'], motions: ['b'] }, loadOptions });
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Alpha' }));
     expect(onChange).toHaveBeenLastCalledWith('checks', { modules: ['c'], motions: ['b'] });

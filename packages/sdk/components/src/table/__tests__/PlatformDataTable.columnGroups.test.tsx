@@ -40,8 +40,11 @@ function Harness(extra: Partial<Pick<PlatformDataTableProps<Row>, 'columns' | 'c
       getRowId={r => r.id} preferenceKey="column-groups" height={300} rowAction={r => <button>{r.id}</button>} {...extra} />
   </PlatformProvider></I18nProvider>;
 }
-const headerRows = () => within(screen.getByRole('table')).getAllByRole('rowgroup')[0].querySelectorAll('[role=row]');
-const headerIds = () => [...headerRows()[headerRows().length - 1].querySelectorAll('[data-column]')].map(c => c.getAttribute('data-column'));
+const headerRows = () => within(screen.getByRole('table')).getAllByRole('rowgroup')[0]?.querySelectorAll('[role=row]');
+const headerIds = () => {
+  const rows = headerRows();
+  return [...(rows?.[rows.length - 1]?.querySelectorAll('[data-column]') ?? [])].map(c => c.getAttribute('data-column'));
+};
 const save = (left: string[], order: string[] = []) => localStorage.setItem('platform:columns:v1:user-a:column-groups', JSON.stringify({ sizing: {}, visibility: {}, pinning: { left, right: [] }, order }));
 
 describe('column groups (#2418)', () => {
@@ -86,8 +89,8 @@ describe('column groups (#2418)', () => {
     render(<Harness bulkActions={() => null} />);
     await screen.findByRole('button', { name: 'r1' });
     expect(screen.getAllByRole('columnheader', { name: '' })).toHaveLength(3);
-    expect(within(headerRows()[0] as HTMLElement).queryByRole('checkbox')).toBeNull();
-    expect(within(headerRows()[1] as HTMLElement).getByRole('checkbox')).toBeTruthy();
+    expect(within(headerRows()?.[0] as HTMLElement).queryByRole('checkbox')).toBeNull();
+    expect(within(headerRows()?.[1] as HTMLElement).getByRole('checkbox')).toBeTruthy();
     expect(headerIds()).toEqual(['_select', 'line', 'score', 'qty', '_action']);
   });
   it('sums each rendered leaf once across unequal nesting depths', async () => {

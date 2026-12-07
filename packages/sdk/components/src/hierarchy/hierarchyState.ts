@@ -1,5 +1,6 @@
 import { checkHierarchyPageShape, mergeHierarchyChain } from './pagePolicy';
 import { isHierarchyFailure, type HierarchyFailure, type HierarchyNode, type HierarchyPage, type HierarchySource } from '@ap/contracts';
+import { itemAt } from '../itemAt';
 
 type Failure = HierarchyFailure['kind'];
 export type Load<T> = { status: 'loading' | 'ready' | Failure; value?: T };
@@ -84,7 +85,7 @@ export class HierarchyNavState {
       if (wanted.has(key)) continue;
       controller.abort(); this.requests.delete(key);
       if (key.startsWith('["ancestors",')) {
-        const id = (JSON.parse(key) as string[])[1];
+        const id = itemAt(JSON.parse(key) as string[], 1);
         if (this.snapshot.ancestors[id]?.status === 'loading') this.retryAncestors(id);
       } else if (this.snapshot.pages[key]?.status === 'loading') {
         const old = this.snapshot.pages[key].value;

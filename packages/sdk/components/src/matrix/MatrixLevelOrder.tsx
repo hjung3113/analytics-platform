@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ListTree } from 'lucide-react';
 import { useMessages } from '@ap/kernel';
 import { Button, Checkbox, Label, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { MATRIX_MESSAGES } from './messages';
+import { itemAt } from '../itemAt';
 
 export type MatrixLevelOrderProps = {
   levels: readonly { id: string; label: string }[];
@@ -25,7 +26,7 @@ export function MatrixLevelOrder({ levels, value, defaultValue, onChange, label,
   const ordered = [...value.map(id => levels.find(level => level.id === id)!), ...levels.filter(level => !value.includes(level.id))];
   const move = (index: number, next: number) => {
     const order = value.slice();
-    [order[index], order[next]] = [order[next], order[index]];
+    [order[index], order[next]] = [itemAt(order, next), itemAt(order, index)];
     onChange(order);
   };
   return <Popover open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>

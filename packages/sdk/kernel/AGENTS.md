@@ -107,6 +107,21 @@ Behavior is pinned by `adapter.test.tsx` and `platform.*.test.tsx`: change the t
 
 App integration tests (`@ap/platform-web`) verify Registry and URL with real menus.
 
+## Invariants
+
+- **KRN-01** · `packages/sdk/kernel/src/registry/registry.ts` · A route parameter named `__proto__` or `constructor` is kept as an own key by `matchRoute`, `parsePane` and `pathFor`, which read own keys only · an inherited member would stand in for a missing param or drop its value · check: `packages/sdk/kernel/src/registry/__tests__/registry.own-key-params.test.ts`
+- **KRN-02** · `packages/sdk/kernel/src/json-hash.ts` · A record with an own `constructor`, `__proto__` or null field is hashed as plain data with sorted keys · a hash that skips such fields gives two different inputs one query key · check: `packages/sdk/kernel/src/__tests__/json-hash.test.ts`
+- **KRN-03** · `packages/sdk/kernel/src/i18n.tsx` · A value quoted in an invalid-value warning is followed by no particle, whatever the field name ends with · a particle glued to the value reads wrong for most field names · check: `packages/sdk/kernel/src/__tests__/invalid-value.test.ts`
+- **KRN-04** · `packages/sdk/kernel/src/i18n.tsx` · A limit count in guidance is read only from a message in the fixed vocabulary; other messages are rejected · a count parsed from free server text shows a wrong number · check: `packages/sdk/kernel/src/__tests__/i18n.fixedEquipmentLimit.test.ts`
+- **KRN-05** · `packages/sdk/kernel/src/i18n.tsx` · The user-facing dictionary keeps contract vocabulary out, and a malformed response is said to be unreadable, not absent · contract words and a wrong cause mislead the user · check: `packages/sdk/kernel/src/__tests__/error-guidance.test.ts`
+- **KRN-06** · `packages/sdk/kernel/src/platform/PlatformProvider.tsx` · The toast list belongs to the session generation: a new generation drops it, and a `toast` call from an older generation shows nothing and leaves no timer · a late callback would show another session's result · check: `packages/sdk/kernel/src/platform/__tests__/platform.toast-session.test.tsx`
+- **KRN-07** · `packages/sdk/kernel/src/platform/contexts.ts` · A session notice keeps the main screen and its local draft mounted, in both address modes · remounting on a notice drops unsaved input and reads again · check: `packages/sdk/kernel/src/platform/__tests__/platform.address-state.test.tsx`
+- **KRN-08** · `packages/sdk/kernel/src/platform/useScreenState.ts` · Page writes compose from the last accepted address, and a page write from the pathname just left is dropped · composing from a stale address loses one of two writes in one event, and a departed screen overwrites its successor · check: `packages/sdk/kernel/src/platform/__tests__/platform.pane.test.tsx`
+- **KRN-09** · `packages/sdk/kernel/src/platform/preferenceController.ts` · A tab that becomes visible re-reads the server once, so its next favorite write applies on the stored list · writing from an old copy erases another tab's favorite · check: `packages/sdk/kernel/src/platform/__tests__/preferenceController.staleSnapshot.test.tsx`
+- **KRN-10** · `packages/sdk/kernel/src/platform/contexts.ts` · Recent links resolve with the current main Context, not the Context stored with the visit · opening a recent link must not restore another session's conditions · check: `packages/sdk/kernel/src/platform/__tests__/platform.recent-href.test.tsx`
+- **KRN-11** · `packages/sdk/kernel/src/saved-view/useSavedViews.tsx` · A late restore does not override a newer pick, and a late failure does not drop it · a slow answer would move the selection after the user chose · check: `packages/sdk/kernel/src/saved-view/__tests__/useSavedViews.test.tsx`
+- **KRN-12** · `packages/sdk/kernel/src/host.ts` · `useEndpointWatchRevision` changes only on a bump of a listed endpoint, and gives reordered or repeated ids one snapshot · any other change refetches every table that watches the list · check: `packages/sdk/kernel/src/query/__tests__/endpoint-watch.test.tsx`
+
 ## Repository-side reading (not in the shipped README, #1603)
 
 - [First menu screen](../../../docs/guides/first-menu-screen.md); contract source [06 Kernel contract](../../../docs/contract/kernel.md); shell design [07 App Shell](../../../docs/design/app-shell.md).

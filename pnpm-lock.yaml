@@ -532,6 +532,9 @@ importers:
       eslint:
         specifier: ^10.16.0
         version: 10.16.0(jiti@2.7.0)
+      dom-accessibility-api:
+        specifier: 0.6.3
+        version: 0.6.3
       jsdom:
         specifier: ^26.1.0
         version: 26.1.0

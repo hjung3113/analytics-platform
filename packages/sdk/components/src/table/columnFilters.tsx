@@ -13,8 +13,8 @@ import type { TableViewChange } from './useTableView';
 
 /** Wall-clock `YYYY-MM-DD` ± days (UTC arithmetic on the calendar date only — never an instant, 06 §6.3). */
 export function addDays(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+  const [year = NaN, month = NaN, day = NaN] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }
 
 const WALL_CLOCK_DAY = /^\d{4}-\d{2}-\d{2}$/;

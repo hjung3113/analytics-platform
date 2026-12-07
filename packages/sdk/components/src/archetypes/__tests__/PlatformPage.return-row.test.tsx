@@ -129,5 +129,5 @@ it('replaces an accepted return supplied by a page inside its body', () => {
   const returns = screen.getAllByRole('link', { name: /^← 이전 화면/ });
   expect(returns).toHaveLength(1);
   expect(returns[0]).toHaveAccessibleName('← 이전 화면으로 돌아가기');
-  expect(returns[0].closest('[data-return-row]')).toBeTruthy();
+  expect(returns[0]?.closest('[data-return-row]')).toBeTruthy();
 });

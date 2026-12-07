@@ -9,6 +9,7 @@ import { stubCompactTableGeometry } from '../../testing';
 import { PlatformDataTable, type PlatformColumn, type PlatformDataTableProps } from '../PlatformDataTable';
 import * as download from '../download';
 import { Profiler } from 'react';
+import { itemAt } from '../../itemAt';
 
 type Row = { id: string; line: string; a: number; b: number; c: number };
 const registry = createRegistry({
@@ -231,7 +232,7 @@ describe('declared column group width (#2418 N2)', () => {
     expect(offset()).toBe(300);
     expect(clip()).toHaveAttribute('data-pan-left', 'true');
     const b = document.querySelector<HTMLElement>('[data-column-group-clip][data-group-id=B]')!;
-    const bVar = (b.firstElementChild as HTMLElement).style.transform.match(/var\((--[^,]+)/)![1];
+    const bVar = itemAt((b.firstElementChild as HTMLElement).style.transform.match(/var\((--[^,]+)/)!, 1);
     expect(screen.getByRole('table').style.getPropertyValue(bVar)).toBe('0px');
     fireEvent.keyDown(header(), { key: 'End' }); expect(offset()).toBe(580);
     expect(clip()).toHaveAttribute('data-pan-right', 'false');
@@ -272,7 +273,7 @@ describe('declared column group width (#2418 N2)', () => {
   it('keeps travel across row reloads and clamps it after hiding a member without persisting the offset', async () => {
     const view = render(<Harness />); await ready();
     fireEvent.keyDown(header(), { key: 'End' }); expect(offset()).toBe(580);
-    view.rerender(<Harness rows={[{ ...rows[0], b: 20 }]} />); await ready();
+    view.rerender(<Harness rows={[{ ...itemAt(rows, 0), b: 20 }]} />); await ready();
     expect(offset()).toBe(580);
     fireEvent.click(screen.getByRole('button', { name: '컬럼' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Third' }));
@@ -280,7 +281,7 @@ describe('declared column group width (#2418 N2)', () => {
     expect(Object.keys(JSON.parse(localStorage.getItem('platform:columns:v1:width-user:widths')!)).sort()).toEqual(['order', 'pinning', 'sizing', 'visibility']);
   });
   it('keeps the pan offset across a page change', async () => {
-    render(<Harness rows={[...rows, { ...rows[0], id: 'r2', line: 'Next' }]} pageSize={1} />); await ready();
+    render(<Harness rows={[...rows, { ...itemAt(rows, 0), id: 'r2', line: 'Next' }]} pageSize={1} />); await ready();
     fireEvent.keyDown(header(), { key: 'End' }); expect(offset()).toBe(580);
     fireEvent.click(screen.getByRole('button', { name: '다음' }));
     await waitFor(() => expect(body()).toHaveAttribute('data-row-id', 'r2'));

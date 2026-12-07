@@ -1,6 +1,7 @@
 import type { ChartSeries } from './AnalysisChartFrame';
 import { measureChartText, type ChartTextFont } from './chartTextMeasure';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont } from './chartMarks';
+import { itemAt } from '../itemAt';
 
 /** ECharts stacks time marks by index, so each kind needs a common ordered timeline. */
 export function projectTimeStack(series: ChartSeries[]) {
@@ -17,7 +18,7 @@ export function projectTimeStack(series: ChartSeries[]) {
     const kind = s.kind ?? 'line';
     const timeline = reference.get(kind);
     if (!timeline) reference.set(kind, points);
-    else if (timeline.length !== points.length || points.some(([x], n) => x !== timeline[n][0])) mismatched = true;
+    else if (timeline.length !== points.length || points.some(([x], n) => x !== itemAt(timeline, n)[0])) mismatched = true;
     return { ...s, points };
   });
   return { displayed, duplicate, mismatched };

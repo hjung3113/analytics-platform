@@ -6,6 +6,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette, timeBucketStep } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
+import { itemAt } from '../../itemAt';
 
 echarts.use([LineChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 
@@ -110,7 +111,7 @@ describe('time-axis bucket ticks (#2579)', () => {
   it('uses twelve-hour ticks for a week of hourly buckets at 1100px', () => {
     const xs = hourly('2026-11-25T00:00:00', 168);
     withTimeChart(xs, (_chart, readAxis) => {
-      expectTicks(readAxis(), hourly(xs[0], 14, 12));
+      expectTicks(readAxis(), hourly(itemAt(xs, 0), 14, 12));
     }, { width: 1100 });
   });
 
@@ -119,15 +120,15 @@ describe('time-axis bucket ticks (#2579)', () => {
     withTimeChart(xs, (chart, readAxis) => {
       expectTicks(readAxis(), xs.slice(48, 54));
       const { xAxis } = chart.getOption() as { xAxis: { axisTick: { customValues: number[] }; axisLabel: { customValues: number[] } }[] };
-      expect(xAxis[0].axisTick.customValues).toEqual(xs.slice(48, 54).map(at));
-      expect(xAxis[0].axisLabel.customValues).toEqual(xs.slice(48, 54).map(at));
+      expect(xAxis[0]?.axisTick.customValues).toEqual(xs.slice(48, 54).map(at));
+      expect(xAxis[0]?.axisLabel.customValues).toEqual(xs.slice(48, 54).map(at));
     }, { width: 1100, zoom: [47.5 / 167 * 100, 53.5 / 167 * 100] });
   });
 
   it('keeps the first-bucket phase when a midnight grid misses the three-hour buckets', () => {
     const xs = hourly(november(10), 24, 3);
     withTimeChart(xs, (_chart, readAxis) => {
-      expectTicks(readAxis(), hourly(xs[0], 12, 6));
+      expectTicks(readAxis(), hourly(itemAt(xs, 0), 12, 6));
     }, { width: 1100 });
   });
 

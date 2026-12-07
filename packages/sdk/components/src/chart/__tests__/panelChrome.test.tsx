@@ -7,6 +7,7 @@ import { House } from 'lucide-react';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { InWorkspacePanelProvider } from '../../workspace/panelContext';
+import { itemAt } from '../../itemAt';
 
 vi.mock('../EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 afterEach(cleanup);
@@ -107,7 +108,7 @@ describe('Panel chart chrome', () => {
     const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }], menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: 'Home', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'analysis', query: { mode: 'live' as const }, features: { export: true, compare: true, annotate: true, savedView: false }, pageKeys: [] }] });
     const session = testSession(['platform:view', 'analytics:view']);
     const adapter = testAdapter({ session: () => session });
-    const timed = [{ ...series[0], points: [['2026-09-01T00:00:00', 1], ['2026-09-01T01:00:00', 2]] as [string, number][] }];
+    const timed = [{ ...itemAt(series, 0), points: [['2026-09-01T00:00:00', 1], ['2026-09-01T01:00:00', 2]] as [string, number][] }];
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&from=2026-09-01T00:00:00&to=2026-09-01T02:00:00');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><InWorkspacePanelProvider value>
       <AnalysisChartFrame chartId="all" title="All" unit="s" series={timed} compareSeries={timed.map(item => ({ ...item, id: 'previous' }))} size="fill" imageCopy imagePrint />

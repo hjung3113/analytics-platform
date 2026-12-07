@@ -7,6 +7,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { groupId, spaceId, type ApiResponse, type PageResult } from '@ap/contracts';
 import { stubCompactTableGeometry } from '../../testing';
 import { PlatformDataTable, type PlatformDataTableProps } from '../PlatformDataTable';
+import { itemAt } from '../../itemAt';
 
 afterEach(cleanup);
 
@@ -218,7 +219,7 @@ describe('trust line in a narrow pane (#1166)', () => {
     expect(screen.queryByText('자세히')).toBeTruthy();
   });
   it('with a filter line sharing the result line, the trust summary fits against what the filter block leaves (F4)', async () => {
-    const withFilter: PlatformDataTableProps<Row>['columns'] = [{ ...columns[0], filter: { kind: 'text' as const } }, ...columns.slice(1)];
+    const withFilter: PlatformDataTableProps<Row>['columns'] = [{ ...itemAt(columns, 0), filter: { kind: 'text' as const } }, ...columns.slice(1)];
     restore = stubCompactTableGeometry(800);
     const w = (target: Element) => (target as HTMLElement).hasAttribute('data-table-status-line') ? 700
       : (target as HTMLElement).hasAttribute('data-trust-probe') ? 300

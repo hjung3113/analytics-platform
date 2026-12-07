@@ -4,8 +4,11 @@ import {
   EQV_AUDIT_EQUIPMENT_ID_PATTERN,
   eqvEquipmentRegisteredDetailSchema,
 } from '@ap/feature-shared';
+import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
+import { equipment } from '../../../db/schema/eqv.js';
+import { defined } from '../../../test-support/defined.js';
 import {
   EQUIPMENT_ID_MAX as SERVER_MAX,
   EQUIPMENT_ID_PATTERN as SERVER_PATTERN,
@@ -39,6 +42,14 @@ describe('equipment ID rule drift against @ap/contracts (#3448)', () => {
     expect(EQV_AUDIT_EQUIPMENT_ID_MAX).toBe(EQUIPMENT_ID_MAX);
     expect(EQV_AUDIT_EQUIPMENT_ID_PATTERN.source).toBe(EQUIPMENT_ID_PATTERN.source);
     expect(EQV_AUDIT_EQUIPMENT_ID_PATTERN.flags).toBe(EQUIPMENT_ID_PATTERN.flags);
+  });
+
+  it('pins the DB CHECK pattern on eqv.equipment.equipment_id to @ap/contracts (#3468)', () => {
+    const name = 'equipment_equipment_id_check';
+    const check = defined(getTableConfig(equipment).checks.find((check) => check.name === name), name);
+    expect(new PgDialect().sqlToQuery(check.value).sql).toBe(
+      `"eqv"."equipment"."equipment_id" ~ '${EQUIPMENT_ID_PATTERN.source}'`,
+    );
   });
 
   it.each(CASES)('agrees with @ap/contracts isEquipmentId(%j)', (value) => {

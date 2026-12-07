@@ -142,7 +142,7 @@ it.each(['declared output', 'inbound', 'drill', 'invalid id'] as const)('refuses
   pick(instance.id, 'b');
   expect(search().getAll(key)).toEqual(['a']);
   expect(chips.map(chip => chip.dimension)).toEqual(kind === 'declared output' || kind === 'inbound' ? ['room'] : []);
-  if (kind === 'declared output') expect(chips[0].source?.panelId).toBe('owner');
+  if (kind === 'declared output') expect(chips[0]?.source?.panelId).toBe('owner');
   expect(warn).toHaveBeenCalledWith(expect.stringContaining(key));
 });
 

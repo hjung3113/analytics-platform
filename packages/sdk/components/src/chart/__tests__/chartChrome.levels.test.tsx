@@ -5,6 +5,7 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { InWorkspacePanelProvider } from '../../workspace/panelContext';
+import { itemAt } from '../../itemAt';
 
 vi.mock('../EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 afterEach(cleanup);
@@ -16,8 +17,10 @@ const specs: Record<string, ChartSpec> = {
 type Level = 'full' | 'standard' | 'minimal';
 function mount(kind: string, mode: boolean | 'pane', chrome?: Level, extra = {}) {
   const common = { chartId: 'chart', title: 'Chart', description: 'Explanation', unit: 's', size: 'fill' as const, chrome, exportActions: { exportAllowed: true }, ...extra };
+  if (kind === 'frame') return render(<I18nProvider><InWorkspacePanelProvider value={mode}><AnalysisChartFrame {...common} xType="category" series={series} /></InWorkspacePanelProvider></I18nProvider>);
+  const spec = specs[kind]; if (!spec) throw new TypeError(`no spec for ${kind}`);
   return render(<I18nProvider><InWorkspacePanelProvider value={mode}>
-    {kind === 'frame' ? <AnalysisChartFrame {...common} xType="category" series={series} /> : <AnalysisChart {...common} spec={specs[kind]} />}
+    <AnalysisChart {...common} spec={spec} />
   </InWorkspacePanelProvider></I18nProvider>);
 }
 describe('Chart chrome levels (#2372)', () => {
@@ -175,7 +178,7 @@ describe('Chart chrome levels (#2372)', () => {
     const name = 'PHOTO0103';
     render(<I18nProvider>
       <AnalysisChartFrame chartId="chart" title="Chart" unit="s" xType="category" chrome="standard"
-        legendPlacement={legendPlacement} series={[{ ...series[0], name }]} />
+        legendPlacement={legendPlacement} series={[{ ...itemAt(series, 0), name }]} />
     </I18nProvider>);
     const legend = screen.getByRole('group', { name: '범례' });
     const checkbox = within(legend).getByRole('checkbox', { name: `${name} (s)` });

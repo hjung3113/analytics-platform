@@ -14,7 +14,7 @@ import type { InstantEntry, ResolvedFilterField } from './filterFields';
 import { instantToLocalField, localFieldToInstant, type LocalFieldFailure } from './zonedInstant';
 
 /** `keep`: the instant bounds the draft opened with (full ISO), used while the user has not edited that bound's text. */
-type Draft = { op: ColumnFilterOp; a: string; b: string; picked: string[]; keep?: { a?: [string, string]; b?: [string, string] } };
+type Draft = { op: ColumnFilterOp | undefined; a: string; b: string; picked: string[]; keep?: { a?: [string, string]; b?: [string, string] } };
 
 /** Operators the user may pick for a spec: its `ops` (the server-supported subset) or every op of its kind. */
 export function allowedOps(spec: ColumnFilterSpec): readonly ColumnFilterOp[] {
@@ -159,7 +159,7 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const filter = toFilter(field.id, spec, draft, field.entry);
   const issue = draftIssue(spec, draft, field.entry, filter, check);
   const ops = allowedOps(spec);
-  const hasValue = !NO_VALUE.has(draft.op);
+  const hasValue = draft.op === undefined || !NO_VALUE.has(draft.op);
   const choices = draft.op === 'equals' ? field.choices : undefined;
   const single = !!choices || (spec.kind === 'enum' && spec.multiple === false);
   const choiceOptions = choices?.options ?? (spec.kind === 'enum' ? spec.options : []);
@@ -232,7 +232,7 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
     onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
       <div className="flex items-center justify-between gap-2">
         <p id={titleId} className="t-card-title min-w-0 truncate">{field.label}</p>
-        <Select value={draft.op} onValueChange={next => patch({ op: next as ColumnFilterOp, ...(single && draft.picked.length > 1 ? { picked: draft.picked.slice(0, 1) } : {}) })}>
+        <Select {...(draft.op === undefined ? {} : { value: draft.op })} onValueChange={next => patch({ op: next as ColumnFilterOp, ...(single && draft.picked.length > 1 ? { picked: draft.picked.slice(0, 1) } : {}) })}>
           <SelectTrigger density="compact" aria-label={m('tableFilterOperator')} className="w-auto min-w-32 shrink-0 border-border-control">
             <SelectValue />
           </SelectTrigger>

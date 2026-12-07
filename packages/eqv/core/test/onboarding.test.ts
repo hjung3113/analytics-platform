@@ -22,6 +22,11 @@ const inventory = () => buildInventory(batch(), metadata());
 const resequence = (occurrence: Occurrence, seq: number): Occurrence => ({ ...occurrence,
   start: { ...occurrence.start, seq }, end: occurrence.end && { ...occurrence.end, seq: seq + 1 } });
 
+it('refuses to build an Inventory for an invalid EquipmentID even when the batch is empty', () => {
+  const input = { ...batch(), equipmentId: 'eq-a', occurrences: [], issues: [] };
+  expect(() => buildInventory(input)).toThrow(new RangeError('batch.equipmentId must be a valid EquipmentID'));
+});
+
 it('builds the hand-counted inventory, copying only supplied metadata for observed aliases', () => {
   expect(buildInventory(batch())).toEqual(expected());
   const complete = metadata();

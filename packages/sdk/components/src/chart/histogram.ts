@@ -7,6 +7,7 @@ import { histogramBinKey, percent } from './analysisChartShared';
 import { buildHistogramOption } from './buildChartOption';
 import { distinctStatuses, statusGlyph, statusText } from './chartStatus';
 
+import { itemAt } from '../itemAt';
 /** Allocation limit, including explicit counts. Width requests exceeding it are rejected, never widened. */
 const MAX_BINS = 512;
 const COUNT_TOLERANCE = 1e-9;
@@ -66,19 +67,19 @@ export function histogramBins(spec: HistogramSpec): HistogramBin[] {
   // Count mode and the centred single-value bin end exactly at max; width mode adds one bin when float rounding left max
   // outside the last edge.
   if (width === undefined || single) edges[size] = max;
-  else if (edges[size] < max) {
+  else if (itemAt(edges, size) < max) {
     if (size + 1 > MAX_BINS) return invalid('width requires more than 512 bins');
     edges.push(edge(min + (size + 1) * step, step));
   }
-  const bins = edges.slice(1).map((end, i) => ({ start: edges[i], end, count: 0 }));
+  const bins = edges.slice(1).map((end, i) => ({ start: itemAt(edges, i), end, count: 0 }));
   if (bins.some(bin => !Number.isFinite(bin.end) || bin.start >= bin.end)) return invalid('bin boundaries are not representable');
   const last = bins.length - 1;
   for (const value of values) {
     // Arithmetic estimate, then corrected so every counted value lies in its advertised [start, end) (last bin closed).
     let i = Math.max(0, Math.min(last, Math.floor(snapInteger((value - min) / step))));
-    while (i > 0 && value < bins[i].start) i--;
-    while (i < last && value >= bins[i].end) i++;
-    bins[i].count++;
+    while (i > 0 && value < itemAt(bins, i).start) i--;
+    while (i < last && value >= itemAt(bins, i).end) i++;
+    itemAt(bins, i).count++;
   }
   return bins;
 }
@@ -99,10 +100,10 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
     rows, total, empty: !bins.length,
     summary: formatText(COMPONENTS_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total, xLabel: spec.xLabel, xUnit: spec.xUnit }),
     headers: [...headers, ...(hasStatuses ? [text('chartHeaderStatus')] : [])],
-    tableValues: bins.map((bin, i) => [`${bin.start} ${spec.xUnit}`, `${bin.end} ${spec.xUnit}`, String(bin.count), percent(rows[i].share!), ...(hasStatuses ? [statusText(rows[i].status)] : [])]),
+    tableValues: bins.map((bin, i) => [`${bin.start} ${spec.xUnit}`, `${bin.end} ${spec.xUnit}`, String(bin.count), percent(itemAt(rows, i).share!), ...(hasStatuses ? [statusText(itemAt(rows, i).status)] : [])]),
     wrapColumns: hasStatuses ? [headers.length] : undefined,
     csvHeaders: [...headers, ...(hasStatuses ? [text('chartHeaderStatus'), text('chartHeaderReason')] : [])],
-    csvValues: bins.map((bin, i) => { const status = rows[i].status; return [bin.start, bin.end, bin.count, rows[i].share!, ...(hasStatuses ? [status ? `${statusGlyph(status)} ${status.label}` : '', status?.reason ?? ''] : [])]; }),
+    csvValues: bins.map((bin, i) => { const status = itemAt(rows, i).status; return [bin.start, bin.end, bin.count, itemAt(rows, i).share!, ...(hasStatuses ? [status ? `${statusGlyph(status)} ${status.label}` : '', status?.reason ?? ''] : [])]; }),
     legend: [{ label: count, color: 'chart-series-1', symbol: 'rect' }, ...statuses.map(status => ({ label: status.label, color: 'chart-series-1' as const, symbol: 'rect', status }))],
     seriesKeys: [spec.selectedBin === undefined ? [] : rows.map(row => row.key), []],
     option: active => buildHistogramOption({ spec, bins, rows, countLabel: count, selectedKey: active[0] }),

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { IntervalTable, formatDurationMs, INTERVAL_TABLE_PAGE_SIZE } from '../canvasChartTable';
+import { itemAt } from '../../itemAt';
 
 // #2792: the canvas charts' `표로 보기` table — one row per interval, paged, built one page at a time.
 afterEach(cleanup);
@@ -54,7 +55,7 @@ describe('IntervalTable', () => {
     expect(table).toHaveAttribute('aria-describedby', 'summary');
     expect(within(table).getByText('Range').tagName).toBe('CAPTION');
     expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Lane', 'Start', 'Length']);
-    const [, second] = within(table).getAllByRole('row').slice(1);
+    const second = itemAt(within(table).getAllByRole('row').slice(1), 1);
     const cells = within(second).getAllByRole('cell');
     expect(cells[1]).toHaveClass('whitespace-nowrap');
     expect(cells[2]).toHaveClass('text-right', 'whitespace-nowrap');

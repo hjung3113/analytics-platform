@@ -5,6 +5,7 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
 import { heatmapMinCanvasHeight } from '../analysisChartGeometry';
 import type { EChartProps } from '../EChart';
+import { itemAt } from '../../itemAt';
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" />; } }));
 afterEach(cleanup);
@@ -21,7 +22,7 @@ it('keeps all 24 row labels readable in a scrolling heatmap with border-only sta
   expect(scroll).toHaveClass('overflow-y-auto');
   const option = plot.option as { yAxis: { axisLabel: { interval: number; hideOverlap: boolean } }; series: { data: { label?: unknown }[] }[] };
   expect(option.yAxis.axisLabel).toMatchObject({ interval: 0, hideOverlap: false });
-  expect(option.series[0].data[0].label).toBeUndefined();
+  expect(itemAt(itemAt(option.series, 0)?.data, 0).label).toBeUndefined();
   expect(option.series.length).toBeGreaterThan(1);
   expect(screen.getByText('Over')).toBeTruthy();
 });

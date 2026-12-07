@@ -1,5 +1,5 @@
 // Best-effort planner statistics refresh after bulk writes to the knowledge search tables (#3441).
-// Calls the schema-owner SECURITY DEFINER function `knowledge.analyze_search_tables()` (migration 0151)
+// Calls the schema-owner SECURITY DEFINER function `knowledge.analyze_search_tables()` (migration 0153)
 // because `platform_app` does not own the tables and a direct `ANALYZE` is a silent no-op on PG 16.
 // Call strictly AFTER the bulk write transaction commits (outside any write transaction) so a rollback
 // cannot leave a half state and an ANALYZE failure never fails an already-committed write.

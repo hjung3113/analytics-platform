@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findRepeatedSequences, findSequenceMatches, itemsInRange, SEQUENCE_MAX_LENGTH, sequenceSteps, type SequenceLane } from '../sequenceMatch';
+import { itemAt } from '../../itemAt';
 
 type Item = { id: string; s: string; start: number; end: number };
 /** A lane from a step string: one item per letter, one time unit each (times differ per lane on purpose). */
@@ -14,7 +15,7 @@ describe('findSequenceMatches (#1861)', () => {
     const lanes = [lane('a', 'XABCY'), lane('b', 'ABCABC', 1000, 60)];
     const found = findSequenceMatches(lanes, ['A', 'B', 'C'], { symbol });
     expect(found.map(m => [m.laneId, m.from, m.to])).toEqual([['a', 1, 3], ['b', 0, 2], ['b', 3, 5]]);
-    expect(ids(found[1].items)).toBe('b0 b1 b2');
+    expect(ids(itemAt(found, 1)?.items)).toBe('b0 b1 b2');
   });
   it('does not overlap occurrences within a lane, earliest first', () => {
     expect(findSequenceMatches([lane('a', 'AAAA')], ['A', 'A'], { symbol }).map(m => m.from)).toEqual([0, 2]);
@@ -45,7 +46,7 @@ describe('pattern helpers (#1861)', () => {
   });
   it('a brushed range on one lane finds the same order elsewhere', () => {
     const lanes = [lane('a', 'XABCY', 0, 10), lane('b', 'QABCABC', 500, 3)];
-    const pattern = sequenceSteps(itemsInRange(lanes[0].items, [10, 40], i => [i.start, i.end]), { symbol });
+    const pattern = sequenceSteps(itemsInRange(itemAt(lanes, 0)?.items, [10, 40], i => [i.start, i.end]), { symbol });
     expect(findSequenceMatches(lanes, pattern, { symbol }).map(m => `${m.laneId}${m.from}`)).toEqual(['a1', 'b1', 'b4']);
   });
 });
@@ -54,7 +55,7 @@ describe('findRepeatedSequences (#1861)', () => {
   it('keeps only maximal repeats: shorter pieces with the same occurrences are dropped', () => {
     const found = findRepeatedSequences([lane('a', 'ABCDxABCDy')], { symbol });
     expect(found.map(r => r.steps.join(''))).toEqual(['ABCD']);
-    expect(found[0].matches.map(m => [m.from, m.to])).toEqual([[0, 3], [5, 8]]);
+    expect(found[0]?.matches.map(m => [m.from, m.to])).toEqual([[0, 3], [5, 8]]);
   });
   it('keeps a shorter repeat that occurs more often than the longer one', () => {
     const found = findRepeatedSequences([lane('a', 'ABCDxABCDyABCq')], { symbol });
@@ -89,7 +90,7 @@ describe('findRepeatedSequences (#1861)', () => {
   it('counts a self-overlapping repeat apart, and keeps its matches apart', () => {
     const found = findRepeatedSequences([lane('a', 'ABABABAB')], { symbol, minLength: 2 });
     expect(found.map(r => `${r.steps.join('')}×${r.matches.length}`)).toEqual(['ABAB×2', 'AB×4', 'BA×3']);
-    for (const r of found) r.matches.forEach((m, i) => { if (i > 0) expect(m.from).toBeGreaterThan(r.matches[i - 1].to); });
+    for (const r of found) r.matches.forEach((m, i) => { if (i > 0) expect(m.from).toBeGreaterThan(itemAt(r.matches, i - 1)?.to); });
     expect(findRepeatedSequences([lane('a', 'AAAAAA')], { symbol }).map(r => `${r.steps.join('')}×${r.matches.length}`)).toEqual(['AAA×2']);
   });
   it('breaks ties by first occurrence across lanes', () => {
@@ -126,7 +127,7 @@ function bruteForce(lanes: SequenceLane<Item>[], minLength: number, maxLength: n
   });
   const order = (o: { laneIndex: number; from: number }) => o.laneIndex * 1000 + o.from;
   const all = [...groups].filter(([, o]) => o.length >= 2)
-    .sort(([a, x], [b, y]) => b.length - a.length || y.length - x.length || order(x[0]) - order(y[0]));
+    .sort(([a, x], [b, y]) => b.length - a.length || y.length - x.length || order(itemAt(x, 0)) - order(itemAt(y, 0)));
   const kept: typeof all = [];
   for (const [key, occ] of all) {
     const covered = kept.some(([k2, o2]) => k2.length > key.length && o2.length === occ.length

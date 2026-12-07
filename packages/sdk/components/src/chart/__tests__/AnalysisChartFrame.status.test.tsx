@@ -6,6 +6,7 @@ import { I18nProvider } from '@ap/kernel';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
 import { downloadChartCsv } from '../analysisChartCsv';
+import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" />; } }));
@@ -43,11 +44,11 @@ describe('Frame stack and area options (#2737)', () => {
     await screen.findByRole('img');
     expect(plottedSeries().slice(0, 2).map(s => s.stack)).toEqual([undefined, undefined]);
     view.update({ stacked: true });
-    expect(plottedSeries()[0].stack).toBe(kind === 'bar' ? 'total' : undefined);
+    expect(plottedSeries()[0]?.stack).toBe(kind === 'bar' ? 'total' : undefined);
     view.update({ stackMode: 'stack' });
     const [a, b] = plottedSeries();
-    expect(a.stack).toBeTruthy();
-    expect(b.stack).toBe(a.stack);
+    expect(a?.stack).toBeTruthy();
+    expect(b?.stack).toBe(a?.stack);
     view.update({ stacked: true, stackMode: 'none' });
     expect(plottedSeries().slice(0, 2).map(s => s.stack)).toEqual([undefined, undefined]);
   });
@@ -65,7 +66,7 @@ describe('Frame stack and area options (#2737)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mount({ stackMode: 'stack', reaggregation });
     await screen.findByRole('img');
-    expect(plottedSeries()[0].stack).toBeUndefined();
+    expect(itemAt(plottedSeries(), 0).stack).toBeUndefined();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/stackMode.*reaggregation/));
   });
 
@@ -77,11 +78,11 @@ describe('Frame stack and area options (#2737)', () => {
     mount({ stackMode: 'percent', reaggregation: 'sum' });
     await screen.findByRole('img');
     const [a, b] = plottedSeries();
-    expect(a.data[0]).toBe(75);
-    expect(b.data[0]).toBe(25);
-    expect(Number(a.data[1]) + Number(b.data[1])).toBeCloseTo(100);
+    expect(a?.data[0]).toBe(75);
+    expect(b?.data[0]).toBe(25);
+    expect(Number(a?.data[1]) + Number(b?.data[1])).toBeCloseTo(100);
     fireEvent.click(screen.getByRole('checkbox', { name: 'M2 (%)' }));
-    expect(plottedSeries()[0].data.slice(0, 2)).toEqual([100, 100]);
+    expect(plottedSeries()[0]?.data.slice(0, 2)).toEqual([100, 100]);
   });
 
   it('leaves unknown values and zero totals without shares', async () => {
@@ -93,7 +94,7 @@ describe('Frame stack and area options (#2737)', () => {
 
   it('shows a notice and warns when a negative value requires a raw stack', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    mount({ stackMode: 'percent', reaggregation: 'sum', series: [{ ...series[0], points: [['EQ1 · PM1', -3]] }, series[1]] });
+    mount({ stackMode: 'percent', reaggregation: 'sum', series: [{ ...itemAt(series, 0), points: [['EQ1 · PM1', -3]] }, itemAt(series, 1)] });
     await screen.findByRole('img');
     expect(plottedSeries()[0]).toMatchObject({ stack: 'total', data: [-3] });
     expect(plot.option?.xAxis).toMatchObject({ min: undefined, name: 's' });
@@ -104,7 +105,7 @@ describe('Frame stack and area options (#2737)', () => {
   it('keeps the signed axis when a percent fallback requests startAlign', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     mount({ stackMode: 'percent', reaggregation: 'sum', horizontal: { startAlign: true },
-      series: [{ ...series[0], points: [['EQ1 · PM1', -3]] }, series[1]] });
+      series: [{ ...itemAt(series, 0), points: [['EQ1 · PM1', -3]] }, itemAt(series, 1)] });
     await screen.findByRole('img');
     expect(plot.option?.xAxis).toMatchObject({ min: undefined, name: 's' });
     expect(plottedSeries().some(s => s.id?.startsWith('__spacer-'))).toBe(false);
@@ -114,7 +115,7 @@ describe('Frame stack and area options (#2737)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const user = userEvent.setup();
     const view = mount({ stackMode: 'percent', reaggregation: 'sum', visibleSeriesIds: ['a'],
-      series: [series[0], { ...series[1], points: [['EQ1 · PM1', -3]] }],
+      series: [itemAt(series, 0), { ...itemAt(series, 1), points: [['EQ1 · PM1', -3]] }],
       onVisibleSeriesChange: visibleSeriesIds => view.update({ visibleSeriesIds }) });
     await screen.findByRole('img');
     const liveStatus = () => view.container.querySelector('[aria-live="polite"][aria-atomic="true"]');
@@ -141,7 +142,7 @@ describe('Frame stack and area options (#2737)', () => {
     };
     expect(option.xAxis).toMatchObject({ min: 0, max: 100, name: '%' });
     expect(option.tooltip.valueFormatter(75)).toBe('75 %');
-    expect(option.series[0].label.formatter({ value: 75 })).toBe('75%');
+    expect(option.series[0]?.label.formatter({ value: 75 })).toBe('75%');
     expect(option.series.some(s => s.type === 'scatter')).toBe(false);
     expect(option.series.some(s => s.id?.startsWith('__spacer-') || s.markLine)).toBe(false);
     expect(within(table).getByRole('columnheader', { name: 'M1 (%)' })).toBeVisible();
@@ -161,12 +162,12 @@ describe('Frame stack and area options (#2737)', () => {
   });
 
   it('preserves default single-line fill and allows explicit fill choices', async () => {
-    const view = mount({ orientation: 'vertical', series: [series[0]] });
+    const view = mount({ orientation: 'vertical', series: [itemAt(series, 0)] });
     await screen.findByRole('img');
-    expect(plottedSeries()[0].areaStyle).toEqual({ opacity: 0.09 });
+    expect(plottedSeries()[0]?.areaStyle).toEqual({ opacity: 0.09 });
     view.update({ areaFill: false });
-    expect(plottedSeries()[0].areaStyle).toBeUndefined();
-    view.update({ areaFill: true, series: [series[0], { ...series[1], kind: 'bar' }] });
+    expect(itemAt(plottedSeries(), 0).areaStyle).toBeUndefined();
+    view.update({ areaFill: true, series: [itemAt(series, 0), { ...itemAt(series, 1), kind: 'bar' }] });
     expect(plottedSeries().slice(0, 2).map(s => s.areaStyle)).toEqual([{ opacity: 0.09 }, undefined]);
   });
 
@@ -176,7 +177,7 @@ describe('Frame stack and area options (#2737)', () => {
     const activate = vi.fn();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mount({ xType: 'time', orientation: 'vertical', stackMode: 'stack', reaggregation: 'sum',
-      series: [{ ...series[0], points: [[early, 2], [late, 3], [late, 9]] }, { ...series[1], points: [[late, 5], [early, null]] }],
+      series: [{ ...itemAt(series, 0), points: [[early, 2], [late, 3], [late, 9]] }, { ...itemAt(series, 1), points: [[late, 5], [early, null]] }],
       pointStatus: point => point.seriesId === 'b' || point.value === 3 ? status : undefined,
       pointActivation: { on: 'dblclick', onActivate: activate } });
     await screen.findByRole('img');
@@ -322,7 +323,7 @@ it('uses the empty category label in table and CSV based on displayed series onl
   expect(cells()).toEqual(['EQ2 · PM1', '—', '4']);
   expect(exportRow()).toEqual(['EQ2 · PM1', '', 4]);
 
-  view.update({ series: [series[0], { ...series[1], points: series[1].points.slice(0, -1) }] });
+  view.update({ series: [itemAt(series, 0), { ...itemAt(series, 1), points: itemAt(series, 1).points.slice(0, -1) }] });
   expect(cells()).toEqual(['EQ2 · PM1', emptyCategoryLabel, emptyCategoryLabel]);
   expect(exportRow()).toEqual(['EQ2 · PM1', emptyCategoryLabel, emptyCategoryLabel]);
   expect(within(screen.getByRole('group', { name: '범례' })).queryByText(emptyCategoryLabel)).toBeNull();

@@ -20,9 +20,7 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 
 ## gen-menu/ (`@ap/gen-menu`, `pnpm gen:menu`)
 
-- When you create a group folder, add its group line to `.github/CODEOWNERS` yourself; `repo-invariants` catches a missing line and a line pointing at a missing folder. The generator adds no sidebar group.
-- Never edit generator marker regions by hand.
-- Change the `--page-type` slots (`PAGE_SLOTS`) together with 06 §12.
+Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 ## sdk/ tools
 
@@ -36,6 +34,11 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 
 - Lists every site of nine patterns as `path:line` rows (jscpd clones, string-literal unions declared more than once, catches that return a default or swallow, Web Storage keys, `toLocale*` calls, files over 500 lines, ternaries nested three levels or deeper with a per-package count, functions with more than four parameters, functions over 300 lines) for the slice-close `review-quality` to cite (#2181). `--only <ids>`, `--json`, `--out <file>`.
 - The report runs by hand only, never in PR CI (#2181). Its unit test (`node --test tooling/scripts/quality-report.test.mjs`, no jscpd run, under a second) runs in the `ci.yml` static step, because every tracked node test must run in CI (`check-ci-lists.test.mjs`). A new pattern is one finder plus one `SECTIONS` row and its test.
+
+## scripts/hotspots.mjs (fix hotspots, #3747)
+
+- Writes `.agents/conductor/hotspots.json`: source files (the quality report's `isSourceFile`, plus CSS) that at least `MIN_FIXES` fix or revert commits touched in the 90 days before the ref's commit date, with their recent fix titles; renames carry a file's fixes to its new path. The engine's `review-plan.py` reads it for the tier floor and the reviewer's `Fix history` (`.agents/conductor/PROFILE.md` §Review). Only the lead regenerates it, at slice close; never hand-edit it.
+- `--report` prints the slice-close lists (hotspots without a covering rule, rules uncited for two releases). Its unit test runs in the `ci.yml` static step like the quality report's.
 
 ## changes/ (`pnpm menu:changelog`)
 

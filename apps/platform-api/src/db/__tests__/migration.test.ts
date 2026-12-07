@@ -407,8 +407,8 @@ describe('migrations directory', () => {
     expect(sql).not.toMatch(/DROP TABLE/i);
   });
 
-  it('#3441 migration 0151 installs SECURITY DEFINER knowledge.analyze_search_tables() for platform_app only', () => {
-    const sql = readFileSync(join(MIGRATIONS_DIR, '0151_analyze_search_tables.sql'), 'utf8');
+  it('#3441 migration 0153 installs SECURITY DEFINER knowledge.analyze_search_tables() for platform_app only', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, '0153_analyze_search_tables.sql'), 'utf8');
     expect(sql).toMatch(/CREATE FUNCTION knowledge\.analyze_search_tables\(\)/);
     expect(sql).toMatch(/SECURITY DEFINER/);
     expect(sql).toMatch(/SET search_path = pg_catalog, pg_temp/);
@@ -422,12 +422,12 @@ describe('migrations directory', () => {
     }
     const journal = JSON.parse(readFileSync(join(MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8'));
     expect(journal.entries).toContainEqual(
-      expect.objectContaining({ idx: 151, tag: '0151_analyze_search_tables' }),
+      expect.objectContaining({ idx: 153, tag: '0153_analyze_search_tables' }),
     );
   });
 
-  it('#3441 migration 0151 adds nullable backfill membership and grants the outbox writer column UPDATE', () => {
-    const sql = readFileSync(join(MIGRATIONS_DIR, '0151_analyze_search_tables.sql'), 'utf8');
+  it('#3441 migration 0153 adds nullable backfill membership and grants the outbox writer column UPDATE', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, '0153_analyze_search_tables.sql'), 'utf8');
     expect(sql).toMatch(/ALTER TABLE knowledge\.search_outbox ADD COLUMN backfill_generation integer;/);
     expect(sql).toMatch(/GRANT UPDATE \(backfill_generation\) ON knowledge\.search_outbox TO platform_app;/);
   });

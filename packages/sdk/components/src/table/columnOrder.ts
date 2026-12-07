@@ -12,7 +12,8 @@ export function effectiveOrder(declared: readonly string[], saved: readonly stri
     if (result.includes(id)) return;
     let at = 0;
     for (let i = index - 1; i >= 0; i -= 1) {
-      const found = result.indexOf(declared[i]);
+      const predecessor = declared[i];
+      const found = result.findIndex(candidate => candidate === predecessor);
       if (found >= 0) { at = found + 1; break; }
     }
     result.splice(at, 0, id);
@@ -42,7 +43,7 @@ export function groupedOrder(columns: readonly GroupedColumn[], saved: readonly 
 export function groupedPins(columns: readonly GroupedColumn[], left: readonly string[], order: readonly string[], visibility: Readonly<Record<string, boolean>>, hasSavedOrder: boolean): string[] {
   if (!columns.some(c => c.columnGroup?.length)) return pinnedInOrder(left, order, hasSavedOrder);
   const pinnedGroups = new Set(columns.filter(c => left.includes(c.id) && visibility[c.id] !== false).map(c => c.columnGroup?.[0]).filter(g => g !== undefined));
-  const expanded = columns.filter(c => c.columnGroup?.length ? pinnedGroups.has(c.columnGroup[0]) : left.includes(c.id)).map(c => c.id);
+  const expanded = columns.filter(c => { if (!c.columnGroup?.length) return left.includes(c.id); const group = c.columnGroup[0]; return group !== undefined && pinnedGroups.has(group); }).map(c => c.id);
   return groupedOrder(columns, order).filter(id => expanded.includes(id));
 }
 
@@ -53,7 +54,7 @@ export function pinnedInOrder(left: readonly string[], effective: readonly strin
 }
 
 /** Moves `id` to `toIndex` inside `group` (the group's current display sequence); the group's members keep to the slots they held in `effective`. */
-export function moveWithinGroup(effective: readonly string[], group: readonly string[], id: string, toIndex: number): string[] {
+export function moveWithinGroup(effective: readonly string[], group: readonly string[], id: string, toIndex: number): (string | undefined)[] {
   if (!group.includes(id)) return [...effective];
   const rest = group.filter(g => g !== id);
   const at = Math.max(0, Math.min(rest.length, toIndex));

@@ -298,7 +298,8 @@ describe('action column pinned right (ADR-0037)', () => {
     const button = await screen.findByRole('button', { name: 'r1 열기' });
     expect(actionCell()).toHaveStyle({ width: '72px', position: 'sticky' });
     button.focus();
-    for (const [viewport, action] of [[1128, 72], [1147, 72], [1148, 128]]) {
+    const cases: [number, number][] = [[1128, 72], [1147, 72], [1148, 128]];
+    for (const [viewport, action] of cases) {
       resize(viewport);
       expect(actionCell()).toHaveStyle({ width: `${action}px`, position: 'sticky' });
       expect(screen.getByRole('button', { name: 'r1 열기' })).toBe(button);

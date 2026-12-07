@@ -6,8 +6,8 @@ Workspace Settings owns workspace-level policy storage and its admin-only API. C
 
 ## Invariants
 
-- A missing row resolves to the documented defaults.
-- PATCH serializes through the singleton row and audits effective changes only.
+- **WSS-01** · `apps/platform-api/src/modules/workspace-settings/service.ts` · A missing row resolves to the documented defaults on GET · an unset workspace must behave like the default policy · check: `apps/platform-api/src/modules/workspace-settings/__tests__/workspace-settings.integration.test.ts`
+- **WSS-02** · `apps/platform-api/src/modules/workspace-settings/service.ts` · PATCH serializes through the singleton row and audits effective changes only; overlapping partial PATCHes each keep their disjoint metrics · one policy row must not be written concurrently, and a no-op leaves no audit · check: `apps/platform-api/src/modules/workspace-settings/__tests__/workspace-settings.integration.test.ts`
 - Policy consumer wiring belongs to its owning module and is out of scope here.
 
 ## Close-out Coverage contract (FO ADR-0067)

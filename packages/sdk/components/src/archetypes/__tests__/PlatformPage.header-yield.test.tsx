@@ -7,6 +7,7 @@ import { DataTrustIndicator } from '../../state/DataTrustIndicator';
 import { PlatformPage } from '../PlatformPage';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId, type PlatformAdapter, type Trust } from '@ap/contracts';
+import { itemAt } from '../../itemAt';
 
 const registry = createRegistry({
   spaces: [testSpace()],
@@ -318,7 +319,7 @@ describe('page header yield order (#303)', () => {
     headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const navigationRegistry = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [
-      ...registry.menus, { ...registry.menus[0], id: 'destination', path: '/destination', aliases: undefined, primary: false, navHidden: true },
+      ...registry.menus, { ...itemAt(registry.menus, 0), id: 'destination', path: '/destination', aliases: undefined, primary: false, navHidden: true },
     ] });
     function Pages() {
       const { pathname } = usePlatform();
