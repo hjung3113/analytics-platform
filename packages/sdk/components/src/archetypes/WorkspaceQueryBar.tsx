@@ -6,7 +6,7 @@ import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } fro
 import { COMPONENTS_MESSAGES } from '../messages';
 import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
-import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
+import { bindInlineEditorEscape, focusFirstEditorField, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
 
@@ -456,6 +456,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const pinLabel = m(pinned ? 'unpin' : 'pin');
   const compact = useCompactPageDensity();
   const pin = useRef<HTMLButtonElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
   const focusPin = useRef(false);
   const { host: localHost, adopt } = useMovableHost({ enabled: !extension, restoreFocus: shown });
   const [localEvents] = useState(() => new WeakSet<Event>());
@@ -508,7 +509,8 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>
       </span></PopoverAnchor>
-      <PopoverContent align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
+      <PopoverContent ref={popover} align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
+        onOpenAutoFocus={event => focusFirstEditorField(event, popover.current)}
         onInteractOutside={event => {
           if (event.defaultPrevented) return;
           const target = event.target;

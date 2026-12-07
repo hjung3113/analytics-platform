@@ -49,6 +49,28 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
 export type PageExtension = ReturnType<typeof usePageExtension>;
 
 /** Listen at the physical surface. The retained controls belong to a separate React portal. */
+/** Form controls the page editor opens on; a leading info tip or link is skipped because its tooltip would take the first Escape. */
+const EDITOR_FIELDS = 'input:not([type="hidden"]), select, textarea, [role="radio"], [role="checkbox"], [role="switch"], [role="combobox"], [role="slider"], [role="spinbutton"]';
+function firstEditorField(root: HTMLElement | null) {
+  return [...(root?.querySelectorAll<HTMLElement>(EDITOR_FIELDS) ?? [])].find(field => {
+    if (field.matches(':disabled, [aria-disabled="true"], [aria-hidden="true"]')) return false;
+    // A roving radio group keeps every radio at tabIndex -1 until it is entered; start on its checked radio.
+    if (field.getAttribute('role') !== 'radio') return field.tabIndex >= 0;
+    return field.getAttribute('aria-checked') === 'true' || !field.closest('[role="radiogroup"]')?.querySelector('[role="radio"][aria-checked="true"]');
+  });
+}
+
+/**
+ * Popover auto focus for a page editor: start on its first field instead of Radix's first tabbable, which can be an info tip
+ * whose focus-opened tooltip would take the first Escape and leave the editor open. Without a field the default applies.
+ */
+export function focusFirstEditorField(event: Event, root: HTMLElement | null) {
+  const field = firstEditorField(root);
+  if (!field) return;
+  event.preventDefault();
+  field.focus({ preventScroll: true });
+}
+
 export function bindInlineEditorEscape(node: HTMLElement | null, close: () => void) {
   if (!node) return;
   const onKeyDown = (event: KeyboardEvent) => {

@@ -5,7 +5,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated, useMovableHost } from '@ap/ui';
 import { WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { bindInlineEditorEscape, isInlineEditor, type PageExtension } from './usePageExtension';
+import { bindInlineEditorEscape, focusFirstEditorField, isInlineEditor, type PageExtension } from './usePageExtension';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { pageInsetX, useCompactPageDensity } from '../pageDensity';
 import { useCollapsePreference } from '../filters/useCollapsePreference';
@@ -62,6 +62,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const { collapsed: savedCollapsed, toggle, expandRef, collapseRef, liveText } = useCollapsePreference(`platform:page-head-collapsed:${menuId}`, summaryText, { defaultCollapsed: true, expandOnMount: issueCount > 0 });
   const collapsed = savedCollapsed && state === 'closed';
   const popoverTrigger = useRef<HTMLButtonElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
   const parameterTarget = workspace?.parameterTarget;
   const unpinnedState = parameterTarget ? 'popover' : 'retained';
   const closeInline = () => {
@@ -84,7 +85,8 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
       {issueCount > 0 && <span data-page-head-issues className="shrink-0 whitespace-nowrap font-medium text-text-danger-label">{t('pageIssuesCount', { count: issueCount })}</span>}
       <ChevronDown className="size-3.5 shrink-0" aria-hidden />
     </Button></PopoverTrigger>
-    <PopoverContent align="start" aria-label={m('workspacePageConditions')} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto break-keep"
+    <PopoverContent ref={popover} align="start" aria-label={m('workspacePageConditions')} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto break-keep"
+      onOpenAutoFocus={event => focusFirstEditorField(event, popover.current)}
       onInteractOutside={event => { if (extension.ownedEvents.has(event.detail.originalEvent)) event.preventDefault(); }}>
       <div ref={adoptBody} />
     </PopoverContent>
