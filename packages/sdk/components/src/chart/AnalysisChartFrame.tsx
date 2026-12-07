@@ -204,6 +204,8 @@ export type AnalysisChartHorizontalOptions = {
   minMax?: boolean;
   /** Requires a stacked category chart; otherwise ignored with a dev warning. `segment`: the short value inside each segment that fits; `total`: one total per row; `both`. Absent = no labels. */
   valueLabels?: ValueLabels;
+  /** Append the resolved axis unit to bar-end total labels when `valueLabels` is `total` or `both`. Defaults to false. */
+  totalUnit?: boolean;
 };
 
 type AnalysisChartOrientation =
@@ -511,7 +513,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rowPitch = horizontal && horizontalOptions?.rowPitch !== undefined ? clampRowPitch(horizontalOptions.rowPitch) : undefined;
   // The Frame's own click stays recognizable when the parent echoes the row and changes Context together.
   const [pointerRequest, setPointerRequest] = useState<string | null>(null);
-  const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels } = horizontalOptions ?? {};
+  const { startAlign: rawStartAlign, minMax: rawMinMax, valueLabels: rawValueLabels, totalUnit } = horizontalOptions ?? {};
   const rawRightAxis = verticalOptions?.rightAxis !== undefined; const rawHasRight = [...p.series, ...(p.compareSeries ?? [])].some(s => s.axis === 'right');
   const { categoryTopN: rawTopN } = p;
   const ranksValues = rawTopN?.sortBy !== 'original';
@@ -604,6 +606,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       rowFocus: rawRowPitch !== undefined || rawActive !== undefined || !!onActiveCategoryChange || !!revealActive,
       rowPitch: rawRowPitch, startAlign: rawStartAlign, minMax: rawMinMax, rowGroups: rawRowGroups,
       hideEmpty: rawHideEmpty, emptyCategoryLabel: rawEmptyLabel, itemTooltip: itemTooltipRequested, valueLabels: rawValueLabels,
+      totalUnit, unit: p.unit,
       unsupportedTopN, invalidTopN, blockedValueRanking, blockedOther, timeMismatch: timeStack?.mismatched,
       duplicateTime: timeStack?.duplicate, negativeShares, rawRightAxis, rawHasRight,
       fillMin: p.fillMin, legend: p.legend, controlledVisibility: p.visibleSeriesIds !== undefined,
@@ -860,20 +863,20 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const selectedPointText = useMemo(() => (selectedPointTextKey
     ? new Map<string, string>(JSON.parse(selectedPointTextKey) as [string, string][]) : undefined), [selectedPointTextKey]);
   const measuresRowLabels = !!rowGroups || (horizontal && rowPitch !== undefined && horizontalOptions?.rowLabelWidth === 'auto');
-  const fontGeneration = useChartFontGeneration({ enabled: measuresRowLabels });
+  const fontGeneration = useChartFontGeneration({ enabled: measuresRowLabels || !!(totalUnit && unit && plotTotals?.size) });
   const [rowAxisFontSize, setRowAxisFontSize] = useState<number>();
   const builtOption = useMemo<EChartsCoreOption>(() => {
     // A new chart instance replays the option: the lazy chunk and theme CSS may have settled since the tokens were last resolved.
     // A root `data-theme` change re-resolves them too (#2723).
     void instanceReady; void themeRevision; void fontGeneration;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText }),
       rowAxisFontSize,
       tooltipSeriesUnit: liveTooltipSeriesUnit,
       tooltipRowName: liveTooltipRowName,
       palette: resolveChartPalette(plotSeries),
     });
-  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, liveTooltipSeriesUnit, liveTooltipRowName, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
+  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, liveTooltipSeriesUnit, liveTooltipRowName, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
   useLayoutEffect(() => {
     if (!measuresRowLabels) return;
     const element = chart.current?.getDom?.();
@@ -1288,7 +1291,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const lockDockRange = docked && declaredPanel !== null && priorResult;
   const rangeLockReason = lockDockRange ? m('chartPreviousRangeLocked') : undefined;
   const rangeLockNote = rangeLockReason ? <span id={rangeLockReasonId} className="sr-only">{rangeLockReason}</span> : null;
-  const toolbar = <ChartInteractionToolbar compact={compactTools} reserveCorner={!docked && analysisSection !== null}
+  const toolbar = <ChartInteractionToolbar chartTitleId={titleId} compact={compactTools} reserveCorner={!docked && analysisSection !== null}
     dockToolsRevealed={dockPaneEngaged}
     dockLayoutActions={docked ? dockLayoutActions : undefined}
     dockMaximize={docked ? <div ref={setDockMaximize} className="flex empty:hidden" /> : undefined}

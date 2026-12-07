@@ -71,7 +71,7 @@ function spans(bounds: Bound[], part: 'upper' | 'lower' | 'band'): Span[] {
 }
 function categoryGroups(groups: ChartRowGroups, order: readonly string[], takenSeriesIds: Set<string>): CustomSeriesOption {
   const runs = rowGroupRuns(groups, order);
-  const font = chartGroupFont();
+  const font = chartGroupFont('sans-serif');
   const theme = chartTheme();
   const data = runs.map(run => ({
     ...labelDatum([run.start, run.end], { name: run.group, header: groups.header }),

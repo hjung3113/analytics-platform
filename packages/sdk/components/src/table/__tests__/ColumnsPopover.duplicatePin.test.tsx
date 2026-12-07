@@ -25,8 +25,8 @@ let restore: () => void;
 beforeEach(() => { restore = stubCompactTableGeometry(800); vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-describe('ColumnsPopover move with a duplicate saved pin (#3712 recheck C1)', () => {
-  it('fails the move the way main does instead of saving a silently repaired order', async () => {
+describe('ColumnsPopover move with a duplicate saved pin (#3705)', () => {
+  it('moves a column after reading duplicate saved pins and saves the repaired order', async () => {
     localStorage.setItem('platform:columns:v1:pin-user:dup-pin', JSON.stringify({ sizing: {}, visibility: {}, pinning: { left: ['a', 'b', 'a'], right: [] }, order: [] }));
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
       <PlatformDataTable title="Pins" ariaLabel="pin table" columns={columns} rows={rows} getRowId={row => row.id} preferenceKey="dup-pin" height={300} />
@@ -44,7 +44,7 @@ describe('ColumnsPopover move with a duplicate saved pin (#3712 recheck C1)', ()
     } finally {
       window.removeEventListener('error', onError);
     }
-    expect(errors.some(error => error instanceof TypeError)).toBe(true);
-    expect(JSON.parse(localStorage.getItem('platform:columns:v1:pin-user:dup-pin') ?? '{}').order).toEqual([]);
+    expect.soft(errors).toEqual([]);
+    expect(JSON.parse(localStorage.getItem('platform:columns:v1:pin-user:dup-pin') ?? '{}')).toMatchObject({ order: ['b', 'a', 'c'], pinning: { left: ['a', 'b'], right: [] } });
   });
 });

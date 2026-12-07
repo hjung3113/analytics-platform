@@ -151,7 +151,7 @@ it('shows a titled zoom-only header with the legend below the title and working 
   ['조작 방법', '확대', '축소', '확대 초기화'].forEach((name, index) => {
     expect(buttons[index]).toHaveAccessibleName(name);
   });
-  expect(screen.queryByRole('button', { name: '더보기' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /(?:^| )더보기$/ })).toBeNull();
   expect(screen.queryByRole('region', { name: '선택 요약' })).toBeNull();
 
   const zoom = () => (plot.option as { dataZoom: { start: number; end: number }[] }).dataZoom[0];

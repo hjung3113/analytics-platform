@@ -23,3 +23,14 @@ it('reports independent warnings in order for incompatible axis, stack and Top N
   expect(warnings.find(warning => warning.id === 'stackModeNonAdditive')?.message)
     .toBe('stackMode="percent" requires additive reaggregation="sum"; drawing unstacked series.');
 });
+
+it.each([
+  { valueLabels: undefined, unit: 's', stacked: true, expected: ['totalUnit'] },
+  { valueLabels: 'segment', unit: 's', stacked: true, expected: ['totalUnit'] },
+  { valueLabels: 'both', unit: 's', stacked: true, expected: [] },
+  { valueLabels: 'segment', unit: '', stacked: true, expected: [] },
+  { valueLabels: 'segment', unit: 's', stacked: false, expected: ['valueLabels'] },
+] as const)('diagnoses totalUnit with $valueLabels labels, unit "$unit", stacked=$stacked', ({ valueLabels, unit, stacked, expected }) => {
+  const warnings = chartFrameWarnings({ xType: 'category', horizontal: true, stacked, reaggregation: 'sum', mayClientSum: true, valueLabels, unit, totalUnit: true });
+  expect(warnings.map(warning => warning.id)).toEqual(expected);
+});

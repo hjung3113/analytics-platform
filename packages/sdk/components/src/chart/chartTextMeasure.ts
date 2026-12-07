@@ -4,6 +4,7 @@ export type ChartTextFont = {
   fontFamily: string;
   fontSize: number;
   fontWeight: number | 'bold';
+  fontStyle?: 'normal' | 'italic' | 'oblique';
 };
 
 type TextMeasurer = (text: string, font: string) => number;
@@ -101,12 +102,13 @@ export function setChartTextMeasurer(measurer: TextMeasurer | undefined): void {
 }
 
 /** Width in CSS pixels of the text in the font used by its drawing style. */
-export function measureChartText(text: string, { fontFamily, fontSize, fontWeight }: ChartTextFont): number {
+export function measureChartText(text: string, { fontFamily, fontSize, fontWeight, fontStyle }: ChartTextFont): number {
   if (!text) return 0;
   const doc = typeof document === 'undefined' ? undefined : document;
   // Without a FontFaceSet, widths cannot be invalidated when web fonts change.
   const fonts = doc?.fonts;
-  const font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+  const style = fontStyle ? `${fontStyle} ` : '';
+  const font = `${style}${fontWeight} ${fontSize}px ${fontFamily}`;
   const key = `${font}\u0000${text}`;
   const settled = fonts?.status === 'loaded';
   const cached = settled && listeners.size > 0 ? cache.get(key) : undefined;

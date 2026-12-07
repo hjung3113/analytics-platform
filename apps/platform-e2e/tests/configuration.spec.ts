@@ -182,7 +182,7 @@ test.describe('Configuration', () => {
     await expect(workspace.locator('[data-dock-row-separator="0"]')).toBeVisible();
 
     await workspace.getByRole('tab', { name: '설정값 추세', exact: true }).press('Shift+F10');
-    const more = page.getByRole('dialog', { name: '더보기', exact: true });
+    const more = page.getByRole('dialog', { name: '설비별 값 더보기 메뉴', exact: true });
     await more.getByRole('group', { name: '배치', exact: true }).getByRole('button', { name: '숨기기', exact: true }).click();
     await expect(trend).toHaveCount(0);
     await grid(page).locator('[data-matrix-row="cfg-000001"] [data-matrix-column=":identity"]').dblclick();

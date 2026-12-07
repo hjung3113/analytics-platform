@@ -443,12 +443,12 @@ describe('toolbar speaks the UI language (#302, #297)', () => {
   it('labels the chart actions and the popover terms in Korean in Korean mode', async () => {
     mount(fixture().adapter, on);
     const toolbar = await screen.findByRole('toolbar', { name: '차트 동작' });
-    for (const name of ['확대', '구간 선택', '초기화', '비교', '주석', '내보내기', '더보기']) {
+    for (const name of ['확대', '구간 선택', '초기화', '비교', '주석', '내보내기', 'Chart 더보기']) {
       expect(within(toolbar).getByRole('button', { name })).toBeTruthy();
     }
     // No selection yet: the annotate hint names the Brush action in Korean too.
     expect(within(toolbar).getByRole('button', { name: '주석' })).toHaveAttribute('title', '구간 선택으로 구간을 먼저 선택하세요');
-    fireEvent.click(within(toolbar).getByRole('button', { name: '더보기' }));
+    fireEvent.click(within(toolbar).getByRole('button', { name: / 더보기$/ }));
     expect(await screen.findByText(/확대·구간 선택·시리즈 표시·비교는/)).toBeTruthy();
     // The last sentence follows the same vocabulary as the toolbar (초기화), never the English term.
     expect(await screen.findByText(/초기화 후에도 유지됩니다/)).toBeTruthy();
@@ -470,7 +470,7 @@ describe('chart card sizing and toolbar wrapping (#297 FIX1 UX)', () => {
     const tail = toolbar.querySelector('[data-chart-toolbar-tail]') as HTMLElement;
     expect(tail).toBeTruthy();
     expect(within(tail).getByRole('button', { name: '내보내기' })).toBeTruthy();
-    expect(within(tail).getByRole('button', { name: '더보기' })).toBeTruthy();
+    expect(within(tail).getByRole('button', { name: / 더보기$/ })).toBeTruthy();
     // The core action row wraps in source order ahead of the bundled tail.
     const front = tail.previousElementSibling as HTMLElement;
     expect(front.className).toContain('flex-wrap');
@@ -1308,9 +1308,9 @@ it('reveals compact string descriptions on keyboard focus and retains version an
   expect(screen.getByRole('button', { name: '차트 설명' })).toHaveFocus();
   expect(await screen.findByRole('tooltip')).toHaveTextContent('String details');
   expect(screen.getByText(/Metric|지표 버전/)).toBeVisible();
-  for (const name of ['비교', '주석', '내보내기', '더보기', '구간 선택']) expect(screen.getByRole('button', { name })).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-  expect(within(screen.getByRole('dialog', { name: '더보기' })).getByRole('button', { name: 'Custom action' })).toBeVisible();
+  for (const name of ['비교', '주석', '내보내기', / 더보기$/, '구간 선택']) expect(screen.getByRole('button', { name })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
+  expect(within(screen.getByRole('dialog', { name: / 더보기 메뉴$/ })).getByRole('button', { name: 'Custom action' })).toBeVisible();
 });
 it('keeps compare, hidden series, brush selection, annotation draft and focus across size changes', async () => {
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
@@ -1353,8 +1353,8 @@ it('keeps a focused frame action and consumer actions mounted across size change
   const action = screen.getByRole('button', { name: 'Selected custom' }); action.focus();
   view.rerender(sizedFrame({ ...props, size: 'compact' }));
   expect(action).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-  expect(within(screen.getByRole('dialog', { name: '더보기' })).getByRole('button', { name: 'Custom' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
+  expect(within(screen.getByRole('dialog', { name: / 더보기 메뉴$/ })).getByRole('button', { name: 'Custom' })).toBeVisible();
 });
 
 

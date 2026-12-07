@@ -331,6 +331,8 @@ export const COMPONENTS_MESSAGES = {
   chartAnnotatePickScope: { ko: '주석은 사이트(Scope)를 선택한 뒤 남길 수 있습니다', en: 'Pick a site (Scope) to annotate' },
   chartAnnotateBrushFirst: { ko: '구간 선택으로 구간을 먼저 선택하세요', en: 'Brush a range first' },
   chartMore: { ko: '더보기', en: 'More' },
+  chartMoreFor: { ko: '{title} 더보기', en: 'More for {title}' },
+  chartMoreDialogFor: { ko: '{title} 더보기 메뉴', en: 'More actions for {title}' },
   chartHideDataTable: { ko: '데이터 표 숨기기', en: 'Hide data table' },
   chartShowSameDataTable: { ko: '같은 데이터를 표로 보기', en: 'Show same data as table' },
   chartLocalStateNote: {

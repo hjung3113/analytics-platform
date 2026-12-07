@@ -26,7 +26,7 @@ describe('Panel chart chrome', () => {
   it('keeps the Frame primary actions in one icon row and secondary actions in More with visible legends', () => {
     mount();
     const toolbar = screen.getByRole('toolbar', { name: '차트 동작' });
-    for (const name of ['확대', '구간 선택', '초기화', '주석', '표로 보기', '내보내기', '더보기']) {
+    for (const name of ['확대', '구간 선택', '초기화', '주석', '표로 보기', '내보내기', 'Chart 더보기']) {
       const button = within(toolbar).getByRole('button', { name });
       expect(button.textContent).toBe('');
       expect(button).toHaveAttribute('title');
@@ -36,7 +36,7 @@ describe('Panel chart chrome', () => {
     expect(within(toolbar).getByRole('button', { name: '내보내기' })).toBeVisible();
     expect(screen.getByRole('group', { name: '범례' })).toBeVisible();
     expect(screen.queryByRole('region', { name: '선택 요약' })).toBeNull();
-    fireEvent.click(within(toolbar).getByRole('button', { name: '더보기' }));
+    fireEvent.click(within(toolbar).getByRole('button', { name: / 더보기$/ }));
     const more = screen.getByRole('dialog');
     expect(within(more).queryByRole('button', { name: '내보내기' })).toBeNull();
     expect(within(more).queryByRole('button', { name: '표로 보기' })).toBeNull();
@@ -52,8 +52,8 @@ describe('Panel chart chrome', () => {
     const tail = toolbar.querySelector<HTMLElement>('[data-chart-toolbar-tail]')!;
     expect(within(tail).getByRole('button', { name: '표로 보기' })).toBeVisible();
     expect(within(tail).getByRole('button', { name: '내보내기' })).toBeVisible();
-    fireEvent.click(within(tail).getByRole('button', { name: '더보기' }));
-    const more = screen.getByRole('dialog', { name: '더보기' });
+    fireEvent.click(within(tail).getByRole('button', { name: / 더보기$/ }));
+    const more = screen.getByRole('dialog', { name: / 더보기 메뉴$/ });
     expect(within(more).getByText(/^확대·구간 선택/).parentElement).toHaveClass('flex-col');
     expect(within(more).queryByRole('button', { name: '표로 보기' })).toBeNull();
   });
@@ -67,7 +67,7 @@ describe('Panel chart chrome', () => {
     expect(start.parentElement).toBe(tools.parentElement);
     expect(start.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole('button', { name: '차트 설명' }).compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(within(tools).getByRole('button', { name: '더보기' }));
+    fireEvent.click(within(tools).getByRole('button', { name: / 더보기$/ }));
     expect(within(screen.getByRole('dialog')).queryByRole('button', { name: '정렬: 원래 순서' })).toBeNull();
     expect(screen.getAllByRole('button', { name: '정렬: 원래 순서' })).toHaveLength(1);
     cleanup();
@@ -127,8 +127,8 @@ describe('Panel chart chrome', () => {
     const legend = screen.getByRole('group', { name: '범례' });
     expect(legend).toHaveTextContent('현재 기간');
     expect(legend).toHaveTextContent('이전 기간');
-    fireEvent.click(within(toolbar).getByRole('button', { name: '더보기' }));
-    const more = screen.getByRole('dialog', { name: '더보기' });
+    fireEvent.click(within(toolbar).getByRole('button', { name: / 더보기$/ }));
+    const more = screen.getByRole('dialog', { name: / 더보기 메뉴$/ });
     expect(within(more).queryByRole('group', { name: '범례' })).toBeNull();
     expect(within(more).queryByRole('button', { name: '1시간' })).toBeNull();
     fireEvent.keyDown(more, { key: 'Escape' });
@@ -167,7 +167,7 @@ describe('Panel chart chrome', () => {
   it('keeps keyboard point activation in More and series toggles beside the plot', async () => {
     const onActivate = vi.fn();
     mount(<AnalysisChartFrame chartId="point" title="Point" unit="s" xType="category" series={series} size="fill" pointActivation={{ on: 'click', onActivate }} />);
-    fireEvent.click(screen.getByRole('button', { name: '더보기' }));
+    fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
     const more = screen.getByRole('dialog');
     fireEvent.change(within(more).getByRole('combobox', { name: '차트 지점 선택' }), { target: { value: JSON.stringify(['s', 'B']) } });
     fireEvent.click(within(more).getByRole('button', { name: '선택 지점 실행' }));

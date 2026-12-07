@@ -442,7 +442,7 @@ it('points More help at the Next Analysis row when enabled', async () => {
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
   setChart();
   await screen.findByRole('img');
-  fireEvent.click(screen.getByRole('button', { name: '더보기' }));
+  fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
   expect(screen.getByText(/다음 분석.*조건으로/)).toBeTruthy();
 });
 
