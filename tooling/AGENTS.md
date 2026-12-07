@@ -39,7 +39,7 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 
 ## scripts/menu-spec-status.mjs (`pnpm menu:status <spec.md>`)
 
-- Checks menu specs against the format in [menu dev flow §4](../docs/design/menu-dev-flow.md#4-메뉴-명세-형식) and prints the next stage in one line per spec (exit 0 = well-formed, 1 = format error, 2 = usage, unreadable file or no spec found). `--all` checks every `menus/*/*/docs/*.md` with a «메뉴: `<id>`» line. A format rule changes in that section and here together, with one `--self-test` case per rule (the self-test also spawns the CLI for its exit statuses).
+- Checks menu specs against the format in [menu dev flow §4](../docs/design/menu-dev-flow.md#4-메뉴-명세-형식) and prints the next stage in one line per spec (exit 0 = well-formed, 1 = format error, 2 = usage, unreadable file or no spec found). `--all` checks every `menus/*/*/docs/*.md` with a «메뉴:» line (any value, so a broken value is reported, not skipped). A format rule changes in that section and here together, with one `--self-test` case per rule (the self-test also spawns the CLI for its exit statuses).
 - CI runs `--self-test` and `--all` in the `platform-static` pre-install steps, so a docs-only PR that edits a spec is checked too.
 
 ## changes/ (`pnpm menu:changelog`)

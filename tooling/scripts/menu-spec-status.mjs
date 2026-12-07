@@ -37,7 +37,8 @@ const TRAILING_DATE = /\s*\(\d{4}-\d{2}-\d{2}\b[^)]*\)\s*$/;
 /** Where an owner decision is recorded when its words were not kept: a link, an ADR or an issue, leading the value. */
 const RECORD = /^(\[[^\]]+\]\(|ADR-\d{4}|#\d+)/;
 /** A spec is a menus/<system>/<group>/docs/*.md file with this header line; those folders hold other design docs too. */
-const SPEC_HEADER = /^메뉴:\s*`[^`]*`\s*$/m;
+// Discovery takes any «메뉴:» line, so a spec whose value lost its backticks is still found and checkSpec reports the value.
+const SPEC_HEADER = /^메뉴:/m;
 /** Why a source value is malformed, or null. */
 function sourceError(kind, value) {
   if (!value.trim()) return `${kind}: is empty`;
@@ -269,7 +270,7 @@ function main(args) {
   if (args.length === 1 && args[0] === '--self-test') return selfTest();
   if (args.length === 1 && args[0] === '--all') {
     const specs = findSpecs(process.cwd());
-    if (specs.length === 0) { console.error('--all: no spec (a menus/*/*/docs/*.md file with a «메뉴: `<id>`» line) under the current directory'); return 2; }
+    if (specs.length === 0) { console.error('--all: no spec (a menus/*/*/docs/*.md file with a «메뉴:» line) under the current directory'); return 2; }
     return run(specs.map((path) => relative(process.cwd(), path)));
   }
   if (args.length === 0 || args.some((arg) => arg.startsWith('-'))) {
@@ -389,6 +390,9 @@ function selfTest() {
     checks.push(['cli --all with a good spec', cli(['--all']) === 0, 'expected exit 0']);
     writeFileSync(join(docs, 'y-menu.md'), spec({ 1: '- **Q1** 질문' }));
     checks.push(['cli --all with a bad spec', cli(['--all']) === 1, 'expected exit 1']);
+    // A spec whose 메뉴 line lost its backticks must still be found and fail, not drop out of CI.
+    writeFileSync(join(docs, 'y-menu.md'), spec().replace(/^메뉴: `x-menu`$/m, '메뉴: y-menu'));
+    checks.push(['cli --all with a broken 메뉴 line', cli(['--all']) === 1, 'expected exit 1']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
