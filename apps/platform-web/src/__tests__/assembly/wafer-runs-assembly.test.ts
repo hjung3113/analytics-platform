@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { createRegistry } from '@ap/kernel';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createAssembly as createMockAssembly } from '#platform-assembly';
 import { createAssembly as createHttpAssembly } from '../../real/http-assembly';
@@ -18,6 +19,13 @@ describe('Wafer run count assembly', () => {
     const registry = createRegistry(declarations);
     expect(registry.matchRoute('/mars/wafer-run-count')?.menu.id).toBe(available ? 'wafer-run-count' : undefined);
     expect(registry.groups.some(group => group.id === 'waferRuns')).toBe(available);
+  });
+
+  // The menu list imports every menu package; through the mock assembly it would put every menu page into the assembly type check
+  // (typecheck-assembly, 1,499 → 2,587 files). The assembly says it carries the mock-only menus, and the app picks the declarations.
+  it('keeps the app menu list out of the mock assembly import graph', () => {
+    const source = readFileSync(new URL('../../dev/mock-assembly.tsx', import.meta.url), 'utf8');
+    expect(source).not.toMatch(/from '\.\.\/menus'/);
   });
 });
 

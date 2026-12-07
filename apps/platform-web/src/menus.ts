@@ -200,11 +200,8 @@ export const declarations: CreateRegistryInput = { spaces: SPACES, groups: GROUP
 
 const MOCK_ONLY_GROUPS = new Set<GroupDef['id']>(waferRuns.map(menu => menu.group));
 
-export const mockOnlyDeclarations = {
-  groups: GROUPS.filter(group => MOCK_ONLY_GROUPS.has(group.id)),
-  menus: declarations.menus.filter(menu => MOCK_ONLY_GROUPS.has(menu.group)),
-};
-export const mockOnlyMenuIds: ReadonlySet<string> = new Set(mockOnlyDeclarations.menus.map(menu => menu.id));
+/** Menus only the mock assembly serves: the real server has no data for them. */
+export const mockOnlyMenuIds: ReadonlySet<string> = new Set(declarations.menus.filter(menu => MOCK_ONLY_GROUPS.has(menu.group)).map(menu => menu.id));
 
 /** Default Host declarations and the input to the real-server declaration snapshot. */
 export const realDeclarations: CreateRegistryInput = {
@@ -213,8 +210,9 @@ export const realDeclarations: CreateRegistryInput = {
   menus: declarations.menus.filter(menu => !mockOnlyMenuIds.has(menu.id)),
 };
 
-export function startupDeclarations(assembly: Pick<CreateAssembly, 'configureDeclarations'>): CreateRegistryInput {
-  return assembly.configureDeclarations?.(realDeclarations) ?? realDeclarations;
+export function startupDeclarations(assembly: Pick<CreateAssembly, 'configureDeclarations' | 'includesMockOnlyMenus'>): CreateRegistryInput {
+  const base = assembly.includesMockOnlyMenus ? declarations : realDeclarations;
+  return assembly.configureDeclarations?.(base) ?? base;
 }
 
 /** Full Registry for tests and mock consumers that build outside the Host. */

@@ -1,5 +1,4 @@
 import { EQUIPMENT_AXES } from '../equipmentAxes';
-import { mockOnlyDeclarations } from '../menus';
 // <gen:menu-mock-imports>
 import { analyticsMock } from '@ap/menu-analytics/mock';
 import { equipmentMock } from '@ap/menu-equipment/mock';
@@ -188,14 +187,14 @@ function configurationLendingDenialEnabled() {
   catch { return false; /* The optional fixture is unavailable if browser storage is blocked. */ }
 }
 
+/** The Host starts this assembly with the mock-only sample menus (`startupDeclarations`), which only this assembly serves. */
+createAssembly.includesMockOnlyMenus = true;
+
 createAssembly.configureDeclarations = input => {
-  const menus = [...input.menus, ...mockOnlyDeclarations.menus];
-  const groups = [...input.groups, ...mockOnlyDeclarations.groups];
-  if (!configurationLendingDenialEnabled()) return { ...input, groups, menus };
+  if (!configurationLendingDenialEnabled()) return input;
   return {
     ...input,
-    groups,
-    menus: menus.map(menu => menu.id === 'hw-time'
+    menus: input.menus.map(menu => menu.id === 'hw-time'
       ? { ...menu, additionalPermissions: [...(menu.additionalPermissions ?? []), 'console:access'] }
       : menu),
   };
