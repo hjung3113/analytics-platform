@@ -360,26 +360,26 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     const first = await backfillStep(dbHandle.db, ws, 2);
     expect(first).toEqual({ state: 'running', enqueued: 2 });
     // "Interrupted": the next call resumes from the stored position (same code path as a restart).
-    const rest = await backfillWorkspace(dbHandle.db, ws, 2);
+    const rest = await backfillWorkspace(dbHandle.db, { workspaceId: ws, batchSize: 2 });
     expect(rest).toEqual({ state: 'done', enqueued: 3 });
     const status = await dbHandle.db.transaction((tx) => searchIndexStatus(tx, ws));
     expect(status.backfill).toMatchObject({ state: 'done', done: 5, total: 5 });
     expect(await rows(`select distinct item_id from knowledge.search_outbox where workspace_id = $1 and reason = 'reindex'`, [ws])).toHaveLength(5);
     expect((await backfillStep(dbHandle.db, ws, 2)).enqueued).toBe(0); // a finished run does nothing
-    expect(await backfillWorkspace(dbHandle.db, emptyWs)).toEqual({ state: 'done', enqueued: 0 });
+    expect(await backfillWorkspace(dbHandle.db, { workspaceId: emptyWs })).toEqual({ state: 'done', enqueued: 0 });
     expect((await dbHandle.db.transaction((tx) => searchIndexStatus(tx, emptyWs))).backfill).toMatchObject({ state: 'done', done: 0, total: 0 });
   });
 
   it('builds a new generation next to the active one, switches with one UPDATE, rolls back, and purges the retired one', async () => {
     const item = await newItem(ws, actorId, modelId, `${TAG} generations`);
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await docsOf(item)).map((d) => d.index_generation)).toEqual([1]);
     expect(await switchGeneration(dbHandle.db, ws)).toEqual({ ok: false, reason: 'not_building' });
     expect((await startReindex(dbHandle.db, ws)).ok).toBe(true);
     expect(await startReindex(dbHandle.db, ws)).toEqual({ ok: false, reason: 'already_building' });
     expect(await switchGeneration(dbHandle.db, ws)).toEqual({ ok: false, reason: 'not_ready' }); // backfill not run yet
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await docsOf(item)).map((d) => d.index_generation)).toEqual([1, 2]); // the consumer keeps both in step
     const switched = await switchGeneration(dbHandle.db, ws);
@@ -399,14 +399,14 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
 
   it.each([false, true])('restarts an abandoned generation after rollback and archive (abandoned documents purged: %s)', async (purge) => {
     const item = await newItem(ws, actorId, modelId, `${TAG} abandoned build`);
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await startReindex(dbHandle.db, ws)).ok).toBe(true);
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect(await switchGeneration(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { activeGeneration: 2 } });
     expect(await startReindex(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { buildingGeneration: 3 } });
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await docsOf(item)).map((d) => d.index_generation)).toEqual([1, 2, 3]);
     expect(await rollbackGeneration(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { activeGeneration: 1, previousGeneration: 2, buildingGeneration: null } });
@@ -420,7 +420,7 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     }
     // The allocation watermark must survive rollback and document retention alike.
     expect(await startReindex(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { buildingGeneration: 4 } });
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     const switched = await switchGeneration(dbHandle.db, ws);
     expect(switched.ok).toBe(true);
@@ -500,7 +500,7 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
       await blocker.query('lock table knowledge.search_document in share update exclusive mode');
       const lockHoldMs = 2500;
       const expired = delay(lockHoldMs, 'still_waiting' as const, { signal: deadline.signal });
-      refresh = analyzeSearchTables(dbHandle.db, 'search_backfill', { warn: () => undefined });
+      refresh = analyzeSearchTables(dbHandle.db, { source: 'search_backfill', log: { warn: () => undefined } });
       expect(await Promise.race([refresh, expired])).toBe(true);
       await expect.poll(() => lastAnalyze('knowledge_item')).toBeGreaterThan(before);
     } finally {
@@ -561,7 +561,7 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
 
     await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
     for (let i = 0; i < 6; i += 1) await newItem(ws, actorId, modelId, `${TAG} analyze bulk ${i}`);
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
 
     const gen1Write = toDate((await rows(`select max(indexed_at) as ts from knowledge.search_document where workspace_id = $1`, [ws]))[0]?.ts as Date | string | null);
@@ -585,7 +585,7 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
 
     // A reindex generation switch also leaves fresh statistics after the new generation's writes.
     expect((await startReindex(dbHandle.db, ws)).ok).toBe(true);
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await switchGeneration(dbHandle.db, ws)).ok).toBe(true);
     const gen2Write = toDate((await rows(`select max(indexed_at) as ts from knowledge.search_document where workspace_id = $1 and index_generation = 2`, [ws]))[0]?.ts as Date | string | null);

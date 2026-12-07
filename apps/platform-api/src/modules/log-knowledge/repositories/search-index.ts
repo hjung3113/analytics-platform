@@ -233,7 +233,7 @@ export async function drainBatch(db: Db, options: DrainOptions = {}): Promise<Dr
     return { result: batchResult, drainedGenerations };
   });
   if (drainedGenerations.size > 0) {
-    await analyzeSearchTables(db, 'search_backfill', options.log, (tx) => anyBackfillGenerationDrained(tx, drainedGenerations));
+    await analyzeSearchTables(db, { source: 'search_backfill', log: options.log, shouldAnalyze: (tx) => anyBackfillGenerationDrained(tx, drainedGenerations) });
   }
   return result;
 }
@@ -316,13 +316,16 @@ export async function backfillStep(db: Db, workspaceId: string, batchSize = BACK
   });
   // Exact-multiple case: if the drain already finished every enqueued row before this trailing empty page closed the run, refresh stats now.
   if (closedGeneration !== null) {
-    await analyzeSearchTables(db, 'search_backfill', log, (tx) => anyBackfillGenerationDrained(tx, new Map([[workspaceId, closedGeneration]])));
+    await analyzeSearchTables(db, { source: 'search_backfill', log, shouldAnalyze: (tx) => anyBackfillGenerationDrained(tx, new Map([[workspaceId, closedGeneration]])) });
   }
   return step;
 }
 
+/** One backfill pass resumes where it stopped; a pass gives up after this many batches. */
+const BACKFILL_MAX_STEPS = 10_000;
+
 /** Runs `backfillStep` until the workspace's run is done (or `maxSteps` batches were taken: the next run resumes). */
-export async function backfillWorkspace(db: Db, workspaceId: string, batchSize = BACKFILL_BATCH, maxSteps = 10_000, log?: AnalyzeLog): Promise<BackfillStep> {
+export async function backfillWorkspace(db: Db, { workspaceId, batchSize = BACKFILL_BATCH, maxSteps = BACKFILL_MAX_STEPS, log }: { workspaceId: string; batchSize?: number | undefined; maxSteps?: number | undefined; log?: AnalyzeLog | undefined }): Promise<BackfillStep> {
   let last: BackfillStep = { state: 'running', enqueued: 0 };
   let total = 0;
   for (let i = 0; i < maxSteps; i++) {
@@ -387,7 +390,7 @@ export async function switchGeneration(db: Db, workspaceId: string, log?: Analyz
       WHERE workspace_id = ${workspaceId}`);
     return { ok: true as const, pointer: await readPointer(tx, workspaceId) };
   });
-  if (outcome.ok) await analyzeSearchTables(db, 'search_generation_switch', log);
+  if (outcome.ok) await analyzeSearchTables(db, { source: 'search_generation_switch', log });
   return outcome;
 }
 
