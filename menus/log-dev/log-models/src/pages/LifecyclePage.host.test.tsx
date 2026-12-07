@@ -1331,6 +1331,8 @@ describe('validation requests: 0 rows (#3728)', () => {
     expect(document.body.textContent).not.toContain('조건을 바꿔');
     expect(buttonsNamed('필터 해제')).toHaveLength(0);
     expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(1);
+    // The guidance takes the whole action row, so the table's trace-number line wraps below it instead of floating beside it.
+    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')[0]!.parentElement!.className).toContain('w-full');
     // The same button node survives loading → 0 rows: an open filter popover would otherwise close and drop keyboard focus.
     expect(filterButton()[0]).toBe(filters);
     expect(filters.closest('[data-table-page-controls]')).toBeTruthy();

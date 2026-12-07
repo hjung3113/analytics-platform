@@ -80,6 +80,8 @@ it('names the header jump by its action in every state, an empty issue list incl
   setup({ reads: { validationIssues: () => page([]) } });
   const jump = screen.getByRole('button', { name: '사람 등록 항목으로 이동' });
   expect(jump).toHaveTextContent(/^사람 등록 항목으로 이동$/);
+  // A real bordered button like the other header actions, not text-like ghost chrome.
+  expect(jump.className).toContain('border-border-subtle');
   expect(screen.getByText('사람 등록 항목 없음')).toBeVisible();
 });
 it('moves keyboard focus to the issue table from the header', async () => {
