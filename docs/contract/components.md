@@ -351,11 +351,15 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 ### StatusChangeControl (Decided, #3763)
 
-`@ap/components`의 `StatusChangeControl`은 현재 상태를 `StatusBadge`로 표시한다. 변경할 수 있을 때 `상태 변경` 버튼을 누르면 배지 아래에 단일 선택 폼이 열린다. 대상이 없거나 `disabled`이면 버튼을 숨기고, `disabledReason`을 전달하면 비활성 사유를 표시한다.
+`@ap/components`의 `StatusChangeControl`은 현재 상태를 `StatusBadge`로 표시한다. 변경할 수 있을 때 `상태 변경` 버튼을 누르면 배지 아래에 단일 선택 폼이 열린다. 대상이 없거나 `disabled`이면 버튼을 숨긴다. 비활성 사유는 `disabled=true`이고 `disabledReason`을 전달했을 때만 표시한다.
 
-메뉴가 대상별 `id`, `label`, `tone`, `needsReason`, 추가 필드와 `onSubmit` 명령을 선언한다. 폼에는 선언한 대상만 표시되며 선택한 대상의 라벨이 제출 버튼에 쓰인다. `renderFields`는 해당 대상의 `values`, `setValue`, `errors`, `disabled`로 필드를 연결한다. 메뉴는 `FormField` 등을 사용해 오류를 입력에 연결한다. `reason` 키는 컨트롤의 `DecisionReasonField`가 소유하며 `needsReason`일 때 [의사결정 규칙](../../packages/sdk/ui/docs/decision-rules.md#judgment)에 따라 필수다. 대상 변경 시 초안을 비운다. 같은 화면에서 다른 항목·세션·Scope로 이동할 때 메뉴는 React `key`를 바꿔 폼을 초기화한다.
+메뉴가 대상별 `id`, `label`, `tone`, `reason`, 추가 필드와 `onSubmit` 명령을 선언한다. 폼에는 선언한 대상만 표시되며 선택한 대상의 라벨이 제출 버튼에 쓰인다. 사유가 `required`이면 [의사결정 규칙](../../packages/sdk/ui/docs/decision-rules.md#judgment)의 `DecisionReasonField`를 표시하고 공백만 입력한 제출을 막는다. `optional`이면 필수 표식 없이 한 줄 입력을 표시하고 값이 비어 있거나 공백뿐이면 제출 값에서 `reason`을 생략한다. `forbidden`이면 입력을 숨기고 제출 값에서 `reason`을 제외한다.
 
-제출 중에는 조작을 잠근다. `conflict`, `fieldErrors`, 명령 실패는 입력값을 유지한다. `ok`, 취소, Escape로 폼을 닫으면 포커스가 트리거로 돌아간다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
+메뉴는 `renderFields`의 `values`, `setValue`, `errors`, `disabled`로 추가 필드를 연결하고 `FormField` 등으로 오류를 입력에 연결한다. 대상이 바뀌거나 철회되면 초안과 오류를 비운다. `setValue`는 콜백을 받은 대상 선택이 유효하고 제출 중이 아닐 때만 적용된다. 같은 화면에서 다른 항목·세션·Scope로 이동할 때 메뉴는 React `key`를 바꿔 폼을 초기화한다.
+
+제출 중에는 조작을 잠근다. `conflict`, `fieldErrors`, 명령 실패는 입력값을 유지한다. 대상 오류는 `targetError` 또는 `fieldErrors.toState`로 전달한다. 컨트롤이 오류를 라디오 그룹과 선택 라디오에 연결하고 선택 라디오로 포커스를 옮긴다. `fieldErrors.reason`은 사유 입력에 연결한다. 연결된 입력이 없는 거절에는 폼 오류를 한 번 표시한다.
+
+`ok`, 취소, Escape로 폼을 닫으면 포커스가 트리거로 돌아간다. 트리거가 사라지면 현재 상태 표시로 돌아간다. 실패 후 폼에 남고 잠긴 입력에서 포커스를 잃었다면 활성 오류 입력이나 다시 제출할 버튼으로 옮긴다. 제출 중 사용자가 컨트롤 밖으로 옮긴 포커스를 유지한다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
 
 ### Domain Component
 

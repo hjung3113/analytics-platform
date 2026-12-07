@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { I18nProvider } from '@ap/kernel';
+import { I18nProvider, useI18n } from '@ap/kernel';
 import { FormField, Input } from '@ap/ui';
 import { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeResult } from '../../index';
 
@@ -12,8 +12,8 @@ beforeAll(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 const targets = [
-  { id: 'accept', label: 'Accept', tone: 'success', needsReason: true },
-  { id: 'return', label: 'Return', tone: 'warning', needsReason: false },
+  { id: 'accept', label: 'Accept', tone: 'success', reason: 'required' },
+  { id: 'return', label: 'Return', tone: 'warning', reason: 'forbidden' },
 ] as const satisfies StatusChangeControlProps['targets'];
 
 function renderControl(overrides: Partial<StatusChangeControlProps> = {}) {
@@ -52,6 +52,16 @@ function reasonField() {
   return screen.getByRole('textbox', { name: '결정 사유 (한 줄)' });
 }
 
+function pendingResponse() {
+  let resolve!: (result: StatusChangeResult) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<StatusChangeResult>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 const targetsWithNote = targets.map((target) => ({ ...target, renderFields: renderNote }));
 
 describe('StatusChangeControl', () => {
@@ -86,6 +96,14 @@ describe('StatusChangeControl', () => {
     if (reason) expect(screen.getByText(reason)).toHaveClass('text-xs', 'text-text-muted');
   });
 
+  it('only shows a disabled reason when the control is disabled', () => {
+    const { view, props } = renderControl({ targets: [], disabledReason: 'Read-only access' });
+    expect(screen.queryByText('Read-only access')).toBeNull();
+
+    view.rerender(<StatusChangeControl {...props} disabled />);
+    expect(screen.getByText('Read-only access')).toBeVisible();
+  });
+
   it('refuses a whitespace-only required reason and focuses the linked field', async () => {
     const { user, onSubmit } = renderControl();
     await openTarget(user, 'Accept');
@@ -97,6 +115,21 @@ describe('StatusChangeControl', () => {
     expect(reason).toHaveValue('   ');
     expect(reason).toHaveAccessibleDescription('결정 사유를 입력해 주세요.');
     expect(reason).toHaveFocus();
+  });
+
+  it.each([
+    { value: '   ', payload: {} },
+    { value: ' Keep this reason ', payload: { reason: ' Keep this reason ' } },
+  ])('submits optional reason $value with payload $payload', async ({ value, payload }) => {
+    const optionalTarget = { ...targets[1], reason: 'optional' } as const;
+    const { user, onSubmit } = renderControl({ targets: [optionalTarget] });
+    await openTarget(user, 'Return');
+    const reason = reasonField();
+    expect(reason).not.toBeRequired();
+    expect(screen.queryByText('· 필수')).toBeNull();
+    await user.type(reason, value);
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('return', payload);
   });
 
   it('clears draft values and field errors when changing targets', async () => {
@@ -137,6 +170,65 @@ describe('StatusChangeControl', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { finalTarget: 'Accept', description: 'cannot clear a different selection’s errors' },
+    { finalTarget: 'Return', description: 'cannot overwrite the same target after reselection' },
+  ])('an older field callback $description', async ({ finalTarget }) => {
+    let updateOldNote: StatusChangeFields['setValue'] | undefined;
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockResolvedValueOnce({ fieldErrors: { note: 'Review the current note' } })
+      .mockResolvedValueOnce('ok');
+    const { user } = renderControl({
+      targets: [
+        { ...targets[0], renderFields: renderNote },
+        {
+          ...targets[1],
+          renderFields: (api) => (
+            <>
+              {renderNote(api)}
+              <button type="button" onClick={() => { updateOldNote = api.setValue; }}>Save updater</button>
+            </>
+          ),
+        },
+      ],
+      onSubmit,
+    });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Save updater' }));
+    await selectTarget(user, 'Accept');
+    if (finalTarget === 'Return') await selectTarget(user, 'Return');
+    else await user.type(reasonField(), 'Chosen reason');
+    const note = screen.getByRole('textbox', { name: 'Note' });
+    await user.type(note, 'Current note');
+    await user.click(screen.getByRole('button', { name: finalTarget }));
+    expect(note).toHaveAccessibleDescription('Review the current note');
+    expect(updateOldNote).toBeTypeOf('function');
+
+    act(() => updateOldNote?.('note', 'Late note'));
+
+    if (finalTarget === 'Accept') {
+      expect(note).toHaveAccessibleDescription('Review the current note');
+    } else {
+      expect(note).toHaveValue('Current note');
+      await user.click(screen.getByRole('button', { name: 'Return' }));
+      expect(onSubmit).toHaveBeenNthCalledWith(2, 'return', { note: 'Current note' });
+    }
+  });
+
+  it('clears a conflict when the selected target is withdrawn', async () => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockResolvedValue('conflict');
+    const { user, view, props } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+
+    view.rerender(<StatusChangeControl {...props} targets={[targets[0]]} />);
+
+    expect(screen.getByRole('radiogroup')).toBeVisible();
+    expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps the draft and reports a conflict', async () => {
     const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockResolvedValue('conflict');
     const { user } = renderControl({ targets: targetsWithNote, onSubmit });
@@ -172,6 +264,37 @@ describe('StatusChangeControl', () => {
     await user.type(note, '!');
     expect(note).not.toHaveAccessibleDescription();
     expect(reason).toHaveAccessibleDescription('Explain the choice');
+  });
+
+  it.each<Extract<StatusChangeResult, object>>([
+    { fieldErrors: { toState: 'Choose a different status' } },
+    { fieldErrors: {}, targetError: 'Choose a different status' },
+  ])('links a server target error to the choice group and focuses the selected radio (%j)', async (result) => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockResolvedValue(result);
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+
+    const group = screen.getByRole('radiogroup', { name: '변경할 상태' });
+    const selected = within(group).getByRole('radio', { name: 'Return', checked: true });
+    expect(group).toHaveAccessibleDescription('Choose a different status');
+    expect(group).toHaveAttribute('aria-invalid', 'true');
+    expect(selected).toHaveAccessibleDescription('Choose a different status');
+    expect(selected).toHaveFocus();
+
+    await selectTarget(user, 'Accept');
+    expect(group).not.toHaveAccessibleDescription();
+    expect(group).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('shows one form error when the server rejects a field without a matching control', async () => {
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockResolvedValue({ fieldErrors: { note: 'Review the note' } });
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('상태를 변경하지 못했습니다. 다시 시도하세요.');
+    expect(screen.getByRole('radio', { name: 'Return' })).toBeChecked();
   });
 
   it('shows a generic error and allows retry with the same values after rejection', async () => {
@@ -223,6 +346,89 @@ describe('StatusChangeControl', () => {
     expect(trigger).toHaveFocus();
   });
 
+  it.each([
+    { scenario: 'the last target disappears while waiting for success', update: { targets: [] }, timing: 'before' },
+    { scenario: 'the last target disappears with success', update: { targets: [] }, timing: 'with' },
+    { scenario: 'the last target disappears after success', update: { targets: [] }, timing: 'after' },
+    { scenario: 'the control becomes disabled after success', update: { disabled: true }, timing: 'after' },
+  ])('focuses the current status when $scenario', async ({ update, timing }) => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValue(response.promise);
+    const { user, view, props } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+
+    const refresh = () => view.rerender(
+      <StatusChangeControl {...props} current={{ label: 'Returned', tone: 'warning' }} {...update} />,
+    );
+    if (timing === 'before') refresh();
+    await act(async () => {
+      if (timing === 'with') refresh();
+      response.resolve('ok');
+    });
+    if (timing === 'after') refresh();
+
+    expect(screen.queryByRole('button', { name: '상태 변경' })).toBeNull();
+    expect(screen.queryByRole('group', { name: '상태 변경' })).toBeNull();
+    expect(document.activeElement).toHaveTextContent('Returned');
+    expect(document.activeElement).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('leaves focus outside the control when the user moves there during submission', async () => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValue(response.promise);
+    const { user, props } = renderControl({ onSubmit });
+    render(<button type="button">Outside action</button>);
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    const outside = screen.getByRole('button', { name: 'Outside action' });
+    await user.click(outside);
+    await act(async () => response.resolve('ok'));
+
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('group', { name: '상태 변경' })).toBeNull();
+    expect(outside).toHaveFocus();
+  });
+
+  it('links a server field error without taking focus back from an outside action', async () => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValue(response.promise);
+    const { user } = renderControl({ targets: targetsWithNote, onSubmit });
+    render(<button type="button">Outside action</button>);
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    const outside = screen.getByRole('button', { name: 'Outside action' });
+    await user.click(outside);
+    await act(async () => response.resolve({ fieldErrors: { note: 'Review the note' } }));
+
+    expect(screen.getByRole('textbox', { name: 'Note' })).toHaveAccessibleDescription('Review the note');
+    expect(outside).toHaveFocus();
+  });
+
+  it.each(['conflict', 'rejection'] as const)('restores the submit button for keyboard retry after %s', async (outcome) => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockReturnValueOnce(response.promise)
+      .mockResolvedValueOnce('ok');
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Return');
+    const submit = screen.getByRole('button', { name: 'Return' });
+    await user.click(submit);
+    // Model browsers that drop focus from a newly disabled button.
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+    expect(document.body).toHaveFocus();
+
+    await act(async () => {
+      if (outcome === 'conflict') response.resolve('conflict');
+      else response.reject(new Error('Internal error'));
+    });
+    expect(submit).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onSubmit).toHaveBeenNthCalledWith(2, 'return', {});
+  });
+
   it.each(['Escape', 'cancel'] as const)('closes via %s without submitting and restores focus', async (method) => {
     const { user, onSubmit } = renderControl();
     const trigger = screen.getByRole('button', { name: '상태 변경' });
@@ -256,5 +462,37 @@ describe('StatusChangeControl', () => {
     await user.type(reason, 'Approve');
     await user.click(submit);
     expect(await screen.findByRole('alert')).toHaveTextContent('Someone else changed the status. Refresh and try again.');
+  });
+
+  it('retranslates an open local reason error and leaves a server message intact', async () => {
+    function LanguageSwitch() {
+      const { lang, setLang } = useI18n();
+      return <button type="button" onClick={() => setLang(lang === 'ko' ? 'en' : 'ko')}>Switch language</button>;
+    }
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+      .mockResolvedValue({ fieldErrors: { reason: 'Explain the choice' } });
+    const user = userEvent.setup();
+    render(
+      <>
+        <LanguageSwitch />
+        <StatusChangeControl current={{ label: 'Pending review', tone: 'neutral' }} targets={targets} onSubmit={onSubmit} />
+      </>,
+      { wrapper: I18nProvider },
+    );
+    await openTarget(user, 'Accept');
+    const submit = screen.getByRole('button', { name: 'Accept' });
+    const switchLanguage = screen.getByRole('button', { name: 'Switch language' });
+    await user.click(submit);
+    expect(reasonField()).toHaveAccessibleDescription('결정 사유를 입력해 주세요.');
+
+    await user.click(switchLanguage);
+    const englishReason = screen.getByRole('textbox', { name: 'Reason (one line)' });
+    expect(englishReason).toHaveAccessibleDescription('Enter a reason.');
+
+    await user.type(englishReason, 'Approve');
+    await user.click(submit);
+    expect(englishReason).toHaveAccessibleDescription('Explain the choice');
+    await user.click(switchLanguage);
+    expect(reasonField()).toHaveAccessibleDescription('Explain the choice');
   });
 });

@@ -8,9 +8,7 @@ export const COMPONENTS_MESSAGES = {
   statusChangeTrigger: { ko: '상태 변경', en: 'Change status' },
   statusChangeTarget: { ko: '변경할 상태', en: 'New status' },
   statusChangeReason: { ko: '결정 사유 (한 줄)', en: 'Reason (one line)' },
-  statusChangeRequiredMark: { ko: '· 필수', en: '· Required' },
   statusChangeReasonRequired: { ko: '결정 사유를 입력해 주세요.', en: 'Enter a reason.' },
-  statusChangeCancel: { ko: '취소', en: 'Cancel' },
   statusChangeConflict: {
     ko: '다른 사람이 먼저 상태를 바꿨습니다. 새로 고친 뒤 다시 시도하세요.',
     en: 'Someone else changed the status. Refresh and try again.',
