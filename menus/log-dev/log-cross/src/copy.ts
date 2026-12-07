@@ -1,5 +1,5 @@
 /** UI copy for @ap/menu-log-cross (로그 검증 결함 큐, #3427). */
-import { formatText, type Text } from '@ap/kernel';
+import type { Text } from '@ap/kernel';
 import type { VfApplyState, VfDefectsOrder, VfDefectsPeriod } from './endpoints';
 
 export const messages = {
@@ -27,7 +27,7 @@ export const messages = {
   confirmedAt: { ko: '확인 시각', en: 'Confirmed at' },
   issue: { ko: '사람 등록 항목', en: 'Reported item' },
   viewIssue: { ko: '사람 등록 항목 열기', en: 'Open item' },
-  openItem: { ko: '{itemId} Round 항목 열기', en: 'Open log validation item {itemId}' },
+  openItem: { ko: '로그 검증 항목 {itemId} 열기', en: 'Open log validation item {itemId}' },
   applyStateApplied: { ko: '적용됨', en: 'Applied' },
   applyStateChanged: { ko: '적용 뒤 변경', en: 'Changed post-apply' },
   applyStateUnapplied: { ko: '미적용', en: 'Not applied' },
@@ -73,57 +73,3 @@ export const ORDER_OPTION_KEY: Record<VfDefectsOrder, DefectsMessageKey> = {
   newest: 'orderNewest',
   oldest: 'orderOldest',
 };
-
-export const copy = {
-  title: messages.title,
-  scope: messages.scope.ko,
-  loading: messages.loading.ko,
-  denied: messages.denied.ko,
-  loadError: messages.loadError.ko,
-  retry: messages.retry.ko,
-  cursorReset: messages.cursorReset.ko,
-  emptyDefects: messages.emptyDefects.ko,
-  resetFilters: messages.resetFilters.ko,
-  unknownActor: messages.unknownActor.ko,
-  noneValue: messages.noneValue.ko,
-  round: messages.round.ko,
-  item: messages.item.ko,
-  reason: messages.reason.ko,
-  software: messages.software.ko,
-  applied: messages.applied.ko,
-  confirmedBy: messages.confirmedBy.ko,
-  confirmedAt: messages.confirmedAt.ko,
-  issue: messages.issue.ko,
-  viewIssue: messages.viewIssue.ko,
-  openItem: (itemId: string) => formatText(messages.openItem, 'ko', { itemId }),
-  applyState: {
-    applied: messages.applyStateApplied.ko,
-    changed: messages.applyStateChanged.ko,
-    unapplied: messages.applyStateUnapplied.ko,
-  } satisfies Record<VfApplyState, string>,
-  model: messages.model.ko,
-  allModels: messages.allModels.ko,
-  modelOption: (code: string, count: number) => formatText(messages.modelOption, 'ko', { code, count }),
-  selectedModelEmpty: messages.selectedModelEmpty.ko,
-  period: messages.period.ko,
-  periodOption: {
-    all: messages.periodAll.ko,
-    '7d': messages.period7d.ko,
-    '30d': messages.period30d.ko,
-  } satisfies Record<VfDefectsPeriod, string>,
-  sort: messages.sort.ko,
-  orderOption: {
-    newest: messages.orderNewest.ko,
-    oldest: messages.orderOldest.ko,
-  } satisfies Record<VfDefectsOrder, string>,
-  pageSummary: (total: number, page: number) => formatText(messages.pageSummary, 'ko', { total, page }),
-  previous: messages.previous.ko,
-  next: messages.next.ko,
-  reconfirmHeading: (total: number) => formatText(messages.reconfirmHeading, 'ko', { total }),
-  reconfirmClosedCount: (closedTotal: number) => formatText(messages.reconfirmClosedCount, 'ko', { closedTotal }),
-  reconfirmStatus: messages.reconfirmStatus.ko,
-  reconfirmPending: messages.reconfirmPending.ko,
-  reconfirmReadOnly: messages.reconfirmReadOnly.ko,
-  previousConfirmedBy: messages.previousConfirmedBy.ko,
-  previousConfirmedAt: messages.previousConfirmedAt.ko,
-} as const;

@@ -390,6 +390,23 @@ it.each([true, false])('pins a retained editor only on request (workspace initia
   expect(within(screen.getByRole('dialog', { name: pageEditorName })).getByRole('textbox', { name: '메모' })).toBe(input);
 });
 
+it('marks the retained inline editor as retained and the pinned one as pinned only', async () => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<StatefulExtension />, { workspace: true });
+  openPageEditor();
+  await user.type(within(screen.getByRole('dialog', { name: pageEditorName })).getByRole('textbox', { name: '메모' }), 'draft');
+  update(false);
+
+  const retained = screen.getByRole('region', { name: pageEditorName });
+  expect(retained).toHaveAttribute('data-context-editor-retained');
+  expect(retained).not.toHaveAttribute('data-context-editor-pinned');
+
+  fireEvent.click(within(retained).getByRole('button', { name: '편집기 고정' }));
+  const pinned = screen.getByRole('region', { name: pageEditorName });
+  expect(pinned).toHaveAttribute('data-context-editor-pinned');
+  expect(pinned).not.toHaveAttribute('data-context-editor-retained');
+});
+
 it('closes the retained workspace editor with its close control and reopens a popover', async () => {
   const user = userEvent.setup();
   const update = renderExtensionPage(<StatefulExtension />, { workspace: false });

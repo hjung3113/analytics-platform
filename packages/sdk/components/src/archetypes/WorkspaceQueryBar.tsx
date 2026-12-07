@@ -460,7 +460,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
         {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
         {pinLabel}
       </Button>
-      {state === 'retained-inline' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
+      {state === 'retained' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
     <div ref={extension?.adopt ?? adopt} />
   </>;
@@ -468,7 +468,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
     focusPin.current = false;
   }, [state, pinnedTarget]);
-  const inlineRegion = inline && <section role="region" id={id} aria-label={label} data-context-editor-pinned={pinned || undefined}
+  const inlineRegion = inline && <section role="region" id={id} aria-label={label} data-context-editor-pinned={pinned || undefined} data-context-editor-retained={!pinned || undefined}
     className={cn('border-b border-border-chrome bg-surface-band py-2', compact ? 'px-4' : 'px-3')}
     ref={node => bindInlineEditorEscape(node, closeInline)}>{body}</section>;
   const recordLocalEvent = (event: { nativeEvent: Event }) => { localEvents.add(event.nativeEvent); };

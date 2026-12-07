@@ -73,7 +73,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const collapsed = savedCollapsed && state === 'closed';
   const popoverTrigger = useRef<HTMLButtonElement>(null);
   const parameterTarget = workspace?.parameterTarget;
-  const unpinnedState = parameterTarget ? 'popover' : 'retained-inline';
+  const unpinnedState = parameterTarget ? 'popover' : 'retained';
   const closeInline = () => {
     setState('closed');
     if (parameterTarget) popoverTrigger.current?.focus({ preventScroll: true });
@@ -102,7 +102,8 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
     {!inlineOpen && <div aria-live="polite" className="sr-only">{liveText}</div>}
   </Popover>, parameterTarget);
   const inline = (!parameterTarget || inlineOpen) && <div data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}
-    role={inlineOpen ? 'region' : undefined} aria-label={inlineOpen ? m('workspacePageConditions') : undefined}>
+    role={inlineOpen ? 'region' : undefined} aria-label={inlineOpen ? m('workspacePageConditions') : undefined}
+    data-context-editor-pinned={inlineOpen && pinned || undefined} data-context-editor-retained={inlineOpen && !pinned || undefined}>
     {collapsed && <div data-page-head-line className="mb-1 flex items-center gap-2 rounded-md border border-border-subtle bg-surface-card px-3 py-1.5 text-xs text-text-secondary">
       <div className="relative flex min-w-0 flex-1">
       <div ref={chips} id={summaryId} title={summaryText} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
