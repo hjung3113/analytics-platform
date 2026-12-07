@@ -468,10 +468,9 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     setState('closed');
     focusOpener();
   };
-  // The pin comes first in DOM order, as before it moved to the row end: it stays the popover's first focus, so an info tip
-  // at the start of the content cannot open on that focus and take the first Escape. The grid places it at the row end.
   const body = <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-    <div className="col-start-2 row-start-1 flex items-center gap-1">
+    <div ref={extension?.adopt ?? adopt} className="min-w-0" />
+    <div className="flex items-center gap-1">
       <PinTooltip label={pinLabel} onEscapeKeyDown={event => {
         // Pressing Escape on the pin itself still closes the editor.
         const surface = pin.current?.closest('[data-context-editor-pinned], [data-context-editor-retained], [role="dialog"]');
@@ -490,7 +489,6 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
       </PinTooltip>
       {state === 'retained' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
-    <div ref={extension?.adopt ?? adopt} className="col-start-1 row-start-1 min-w-0" />
   </div>;
   useLayoutEffect(() => {
     if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
@@ -511,6 +509,13 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           onClick={event => toggle(event.currentTarget)}>{children}</button>
       </span></PopoverAnchor>
       <PopoverContent align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
+        onOpenAutoFocus={event => {
+          // Start on the pin, as before it moved to the row end: Radix's first tabbable can be an info tip at the start of
+          // the content, whose focus-opened tooltip would take the first Escape and leave the editor open.
+          if (!pin.current) return;
+          event.preventDefault();
+          pin.current.focus({ preventScroll: true });
+        }}
         onInteractOutside={event => {
           if (event.defaultPrevented) return;
           const target = event.target;
