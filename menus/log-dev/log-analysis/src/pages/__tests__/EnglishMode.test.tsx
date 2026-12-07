@@ -8,11 +8,11 @@ import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/ker
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { manifests } from '../index';
-import type { Investigation, SourceRow } from '../endpoints';
-import { RoundSourceView } from '../view';
-import { ExportDialog, SampleDialog } from './ExplorerPanels';
-import LogExplorer, { InvestigationScreen } from './LogExplorer';
+import { manifests } from '../../index';
+import type { Investigation, SourceRow } from '../../endpoints';
+import { RoundSourceView } from '../../view';
+import { ExportDialog, SampleDialog } from '../ExplorerPanels';
+import LogExplorer, { InvestigationScreen } from '../LogExplorer';
 
 const HANGUL = /[\uAC00-\uD7A3\u3131-\u318E]/;
 const MOCK_VALUES = ['합성 샘플', '합성', '식각 설비', '제어 SW', '초기화 이후 응답 지연 확인'] as const;
