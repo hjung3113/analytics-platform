@@ -12,20 +12,18 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
-import { runSeed } from '../../../seed/index.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { denyCapability, insertPermissionRequestRow } from '../../../test-support/permissions-fixtures.js';
+import { cleanupSeededWorkspace, runSeedInWorkspace } from '../../../test-support/seeded-workspace.js';
 import { createRecordingNotificationDispatcher } from '../../notifications/port.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
-
-const PERSONA_EXTERNAL_IDS = ['mock-admin-2', 'mock-user-2', 'mock-developer-1', 'mock-developer-2'] as const;
 
 interface BootstrapResponse {
   session: { user: { id: string; permissions: string[] } };
@@ -40,18 +38,8 @@ interface GrantListResponse {
   items: Array<{ id: string; actor_id: string; capability: string; managed_system_id: string | null }>;
 }
 
-async function runWithPersonasSeed<T>(action: () => Promise<T>): Promise<T> {
-  const previous = process.env.SEED_MODE;
-  process.env.SEED_MODE = 'personas';
-  try {
-    return await action();
-  } finally {
-    if (previous === undefined) Reflect.deleteProperty(process.env, 'SEED_MODE');
-    else process.env.SEED_MODE = previous;
-  }
-}
-
 describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit deny path (#3443)', () => {
+  const workspaceId = randomUUID();
   let db: DbHandle;
   let migrateDb: DbHandle;
   let app: FastifyInstance;
@@ -61,10 +49,6 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
   let adminTwoId: string;
   let devCookie: string;
   let devId: string;
-  const createdActorIds: string[] = [];
-  const createdSubjectIds: string[] = [];
-  const createdDenyIds: string[] = [];
-  const createdRequestIds: string[] = [];
   const notifications = createRecordingNotificationDispatcher();
 
   const cookieHeader = (cookie: string) => ({ cookie: `${SESSION_COOKIE_NAME}=${cookie}` });
@@ -92,7 +76,7 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
   async function auditEventsFor(subjectId: string): Promise<string[]> {
     const { rows } = await migrateDb.pool.query<{ event_type: string }>(
       `select event_type from core.audit_log where workspace_id = $1 and subject_id = $2 order by created_at`,
-      [WORKSPACE_ID, subjectId],
+      [workspaceId, subjectId],
     );
     return rows.map((row) => row.event_type);
   }
@@ -101,14 +85,18 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
     process.env.NODE_ENV = 'test';
     db = createDb(APP_URL);
     migrateDb = createDb(MIGRATE_URL);
-    await runWithPersonasSeed(() => runSeed(db));
+    await runSeedInWorkspace(db, workspaceId, 'personas');
 
-    app = await buildServer({ config: loadConfig(), dbHandle: db, notificationDispatcher: notifications });
+    app = await buildServer({
+      config: { ...loadConfig(), WORKSPACE_ID: workspaceId },
+      dbHandle: db,
+      notificationDispatcher: notifications,
+    });
     await app.ready();
 
     const { rows } = await db.pool.query<{ id: string }>(
       `select id from core.actors where workspace_id = $1 and external_id = 'mock-developer-1'`,
-      [WORKSPACE_ID],
+      [workspaceId],
     );
     devId = defined(rows[0]?.id, 'mock-developer-1 missing');
     devCookie = await loginAs(app, 'mock-developer-1');
@@ -116,9 +104,8 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
     // Dedicated admin actors keep this suite isolated from shared per-actor rate-limit buckets.
     const adminOneExternalId = `menu-revoke-admin-1-${randomUUID()}`;
     const adminTwoExternalId = `menu-revoke-admin-2-${randomUUID()}`;
-    const adminOne = await insertActorRow(db, { workspaceId: WORKSPACE_ID, externalId: adminOneExternalId, roleLevel: 'admin' });
-    const adminTwo = await insertActorRow(db, { workspaceId: WORKSPACE_ID, externalId: adminTwoExternalId, roleLevel: 'admin' });
-    createdActorIds.push(adminOne.id, adminTwo.id);
+    const adminOne = await insertActorRow(db, { workspaceId, externalId: adminOneExternalId, roleLevel: 'admin' });
+    const adminTwo = await insertActorRow(db, { workspaceId, externalId: adminTwoExternalId, roleLevel: 'admin' });
     adminId = adminOne.id;
     adminTwoId = adminTwo.id;
     adminCookie = await loginAs(app, adminOneExternalId);
@@ -126,37 +113,15 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
   });
 
   afterAll(async () => {
-    await app?.close();
-    if (migrateDb) {
-      const { rows: personaRows } = await migrateDb.pool.query<{ id: string }>(
-        `select id from core.actors where workspace_id = $1 and external_id = any($2::text[])`,
-        [WORKSPACE_ID, [...PERSONA_EXTERNAL_IDS]],
-      );
-      const actorIds = [...personaRows.map((row) => row.id), ...createdActorIds];
-      if (createdSubjectIds.length > 0) {
-        await migrateDb.pool.query(`delete from core.audit_log where workspace_id = $1 and subject_id = any($2::uuid[])`, [WORKSPACE_ID, createdSubjectIds]);
+    try {
+      await app?.close();
+      if (migrateDb) {
+        await cleanupSeededWorkspace(migrateDb, workspaceId);
       }
-      if (actorIds.length > 0) {
-        await migrateDb.pool.query(`delete from core.audit_log where workspace_id = $1 and actor_id = any($2::uuid[])`, [WORKSPACE_ID, actorIds]);
-        await migrateDb.pool.query(`delete from core.notifications where workspace_id = $1 and actor_id = any($2::uuid[])`, [WORKSPACE_ID, actorIds]);
-        await migrateDb.pool.query(`delete from core.sessions where workspace_id = $1 and actor_id = any($2::uuid[])`, [WORKSPACE_ID, actorIds]);
-        await migrateDb.pool.query(`delete from core.idempotency_keys where actor_id = any($1::uuid[])`, [actorIds]);
-      }
-      if (createdDenyIds.length > 0) {
-        await migrateDb.pool.query(`delete from permission.permission_denies where workspace_id = $1 and id = any($2::uuid[])`, [WORKSPACE_ID, createdDenyIds]);
-      }
-      if (createdRequestIds.length > 0) {
-        await migrateDb.pool.query(`delete from permission.permission_requests where workspace_id = $1 and id = any($2::uuid[])`, [WORKSPACE_ID, createdRequestIds]);
-      }
-      if (actorIds.length > 0) {
-        await migrateDb.pool.query(`delete from permission.permission_denies where workspace_id = $1 and actor_id = any($2::uuid[])`, [WORKSPACE_ID, actorIds]);
-        await migrateDb.pool.query(`delete from permission.permission_requests where workspace_id = $1 and requester_actor_id = any($2::uuid[])`, [WORKSPACE_ID, actorIds]);
-        await migrateDb.pool.query(`delete from permission.permission_grants where workspace_id = $1 and actor_id = any($2::uuid[])`, [WORKSPACE_ID, actorIds]);
-        await migrateDb.pool.query(`delete from core.actors where workspace_id = $1 and id = any($2::uuid[])`, [WORKSPACE_ID, actorIds]);
-      }
+    } finally {
+      await db?.close();
+      await migrateDb?.close();
     }
-    await db?.close();
-    await migrateDb?.close();
   });
 
   it('grants seeded eqv menu entry, revokes it, re-grants it via request approval, and enforces explicit deny over the grant', async () => {
@@ -172,7 +137,6 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
       .json<GrantListResponse>()
       .items.find((item) => item.actor_id === devId && item.capability === 'eqv.view');
     const grantId = defined(seededGrant?.id, 'seeded eqv.view grant for mock-developer-1 missing');
-    createdSubjectIds.push(grantId);
 
     // 2. Admin revokes the grant -> bootstrap drops both menu permissions and the gate refuses.
     const revokeRes = await postJson(`/permissions/grants/${grantId}/revoke`, adminCookie, { reason: 'Revoke eqv menu entry for #3443 test' });
@@ -192,8 +156,6 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
     });
     expect(reqRes.statusCode).toBe(201);
     const requestId = defined(reqRes.json<{ id: string }>().id, 'request id missing');
-    createdRequestIds.push(requestId);
-    createdSubjectIds.push(requestId);
 
     const approveRes = await postJson(`/permissions/requests/${requestId}/approve`, adminCookie, {
       expected_revision: 1,
@@ -208,9 +170,7 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
     expect(await queryEqvLayouts(devCookie)).toMatchObject({ outcome: 'ok' });
 
     // 4. An active explicit deny on eqv.view overrides the active grant -> bootstrap and gate both refuse.
-    const denyId = await denyCapability(db, WORKSPACE_ID, devId, 'eqv.view', null, adminId);
-    createdDenyIds.push(denyId);
-    createdSubjectIds.push(denyId);
+    const denyId = await denyCapability(db, workspaceId, devId, 'eqv.view', null, adminId);
 
     const whileDenied = await bootstrap(devCookie);
     expect(whileDenied.session.user.permissions).not.toContain('eqv:view');
@@ -241,9 +201,7 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
     expect(before.statusCode).toBe(200);
     expect(before.json<{ decision: { allow: boolean; via?: string } }>().decision).toMatchObject({ allow: true, via: 'role' });
 
-    const denyId = await denyCapability(db, WORKSPACE_ID, adminTwoId, 'survey.read', null, adminId);
-    createdDenyIds.push(denyId);
-    createdSubjectIds.push(denyId);
+    const denyId = await denyCapability(db, workspaceId, adminTwoId, 'survey.read', null, adminId);
 
     const denied = await get('/me/permissions/check?capability=survey.read', adminTwoCookie);
     expect(denied.statusCode).toBe(200);
@@ -283,12 +241,11 @@ describe.skipIf(!runIntegration)('menu permission revoke, re-grant and explicit 
 
     // Even if a request row for an unregistered name is hand-inserted into SQL, the deny decision route refuses it.
     const handInserted = await insertPermissionRequestRow(db, {
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       requesterActorId: devId,
       requestedCapability: 'platform:view',
       reason: `hand-inserted-${randomUUID()}`,
     });
-    createdRequestIds.push(handInserted.id);
 
     const denyRes = await postJson(`/permissions/requests/${handInserted.id}/deny`, adminTwoCookie, {
       expected_revision: 1,
