@@ -741,9 +741,9 @@ function selfTest() {
   assert.equal(fullRegex.test('packages/sdk/ui/src/a.ts'), true, 'conductor.json lanes.tier_full_regex loads');
   const src = (filename, status = 'modified', extra = {}) => ({ filename, status, additions: 3, deletions: 1, ...extra });
   assert.deepEqual(nonLightPaths([src('packages/sdk/ui/src/a.ts')], fullRegex), ['packages/sdk/ui/src/a.ts']);
-  assert.deepEqual(nonLightPaths([src('packages/sdk/ui/src/__tests__/a.test.ts'), src('packages/sdk/ui/README.md'), src('menus/mars/x/src/a.ts')], fullRegex), [], 'tests, docs and paths outside the full regex are light');
-  assert.deepEqual(nonLightPaths([src('menus/x/a.ts', 'renamed', { previous_filename: 'packages/sdk/ui/src/a.ts' })], fullRegex), ['packages/sdk/ui/src/a.ts'], 'the old side of a rename counts');
-  assert.deepEqual(nonLightPaths([src('menus/x/a.ts', 'renamed', { previous_filename: 'packages/sdk/ui/src/a.ts', additions: 0, deletions: 0 })], fullRegex), [], 'a pure rename is light, as in tier.sh');
+  assert.deepEqual(nonLightPaths([src('packages/sdk/ui/src/__tests__/a.test.ts'), src('packages/sdk/ui/README.md'), src('site/x/a.ts')], fullRegex), [], 'tests, docs and paths outside the full regex are light');
+  assert.deepEqual(nonLightPaths([src('site/x/a.ts', 'renamed', { previous_filename: 'packages/sdk/ui/src/a.ts' })], fullRegex), ['packages/sdk/ui/src/a.ts'], 'the old side of a rename counts');
+  assert.deepEqual(nonLightPaths([src('site/x/a.ts', 'renamed', { previous_filename: 'packages/sdk/ui/src/a.ts', additions: 0, deletions: 0 })], fullRegex), [], 'a pure rename is light, as in tier.sh');
   const fullFiles = [src('apps/platform-web/src/a.ts')];
   const commits = ['0123456789abcdef0123456789abcdef01234567', 'fedcba9876543210fedcba9876543210fedcba98'];
   const reviewOf = (body, files = fullFiles) => reviewVerdict({ body, files, fullRegex, commits });
@@ -756,7 +756,7 @@ function selfTest() {
   assert.equal(reviewOf('Review: review-final LGTM @0123456').ok, false, 'an unknown verdict fails');
   assert.equal(reviewOf('Review: PASS @0123456').ok, false, 'the role is required');
   assert.equal(reviewOf('<!-- Review: review-final PASS @0123456 -->').ok, false, 'the template placeholder is no line');
-  assert.equal(reviewOf('', [src('menus/mars/x/src/a.ts')]).ok, true, 'a light PR needs no Review line');
+  assert.equal(reviewOf('', [src('site/x/a.ts')]).ok, true, 'a light PR needs no Review line');
   assert.equal(reviewOf('Review: review-final CHANGES-REQUIRED @0123456').ok, false, 'a CHANGES-REQUIRED record alone does not pass');
   assert.equal(reviewOf('Review: review-final CHANGES-REQUIRED @0123456').blocked, true);
   assert.equal(reviewOf('Review: review-final PASS @ABCDEF9').ok, false, 'case is ignored, and ABCDEF9 is still no commit');
