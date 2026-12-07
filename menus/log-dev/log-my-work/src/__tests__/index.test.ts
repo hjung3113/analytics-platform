@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, type GroupDef } from '@ap/kernel';
+import { copy } from '../copy';
 import { manifests } from '../index';
 
 it('names the personal queue apart from the validation request queue in English (#3553)', () => {
@@ -23,4 +24,10 @@ it('keeps the planned recent-models menu out of the navigation but routable by d
 
 it('keeps the former queue names searchable (UX3-1)', () => {
   expect(manifests.find(menu => menu.id === 'log-my-queue')?.keywords).toEqual({ ko: ['내 검증 대기'], en: ['My VF review queue'] });
+});
+
+// #3722: the denied notice names the permission as the permission screen shows it, so the two cannot drift.
+it('quotes the decide permission by its display name in the denied notice (#3722)', () => {
+  // The permission screen shows this exact name (guarded in feature-screens VfReviewCopy.test.ts).
+  expect(copy.deniedBody).toContain('‘로그 검증 항목 결정’ 권한을 요청해 주세요.');
 });

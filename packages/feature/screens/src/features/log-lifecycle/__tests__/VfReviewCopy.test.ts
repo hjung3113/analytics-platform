@@ -1,0 +1,28 @@
+import { expect, it } from 'vitest';
+import { CAPABILITY_LABELS, CAPABILITY_LABELS_EN } from '@ap/feature-shared';
+import { vfCopy } from '../VfReview.messages';
+import { PERMISSION_DECLARATIONS } from '../../../lib/copy/permission-selection';
+
+/** Every string of the review copy: nested objects included, functions called with neutral values (the two summaries take an overview). */
+const OVERVIEW = { counts: { all: 0, pending: 0, stale: 0, hold: 0, missing: 0 }, updateNeeded: false };
+const ARGUMENTS = [OVERVIEW, OVERVIEW, OVERVIEW, OVERVIEW] as const;
+function strings(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (typeof value === 'function') return [String(value(...ARGUMENTS))];
+  if (value && typeof value === 'object') return Object.values(value).flatMap(strings);
+  return [];
+}
+
+// #3722: VF stays the internal term (GLOSSARY «VF 검토 용어»); the screen and permission labels say «로그 검증».
+it('shows no «VF» in the review tab, drawer and follow-up copy (#3722)', () => {
+  const all = strings(vfCopy).filter(text => /\bVF\b/u.test(text));
+  expect(all).toEqual([]);
+});
+
+it('names the two review permissions after the screen family in Korean and English (#3722)', () => {
+  expect(CAPABILITY_LABELS['lifecycle.item.decide']).toBe('로그 검증 항목 결정');
+  expect(CAPABILITY_LABELS['lifecycle.followup.request']).toBe('로그 검증 후속 처리 요청');
+  expect(CAPABILITY_LABELS_EN['lifecycle.item.decide']).toBe('Decide log validation items');
+  expect(CAPABILITY_LABELS_EN['lifecycle.followup.request']).toBe('Request log validation follow-up');
+  expect(PERMISSION_DECLARATIONS['lifecycle.item.decide'].description).not.toMatch(/\bVF\b/u);
+});
