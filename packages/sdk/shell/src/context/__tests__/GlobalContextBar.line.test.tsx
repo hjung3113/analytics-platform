@@ -112,6 +112,19 @@ it.each(['floating', 'pinned'])('keeps the %s live editor open and focused after
   expect(line.getByRole('button', { name: /^팀 T1.*설비 기준/ })).toBeVisible();
 });
 
+it('puts the live Context pin and period control in one row on both surfaces', async () => {
+  mount();
+  const user = userEvent.setup();
+  await user.click(period());
+  const floating = within(screen.getByRole('dialog', { name: '전역 Context' }));
+  const pin = floating.getByRole('button', { name: '편집기 고정' });
+  expect(pin.closest('.grid')).toContainElement(floating.getByRole('button', { name: /^기간/ }));
+  await user.click(pin);
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  const pinned = within(unpin.closest<HTMLElement>('[data-context-editor-pinned]')!);
+  expect(unpin.closest('.grid')).toContainElement(pinned.getByRole('button', { name: /^기간/ }));
+});
+
 it('announces only the excluded axis when a saved custom group is selected', async () => {
   const savedViews = createFakeSavedViewStore([
     testSavedView({ id: 'g1', kind: 'custom-group', name: 'Photo set', savedScopeId: 'MEM', target: { fixed: ['E1'] } }),

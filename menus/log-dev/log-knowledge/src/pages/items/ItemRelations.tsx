@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { Pencil, Plus, X } from 'lucide-react';
+import { ChevronUp, Pencil, Plus, X } from 'lucide-react';
 import { useMenuQuery } from '@ap/kernel';
 import { Button, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { ITEM_RELATION_LIMITS, modelSpecEndpoint } from '../../endpoints';
@@ -37,9 +37,13 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
     <p className="text-xs text-text-muted">{w('기록하지 않아도 저장됩니다.', 'You can save without recording relations.')}</p>
     {rows.map((row, index) => {
       const name = w(`관계 ${index + 1}`, `Relation ${index + 1}`), error = errors[`relations.${index}`];
+      const collapseLabel = w('입력 접기', 'Collapse input');
       const editing = expanded === index || !!error, unknown = specReady ? [...new Set([row.source, row.target].filter(key => key && !options.includes(key)))] : [];
       return <fieldset key={index} data-relation-index={index} aria-label={name} className="min-w-0 rounded-md border border-border-subtle bg-surface-card p-3">
-        <legend className="flex items-center gap-2 px-1 text-xs font-semibold text-text-secondary">{name}<Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${name} ${w('빼기', 'Remove')}`} onClick={() => remove(index)}><X className="size-3.5" aria-hidden /></Button></legend>
+        <legend className="flex items-center gap-2 px-1 text-xs font-semibold text-text-secondary">
+          {name}<Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${name} ${w('빼기', 'Remove')}`} onClick={() => remove(index)}><X className="size-3.5" aria-hidden /></Button>
+          {editing && <Button type="button" size="icon-sm" variant="ghost" aria-label={collapseLabel} title={collapseLabel} onClick={() => { focusRequest.current = { index }; setExpanded(null); }}><ChevronUp className="size-3.5" aria-hidden /></Button>}
+        </legend>
         {editing ? <div className="grid gap-2">
           <div className="grid grid-cols-2 items-end gap-2"><Field id={`${uid}-${index}-kind`} label={w('종류', 'Kind')}><Select value={row.kind} disabled={disabled} onValueChange={next => patch(index, { kind: next === 'expected' ? 'expected' : 'observed' })}>
             <SelectTrigger id={`${uid}-${index}-kind`} data-relation-input><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="observed">{w('관찰', 'Observed')}</SelectItem><SelectItem value="expected">{w('기대', 'Expected')}</SelectItem></SelectGroup></SelectContent>
@@ -49,7 +53,6 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
           {(['source', 'target'] as const).map((side, at) => <Field key={side} id={`${uid}-${index}-${side}`} label={`Event ${at === 0 ? 'A' : 'B'}`}>
             <EventKeyPicker id={`${uid}-${index}-${side}`} value={row[side]} onChange={key => patch(index, { [side]: key })} options={options} disabled={disabled} invalid={!!error} describedBy={error ? `${uid}-${index}-error` : undefined} />
           </Field>)}
-          <div className="flex justify-end"><Button type="button" size="sm" variant="secondary" onClick={() => { focusRequest.current = { index }; setExpanded(null); }}>{w('입력 접기', 'Collapse input')}</Button></div>
         </div> : <div className="flex min-w-0 items-center gap-2"><div className="grid min-w-0 flex-1 gap-1">
           <div><StatusBadge tone={row.kind === 'expected' ? 'warning' : 'neutral'}>{row.kind === 'expected' ? w('기대', 'Expected') : w('관찰', 'Observed')}</StatusBadge></div>
           <p className="text-xs text-text-secondary"><span className="t-mono break-all">{row.source || 'Event A'}</span>{w('가 ', row.predicate === 'before' ? ' happens before ' : ' happens after ')}

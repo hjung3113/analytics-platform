@@ -4,7 +4,7 @@ import { Info, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
+import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
@@ -448,20 +448,28 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     setState('closed');
     focusOpener();
   };
-  const body = <>
-    <div className="mb-2 flex justify-end">
-      <Button ref={pin} type="button" variant="ghost" size="toolbar" title={pinLabel}
-        onClick={() => {
-          focusPin.current = state === 'popover';
-          setState(pinned ? 'popover' : 'pinned');
-        }}>
-        {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
-        {pinLabel}
-      </Button>
+  const body = <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+    <div ref={extension?.adopt ?? adopt} className="min-w-0" />
+    <div className="flex items-center gap-1">
+      <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
+        <Button ref={pin} type="button" variant="ghost" size="icon-sm" aria-label={pinLabel}
+          onClick={() => {
+            focusPin.current = state === 'popover';
+            setState(pinned ? 'popover' : 'pinned');
+          }}>
+          {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
+        </Button>
+      </TooltipTrigger><TooltipContent portal onEscapeKeyDown={event => {
+        // The tooltip is above the editor in the dismissable-layer stack.
+        const surface = pin.current?.closest('[data-context-editor-pinned], [data-context-editor-retained], [role="dialog"]');
+        if (event.defaultPrevented || !(event.target instanceof Node) || !surface?.contains(event.target)) return;
+        event.preventDefault();
+        if (inline) closeInline();
+        else setState('closed');
+      }}>{pinLabel}</TooltipContent></Tooltip></TooltipProvider>
       {state === 'retained' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
-    <div ref={extension?.adopt ?? adopt} />
-  </>;
+  </div>;
   useLayoutEffect(() => {
     if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
     focusPin.current = false;

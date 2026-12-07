@@ -31,11 +31,15 @@ function Workspace() {
     ]} />;
 }
 const done = { status: 'done', completedAt: 1_800_000_000_000 } as const;
-function mount({ result = done, expanded = false, pageType = 'analysis', apply = true, scopeGate = false, issues = false, notes = true, metadata = true, page, tools = false, strict = false }: { result?: PlatformPageProps['queryResult']; expanded?: boolean; pageType?: 'analysis' | 'overview'; apply?: boolean; scopeGate?: boolean; issues?: boolean; notes?: boolean; metadata?: boolean; page?: ReactNode; tools?: boolean; strict?: boolean } = {}) {
+function mount({ result = done, expanded = false, pageType = 'analysis', apply = true, scopeGate = false, issues = false, notes = true, metadata = true, page, tools = false, strict = false, pageOnly }: { result?: PlatformPageProps['queryResult']; expanded?: boolean; pageType?: 'analysis' | 'overview'; apply?: boolean; scopeGate?: boolean; issues?: boolean; notes?: boolean; metadata?: boolean; page?: ReactNode; tools?: boolean; strict?: boolean; pageOnly?: 'actions' | 'carried' } = {}) {
   const menu = { id: 'home', primary: true, path: '/', group: groupId('overview'), label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const, requiresScope: scopeGate, context: { ...noContext, time: 'apply' as const, condition: 'apply' as const }, conditionPresets: [{ id: 'eqp', label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker'] }, { id: 'org', label: { ko: '조직 기준', en: 'By organization' }, axes: ['team'] }], conditionPreset: { key: 'view', default: 'eqp' }, query: apply ? { mode: 'apply' as const } : { mode: 'live' as const }, pageType, pageKeys: ['grain', 'view'], features: { ...features, savedView: tools }, ...(tools ? { savedViewSupport: { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time' as const], pageKeys: ['grain'] } } : {}) };
-  const menus = page ? [menu, { ...menu, id: 'alternate', path: '/alternate', primary: false }] : [menu];
+  const menus = pageOnly ? [{ ...menu, conditionPresets: undefined, conditionPreset: undefined }]
+    : page ? [menu, { ...menu, id: 'alternate', path: '/alternate', primary: false }] : [menu];
   const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), space: spaceId('mars'), label: { ko: '개요', en: 'Overview' }, icon: House }], menus });
-  window.history.replaceState(null, '', `/${period}`);
+  // Apply menus require a period in the Registry. Exercise the shell fallback after validation.
+  if (pageOnly) Object.assign(registry.menuById(menu.id), { context: noContext });
+  const search = { actions: '', carried: '?ppid=TEST' }[pageOnly ?? 'actions'];
+  window.history.replaceState(null, '', `/${pageOnly ? search : period}`);
   localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', String(!expanded));
   const session = testSession(['platform:view']);
   const queryHistory = tools ? { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} } : undefined;
@@ -174,6 +178,66 @@ it('restores an expanded query preference as a popover with the context line sti
   expect(await screen.findByRole('dialog', { name: '조회 조건' })).toBeVisible();
   expect(document.querySelector('[data-workspace-query-row]')).toBeVisible();
   expect(document.querySelector('[data-context-editor-pinned]')).toBeNull();
+});
+
+it('keeps the named icon in the period and Scope row through pin, unpin and Escape', async () => {
+  mount();
+  const user = userEvent.setup();
+  const opener = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  await user.click(opener);
+  const floating = within(await screen.findByRole('dialog', { name: '조회 조건' }));
+  const pin = floating.getByRole('button', { name: '편집기 고정' });
+  const fields = floating.getByRole('group', { name: '기간과 Scope' });
+  expect(fields).toContainElement(floating.getByRole('group', { name: '기간' }));
+  expect(fields).toContainElement(pin);
+  expect(pin).toHaveAttribute('aria-label', '편집기 고정');
+  expect(pin).toHaveTextContent(/^$/);
+  await user.click(pin);
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  const pinned = within(unpin.closest<HTMLElement>('[data-context-editor-pinned]')!);
+  expect(pinned.getByRole('group', { name: '기간과 Scope' })).toContainElement(unpin);
+  expect(unpin).toHaveAttribute('aria-label', '편집기 고정 해제');
+  expect(unpin).toHaveFocus();
+  expect(screen.getByRole('tooltip')).toHaveTextContent('편집기 고정 해제');
+  await user.click(unpin);
+  const reopened = within(await screen.findByRole('dialog', { name: '조회 조건' }));
+  await waitFor(() => expect(reopened.getByLabelText('시작일')).toHaveFocus());
+  await user.click(reopened.getByRole('button', { name: '편집기 고정' }));
+  act(() => { screen.getByLabelText('시작일').focus(); });
+  await user.keyboard('{Escape}');
+  expect(opener).toHaveFocus();
+  expect(screen.queryByRole('button', { name: '편집기 고정 해제' })).toBeNull();
+});
+
+it.each([
+  ['carried', '전달된 조건'],
+  ['actions', '조회 조건 동작'],
+] as const)('puts the pin in the %s row when there are no global fields', async (pageOnly, rowName) => {
+  mount({ pageOnly });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  const floating = within(await screen.findByRole('dialog', { name: '조회 조건' }));
+  const pin = floating.getByRole('button', { name: '편집기 고정' });
+  expect(floating.getByRole('group', { name: rowName })).toContainElement(pin);
+  expect(floating.queryByRole('group', { name: '기간과 Scope' })).toBeNull();
+  await user.click(pin);
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  const pinned = within(unpin.closest<HTMLElement>('[data-context-editor-pinned]')!);
+  expect(pinned.getByRole('group', { name: rowName })).toContainElement(unpin);
+  expect(unpin).toHaveFocus();
+});
+
+it('puts the page editor pin and page fields in one row on both surfaces', async () => {
+  mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '집계 시간' }));
+  const floating = within(await screen.findByRole('dialog', { name: '페이지 조건' }));
+  const pin = floating.getByRole('button', { name: '편집기 고정' });
+  expect(pin.closest('.grid')).toContainElement(floating.getByRole('textbox', { name: '집계' }));
+  await user.click(pin);
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  const pinned = within(unpin.closest<HTMLElement>('[data-context-editor-pinned]')!);
+  expect(unpin.closest('.grid')).toContainElement(pinned.getByRole('textbox', { name: '집계' }));
 });
 
 it.each([
