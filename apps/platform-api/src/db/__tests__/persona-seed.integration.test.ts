@@ -181,7 +181,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
     // Counts last: the set assertions above name the offending actor, these
     // only report an arity.
     expect(result.personaActorsInserted).toBe(4);
-    expect(result.personaGrantsInserted).toBe(13);
+    expect(result.personaGrantsInserted).toBe(14);
   });
 
   it('is idempotent and keeps developer Managed System scopes disjoint', async () => {
@@ -219,7 +219,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
          left join core.managed_systems m on m.id = g.managed_system_id
         where g.workspace_id = $1
           and a.external_id in ('mock-developer-1', 'mock-developer-2')
-        order by a.external_id, m.slug`,
+        order by a.external_id, m.slug, g.capability`,
       [WORKSPACE_ID],
     );
     const scopeByDeveloper = new Map<string, Set<string>>();
@@ -246,7 +246,11 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
     const workspaceWide = rows
       .filter((row) => row.managed_system_id === null)
       .map(({ external_id, capability }) => ({ external_id, capability }));
-    expect(workspaceWide, 'Only workspace.read may be workspace-wide for Developers.').toEqual([
+    expect(
+      workspaceWide,
+      'Only workspace.read and the seeded eqv.view menu capability may be workspace-wide for Developers.',
+    ).toEqual([
+      { external_id: 'mock-developer-1', capability: 'eqv.view' },
       { external_id: 'mock-developer-1', capability: 'workspace.read' },
       { external_id: 'mock-developer-2', capability: 'workspace.read' },
     ]);

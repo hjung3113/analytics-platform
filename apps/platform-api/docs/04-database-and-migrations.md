@@ -589,7 +589,7 @@ The seed is a separate, idempotent command (`pnpm --filter @ap/platform-api db:s
 - 5 analytics areas: Permission Management, Usage Analytics, and Dashboard Catalog under Tableau; Permission Management and Usage Analytics under Power BI
 - one fixture team, "[seed] VOC owner team", inserted through the platform_migrate URL because platform_app cannot insert core.teams (FO ADR-0019)
 - 12 deterministic VOC fixtures (display_id VOC-SEED-*) with three conversation rows each, and two permission-decision fixtures (apps/platform-api/src/seed/voc-fixtures.ts)
-- SEED_MODE=personas or scale: mock-admin-2, mock-user-2, mock-developer-1, mock-developer-2, and permission grants for the two developers
+- SEED_MODE=personas or scale: mock-admin-2, mock-user-2, mock-developer-1, mock-developer-2, and permission grants for the two developers (including a revocable workspace-wide `eqv.view` menu capability grant for `mock-developer-1`, #3443)
 ```
 
 Core/personas modes do not seed Findings, Evidence Highlights, Task Requests, Tasks, Surveys, or Dashboard rows.
