@@ -1,0 +1,258 @@
+# HW Time 메뉴 명세
+
+상태: 역채움 — 코드와 ADR에서 거꾸로 적은 결정 기록(#3768). 형식은 [메뉴 개발 흐름 §4](../../../../docs/design/menu-dev-flow.md#4-메뉴-명세-형식). 선언의 원본은 코드다: `menus/mars/hw-time/src/index.ts`(manifest), `menus/mars/hw-time/src/endpoints.ts`(응답 계약), `menus/mars/hw-time/src/panels.ts`(패널 선언). 결정이 남긴 원문이 없으면 출처를 `제안:`과 그 기록으로 적었다. 예시 값은 모두 합성이다.
+
+메뉴: `hw-time`
+시각 출력: artifact
+
+## 1. 질문과 데이터 의미
+
+- **Q1** 사용자는 설비·공정 엔지니어이고, Module·Motion 동작 시간의 산포에서 HTM 기준 밖 동작과 그 설비를 찾는다. 기본 단위는 설비 하나다.
+  - 이유: MARS의 대표 메뉴이고 MCC·RCC와 같은 단위를 쓴다.
+  - 소유자: [GLOSSARY 동작시간분석](../../../../GLOSSARY.md) (2026-11-05)
+- **Q2** 어느 설비 × Module이 HTM 밖인가, 판정 상태별로 얼마나 되는가.
+  - 이유: 넓게 보고 좁힐 곳을 고르는 첫 질문이다.
+  - 제안: 역채움, 패널 `heatmap`·`donut`·`pareto` 선언에서 읽음
+- **Q3** 한 Module 안에서 어느 Motion이 시간을 차지하고 기준 밖인가.
+  - 이유: Module 시간은 Motion 평균의 합이라 원인은 Motion 단위로 본다.
+  - 제안: 역채움, 패널 `moduleMotions`·`motionTable` 선언에서 읽음
+- **Q4** 한 Motion의 회차 분포는 어떻고 기준선과 어디서 만나는가.
+  - 이유: 평균만으로는 일부 회차의 이탈을 못 본다.
+  - 제안: 역채움, 패널 `scatter`·`distribution` 선언에서 읽음
+- **Q5** 시간이 지나며 바뀌었는가(일별 평균, 설비 × 일).
+  - 이유: 기준 밖이 지속인지 한때인지 가른다.
+  - 제안: 역채움, 패널 `trend`·`equipmentDays` 선언에서 읽음
+- **Q6** HTM 기준은 언제 누가 바꿨는가.
+  - 이유: 판정이 바뀐 이유가 기준 변경일 수 있다.
+  - 제안: 역채움, 패널 `boundHistory` 선언에서 읽음
+- **Q7** 판정의 근거가 된 원본 행을 보고 내보낸다.
+  - 이유: 차트 결과를 행 단위로 확인하고 밖에서 다시 본다.
+  - 제안: 역채움, 패널 `table` 선언에서 읽음
+- **Q8** 데이터는 기존 시스템(MARS 동작시간 통계)의 것을 보인다. 이 저장소는 같은 구조의 합성 데이터를 쓴다. 열: 설비 ID, Module 타입, Module, Motion, 회차 시각, 소요 초, HTM 상·하한과 그 키(Maker + Model + PPID + Recipe + Module + Motion).
+  - 이유: 새 데이터를 만드는 메뉴가 아니라 기존 통계를 옮겨 보이는 메뉴다.
+  - 제안: 역채움, [기존 업무 시스템 배경](../../../../docs/product/existing-systems.md)과 `menus/mars/hw-time/src/endpoints.ts`에서 읽음
+
+| 질문 | 필드·지표 | 엔드포인트 |
+| --- | --- | --- |
+| Q2 | 설비 × Module 셀의 Module 평균·Motion 평균과 판정 | `hwTime.matrix` |
+| Q3 | Module의 Motion별 평균과 판정 | `hwTime.matrix`, `hwTime.motionStats` |
+| Q4 | 회차 소요 초, 표본 shown/total, 전체 모집단 구간별 회차 수 | `hwTime.runs`, `hwTime.distribution` |
+| Q5 | 일별 평균과 판정, 설비 × 일 판정 | `hwTime.runs`(`daily`), `hwTime.equipmentDays` |
+| Q6 | 기준 변경 감사 이벤트 | `hwTime.boundHistory` |
+| Q7 | 단계별 원본 행, 내보내기 행 | `hwTime.levelRows`, `hwTime.tableRows`, `hwTime.exportRows`, `hwTime.trend` |
+
+## 2. 데이터 계약
+
+### 계약 고정
+
+- **D1** 기간은 벽시계 시각의 반열린 구간 `[from, to)`이고, 패널의 날짜(`date`)는 그 구간과 겹치는 벽시계 하루다. 지역 시간대로 바꾸지 않는다.
+  - 계약: [Kernel §6.3](../../../../docs/contract/kernel.md#ctx-time)
+- **D2** 측정을 읽는 엔드포인트는 시간 도메인을 합친다(`mergeTimeDomain`). 계층 엔드포인트는 소속만 읽으므로 합치지 않는다.
+  - 계약: [ADR-0172](../../../../docs/adr/0172-site-wide-time-domain-guarantee.md), Kernel §6.3
+
+### 기본값
+
+확인: 제안: 역채움, 값의 원본은 `menus/mars/hw-time/src/endpoints.ts`
+
+- **D3** 행 상한: 단계 행·내보내기 120, 추세 행 8, 빌려준 추세의 설비 20. 개요 모집단은 설비 64대를 넘으면 `too_large`다.
+  - 이유: 추세 8행은 요청 URL을 짧게 하고 여러 줄 추세를 읽을 수 있게 한다. 빌려준 추세 20대는 Configuration 한 행렬의 비교 설비 수다.
+- **D4** 행렬은 셀 상한이나 모집단 문턱을 넘으면 `too_large`를 낸다. 모집단 문턱은 셀 상한보다 먼저 거절할 수 있다.
+  - 이유: 설비 × Module 셀 수가 그리기와 서버 비용을 정한다.
+- **D5** 조회는 적용 방식이고 기본값을 자동 적용한다. 대상 Context(공정·라인·공정 그룹·Condition·Selection) 중 하나가 있어야 첫 조회를 하고, 옛 진입에도 기간을 적용한다.
+  - 이유: 대상 없이 전체 설비를 읽지 않는다.
+- **D6** 모든 엔드포인트의 Data Trust 종류는 수집·가공 지연·범위(`collection`, `processing_delay`, `coverage`)다.
+  - 이유: 동작시간 통계는 수집과 가공을 거친다.
+- **D7** Context는 시간·공정·라인·공정 그룹·Condition·Selection을 적용으로 받는다. PPID·Recipe는 받지 않는다.
+  - 이유: 합성 데이터에 Job 축이 없다(#2072).
+- **D8** 권한은 메뉴 권한 `analytics:view`와 Scope 필요 하나다. 데이터 권한을 따로 나누지 않는다.
+  - 이유: 같은 Scope의 설비 통계는 같은 사용자에게 모두 보인다.
+
+### 메뉴 고유
+
+- **D9** 집계 단위는 패널마다 선언한다: 설비 × Module 셀(`matrixStat`), Motion 통계(`motionStat`), 회차(`run`), 일별(`dailyStat`), 설비 × 일(`equipmentDay`), 감사 이벤트(`auditEvent`), 단계 원본 행(`rootAggregate`).
+  - 이유: 같은 화면이 다섯 가지 단위의 질문(Q2–Q7)에 답한다.
+  - 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
+- **D10** 평균과 HTM 판정은 서버가 계산한다. Module 값은 서버가 낸 Motion 평균의 합이다. 화면은 값을 기준과 비교하지 않고, 설비·일·Motion을 넘어 다시 합치거나 평균하지 않는다(재집계 없음).
+  - 이유: 판정 키(Maker + Model + PPID + Recipe + Module + Motion)를 서버만 안다.
+  - 제안: 판정 계약 #1794, `chartFields`의 `reaggregation: 'none'`(#2761)
+- **D11** 산점도는 표본이고 `shown`/`total`을 함께 낸다. 일별 평균과 분포 구간은 표본 전 전체 모집단에서 서버가 계산한다.
+  - 이유: 회차 점을 다 그리지 않으면서 평균과 분포는 표본에 휘둘리지 않게 한다.
+  - 제안: 역채움, `menus/mars/hw-time/src/endpoints.ts` `HwTimeRuns`·`HwTimeDistribution`
+- **D12** 값 상태: 판정은 정상·상한 초과·하한 미달·판정 불가이고, 판정 불가에는 이유(Recipe 미분리, 기준 없음)가 붙는다. 대상 셀이 빠지면 미측정, 값이 `null`이면 모름, Motion의 `modulesByMotion`에 없는 Module은 해당 없음(n/a)이다.
+  - 이유: 미측정과 해당 없음을 섞으면 빈 칸이 기준 안으로 읽힌다.
+  - 제안: 판정 계약 #1794, 계층 계약 #3347
+- **D13** 계층(Module 타입 → Module·Motion, Motion별 소속 Module)은 적용된 Scope·Context 모집단에서 서버가 낸다. 고정 목록이 아니다. ID는 비어 있지 않은 아무 글자(한글·공백 허용)이되 `~`로 시작하지 않고 `/`·` · `·NUL을 담지 않으며, 표의 고정 열 ID(`equipmentId`, `subItem`, `judgement`, `total`)는 예약이다.
+  - 이유: 실제 Module·Motion 이름은 사업장마다 다르고, `/`는 추세 경로 구분자, ` · `는 행 라벨 구분자, `~`는 «선택 없음» 표시다.
+  - 제안: 계층 ID 문법 #3347, 설비 ID 규칙 #3448
+- **D14** Recipe/PPID 분할은 자리만 두고 `none` 하나만 연다.
+  - 이유: 서버가 Recipe/PPID별 통계를 아직 내지 않는다.
+  - 소유자: 분할 예약, `menus/mars/hw-time/src/shared/useHwTimeFilter.ts` `HW_TIME_SPLITS` (2026-11-16, #2336)
+
+## 3. 패널 정의
+
+### 계약 고정
+
+- **P1** 체크(Module·Motion 거르기)와 판정·날짜 강조는 표시 입력이라 다시 조회하지 않는다. 조회 입력이 같은 패널은 같은 응답을 나눈다.
+  - 계약: [Kernel §5 패널 선언](../../../../docs/contract/kernel.md#5-menu-extension-contract)
+- **P2** 형식이 틀린 page 키(거르기, `sort`, `row`, `trend`, `date`)는 고치지 않고 거절해 알린다.
+  - 계약: [Kernel §6.4](../../../../docs/contract/kernel.md), `usePageKeyRules`
+- **P3** 원본 표의 행 상세는 서랍이고 `focus` 키만 따른다.
+  - 계약: [Components §20](../../../../docs/contract/components.md#20-detail-surface-contract)
+
+### 기본값
+
+확인: 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
+
+- **P4** 원본 표는 표·CSV 내보내기를 켜고 내보내기 엔드포인트(행 120)를 쓴다. Motion 판정 표는 CSV를 끈다.
+  - 이유: 원본 표만 밖에서 다시 볼 행이다.
+- **P5** 가로 막대는 행이 많으면 높이를 고정하고 안에서 스크롤한다(`rowPitch`). 범주 확대 대신 Brush를 둔다.
+  - 이유: 설비 × Module 행이 수십 개라 막대가 얇아지면 못 읽는다([ADR-0079](../../../../docs/adr/0079-chart-row-focus-row-pitch.md)).
+
+### 메뉴 고유
+
+- **P6** 드릴 계층은 Module 타입(`moduleType`) → Motion(`drillMotion`) → Module(`drillModule`)이고 단계 수 상한은 없다. 올라가거나 값을 바꾸면 `row`·`focus`·`sort`·`page`·`trend`·`trendRange`를 지운다.
+  - 이유: Motion 이름이 타입마다 반복되므로 타입 다음에 Motion으로 좁히고, 그 Motion을 가진 Module로 내려간다.
+  - 제안: 역채움, `menus/mars/hw-time/src/shared/historySummary.ts` `HW_TIME_DRILL`, [ADR-0063](../../../../docs/adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md)
+- **P7** 1–3단계 막대는 더블클릭으로 다음 단계에 드릴하고 클릭은 선택만 한다. 4단계는 드릴이 없다. 추세 열기는 지점 동작 메뉴에 둔다.
+  - 이유: 클릭은 연결 패널의 선택으로 쓰인다.
+  - 소유자: «드릴은 막대 더블클릭(가안). 클릭=선택은 그대로. 추이 열기는 지점 동작 메뉴(우클릭)에 남김.» (2026-11-30, #3365)
+- **P8** Motion 단계는 나누기 기준 «일별»을 고를 수 있고, 그때 본문은 설비 × 일 판정 히트맵이다. Module을 명시적으로 모두 뺐으면 이 기준을 쓸 수 없다.
+  - 이유: 같은 Motion을 날짜로 나눠 지속 여부(Q5)를 본다.
+  - 제안: #3046, [ADR-0178](../../../../docs/adr/0178-drill-alternative-basis.md)
+- **P9** 패널은 열한 개다: `heatmap`(Q2), `donut`·`pareto`(Q2), `moduleMotions`(Q3), `motionTable`(Q3), `scatter`·`distribution`(Q4), `trend`·`equipmentDays`(Q5), `boundHistory`(Q6), `table`(Q7). 차트 종류·조각·엔드포인트는 선언이 원본이다.
+  - 이유: 질문마다 한 패널, 비교·추세·분포·기록·구성으로 나눈 «패널 추가» 목록과 같다(#2744, #2761).
+  - 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
+- **P10** 선택은 다음 분석의 입력이다: 히트맵 칸 → 막대 행 강조(`row`), 추세 구간 → 날짜 범위(`trendRange`), Module별 Motion 막대 → 설비 집합(`motionEquipment`, 원본 표를 거름), 도넛 조각 → 판정(`verdict`), 설비 × 일 칸 → 날짜(`date`).
+  - 이유: 연결 패널 화면에서 고른 것이 바로 다음 패널을 좁혀야 한 화면이 된다.
+  - 제안: 역채움, `menus/mars/hw-time/src/panels.ts` `outputs`
+- **P11** 쓸 수 없는 패널은 이유를 보인다: 히트맵은 Module 타입, Motion 표는 Module, 회차 패널은 Module과 Motion(또는 추세 대상), Module별 Motion 막대는 4단계가 필요하다.
+  - 이유: 패널 추가 목록에서 왜 비활성인지 알아야 다음 동작을 고른다([ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md)).
+  - 제안: 역채움, `availability`·`disabledReason`
+- **P12** 거르기 체크는 반복·숨김 page 키 `module`·`motion`에 고른 값을 적는다. 키가 없으면 전부, `~none` 하나는 명시적 빈 선택이다.
+  - 이유: 긴 체크 목록을 주소창에 보이지 않되 공유 링크·저장된 뷰는 싣는다(#2336).
+  - 제안: 조건 층 문법 #2336
+- **P13** 추세 패널을 Configuration에 빌려준다. 받는 쪽은 Context와 Module·Motion 값을 묶고, 추세의 날짜 범위 출력(`trendRange`)은 받는 화면의 page 키에만 쓴다.
+  - 이유: 설정 변경일과 동작시간 변화를 한 화면에서 맞춰 본다(#2763).
+  - 제안: [ADR-0176](../../../../docs/adr/0176-user-analysis-menu-one-definition-two-homes.md) 빌린 패널의 출력, `menus/mars/configuration/src/index.ts` `lentPanels`
+- **P14** «종류로 만들기»에 측정 둘(Module 평균, Motion 평균, 재집계 없음), 나누기 하나(설비), 시간 축 하루를 낸다. Module·Motion 나누기는 내지 않는다.
+  - 이유: 서버가 설비를 넘는 Module별 값과 Motion별 일별 값을 내지 않아 그릴 수 없다.
+  - 제안: #2761, `menus/mars/hw-time/src/chartFields.ts`
+- **P15** 패널을 더하면 고정(기본 켬)하고, 고정 집합은 반복·숨김 page 키 `pins`에 싣는다.
+  - 이유: 고정이 링크와 저장된 뷰로 함께 가야 한다.
+  - 제안: 고문 결정(소유자 위임) #2391, [ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md)
+
+## P. 패널 만들기
+
+- **P16** 가로 막대의 행 포커스(`activeCategory`)와 행 높이 고정 스크롤(`rowPitch`)을 SDK `AnalysisChartFrame`의 제어형 prop으로 둔다.
+  - 이유: 막대 둘이 같은 행을 보이는 일은 도메인 지식이 없고 다른 메뉴도 쓴다.
+  - 제안: 코디네이터(소유자 위임) #690, [ADR-0079](../../../../docs/adr/0079-chart-row-focus-row-pitch.md)
+- **P17** 보조 설정은 SDK `Inspector`(`stack`·`rail` 두 형태)의 «옵션» 섹션에 둔다.
+  - 이유: 설정 개수가 화면마다 다르고 차트 폭이 필요하다.
+  - 제안: 코디네이터 #690, [ADR-0080](../../../../docs/adr/0080-inspector-forms.md)
+  - superseded by P18 — 네 단계 화면에서 옵션은 패널 도구에 붙는다(ADR-0165). `Inspector`는 SDK에 남는다.
+- **P18** 막대 옵션(정렬·묶음·최소·최대·시작 맞춤)은 패널 도구 `PanelOptions`·`PanelOptionChips`로 두고 숨김 page 키에 싣는다.
+  - 이유: 옵션이 그 패널의 것이라 패널 머리에서 바꾼다.
+  - 제안: 고문 결정(소유자 위임) #2391, [ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md)
+- **P19** 행을 읽기 위한 그룹 라벨(`rowGroups`)을 SDK 차트에 둔다. 계층·접기·그룹 값은 두지 않는다.
+  - 이유: HW Time 요구는 다단 범주축처럼 읽는 보조 표시다.
+  - 소유자: [ADR-0063 개정](../../../../docs/adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md) (2026-11-16, #2326)
+- **P20** 작업 영역 패널 선언에 놓는 자리(`placement: 'below'`)와 고정(`pin`), 메뉴가 목록을 주는 `PanelAddMenu`를 SDK에 둔다.
+  - 이유: 더한 패널이 탭 뒤에 숨지 않게 하고, 고정은 page 키 규칙을 그대로 따른다.
+  - 제안: 고문 결정(소유자 위임) #2391, [ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md)
+- **P21** 이미 열린 배치에 패널이 합류할 자리(`panelSplits`)와, 나누기 기준이 있는 단계에서 더블클릭이 기준 목록을 건너뛰는 선택지(`skipBasisOnDoubleClick`)를 SDK에 둔다. 둘 다 기본 동작은 그대로다.
+  - 이유: 한 배치로 드릴하면 이전 단계 차트가 탭 뒤로 숨고, 2단계 기준이 더블클릭 드릴을 가로챈다.
+  - 제안: #3356·#3365, PR #3367
+
+## 4. 화면 구조
+
+- **S1** HW Time을 단계별·비교·개요·표 네 View 메뉴로 두고 레이아웃 조각을 보이는 데모로 쓴다.
+  - 이유: 같은 데이터로 여러 배치를 견준다.
+  - 제안: 코디네이터 #690 계획 (2026-10-24)
+  - superseded by S2 — 소유자가 View·탭을 바꾸면 앞 결과와 비교하기 어렵다며 한 화면을 골랐다(ADR-0078).
+- **S2** 메뉴 `hw-time` 하나가 `PanelWorkspace` 하나에 연결된 패널을 그린다. 고른 항목이 연결된 패널의 결과를 바꾼다. 패널을 묶는 탭은 사용자 선택으로만 생긴다.
+  - 이유: 앞서 본 결과를 화면에 남긴 채 비교한다.
+  - 소유자: #2350 캡처 검토, [ADR-0078](../../../../docs/adr/0078-hw-time-layout-recipes.md) (2026-11-16)
+- **S3** 기본 패널은 일곱 개(조건, 히트맵, Motion 누적 막대, Motion 표, 회차 분포, 일별 추세, 원시 표)이고 Module → Motion 순으로 들어가며, 옵션은 Inspector 레일에 둔다.
+  - 이유: 질문마다 패널 하나를 늘 보인다.
+  - 소유자: [ADR-0078](../../../../docs/adr/0078-hw-time-layout-recipes.md) (2026-11-16)
+  - superseded by S4 — 드릴 깊이에 따라 패널이 바뀌는 네 단계로 바뀌었다(ADR-0165 부분 대체).
+- **S4** 화면은 드릴 깊이 네 단계다: 왼쪽 계층, 이전 단계 차트와 현재 차트, 패널 도구 옵션, 패널 추가·고정. 4단계는 아래 줄에 HTM 추세를 기본으로 둔다.
+  - 이유: 깊이마다 질문이 다르고, 사용자가 고른 패널은 다음 단계에도 남아야 한다.
+  - 제안: 고문 결정(소유자 위임) #2391, [ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md)
+- **S5** 단계마다 배치를 따로 저장한다(단계별 `persistKey`·`presets`).
+  - 이유: 새 prop 없이 단계마다 다른 패널을 둔다.
+  - 제안: [ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md) 결정 1
+  - superseded by S6 — 드릴마다 작업 영역이 다시 마운트되어 반짝이고 접은 계층·크기가 풀렸다(#3356).
+- **S6** 드릴 깊이를 넘어 배치 하나(`hw-time-v2`)를 쓰고 작업 영역은 마운트된 채 남는다. 단계에 따라 생기고 없어지는 패널은 이전 단계 차트(왼쪽 34%)와 4단계 추세(아래 40%)뿐이다. 옛 단계별 저장 배치는 읽지 않는다.
+  - 이유: 사용자가 바꾼 접힘·숨김·크기가 드릴을 넘어 남아야 한다. 따로 편집된 네 기록은 하나를 고를 근거가 없다.
+  - 제안: PR #3367 Decisions (#3356)
+- **S7** 작업 영역은 화면 맞춤(`fit`)으로 시작한다.
+  - 이유: 계층·이전·현재 차트가 한 화면 높이 안에서 함께 보이는 배치다.
+  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` `initialMode`; 플랫폼 기본은 쌓기([ADR-0130](../../../../docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md))
+
+### 깊이 1 — 대상만 고름
+
+- **S8** 현재 차트는 설비별 Module 타입 평균이고 계층이 왼쪽 20%를 쓴다. 이전 단계 차트는 없다.
+  - 이유: 어느 타입으로 들어갈지 고른다(Q2).
+  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/stepped.ts` `stepPreset`
+
+### 깊이 2 — Module 타입
+
+- **S9** 이전 단계 차트(왼쪽 34%)와 현재 차트 «<타입> · 설비–Module별 Motion». 막대 옵션 «묶음»(설비 › Module 또는 Module › 설비)을 연다.
+  - 이유: 타입 안의 설비 × Module을 Motion 구성으로 비교한다(Q2, Q3).
+  - 제안: 역채움, `stepPreset`, `workspaceOptions`
+
+### 깊이 3 — Motion
+
+- **S10** 현재 차트는 «<타입> · <Motion> · 설비–Module별»이고, «일별» 기준이면 설비 × 일 히트맵이다.
+  - 이유: 한 Motion을 설비–Module 또는 날짜로 나눠 본다(Q4, Q5).
+  - 제안: 역채움, P8
+
+### 깊이 4 — Module
+
+- **S11** 현재 차트 «<Module> · <Motion> · 설비별»과 아래 줄 HTM 추세(40%). «묶음» 옵션은 숨긴다. 더블클릭 드릴은 없다.
+  - 이유: 마지막 단계는 설비별 이탈과 그 시간 변화를 본다(Q4, Q5).
+  - 제안: 역채움, S4·P7
+
+### 겹침 표면과 돌아가는 길
+
+- **S12** 원본 표 행 상세 서랍은 `focus`만 따르고, 패널 설명(레시피)과 패널 설정은 화면 상태다. 막대 옵션은 숨김 page 키다.
+  - 이유: 링크로 다시 열 것은 URL에, 잠깐 여는 것은 화면에 둔다.
+  - 제안: 역채움, `menus/mars/hw-time/src/index.ts` `hiddenPageKeys`
+- **S13** 돌아가는 길은 드릴 page 키다: 경로·계층 이름·브라우저 뒤로가 한 단계씩 올라간다. Context를 바꾸면 선언된 `contextResetKeys`가 드릴과 강조를 지운다.
+  - 이유: 링크를 공유하면 같은 단계가 열린다.
+  - 제안: 역채움, `contextResetKeys`, [layout §12.7](../../../../docs/contract/layout.md)
+- **S14** 저장된 뷰는 Context 키 여섯과 `page`·`focus`를 뺀 page 키를 싣는다.
+  - 이유: 페이지 번호와 열린 서랍은 다시 열 상태가 아니다.
+  - 제안: 역채움, `SAVED_VIEW_SUPPORT`, [Kernel §21](../../../../docs/contract/kernel.md#21-saved-view-contract)
+
+## 5. 선언과 뼈대
+
+- **D15** mock은 적용된 Scope·Condition·Selection이 가리킨 마스터 설비 ID를 행으로 쓰고(응답당 24대, 마스터 순서), 값은 그 설비의 사업장 안 순번을 씨앗으로 만든다. 개요 모집단이 64대를 넘으면 `too_large`다.
+  - 이유: 보인 행을 그대로 설비 조건으로 쓸 수 있고, 모집단을 좁혀도 같은 설비는 같은 값이다(#2868).
+  - 제안: 역채움, `menus/mars/hw-time/src/mock/syntheticEquipment.ts`
+- 결과: `menus/mars/hw-time/src/index.ts`, `menus/mars/hw-time/src/endpoints.ts`, `menus/mars/hw-time/src/panels.ts`, `menus/mars/hw-time/src/mock/hwTime.ts`
+
+## 6. 조립
+
+- 결과: 한 화면 연결 패널 PR #2350, 한 배치 드릴과 더블클릭 드릴 PR #3367
+- 결과: `menus/mars/hw-time/src/pages/analysis/SteppedWorkspace.test.tsx`(드릴 중 계층 접힘과 작업 영역 마운트 유지)
+
+## 7. 모양 마무리
+
+- **S15** 막대 툴팁은 마우스를 올린 조각 하나만 보인다(`tooltipMode="item"`).
+  - 이유: 조각 하나의 값을 본다.
+  - 소유자: «마우스 오버한 해당 조각에대한거만 궁금하니까» (2026-11-30, #3363)
+- **S16** 조각이 하나도 없는 줄은 남기지 않고 빼며 «값 없는 줄 N개 숨김»으로 알린다.
+  - 이유: 빈 줄이 비교를 방해한다.
+  - 소유자: «줄남기지말고 아무 조각없으면» (2026-11-30, #3364)
+- 결과: `menus/mars/hw-time/src/pages/analysis/__tests__/BarsChartOptions.test.tsx`
+
+## 부록. 게시 후 URL 항목
+
+- **S17** 옛 id `hw-time-steps`·`hw-time-compare`·`hw-time-overview`·`hw-time-table`은 앱 조립에서 `hw-time`의 은퇴 id로 선언한다. 옛 주소는 Context와 page 상태를 보존해 바꿔 열고, 옛 `?view=`는 무시한다.
+  - 이유: 저장된 보드 칸·즐겨찾기·최근 방문이 한 화면을 연다.
+  - 제안: #2330, [ADR-0078](../../../../docs/adr/0078-hw-time-layout-recipes.md), `apps/platform-web/src/menus.ts` `RETIRED_MENUS`
+- **S18** 옛 단계별 배치 키(`hw-time-s1-v1`…`hw-time-s4-v1`)는 읽지 않고 지우지도 않는다. 저장된 뷰 스키마는 버전 1이다.
+  - 이유: S6.
+  - 제안: PR #3367 Decisions

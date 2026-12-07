@@ -1,0 +1,291 @@
+// Menu spec status (#3768): reads one menu spec (`menus/<system>/<group>/docs/<menu>.md`, format owned by
+// docs/design/menu-dev-flow.md §4, skeleton docs/templates/menu-spec.md) and prints one line: the next stage, the empty stage
+// sections and the malformed ones, then one indented line per format error. Node builtins only, no network.
+//
+//   node tooling/scripts/menu-spec-status.mjs <spec.md> [...]     (pnpm menu:status <spec.md>)
+//   node tooling/scripts/menu-spec-status.mjs --self-test
+//
+// Exit status: 0 = every spec is well-formed (empty stage sections are warnings: they only decide the next stage),
+// 1 = at least one format error, 2 = usage error or an unreadable file.
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+/** Stage sections in order, with the decision-ID prefixes each may hold. `P` is the panel-build stage (own skill), before 4. */
+export const STAGES = [
+  { token: '1', title: '질문과 데이터 의미', prefixes: ['Q'] },
+  { token: '2', title: '데이터 계약', prefixes: ['D'], layered: true },
+  { token: '3', title: '패널 정의', prefixes: ['P'], layered: true },
+  { token: 'P', title: '패널 만들기', prefixes: ['P'] },
+  { token: '4', title: '화면 구조', prefixes: ['S'] },
+  { token: '5', title: '선언과 뼈대', prefixes: ['D'], results: true },
+  { token: '6', title: '조립', prefixes: ['S'], results: true },
+  { token: '7', title: '모양 마무리', prefixes: ['S'], results: true },
+];
+/** Optional trailing section for post-launch URL items; defaults to «해당 없음». */
+const APPENDIX = { token: '부록', title: '게시 후 URL 항목', prefixes: ['D', 'P', 'S'], optional: true };
+/** The three layers of stages 2 and 3 (§3 of the design doc); each decision there sits under one. */
+export const LAYERS = ['계약 고정', '기본값', '메뉴 고유'];
+export const VISUAL_MODES = ['artifact', 'file'];
+const SOURCE_KINDS = ['소유자', '제안', '계약'];
+
+const DATE = /\(\d{4}-\d{2}-\d{2}\b[^)]*\)/;
+/** Where an owner decision is recorded when its words were not kept: a link, an ADR or an issue. */
+const RECORD = /\]\(|ADR-\d{4}|#\d+/;
+/** Why a source value is malformed, or null. */
+function sourceError(kind, value) {
+  if (!value.trim()) return `${kind}: is empty`;
+  if (kind === '소유자' && !((/«[^»]+»/.test(value) || RECORD.test(value)) && DATE.test(value))) return '소유자: needs a «quote» (or, for an older decision, the link/ADR/#issue that records it) and a (YYYY-MM-DD) date';
+  if (kind === '계약' && !(/\]\(/.test(value) || /§\s*\d/.test(value))) return '계약: needs a link or a § reference to the contract';
+  return null;
+}
+
+/** Drop HTML comments and fenced blocks, keeping line numbers (the template's guidance lives in comments). */
+function visibleLines(text) {
+  const lines = text.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, '')).split('\n');
+  let fenced = false;
+  return lines.map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; return ''; }
+    return fenced ? '' : line;
+  });
+}
+
+/** Parse and check one spec. Returns { errors: [{ line, stage, message }], sections: Map<token, {filled}>, next, proposals }. */
+export function checkSpec(text) {
+  const lines = visibleLines(text);
+  const errors = [];
+  const fail = (line, stage, message) => errors.push({ line, stage, message });
+  const sections = new Map();
+  const decisions = new Map(); // id -> decision
+  const supersedes = [];
+  let header = true;
+  let menu = null;
+  let visual = null;
+  let section = null;
+  let layer = null; // current ### heading inside a section
+  let layerSource = null; // `확인:` source of the current ### subsection
+  let decision = null;
+  let order = -1;
+  let proposals = 0;
+
+  const closeDecision = () => {
+    if (!decision) return;
+    const { id, line, sources, reason, stage } = decision;
+    const own = sources.length ? sources : layerSource ? [layerSource] : [];
+    if (own.length === 0) fail(line, stage, `${id}: needs one source line (소유자: / 제안: / 계약:)`);
+    if (sources.length > 1) fail(line, stage, `${id}: has ${sources.length} source lines; keep one`);
+    const kind = own[0]?.kind;
+    if (kind === '제안') proposals += 1;
+    if (!reason && kind !== '계약') fail(line, stage, `${id}: needs an 이유: line`);
+    if (decision.layer === '계약 고정' && kind && kind !== '계약') fail(line, stage, `${id}: a 계약 고정 item quotes the contract (계약:), never ${kind}:`);
+    decision = null;
+  };
+
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    const heading2 = /^## (.*)$/.exec(raw);
+    if (heading2) {
+      closeDecision();
+      header = false;
+      layer = null;
+      layerSource = null;
+      const token = /^(\S+?)\.\s/.exec(heading2[1])?.[1];
+      const stageIndex = STAGES.findIndex((stage) => stage.token === token);
+      const def = stageIndex >= 0 ? STAGES[stageIndex] : token === APPENDIX.token ? APPENDIX : null;
+      if (!def) { fail(line, null, `unknown section «${heading2[1]}»: stage sections are ${STAGES.map((s) => `«## ${s.token}. …»`).join(' ')} and «## 부록. …»`); section = null; return; }
+      if (sections.has(def.token)) { fail(line, def.token, `section ${def.token} appears twice`); section = null; return; }
+      const rank = def === APPENDIX ? STAGES.length : stageIndex;
+      if (rank < order) fail(line, def.token, `section ${def.token} is out of order (stages run ${STAGES.map((s) => s.token).join(' → ')})`);
+      order = Math.max(order, rank);
+      section = { def, line, filled: false };
+      sections.set(def.token, section);
+      return;
+    }
+    if (header) {
+      const menuLine = /^메뉴:\s*(.*)$/.exec(raw);
+      if (menuLine) menu = { line, value: menuLine[1].trim() };
+      const visualLine = /^시각 출력:\s*(.*)$/.exec(raw);
+      if (visualLine) visual = { line, value: visualLine[1].trim() };
+      return;
+    }
+    if (!section) return;
+    const stage = section.def.token;
+    const heading3 = /^### (.*)$/.exec(raw);
+    if (heading3) {
+      closeDecision();
+      layer = heading3[1].trim();
+      layerSource = null;
+      if (section.def.layered && !LAYERS.includes(layer)) fail(line, stage, `section ${stage} groups items by layer: «### ${LAYERS.join('», «### ')}», not «${layer}»`);
+      return;
+    }
+    const none = /^(?:- )?해당 없음(?:\s*:\s*(.*))?$/.exec(raw.trim());
+    if (none && !/^\s{2,}/.test(raw)) {
+      closeDecision();
+      if (!none[1]?.trim()) fail(line, stage, '«해당 없음» needs a reason: «해당 없음: <이유>»');
+      else section.filled = true;
+      return;
+    }
+    const confirm = /^(?:- )?확인:\s*(.*)$/.exec(raw);
+    if (confirm) {
+      closeDecision();
+      const parsed = /^(소유자|제안):\s*(.*)$/.exec(confirm[1]);
+      if (!layer || !parsed) { fail(line, stage, '«확인:» confirms a ### list as one: «확인: 소유자: «…» (YYYY-MM-DD)» or «확인: 제안: …», under a ### heading'); return; }
+      const problem = sourceError(parsed[1], parsed[2]);
+      if (problem) fail(line, stage, problem);
+      layerSource = { kind: parsed[1], value: parsed[2] };
+      return;
+    }
+    const result = /^- 결과:\s*(.*)$/.exec(raw);
+    if (result) {
+      closeDecision();
+      if (!section.def.results) fail(line, stage, `«결과:» lines belong to the machine stages 5–7, not section ${stage}`);
+      else if (!result[1].trim()) fail(line, stage, '«결과:» needs the code path or PR that shows the stage is done');
+      else section.filled = true;
+      return;
+    }
+    if (/^- \*\*/.test(raw)) {
+      closeDecision();
+      const match = /^- \*\*([A-Z])(\d+)\*\*\s+(\S.*)$/.exec(raw);
+      if (!match) { fail(line, stage, 'a decision reads «- **<letter><number>** <decision>», e.g. «- **Q1** …»'); return; }
+      const id = `${match[1]}${match[2]}`;
+      if (!section.def.prefixes.includes(match[1])) fail(line, stage, `${id}: section ${stage} holds ${section.def.prefixes.join('/')} decisions`);
+      if (decisions.has(id)) fail(line, stage, `${id}: duplicate ID (first on line ${decisions.get(id).line})`);
+      if (section.def.layered && !LAYERS.includes(layer)) fail(line, stage, `${id}: sits under no layer heading (### ${LAYERS.join(' / ')})`);
+      decision = { id, line, stage, layer, sources: [], reason: null };
+      if (!decisions.has(id)) decisions.set(id, decision);
+      section.filled = true;
+      return;
+    }
+    const sub = /^\s{2,}- (.*)$/.exec(raw);
+    if (sub && decision) {
+      const field = /^(이유|소유자|제안|계약):\s*(.*)$/.exec(sub[1]);
+      if (field) {
+        if (field[1] === '이유') {
+          if (!field[2].trim()) fail(line, stage, `${decision.id}: 이유: is empty`);
+          decision.reason = field[2] || 'empty';
+        } else {
+          const problem = sourceError(field[1], field[2]);
+          if (problem) fail(line, stage, `${decision.id}: ${problem}`);
+          decision.sources.push({ kind: field[1], value: field[2] });
+        }
+        return;
+      }
+      if (/^superseded\b/i.test(sub[1])) {
+        const replaced = /^superseded by ([A-Z]\d+) — (\S.*)$/.exec(sub[1]);
+        if (!replaced) fail(line, stage, `${decision.id}: write «superseded by <ID> — <이유>»`);
+        else supersedes.push({ line, stage, id: decision.id, by: replaced[1] });
+      }
+    }
+  });
+  closeDecision();
+
+  for (const { line, stage, id, by } of supersedes) {
+    if (by === id) fail(line, stage, `${id}: cannot supersede itself`);
+    else if (!decisions.has(by)) fail(line, stage, `${id}: superseded by ${by}, which no decision declares`);
+  }
+  if (!menu?.value) fail(menu?.line ?? 1, '1', 'header needs «메뉴: `<menu id>`»');
+  else if (!/^`[a-z][a-z0-9-]*`$/.test(menu.value)) fail(menu.line, '1', `메뉴: is «\`<menu id>\`» (kebab-case in backticks), not «${menu.value}»`);
+  if (!visual) fail(1, '1', `header needs «시각 출력: ${VISUAL_MODES.join(' | ')}» (asked once at the start of stage 1)`);
+  else if (!VISUAL_MODES.includes(visual.value)) fail(visual.line, '1', `시각 출력: is ${VISUAL_MODES.join(' or ')}, not «${visual.value}»`);
+  for (const stage of STAGES) if (!sections.has(stage.token)) fail(1, stage.token, `section «## ${stage.token}. ${stage.title}» is missing`);
+
+  const erred = new Set(errors.map((error) => error.stage).filter(Boolean));
+  const empty = STAGES.filter((stage) => sections.has(stage.token) && !sections.get(stage.token).filled).map((stage) => stage.token);
+  const next = STAGES.find((stage) => !sections.get(stage.token)?.filled || erred.has(stage.token)) ?? null;
+  return { errors, empty, malformed: STAGES.map((s) => s.token).filter((token) => erred.has(token)), next, proposals };
+}
+
+export function summaryLine(path, result) {
+  const next = result.next ? `다음 단계 ${result.next.token} ${result.next.title}` : '다음 단계 없음(모든 단계 채움)';
+  const empty = result.empty.length ? `빈 절 ${result.empty.join(',')}` : '빈 절 없음';
+  const malformed = result.errors.length ? `형식 오류 ${result.errors.length}(${result.malformed.join(',') || '머리'})` : '형식 오류 0';
+  return `${path}: ${next} · ${empty} · ${malformed} · 제안 ${result.proposals}`;
+}
+
+function selfTest() {
+  const head = '# X 메뉴 명세\n\n메뉴: `x-menu`\n시각 출력: artifact\n';
+  const filled = {
+    1: '- **Q1** 질문\n  - 이유: r\n  - 소유자: «그렇게» (2026-12-08)',
+    2: '### 계약 고정\n- **D1** 벽시계 시각\n  - 계약: [Kernel §6.3](x)\n### 메뉴 고유\n- **D2** 단위는 설비\n  - 이유: r\n  - 제안: 팀장',
+    3: '### 메뉴 고유\n- **P1** 히트맵\n  - 이유: r\n  - 제안: 팀장',
+    P: '해당 없음: SDK 부품으로 충분',
+    4: '- **S1** 한 화면\n  - 이유: r\n  - 소유자: «한 화면» (2026-11-16, #2350)',
+    5: '- 결과: `menus/x/src/index.ts`',
+    6: '- 결과: PR #1',
+    7: '해당 없음: 견본 메뉴',
+  };
+  const spec = (over = {}, extra = '') => head + STAGES.map((s) => `\n## ${s.token}. ${s.title}\n\n${over[s.token] ?? filled[s.token]}\n`).join('') + extra;
+  const cases = [
+    // [name, text, expected errors (count or 'any'), expected next token or null]
+    ['complete spec', spec(), 0, null],
+    ['template with every section empty: warnings only, next is 1', spec(Object.fromEntries(STAGES.map((s) => [s.token, '<!-- 안내 -->']))), 0, '1'],
+    ['empty stage 3 makes it next', spec({ 3: '' }), 0, '3'],
+    ['missing section', spec().replace(/\n## 6\. 조립\n\n- 결과: PR #1\n/, ''), 1, '6'],
+    ['section out of order', head + ['1', '3', '2', 'P', '4', '5', '6', '7'].map((t) => `\n## ${t}. ${STAGES.find((s) => s.token === t).title}\n\n${filled[t]}\n`).join(''), 1, '2'],
+    ['duplicate section', spec({}, `\n## 7. 모양 마무리\n\n${filled[7]}\n`), 1, '7'],
+    ['unknown section', spec({}, '\n## 열린 질문\n\n- x\n'), 1, null],
+    ['appendix with 해당 없음 passes', spec({}, '\n## 부록. 게시 후 URL 항목\n\n해당 없음: 게시 전\n'), 0, null],
+    ['no 메뉴 line', spec().replace('메뉴: `x-menu`\n', ''), 1, '1'],
+    ['메뉴 not a backticked id', spec().replace('`x-menu`', 'X Menu'), 1, '1'],
+    ['no 시각 출력 line', spec().replace('시각 출력: artifact\n', ''), 1, '1'],
+    ['bad 시각 출력 value', spec().replace('시각 출력: artifact', '시각 출력: a2ui'), 1, '1'],
+    ['malformed decision ID', spec({ 4: '- **S-1** 한 화면\n  - 이유: r\n  - 제안: x' }), 1, '4'],
+    ['ID prefix not allowed in the section', spec({ 4: '- **Q9** 한 화면\n  - 이유: r\n  - 제안: x' }), 1, '4'],
+    ['duplicate ID', spec({ 4: `${filled[4]}\n- **Q1** 다시\n  - 이유: r\n  - 제안: x` }), 2, '4'],
+    ['decision without a source', spec({ 1: '- **Q1** 질문\n  - 이유: r' }), 1, '1'],
+    ['decision with two sources', spec({ 1: `${filled[1]}\n  - 제안: x` }), 1, '1'],
+    ['owner quote without «»', spec({ 1: '- **Q1** 질문\n  - 이유: r\n  - 소유자: 그렇게 (2026-12-08)' }), 1, '1'],
+    ['older owner decision cited by its record', spec({ 1: '- **Q1** 질문\n  - 이유: r\n  - 소유자: [ADR-0078](x) (2026-11-16)' }), 0, null],
+    ['owner quote without a date', spec({ 1: '- **Q1** 질문\n  - 이유: r\n  - 소유자: «그렇게»' }), 1, '1'],
+    ['decision without a reason', spec({ 1: '- **Q1** 질문\n  - 소유자: «그렇게» (2026-12-08)' }), 1, '1'],
+    ['empty reason', spec({ 1: '- **Q1** 질문\n  - 이유: \n  - 소유자: «그렇게» (2026-12-08)' }), 1, '1'],
+    ['contract item needs no reason but needs a reference', spec({ 2: '### 계약 고정\n- **D1** 벽시계\n  - 계약: 그냥' }), 1, '2'],
+    ['계약 고정 item with an owner source', spec({ 2: '### 계약 고정\n- **D1** 벽시계\n  - 이유: r\n  - 소유자: «x» (2026-12-08)' }), 1, '2'],
+    ['layered section decision outside a layer', spec({ 2: '- **D1** 단위\n  - 이유: r\n  - 제안: x' }), 1, '2'],
+    ['unknown layer heading', spec({ 3: '### 깊이 1\n- **P1** 히트맵\n  - 이유: r\n  - 제안: x' }), 2, '3'],
+    ['free ### headings outside layered sections', spec({ 4: `### 깊이 1\n${filled[4]}` }), 0, null],
+    ['확인 line confirms a defaults list', spec({ 2: '### 기본값\n확인: 소유자: «기본값 그대로» (2026-12-08)\n- **D1** maxRows 120\n  - 이유: r' }), 0, null],
+    ['확인 line outside a ### list', spec({ 1: `확인: 소유자: «x» (2026-12-08)\n${filled[1]}` }), 1, '1'],
+    ['확인 line with a malformed owner quote', spec({ 2: '### 기본값\n확인: 소유자: 그대로\n- **D1** maxRows 120\n  - 이유: r' }), 1, '2'],
+    ['superseded decision kept with its replacement', spec({ 4: `- **S1** 네 View\n  - 이유: r\n  - 소유자: «x» (2026-10-24)\n  - superseded by S2 — 한 화면\n- **S2** 한 화면\n  - 이유: r\n  - 소유자: «y» (2026-11-16)` }), 0, null],
+    ['superseded by an unknown ID', spec({ 4: `${filled[4]}\n  - superseded by S9 — 이유` }), 1, '4'],
+    ['superseded by itself', spec({ 4: `${filled[4]}\n  - superseded by S1 — 이유` }), 1, '4'],
+    ['superseded without a reason', spec({ 4: `${filled[4]}\n  - superseded by S2\n- **S2** 새 결정\n  - 이유: r\n  - 제안: x` }), 1, '4'],
+    ['해당 없음 without a reason', spec({ P: '해당 없음' }), 1, 'P'],
+    ['결과 line outside stages 5–7', spec({ 4: '- 결과: PR #1' }), 1, '4'],
+    ['empty 결과 line', spec({ 6: '- 결과: ' }), 1, '6'],
+    ['decision examples in a fence or comment are ignored', spec({ 1: `${filled[1]}\n\`\`\`\n- **Z1** 예시\n\`\`\`\n<!-- - **Z2** 예시 -->` }), 0, null],
+  ];
+  const failures = [];
+  for (const [name, text, wantErrors, wantNext] of cases) {
+    const result = checkSpec(text);
+    const count = result.errors.length;
+    if (count !== wantErrors) failures.push(`${name}: expected ${wantErrors} error(s), got ${count}: ${result.errors.map((e) => `${e.line} ${e.message}`).join(' | ')}`);
+    if ((result.next?.token ?? null) !== wantNext) failures.push(`${name}: expected next ${wantNext}, got ${result.next?.token ?? null}`);
+  }
+  const proposalCount = checkSpec(spec()).proposals;
+  if (proposalCount !== 2) failures.push(`proposal count: expected 2, got ${proposalCount}`);
+  const line = summaryLine('x.md', checkSpec(spec({ 3: '', 5: '' })));
+  if (line !== 'x.md: 다음 단계 3 패널 정의 · 빈 절 3,5 · 형식 오류 0 · 제안 1') failures.push(`summary line: got «${line}»`);
+  if (failures.length > 0) { console.error(failures.join('\n')); return 1; }
+  console.log(`menu-spec-status self-test: ${cases.length + 2} cases ok`);
+  return 0;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const args = process.argv.slice(2);
+  if (args.includes('--self-test')) process.exit(selfTest());
+  if (args.length === 0 || args.some((arg) => arg.startsWith('-'))) {
+    console.error('usage: node tooling/scripts/menu-spec-status.mjs <spec.md> [...] | --self-test');
+    process.exit(2);
+  }
+  let code = 0;
+  for (const path of args) {
+    let text;
+    try { text = readFileSync(path, 'utf8'); } catch (error) { console.error(`${path}: cannot read (${error.code ?? error.message})`); code = 2; continue; }
+    const result = checkSpec(text);
+    console.log(summaryLine(path, result));
+    for (const error of result.errors) console.log(`  ${path}:${error.line}: ${error.message}`);
+    if (result.errors.length && code === 0) code = 1;
+  }
+  process.exit(code);
+}

@@ -181,6 +181,9 @@ jobs:
           node --test apps/platform-e2e/tests-kit/*.test.mjs
           # #2181: the quality report's finders (unit test only; the report itself, jscpd included, stays out of PR CI).
           node --test tooling/scripts/quality-report.test.mjs
+          # #3768: the menu spec format checker and the one back-filled spec it must keep passing.
+          node tooling/scripts/menu-spec-status.mjs --self-test
+          node tooling/scripts/menu-spec-status.mjs menus/mars/hw-time/docs/hw-time.md
       - run: pnpm lint
         if: ${{ env.DOCS_ONLY != 'true' }}
       - name: Additional feature static gates
