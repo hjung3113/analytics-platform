@@ -7,15 +7,16 @@
 
 ## Invariants
 
-- **PRM-01** · `apps/platform-api/src/modules/permissions/check-service.ts` · An explicit Deny overrides a general Allow, including the Admin role's module bypass; only the capabilities in the always-allowed bucket ignore it · a deny the operator recorded must win over any role · check: `apps/platform-api/src/modules/permissions/__tests__/admin-module-bypass.test.ts`
+- **PRM-01** · `apps/platform-api/src/modules/permissions/check-service.ts` · An explicit deny row turns a capability the actor's role would otherwise satisfy into `explicit_deny` with `requestable: null` · a deny the operator recorded must win over any role · check: `apps/platform-api/src/modules/permissions/__tests__/check-service.test.ts`
+  - An explicit Deny also overrides the Admin role's module bypass; only the capabilities in the always-allowed bucket ignore it (`admin-module-bypass.test.ts`, which applies `applyAdminModuleBypass` to an already-made decision).
 - Permission errors must include requestable permission information only when safe.
 - Permission-limited content should expose approved summary contracts, not raw restricted data.
 - Frontend permission states are display hints only; backend decisions are authoritative.
 - A display hint must still agree with the route that enforces it:
   - `checkCapability` answers for the generic role layer only (`roleSatisfies`).
-- **PRM-02** · `packages/feature/shared/src/enums/capabilities.ts` · Domain modules that layer an admin-role bypass on top of the generic role layer declare it once in `CAPABILITY_META.adminModuleBypass`, and `GET /me/permissions/check` re-applies that declaration via `applyAdminModuleBypass` · a display hint must agree with the route that enforces it · check: `apps/platform-api/src/modules/permissions/__tests__/admin-module-bypass.test.ts`
-  - Adding or moving a module-level bypass without updating that declaration is the #372 defect.
-- Capability meta is read through the server's `CapabilityRegistry` (`capability-registry.ts`, ADR-0157): platform `CAPABILITY_META` ∪ the declaration bundle's `ext.*` capabilities. Services take it from the check service (`capabilitiesOf`); never branch on a hand list for a name the registry may hold, and never let an unregistered name fall through to an open answer.
+- **PRM-02** · `apps/platform-api/src/modules/permissions/request-target.ts` · `checkPermissionRequestTarget` applies `applyAdminModuleBypass` to the check service's decision, so `GET /me/permissions/check` for Admin with `survey.manage` answers exactly what the enforcing `checkSurveyManage` judges · a display hint must agree with the route that enforces it · check: `apps/platform-api/src/modules/permissions/__tests__/check-route.integration.test.ts`
+  - The bypass itself is declared once in `CAPABILITY_META.adminModuleBypass` (`packages/feature/shared/src/enums/capabilities.ts`) and applied by `applyAdminModuleBypass` (`admin-module-bypass.test.ts`); adding or moving a module-level bypass without updating that declaration is the #372 defect.
+- **PRM-03** · `apps/platform-api/src/modules/permissions/request-target.ts` · `GET /me/permissions/check` refuses an unknown capability with 422 `validation.unknown_capability` · an unregistered name must never fall through to an open answer · check: `apps/platform-api/src/modules/permissions/__tests__/check-route.integration.test.ts`
 - A new Role Level extends `ROLE_LEVEL_VALUES` in `packages/feature/shared/src/enums/index.ts` and the layers in `docs/adr/history/feedbackops/0048-role-level-extension.md`.
   - `roleSatisfies` in `check-service.ts` is the implicit-capability arm; domain modules that compare `role_level` themselves are part of that same change.
 

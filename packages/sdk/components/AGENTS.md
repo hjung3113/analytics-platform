@@ -19,7 +19,7 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 ### `archetypes/PlatformPage.tsx` — page top level
 
 - The body is identified by `data-platform-page-content` (excludes header, global Context, page extension; the Scope gate renders inside it). Contract checks use this stable hook, not style classes.
-- `usePageExtension` keeps one portal host for `contextExtension` across late workspace toolbar registration/unregistration; an editor in use stays inline (`retained-inline`) until closed without auto-pinning ([layout §12.2](../../../docs/contract/layout.md#122-analysis-workspace), #3742).
+- The page conditions follow [layout §12.2](../../../docs/contract/layout.md#122-analysis-workspace) (#3742); the host stability of `contextExtension` is CMP-01 below.
 
 - In pane mode, do not mount the protected body while denied or validating.
 
@@ -42,9 +42,9 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 
 ## Sub-guides
 
-- Table and column filters: [src/table/AGENTS.md](src/table/AGENTS.md) (`table/`, `filters/`).
+- Table and column filters: [src/table/AGENTS.md](src/table/AGENTS.md) (`table/`); the filter widgets: [src/filters/AGENTS.md](src/filters/AGENTS.md) (`filters/`).
 - Chart contract: [src/chart/AGENTS.md](src/chart/AGENTS.md).
-- Dock and workspace: [src/dock/AGENTS.md](src/dock/AGENTS.md) (`dock/`, `workspace/`).
+- Dock: [src/dock/AGENTS.md](src/dock/AGENTS.md) (`dock/`); PanelWorkspace and the workspace: [src/workspace/AGENTS.md](src/workspace/AGENTS.md) (`workspace/`). The two are one area.
 
 ## Invariants
 

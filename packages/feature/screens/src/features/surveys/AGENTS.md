@@ -16,7 +16,8 @@
 - Preserve Survey context during linked object creation.
 - Selected-Finding load/ready/error orchestration stays in Survey; source reads and the Finding-owned Request Task draft host come from `useFindingDetail` and `FindingRequestTaskDraftHost`, imported by their own modules.
 
-- Without a host `leaveGuard`, the Survey builder declares a dirty draft to the host seam's `useUnsavedGuard`, so the platform bridge asks before a menu switch drops it (#2533); test-local adapters retain the old blocker assertions without a runtime route.
+- **SVF-01** · `packages/feature/screens/src/features/surveys/routes/SurveyBuilderScreen.tsx` · A dirty builder draft registers the host `useUnsavedGuard` at once, and the registration is gone before Back runs once the user confirms leaving, so the platform bridge asks before a menu switch drops the draft · a guard left behind would block a later menu switch (#2533) · check: `packages/feature/screens/src/features/surveys/routes/__tests__/SurveyBuilderScreen.test.tsx`
+  - This holds only with a host `leaveGuard`; test-local adapters retain the old blocker assertions without a runtime route.
 
 ## Close-out contract (FO ADR-0067; FO ADR-0055)
 

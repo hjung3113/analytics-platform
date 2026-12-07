@@ -19,7 +19,7 @@
 ## Invariants
 
 - A cluster confirms via `status: 'confirmed'`, not by implicit membership count.
-- **VCC-01** · `packages/feature/screens/src/features/voc-cluster/hooks/useAddClusterMember.ts` · Member add and remove invalidate the cluster lists, and creating a Finding invalidates the cluster detail and the filtered lists · a stale list after a mutation shows the state before it · check: `packages/feature/screens/src/features/voc-cluster/hooks/__tests__/mutation-refresh.test.tsx`
+- **VCC-01** · `packages/feature/screens/src/features/voc-cluster/hooks` · Member add and remove invalidate the cluster lists, and creating a Finding invalidates the cluster detail and the filtered lists · a stale list after a mutation shows the state before it · check: `packages/feature/screens/src/features/voc-cluster/hooks/__tests__/mutation-refresh.test.tsx`
 - Create Finding / Request Task from a cluster follow the same approved application commands as their VOC-originated counterparts — no cluster-only bypass.
 - Use list/detail layout and URL-selected detail state, consistent with VOC.
 - Managed System is an optional list filter (`managed_system_id` query param on `useVocClusterList`), not a separate navigation tree.

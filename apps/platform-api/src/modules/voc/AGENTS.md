@@ -10,7 +10,7 @@
 - VOC means customer or user-submitted voice.
 - Reporter-facing VOC status is separate from Task status; Task Done or Released must not automatically mark a VOC as resolved.
 - Public updates are distinct from internal comments.
-- **VOC-01** · `apps/platform-api/src/modules/voc/authorization.ts` · The FO ADR-0031 visibility rule (Managed System in the actor's `voc.read` scope, or the actor reported it) has one definition whose SQL face (`similarVocVisibilityPredicate`) and object face (`isVocVisibleToActor`) admit the same VOCs; they change together and no fourth face is added · two copies of one visibility rule drift and open a read path · check: `apps/platform-api/src/modules/voc/__tests__/voc-visibility-predicate.integration.test.ts`
+- **VOC-01** · `apps/platform-api/src/modules/voc/authorization.ts` · The FO ADR-0031 visibility rule has one definition whose SQL face (`similarVocVisibilityPredicate`) and object face (`isVocVisibleToActor`) admit the same VOCs — the Managed Systems of the actor's `voc.read` scope, or VOCs the actor reported — under every scope shape · two copies of one visibility rule drift and open a read path · check: `apps/platform-api/src/modules/voc/__tests__/voc-visibility-predicate.integration.test.ts`
   - `similarVocVisibilityPredicate` (SQL; callers pass the row alias)
   - `isVocVisibleToActor` (already-loaded rows with a loaded scope)
   - `canReadVocAsSource` (one subject through `CheckService`; the only source-VOC read for Findings, Task Requests and Entity Links, exported from `index.ts`)

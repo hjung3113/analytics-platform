@@ -14,11 +14,8 @@ Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds th
 - In `table/usePagedRows.ts`, the request object carries Context, page, key and query. The key includes `dataVersion` (the `refreshOn` snapshot or `rows` counter). Kept pages use `['table', cacheKey, dataVersion, request.key, pageSize]`. A passive effect drops older snapshots under the current cache key. See [Components §15](../../../../../docs/contract/components.md).
 - Query identity (`useTableContextState`) and export header (`useTableTransfer`) take the applied Context from Kernel `useQueryContext()` (narrowed by the applied Condition preset), never the raw `global` (06 §15, ADR-0083).
 
-### Faceted set dialog (`filters/`)
-- Remount with a caller session key when replacing an open session.
 ### Column filters
-- `PlatformDataTable.tsx` only wires column filters.
-- Keep declarations/validators memoized on their inputs. Contract: Components §15.
+- `PlatformDataTable.tsx` only wires column filters; the widgets, declarations and validators are `filters/` ([filters/AGENTS.md](../filters/AGENTS.md)). Contract: Components §15.
 
 ### URL warnings and recovery (`table/tableUrlWarning.tsx`)
 Reject invalid URL values; never repair them (06 §6).
@@ -39,6 +36,8 @@ Reject invalid URL values; never repair them (06 §6).
 
 - **TBL-01** · `packages/sdk/components/src/table/PlatformDataTable.tsx` · A column resize, group resize, reorder or group pan ends on window blur, handle removal, pointer cancellation, lost pointer capture and a controller swap, keeping the last width and committing no drop · a drag that outlives its handle or pointer writes a width or order the user never chose · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.dragLifetime.test.tsx`
 - **TBL-02** · `packages/sdk/components/src/table/usePagedRows.ts` · The kept-page key carries the watch revision of the listed endpoints, not a sum of the `refreshOn` set · equal sums for different sets reuse a page read before a write the table watches · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.refreshOn.test.tsx`
-- **TBL-03** · `packages/sdk/components/src/table/usePagedRows.ts` · A failed or aborted read is never kept as a page, and a read answered after its cache key changed stays out of the cache · a kept failure would show as a result on the next visit · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.resultCache.test.tsx`
-- **TBL-04** · `packages/sdk/components/src/table/useTableContextState.ts` · A Context change resets the table-owned page, selection and viewport before a kept page is reported ready · a kept page shown at the old scroll place hides its first rows · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.resultCache.test.tsx`
+- **TBL-03** · `packages/sdk/components/src/table/usePagedRows.ts` · A failed read is never kept as a page, so returning to it reads again · a kept failure would show as a result on the next visit · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.resultCache.test.tsx`
+  - An aborted read is never kept, and a read answered after its cache key changed is not written under the old key; the test file's other cases pin the off-screen half only.
+- **TBL-04** · `packages/sdk/components/src/table/PlatformDataTable.tsx` · After a Context change, a kept page is back at scroll top before `onPageReadyChange` reports it ready, without a new read · a kept page shown at the old scroll place hides its first rows · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.resultCache.test.tsx`
+  - The Context reset of page, selection and cell focus is `useTableContextState.ts` (the Table section above); no test of this file asserts it.
 - **TBL-05** · `packages/sdk/components/src/table/PlatformDataTable.tsx` · One sort gesture is one commit: derived sort state is computed during render, not stored in an effect that commits again · two commits per sort double the reads and the URL writes · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.sortCommits.test.tsx`

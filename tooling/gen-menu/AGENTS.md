@@ -7,7 +7,7 @@ Generates and removes one menu group package and its app wiring (import, spread,
 - When you create a group folder, add its group line to `.github/CODEOWNERS` yourself; `repo-invariants` catches a missing line and a line pointing at a missing folder. The generator adds no sidebar group.
 - Never edit generator marker regions by hand.
 - Change the `--page-type` slots (`PAGE_SLOTS`) together with 06 §12.
-- A generate or remove run is one transaction: a failed write leaves the tree as it was.
+- A generate or remove run is one transaction (GEN-01).
 
 ## Invariants
 
