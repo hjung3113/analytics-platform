@@ -1,4 +1,4 @@
-import { useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
+import { useOverlayContentRef, useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
 import * as React from 'react';
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
@@ -113,10 +113,11 @@ export const SelectContent = React.forwardRef<
 >(({ className, children, position = 'popper', ...props }, ref) => {
   const visible = useOverlayVisible();
   const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus);
+  const contentRef = useOverlayContentRef('popup', ref);
   return visible ? (
   <SelectPrimitive.Portal>
     <SelectPrimitive.Content
-      ref={ref}
+      ref={contentRef}
       className={cn(
         'relative z-50 max-h-96 min-w-32 overflow-hidden rounded-md border border-border-subtle bg-surface-popover text-text-primary shadow-md',
         SELECT_CONTENT_MOTION,

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, type CustomGroupTarget, type GlobalContext, type SavedViewEntry, type ViewGroupEntry } from '@ap/contracts';
 import { CONTEXT_LABELS, customGroupMembers, useEquipmentAxes, useEquipmentFacts, useI18n, useMessages } from '@ap/kernel';
 import { hasRequiredContextAlternative, useHostPlatform } from '@ap/kernel/host';
@@ -63,8 +63,6 @@ type Props = {
   reasonId?: string;
   openRequest?: TargetPickerRequest;
   onRequestHandled?(): void;
-  /** Notify a hosting editor surface when the target dialog opens or closes. */
-  onOpenChange?(open: boolean): void;
   /** The chosen groups resolved by an owner that outlives this picker (the query bar); without it the picker resolves them itself. */
   groups?: CustomGroupOptions;
   /** Keep the dialog above relocating/measurement copies of the live bar button. */
@@ -77,7 +75,7 @@ export function TargetPicker(props: Props) {
   return <TargetPickerSession key={JSON.stringify([sessionKey, revision, paneId, route?.menu.id, props.global.scopeId, props.presetAxes])} {...props} />;
 }
 
-function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, compact, disabled, reasonId, openRequest, onRequestHandled, onOpenChange, groups, children }: Props) {
+function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, compact, disabled, reasonId, openRequest, onRequestHandled, groups, children }: Props) {
   const { adapter, route, queryDraft, savedViewStore, session, revision, scope, url } = useHostPlatform();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -141,9 +139,6 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
   const [openUrl, setOpenUrl] = useState<string | null>(null);
   const open = openUrl === url;
   if (openUrl !== null && !open) setOpenUrl(null);
-  const dialogOpen = open && !disabled;
-  useLayoutEffect(() => { onOpenChange?.(dialogOpen); }, [dialogOpen, onOpenChange]);
-  useLayoutEffect(() => () => { onOpenChange?.(false); }, [onOpenChange]);
   const [opened, setOpened] = useState(false);
   const opener = useRef<HTMLButtonElement | null>(null);
   const requestedOpener = useRef<HTMLButtonElement | null>(null);

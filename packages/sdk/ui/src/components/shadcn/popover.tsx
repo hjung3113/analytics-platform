@@ -1,4 +1,4 @@
-import { useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
+import { useOverlayContentRef, useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import * as React from 'react';
 import { cn } from '../../utils/cn.js';
@@ -55,7 +55,8 @@ export const PopoverContent = React.forwardRef<
 >(({ className, align = 'center', sideOffset = 4, padding = 'default', ...props }, ref) => {
   const visible = useOverlayVisible();
   const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus);
-  const contentRef = useModalScrollPassThrough(ref);
+  const overlayRef = useOverlayContentRef('popup', ref);
+  const contentRef = useModalScrollPassThrough(overlayRef);
   return visible ? (
   <PopoverPrimitive.Portal>
     <PopoverPrimitive.Content

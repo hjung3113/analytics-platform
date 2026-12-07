@@ -1,18 +1,38 @@
 import type * as React from 'react';
 import { createElement } from 'react';
-import { createContext, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-const OverlayVisibility = createContext<{ active: boolean; status: { current: boolean } } | null>(null);
+type OverlayKind = 'modal' | 'popup';
+type OverlayObserver = (element: HTMLElement, kind: OverlayKind, mounted: boolean) => void;
+
+const OverlayVisibility = createContext<{ active: boolean; status: { current: boolean }; observe?: OverlayObserver | undefined } | null>(null);
 
 /** Hiding retained content dismisses its transient portals without unmounting ordinary state or docked content. */
-export function TransientOverlayScope({ active, detached = false, children }: { active: boolean; detached?: boolean; children: React.ReactNode }): React.ReactElement {
+export function TransientOverlayScope({ active, detached = false, onOverlayChange, children }: {
+  active: boolean;
+  detached?: boolean;
+  onOverlayChange?: (element: HTMLElement, kind: 'modal' | 'popup', mounted: boolean) => void;
+  children: React.ReactNode;
+}): React.ReactElement {
   const parent = useContext(OverlayVisibility);
   // Docked content owns visibility independently of the pane that created its portal.
   const visible = active && (detached || (parent?.active ?? true));
   // Each visibility lifetime has its own cancellation token; a rapid hide/show cannot revive an old autofocus callback.
   const status = useMemo(() => ({ current: visible }), [visible]);
   useInsertionEffect(() => () => { status.current = false; }, [status]);
-  return <OverlayVisibility.Provider value={{ active: visible, status }}>{children}</OverlayVisibility.Provider>;
+  const latestObserve = useRef(onOverlayChange);
+  useInsertionEffect(() => { latestObserve.current = onOverlayChange; });
+  const hasOwnObserver = onOverlayChange !== undefined;
+  const parentObserve = detached ? undefined : parent?.observe;
+  const observe = useMemo<OverlayObserver | undefined>(() => {
+    if (!hasOwnObserver && !parentObserve) return undefined;
+    return (element, kind, mounted) => {
+      latestObserve.current?.(element, kind, mounted);
+      parentObserve?.(element, kind, mounted);
+    };
+  }, [hasOwnObserver, parentObserve]);
+  const value = useMemo(() => ({ active: visible, status, observe }), [visible, status, observe]);
+  return <OverlayVisibility.Provider value={value}>{children}</OverlayVisibility.Provider>;
 }
 
 type OpenProps = { open?: boolean | undefined; defaultOpen?: boolean | undefined; onOpenChange?: ((open: boolean) => void) | undefined };
@@ -49,3 +69,21 @@ export function useScopedAutofocus<T extends { preventDefault: () => void }>(cal
   return (event: T) => { if (scope && !scope.status.current) event.preventDefault(); else callback?.(event); };
 }
 export function useOverlayVisible() { return useContext(OverlayVisibility)?.active ?? true; }
+
+/** Report a mounted overlay element to enclosing scopes while preserving forwarded ref cleanup semantics. */
+export function useOverlayContentRef<T extends HTMLElement>(kind: OverlayKind, forwarded?: React.ForwardedRef<T>): React.RefCallback<T> {
+  const observe = useContext(OverlayVisibility)?.observe;
+  return useCallback((node: T) => {
+    observe?.(node, kind, true);
+    let forwardedCleanup: unknown;
+    if (typeof forwarded === 'function') forwardedCleanup = (forwarded as (instance: T | null) => unknown)(node);
+    else if (forwarded) forwarded.current = node;
+    return () => {
+      observe?.(node, kind, false);
+      if (typeof forwarded === 'function') {
+        if (typeof forwardedCleanup === 'function') forwardedCleanup();
+        else forwarded(null);
+      } else if (forwarded) forwarded.current = null;
+    };
+  }, [forwarded, kind, observe]);
+}

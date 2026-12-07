@@ -3,9 +3,10 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, type AccessRequestSlot } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { PanelWorkspace, PlatformPage } from '@ap/components';
+import { Dialog, DialogContent, DialogTitle } from '@ap/ui';
 import { GlobalContextBar } from '../GlobalContextBar';
 
 const WORKSPACE_DELAY_MS = 180;
@@ -36,7 +37,7 @@ function DelayedWorkspacePage({ delayMs }: { delayMs: number }) {
   return <PlatformPage layout="fill">{ready ? <Workspace /> : <div role="status">loading</div>}</PlatformPage>;
 }
 
-function mountHwTime(page: ReactNode, { expanded = false } = {}) {
+function mountHwTime(page: ReactNode, { expanded = false, partialRooms = false, accessRequest }: { expanded?: boolean; partialRooms?: boolean; accessRequest?: AccessRequestSlot } = {}) {
   const registry = createRegistry({
     spaces: [testSpace({ homeMenuId: 'hw-time' })],
     groups: [{ id: groupId('hwTime'), space: spaceId('mars'), label: { ko: '동작시간분석', en: 'HW Time' }, icon: House }],
@@ -57,17 +58,18 @@ function mountHwTime(page: ReactNode, { expanded = false } = {}) {
   });
   window.history.replaceState(null, '', RETURN_URL);
   localStorage.setItem('platform:query-bar-collapsed:v1:u1:hw-time', String(!expanded));
-  const session = testSession(['platform:view']);
+  const baseSession = testSession(['platform:view'], partialRooms ? { scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 2 }] } : undefined);
+  const session = partialRooms ? { ...baseSession, requestableScopes: [{ id: 'MEM', label: 'MEM', totalRooms: 2 }] } : baseSession;
   const adapter = testAdapter({
     session: () => session,
-    validateScope: async () => ({ status: 'valid', grantedRooms: ['PHOTO', 'ETCH'] }),
+    validateScope: async () => ({ status: 'valid', grantedRooms: partialRooms ? ['PHOTO'] : ['PHOTO', 'ETCH'] }),
     listEquipmentFacts: async () => EQUIPMENT_FACTS,
   });
   return render(
     <I18nProvider>
       <PlatformProvider registry={registry} adapter={adapter}
         equipmentAxes={[{ id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }]}
-        slots={{ contextBar: <GlobalContextBar /> }}>
+        slots={{ contextBar: <GlobalContextBar />, ...(accessRequest ? { accessRequest } : {}) }}>
         {page}
       </PlatformProvider>
     </I18nProvider>,
@@ -129,8 +131,12 @@ it('keeps TargetPicker mounted and its dialog open past 1.5s when the workspace 
   // No workspace query-bar popover was mounted on top of the open modal dialog.
   expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
 
-  // In direct mode, the first Escape closes the expanded Line facet and the second closes only the target dialog.
+  // In direct mode, the first Escape closes only the expanded Line facet, the second closes only the target dialog,
+  // and the third closes the query bar popover.
+  expect(within(dialog).getByRole('group', { name: 'Line' })).toBeVisible();
   await act(async () => { fireEvent.keyDown(dialog, { key: 'Escape' }); });
+  expect(within(dialog).queryByRole('group', { name: 'Line' })).toBeNull();
+  expect(screen.getByRole('dialog', { name: '대상' })).toBeVisible();
   await act(async () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await vi.advanceTimersByTimeAsync(0);
@@ -140,6 +146,11 @@ it('keeps TargetPicker mounted and its dialog open past 1.5s when the workspace 
   expect(queryPopover).toBeVisible();
   expect(within(queryPopover).getByRole('button', { name: '대상 고정 2대' })).toBe(targetButton);
   expect(targetButton).toHaveFocus();
+  await act(async () => {
+    fireEvent.keyDown(queryPopover, { key: 'Escape' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
 });
 
 it('keeps the workspace query popover and target dialog open when interacting inside the dialog', async () => {
@@ -170,13 +181,22 @@ it('keeps the workspace query popover and target dialog open when interacting in
   expect(screen.getByRole('dialog', { name: '대상' })).toBeVisible();
   expect(targetButton.isConnected).toBe(true);
 
+  expect(within(dialog).getByRole('group', { name: 'Line' })).toBeVisible();
   await act(async () => { fireEvent.keyDown(dialog, { key: 'Escape' }); });
+  expect(within(dialog).queryByRole('group', { name: 'Line' })).toBeNull();
+  expect(screen.getByRole('dialog', { name: '대상' })).toBeVisible();
   await act(async () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(screen.queryByRole('dialog', { name: '대상' })).toBeNull();
-  expect(screen.getByRole('dialog', { name: '조회 조건' })).toBeVisible();
+  const openQueryPopover = screen.getByRole('dialog', { name: '조회 조건' });
+  expect(openQueryPopover).toBeVisible();
+  await act(async () => {
+    fireEvent.keyDown(openQueryPopover, { key: 'Escape' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
 });
 
 it('preserves TargetPicker and sibling controls across workspace unregister and editor pin toggles', async () => {
@@ -231,5 +251,204 @@ it('preserves TargetPicker and sibling controls across workspace unregister and 
   });
   expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
   expect(reopenedTarget.isConnected).toBe(true);
+  const legacyDialog = screen.getByRole('dialog', { name: '대상' });
+  expect(legacyDialog).toBeVisible();
+
+  // Closing the target dialog after workspace unregisters returns focus to the still-connected opener.
+  await act(async () => { fireEvent.keyDown(legacyDialog, { key: 'Escape' }); });
   expect(screen.getByRole('dialog', { name: '대상' })).toBeVisible();
+  await act(async () => {
+    fireEvent.keyDown(legacyDialog, { key: 'Escape' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole('dialog', { name: '대상' })).toBeNull();
+  expect(reopenedTarget).toHaveFocus();
+});
+
+const modalAccessRequestSlot: AccessRequestSlot = {
+  Pending: ({ children }) => <>{children({ pending: false, statusHref: null })}</>,
+  Dialog: ({ open, onOpenChange }) => (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle>방 권한 요청</DialogTitle>
+        <button type="button" onClick={() => onOpenChange(false)}>닫기</button>
+      </DialogContent>
+    </Dialog>
+  ),
+};
+
+it('defers the workspace popover while an AccessRequestEntry modal is open so Escape closes only the modal first (C1)', async () => {
+  vi.useFakeTimers();
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { partialRooms: true, accessRequest: modalAccessRequestSlot });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  });
+  const requestButton = screen.getByRole('button', { name: '공정 권한 요청' });
+  requestButton.focus();
+  await act(async () => {
+    fireEvent.click(requestButton);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const requestDialog = screen.getByRole('dialog', { name: '방 권한 요청' });
+  expect(requestDialog).toBeVisible();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(DIALOG_STABILITY_MS);
+  });
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(requestDialog).toBeVisible();
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+  // Deferred editor host stays out of flow and inert rather than rendering a pinned region.
+  expect(document.querySelector('[data-context-editor-pinned]')).toBeNull();
+  const deferredHost = document.querySelector<HTMLElement>('[data-context-editor-deferred]');
+  expect(deferredHost).not.toBeNull();
+  expect(deferredHost).toHaveAttribute('hidden');
+  expect(deferredHost).toHaveAttribute('inert');
+
+  // First Escape closes only the access-request modal; the query bar popover then mounts with the opener focused.
+  await act(async () => {
+    fireEvent.keyDown(requestDialog, { key: 'Escape' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole('dialog', { name: '방 권한 요청' })).toBeNull();
+  const queryPopover = screen.getByRole('dialog', { name: '조회 조건' });
+  expect(queryPopover).toBeVisible();
+  expect(within(queryPopover).getByRole('button', { name: '공정 권한 요청' })).toBe(requestButton);
+  expect(requestButton).toHaveFocus();
+
+  // Second Escape closes the query bar popover and returns focus to the query handle.
+  await act(async () => {
+    fireEvent.keyDown(queryPopover, { key: 'Escape' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+});
+
+it('defers mounting the popover when unpinning while an owned modal is open (C1)', async () => {
+  vi.useFakeTimers();
+  mountHwTime(<DelayedWorkspacePage delayMs={0} />, { partialRooms: true, accessRequest: modalAccessRequestSlot });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    fireEvent.click(within(screen.getByRole('dialog', { name: '조회 조건' })).getByRole('button', { name: '편집기 고정' }));
+  });
+  const pinned = document.querySelector<HTMLElement>('[data-context-editor-pinned]')!;
+  const unpinButton = within(pinned).getByRole('button', { name: '편집기 고정 해제' });
+  const requestButton = within(pinned).getByRole('button', { name: '공정 권한 요청' });
+  requestButton.focus();
+  await act(async () => {
+    fireEvent.click(requestButton);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const requestDialog = screen.getByRole('dialog', { name: '방 권한 요청' });
+  expect(requestDialog).toBeVisible();
+
+  await act(async () => {
+    fireEvent.click(unpinButton);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(document.querySelector('[data-context-editor-pinned]')).toBeNull();
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+  expect(requestDialog).toBeVisible();
+  const deferredHost = document.querySelector<HTMLElement>('[data-context-editor-deferred]');
+  expect(deferredHost).not.toBeNull();
+  expect(deferredHost).toHaveAttribute('hidden');
+  expect(deferredHost).toHaveAttribute('inert');
+
+  // First Escape closes only the modal; the query bar popover opens afterward with focus on the opener.
+  await act(async () => {
+    fireEvent.keyDown(requestDialog, { key: 'Escape' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole('dialog', { name: '방 권한 요청' })).toBeNull();
+  const queryPopover = screen.getByRole('dialog', { name: '조회 조건' });
+  expect(queryPopover).toBeVisible();
+  expect(requestButton).toHaveFocus();
+
+  // Second Escape closes the query bar popover.
+  await act(async () => {
+    fireEvent.keyDown(queryPopover, { key: 'Escape' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+});
+
+it('returns focus to the query handle when collapsing while deferred (C3)', async () => {
+  vi.useFakeTimers();
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { partialRooms: true, accessRequest: modalAccessRequestSlot });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  });
+  const requestButton = screen.getByRole('button', { name: '공정 권한 요청' });
+  requestButton.focus();
+  await act(async () => {
+    fireEvent.click(requestButton);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(DIALOG_STABILITY_MS);
+  });
+  expect(document.querySelector('[data-context-editor-deferred]')).not.toBeNull();
+
+  const collapseHandle = screen.getByRole('button', { name: '조회 조건 접기', hidden: true });
+  await act(async () => {
+    fireEvent.click(collapseHandle);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole('dialog', { name: '방 권한 요청' })).toBeNull();
+  expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+});
+
+it('returns focus to the query handle when deferral ends and the modal opener is gone (C3)', async () => {
+  vi.useFakeTimers();
+  let setPending!: (value: boolean) => void;
+  const replacingSlot: AccessRequestSlot = {
+    Pending: ({ children }) => {
+      const [pending, update] = useState(false);
+      setPending = update;
+      return <>{children({ pending, statusHref: null })}</>;
+    },
+    Dialog: ({ open, onOpenChange }) => (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>방 권한 요청</DialogTitle>
+          <button type="button" onClick={() => { setPending(true); onOpenChange(false); }}>제출 후 닫기</button>
+        </DialogContent>
+      </Dialog>
+    ),
+  };
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { partialRooms: true, accessRequest: replacingSlot });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' })); });
+  const requestButton = screen.getByRole('button', { name: '공정 권한 요청' });
+  requestButton.focus();
+  await act(async () => {
+    fireEvent.click(requestButton);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(DIALOG_STABILITY_MS);
+  });
+  expect(document.querySelector('[data-context-editor-deferred]')).not.toBeNull();
+
+  // Submitting replaces the request button with a non-focusable pending badge, then closes the modal.
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '제출 후 닫기' }));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.queryByRole('dialog', { name: '방 권한 요청' })).toBeNull();
+  expect(requestButton.isConnected).toBe(false);
+  expect(screen.getByRole('dialog', { name: '조회 조건' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '조회 조건 접기' })).toHaveFocus();
 });
