@@ -23,9 +23,16 @@ function setup(options: { round?: RoundDetail; rules?: RuleResult[]; denied?: bo
   return { ...mounted, run, update(patch: typeof options) { Object.assign(options, patch); mounted.rerender(<Host />); } };
 }
 afterEach(cleanup);
+it('starts the rule opener name with the visible ID and description', () => {
+  setup();
+  const button = within(screen.getByRole('table', { name: '규칙 결과' })).getByRole('button', { name: /SYN-R001/ });
+  expect(button).toHaveTextContent('SYN-R001 · 종료 이벤트');
+  expect(button).toHaveAccessibleName('SYN-R001 · 종료 이벤트 상세 열기');
+});
+
 it.each(['FAIL', 'NOT_CHECKED', 'ERROR', 'PASS'])('opens a %s rule with missing evidence and no opinions', async result => {
   setup({ rules: [{ ...rule, result }] });
-  await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
+  await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   const detail = within(screen.getByRole('dialog'));
   expect(detail.getByText('종료 이벤트 없음')).toBeVisible();
   expect(detail.getByText(/근거 위치 없음/)).toBeVisible();
@@ -53,7 +60,7 @@ it('fills the read-only server Gate basis and preserves the reason through rule 
   expect(screen.getByLabelText('서버 결정 근거')).toHaveTextContent('SYN-R001');
   expect(within(screen.getByRole('radiogroup', { name: '결정' })).getAllByRole('radio').every(r => r.getAttribute('aria-checked') === 'false')).toBe(true);
   await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '근거 검토 중');
-  await user.click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
+  await user.click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   fireEvent.mouseDown(screen.getByRole('tab', { name: '원본' }), { button: 0 });
   fireEvent.mouseDown(screen.getByRole('tab', { name: '결과·결함' }), { button: 0 });
@@ -73,7 +80,7 @@ it.each([
   [{ missing: true }, /항목을 찾을 수 없거나 읽을 수 없습니다/],
 ] as const)('keeps visible feedback when the selected rule read changes: %o', async (state, feedback) => {
   const mounted = setup();
-  await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 상세 열기' }));
+  await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   mounted.update(state);
   expect(within(screen.getByRole('dialog')).getByText(feedback)).toBeVisible();
 });

@@ -1,5 +1,5 @@
 /** UI copy for @ap/menu-log-my-work (내 로그 검증 대기, #3428). */
-import { formatText, type Text } from '@ap/kernel';
+import type { Text } from '@ap/kernel';
 import type { VfMyQueueOrder, VfReviewKind, VfWaitingReason } from './endpoints';
 
 export const messages = {
@@ -21,7 +21,7 @@ export const messages = {
   round: { ko: '모델 · Round', en: 'Model · Round' },
   roundCount: { ko: '{count}건', en: '{count} items' },
   item: { ko: '로그 검증 항목', en: 'Log validation item' },
-  openItem: { ko: '{itemId} Round 항목 열기', en: 'Open log validation item {itemId}' },
+  openItem: { ko: '로그 검증 항목 {itemId} 열기', en: 'Open log validation item {itemId}' },
   kind: { ko: '종류', en: 'Kind' },
   reviewKindDefect: { ko: '결함 후보', en: 'Defect candidate' },
   reviewKindReview: { ko: '검토 후보', en: 'Review candidate' },
@@ -53,39 +53,3 @@ export const ORDER_OPTION_KEY: Record<VfMyQueueOrder, MyQueueMessageKey> = {
   oldest: 'orderOldest',
   newest: 'orderNewest',
 };
-
-export const copy = {
-  title: messages.title,
-  scope: messages.scope.ko,
-  loading: messages.loading.ko,
-  deniedTitle: messages.deniedTitle.ko,
-  deniedBody: messages.deniedBody,
-  loadError: messages.loadError.ko,
-  retry: messages.retry.ko,
-  cursorReset: messages.cursorReset.ko,
-  emptyTitle: messages.emptyTitle.ko,
-  emptyBody: messages.emptyBody.ko,
-  round: messages.round.ko,
-  roundCount: (count: number) => formatText(messages.roundCount, 'ko', { count }),
-  item: messages.item.ko,
-  openItem: (itemId: string) => formatText(messages.openItem, 'ko', { itemId }),
-  kind: messages.kind.ko,
-  reviewKind: {
-    defect_candidate: messages.reviewKindDefect.ko,
-    review_candidate: messages.reviewKindReview.ko,
-  } satisfies Record<VfReviewKind, string>,
-  waitingReason: messages.waitingReason.ko,
-  waitingReasonLabel: {
-    undecided: messages.waitingReasonUndecided.ko,
-    binding_changed: messages.waitingReasonBindingChanged.ko,
-  } satisfies Record<VfWaitingReason, string>,
-  waitingSince: messages.waitingSince.ko,
-  sort: messages.sort.ko,
-  orderOption: {
-    oldest: messages.orderOldest.ko,
-    newest: messages.orderNewest.ko,
-  } satisfies Record<VfMyQueueOrder, string>,
-  pageSummary: (total: number, page: number) => formatText(messages.pageSummary, 'ko', { total, page }),
-  previous: messages.previous.ko,
-  next: messages.next.ko,
-} as const;

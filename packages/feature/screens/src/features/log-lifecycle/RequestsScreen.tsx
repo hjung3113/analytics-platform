@@ -113,6 +113,15 @@ const REQUEST_COL_SIZE = {
   ko: { priority: 85, attempts: 75, requester: 90 },
   en: { priority: 124, attempts: 96, requester: 108 },
 } as const;
+const MIN_REQUEST_ID_LENGTH = 8;
+
+function requestIdPrefix(id: string, pageIds: string[]) {
+  let length = MIN_REQUEST_ID_LENGTH;
+  while (length < id.length && pageIds.some(other => other !== id && other.startsWith(id.slice(0, length)))) {
+    length += 1;
+  }
+  return id.slice(0, length);
+}
 
 export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string; seq: number }; register?: boolean; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
   const { lang, tx } = useLifecycleI18n();
@@ -139,6 +148,8 @@ export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string;
   const trigger = useRef<HTMLElement>(null);
   const q = api.useRead<Page<RequestRow>>('requests', { page, pageSize: 25, ...(state === 'all' ? {} : { states: [state] }), ...(priority === 'all' ? {} : { priority: Number(priority) }), ...(modelId ? { modelId } : {}), ...(from ? { from: requestPeriodInstant(from) ?? from } : {}), ...(to ? { to: requestPeriodInstant(to) ?? to } : {}) });
   const ready = q.status === 'done' ? q.data : null;
+  const rows = ready?.rows ?? [];
+  const pageIds = rows.map(row => row.id);
   const filtered = state !== 'all' || priority !== 'all' || !!modelId || !!from || !!to;
   function clearFilters() {
     if (props.setState) props.setState({ state: undefined, priority: undefined, modelId: undefined, requestedFrom: undefined, requestedTo: undefined, page: undefined });
@@ -149,8 +160,11 @@ export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string;
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap gap-2" role="group" aria-label={tx(requestsText.requestState)}>{['all', 'queued', 'claimed', 'succeeded', 'failed', 'expired', 'cancelled'].map(s => <Button key={s} variant={state === s ? 'secondary' : 'ghost'} size="toolbar" aria-pressed={state === s} onClick={() => setState(s)}>{s === 'all' ? tx(sharedText.all) : (STATE_TEXT[s] ? tx(STATE_TEXT[s]) : s)}</Button>)}</div><QueueWindow api={api} compact /></div>
     {/* ReadView draws only the pending and failed reads; the 0-row guidance is the table's own empty action, so the table is mounted once for every state (its filter popover never remounts) and says it once. */}
     <ReadView query={q}>{() => null}</ReadView>
-    {ui.table({ title: tx(requestsText.title), filterKey: JSON.stringify([state, priority, modelId, from, to, page]), rows: ready ? ready.rows : [], emptyAction: ready ? <div className="grid w-full min-w-0 grid-cols-1 justify-items-start gap-2"><p role="status" className="text-sm text-text-secondary">{filtered ? tx(requestsText.emptyFiltered) : tx(requestsText.empty)}</p>{filtered ? <Button variant="secondary" size="toolbar" onClick={clearFilters}>{tx(requestsText.clearFilters)}</Button> : null}</div> : undefined, activeRowId: selection, preferenceKey: 'log-lifecycle-requests', loading: q.status === 'loading', pageControls, pagination: <Pager page={page} total={ready?.total ?? 0} onChange={setPage} />, columns: [
-      { id: 'request', size: 110, header: tx(requestsText.colRequest), sortable: false, cell: r => <Button variant="link" size="toolbar" onClick={() => setSelection(r.id)}><span className="font-mono text-xs">{r.id.slice(0, 8)}</span></Button> },
+    {ui.table({ title: tx(requestsText.title), filterKey: JSON.stringify([state, priority, modelId, from, to, page]), rows, emptyAction: ready ? <div className="grid w-full min-w-0 grid-cols-1 justify-items-start gap-2"><p role="status" className="text-sm text-text-secondary">{filtered ? tx(requestsText.emptyFiltered) : tx(requestsText.empty)}</p>{filtered ? <Button variant="secondary" size="toolbar" onClick={clearFilters}>{tx(requestsText.clearFilters)}</Button> : null}</div> : undefined, activeRowId: selection, preferenceKey: 'log-lifecycle-requests', loading: q.status === 'loading', pageControls, pagination: <Pager page={page} total={ready?.total ?? 0} onChange={setPage} />, columns: [
+      { id: 'request', size: 110, header: tx(requestsText.colRequest), sortable: false, cell: r => {
+        const prefix = requestIdPrefix(r.id, pageIds);
+        return <Button variant="link" size="toolbar" wrapText={prefix.length > MIN_REQUEST_ID_LENGTH} className="max-w-full text-left" onClick={() => setSelection(r.id)}><span className="min-w-0 font-mono text-xs">{prefix}</span></Button>;
+      } },
       { id: 'model', size: 125, header: tx(requestsText.colModelSw), sortable: false, cell: r => <div><p>{r.modelCode}</p><p className="text-xs text-text-muted">SW {r.softwareLabel ?? tx(sharedText.unassigned)}</p></div> },
       { id: 'round', size: 70, header: 'Round', sortable: false, cell: r => r.roundSeq },
       { id: 'priority', size: REQUEST_COL_SIZE[lang].priority, header: tx(requestsText.priority), sortable: false, cell: r => `${r.priority}${r.immediate ? tx(requestsText.immediateTag) : ''}` },

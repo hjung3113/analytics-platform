@@ -4,7 +4,7 @@ import { Info, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope } from '@ap/ui';
+import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
@@ -437,10 +437,9 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const compact = useCompactPageDensity();
   const pin = useRef<HTMLButtonElement>(null);
   const focusPin = useRef(false);
-  const [localHost] = useState(() => extension || typeof document === 'undefined' ? null : document.createElement('div'));
+  const { host: localHost, adopt } = useMovableHost({ enabled: !extension, restoreFocus: shown });
   const [localEvents] = useState(() => new WeakSet<Event>());
   const ownedEvents = extension?.ownedEvents ?? localEvents;
-  const host = extension ? extension.host : localHost;
   const focusOpener = () => {
     const target = opener.current?.isConnected ? opener.current : trigger.current ?? fallback.current;
     target?.focus({ preventScroll: true });
@@ -449,7 +448,6 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     setState('closed');
     focusOpener();
   };
-  const adopt = (node: HTMLDivElement | null) => { if (host && node && host.parentElement !== node) node.appendChild(host); };
   const body = <>
     <div className="mb-2 flex justify-end">
       <Button ref={pin} type="button" variant="ghost" size="toolbar" title={pinLabel}
@@ -460,7 +458,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
         {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
         {pinLabel}
       </Button>
-      {state === 'retained-inline' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
+      {state === 'retained' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
     <div ref={extension?.adopt ?? adopt} />
   </>;
@@ -468,7 +466,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
     focusPin.current = false;
   }, [state, pinnedTarget]);
-  const inlineRegion = inline && <section role="region" id={id} aria-label={label} data-context-editor-pinned={pinned || undefined}
+  const inlineRegion = inline && <section role="region" id={id} aria-label={label} data-context-editor-pinned={pinned || undefined} data-context-editor-retained={!pinned || undefined}
     className={cn('border-b border-border-chrome bg-surface-band py-2', compact ? 'px-4' : 'px-3')}
     ref={node => bindInlineEditorEscape(node, closeInline)}>{body}</section>;
   const recordLocalEvent = (event: { nativeEvent: Event }) => { localEvents.add(event.nativeEvent); };

@@ -6,13 +6,13 @@ import { lazy } from 'react';
 import { History, Inbox } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
-import { copy } from './copy';
+import { messages } from './copy';
 
 const GROUP = groupId('logMyWork');
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-my-queue', primary: true, group: GROUP, label: copy.title, keywords: { ko: ['내 검증 대기'], en: ['My VF review queue'] },
+    id: 'log-my-queue', primary: true, group: GROUP, label: messages.title, keywords: { ko: ['내 검증 대기'], en: ['My VF review queue'] },
     description: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items I can decide' },
     path: '/log/my-queue', icon: Inbox, permission: 'platform:view', requiresScope: false, pageType: 'overview',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],

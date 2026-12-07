@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeEach, expect, it, onTestFinished, vi } from 
 import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { memoryStorage, noContext, testAdapter, testSpace } from '@ap/kernel/testing';
+import { memoryStorage, noContext, testAdapter, testMenu, testSpace } from '@ap/kernel/testing';
 import { Dialog, DialogContent, DialogTitle, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { PlatformPage } from '../PlatformPage';
 import { WorkspaceQueryBarRow } from '../WorkspaceQueryBar';
@@ -390,6 +390,27 @@ it.each([true, false])('pins a retained editor only on request (workspace initia
   expect(within(screen.getByRole('dialog', { name: pageEditorName })).getByRole('textbox', { name: '메모' })).toBe(input);
 });
 
+it.each([
+  { surface: 'page head', workspace: false },
+  { surface: 'workspace line', workspace: true },
+])('marks the retained and pinned inline editors exclusively on the $surface', async ({ workspace }) => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<StatefulExtension />, { workspace: !workspace });
+  openPageEditor();
+  await user.type(within(screen.getByRole('dialog', { name: pageEditorName })).getByRole('textbox', { name: '메모' }), 'draft');
+  update(workspace);
+
+  expect(Boolean(document.querySelector('[data-workspace-toolbar]'))).toBe(workspace);
+  const retained = screen.getByRole('region', { name: pageEditorName });
+  expect(retained).toHaveAttribute('data-context-editor-retained');
+  expect(retained).not.toHaveAttribute('data-context-editor-pinned');
+
+  fireEvent.click(within(retained).getByRole('button', { name: '편집기 고정' }));
+  const pinned = screen.getByRole('region', { name: pageEditorName });
+  expect(pinned).toHaveAttribute('data-context-editor-pinned');
+  expect(pinned).not.toHaveAttribute('data-context-editor-retained');
+});
+
 it('closes the retained workspace editor with its close control and reopens a popover', async () => {
   const user = userEvent.setup();
   const update = renderExtensionPage(<StatefulExtension />, { workspace: false });
@@ -419,4 +440,42 @@ it('advertises a dialog only when the head disclosure can open a popover', async
   expect(disclosure).toHaveAttribute('aria-haspopup', 'false');
   await user.keyboard('{Escape}');
   expect(disclosure).toHaveAttribute('aria-haspopup', 'dialog');
+});
+
+it.each([
+  ['Scope', '/analysis/first?v=1&scopeId=S2'],
+  ['route params', '/analysis/second?v=1&scopeId=S1'],
+])('discards the temporary page editor when %s changes on the same menu', async (_change, address) => {
+  const menu = testMenu({
+    id: 'analysis', primary: false, path: '/analysis/:id', pageType: 'analysis',
+    context: { ...noContext, time: 'apply' }, query: { mode: 'apply' },
+  });
+  const screenRegistry = createRegistry({
+    spaces: [testSpace()],
+    groups: [{ id: groupId('overview'), label: menu.label, icon: House, space: spaceId('mars') }],
+    menus: [testMenu(), menu],
+  });
+  window.history.replaceState(null, '', '/analysis/first?v=1&scopeId=S1');
+  render(<I18nProvider>
+    <PlatformProvider registry={screenRegistry} adapter={testAdapter()} slots={{ contextBar: <MockQueryBar /> }}>
+      <PlatformPage layout="fill" contextExtension={<StatefulExtension />}
+        queryBarExtension={{ appliedPageSummary: [{ key: 'grain', label: '집계', value: '시간' }] }}>
+        <p>Analysis results</p>
+      </PlatformPage>
+    </PlatformProvider>
+  </I18nProvider>);
+
+  openPageEditor();
+  const previous = screen.getByRole('textbox', { name: '메모' });
+  fireEvent.change(previous, { target: { value: 'previous screen' } });
+  expect(previous).toHaveValue('previous screen');
+
+  await act(async () => {
+    window.history.pushState(null, '', address);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  expect(screen.queryByRole('textbox', { name: '메모' })).toBeNull();
+  expect(previous.isConnected).toBe(false);
+  openPageEditor();
+  expect(screen.getByRole('textbox', { name: '메모' })).toHaveValue('');
 });

@@ -6,12 +6,11 @@ import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
 import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone } from '@ap/components';
-import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
-import { useSessionKey } from '../frame/sessionKey';
 import { SHELL_MESSAGES } from '../messages';
 import { ShareControl, ShareControlSession, ShareIssuingIcon } from './ShareControl';
 import { QueryHistoryControl } from './QueryHistoryControl';
@@ -19,7 +18,6 @@ import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBarTools, type QueryBarTool } from './queryBarTools';
 import { CONDITION_CHIP } from './contextChip';
 import { scopeSelectorEvents } from './scopeSelectorEvents';
-import { useQueryEditorHost } from './useQueryEditorHost';
 
 export type QueryBarProps = {
   label?: { visible: string; region: string };
@@ -33,14 +31,11 @@ type WorkspaceEditorSurface = 'popover' | 'retained' | 'pinned';
 
 /** Remount transient editor state on logical screen/session switches; Kernel owns retained drafts. */
 export function QueryBar(props: QueryBarProps) {
-  const { route, paneId, session, revision, global, queryPolicy, queryDraft } = useHostPlatform();
+  const { queryPolicy, queryDraft } = useHostPlatform();
   const m = useMessages(SHELL_MESSAGES);
-  const [identity, setIdentity] = useState({ session, generation: 0 });
-  if (identity.session !== session) setIdentity({ session, generation: identity.generation + 1 });
   const pending = queryDraft.applying || queryPolicy.autoApplyingDefault === true;
   const applyingText = m('queryApplying');
-  const sessionKey = useSessionKey();
-  const screenKey = `${sessionKey}:${paneId ?? 'main'}:${route?.menu.id}:${JSON.stringify(route?.params)}`;
+  const screenKey = useScreenIdentity();
   const [saidFor, setSaidFor] = useState(screenKey);
   const [announced, setAnnounced] = useState('');
   if (saidFor !== screenKey) {
@@ -51,7 +46,7 @@ export function QueryBar(props: QueryBarProps) {
     setAnnounced(pending ? applyingText : '');
   }, [pending, applyingText, screenKey]);
   return <>
-    <ShareControlSession><WorkspaceQueryBarRow render={(workspace, pinText) => <QueryBarSession key={JSON.stringify([identity.generation, revision, global.scopeId, paneId, route?.menu.id, route?.params])} {...props} workspace={workspace} pinText={pinText} />} /></ShareControlSession>
+    <ShareControlSession><WorkspaceQueryBarRow render={(workspace, pinText) => <QueryBarSession key={screenKey} {...props} workspace={workspace} pinText={pinText} />} /></ShareControlSession>
     {/* Persistent polite region: mounts empty before pending status arrives, stays mounted across remounts, and portals outside the root so modal hideOthers does not hide sibling test probes directly. */}
     {typeof document !== 'undefined' && createPortal(<div aria-live="polite" aria-atomic="false" className="sr-only">{announced}</div>, document.body)}
   </>;
@@ -63,24 +58,8 @@ export function QueryBar(props: QueryBarProps) {
  * Key each provider so registering or removing the compact workspace line also preserves the slot across layouts.
  */
 function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
-  const [host] = useState(() => (slot === undefined || slot === null || typeof document === 'undefined' ? null : Object.assign(document.createElement('span'), { className: 'inline-flex' })));
-  const focusBeforeDetach = useRef<HTMLElement | null>(null);
-  const adopt = useCallback((parent: HTMLSpanElement | null) => {
-    if (!host || !parent) return;
-    const focused = focusBeforeDetach.current;
-    focusBeforeDetach.current = null;
-    if (host.parentElement !== parent) parent.appendChild(host);
-    if (restoreFocus && focused?.isConnected && host.contains(focused) && document.activeElement === document.body) {
-      focused.focus({ preventScroll: true });
-    }
-    return () => {
-      // Capture focus before React removes the old action row and the browser blurs the tool.
-      const active = document.activeElement;
-      if (restoreFocus && host.parentElement === parent && active instanceof HTMLElement && host.contains(active)) {
-        focusBeforeDetach.current = active;
-      }
-    };
-  }, [host, restoreFocus]);
+  const [enabled] = useState(() => slot != null);
+  const { host, adopt } = useMovableHost({ enabled, tag: 'span', className: 'inline-flex', restoreFocus });
   return { adopt, portal: host && slot ? createPortal(slot, host) : null, present: host !== null };
 }
 
@@ -122,7 +101,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const inline = workspaceSurface !== 'popover';
   const [touched, setTouched] = useState(false);
   const [previousWorkspace, setPreviousWorkspace] = useState(workspace);
-  const { host: editorHost, adopt: adoptEditor } = useQueryEditorHost({ enabled: !board });
+  const { host: editorHost, adopt: adoptEditor } = useMovableHost({ enabled: !board, className: 'contents' });
   const [ownedEvents] = useState(() => new WeakSet<Event>());
   const focusPin = useRef(false);
   const collapsed = useRef(false); // Close autofocus runs after the surface unmounts.

@@ -61,7 +61,7 @@ it('opens the log-models mock Round and VF-002 detail drawer from the log-my-que
     </I18nProvider>,
   );
 
-  const itemLink = await screen.findByRole<HTMLAnchorElement>('link', { name: 'VF-002 Round 항목 열기' });
+  const itemLink = await screen.findByRole<HTMLAnchorElement>('link', { name: '로그 검증 항목 VF-002 열기' });
   const href = itemLink.getAttribute('href')!;
   const targetUrl = new URL(href, 'http://localhost');
   const matched = registry.matchRoute(targetUrl.pathname);

@@ -47,6 +47,12 @@ function button(name: string) {
   if (!node) throw new Error(`Missing button ${name}`);
   return node;
 }
+// IM-05/IM-04 (#3733): rule openers are named «<id> · <description> <open detail>» and request openers show the shortest unique id prefix.
+function buttonMatching(pattern: RegExp) {
+  const node = [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => pattern.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''));
+  if (!node) throw new Error(`Missing button ${pattern}`);
+  return node;
+}
 const click = (node: HTMLElement) => act(() => node.click());
 async function waitFor(assertion: () => void) {
   for (let i = 0; i < 50; i++) {
@@ -84,18 +90,18 @@ describe('MEN-8 lifecycle menu assertions', () => {
   });
   it('purged excerpt has unknown state without deletion claims or a read action', async () => {
     mount('round', `&request=${REQUEST}&attempt=${ATTEMPT}&result=NOT_CHECKED`);
-    await waitFor(() => expect(button('SEQ-002 상세 열기')).toBeTruthy());
+    await waitFor(() => expect(buttonMatching(/^SEQ-002 · .+ 상세 열기$/)).toBeTruthy());
     expect(document.querySelector('[aria-label="규칙 결과"]')?.textContent).toContain('SEQ-002');
     expect(document.querySelector('[aria-label="규칙 결과"]')?.textContent).not.toContain('TIME-001');
-    click(button('SEQ-002 상세 열기'));
+    click(buttonMatching(/^SEQ-002 · .+ 상세 열기$/));
     await waitFor(() => expect(document.body.textContent).toContain('발췌 상태 알 수 없음'));
     expect(document.body.textContent).not.toMatch(/삭제됨|만료/);
     expect([...document.querySelectorAll('button')].some(b => b.textContent === '발췌 보기')).toBe(false);
   });
   it('excerpt body requires an explicit read', async () => {
     mount('round', `&request=${REQUEST}&attempt=${ATTEMPT}&result=ERROR`);
-    await waitFor(() => expect(button('TIME-001 상세 열기')).toBeTruthy());
-    click(button('TIME-001 상세 열기'));
+    await waitFor(() => expect(buttonMatching(/^TIME-001 · .+ 상세 열기$/)).toBeTruthy());
+    click(buttonMatching(/^TIME-001 · .+ 상세 열기$/));
     await waitFor(() => expect(button('발췌 보기')).toBeTruthy());
     expect(document.body.textContent).not.toContain('SYNTHETIC FIXTURE · 이벤트 형식 해석 실패');
     click(button('발췌 보기'));
@@ -142,7 +148,9 @@ function assertNoHangulUi() {
     },
   };
   const leaks: string[] = [];
-  const check = (el: Element, kind: string, text: string) => {
+  const check = (el: Element, kind: string, rawText: string) => {
+    // The rule opener's name repeats the visible rule description, which is mock/server data like the exempted text nodes.
+    const text = el.tagName === 'BUTTON' ? rawText.replace(/^(RULE-\d+ · ).+( open detail)$/, '$1$2') : rawText;
     if (HANGUL.test(text)) leaks.push(`${kind} "${text}" on ${el.tagName}`);
   };
   try {
@@ -191,7 +199,7 @@ describe('F-1 list page ownership', () => {
         expect(document.querySelector('[role="group"][aria-label="Request state"]')).not.toBeNull();
         expect(button('More filters (0)')).toBeTruthy();
         expect(button('Run window details')).toBeTruthy();
-        click(button('14470000'));
+        click(buttonMatching(/^14470000/));
         await waitFor(() => expect(document.querySelector('section[aria-label="Attempt history"]')).not.toBeNull());
         expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Request detail');
         expect(button('Open Round results')).toBeTruthy();

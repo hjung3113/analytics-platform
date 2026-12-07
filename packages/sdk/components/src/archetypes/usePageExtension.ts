@@ -1,10 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useMovableHost } from '@ap/ui';
+import { useState } from 'react';
 
 export type PageExtensionSurface = 'head' | 'inline' | 'flow' | 'line' | 'none';
-export type EditorState = 'closed' | 'popover' | 'retained-inline' | 'pinned';
+export type EditorState = 'closed' | 'popover' | 'retained' | 'pinned';
 
 export function isInlineEditor(state: EditorState) {
-  return state === 'retained-inline' || state === 'pinned';
+  return state === 'retained' || state === 'pinned';
 }
 
 type Presentation = {
@@ -17,27 +18,19 @@ type Presentation = {
 
 /** One portal target survives late registration and unregistration of the workspace toolbar. */
 export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean) {
-  const [host, setHost] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => {
-    if (enabled && !host) setHost(document.createElement('div'));
-    if (!enabled && host) {
-      host.remove();
-      setHost(null);
-    }
-  }, [enabled, host]);
-
   const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false });
   if (presentation.pageKey !== pageKey || presentation.enabled !== enabled || surface === 'none' && presentation.surface !== surface) {
     setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false });
   } else if (presentation.surface !== surface) {
     // Keep an editor in use inline so a new popover cannot take focus or Escape from its child layers.
     let editor = presentation.editor;
-    if (!isInlineEditor(editor) && presentation.touched) editor = 'retained-inline';
+    if (!isInlineEditor(editor) && presentation.touched) editor = 'retained';
     setPresentation({ ...presentation, surface, editor });
   }
 
   const { editor: state, touched } = presentation;
   const overlayActive = surface === 'flow' || surface === 'inline' || state !== 'closed';
+  const { host, adopt, captureFocus } = useMovableHost({ enabled, restoreFocus: overlayActive });
   const [ownedEvents] = useState(() => new WeakSet<Event>());
   const recordInteraction = (event: { nativeEvent: Event }) => {
     // React capture also sees events from children that portal outside the physical host.
@@ -45,39 +38,11 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
     if (overlayActive && !touched) setPresentation(current => ({ ...current, touched: true }));
   };
 
-  const pendingFocus = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => { pendingFocus.current = null; }, [pageKey, enabled]);
-  const captureFocus = useCallback(() => {
-    const active = host?.ownerDocument.activeElement;
-    if (active instanceof HTMLElement && host?.contains(active)) pendingFocus.current = active;
-  }, [host]);
-
-  const restoreFocus = useCallback(() => {
-    if (!host?.isConnected) return;
-    const target = pendingFocus.current;
-    pendingFocus.current = null;
-    if (target && !host.closest('[hidden]') && host.contains(target)
-      && host.ownerDocument.activeElement === host.ownerDocument.body) target.focus({ preventScroll: true });
-  }, [host]);
-
-  const adopt = useCallback((parent: HTMLDivElement | null) => {
-    if (!parent || !host) return;
-    if (host.parentElement !== parent) {
-      captureFocus();
-      parent.appendChild(host);
-    }
-    restoreFocus();
-    return () => { if (host.parentElement === parent) captureFocus(); };
-  }, [host, captureFocus, restoreFocus]);
-
-  useLayoutEffect(restoreFocus);
-
   const setState = (editor: EditorState) => {
-    if (editor === 'closed') pendingFocus.current = null;
     setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched }));
   };
   return {
-    host, adopt, captureFocus, restoreFocus, recordInteraction, ownedEvents, state, setState, overlayActive,
+    host, adopt, captureFocus, recordInteraction, ownedEvents, state, setState, overlayActive,
   };
 }
 

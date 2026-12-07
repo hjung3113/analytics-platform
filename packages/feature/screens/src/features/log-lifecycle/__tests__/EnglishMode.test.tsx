@@ -272,7 +272,7 @@ describe('Scope B screens in English mode (#3722)', () => {
     expect(screen.getByRole('columnheader', { name: 'Human-reported item · Detail' })).toBeTruthy();
     assertNoHangulUi();
 
-    await user.click(screen.getByRole('button', { name: 'SYN-R001 open detail' }));
+    await user.click(screen.getByRole('button', { name: 'SYN-R001 · Match open detail' }));
     expect(screen.getByRole('dialog', { name: /Rule detail/ })).toBeTruthy();
     expect(screen.getByText('Excerpt not loaded')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'View diagnostics for this rule' })).toBeTruthy();
@@ -297,6 +297,18 @@ describe('Scope B screens in English mode (#3722)', () => {
     await user.click(screen.getByRole('button', { name: 'Register item' }));
     expect(screen.getByRole('dialog', { name: 'Register item' })).toBeTruthy();
     assertNoHangulUi();
+  });
+
+  it.each<{ lang: 'ko' | 'en'; name: string; wrap: boolean }>([
+    { lang: 'en', name: 'Round detail views', wrap: true },
+    { lang: 'ko', name: 'Round 상세 보기', wrap: false },
+  ])('wraps the Round tab list only in English ($lang)', ({ lang, name, wrap }) => {
+    render(
+      <MenuQueryHost navigate={vi.fn()} time={time} lang={lang}>
+        <RoundScreen {...makeProps(makeRoundData())} project={bProject} roundId={ID} />
+      </MenuQueryHost>,
+    );
+    expect(screen.getByRole('tablist', { name }).classList.contains('flex-wrap')).toBe(wrap);
   });
 
   it('RoundScreen diagnostics, discussion, source, history tabs, roundClose and fixed RequestRegister render without Hangul UI copy', async () => {

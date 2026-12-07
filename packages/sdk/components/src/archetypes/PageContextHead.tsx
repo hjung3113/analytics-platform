@@ -1,8 +1,8 @@
 import { createPortal } from 'react-dom';
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useId, useRef, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated, useMovableHost } from '@ap/ui';
 import { WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { bindInlineEditorEscape, isInlineEditor, type PageExtension } from './usePageExtension';
@@ -42,22 +42,12 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const m = useMessages(COMPONENTS_MESSAGES);
   const workspace = useContext(WorkspaceQueryBarContext);
   // Adopt one body host into either surface. Changing portal targets would remount the consumer's editor on every fold/open.
-  const [bodyHost, setBodyHost] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => { setBodyHost(document.createElement('div')); }, []);
-  const { adopt, captureFocus, restoreFocus, state, setState } = extension;
+  const { adopt, captureFocus, state, setState, overlayActive } = extension;
+  const { host: bodyHost, adopt: adoptBody } = useMovableHost({ enabled: true, restoreFocus: overlayActive, onRelease: captureFocus });
   const open = state === 'popover';
   const inlineOpen = isInlineEditor(state);
   const pinned = state === 'pinned';
   const pinLabel = m(pinned ? 'unpinEditor' : 'pinEditor');
-  const adoptBody = useCallback((parent: HTMLDivElement | null) => {
-    if (!bodyHost || !parent) return;
-    if (bodyHost.parentElement !== parent) {
-      captureFocus();
-      parent.appendChild(bodyHost);
-    }
-    restoreFocus();
-    return () => { if (bodyHost.parentElement === parent) captureFocus(); };
-  }, [bodyHost, captureFocus, restoreFocus]);
   const id = useId();
   const contentId = `${id}-content`;
   const summaryId = `${id}-summary`;
@@ -73,7 +63,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const collapsed = savedCollapsed && state === 'closed';
   const popoverTrigger = useRef<HTMLButtonElement>(null);
   const parameterTarget = workspace?.parameterTarget;
-  const unpinnedState = parameterTarget ? 'popover' : 'retained-inline';
+  const unpinnedState = parameterTarget ? 'popover' : 'retained';
   const closeInline = () => {
     setState('closed');
     if (parameterTarget) popoverTrigger.current?.focus({ preventScroll: true });
@@ -102,7 +92,8 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
     {!inlineOpen && <div aria-live="polite" className="sr-only">{liveText}</div>}
   </Popover>, parameterTarget);
   const inline = (!parameterTarget || inlineOpen) && <div data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}
-    role={inlineOpen ? 'region' : undefined} aria-label={inlineOpen ? m('workspacePageConditions') : undefined}>
+    role={inlineOpen ? 'region' : undefined} aria-label={inlineOpen ? m('workspacePageConditions') : undefined}
+    data-context-editor-pinned={inlineOpen && pinned || undefined} data-context-editor-retained={inlineOpen && !pinned || undefined}>
     {collapsed && <div data-page-head-line className="mb-1 flex items-center gap-2 rounded-md border border-border-subtle bg-surface-card px-3 py-1.5 text-xs text-text-secondary">
       <div className="relative flex min-w-0 flex-1">
       <div ref={chips} id={summaryId} title={summaryText} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

@@ -66,6 +66,12 @@ function treeOf() {
   } });
   return () => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><LifecyclePage params={{ projectId: PROJECT, roundId: ROUND }} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>;
 }
+// IM-05 (#3733): rule openers are named «<id> · <description> <open detail>».
+function buttonMatching(pattern: RegExp) {
+  const node = [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => pattern.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''));
+  if (!node) throw new Error(`Missing button ${pattern}`);
+  return node;
+}
 function button(name: string) {
   const node = [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === name || b.getAttribute('aria-label') === name);
   if (!node) throw new Error(`Missing button ${name}`);
@@ -83,8 +89,8 @@ describe('protected reads follow the screen read gate (#3565)', () => {
     window.history.replaceState(null, '', `/log/models/${PROJECT}/rounds/${ROUND}?v=1&request=${REQUEST}&attempt=${ATTEMPT}&result=ERROR`);
     const tree = treeOf();
     act(() => root.render(tree()));
-    await waitFor(() => expect(button('TIME-001 상세 열기')).toBeTruthy());
-    act(() => button('TIME-001 상세 열기').click());
+    await waitFor(() => expect(buttonMatching(/^TIME-001 · .+ 상세 열기$/)).toBeTruthy());
+    act(() => buttonMatching(/^TIME-001 · .+ 상세 열기$/).click());
     await waitFor(() => expect(button('발췌 보기')).toBeTruthy());
     act(() => button('발췌 보기').click());
     await waitFor(() => expect(document.body.textContent).toContain(EXCERPT));

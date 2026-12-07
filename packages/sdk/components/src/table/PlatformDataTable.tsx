@@ -623,10 +623,12 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       {!mergeToolbar && filterLine}
       {descriptionByCount ? <span className="inline-flex items-center gap-2"><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCount}</span> : resultCount}
       <span className="relative flex min-w-0 flex-wrap items-center gap-2">
-        {/* Measure the same label before and during refresh, so showing it does not schedule a width update. */}
-        <span ref={refreshSpan.ref} aria-hidden={!refreshing || undefined} role={refreshing && !groupedOutcome ? 'status' : undefined}
-          className={cn('inline-flex w-max items-center gap-1', !refreshing && 'invisible pointer-events-none absolute')}>
-          <Loader2 className={cn('size-3', refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden />{t('refreshing')}
+        {/* Keep the label measurable while idle without extending the page's scroll width. */}
+        <span className={refreshing ? 'contents' : 'invisible pointer-events-none absolute w-0 overflow-hidden'}>
+          <span ref={refreshSpan.ref} aria-hidden={!refreshing || undefined} role={refreshing && !groupedOutcome ? 'status' : undefined}
+            className="inline-flex w-max items-center gap-1">
+            <Loader2 className={cn('size-3', refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden />{t('refreshing')}
+          </span>
         </span>
         {shown && <DataTrustIndicator trust={shown.trust} assessments={shown.assessments} className="min-h-6" wrap summary={statusNarrow} />}
         {shown?.trust && <DataTrustIndicator trust={shown.trust} assessments={shown.assessments} probe={probe.ref} />}
