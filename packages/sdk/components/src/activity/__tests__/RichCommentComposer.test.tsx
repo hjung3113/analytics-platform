@@ -84,6 +84,52 @@ describe('RichCommentComposer', () => {
     expect(screen.getByText('0 / 20')).toBeInTheDocument();
   });
 
+  it('restores the last reported draft on a fresh mount', async () => {
+    const onDraftChange = vi.fn<NonNullable<RichCommentComposerProps['onDraftChange']>>();
+    const original = renderComposer({ onDraftChange });
+    paste(await findEditor(), { 'text/html': '<p><strong>saved draft</strong></p>' });
+    const draft = onDraftChange.mock.lastCall?.[0];
+    expect(draft).toMatchObject({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'saved draft', marks: [{ type: 'bold' }] }] }],
+    });
+    original.unmount();
+
+    renderComposer({ initialDraft: draft ?? null });
+    expect((await findEditor()).querySelector('strong')).toHaveTextContent('saved draft');
+    expect(submitButton()).toBeEnabled();
+  });
+
+  it('reports a cleared draft only after a successful send', async () => {
+    const onDraftChange = vi.fn<NonNullable<RichCommentComposerProps['onDraftChange']>>();
+    const { onSubmit } = renderComposer({ onDraftChange });
+    onSubmit.mockResolvedValueOnce({ error: 'Try again' });
+    paste(await findEditor(), { 'text/plain': 'retained draft' });
+    expect(onDraftChange).toHaveBeenCalledOnce();
+    fireEvent.click(submitButton());
+    await screen.findByRole('alert');
+    expect(onDraftChange).toHaveBeenCalledOnce();
+
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith(null));
+    expect(onDraftChange).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { name: 'supplementary characters', text: '😀'.repeat(4000) },
+    { name: 'combining marks', text: `😀${'e\u0301'.repeat(1999)}x` },
+  ])('counts $name as code points at the 4,000-character boundary', async ({ text }) => {
+    const { onSubmit } = renderComposer({ limit: 4000 });
+    const editor = await findEditor();
+    paste(editor, { 'text/plain': text });
+    expect(screen.getByText('4000 / 4000')).toBeInTheDocument();
+    expect(submitButton()).toBeEnabled();
+    paste(editor, { 'text/plain': 'x' });
+    expect(screen.getByText('4001 / 4000')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it.each([
     { failure: 'returned error', error: 'Please retry this comment.' },
     { failure: 'rejection', error: '댓글을 등록하지 못했습니다. 다시 시도해 주세요.' },

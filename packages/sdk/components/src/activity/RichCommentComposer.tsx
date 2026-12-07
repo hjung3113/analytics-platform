@@ -9,10 +9,14 @@ export interface RichCommentComposerProps {
   surface: RichEditorSurface;
   ariaLabel: string;
   placeholder?: string;
-  /** Maximum length of richContentPlainText(doc), including line breaks. */
+  /** Maximum number of Unicode code points in richContentPlainText(doc), including line breaks. */
   limit: number;
   submitLabel: string;
   onSubmit: (doc: TipTapDoc) => Promise<'ok' | { error: string }>;
+  /** Draft to restore on a fresh mount. */
+  initialDraft?: TipTapDoc | null;
+  /** Receives edits and receives null when a send succeeds. */
+  onDraftChange?: (doc: TipTapDoc | null) => void;
   disabled?: boolean;
   disabledReason?: string;
   toolbar?: ReactNode;
@@ -93,10 +97,11 @@ type Submission =
 
 /** Controlled rich editor with a local draft. Remount by key when the comment target changes. */
 export function RichCommentComposer({
-  surface, ariaLabel, placeholder, limit, submitLabel, onSubmit, disabled = false, disabledReason, toolbar, references,
+  surface, ariaLabel, placeholder, limit, submitLabel, onSubmit, initialDraft = null, onDraftChange,
+  disabled = false, disabledReason, toolbar, references,
 }: RichCommentComposerProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
-  const [draft, setDraft] = useState<TipTapDoc | null>(null);
+  const [draft, setDraft] = useState(initialDraft);
   const [draftVersion, nextDraftVersion] = useReducer((version: number) => version + 1, 0);
   const [submission, setSubmission] = useState<Submission>({ status: 'idle' });
   const editorRegion = useRef<HTMLDivElement>(null);
@@ -116,7 +121,7 @@ export function RichCommentComposer({
   const reasonId = useId();
   const submitting = submission.status === 'submitting';
   const readOnly = disabled || submitting;
-  const count = draft ? richContentPlainText(draft).length : 0;
+  const count = draft ? [...richContentPlainText(draft)].length : 0;
   const params = { count, limit };
   const blank = count === 0 && (draft === null || !hasEmbeddedContent(draft));
   const overLimit = count > limit;
@@ -139,6 +144,7 @@ export function RichCommentComposer({
         // A new TipTap instance starts a fresh undo stack and resets the built-in link warning.
         nextDraftVersion();
         setDraft(null);
+        onDraftChange?.(null);
         setSubmission({ status: 'idle' });
       } else {
         setSubmission({ status: 'error', message: result.error });
@@ -170,6 +176,7 @@ export function RichCommentComposer({
         minHeight={EDITOR_MIN_HEIGHT} disabled={readOnly}
         onChange={doc => {
           setDraft(doc);
+          onDraftChange?.(doc);
           if (submission.status === 'error') setSubmission({ status: 'idle' });
         }}
         toolbar={editor => <CommentToolbar editor={editor} disabled={readOnly} editorRegion={editorRegion}>
