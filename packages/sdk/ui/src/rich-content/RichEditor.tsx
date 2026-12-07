@@ -11,7 +11,8 @@ export type RichEditorSurface =
   | 'voc-description'
   | 'reporter-reply'
   | 'public-update'
-  | 'internal-comment';
+  | 'internal-comment'
+  | 'comment';
 
 /**
  * Result of a successful attachment upload — the strict envelope returned
