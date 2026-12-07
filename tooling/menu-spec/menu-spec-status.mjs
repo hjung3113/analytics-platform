@@ -52,34 +52,35 @@ function sourceError(kind, value) {
   return null;
 }
 
-/** Read spec lines outside literal Markdown, preserving source lines and inline values. */
+/** Read spec lines without raw HTML or code syntax, preserving source lines and inline values. */
 function visibleLines(text) {
   const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const events = postprocess(parse().document().write(preprocess()(source, undefined, true)));
-  const prose = [];
-  const values = [];
+  const parts = [];
   let offset = 0;
   for (const [event, token] of events) {
     if (event !== 'enter' || token.start.offset < offset) continue;
     const { type, start, end } = token;
     const inline = type === 'codeText';
     const html = type === 'htmlFlow' || type === 'htmlText';
-    const comment = html && source.startsWith('<!--', start.offset);
-    if (!inline && !comment && type !== 'codeFenced' && type !== 'codeIndented') continue;
+    if (!inline && !html && type !== 'codeFenced' && type !== 'codeIndented') continue;
 
-    const prefix = source.slice(offset, start.offset);
     const literal = source.slice(start.offset, end.offset);
-    const newlines = literal.replace(/[^\n]/g, '');
-    prose.push(prefix, newlines);
-    // A code span can be a value (e.g. the menu ID), but its continuation lines
-    // cannot introduce fields. Preserve indentation up to the end of the span.
-    const value = inline ? literal.replace(/\n[\s\S]*/, (rest) => rest.replace(/[^\n]/g, ' ')) : newlines;
-    values.push(prefix, value);
+    let visible;
+    if (html) {
+      visible = literal.replace(/[^\n]/g, '');
+    } else if (inline) {
+      // Opening backticks keep the span ordinary text and allow inline field values.
+      visible = literal.replace(/\n([ \t]*)[^\n]*/g, '\n$1…');
+    } else {
+      // Code lines retain indentation and remain ordinary content for decision boundaries.
+      visible = literal.replace(/[^ \t\n][^\n]*/g, '…');
+    }
+    parts.push(source.slice(offset, start.offset), visible);
     offset = end.offset;
   }
-  const tail = source.slice(offset);
-  const proseLines = [...prose, tail].join('').split('\n');
-  return [...values, tail].join('').split('\n').map((line, index) => proseLines[index].trim() ? line : '');
+  parts.push(source.slice(offset));
+  return parts.join('').split('\n');
 }
 
 /** The visible header ends at the first level-two heading, including an unrecognized one. */
@@ -390,6 +391,8 @@ function selfTest() {
     ['decision examples in a fence or comment are ignored', spec({ 1: `${filled[1]}\n\`\`\`\n- **Z1** 예시\n\`\`\`\n<!-- - **Z2** 예시 -->` }), 0, null],
     ['an indented code block does not add a decision field', spec({ 1: `${filled[1]}\n\n        - 이유:` }), 0, null],
     ['a multiline inline code span does not add a header field', spec().replace('시각 출력: artifact', '시각 출력: artifact\n\n설명: `예시\n시각 출력: invalid\n`'), 0, null],
+    ['raw HTML block cannot supply a stage heading during direct validation', spec().replace('\n## 1.', '\n<div>\n<!--\n## 4. Fake stage\n-->\n</div>\n\n## 1.'), 0, null],
+    ['inline raw HTML tags are discarded during direct validation', spec().replace('시각 출력: artifact', '시각 출력: <i>artifact</i>'), 0, null],
   ];
   const failures = [];
   for (const [name, text, wantErrors, wantNext] of cases) {
@@ -399,6 +402,17 @@ function selfTest() {
     if ((result.next?.token ?? null) !== wantNext) failures.push(`${name}: expected next ${wantNext}, got ${result.next?.token ?? null}`);
   }
   const checks = [];
+  const detachedFields = '  - 이유: `detached`\n  - 제안: detached';
+  const boundaryCases = [
+    ['inline-code-only paragraph closes the preceding decision and inline code remains a field value', '`메모`'],
+    ['fenced code closes the preceding decision without supplying a field', '```\n- 이유: example\n```'],
+  ];
+  for (const [name, code] of boundaryCases) {
+    const result = checkSpec(spec({ 1: `- **Q1** 질문\n\n${code}\n\n${detachedFields}\n- **Q2** 질문\n  - 이유: \`accepted\`\n  - 제안: x` }));
+    const messages = result.errors.map((error) => error.message);
+    checks.push([name, messages.join('\n') === 'Q1: needs one source line (소유자: / 제안: / 계약:)\nQ1: needs an 이유: line' && result.next?.token === '1',
+      `got ${JSON.stringify(result.errors)}`]);
+  }
   const literalCommentOpener = spec().replace('메뉴:', '설명: `<!--` 예시\n\n메뉴:');
   const direct = checkSpec(literalCommentOpener);
   checks.push(['inline code with a literal comment opener preserves direct validation',
@@ -461,6 +475,12 @@ function selfTest() {
     checks.push(['cli --all checks both valid specs when inline code contains a literal comment opener',
       inlineCode.status === 0 && inlineCode.stdout.includes(`${firstSpec}: `) && inlineCode.stdout.includes(`${badSpec}: `),
       `exit ${inlineCode.status}\n${inlineCode.stdout}`]);
+
+    writeFileSync(join(docs, 'raw-html.md'), '# 메모\n\n<div>\n<!--\n메뉴: fake\n-->\n</div>\n');
+    const rawHtml = spawnSync(process.execPath, [self, '--all'], { cwd: dir, encoding: 'utf8' });
+    checks.push(['cli --all skips raw HTML notes alongside two valid specs',
+      rawHtml.status === 0 && rawHtml.stdout.includes(`${firstSpec}: `) && rawHtml.stdout.includes(`${badSpec}: `) && !rawHtml.stdout.includes('raw-html.md'),
+      `exit ${rawHtml.status}\n${rawHtml.stdout}`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
