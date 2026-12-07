@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { Suspense } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { emptyGlobal, projectContext } from '@ap/contracts';
-import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -14,6 +14,15 @@ import { MOCK_ENDPOINTS } from '../mock-assembly';
 function DetailHost() {
   const slot = useDetailPanelSlotHost();
   return <aside ref={slot.ref} />;
+}
+
+/** One host for the whole walk: as in the app's outlet, the address decides which menu component mounts. */
+function RouteHost() {
+  const { pathname } = usePlatform();
+  const matched = registry.matchRoute(pathname);
+  if (!matched) return null;
+  const Screen = matched.menu.component!;
+  return <Suspense fallback={null}><Screen params={matched.params} /></Suspense>;
 }
 
 const previousRole = getRole();
@@ -41,13 +50,13 @@ it('opens the log-models mock Round and VF-002 detail drawer from the log-my-que
   });
 
   window.history.replaceState(null, '', '/log/my-queue?v=1');
-  const MyQueueScreen = registry.matchRoute('/log/my-queue')!.menu.component!;
-  const queueView = render(
+  render(
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-        <Suspense fallback={null}>
-          <MyQueueScreen params={{}} />
-        </Suspense>
+        <DetailPanelSlotProvider>
+          <RouteHost />
+          <DetailHost />
+        </DetailPanelSlotProvider>
       </PlatformProvider>
     </I18nProvider>,
   );
@@ -68,25 +77,20 @@ it('opens the log-models mock Round and VF-002 detail drawer from the log-my-que
   expect(targetUrl.searchParams.get('vfItem')).toBe('VF-002');
   expect(targetUrl.searchParams.get('returnTo')).toContain('/log-dev/log-my-queue');
 
-  queueView.unmount();
-
-  window.history.replaceState(null, '', href);
-  const RoundScreen = matched!.menu.component!;
-  render(
-    <I18nProvider>
-      <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-        <DetailPanelSlotProvider>
-          <Suspense fallback={null}>
-            <RoundScreen params={matched!.params} />
-          </Suspense>
-          <DetailHost />
-        </DetailPanelSlotProvider>
-      </PlatformProvider>
-    </I18nProvider>,
-  );
-
+  // The arrival screen is reached through the link itself, in the same host.
+  fireEvent.click(itemLink);
   const drawer = await screen.findByRole('dialog', { name: '로그 검증 항목 상세' });
   expect(drawer.textContent).toContain('VF-002');
+
+  // The shell's return row is the only way back to the queue on the arrival screen, and it goes to the queue.
+  const menuOf = (node: HTMLAnchorElement) => registry.matchRoute(new URL(node.getAttribute('href') ?? '', 'http://localhost').pathname)?.menu.id;
+  const queueLinks = () => [...document.querySelectorAll<HTMLAnchorElement>('a')].filter(node => menuOf(node) === 'log-my-queue');
+  expect(queueLinks()).toHaveLength(1);
+  const returnLink = queueLinks()[0];
+  expect(returnLink.closest('[data-return-row]')).not.toBeNull();
+  expect(new URL(returnLink.href).pathname).toBe('/log-dev/log-my-queue');
+  fireEvent.click(returnLink);
+  await screen.findByTestId('vf-my-queue');
 }, 30_000);
 
 it('every log-my-queue mock row targets a seeded log-models mock Round and VF item', async () => {

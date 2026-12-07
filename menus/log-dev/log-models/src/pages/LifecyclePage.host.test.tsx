@@ -1313,6 +1313,11 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
 // #3728: the request list's 0-row state said «Round를 열고 요청을 등록해 주세요» above and «조건을 바꿔 다시 조회하세요» in the table, with or without a filter.
 describe('validation requests: 0 rows (#3728)', () => {
   const buttonsNamed = (name: string) => [...document.querySelectorAll('button')].filter(node => node.textContent?.trim() === name);
+  const screenRoot = () => element('[data-testid="log-validation-requests"]');
+  /** Every element that states the 0-row guidance: the result area must say it once. */
+  const guidance = (message: string) => [...screenRoot().querySelectorAll('[role="status"]')].filter(node => node.textContent === message);
+  const filterButton = () => buttonsNamed('추가 필터 (0)');
+  const table = () => screenRoot().querySelector('table');
 
   it('shows loading while querying, then one unfiltered message with no condition to change and no clear action', async () => {
     let release = () => {};
@@ -1320,10 +1325,15 @@ describe('validation requests: 0 rows (#3728)', () => {
     mount('', 0, 'requests', q => (q.endpoint === 'logLifecycle.requests' ? pending : undefined) as unknown as ApiResponse<never> | undefined);
     expect(document.body.textContent).toContain('불러오는 중');
     expect(document.body.textContent).not.toContain('0건입니다');
+    expect(filterButton()).toHaveLength(1);
     await act(async () => { release(); await settleQueries(); });
     await waitFor(() => expect(text('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBe(true));
     expect(document.body.textContent).not.toContain('조건을 바꿔');
     expect(buttonsNamed('필터 해제')).toHaveLength(0);
+    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('조건에 맞는');
+    expect(table()).toBeNull();
+    expect(filterButton()).toHaveLength(1);
   });
 
   it('shows one filtered message with one clear action', async () => {
@@ -1332,6 +1342,25 @@ describe('validation requests: 0 rows (#3728)', () => {
     expect(document.body.textContent).not.toContain('Round를 열고 요청을 등록해 주세요.');
     expect(document.body.textContent).not.toContain('조건을 바꿔');
     expect(buttonsNamed('필터 해제')).toHaveLength(1);
+    expect(guidance('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('0건입니다');
+    expect(document.body.textContent).not.toContain('조건에 맞는 결과가 없습니다');
+    expect(table()).toBeNull();
+    expect(filterButton()).toHaveLength(1);
+  });
+
+  it('shows a failed read as a failure alone: no 0-row success text, no table, and the filters stay', async () => {
+    const failed = { outcome: 'error', data: null, message: 'read_failed', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never>;
+    mount('&state=failed', 0, 'requests', q => (q.endpoint === 'logLifecycle.requests' ? failed : undefined));
+    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다'));
+    expect(document.body.textContent).not.toContain('0건입니다');
+    expect(document.body.textContent).not.toContain('조건에 맞는');
+    expect(document.body.textContent).not.toContain('검증 실행 요청이 없습니다');
+    expect(guidance('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toHaveLength(0);
+    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(0);
+    expect(table()).toBeNull();
+    expect(buttonsNamed('필터 해제')).toHaveLength(0);
+    expect(filterButton()).toHaveLength(1);
   });
 });
 
@@ -1350,6 +1379,14 @@ describe('screen names follow the menu label (#3728)', () => {
     vi.stubGlobal('localStorage', english);
     mount('', 0, route);
     await waitFor(() => expect(heading()).toBe(label(id).en));
+  });
+
+  it('names the invalid-key warning after the menu label in English', async () => {
+    const english = memoryStorage();
+    english.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', english);
+    mount('&priority=9', 0, 'requests');
+    await waitFor(() => expect(heading()).toBe(label('log-validation-requests').en));
   });
 
   it("names the Round crumb to its development project in the reader's language", async () => {

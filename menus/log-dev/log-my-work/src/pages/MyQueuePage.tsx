@@ -250,7 +250,7 @@ export default function MyQueuePage(_props: PageProps) {
         <StateMessage
           icon={<LockKeyhole className="size-4" aria-hidden />}
           title={copy.deniedTitle}
-          body={copy.deniedBody}
+          body={tx(copy.deniedBody)}
         />
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">

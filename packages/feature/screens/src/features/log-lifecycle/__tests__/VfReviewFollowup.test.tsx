@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
@@ -549,8 +549,6 @@ describe('VF after-save automation (#3426 part c — moved from part b)', () => 
     let saved = false;
     setup({
       initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-002' },
-      // A host that still hands in the removed prop: the shell's return row is the one link back to the queue.
-      ...({ QueueReturnLink: ({ children }: { children: ReactNode }) => <a href="/logDev/log-my-queue">{children}</a> } as object),
       read: params => {
         const item = makeDetail('VF-002', {
           pending: !saved, waitingReason: saved ? null : 'undecided',

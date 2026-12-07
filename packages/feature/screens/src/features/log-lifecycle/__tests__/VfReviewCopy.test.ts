@@ -26,3 +26,9 @@ it('names the two review permissions after the screen family in Korean and Engli
   expect(CAPABILITY_LABELS_EN['lifecycle.followup.request']).toBe('Request log validation follow-up');
   expect(PERMISSION_DECLARATIONS['lifecycle.item.decide'].description).not.toMatch(/\bVF\b/u);
 });
+
+// The human-reported `ValidationIssue` permissions and the engine's log validation items are different targets (GLOSSARY); their English names must not read the same.
+it.each(['lifecycle.issue.contribute', 'lifecycle.issue.link', 'lifecycle.issue.triage'] as const)('names %s after human-reported items, apart from «log validation items»', id => {
+  expect(CAPABILITY_LABELS_EN[id]).toMatch(/human-reported items$/u);
+  expect(CAPABILITY_LABELS_EN[id]).not.toMatch(/log validation items/u);
+});

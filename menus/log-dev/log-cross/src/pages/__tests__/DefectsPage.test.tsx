@@ -730,15 +730,19 @@ describe('DefectsPage', () => {
 
 // #3728: the reason cell was `truncate` + `title`, which a keyboard cannot open. The SDK's `longText` cell stops Tab when the text is clipped and shows all of it on focus.
 describe('reason cell keyboard access (#3728)', () => {
-  it('stops Tab on a clipped reason and shows the whole text on focus', async () => {
-    const REASON = '확인 사유가 열 너비를 넘게 길어도 키보드로 끝까지 읽을 수 있어야 합니다';
+  const REASONS = { confirmed: '확인 사유가 열 너비를 넘게 길어도 키보드로 끝까지 읽을 수 있어야 합니다', reconfirm: '재확인 대기 사유가 열 너비를 넘게 길어도 키보드로 끝까지 읽을 수 있어야 합니다' };
+  // Each table's own reason cell is checked in its own table, so one column falling back to `truncate` + `title` fails alone.
+  it.each([
+    ['confirmed defects', '[data-testid="vf-defects-table"]', REASONS.confirmed],
+    ['reconfirm waiting', '[data-testid="vf-defects-reconfirm"]', REASONS.reconfirm],
+  ] as const)('stops Tab on a clipped reason in the %s table and shows the whole text on focus', async (_name, scope, REASON) => {
     const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
       return this.tagName === 'SPAN' && this.textContent === REASON ? 400 : 0;
     });
     try {
-      mount(() => ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-001', reason: REASON })], total: 1 })));
-      await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-      const cell = [...document.querySelectorAll<HTMLElement>('[data-testid="vf-defects-table"] span')].find(node => node.textContent === REASON);
+      mount(() => ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-001', reason: REASONS.confirmed })], total: 1, reconfirm: { rows: [makeReconfirm({ itemId: 'VF-004', reason: REASONS.reconfirm })], total: 1, nextCursor: null, closedTotal: 0 } })));
+      await waitFor(() => expect(document.body.textContent).toContain('VF-004'));
+      const cell = [...document.querySelectorAll<HTMLElement>(`${scope} span`)].find(node => node.textContent === REASON);
       if (!cell) throw new Error('Missing reason cell');
       expect(cell.tabIndex).toBe(0);
       act(() => cell.focus());
