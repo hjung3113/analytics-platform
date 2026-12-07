@@ -25,7 +25,7 @@ const RULE_COL_SIZE = {
   ko: { rule: 300, result: 100, observed: 210, opinion: 100 },
   en: { rule: 220, result: 136, observed: 158, opinion: 116 },
 } as const;
-const DEFECT_COL_SIZE = { ko: { comments: 90, occurrences: 120 }, en: { comments: 108, occurrences: 176 } } as const;
+const DEFECT_COL_SIZE = { ko: { comments: 90, occurrences: 120 }, en: { comments: 108, occurrences: 248 } } as const;
 
 function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenProps, 'api' | 'ui'> & { ruleResultId: string; evidenceIndex: number; onClose(): void }) {
   const { tx } = useLifecycleI18n();
