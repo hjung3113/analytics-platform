@@ -32,11 +32,13 @@ describe('ColumnsPopover move with a duplicate saved pin (#3712 recheck C1)', ()
       <PlatformDataTable title="Pins" ariaLabel="pin table" columns={columns} rows={rows} getRowId={row => row.id} preferenceKey="dup-pin" height={300} />
     </PlatformProvider></I18nProvider>);
     fireEvent.click(await screen.findByRole('button', { name: '컬럼' }));
+    const [moveDown] = screen.getAllByRole('button', { name: 'Alpha 아래로' });
+    if (!moveDown) throw new Error('no «Alpha 아래로» button');
     const errors: unknown[] = [];
     const onError = (event: ErrorEvent) => { errors.push(event.error); event.preventDefault(); };
     window.addEventListener('error', onError);
     try {
-      fireEvent.click(screen.getAllByRole('button', { name: 'Alpha 아래로' })[0] as HTMLElement);
+      fireEvent.click(moveDown);
     } catch (error) {
       errors.push(error);
     } finally {
