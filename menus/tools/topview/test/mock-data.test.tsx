@@ -147,3 +147,11 @@ it('the generator rejects a malformed hash like core hashHex', async () => {
   expect(hashHex(`sha256:${hex}`)).toBe(hex);
   for (const bad of [`sha512:${hex}`, `sha256:${'a'.repeat(63)}`, `sha256:${'A'.repeat(64)}`]) expect(() => hashHex(bad)).toThrow(RangeError);
 });
+
+it('the Top View screen names its zoom controls in the chosen language', async () => {
+  localStorage.setItem('platform:lang', 'en');
+  try {
+    hostFor('topview', EQV_MOCK_EQUIPMENT).render(TopViewScreen);
+    for (const name of ['Zoom in', 'Zoom out', 'Fit']) expect(await screen.findByRole('button', { name })).toBeTruthy();
+  } finally { localStorage.removeItem('platform:lang'); }
+});

@@ -88,6 +88,15 @@ describe('validation rules screens in English mode (#3761)', () => {
     expect(document.body.textContent).toContain('Validator Not received · Last report None');
     assertNoHangulUi();
   });
+  it('gives the English «Requirement IDs» header room to show whole at 1440×900 and keeps the Korean width', async () => {
+    const width = async (name: string) => (await screen.findByRole('columnheader', { name })).style.width;
+    mount();
+    expect(await width('Requirement IDs')).toBe('160px');
+    cleanup();
+    storage.setItem('platform:lang', 'ko');
+    mount();
+    expect(await width('요구사항 ID 수')).toBe('110px');
+  });
   it('says the catalog is pending without a table', async () => {
     status.received = false;
     try {
