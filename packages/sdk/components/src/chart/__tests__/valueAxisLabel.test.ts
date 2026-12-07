@@ -12,6 +12,7 @@ import tallSource from '../__fixtures__/valueAxisTall.json';
 import { CHART_ECHARTS_THEME } from '../chartMarks';
 import type { BoxPlotSpec, HistogramSpec, ParetoSpec, ScatterSpec } from '../AnalysisChart';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { itemAt } from '../../itemAt';
 
 echarts.use([LineChart, BarChart, CustomChart, ScatterChart, BoxplotChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 
@@ -39,7 +40,7 @@ const boxPlot: BoxPlotSpec = { kind: 'boxPlot', whisker: 'minMax', groups: [{ id
 const pareto: ParetoSpec = { kind: 'pareto', items: [{ id: 'a', label: 'A', value: 40 }, { id: 'b', label: 'B', value: 30 }, { id: 'c', label: 'C', value: 15 }] };
 const line = (values: [string, number][]): ChartSeries[] => [{ id: 'a', name: 'A', color: 'chart-blue', points: values }];
 const quarters = (a: number, b: number, c: number, d: number) => line([['Q1', a], ['Q2', b], ['Q3', c], ['Q4', d]]);
-const rightLine: ChartSeries = { id: 'b', name: 'B', color: 'chart-series-3', axis: 'right', points: quarters(12, 31, 9, 27)[0].points };
+const rightLine: ChartSeries = { id: 'b', name: 'B', color: 'chart-series-3', axis: 'right', points: itemAt(quarters(12, 31, 9, 27), 0).points };
 const rightAxisOption = { unit: '%', valueFormat: (v: number) => `${v}%` };
 const frame = (displayed: ChartSeries[], extra: Record<string, unknown>) => {
   const input = baselineInput({ displayed, xType: 'category', horizontal: false, stacked: false, rowPitch: undefined, activeCategory: undefined, extremes: undefined, markLines: undefined, ...extra });
@@ -51,7 +52,7 @@ const lines = (count: number) => Array.from({ length: count }, (_, i) => `L${i +
 /** The reviewer's repro: a seven-line category leaves the 194px Pareto a 48px plot. */
 const multiLinePareto: ParetoSpec = { ...pareto, items: [{ id: 'a', label: lines(7), value: 40 }, pareto.items[1]!, pareto.items[2]!] };
 const multiLineBox: BoxPlotSpec = { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: lines(8), stats: { min: 5, q1: 20, median: 30, q3: 40, max: 45 } }, boxPlot.groups[1]!] };
-const tallScaleRight: ChartSeries = { ...rightLine, points: quarters(85, 60, 30, 95)[0].points };
+const tallScaleRight: ChartSeries = { ...rightLine, points: itemAt(quarters(85, 60, 30, 95), 0).points };
 const multiLineFrame: ChartSeries[] = [line([['Q1', 12], [lines(8), 31], ['Q3', 9], ['Q4', 27]])[0]!, tallScaleRight];
 /** The category-cell scatter with a nine-line cell, on its grouped grid or its plain one. */
 const multiLineScatter = (groups?: NonNullable<ScatterSpec['xCategories']>['groups']): ScatterSpec => {
@@ -115,7 +116,7 @@ function extents(option: unknown, height: number, count: number): [number, numbe
 function valueExtent(option: unknown, height: number): [number, number] { return extents(option, height, 1)[0]!; }
 /** Adjacent labels may touch (ECharts hides from a real overlap) but never share a row. */
 function expectSeparateRows(labels: Drawn[]) {
-  for (const [upper, lower] of labels.slice(1).map((label, i) => [labels[i]!, label])) expect(lower.top, `${upper.text} over ${lower.text}`).toBeGreaterThanOrEqual(upper.bottom - 0.5);
+  for (const pair of labels.slice(1).map((label, i) => [itemAt(labels, i), label])) { const upper = itemAt(pair, 0); const lower = itemAt(pair, 1); expect(lower?.top, `${upper.text} over ${lower?.text}`).toBeGreaterThanOrEqual(upper.bottom - 0.5); }
 }
 /** What every vertical value axis owes a plot, however short: each axis shows at least `least` labels, no two labels share a row, and hiding moves no extent. */
 function expectReadableScale(option: unknown, height: number, least = 1) {

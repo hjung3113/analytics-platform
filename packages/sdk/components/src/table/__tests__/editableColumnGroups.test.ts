@@ -67,19 +67,19 @@ describe('pure column group edits', () => {
     const next = createColumnGroup(base, ' Compare ', ['a', 'd'], [...columns.map(c => c.id), ...Object.keys(labels), 'u:D'], () => 'D');
     expect(next.items[0]).toEqual({ id: 'D', members: ['b'] });
     expect(next.items[1]).toMatchObject({ label: 'Compare', members: ['a', 'd'] });
-    expect(next.items[1].id).toMatch(/^u:/);
-    expect(next.items[1].id).toBe('u:D:1');
+    expect(next.items[1]?.id).toMatch(/^u:/);
+    expect(next.items[1]?.id).toBe('u:D:1');
     expect(createColumnGroup(base, 'One', ['a'], [], () => 'id')).toBe(base);
   });
   it('renames, changes members, ungroups, sets/clears widths and rejects empty members/invalid names', () => {
     const base = materializeColumnGroups(columns, labels, undefined);
     const renamed = renameColumnGroup(base, 'D', ' Renamed ');
-    expect(renamed.items[0].label).toBe('Renamed');
+    expect(renamed.items[0]?.label).toBe('Renamed');
     expect(renameColumnGroup(base, 'D', ' ')).toBe(base);
-    expect(setColumnGroupMembers(base, 'D', []).items[0].members).toEqual(['a', 'b']);
-    expect(setColumnGroupMembers(base, 'D', ['c']).items[0].members).toEqual(['c']);
+    expect(setColumnGroupMembers(base, 'D', []).items[0]?.members).toEqual(['a', 'b']);
+    expect(setColumnGroupMembers(base, 'D', ['c']).items[0]?.members).toEqual(['c']);
     const width = setColumnGroupWidth(renamed, 'D', 20);
-    expect(width.items[0].width).toBe(60);
+    expect(width.items[0]?.width).toBe(60);
     expect(setColumnGroupWidth(width, 'D', undefined).items[0]).not.toHaveProperty('width');
     expect(ungroupColumns(base, 'D')).toEqual(snapshot([]));
   });

@@ -10,17 +10,18 @@ import { resolveRowTotals } from '../chartValueLabels';
 import { seriesExtremes } from '../chartLanes';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { baselineInput } from '../__fixtures__/baselineInput';
+import { itemAt } from '../../itemAt';
 
 echarts.use([LineChart, BarChart, ScatterChart, DataZoomComponent, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, SVGRenderer]);
 
 // What ECharts really draws: the built option rendered by its server-side SVG renderer. A jsdom test with a mocked chart cannot see a label that is never
 // created (F1), a label wider than the segment ECharts resolved (F4) or a min/max cue that replaces a segment value (#3325).
-const bar = (id: string, color: ChartSeries['color'], categories: string[], values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), color, kind: 'bar', points: categories.map((x, n) => [x, values[n]]) });
+const bar = (id: string, color: ChartSeries['color'], categories: string[], values: (number | null)[]): ChartSeries => ({ id, name: id.toUpperCase(), color, kind: 'bar', points: categories.map((x, n) => [x, itemAt(values, n)]) });
 type Drawn = { segment: string[]; total: string[] };
 function markTexts(svg: string) {
   // The theme-less SVG renderer draws axis names and ticks at the same size, in its default axis fill.
   return [...svg.matchAll(/<text\b([^>]*)>([^<]+)<\/text>/g)]
-    .filter(([, attributes]) => attributes.includes('font-size:12px') && !attributes.includes('fill="#54555a"'));
+    .filter(([, attributes]) => attributes?.includes('font-size:12px') && !attributes?.includes('fill="#54555a"'));
 }
 
 function draw(displayed: ChartSeries[], categories: string[], size: { width: number; height: number }, more: Partial<ChartOptionInput> = {}, sum = true): Drawn {
@@ -34,8 +35,9 @@ function draw(displayed: ChartSeries[], categories: string[], size: { width: num
   const svg = chart.renderToSVGString();
   chart.dispose();
   const out: Drawn = { segment: [], total: [] };
-  for (const [, attributes, text] of markTexts(svg)) {
-    if (attributes.includes('bold') || attributes.includes('italic')) out.total.push(text);
+  for (const mark of markTexts(svg)) {
+    const attributes = mark[1]; const text = itemAt(mark, 2);
+    if (attributes?.includes('bold') || attributes?.includes('italic')) out.total.push(text);
     else out.segment.push(text);
   }
   return out;
@@ -85,8 +87,8 @@ it('draws the visible value mark at its independent coordinate after reorder and
     chart.setOption({ ...buildChartOption(input), animation: false });
     const paths = chart.renderToSVGString().split('\n').filter(line => line.includes('d="M0 -1L1 0L0 1L-1 0Z"'));
     expect(paths).toHaveLength(1);
-    const [, x, y] = paths[0].match(/transform="matrix\(4,0,0,4,([^,]+),([^,]+)\)"/)!;
-    const [expectedX, expectedY] = chart.convertToPixel({ gridIndex: 0 }, [50, 'R3']);
+    const matrix = itemAt(paths, 0).match(/transform="matrix\(4,0,0,4,([^,]+),([^,]+)\)"/)!; const x = itemAt(matrix, 1); const y = itemAt(matrix, 2);
+    const expected = chart.convertToPixel({ gridIndex: 0 }, [50, 'R3']); const expectedX = itemAt(expected, 0); const expectedY = itemAt(expected, 1);
     expect(Number(x)).toBeCloseTo(expectedX);
     expect(Number(y)).toBeCloseTo(expectedY);
     expect(expectedX).toBeGreaterThan(chart.convertToPixel({ xAxisIndex: 0 }, 15));

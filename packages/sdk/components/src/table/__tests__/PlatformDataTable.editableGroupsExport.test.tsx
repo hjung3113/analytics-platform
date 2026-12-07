@@ -6,6 +6,7 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 import { stubCompactTableGeometry } from '../../testing';
+import { itemAt } from '../../itemAt';
 import { PlatformDataTable } from '../PlatformDataTable';
 import { columnGroupBasis, type StoredColumnGroups } from '../columnGroups';
 import { downloadBlob } from '../download';
@@ -40,7 +41,7 @@ describe('editable groups export uses the screen model', () => {
     await userEvent.click(screen.getByRole('button', { name: '내보내기' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: /CSV/ }));
     await waitFor(() => expect(downloadBlob).toHaveBeenCalledTimes(1));
-    const blob = vi.mocked(downloadBlob).mock.calls[0][0];
+    const blob = itemAt(vi.mocked(downloadBlob).mock.calls, 0)[0];
     expect((await textOf(blob)).replace(/^\uFEFF/, '').split(/\r?\n/)[0]).toBe(expected);
   });
 });

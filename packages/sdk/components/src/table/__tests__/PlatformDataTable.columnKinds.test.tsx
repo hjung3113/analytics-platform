@@ -8,6 +8,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stubCompactTableGeometry } from '../../testing';
 import { PlatformDataTable, type PlatformColumn, type TableLoadPage } from '../PlatformDataTable';
+import { itemAt } from '../../itemAt';
 
 const registry = createRegistry({
   spaces: [testSpace()],
@@ -39,7 +40,7 @@ function mount(columns: PlatformColumn<Row>[], { total = rows.length, filters, a
   </PlatformProvider></I18nProvider>);
 }
 
-const cell = (text: string) => screen.getAllByText(text)[0].closest<HTMLElement>('[role="cell"]');
+const cell = (text: string) => screen.getAllByText(text)[0]?.closest<HTMLElement>('[role="cell"]');
 
 it.each([
   { cellKind: undefined, right: true },
@@ -56,9 +57,9 @@ it.each([
   { cellKind: 'instant-seconds' as const, width: 176 },
 ])('keeps date-time cells at least $width px wide and on one line', async ({ cellKind, width }) => {
   mount([{ id: 'at', header: 'At', size: 90, filter: { kind: 'instant' }, cellKind }]);
-  await screen.findByText(rows[0].at);
-  expect(cell(rows[0].at)).toHaveStyle({ width: `${width}px` });
-  expect(cell(rows[0].at)).toHaveClass('whitespace-nowrap', 'tabular');
+  await screen.findByText(itemAt(rows, 0)?.at);
+  expect(cell(itemAt(rows, 0)?.at)).toHaveStyle({ width: `${width}px` });
+  expect(cell(itemAt(rows, 0)?.at)).toHaveClass('whitespace-nowrap', 'tabular');
 });
 
 it('honors a saved narrow width and keeps a dragged width across table sizes', async () => {
@@ -66,36 +67,36 @@ it('honors a saved narrow width and keeps a dragged width across table sizes', a
   storage.setItem(`platform:columns:v1:${session.user.id}:column-kinds`, JSON.stringify({ sizing: { at: 100 }, visibility: {}, pinning: { left: [], right: [] }, order: [] }));
   vi.stubGlobal('localStorage', storage);
   mount([{ id: 'at', header: 'At', size: 90, filter: { kind: 'instant' } }]);
-  await screen.findByText(rows[0].at);
-  expect(cell(rows[0].at)).toHaveStyle({ width: '100px' });
+  await screen.findByText(itemAt(rows, 0)?.at);
+  expect(cell(itemAt(rows, 0)?.at)).toHaveStyle({ width: '100px' });
   const resizer = document.querySelector('[data-column="at"] [data-column-resizer]')!;
   fireEvent.mouseDown(resizer, { clientX: 100 });
   fireEvent.mouseMove(document, { clientX: 140 });
   fireEvent.mouseUp(document, { clientX: 140 });
-  expect(cell(rows[0].at)).toHaveStyle({ width: '140px' });
+  expect(cell(itemAt(rows, 0)?.at)).toHaveStyle({ width: '140px' });
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: /표 크기/ }));
   await user.click(await screen.findByRole('menuitemradio', { name: '크게' }));
-  expect(cell(rows[0].at)).toHaveStyle({ width: '140px' });
+  expect(cell(itemAt(rows, 0)?.at)).toHaveStyle({ width: '140px' });
 });
 
 it('exposes the full reason to keyboard and pointer only when the text is clipped', async () => {
   const user = userEvent.setup();
   vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-    return this.tagName === 'SPAN' && this.textContent === rows[0].reason ? 180 : 0;
+    return this.tagName === 'SPAN' && this.textContent === rows[0]?.reason ? 180 : 0;
   });
   mount([{ id: 'reason', header: 'Reason', cellKind: 'longText' }]);
-  const clipped = await screen.findByText(rows[0].reason);
-  const short = screen.getByText(rows[1].reason);
+  const clipped = await screen.findByText(itemAt(rows, 0)?.reason);
+  const short = screen.getByText(itemAt(rows, 1)?.reason);
   expect(short).not.toHaveAttribute('tabindex');
   expect(clipped).toHaveAttribute('tabindex', '0');
   fireEvent.focus(short);
   expect(screen.queryByRole('tooltip')).toBeNull();
   fireEvent.focus(clipped);
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(rows[0].reason);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(itemAt(rows, 0)?.reason);
   fireEvent.blur(clipped);
   await user.hover(clipped);
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(rows[0].reason);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(itemAt(rows, 0)?.reason);
 });
 
 it.each([

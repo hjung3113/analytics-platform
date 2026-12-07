@@ -9,6 +9,7 @@ import { formatInstant, groupId, spaceId, type ApiResponse, type ColumnFilter, t
 import { PlatformDataTable, type PageResult, type PlatformColumn, type TableFilterField, type TableUrlState } from '../PlatformDataTable';
 import { pruneUnmet, resolveFilterFields } from '../filterFields';
 import type { FilterValueCheck } from '../tableFilterUrl';
+import { itemAt } from '../../itemAt';
 
 // #1217 node b: the filter line and the one editor (ADR-0105, 06 §15).
 afterEach(cleanup);
@@ -78,7 +79,7 @@ const openOperator = async (scope: Pick<typeof screen, 'getByRole'>) => {
 const optionNames = async (scope: Pick<typeof screen, 'getByRole'>) => {
   await openOperator(scope);
   const names = (await screen.findAllByRole('option')).map(o => o.textContent);
-  fireEvent.keyDown(screen.getAllByRole('option')[0], { key: 'Escape' });
+  fireEvent.keyDown(itemAt(screen.getAllByRole('option'), 0), { key: 'Escape' });
   return names;
 };
 const pickOperator = async (scope: Pick<typeof screen, 'getByRole'>, name: string) => {
@@ -374,9 +375,9 @@ describe('filter editor fix round 1', () => {
     fireEvent.click(screen.getByRole('button', { name: '시각 필터' }));
     fireEvent.change(await screen.findByLabelText('끝 (미만)'), { target: { value: '2026-01-05T10:00' } });
     fireEvent.click(screen.getByRole('button', { name: '적용' }));
-    const value = (onChange.mock.lastCall![0] as { value: { from: string; to: string } }[])[0].value;
-    expect(value.from).toBe(from);
-    expect(value.to).toBe(new Date('2026-01-05T10:00').toISOString());
+    const value = (onChange.mock.lastCall![0] as { value: { from: string; to: string } }[])[0]?.value;
+    expect(value?.from).toBe(from);
+    expect(value?.to).toBe(new Date('2026-01-05T10:00').toISOString());
   });
 
   const atCols = (entry?: PlatformColumn<Row>['filterEntry']): PlatformColumn<Row>[] => [{ id: 'at', header: '시각', filter: { kind: 'instant' }, ...(entry ? { filterEntry: entry } : {}), value: () => '-' }];

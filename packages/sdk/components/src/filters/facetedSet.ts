@@ -1,3 +1,4 @@
+import { itemAt } from '../itemAt';
 export interface FacetedSetFacet { id: string; label: string; /** Values without current item membership remain visible at a zero count. */ values?: readonly string[]; /** Selected unresolved values survive all-values normalization. */ preservePicks?: readonly string[]; /** Starts with no values selected; absence still means no filter. */ defaultSelection?: 'all' | 'none' }
 export interface FacetedSetItem { id: string; facets: Readonly<Record<string, string | readonly string[]>> }
 export interface FacetedSetValue {
@@ -10,8 +11,13 @@ export function facetValues(value: string | readonly string[] | undefined): read
   return Array.isArray(value) ? value : [];
 }
 
-export function rulePicks(rule: FacetedSetValue['rule'], facet: string): readonly string[] {
+export function rulePicks(rule: FacetedSetValue['rule'], facet: string): readonly string[] | undefined {
   return Object.hasOwn(rule, facet) ? rule[facet] : [];
+}
+export function requiredRulePicks(rule: FacetedSetValue['rule'], facet: string): readonly string[] {
+  const picks = rulePicks(rule, facet);
+  if (picks === undefined) throw new TypeError('Missing facet picks');
+  return picks;
 }
 
 /** Posting sets deduplicate multi-valued membership; rebuild only when items identity changes. */
@@ -41,7 +47,7 @@ export function buildFacetedSetIndex(items: readonly FacetedSetItem[], declaredF
 type FacetedSetIndex = ReturnType<typeof buildFacetedSetIndex>;
 
 export function facetUniverse(index: FacetedSetIndex, rule: FacetedSetValue['rule'], facet: string): readonly string[] {
-  return [...new Set([...(index.facets.get(facet)?.keys() ?? []), ...rulePicks(rule, facet)])];
+  return [...new Set([...(index.facets.get(facet)?.keys() ?? []), ...requiredRulePicks(rule, facet)])];
 }
 
 /** All is an absent condition; empty picks remain draft-only none. */
@@ -59,7 +65,12 @@ export function sameFacetedRule(left: FacetedSetValue['rule'], right: FacetedSet
   return keys.length === Object.keys(right).length && keys.every(facet => {
     if (!Object.hasOwn(right, facet)) return false;
     const picks = new Set(right[facet]);
-    return picks.size === left[facet].length && left[facet].every(value => picks.has(value));
+    const leftLengthPicks = left[facet];
+    if (leftLengthPicks === undefined) throw new TypeError('Missing facet picks');
+    if (picks.size !== leftLengthPicks.length) return false;
+    const leftEveryPicks = left[facet];
+    if (leftEveryPicks === undefined) throw new TypeError('Missing facet picks');
+    return leftEveryPicks.every(value => picks.has(value));
   });
 }
 
@@ -75,7 +86,7 @@ export function evaluateFacetedSet(index: FacetedSetIndex, rule: FacetedSetValue
   const failures = new Uint32Array(index.items.length);
   const matches: number[] = [];
   for (let item = 0; item < index.items.length; item++) {
-    for (const members of selected.values()) if (!members.has(item)) failures[item]++;
+    for (const members of selected.values()) if (!members.has(item)) { const count = failures[item]; if (count !== undefined) failures[item] = count + 1; }
     if (failures[item] === 0) matches.push(item);
   }
   const counts = new Map<string, Map<string, number>>();

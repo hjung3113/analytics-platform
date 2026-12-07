@@ -11,6 +11,7 @@ import { WorkspaceGroupActions } from '../../workspace/WorkspaceGroupActions';
 import { group, installResizeObserver, mountDock } from './harness';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayout } from '../DockLayout';
+import { itemAt } from '../../itemAt';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
@@ -53,8 +54,8 @@ it('puts the title, view options and actions in a single pane head with a stable
   const order = () => [table, maximize, more].map(button => Array.from(head.querySelectorAll<HTMLElement>('button')).indexOf(button));
   const before = order();
   expect(before[0]).toBeGreaterThanOrEqual(0);
-  expect(before[1]).toBe(before[0] + 1);
-  expect(before[2]).toBe(before[1] + 1);
+  expect(before[1]).toBe(itemAt(before, 0) + 1);
+  expect(before[2]).toBe(itemAt(before, 1) + 1);
   expect(tools.getByRole('button', { name: 'Stack mode' })).toBeVisible();
   expect(tools.getByRole('button', { name: '차트 설명' })).toBeVisible();
   const reveal = head.querySelector('[data-dock-chart-tools]')!;

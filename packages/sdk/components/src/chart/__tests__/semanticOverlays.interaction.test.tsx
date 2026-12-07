@@ -115,8 +115,8 @@ it.each([
   try {
     chart.setOption({ ...option, animation: false });
     const series = chart.getOption().series as { id?: string }[];
-    expect(series[0].id).toBe(id);
-    expect(series[helperIndex].id).toBe(`${id}~1`);
+    expect(series[0]?.id).toBe(id);
+    expect(series[helperIndex]?.id).toBe(`${id}~1`);
     const svg = chart.renderToSVGString();
     expect(svg).toContain('ecmeta_series_index="0"');
     if (id === '__scatterGroups') expect(svg).toContain('>Run A</text>');
@@ -142,7 +142,7 @@ describe('semantic overlay opacity through ECharts focus/blur (#2333 FIX1)', () 
       { id: 'b', group: 'g', category: 'B', x: 1, y: 5, status: status('danger') },
     ], ...(categorical ? { xCategories: { order: categories } } : {}) }, 'en', 's');
     const option = projection.option([]);
-    expect((option.series as { emphasis: { focus: string } }[])[0].emphasis.focus).toBe('none');
+    expect((option.series as { emphasis: { focus: string } }[])[0]?.emphasis.focus).toBe('none');
     checkInteraction(option, ['scatter status backing', 'scatter status outline'], { blurred: false });
   });
   it('does not blur heatmap status layers when the host is highlighted', () => {
@@ -151,7 +151,7 @@ describe('semantic overlay opacity through ECharts focus/blur (#2333 FIX1)', () 
       { x: 'B', y: 'Row', value: 5, status: status('danger') },
     ] }} /></I18nProvider>);
     const option = vi.mocked(EChart).mock.calls.at(-1)![0].option;
-    expect((option.series as { emphasis: { focus: string } }[])[0].emphasis.focus).toBe('none');
+    expect((option.series as { emphasis: { focus: string } }[])[0]?.emphasis.focus).toBe('none');
     checkInteraction(option, ['heatmap status backing', 'heatmap status outline'], { blurred: false });
   });
 });

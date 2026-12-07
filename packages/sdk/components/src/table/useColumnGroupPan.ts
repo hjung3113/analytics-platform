@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTableHandleDrag } from './useTableHandleDrag';
 import { clampGroupPan, groupPanKey, groupPanMax, revealGroupCell, snapGroupPan } from './columnGroupPan';
+import { itemAt } from '../itemAt';
 
 export type PanGroup = { id: string; width: number; widths: number[] };
 type Geometry = PanGroup & { content: number; max: number; variable: string };
@@ -36,7 +37,7 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
     live.current = clamped;
     for (const [id, group] of groups) node.style.setProperty(group.variable, `${clamped[id]}px`);
     if (Object.keys(offsets).length !== groups.size || Object.entries(clamped).some(([id, value]) => offsets[id] !== value)) setOffsets(clamped);
-    const next = Object.fromEntries([...groups].map(([id, group]) => [id, edgesAt(clamped[id], group.max)]));
+    const next = Object.fromEntries([...groups].flatMap(([id, group]) => { const offset = clamped[id]; return offset === undefined ? [] : [[id, edgesAt(offset, group.max)]]; }));
     const previous = currentEdges.current;
     if (Object.keys(previous).length !== groups.size || Object.entries(next).some(([id, edge]) => previous[id]?.left !== edge.left || previous[id]?.right !== edge.right)) {
       currentEdges.current = next;

@@ -3,6 +3,7 @@ import type { Column, Header, Table } from '@tanstack/react-table';
 import { cn } from '@ap/ui';
 import { columnGroupGrowthShares, columnGroupWidth, displayedUnits, displayedWidth, renderDisplayedUnits, type ColumnGroups } from './columnGroups';
 import { useColumnGroupPan } from './useColumnGroupPan';
+import { itemAt, lastAt } from '../itemAt';
 
 /** A pinned cell or a panned group clip fades what scrolls beneath its inner edge (a pseudo-element, no pointer events). */
 export const FADE_BASE = 'before:pointer-events-none before:absolute before:inset-y-0 before:w-5 before:from-transparent before:content-[""]';
@@ -50,7 +51,7 @@ export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, column
   // Column-group boundaries (#2418): where a top-level group starts or ends, a `border-control` line runs from the header to the
   // last row, so groups read apart in the body too. Only tables that declare groups; a width group carries its edge on the clip
   // box, which does not pan. The optional column divider is the quieter `border-subtle` line between all other columns.
-  const groupEdgeIds = new Set(hasColumnGroups ? displayedColumns.filter((c, i) => i > 0 && paths.get(c.id)?.[0] !== paths.get(displayedColumns[i - 1].id)?.[0]).map(c => c.id) : []);
+  const groupEdgeIds = new Set(hasColumnGroups ? displayedColumns.filter((c, i) => i > 0 && paths.get(c.id)?.[0] !== paths.get(itemAt(displayedColumns, i - 1).id)?.[0]).map(c => c.id) : []);
   const lineClass = (id: string, divider = true) => groupEdgeIds.has(id) ? (inWidthGroup(id) ? undefined : GROUP_EDGE)
     : divider && columnDividers && id !== displayedColumns[0]?.id ? 'border-l border-l-border-subtle' : undefined;
   const visibleLeaves = table.getVisibleLeafColumns();
@@ -60,12 +61,12 @@ export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, column
   // Floored shares leave a remainder of at most one pixel per column; the last grown column takes it so the cells sum to the scrollport.
   const flexList = visibleLeaves.filter(c => flexIds.has(c.id));
   const shares = new Map(flexList.map(c => [c.id, extra > 0 ? Math.floor(extra * c.getSize() / flexBase) : 0]));
-  if (flexList.length > 0 && extra > 0) { const last = flexList[flexList.length - 1].id; shares.set(last, (shares.get(last) ?? 0) + extra - [...shares.values()].reduce((a, b) => a + b, 0)); }
+  if (flexList.length > 0 && extra > 0) { const last = lastAt(flexList).id; shares.set(last, (shares.get(last) ?? 0) + extra - [...shares.values()].reduce((a, b) => a + b, 0)); }
   for (const unit of displayedUnits(displayedColumns, displayedPath)) {
     const width = unit.kind === 'group' ? groupWidth(unit.id) : undefined;
     if (width === undefined) continue;
     const growth = columnGroupGrowthShares(width, unit.leaves.map(c => c.getSize()));
-    unit.leaves.forEach((c, index) => shares.set(c.id, growth[index]));
+    unit.leaves.forEach((c, index) => shares.set(c.id, itemAt(growth, index)));
   }
   const widthOf = (column: Column<T>) => column.getSize() + (shares.get(column.id) ?? 0);
   const pan = useColumnGroupPan(displayedUnits(displayedColumns, displayedPath).flatMap(unit => {
@@ -95,12 +96,12 @@ export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, column
   /** Renders displayed cells, wrapping each width group's cells in its clip box that pans them as one. */
   const renderCells = <C,>(items: readonly C[], columnOf: (item: C) => Column<T>, render: (item: C) => ReactNode, row: { body: boolean; active?: boolean } = { body: false }) =>
     renderDisplayedUnits(items, item => {
-      const column = columnOf(item);
-      return paths.get(column.id) ?? paths.get(column.getLeafColumns()[0]?.id);
+      const column = columnOf(item); const leaf = column.getLeafColumns()[0];
+      return paths.get(column.id) ?? (leaf === undefined ? undefined : paths.get(leaf.id));
     }, render, (unit, cells) => {
       const width = groupWidth(unit.id);
       if (width === undefined) return undefined;
-      const first = columnOf(unit.leaves[0]).getLeafColumns()[0] ?? columnOf(unit.leaves[0]);
+      const firstColumn = columnOf(itemAt(unit.leaves, 0)); const leaves = firstColumn.getLeafColumns(); const first = leaves.length > 0 ? itemAt(leaves, 0) : firstColumn;
       const group = pan.groups.get(unit.id)!;
       const edge = pan.edges[unit.id] ?? { left: false, right: group.max > 0 };
       const background = row.body ? cn('bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected', row.active && 'bg-surface-row-selected') : 'bg-surface-sunken';

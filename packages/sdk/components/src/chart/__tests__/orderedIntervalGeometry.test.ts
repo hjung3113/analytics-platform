@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { intervalShape, orderTicks, orderX, visibleOrderedItems } from '../orderedIntervalGeometry';
 import type { OrderedTrackItem } from '../orderedIntervalTypes';
+import { itemAt } from '../../itemAt';
 const items: OrderedTrackItem[] = [
   { id: 'later-clock', laneKey: 'a', orderStart: 1, orderEnd: 4, state: 'ok', label: '12:00' },
   { id: 'earlier-clock', laneKey: 'a', orderStart: 5, orderEnd: 8, state: 'ok', label: '11:00' },
@@ -28,13 +29,13 @@ it.each([
   expect(orderTicks([from as number, to as number], width as number)).toEqual(expected);
 });
 it('distinguishes open ends and skips ordinary outlines below four pixels', () => {
-  expect(intervalShape(items[2], [0, 10], 100)).toMatchObject({
+  expect(intervalShape(itemAt(items, 2), [0, 10], 100)).toMatchObject({
     open: true,
     outline: true,
     width: 30,
   });
   expect(
-    intervalShape({ ...items[0], kind: 'interval', orderEnd: 1.2 }, [0, 10], 100),
+    intervalShape({ ...itemAt(items, 0), kind: 'interval', orderEnd: 1.2 }, [0, 10], 100),
   ).toMatchObject({ open: false, outline: false });
 });
 it('flips a stable-width tooltip at the right edge and clamps both viewport edges', async () => {
@@ -57,7 +58,7 @@ it('keeps at least 3:1 contrast on both sides of the neutral selection halo for 
     .join('\n')
     .replace(/\/\*[\s\S]*?\*\//g, '');
   const declarations = new Map(
-    [...css.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]),
+    [...css.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)].map((match) => [match[1], match[2]?.trim()]),
   );
   const luminance = (name: string) => {
     let value = declarations.get(name) ?? '';
@@ -73,7 +74,7 @@ it('keeps at least 3:1 contrast on both sides of the neutral selection halo for 
       return (
         sum +
         (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4) *
-          [0.2126, 0.7152, 0.0722][index]
+          itemAt([0.2126, 0.7152, 0.0722], index)
       );
     }, 0);
   };

@@ -11,6 +11,7 @@ import { AnalysisChart, type AnalysisChartProps, type ChartSpec } from '../Analy
 import { readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import type { EChartProps } from '../EChart';
 import { groupId, spaceId } from '@ap/contracts';
+import { itemAt } from '../../itemAt';
 
 await vi.hoisted(async () => (await import('../../testing-engines')).mockEchartsCanvas());
 const { default: EChartImpl } = await vi.importActual<typeof import('../EChartImpl')>('../EChartImpl');
@@ -95,7 +96,7 @@ describe('AnalysisChart heatmap', () => {
     mount(heat);
     await screen.findByRole('img');
     const option = plot.option as { series: { data: { value: unknown[] }[] }[] };
-    expect(option.series[0].data.map(d => d.value)).toEqual([[0, 0, 0], [1, 0, null]]);
+    expect(option.series[0]?.data.map(d => d.value)).toEqual([[0, 0, 0], [1, 0, null]]);
     expect(screen.getByText(/2칸 비어 있음/)).toHaveTextContent('1칸 미확인');
     const section = screen.getByRole('region', { name: 'Chart' });
     expect(document.getElementById(section.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
@@ -111,9 +112,9 @@ describe('AnalysisChart donut', () => {
   it('uses five distinct series colours for five auto-coloured slices', async () => {
     mount({ kind: 'donut', slices: [50, 40, 30, 20, 10].map((value, i) => ({ id: String(i), label: `S${i}`, value })) });
     await screen.findByRole('img');
-    const data = option().series[0].data;
+    const data = option().series[0]?.data;
     const palette: ThemeColorToken[] = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4', 'chart-green'];
-    expect(data.map(slice => slice.itemStyle.color)).toEqual(palette.map(name => readColorToken(name)));
+    expect(data?.map(slice => slice.itemStyle.color)).toEqual(palette.map(name => readColorToken(name)));
   });
 
   it('colours retained slices in display order and preserves the explicit and Other colours', async () => {
@@ -121,17 +122,17 @@ describe('AnalysisChart donut', () => {
       id: String(value), label: `S${value}`, value, ...(value === 50 ? { color: 'chart-green' as const } : {}),
     })) });
     await screen.findByRole('img');
-    const data = option().series[0].data;
+    const data = option().series[0]?.data;
     const palette: ThemeColorToken[] = ['chart-series-1', 'chart-green', 'chart-series-2', 'chart-series-3', 'chart-remainder'];
-    expect(data.map(slice => slice.name)).toEqual(['S60', 'S50', 'S40', 'S30', '기타']);
-    expect(data.map(slice => slice.itemStyle.color)).toEqual(palette.map(name => readColorToken(name)));
+    expect(data?.map(slice => slice.name)).toEqual(['S60', 'S50', 'S40', 'S30', '기타']);
+    expect(data?.map(slice => slice.itemStyle.color)).toEqual(palette.map(name => readColorToken(name)));
   });
 
   it('groups smallest slices into Other, keeps Unclassified separate, and preserves the denominator', async () => {
     mount({ kind: 'donut', slices: [10, 9, 8, 7, 6, 5].map((value, i) => ({ id: String(i), label: `S${i}`, value })), total: 50, maxSlices: 3 });
     await screen.findByRole('img');
     const series = (plot.option as { series: { data: { name: string; value: number }[] }[] }).series[0];
-    expect(series.data.map(d => [d.name, d.value])).toEqual([['S0', 10], ['S1', 9], ['기타', 26], ['미분류', 5]]);
+    expect(series?.data.map(d => [d.name, d.value])).toEqual([['S0', 10], ['S1', 9], ['기타', 26], ['미분류', 5]]);
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(5);
@@ -154,21 +155,21 @@ it.each<{ scale: import('../AnalysisChart').HeatmapSpec['scale']; values: number
 ])('maps $scale to public palette tokens, including inclusive threshold boundaries', async ({ scale, values, tokens }) => {
   mount({ kind: 'heatmap', scale, xLabels: values.map(String), yLabels: ['Y'], cells: values.map(value => ({ x: String(value), y: 'Y', value })) });
   await screen.findByRole('img');
-  expect(option().series[0].data.map(d => d.itemStyle.color)).toEqual(tokens.map(name => readColorToken(name)));
+  expect(option().series[0]?.data.map(d => d.itemStyle.color)).toEqual(tokens.map(name => readColorToken(name)));
   if (scale?.type === 'threshold') for (const label of scale.labels) expect(screen.getByText(label)).toBeTruthy();
 });
 
 it('uses dashed unknown markers and outline selection without changing ramp colours', async () => {
   mount(heat); await screen.findByRole('img');
-  expect(option().series[0].data[1].itemStyle).toMatchObject({ color: readColorToken('chart-no-data'), borderColor: readColorToken('chart-no-data-pattern'), borderType: 'dashed' });
+  expect(itemAt(itemAt(option().series, 0)?.data, 1).itemStyle).toMatchObject({ color: readColorToken('chart-no-data'), borderColor: readColorToken('chart-no-data-pattern'), borderType: 'dashed' });
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('09 · A: 0 ea');
   expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('10 · A: 미확인');
-  const color = option().series[0].data[0].itemStyle.color;
+  const color = itemAt(itemAt(option().series, 0)?.data, 0).itemStyle.color;
   brushPlot([0, 1]);
   act(() => plot.onEvents?.brushEnd?.({}, {} as never));
   expect(selection()).toHaveTextContent('2칸 선택');
-  expect(option().series[0].data[0].itemStyle).toMatchObject({ color, borderColor: readColorToken('chart-selection-outline'), borderWidth: 1.5 });
-  expect(option().series[0].emphasis.focus).toBe('none');
+  expect(itemAt(itemAt(option().series, 0)?.data, 0).itemStyle).toMatchObject({ color, borderColor: readColorToken('chart-selection-outline'), borderWidth: 1.5 });
+  expect(option().series[0]?.emphasis.focus).toBe('none');
   expect(option().brush.inBrush).toEqual({}); expect(option().brush.outOfBrush).toEqual({});
 });
 
@@ -180,12 +181,12 @@ it('shares canvas/table selection, drills only via Details, resets, clears on Co
   fireEvent.click(within(selection()).getByRole('button', { name: '상세' })); expect(drill).toHaveBeenLastCalledWith('09', 'A');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   const boxes = screen.getAllByRole('checkbox'); expect(boxes[0]).toBeChecked();
-  fireEvent.click(boxes[1]); expect(selection()).toHaveTextContent('2칸 선택');
-  const table = screen.getByRole('table'); fireEvent.click(within(table).getAllByRole('button', { name: '상세' })[1]);
+  fireEvent.click(itemAt(boxes, 1)); expect(selection()).toHaveTextContent('2칸 선택');
+  const table = screen.getByRole('table'); fireEvent.click(itemAt(within(table).getAllByRole('button', { name: '상세' }), 1));
   expect(drill).toHaveBeenCalledTimes(2); expect(drill).toHaveBeenLastCalledWith('10', 'A');
   expect(window.location.href).toBe(url); expect(history).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '초기화' })); expect(selection()).toHaveTextContent('선택 없음');
-  brushPlot([0, 1]); act(() => plot.onEvents?.brushEnd?.({}, {} as never)); view.update({ ...heat, cells: [heat.cells[0]] });
+  brushPlot([0, 1]); act(() => plot.onEvents?.brushEnd?.({}, {} as never)); view.update({ ...heat, cells: [itemAt(heat.cells, 0)] });
   expect(selection()).toHaveTextContent('1칸 선택');
   fireEvent.click(screen.getByRole('button', { name: 'context' })); expect(selection()).toHaveTextContent('선택 없음');
   history.mockClear(); clickPlot(0); expect(history).not.toHaveBeenCalled();
@@ -194,9 +195,9 @@ it('shares canvas/table selection, drills only via Details, resets, clears on Co
 it('reports invalid cells and threshold breaks without throwing and preserves valid cells', async () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ ...heat, cells: [...heat.cells, { x: 'outside', y: 'A', value: 5 }], scale: { type: 'threshold', breaks: [5, 5], labels: ['a', 'b', 'c'] } });
-  await screen.findByRole('img'); expect(option().series[0].data).toHaveLength(2); expect(error).toHaveBeenCalled();
+  await screen.findByRole('img'); expect(option().series[0]?.data).toHaveLength(2); expect(error).toHaveBeenCalled();
   expect(error).toHaveBeenCalledWith('AnalysisChart: threshold breaks must be increasing; using sequential scale');
-  expect(option().series[0].data.map(cell => cell.itemStyle.color)).toEqual([readColorToken('chart-heat-seq-2'), readColorToken('chart-no-data')]);
+  expect(option().series[0]?.data.map(cell => cell.itemStyle.color)).toEqual([readColorToken('chart-heat-seq-2'), readColorToken('chart-no-data')]);
 });
 
 it('selects a donut slice without drill, switches centre, and drills only on Details', async () => {
@@ -206,14 +207,14 @@ it('selects a donut slice without drill, switches centre, and drills only on Det
   fireEvent.click(within(selection()).getByRole('button', { name: '상세' })); expect(drill).toHaveBeenCalledExactlyOnceWith('a');
   clickPlot(0); expect(screen.getByText('100 ea')).toBeTruthy(); expect(selection()).toHaveTextContent('선택 없음');
   clickPlot(1); fireEvent.click(screen.getByRole('button', { name: '초기화' })); expect(screen.getByText('100 ea')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); fireEvent.click(screen.getAllByRole('checkbox')[1]);
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); fireEvent.click(itemAt(screen.getAllByRole('checkbox'), 1));
   expect(selection()).toHaveTextContent('Beta'); expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
 });
 
 it('drops negative donut slices, diagnoses total below sum and uses the sum', async () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ kind: 'donut', total: 1, slices: [{ id: 'a', label: 'Alpha', value: 10 }, { id: 'bad', label: 'Bad', value: -3 }] });
-  await screen.findByRole('img'); expect(option().series[0].data).toHaveLength(1); expect(screen.getByText('10 ea')).toBeTruthy(); expect(error).toHaveBeenCalledWith(expect.stringContaining('negative')); expect(error).toHaveBeenCalledWith(expect.stringContaining('total'));
+  await screen.findByRole('img'); expect(option().series[0]?.data).toHaveLength(1); expect(screen.getByText('10 ea')).toBeTruthy(); expect(error).toHaveBeenCalledWith(expect.stringContaining('negative')); expect(error).toHaveBeenCalledWith(expect.stringContaining('total'));
 });
 
 it('shows an empty state for a zero denominator', () => {
@@ -223,11 +224,11 @@ it('shows an empty state for a zero denominator', () => {
 
 it.each([1, 9])('clamps maxSlices %i and preserves explicit colours with ordered defaults', async maxSlices => {
   mount({ kind: 'donut', maxSlices, slices: [{ id: 'a', label: 'A', value: 100, color: 'chart-series-3' }, ...[40, 30, 20, 10, 5].map((value, i) => ({ id: String(i), label: `S${i}`, value }))] });
-  await screen.findByRole('img'); const data = option().series[0].data;
+  await screen.findByRole('img'); const data = option().series[0]?.data;
   expect(data).toHaveLength(maxSlices === 1 ? 2 : 5);
-  expect(data[0].itemStyle.color).toBe(readColorToken('chart-series-3'));
-  expect(data.at(-1)?.itemStyle.color).toBe(readColorToken('chart-remainder'));
-  if (maxSlices === 9) expect(data.slice(1, 4).map(d => d.itemStyle.color)).toEqual(['chart-series-1', 'chart-series-2', 'chart-series-3'].map(c => readColorToken(c as ThemeColorToken)));
+  expect(data?.[0]?.itemStyle.color).toBe(readColorToken('chart-series-3'));
+  expect(data?.at(-1)?.itemStyle.color).toBe(readColorToken('chart-remainder'));
+  if (maxSlices === 9) expect(data?.slice(1, 4).map(d => d.itemStyle.color)).toEqual(['chart-series-1', 'chart-series-2', 'chart-series-3'].map(c => readColorToken(c as ThemeColorToken)));
 });
 
 it.each([false, true])('gates export with features.export=%s and offers no Compare/Annotate', async enabled => {
@@ -263,7 +264,7 @@ it.each<{ spec: ChartSpec; expected: string }>([
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     expect(blobs).toHaveLength(1);
-    const text = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(blobs[0]); });
+    const text = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(itemAt(blobs, 0)); });
     expect(text).toBe(expected); expect(DownloadURL.revokeObjectURL).not.toHaveBeenCalled();
     await new Promise(resolve => setTimeout(resolve, 1100));
     expect(DownloadURL.revokeObjectURL).toHaveBeenCalledWith('blob:test');
@@ -512,7 +513,7 @@ it.each([['Export title', 'Export title'], [<strong>Rich title</strong>, 'size']
     fireEvent.click(await screen.findByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     const text = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(blobs[0]);
+      const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(itemAt(blobs, 0));
     });
     expect(text.split('\r\n')[0]).toBe(`# ${expectedTitle} · scopeId=MEM · from=2026-10-01T00:00:00 · to=2026-10-02T00:00:00 · metricVersion=v2 · unit=kg`);
     expect(DownloadURL.revokeObjectURL).not.toHaveBeenCalled();

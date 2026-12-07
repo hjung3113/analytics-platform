@@ -24,10 +24,10 @@ describe('AuditTimeline (§6.3: at is a real instant)', () => {
     render(<Timeline />);
     const times = screen.getAllByRole('time');
     expect(times).toHaveLength(4);
-    expect(times[0].getAttribute('dateTime')).toBe('2026-09-26T04:00:00.000Z');
-    expect(times[1].getAttribute('dateTime')).toBe('2026-09-26T12:00:00+09:00');
-    expect(times[2].getAttribute('dateTime')).toBe('2026-09-25T03:00:00.000Z');
-    expect(times[3].getAttribute('dateTime')).toBe('2026-09-25T12:00:00+09:00');
+    expect(times[0]?.getAttribute('dateTime')).toBe('2026-09-26T04:00:00.000Z');
+    expect(times[1]?.getAttribute('dateTime')).toBe('2026-09-26T12:00:00+09:00');
+    expect(times[2]?.getAttribute('dateTime')).toBe('2026-09-25T03:00:00.000Z');
+    expect(times[3]?.getAttribute('dateTime')).toBe('2026-09-25T12:00:00+09:00');
     expect(screen.getAllByText(/^actor-tie-/).map(actor => actor.textContent)).toEqual(['actor-tie-a', 'actor-tie-z']);
   });
 

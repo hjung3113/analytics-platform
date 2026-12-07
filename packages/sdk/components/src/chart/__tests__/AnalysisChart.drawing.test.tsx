@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, useI18n } from '@ap/kernel';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { AnalysisChart, type ChartSpec, type DonutSpec } from '../AnalysisChart';
+import { itemAt } from '../../itemAt';
 
 const probe = await vi.hoisted(async () => (await import('../../testing-engines')).mockEchartsCanvas());
 await import('../EChartImpl');
@@ -94,5 +95,5 @@ it('updates the unit in a drawn Top N row label', async () => {
   rerender(chart(topN, { unit: 's' }));
   expect(probe.options.length).toBeGreaterThan(calls);
   const [series] = lastDrawing().series;
-  expect(series.label.formatter({ data: series.data[0] })).toBe('3 s');
+  expect(series?.label.formatter({ data: itemAt(series?.data, 0) })).toBe('3 s');
 });

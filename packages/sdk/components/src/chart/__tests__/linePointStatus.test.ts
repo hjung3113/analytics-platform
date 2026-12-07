@@ -4,6 +4,7 @@ import { buildChartOption } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { chartPointKey } from '../chartStatus';
 import { pointStatuses } from '../chartStatus';
+import { itemAt } from '../../itemAt';
 const status = { tone: 'warning' as const, label: 'High', reason: 'Limit' };
 const displayed = [{ id: 'line', name: 'Line', color: 'chart-blue' as const, points: [['A', 3], ['B', null], ['C', 5]] as [string, number | null][] }];
 describe('sparse line status symbols (#2333)', () => {
@@ -35,7 +36,7 @@ describe('sparse line status symbols (#2333)', () => {
 
 const luminance = (rgb: string) => {
   const channels = rgb.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
-  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  return itemAt(channels, 0) * 0.2126 + itemAt(channels, 1) * 0.7152 + itemAt(channels, 2) * 0.0722;
 };
 it.each(['danger', 'warning', 'neutral'] as const)('%s line ring has at least 3:1 contrast on its surface halo', tone => {
   const i = baselineInput({ displayed, horizontal: false, categories: ['A', 'B', 'C'], pointStatus: () => ({ tone, label: 'Status' }) });
@@ -46,7 +47,7 @@ it.each(['danger', 'warning', 'neutral'] as const)('%s line ring has at least 3:
 });
 it('places time status overlays on the right series axis with the original wall-clock identity', () => {
   const x = '2026-11-16T09:00:00';
-  const i = baselineInput({ horizontal: false, xType: 'time', displayed: [{ ...displayed[0], axis: 'right', points: [[x, 3]] }], rightAxis: { unit: '%', valueFormat: v => `p${v}` }, pointStatus: () => status });
+  const i = baselineInput({ horizontal: false, xType: 'time', displayed: [{ ...itemAt(displayed, 0), axis: 'right', points: [[x, 3]] }], rightAxis: { unit: '%', valueFormat: v => `p${v}` }, pointStatus: () => status });
   const o = buildChartOption(i) as any;
   const marker = o.series.find((s: any) => s.type === 'scatter' && s.z === 5);
   expect(marker.yAxisIndex).toBe(1);

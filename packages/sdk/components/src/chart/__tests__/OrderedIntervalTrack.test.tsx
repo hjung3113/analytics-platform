@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OrderedIntervalTrack } from '../OrderedIntervalTrack';
 import { ORDERED_TRACK_RESPONSE_LIMIT, type OrderedTrackItem } from '../orderedIntervalTypes';
+import { itemAt } from '../../itemAt';
 const lanes = [
   { laneKey: 'a', label: 'Lane A' },
   { laneKey: 'b', label: 'Lane B' },
@@ -76,22 +77,22 @@ it('aborts superseded requests and ignores stale successes, even when the loader
   );
   const { unmount } = mount({ onRangeRequest: loader });
   fireEvent.click(screen.getByRole('button', { name: '확대' }));
-  expect(pending[0].signal.aborted).toBe(true);
+  expect(pending[0]?.signal.aborted).toBe(true);
   await act(async () =>
-    pending[1].resolve([
-      { ...items[0], kind: 'interval', orderStart: 30, orderEnd: 40, label: 'Fresh' },
+    pending[1]?.resolve([
+      { ...itemAt(items, 0), kind: 'interval', orderStart: 30, orderEnd: 40, label: 'Fresh' },
     ]),
   );
   await act(async () =>
-    pending[0].resolve([
-      { ...items[0], kind: 'interval', orderStart: 30, orderEnd: 40, label: 'Stale' },
+    pending[0]?.resolve([
+      { ...itemAt(items, 0), kind: 'interval', orderStart: 30, orderEnd: 40, label: 'Stale' },
     ]),
   );
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   expect(screen.getByRole('table')).toHaveTextContent('Fresh');
   expect(screen.getByRole('table')).not.toHaveTextContent('Stale');
   unmount();
-  expect(pending[1].signal.aborted).toBe(true);
+  expect(pending[1]?.signal.aborted).toBe(true);
 });
 it('retains dimmed items and aria-busy while requesting a range', () => {
   mount({ onRangeRequest: () => new Promise(() => {}) });
@@ -329,11 +330,11 @@ it('clears cancelled loading when a consumer error interrupts a request and retr
       />
     </I18nProvider>,
   );
-  expect(pending[0].signal.aborted).toBe(true);
+  expect(pending[0]?.signal.aborted).toBe(true);
   expect(screen.getByRole('region', { name: 'Track' })).toHaveAttribute('aria-busy', 'false');
   fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
   expect(loader).toHaveBeenCalledTimes(2);
-  await act(async () => pending[1].resolve(items));
+  await act(async () => pending[1]?.resolve(items));
   expect(screen.queryByText('Interrupted')).toBeNull();
 });
 it('never submits the containing form from toolbar, help, retry, list, paging or brush buttons', () => {
@@ -366,7 +367,7 @@ it('never submits the containing form from toolbar, help, retry, list, paging or
     expect(submit, name).not.toHaveBeenCalled();
     expect(button, name).toHaveAttribute('type', 'button');
   }
-  const item = within(screen.getByRole('table')).getAllByRole('button')[0];
+  const item = itemAt(within(screen.getByRole('table')).getAllByRole('button'), 0);
   fireEvent.click(item);
   expect(item).toHaveAttribute('type', 'button');
   fireEvent.keyDown(screen.getByRole('region', { name: 'Track' }), {
@@ -402,9 +403,9 @@ it('redraws both canvases when DPR changes at fixed CSS width and cleans the res
     1200, 1200,
   ]);
   expect(matchMedia).toHaveBeenLastCalledWith('(resolution: 2dppx)');
-  expect(subscriptions[0].remove).toHaveBeenCalledWith('change', expect.any(Function));
+  expect(subscriptions[0]?.remove).toHaveBeenCalledWith('change', expect.any(Function));
   unmount();
-  expect(subscriptions[1].remove).toHaveBeenCalledWith('change', expect.any(Function));
+  expect(subscriptions[1]?.remove).toHaveBeenCalledWith('change', expect.any(Function));
 });
 it('shades only declared visible partial gaps and describes their ranges in the text alternative', () => {
   mount({
@@ -535,8 +536,8 @@ it('uses compact table semantics, named columns, selection and twenty-item pagin
   ).toEqual(['줄', '항목', '시작', '끝', '상태', '길이']);
   expect(within(table).getAllByRole('row')).toHaveLength(21);
   // One row per interval: start, end, state and length after the lane and item (#2792).
-  expect(within(table).getAllByRole('row')[1].querySelectorAll('td')[2].textContent).toBe('0');
-  expect([...within(table).getAllByRole('row')[2].querySelectorAll('td')].slice(2).map((cell) => cell.textContent)).toEqual(['3', '5', '완료', '2']);
+  expect(itemAt(itemAt(within(table).getAllByRole('row'), 1)?.querySelectorAll('td'), 2).textContent).toBe('0');
+  expect([...itemAt(within(table).getAllByRole('row'), 2)?.querySelectorAll('td')].slice(2).map((cell) => cell.textContent)).toEqual(['3', '5', '완료', '2']);
   const select = within(table).getByRole('button', { name: '항목 0' });
   expect(select.closest('tr')).toHaveAttribute('aria-selected', 'false');
   expect(select).toHaveAttribute('aria-pressed', 'false');

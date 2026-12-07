@@ -5,6 +5,7 @@ import type { AnalysisChartFrameProps, ChartSeries } from './AnalysisChartFrame'
 import { groupedRowText, type ChartRowGroups } from './chartRowGroups';
 import type { Selection, useChartRange } from './useChartRange';
 import type { AnnotationEditor } from './useAnnotationEditor';
+import { itemAt, lastAt } from '../itemAt';
 
 type Output = AnalysisChartFrameProps['analysisSelectionOutput'];
 
@@ -48,12 +49,12 @@ export function useFrameSelectionOutput(
   const available = useMemo(() => {
     if (!rangeOutput) return undefined;
     if (xType === 'category' && realCategories.length) return {
-      from: realCategories[0], to: realCategories[realCategories.length - 1],
+      from: itemAt(realCategories, 0), to: lastAt(realCategories),
       candidates: realCategories.map(value => ({ value, label: groupedRowText(rowGroups, value) })),
     };
     if (xType !== 'time') return undefined;
     const bounds = timeBounds.length ? timeBounds : series.flatMap(s => s.points.map(([x]) => x)).sort();
-    return bounds.length ? { from: bounds[0], to: bounds[bounds.length - 1], compare: compareRangeTimes } : undefined;
+    return bounds.length ? { from: itemAt(bounds, 0), to: lastAt(bounds), compare: compareRangeTimes } : undefined;
   }, [rangeOutput, xType, realCategories, rowGroups, timeBounds, series]);
   const selectionOutput = useOptionalAnalysisSelectionOutput(output ?? undefined, { available, subscribeHighlight: false, instanceId: output?.instanceId });
   const urlSet = selectionOutput.selection?.shape === 'set' ? selectionOutput.selection : null;

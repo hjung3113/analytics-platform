@@ -30,7 +30,7 @@ describe('HierarchyNav (#1448)', () => {
     await waitFor(() => expect(container.querySelectorAll('[data-hierarchy-node]').length).toBeGreaterThan(0));
     expect(container.querySelectorAll('[data-hierarchy-node]').length).toBeLessThan(25);
     expect(list).toHaveBeenCalledTimes(1);
-    expect(list.mock.calls[0][0]).toMatchObject({ parentId: null, limit: 50 });
+    expect(list.mock.calls[0]?.[0]).toMatchObject({ parentId: null, limit: 50 });
     expect(screen.queryByRole('button', { name: '뒤로' })).toBeNull();
   });
   it('drops late superseded drill results, aborts its own signal and deduplicates pages', async () => {
@@ -104,7 +104,7 @@ describe('HierarchyNav (#1448)', () => {
     await screen.findByRole('link', { name: 'latest' });
     await act(async () => late({ nodes: [node('stale')] }));
     expect(screen.queryByRole('link', { name: 'stale' })).toBeNull();
-    expect(vi.mocked(source.searchNodes!).mock.calls[0][0].signal?.aborted).toBe(true);
+    expect(vi.mocked(source.searchNodes!).mock.calls[0]?.[0].signal?.aborted).toBe(true);
     fireEvent.keyDown(input, { key: 'Escape' });
     await screen.findByRole('link', { name: 'root' });
   });

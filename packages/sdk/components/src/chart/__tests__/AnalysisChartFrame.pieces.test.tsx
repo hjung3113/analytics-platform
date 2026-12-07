@@ -11,6 +11,7 @@ import { downloadChartCsv } from '../analysisChartCsv';
 import { groupId, spaceId } from '@ap/contracts';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { rowPitchChartHeight } from '../analysisChartGeometry';
+import { itemAt } from '../../itemAt';
 vi.mock('../analysisChartCsv', () => ({ downloadChartCsv: vi.fn() }));
 
 let plot: EChartProps;
@@ -62,7 +63,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     const onActivate = vi.fn();
     const id = '__overlay';
     await mount({
-      series: [{ ...series[0], id }],
+      series: [{ ...itemAt(series, 0), id }],
       pointActions: [{ id: 'inspect', label: 'Inspect', onSelect }],
       pointActivation: { on: 'dblclick', onActivate },
     });
@@ -132,7 +133,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   });
   it.each(['pointer', 'ContextMenu', 'Shift+F10', 'line via ContextMenu'])('anchors the point menu for %s and returns focus to the chart', async method => {
     const line = method === 'line via ContextMenu';
-    const seriesForMenu = line ? [{ ...series[0], kind: 'line' as const }] : series;
+    const seriesForMenu = line ? [{ ...itemAt(series, 0), kind: 'line' as const }] : series;
     await mount({ series: seriesForMenu, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }] });
     const surface = screen.getByRole('group', { name: '차트 지점' });
     const image = screen.getByRole('img');
@@ -166,7 +167,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     bounds.mockRestore();
   });
   it.each(['removed', 'hidden', 'actions withdrawn'] as const)('closes a point menu when its opening row is %s', async update => {
-    const rows: ChartSeries = { ...series[0], points: [['A', 1], ['B', 2]] };
+    const rows: ChartSeries = { ...itemAt(series, 0), points: [['A', 1], ['B', 2]] };
     const onSelect = vi.fn();
     const inspect = [{ id: 'inspect', label: 'Inspect', onSelect }];
     const props = {
@@ -278,7 +279,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await mount({
       orientation: 'horizontal', stacked: true, horizontal: { rowGroups: { header: 'Group', byCategory: grouped } },
       tooltipMode: 'item', valueFormat: value => `[${value}]`,
-      series: [series[0], { ...series[1], points: [['Row B | B1', 3], ['Row A | A1', null]] }],
+      series: [itemAt(series, 0), { ...itemAt(series, 1), points: [['Row B | B1', 3], ['Row A | A1', null]] }],
     });
     const tooltip = plot.option.tooltip as {
       trigger: string; formatter: (point: { seriesId: string; dataIndex: number; marker: string }) => string;
@@ -321,7 +322,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     expect([...new Set(labels.map(label => label.header))]).toEqual(['Equipment']);
     const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: '차트 지점 선택' });
     expect(picker.selectedOptions[0]).toHaveTextContent('Equipment: Row B · B1 · One: 2 s');
-    expect(formatter(hovered)).toBe(picker.selectedOptions[0].textContent);
+    expect(formatter(hovered)).toBe(picker.selectedOptions[0]?.textContent);
   });
 
   it.each(['axis', 'item'] as const)('announces the percent stack in %s tooltip mode and keeps measured zero', async tooltipMode => {
@@ -329,8 +330,8 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
       tooltipMode, stackMode: 'percent', reaggregation: 'sum',
       pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }],
       series: [
-        { ...series[0], points: [['Share', 2], ['Zero', 0]] },
-        { ...series[1], points: [['Share', 3], ['Zero', 0]] },
+        { ...itemAt(series, 0), points: [['Share', 2], ['Zero', 0]] },
+        { ...itemAt(series, 1), points: [['Share', 3], ['Zero', 0]] },
       ],
     });
     const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: '차트 지점 선택' });
@@ -369,8 +370,8 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it('shares horizontal plotted categories and first values with the picker, callbacks, table and export', async () => {
     const onActivate = vi.fn(); const onSelect = vi.fn();
     await mount({ orientation: 'horizontal', visibleSeriesIds: ['two'], series: [
-      { ...series[0], points: [['A', 1], ['A', 8]] },
-      { ...series[1], points: [['A', 2], ['A', 99], ['B', 77]] },
+      { ...itemAt(series, 0), points: [['A', 1], ['A', 8]] },
+      { ...itemAt(series, 1), points: [['A', 2], ['A', 99], ['B', 77]] },
     ], pointActivation: { on: 'click', onActivate }, pointActions: [{ id: 'inspect', label: 'Inspect', onSelect }] });
     const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
     expect(Array.from(picker.querySelectorAll('option')).map(option => option.textContent)).toEqual(['A · Two · 2 s']);
@@ -501,7 +502,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   });
   it('includes the compare series in show-all only while compare is on', async () => {
     const onVisibleSeriesChange = vi.fn();
-    await mount({ compareSeries: [{ ...series[1], id: 'previous', name: 'Previous' }], visibleSeriesIds: [], onVisibleSeriesChange });
+    await mount({ compareSeries: [{ ...itemAt(series, 1), id: 'previous', name: 'Previous' }], visibleSeriesIds: [], onVisibleSeriesChange });
     fireEvent.click(screen.getByRole('button', { name: '모두 보이기' }));
     expect(onVisibleSeriesChange).toHaveBeenLastCalledWith(['one', 'two']);
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
@@ -510,7 +511,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   });
   it('preserves wall-clock point identity and value on time axes', async () => {
     const onActivate = vi.fn(); const onPointClick = vi.fn();
-    await mount({ xType: 'time', series: [{ ...series[0], points: [['2026-10-21T10:20:00', 7]] }], pointActivation: { on: 'click', onActivate }, onPointClick });
+    await mount({ xType: 'time', series: [{ ...itemAt(series, 0), points: [['2026-10-21T10:20:00', 7]] }], pointActivation: { on: 'click', onActivate }, onPointClick });
     act(() => plot.onEvents?.dblclick?.({ seriesId: 'one', dataIndex: 0 }, {} as never));
     expect(onActivate).toHaveBeenCalledWith({ x: '2026-10-21T10:20:00', seriesId: 'one', value: 7 });
     expect(onPointClick).not.toHaveBeenCalled();
@@ -532,8 +533,8 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
       orientation: 'horizontal', visibleSeriesIds: ['one'],
       pointActions: [{ id: 'inspect', label: 'Inspect', onSelect: vi.fn() }],
       series: [
-        { ...series[0], unit: 's', points: [['first', 2], ['empty', null], ['zero', 0]] },
-        { ...series[1], unit: 's', points: [['empty', 9]] },
+        { ...itemAt(series, 0), unit: 's', points: [['first', 2], ['empty', null], ['zero', 0]] },
+        { ...itemAt(series, 1), unit: 's', points: [['empty', 9]] },
       ],
       horizontal: { hideEmptyCategories: true, activeCategory: 'empty', onActiveCategoryChange, rowGroups: { header: 'Group', byCategory: grouped }, rowPitch: 30 },
     });
@@ -554,7 +555,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
       vi.mocked(downloadChartCsv).mockClear();
       await mount({
         orientation: 'horizontal',
-        series: [{ ...series[0], unit: 's', points: [['first', 2], ['empty', null]] }],
+        series: [{ ...itemAt(series, 0), unit: 's', points: [['first', 2], ['empty', null]] }],
         horizontal: { hideEmptyCategories: true, emptyCategoryLabel: 'No value', categoryValueMarks: { label: 'Target', byCategory: new Map([['empty', 7]]) } },
       });
       fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
@@ -574,7 +575,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     localStorage.setItem('platform:lang', 'en');
     try {
       const horizontal = { hideEmptyCategories: true };
-      const empty: ChartSeries = { ...series[0], unit: 's', points: [['first', null], ['second', null]] };
+      const empty: ChartSeries = { ...itemAt(series, 0), unit: 's', points: [['first', null], ['second', null]] };
       const props = { orientation: 'horizontal' as const, horizontal };
       const view = await mount({ ...props, series: [empty] });
       expect(plot.option.yAxis).toMatchObject({ data: [] });
@@ -591,7 +592,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     }
   });
   it('aligns horizontal segments by category label and keeps unknown values null', async () => {
-    await mount({ orientation: 'horizontal', series: [series[0], { ...series[1], points: [['Row A | A1', null], ['Row B | B1', 8]] }] });
+    await mount({ orientation: 'horizontal', series: [itemAt(series, 0), { ...itemAt(series, 1), points: [['Row A | A1', null], ['Row B | B1', 8]] }] });
     expect((plot.option as any).series[1].data).toEqual([8, null]);
   });
   it('opens right-click actions for the actual clicked point', async () => {
@@ -601,7 +602,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     expect(onSelect).toHaveBeenCalledWith({ x: 'Row A | A1', seriesId: 'two', value: 5 });
   });
   it('retains uncontrolled comparison visibility while toggling current series', async () => {
-    await mount({ compareSeries: [{ ...series[1], id: 'previous', name: 'Previous' }] });
+    await mount({ compareSeries: [{ ...itemAt(series, 1), id: 'previous', name: 'Previous' }] });
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Previous (s)' }));
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
@@ -611,7 +612,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   });
   it('drives comparison visibility from the same controlled ID set', async () => {
     const onVisibleSeriesChange = vi.fn();
-    await mount({ compareSeries: [{ ...series[1], id: 'previous', name: 'Previous' }], visibleSeriesIds: ['previous'], onVisibleSeriesChange });
+    await mount({ compareSeries: [{ ...itemAt(series, 1), id: 'previous', name: 'Previous' }], visibleSeriesIds: ['previous'], onVisibleSeriesChange });
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
     expect((plot.option as any).series[0].id).toBe('previous');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Previous (s)' }));
@@ -623,8 +624,8 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
 
 describe('not-applicable series points', () => {
   const applicabilitySeries = [
-    { ...series[0], unit: 's', points: [['Absent', null], ['Unmeasured', null], ['No values', null], ['Zero', 0]], notApplicable: new Set(['Absent', 'No values']) },
-    { ...series[1], unit: 's', points: [['Absent', 3], ['Unmeasured', 4], ['No values', null], ['Zero', null]] },
+    { ...itemAt(series, 0), unit: 's', points: [['Absent', null], ['Unmeasured', null], ['No values', null], ['Zero', 0]], notApplicable: new Set(['Absent', 'No values']) },
+    { ...itemAt(series, 1), unit: 's', points: [['Absent', 3], ['Unmeasured', 4], ['No values', null], ['Zero', null]] },
   ] satisfies ChartSeries[];
 
   it('exports structural absence separately from unmeasured values in the table and CSV', async () => {
@@ -651,7 +652,7 @@ describe('not-applicable series points', () => {
   });
 
   it('refreshes returned and omitted axis tooltip entries without resetting the declared panel zoom', async () => {
-    const [one, two] = applicabilitySeries;
+    const one = itemAt(applicabilitySeries, 0); const two = itemAt(applicabilitySeries, 1);
     const declared = (absent: string) => <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
       {frame({ series: [{ ...one, notApplicable: new Set([absent]) }, two] })}
     </DeclaredQueryPanelContext.Provider>;
@@ -700,7 +701,7 @@ describe('not-applicable series points', () => {
   });
 
   it('preserves applicability and the empty row label after grouping the Top N remainder', async () => {
-    const [one, two] = applicabilitySeries;
+    const one = itemAt(applicabilitySeries, 0); const two = itemAt(applicabilitySeries, 1);
     await mount({
       orientation: 'horizontal',
       horizontal: { emptyCategoryLabel: 'No values in this row' },

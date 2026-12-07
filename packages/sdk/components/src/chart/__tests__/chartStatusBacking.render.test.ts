@@ -12,6 +12,7 @@ import { heatmapStatusOutlines, statusRing } from '../chartStatus';
 import { token } from '../EChart';
 import { CHART_ECHARTS_THEME } from '../chartMarks';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { itemAt, lastAt } from '../../itemAt';
 
 echarts.use([BarChart, CustomChart, LineChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, LabelLayout, SVGRenderer]);
 
@@ -20,16 +21,22 @@ type NativeData = { count: () => number; getItemLayout: (n: number) => Rect; get
 type NativeModel = { getSeriesByIndex: (n: number) => { getData: () => NativeData } };
 const closeRect = (a: Rect, b: Rect) => { for (const key of ['x', 'y', 'width', 'height'] as const) expect(a[key], key).toBeCloseTo(b[key], 5); };
 
+/** A test read of a value its own fixture guarantees; fails loudly instead of continuing with `undefined`. */
+function defined<T>(value: T | undefined): T {
+  if (value === undefined) throw new TypeError('defined: value is missing');
+  return value;
+}
+
 it('preserves the legacy time stacked-bar option and status rendering with shared typography', () => {
   const times = ['2026-11-16T00:00:00', '2026-11-16T01:00:00', '2026-11-16T02:00:00'];
   const displayed: ChartSeries[] = [
-    { id: 'a', name: 'A', color: 'chart-blue', kind: 'bar', points: [[times[0], 2], [times[1], 4]] },
-    { id: 'b', name: 'B', color: 'chart-blue', kind: 'bar', points: [[times[1], 3], [times[2], 8]] },
+    { id: 'a', name: 'A', color: 'chart-blue', kind: 'bar', points: [[itemAt(times, 0), 2], [itemAt(times, 1), 4]] },
+    { id: 'b', name: 'B', color: 'chart-blue', kind: 'bar', points: [[itemAt(times, 1), 3], [itemAt(times, 2), 8]] },
   ];
   const option = buildChartOption(baselineInput({ xType: 'time', horizontal: false, stacked: true, displayed, activeCategory: null, extremes: undefined, pointStatus: () => ({ tone: 'warning', label: 'Status' }) }));
   const rings = (option.series as CustomSeriesOption[]).filter(s => s.type === 'custom' && s.z === 3);
   const rendered = rings.map(({ data, renderItem }) => (data as number[][]).map(row =>
-    (renderItem as (params: unknown, api: unknown) => unknown)({}, { value: (d: number) => row[d], coord: ([x, y]: number[]) => [x / 3_600_000, y * 20], barLayout: () => undefined, size: () => [20, 20] })));
+    (renderItem as (params: unknown, api: unknown) => unknown)({}, { value: (d: number) => row[d], coord: ([x, y]: [number, number]) => [x / 3_600_000, y * 20], barLayout: () => undefined, size: () => [20, 20] })));
   // #2726 changes only the status and reference mark font sizes in this baseline; #3462 adds `yAxis.axisLabel.hideOverlap`; #3496 adds
   // `tooltip.extraCssText` (the hash with only that key removed is the former pin).
   expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('cd55ba34887ff4513718fe9aa3cb171a91c1239bc13e1336fc999b5d7a7581cc');
@@ -60,8 +67,8 @@ describe('effective status borders drawn by ECharts (#2326 C1)', () => {
   ])('aligns double strokes with native bar rectangles: %j', extra => {
     const categories = extra.xType === 'time' ? ['2026-11-16T00:00:00', '2026-11-16T01:00:00', '2026-11-16T02:00:00'] : ['R1', 'R2', 'R3'];
     const displayed: ChartSeries[] = [
-      { id: 'a', name: 'A', color: 'chart-status-warn', kind: 'bar', points: categories.map((x, n) => [x, [8, 4, 0.2][n]]) }, // 0.2: a piece only a few px long (#2351)
-      { id: 'b', name: 'B', color: 'chart-status-critical', kind: 'bar', points: categories.map((x, n) => [x, [2, 0, null][n]]) },
+      { id: 'a', name: 'A', color: 'chart-status-warn', kind: 'bar', points: categories.map((x, n) => [x, itemAt([8, 4, 0.2], n)]) }, // 0.2: a piece only a few px long (#2351)
+      { id: 'b', name: 'B', color: 'chart-status-critical', kind: 'bar', points: categories.map((x, n) => [x, itemAt([2, 0, null], n)]) },
     ];
     const input = baselineInput({ ...extra, categories, displayed, activeCategory: null, extremes: undefined, palette: resolveChartPalette(displayed), pointStatus: p => ({ tone: p.seriesId === 'a' ? 'warning' : 'danger', label: 'Status' }) });
     const option = buildChartOption(input) as { series: CustomSeriesOption[] };
@@ -93,11 +100,11 @@ describe('effective status borders drawn by ECharts (#2326 C1)', () => {
           const box = { x: Math.min(raw.x, raw.x + raw.width), y: Math.min(raw.y, raw.y + raw.height), width: Math.abs(raw.width), height: Math.abs(raw.height) };
           const short = Math.min(box.width, box.height);
           const border = statusRing(short).border;
-          const strokes = rects[n];
+          const strokes = itemAt(rects, n);
           // Border and backing together stay within a quarter of the piece's short side (#2351 review C1).
-          expect(strokes.reduce((sum, s) => sum + s.lineWidth, 0)).toBeLessThanOrEqual(short / 4 + 1e-9);
+          expect(strokes?.reduce((sum, s) => sum + s.lineWidth, 0)).toBeLessThanOrEqual(short / 4 + 1e-9);
           // The status stroke shares the native border's centreline (#2326 C1)...
-          closeRect(strokes.at(-1)!.shape, { x: box.x + border / 2, y: box.y + border / 2, width: box.width - border, height: box.height - border });
+          closeRect(lastAt(strokes).shape, { x: box.x + border / 2, y: box.y + border / 2, width: box.width - border, height: box.height - border });
           // ...and every stroke, backing included, stays inside its own piece, never over a neighbour (#2351).
           for (const { shape, lineWidth } of strokes) {
             expect(shape.x - lineWidth / 2).toBeGreaterThanOrEqual(box.x - 1e-6);
@@ -105,7 +112,7 @@ describe('effective status borders drawn by ECharts (#2326 C1)', () => {
             expect(shape.x + shape.width + lineWidth / 2).toBeLessThanOrEqual(box.x + box.width + 1e-6);
             expect(shape.y + shape.height + lineWidth / 2).toBeLessThanOrEqual(box.y + box.height + 1e-6);
           }
-          if (strokes.length === 2) closeRect(strokes[0].shape, { x: box.x + border + strokes[0].lineWidth / 2, y: box.y + border + strokes[0].lineWidth / 2, width: box.width - 2 * border - strokes[0].lineWidth, height: box.height - 2 * border - strokes[0].lineWidth });
+          if (strokes?.length === 2) closeRect(itemAt(strokes, 0).shape, { x: box.x + border + itemAt(strokes, 0).lineWidth / 2, y: box.y + border + itemAt(strokes, 0).lineWidth / 2, width: box.width - 2 * border - itemAt(strokes, 0).lineWidth, height: box.height - 2 * border - itemAt(strokes, 0).lineWidth });
         }
       }
     } finally { chart.dispose(); }
@@ -151,7 +158,7 @@ describe('status rings stay inside thin cells (#2351)', () => {
   type Drawn = { shape: Rect; style: { lineWidth: number } };
   const drawn = (width: number, height: number) => (heatmapStatusOutlines([{ value: [0, 0, 25], status: { tone: 'danger', label: 'D' }, fill: token('chart-status-critical') }], [width, height], new Set()) as unknown as
     { z: number; data: unknown[][]; renderItem: (params: unknown, api: unknown) => Drawn }[])
-    .map(s => ({ z: s.z, ...s.renderItem({}, { value: (d: number) => s.data[0][d], coord: () => [100, 50] }) }));
+    .map(s => ({ z: s.z, ...s.renderItem({}, { value: (d: number) => s.data[0]?.[d], coord: () => [100, 50] }) }));
   it.each([[80, 40], [24, 15], [30, 8], [6, 6]])('a %ix%i cell keeps both rings inside the cell and at most a quarter of its short side', (width, height) => {
     const ring = statusRing(Math.min(width, height));
     expect(ring.border + ring.backing).toBeLessThanOrEqual(Math.min(width, height) / 4 + 1e-9);
@@ -201,9 +208,9 @@ it('draws a separate unfilled dashed line mark outside and above its status halo
     expect(dashed[0]).toContain('fill="none"');
     expect(halo).toBeGreaterThanOrEqual(0);
     expect(status).toBeGreaterThan(halo);
-    expect(paths.indexOf(dashed[0])).toBeGreaterThan(status);
+    expect(paths.indexOf(itemAt(dashed, 0))).toBeGreaterThan(status);
     const radius = (path: string) => Number(path.match(/A([\d.]+) /)?.[1]) * Number(path.match(/matrix\(([\d.]+),/)?.[1] ?? 1);
-    expect(radius(dashed[0])).toBeGreaterThan(radius(paths[halo]) + 1);
+    expect(radius(itemAt(dashed, 0))).toBeGreaterThan(radius(itemAt(paths, halo)) + 1);
     expect(svg).toContain('◆');
   } finally { chart.dispose(); }
 });
@@ -230,10 +237,11 @@ it('keeps dashed outlines inside both thin adjacent category stacked pieces', ()
   try {
     chart.setOption({ ...option, animation: false });
     const model = (chart as unknown as { getModel: () => NativeModel }).getModel();
-    const [first, second] = displayed.map(({ id }) => model.getSeriesByIndex(option.series.findIndex(s => s.id === id)).getData().getItemLayout(0));
+    const layouts = displayed.map(({ id }) => model.getSeriesByIndex(option.series.findIndex(s => s.id === id)).getData().getItemLayout(0));
+    const first = itemAt(layouts, 0); const second = itemAt(layouts, 1);
     expect(first.x + first.width).toBeCloseTo(second.x, 6);
     expect(dashed).toHaveLength(2);
-    for (const [raw, { shape, style: { lineWidth } }] of [[first, dashed[0]], [second, dashed[1]]] as const) {
+    for (const [raw, { shape, style: { lineWidth } }] of [[first, defined(dashed[0])], [second, defined(dashed[1])]] as const) {
       const x = Math.min(raw.x, raw.x + raw.width);
       const y = Math.min(raw.y, raw.y + raw.height);
       const width = Math.abs(raw.width);
@@ -267,7 +275,7 @@ it.each([{ stacked: false, count: 6 }, { stacked: true, count: 2 }])('keeps time
     for (const [index, series] of displayed.entries()) {
       const raw = model.getSeriesByIndex(option.series.findIndex(s => s.id === series.id)).getData().getItemLayout(0);
       // zrender emits a starting point followed by relative horizontal and vertical edges.
-      const [, left, top, width, height] = dashed[index].match(/ d="M(-?[\d.]+) (-?[\d.]+)l([\d.]+) 0l0 ([\d.]+)/)?.map(Number) ?? [];
+      const [, left = NaN, top = NaN, width = NaN, height = NaN] = dashed[index]?.match(/ d="M(-?[\d.]+) (-?[\d.]+)l([\d.]+) 0l0 ([\d.]+)/)?.map(Number) ?? [];
       expect(left).toBeCloseTo(raw.x + 1, 0);
       expect(left + width).toBeCloseTo(raw.x + raw.width - 1, 0);
       expect(top).toBeCloseTo(Math.min(raw.y, raw.y + raw.height) + 1, 0);
@@ -293,7 +301,7 @@ it('aligns a time bar outline with the native stack when timestamps differ by se
     const paths = chart.renderToSVGString().match(/<path[^>]*>/g) ?? [];
     const dashed = paths.filter(path => path.includes(`stroke="${selection}"`) && path.includes('stroke-dasharray='));
     expect(dashed).toHaveLength(1);
-    const [, left, top, width, height] = dashed[0].match(/ d="M(-?[\d.]+) (-?[\d.]+)l([\d.]+) 0l0 ([\d.]+)/)?.map(Number) ?? [];
+    const [, left = NaN, top = NaN, width = NaN, height = NaN] = dashed[0]?.match(/ d="M(-?[\d.]+) (-?[\d.]+)l([\d.]+) 0l0 ([\d.]+)/)?.map(Number) ?? [];
     expect(left).toBeCloseTo(raw.x + 1, 0);
     expect(left + width).toBeCloseTo(raw.x + raw.width - 1, 0);
     expect(top).toBeCloseTo(Math.min(raw.y, raw.y + raw.height) + 1, 0);

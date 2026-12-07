@@ -6,6 +6,7 @@ import { resolveOverlays, validateOverlays } from '../laneTimelineOverlays';
 import { prepareLanes } from '../laneTimelineGeometry';
 import { createLaneRenderer } from '../laneTimelineRenderer';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
+import { itemAt } from '../../itemAt';
 
 // One renderer per mount: observers are constructed once, a selection or overlay change touches only the overlay canvas, and a model change resets the view.
 const logs = new Map<HTMLCanvasElement, Op[]>();
@@ -110,10 +111,10 @@ it('a model change redraws the data layer', () => {
 it('the ResizeObserver initial callback adds no second draw; a real size change draws once', () => {
   render(tree()); flush();
   const first = named(dataCanvas(), 'clearRect').length;
-  act(() => resizeCallbacks[0]([], {} as ResizeObserver)); expect(queue.size).toBe(0); flush();
+  act(() => itemAt(resizeCallbacks, 0)([], {} as ResizeObserver)); expect(queue.size).toBe(0); flush();
   expect(named(dataCanvas(), 'clearRect').length).toBe(first);
   Object.defineProperty(dataCanvas().closest('[data-lane-scroll]')!, 'clientWidth', { configurable: true, value: 500 });
-  act(() => resizeCallbacks[0]([], {} as ResizeObserver)); expect(queue.size).toBe(1); flush();
+  act(() => itemAt(resizeCallbacks, 0)([], {} as ResizeObserver)); expect(queue.size).toBe(1); flush();
   expect(named(dataCanvas(), 'clearRect').length).toBe(first + 1);
 });
 
@@ -130,14 +131,14 @@ it('draws range, then instant, then segment overlays, and the selection outline 
   const fill = index('fillRect'); const line = index('moveTo');
   const strokes = all.map((op, i) => [op[0], i] as const).filter(([name]) => name === 'strokeRect').map(([, i]) => i);
   expect(strokes).toHaveLength(3); // range edge, segments overlay, selection
-  expect(fill).toBeLessThan(line); expect(line).toBeLessThan(strokes[1]); expect(strokes[1]).toBeLessThan(strokes[2]);
+  expect(fill).toBeLessThan(line); expect(line).toBeLessThan(itemAt(strokes, 1)); expect(strokes[1]).toBeLessThan(itemAt(strokes, 2));
   expect(all.some(op => op[0] === 'setLineDash' && Array.isArray(op[1]) && op[1].length === 2)).toBe(true);
   expect(console.error).toHaveBeenCalledWith(expect.stringContaining('unknown lane or segment'));
 });
 
 it('limits an instant to its lane row', () => {
   render(tree({ overlays: [{ kind: 'instant', id: 'i', time: 20, laneId: 'a' }] })); flush();
-  const [, , y0] = named(overlayCanvas(), 'moveTo')[0]; const [, , y1] = named(overlayCanvas(), 'lineTo')[0];
+  const [, , y0] = itemAt(named(overlayCanvas(), 'moveTo'), 0); const [, , y1] = itemAt(named(overlayCanvas(), 'lineTo'), 0);
   expect(Number(y1) - Number(y0)).toBe(24);
 });
 
@@ -165,7 +166,7 @@ it('resolves segment overlays through the id table and reports unknown ids once'
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const model = prepareLanes([lane], []);
   const resolved = resolveOverlays([{ kind: 'segments', id: 's', segmentIds: ['x', 'nope', 'z', 'nada'], style: 'fill' }], model);
-  expect(resolved.items[0].flats).toEqual([0, 2]);
+  expect(resolved.items[0]?.flats).toEqual([0, 2]);
   expect(error).toHaveBeenCalledTimes(1);
 });
 
@@ -180,7 +181,7 @@ it('paints range < instant < segments < selection whatever the array order, keep
   const all = logs.get(overlayCanvas())!;
   const fill = all.findIndex(op => op[0] === 'fillRect'); const line = all.findIndex(op => op[0] === 'moveTo');
   const strokes = all.map((op, i) => [op[0], i] as const).filter(([name]) => name === 'strokeRect').map(([, i]) => i);
-  expect(strokes).toHaveLength(3); expect(fill).toBeLessThan(line); expect(line).toBeLessThan(strokes[1]); expect(strokes[1]).toBeLessThan(strokes[2]);
+  expect(strokes).toHaveLength(3); expect(fill).toBeLessThan(line); expect(line).toBeLessThan(itemAt(strokes, 1)); expect(strokes[1]).toBeLessThan(itemAt(strokes, 2));
   const model = prepareLanes([lane], []);
   const resolved = resolveOverlays([
     { kind: 'instant', id: 'i1', time: 1 }, { kind: 'range', id: 'r1', start: 0, end: 1 }, { kind: 'instant', id: 'i2', time: 2 }, { kind: 'range', id: 'r2', start: 0, end: 1 },

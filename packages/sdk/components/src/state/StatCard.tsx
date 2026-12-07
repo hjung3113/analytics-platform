@@ -7,6 +7,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { useInQueryPanel, useInWorkspacePanel } from '../workspace/panelContext';
 import { WorkspaceQueryBarContext } from '../archetypes/WorkspaceQueryBar';
 import { useCompactPageDensity } from '../pageDensity';
+import { itemAt } from '../itemAt';
 
 export type Delta = { value: string; direction: 'up' | 'down'; /** Whether this direction is good for the metric. */ good: boolean };
 
@@ -136,7 +137,7 @@ function StatCardTrend({ series }: { series: readonly (number | null)[] }) {
   return <svg aria-hidden="true" viewBox={`0 0 ${trendWidth} ${trendHeight}`}
     className="pointer-events-none col-start-2 row-span-2 row-start-3 h-7 w-20 self-center justify-self-end">
     {segments.map(points => {
-      const first = points[0];
+      const first = itemAt(points, 0);
       if (points.length === 1) {
         return first === last ? null : <circle key={first.x} cx={first.x} cy={first.y} r={1.5} className="fill-text-muted" />;
       }
