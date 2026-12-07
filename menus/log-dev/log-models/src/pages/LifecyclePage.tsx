@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
-import { PlatformLink, useEndpointRefreshEpoch, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useTimeNotation, type PageProps } from '@ap/kernel';
+import { PlatformLink, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useTimeNotation, type PageProps } from '@ap/kernel';
 import { defineEndpoint, type AuditEvent, type EndpointSpec, isAnswered } from '@ap/contracts';
 import { GATE_LABEL, STAGE_LABEL, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
@@ -50,8 +50,8 @@ function useAction(name: string): Action {
   return useMenuAction(spec);
 }
 const api: LifecycleApi = { useRead, useAction };
-function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, hideTitle = true, embedded = false, pageControls, emptyAction, filterKey }: TableParts<T>) {
-  const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? `${rows.length}건`, controls: pagination }} /></div>;
+function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, hideTitle = true, embedded = false, pageControls, emptyAction, filterKey, loading }: TableParts<T>) {
+  const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? `${rows.length}건`, controls: pagination }} /></div>;
   return embedded ? <EmbeddedPane>{table}</EmbeddedPane> : table;
 }
 const eventLabels: Record<string, string> = { created: '개발 건 등록', stage_changed: '개발 단계', owner_changed: '담당', target_changed: '목표일·SW', cancelled: '취소', reopened: '재개', gate_decided: 'Gate 결정' };
@@ -69,6 +69,7 @@ function timeline(events: ProjectEvent[], projectId: string) {
 const ReplacedScreen = createContext(false);
 function LifecycleFrame({ parts }: { parts: Parameters<Presentation['page']>[0] }) {
   const { linkTo } = usePlatform();
+  const { tx } = useI18n();
   const frame = useRef<HTMLDivElement>(null);
   // A session/revision change replaces the screen and drops focus to the document. Only then does the new heading take it
   // back (the initial load leaves focus where the route's own arrival put it). The move is programmatic, so the tooltip must
@@ -90,7 +91,8 @@ function LifecycleFrame({ parts }: { parts: Parameters<Presentation['page']>[0] 
     if (trigger && parts.actionReturnFocusRef) parts.actionReturnFocusRef.current = trigger;
   };
   return <div ref={frame} className="contents" onFocusCapture={rememberOverflow} onClickCapture={rememberOverflow}><PlatformPage title={parts.title} description={parts.description} layout={parts.layout}
-    crumbs={parts.crumbs?.map(crumb => ({ label: crumb.label, href: linkTo('log-model-project', { params: { projectId: crumb.projectId }, returnTo: true }) }))}
+    // The crumb is the Round page's development project; its name follows the reader's language.
+    crumbs={parts.crumbs?.map(crumb => ({ label: tx(lifecycleMessages.project), href: linkTo('log-model-project', { params: { projectId: crumb.projectId }, returnTo: true }) }))}
     primaryAction={parts.primaryAction ? <Button variant="primary" size="toolbar" disabled={parts.primaryAction.allowed === false} title={parts.primaryAction.allowed === false ? parts.primaryAction.reason : undefined} onClick={event => { if (parts.actionReturnFocusRef) parts.actionReturnFocusRef.current = event.currentTarget; parts.primaryAction?.onSelect(); }}>{parts.primaryAction.label}</Button> : undefined}
     secondaryActions={parts.secondaryActions?.length ? parts.secondaryActions.map(action => <HeaderOverflowItem key={action.label} {...action} />) : undefined}
     dataTrustSummary={parts.trust ? ui.trust(parts.trust.reasons, parts.trust.completedAt) : undefined}>
@@ -120,7 +122,8 @@ function adapterEpoch(adapter: object): number {
 
 export default function LifecyclePage({ params = {} }: PageProps) {
   const platform = usePlatform();
-  const { page, pageParam, setPage, navigate, linkTo, can, user, revision, adapter, returnOrigin } = platform;
+  const { page, pageParam, setPage, navigate, linkTo, can, user, revision, adapter } = platform;
+  const { tx } = useI18n();
   // Instants in the viewer's zone through the Kernel notation; `list` also takes the run window's zone for the server time (#2587).
   // The request-period inputs use the same zone as `list`: the Kernel default, the runtime zone.
   const notation = useTimeNotation();
@@ -139,13 +142,9 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const firstSession = useRef(`${user.id}:${revision}`);
   const replaced = firstSession.current !== `${user.id}:${revision}`;
   const sessionGeneration = `${adapterEpoch(adapter)}:${revision}:${user.id}`;
-  const origin = returnOrigin();
-  const originPath = origin.accepted ? new URL(origin.href, 'https://host.invalid').pathname : '';
-  const queueReturnHref = origin.accepted && /\/(?:log-my-queue|my-queue)$/u.test(originPath) ? origin.href : null;
   const props = useMemo<ScreenProps>(() => ({ api, ui, state: Object.fromEntries(page), setState: patch => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null]))), actorId: user.id, sessionGeneration, workspaceId: 'default', canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
-    ...(queueReturnHref ? { QueueReturnLink: ({ children }) => <PlatformLink href={queueReturnHref}>{children}</PlatformLink> } : {}),
     // The RuleSet history of the validation rules menu (#1496); a registry without that menu shows the name without a link.
-    RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, queueReturnHref, can, pageParam, setPage, linkTo]);
+    RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId;
   const roundId = params.roundId;
   const selection = pageParam('request');
@@ -160,7 +159,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     { key: 'state', label: { ko: '요청 상태', en: 'Request state' }, valid: v => ['queued','claimed','succeeded','failed','cancelled','expired'].includes(v) },
     { key: 'priority', label: { ko: '우선순위', en: 'Priority' }, valid: v => ['0','1','2'].includes(v) },
     { key: 'tab', label: { ko: '탭', en: 'Tab' }, valid: v => ['rounds','history'].includes(v) },
-    { key: 'vfItem', label: { ko: 'VF 검토 항목', en: 'VF review item' }, valid: isVfItemId },
+    { key: 'vfItem', label: { ko: '로그 검증 항목', en: 'Log validation item' }, valid: isVfItemId },
     { key: 'diagnosticRule', label: lifecycleMessages.diagnosticRuleLabel, valid: isUuid },
     { key: 'diagnostic', label: lifecycleMessages.diagnosticLabel, valid: isDiagnosticSelection },
     { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => ['verify', 'diagnostics', 'source', 'discussion', 'history', 'vf-review'].includes(v) },
@@ -175,6 +174,6 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   ]);
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
   return <MenuQueryHost navigate={navigateScreen} time={time}><ReplacedScreen.Provider value={replaced}><div key={`${user.id}:${revision}`} className="contents">
-    {keys.invalid ? ui.page({ title: platform.route?.menu.label.ko ?? lifecycleMessages.pageFallback.ko, children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: lifecycleMessages.pageFallback.ko, children: <p role="alert" className="text-sm">{lifecycleMessages.invalidId.ko}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} {...(roundId ? { roundId } : {})} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} /> : <ModelsScreen {...props} />}
+    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} {...(roundId ? { roundId } : {})} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : <ModelsScreen {...props} title={tx(lifecycleMessages.models)} />}
   </div></ReplacedScreen.Provider></MenuQueryHost>;
 }

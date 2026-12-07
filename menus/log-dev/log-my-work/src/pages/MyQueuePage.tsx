@@ -249,10 +249,8 @@ export default function MyQueuePage(_props: PageProps) {
       {list.status === 'denied' ? (
         <StateMessage
           icon={<LockKeyhole className="size-4" aria-hidden />}
-          tone="danger"
           title={copy.deniedTitle}
-          body={copy.deniedBody}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{copy.retry}</Button>}
+          body={tx(copy.deniedBody)}
         />
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">

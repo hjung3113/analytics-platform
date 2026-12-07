@@ -261,7 +261,7 @@ describe('model ID filter and IME Enter', () => {
   it.each(composingEnters)('a composition Enter does not apply the model ID (%s)', (_label, composingEnter) => {
     const setState = vi.fn();
     render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} state={{}} setState={setState} />);
-    fireEvent.click(screen.getByText('추가 필터 (0) ▾'));
+    fireEvent.click(screen.getByText('추가 필터 (0)'));
     const field = screen.getByLabelText('모델 ID');
     // Synthetic UUID: the field only applies a well-formed model ID (#2077 MEN).
     fireEvent.change(field, { target: { value: '00000000-0000-4000-8000-0000000000aa' } });

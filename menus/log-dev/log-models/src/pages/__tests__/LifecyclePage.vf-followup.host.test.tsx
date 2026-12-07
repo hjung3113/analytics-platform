@@ -247,7 +247,7 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
     );
 
     await waitFor(() => expect(document.body.textContent).toContain('오프라인 보호 검토자'));
-    expect(document.body.textContent).toContain('VF 결정 필요 1');
+    expect(document.body.textContent).toContain('로그 검증 결정 필요 1');
     expect(document.body.textContent).toContain('오프라인 보호 요청자');
 
     revoked = true;
@@ -265,7 +265,7 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
       const text = document.body.textContent ?? '';
       expect(text).not.toContain('오프라인 보호 검토자');
       expect(text).not.toContain('오프라인 보호 요청자');
-      expect(text).not.toContain('VF 결정 필요');
+      expect(text).not.toContain('로그 검증 결정 필요');
       expect(document.querySelector('[data-testid="vf-followups"]')).toBeNull();
 
       // On reconnect, the paused read runs and surfaces the forbidden denied state.
@@ -322,7 +322,7 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
     // Another session remerges (1 pending item); user moves to 결과·결함 tab where summary sees 1 pending.
     phase = 'remerged';
     activateTab('결과·결함');
-    await waitFor(() => expect(document.body.textContent).toContain('VF 결정 필요 1'));
+    await waitFor(() => expect(document.body.textContent).toContain('로그 검증 결정 필요 1'));
 
     // Browser back restores the saved item's drawer URL while the new VF list/detail reads are held.
     holdBackReads = true;
@@ -427,9 +427,9 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
     // Withdraw access via summary read while first reply is still in flight, then restore.
     hidden = true;
     activateTab('결과·결함');
-    await waitFor(() => expect(document.body.textContent).not.toContain('VF 결정 필요'));
+    await waitFor(() => expect(document.body.textContent).not.toContain('로그 검증 결정 필요'));
     hidden = false;
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('재병합 요청').disabled).toBe(false));
 
     // Send a second remerge in the new generation -> lands as unknown (timeout).
@@ -446,7 +446,7 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
 
     // Tab round-trip keeps unconfirmed follow-up; recheck refused disables retry until right returns; replay sends exact same key & input.
     activateTab('결과·결함');
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('같은 요청 다시 확인')).toBeTruthy());
     rightLost = true;
     act(() => button('같은 요청 다시 확인').click());
@@ -454,7 +454,7 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
 
     rightLost = false;
     activateTab('결과·결함');
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
     act(() => button('같은 요청 다시 확인').click());
     await waitFor(() => expect(host.actions).toHaveLength(4));

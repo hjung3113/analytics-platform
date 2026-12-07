@@ -166,7 +166,7 @@ export default function DefectsPage(_props: PageProps) {
       header: copy.reason,
       size: 224,
       sortable: false,
-      cell: row => <span className="block min-w-0 truncate" title={row.reason}>{row.reason}</span>,
+      cellKind: 'longText',
     },
     {
       id: 'sw',
@@ -244,7 +244,7 @@ export default function DefectsPage(_props: PageProps) {
       header: copy.reason,
       size: 212,
       sortable: false,
-      cell: row => <span className="block min-w-0 truncate" title={row.reason}>{row.reason}</span>,
+      cellKind: 'longText',
     },
     {
       id: 'sw',

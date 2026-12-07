@@ -42,7 +42,9 @@ it('uses completed server counts while identifying the newer failed execution', 
 it('shows no synthetic issue table or count when the server returns no issue list', () => {
   setup();
   expect(screen.queryByRole('table', { name: '사람 등록 항목' })).toBeNull();
-  expect(screen.getByText('사람 등록 항목 집계 불가')).toBeVisible();
+  // #3728: the header control names its action; the unavailable total is stated where it is a fact (table summary, Gate basis).
+  expect(screen.getByRole('button', { name: '사람 등록 항목으로 이동' })).toBeVisible();
+  expect(screen.queryByText(/사람 등록 항목 \d+건/)).toBeNull();
 });
 it('fills the read-only server Gate basis and preserves the reason through rule replacement and tab visits', async () => {
   setup(); const user = userEvent.setup();

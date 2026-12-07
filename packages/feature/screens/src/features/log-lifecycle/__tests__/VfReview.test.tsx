@@ -19,7 +19,7 @@ const base = { verdictRevision: 'revision-1', counts: { all: 9, pending: 4, stal
 const held = { itemId: 'VF-003', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold', holdReasonCode: 'synthetic_hold', evidenceRefs: [], ruleResultIds: ['rule-result'], decisions: [] };
 const done = (data: unknown) => ({ status: 'done' as const, data });
 const initialLink = { request: request.id, attempt: attempt.id, vfItem: held.itemId };
-const title = /VF 검토 항목/;
+const title = /로그 검증 항목/;
 const tab = () => screen.getByRole('tab', { name: title });
 const panel = () => within(screen.getByRole('tabpanel', { name: title }));
 
@@ -55,12 +55,12 @@ it('defaults to 결과·결함', () => {
 
 it.each([0, 4])('displays a badge only with a nonzero count (%i)', pending => {
   setup({}, () => done({ ...base, counts: { ...base.counts, pending } }));
-  expect(tab()).toHaveTextContent(pending ? 'VF 검토 항목4' : /^VF 검토 항목$/);
+  expect(tab()).toHaveTextContent(pending ? '로그 검증 항목4' : /^로그 검증 항목$/);
 });
 
 it('has a distinct no-snapshot state', () => {
   setup({ view: 'vf-review' }, () => done({ ...base, verdictRevision: null }));
-  expect(panel().getByText('이 시도의 VF 검토 항목이 없습니다.')).toBeVisible();
+  expect(panel().getByText('이 시도의 로그 검증 항목이 없습니다.')).toBeVisible();
   expect(panel().queryByRole('table')).toBeNull();
 });
 
@@ -81,8 +81,8 @@ it('opens a linked hold outside the pending list and displays its reason and rul
   expect(tab()).toHaveAttribute('aria-selected', 'true');
   expect(panel().getByRole('radio', { name: '결정 필요 4' })).toHaveAttribute('aria-checked', 'true');
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ ...{ roundId: round.id, requestId: request.id, attemptId: attempt.id }, itemId: held.itemId }));
-  const drawer = within(screen.getByRole('dialog', { name: 'VF 항목 상세' }));
-  expect(drawer.getByText(/synthetic_hold.*VF 재병합/)).toBeVisible();
+  const drawer = within(screen.getByRole('dialog', { name: '로그 검증 항목 상세' }));
+  expect(drawer.getByText(/synthetic_hold.*로그 검증 재병합/)).toBeVisible();
   expect(drawer.queryByRole('button', { name: '결정 기록' })).toBeNull();
   fireEvent.click(drawer.getByRole('button', { name: 'rule-result 열기' }));
   expect(screen.getByRole('tab', { name: '결과·결함' })).toHaveAttribute('aria-selected', 'true');
@@ -90,15 +90,15 @@ it('opens a linked hold outside the pending list and displays its reason and rul
 
 it.each([null, base])('surfaces a missing link target from %s', data => {
   setup(initialLink, params => done(params.itemId ? data : base));
-  expect(panel().getByText('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
-  expect(panel().queryByText('이 시도의 VF 검토 항목이 없습니다.')).toBeNull();
+  expect(panel().getByText('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
+  expect(panel().queryByText('이 시도의 로그 검증 항목이 없습니다.')).toBeNull();
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('shows forbidden feedback instead of an empty list', () => {
   setup({ view: 'vf-review' }, () => ({ status: 'error', denied: true, data: base }));
   expect(panel().getByText(/읽기 권한이 없습니다/)).toBeVisible();
-  expect(panel().queryByText(/이 시도의 VF 검토 항목이 없습니다/)).toBeNull();
+  expect(panel().queryByText(/이 시도의 로그 검증 항목이 없습니다/)).toBeNull();
   expect(panel().queryByRole('table')).toBeNull();
 });
 
@@ -118,7 +118,7 @@ it.each(['header', 'Gate'])('links to the tab from the %s summary', source => {
     fireEvent.click(screen.getByRole('button', { name: 'Gate 결정' }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Gate 결정' })).getByRole('button', { name: /결정 필요 4 · 보류 1 · 적용 갱신 필요 · Gate 결정과 별개/ }));
     expect(screen.queryByRole('dialog', { name: 'Gate 결정' })).toBeNull();
-  } else fireEvent.click(screen.getByRole('button', { name: 'VF 결정 필요 4 · 근거 변경 2 · 적용 갱신 필요' }));
+  } else fireEvent.click(screen.getByRole('button', { name: '로그 검증 결정 필요 4 · 근거 변경 2 · 적용 갱신 필요' }));
   expect(tab()).toHaveAttribute('aria-selected', 'true');
 });
 
@@ -127,7 +127,7 @@ const decided = (choice: string, displayName: string) => ({ decisionId: 'decisio
 const row = { itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: false, currentDecision: decided('confirm', '합성 검토자 B'), previousDecision: null };
 const listed = { ...base, rows: [row] };
 const summaries = () => [
-  screen.queryByRole('button', { name: /^VF 결정 필요/ }),
+  screen.queryByRole('button', { name: /^로그 검증 결정 필요/ }),
   screen.queryByText(/Gate 결정과 별개/),
 ];
 
@@ -140,18 +140,18 @@ it.each([
   expect(tab()).toHaveTextContent('4');
   fireEvent.click(panel().getByRole('button', { name: 'VF-001' }));
   expect(screen.queryByText('합성 검토자 B')).toBeNull();
-  expect(tab()).toHaveTextContent(/^VF 검토 항목$/);
+  expect(tab()).toHaveTextContent(/^로그 검증 항목$/);
   expect(summaries()).toEqual([null, null]);
   expect(panel().queryByRole('table')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Gate 결정' }));
-  expect(within(screen.getByRole('dialog', { name: 'Gate 결정' })).queryByText(/VF 검토 항목/)).toBeNull();
+  expect(within(screen.getByRole('dialog', { name: 'Gate 결정' })).queryByText(/로그 검증 항목/)).toBeNull();
   expect(screen.queryByText('합성 검토자 B')).toBeNull();
 });
 
 it('keeps the list when only the linked item is missing from a readable snapshot', () => {
   setup({ view: 'vf-review' }, params => done(params.itemId ? { ...listed, selected: null } : listed));
   fireEvent.click(panel().getByRole('button', { name: 'VF-001' }));
-  expect(panel().getByText('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
+  expect(panel().getByText('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
   expect(panel().getByText('합성 검토자 B')).toBeVisible();
   expect(tab()).toHaveTextContent('4');
 });
@@ -161,11 +161,11 @@ it('shows the revision the table read in the badge and both summaries', () => {
   // The pending read answers the newer revision first; once it is published, every read of the target answers it.
   let published = false;
   setup({ view: 'vf-review' }, params => done(published || params.filter === 'pending' ? newer : base));
-  expect(screen.getByRole('button', { name: 'VF 결정 필요 4 · 근거 변경 2 · 적용 갱신 필요' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '로그 검증 결정 필요 4 · 근거 변경 2 · 적용 갱신 필요' })).toBeVisible();
   fireEvent.click(panel().getByRole('radio', { name: '결정 필요 4' }));
   expect(panel().getByRole('radio', { name: '결정 필요 3' })).toBeVisible();
-  expect(tab()).toHaveTextContent(/^VF 검토 항목3$/);
-  expect(screen.getByRole('button', { name: 'VF 결정 필요 3 · 근거 변경 1' })).toBeVisible();
+  expect(tab()).toHaveTextContent(/^로그 검증 항목3$/);
+  expect(screen.getByRole('button', { name: '로그 검증 결정 필요 3 · 근거 변경 1' })).toBeVisible();
   published = true;
   fireEvent.click(screen.getByRole('button', { name: 'Gate 결정' }));
   expect(within(screen.getByRole('dialog', { name: 'Gate 결정' })).getByRole('button', { name: /결정 필요 3 · 보류 2 · Gate 결정과 별개/ })).toBeVisible();
@@ -180,7 +180,7 @@ it.each(['client_timeout', 'http_429'])('keeps page two and offers a retry after
   expect(reads.slice(pageTwo).every(params => params.cursor === 'page-2')).toBe(true);
   expect(panel().getByText('데이터를 불러오지 못했습니다.')).toBeVisible();
   expect(panel().getByRole('button', { name: '다시 시도' })).toBeVisible();
-  expect(tab()).toHaveTextContent(/^VF 검토 항목$/);
+  expect(tab()).toHaveTextContent(/^로그 검증 항목$/);
   expect(summaries()).toEqual([null, null]);
 });
 
@@ -190,5 +190,5 @@ it('marks a stale item\'s decision as previous in the table and the drawer', () 
   expect(panel().getByText('확인(이전)')).toBeVisible();
   expect(panel().getByText('근거 변경 · 다시 결정')).toBeVisible();
   fireEvent.click(panel().getByRole('button', { name: 'VF-001' }));
-  expect(within(screen.getByRole('dialog', { name: 'VF 항목 상세' })).getByText('확인(이전)')).toBeVisible();
+  expect(within(screen.getByRole('dialog', { name: '로그 검증 항목 상세' })).getByText('확인(이전)')).toBeVisible();
 });

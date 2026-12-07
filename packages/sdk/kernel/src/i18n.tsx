@@ -154,7 +154,7 @@ const dict = {
   lentPanelUnsupportedContext: { ko: '이 패널이 현재 적용 조건을 지원하지 않습니다.', en: 'This panel does not support the current applied filters.' },
   lentPanelUnavailable: { ko: '이 화면에서 패널을 사용할 수 없습니다.', en: 'This panel is unavailable on this screen.' },
   stateEmpty: { ko: '조건에 맞는 결과가 없습니다', en: 'No matching result' },
-  stateEmptyBody: { ko: '조회는 성공했고 결과가 0건입니다. 조건을 바꿔 다시 조회하세요.', en: 'The query succeeded with zero rows. Change the conditions and query again.' },
+  stateEmptyBody: { ko: '조회는 성공했고 결과가 0건입니다.', en: 'The query succeeded with zero rows.' },
   stateEmptyCauseCollection: { ko: '아직 수집되지 않았습니다', en: 'Not collected yet' },
   stateEmptyCauseProcessingDelay: { ko: '처리가 지연되고 있습니다', en: 'Processing is delayed' },
   stateEmptyCauseCoverage: { ko: '일부 대상이 응답하지 않았습니다', en: 'Some sources did not answer' },

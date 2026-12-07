@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VF_ITEM_DECISION_CHOICES } from '@ap/feature-shared';
@@ -72,7 +72,6 @@ type HarnessOptions = {
   write?: (input: Record<string, unknown>, options?: { expectedVersion?: string }) => Promise<WriteResult>;
   sessionGeneration?: string;
   workspaceId?: string;
-  QueueReturnLink?: (p: { children: ReactNode }) => ReactNode;
   /** Overrides `requestDetail` per request id (default: the one-attempt `request`). */
   requestDetail?: (requestId: string) => unknown;
   /** Overrides the `roundDetail` answer per Round id (default: `round`). */
@@ -95,7 +94,6 @@ function setup(options: HarnessOptions) {
     navigate = patch => setState(old => ({ ...old, ...patch }));
     const props: ScreenProps = {
       ui, state, actorId: 'actor-1', sessionGeneration, workspaceId: options.workspaceId ?? 'ws-1',
-      ...(options.QueueReturnLink ? { QueueReturnLink: options.QueueReturnLink } : {}),
       canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
       setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
       api: {
@@ -130,9 +128,9 @@ function setup(options: HarnessOptions) {
   return { ...rendered, vfRead, itemDecide, setSessionGen: (v: string) => setSessionGen?.(v), rerender: () => forceRerender?.(), navigate: (patch: Record<string, string>) => act(() => navigate?.(patch)) };
 }
 
-const drawer = () => within(screen.getByRole('dialog', { name: 'VF 항목 상세' }));
+const drawer = () => within(screen.getByRole('dialog', { name: '로그 검증 항목 상세' }));
 const tab = (name: string | RegExp) => screen.getByRole('tab', { name });
-const panel = () => within(screen.getByRole('tabpanel', { name: /VF 검토 항목/ }));
+const panel = () => within(screen.getByRole('tabpanel', { name: /로그 검증 항목/ }));
 
 afterEach(() => {
   cleanup();
@@ -194,7 +192,7 @@ describe('VF item decisions (#3426 part b)', () => {
       initial: { request: request.id, attempt: attempt.id, vfItem: 'VF-003' },
       read: params => done(makeReview({ canDecide: true, selected: params.itemId ? holdDetail : null })),
     });
-    expect(drawer().getByText(/format_evidence_insufficient.*지금은 결정할 수 없습니다\. VF 재병합 뒤 다시 판단할 수 있습니다\./)).toBeVisible();
+    expect(drawer().getByText(/format_evidence_insufficient.*지금은 결정할 수 없습니다\. 로그 검증 재병합 뒤 다시 판단할 수 있습니다\./)).toBeVisible();
     expect(drawer().queryByRole('button', { name: '결정 기록' })).toBeNull();
   });
 
@@ -358,7 +356,7 @@ describe('VF item decisions (#3426 part b)', () => {
     fireEvent.click(drawer().getByRole('button', { name: 'rule-1 열기' }));
     expect(tab('결과·결함')).toHaveAttribute('aria-selected', 'true');
     // Return to VF tab and reopen VF-002.
-    fireEvent.mouseDown(tab(/VF 검토 항목/), { button: 0 });
+    fireEvent.mouseDown(tab(/로그 검증 항목/), { button: 0 });
     fireEvent.click(panel().getByRole('button', { name: 'VF-002' }));
     expect(drawer().getByRole('radio', { name: '거절' })).toHaveAttribute('aria-checked', 'true');
     expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('탭 전환 후 유지될 초안');
@@ -411,7 +409,7 @@ describe('VF item decisions (#3426 part b)', () => {
       sessionGeneration: 'gen-ws', workspaceId: 'ws-1',
       read: () => done(makeReview({ rows: [], selected: null })),
     });
-    expect(panel().getByText('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
+    expect(panel().getByText('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
     missing.unmount();
 
     setup({
@@ -468,10 +466,10 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
     reopen('VF-002');
     fillAndSave('확인', 'VF-002 사유');
 
-    await waitFor(() => expect(panel().getByText('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible());
+    await waitFor(() => expect(panel().getByText('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible());
     expect(itemDecide).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('dialog', { name: 'VF 항목 상세' })).toBeNull();
-    expect(screen.queryByText(/VF 결정 필요/)).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '로그 검증 항목 상세' })).toBeNull();
+    expect(screen.queryByText(/로그 검증 결정 필요/)).toBeNull();
 
     fireEvent.click(panel().getByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue(''));
@@ -490,7 +488,7 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
     fillAndSave('확인', '권한 회수');
     await waitFor(() => expect(drawer().getByText('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.')).toBeVisible());
     expect(vfRead.mock.calls.filter(([p]) => p.itemId === 'VF-002').length).toBeGreaterThan(readsBefore);
-    expect(panel().queryByText('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeNull();
+    expect(panel().queryByText('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeNull();
   });
 
   it('F2: an unconfirmed re-record keeps only the same-request retry, also after the detail version rises and a reopen', async () => {
@@ -600,7 +598,7 @@ describe('VF item decisions — review 2 fixes (#3426 part b)', () => {
     });
     fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: 'A 초안' } });
     navigate({ request: 'request-b', attempt: '' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'VF 항목 상세' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '로그 검증 항목 상세' })).toBeNull());
     navigate({ request: request.id, attempt: attempt.id });
     await waitFor(() => expect(drawer().getByText('VF-002')).toBeVisible());
     expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('');
@@ -728,7 +726,7 @@ describe('VF item decisions — review 3 (#3426 part b: Round-owned drafts, afte
     });
     fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: 'Round A 초안' } });
     navigate({ roundId: 'round-b' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'VF 항목 상세' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '로그 검증 항목 상세' })).toBeNull());
     navigate({ roundId: round.id });
     await waitFor(() => expect(drawer().getByText('VF-002')).toBeVisible());
     expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('');
@@ -754,15 +752,6 @@ describe('VF item decisions — review 3 (#3426 part b: Round-owned drafts, afte
     expect(drawer().getByText('결정을 기록했습니다. 다음 항목입니다.')).toBeVisible();
   });
 
-  it('shows the host-validated return link to «내 로그 검증 대기» in the VF tab', () => {
-    const detail = makeDetail('VF-002');
-    setup({
-      sessionGeneration: 'gen-r3-return',
-      QueueReturnLink: ({ children }) => <a href="/log-dev/log-my-queue">{children}</a>,
-      read: params => done(makeReview({ selected: params.itemId ? detail : null })),
-    });
-    expect(panel().getByRole('link', { name: '내 로그 검증 대기로 돌아가기' })).toHaveAttribute('href', '/log-dev/log-my-queue');
-  });
 });
 
 describe('VF item decisions — review 4 (#3426 part b: generation action slot, refused recheck, kept drawer)', () => {

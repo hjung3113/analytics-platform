@@ -71,13 +71,22 @@ it.each([
   ['a loading read', () => state({ status: 'loading', data: null })],
 ] as const)('shows only «집계 불가» in the header for %s: page lengths are never a total (no server count yet)', (_, read) => {
   setup({ reads: { validationIssues: read } });
-  expect(screen.getByRole('button', { name: '사람 등록 항목으로 이동 · 사람 등록 항목 집계 불가' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '사람 등록 항목으로 이동' })).toBeVisible();
   expect(screen.queryByText(/사람 등록 항목 \d+건/)).toBeNull();
   expect(screen.queryByText(/건 이상/)).toBeNull();
 });
+// #3728: the header control used to read «사람 등록 항목 집계 불가», a status, in every state (an empty list too). Its text names what it does.
+it('names the header jump by its action in every state, an empty issue list included (#3728)', () => {
+  setup({ reads: { validationIssues: () => page([]) } });
+  const jump = screen.getByRole('button', { name: '사람 등록 항목으로 이동' });
+  expect(jump).toHaveTextContent(/^사람 등록 항목으로 이동$/);
+  // A real bordered button like the other header actions, not text-like ghost chrome.
+  expect(jump.className).toContain('border-border-subtle');
+  expect(screen.getByText('사람 등록 항목 없음')).toBeVisible();
+});
 it('moves keyboard focus to the issue table from the header', async () => {
   setup();
-  screen.getByRole('button', { name: '사람 등록 항목으로 이동 · 사람 등록 항목 집계 불가' }).focus();
+  screen.getByRole('button', { name: '사람 등록 항목으로 이동' }).focus();
   await userEvent.setup().keyboard('{Enter}');
   expect(screen.getByRole('region', { name: '사람 등록 항목' })).toHaveFocus();
   expect(within(screen.getByRole('table', { name: '사람 등록 항목' })).getByText('합성 관찰 항목')).toBeVisible();

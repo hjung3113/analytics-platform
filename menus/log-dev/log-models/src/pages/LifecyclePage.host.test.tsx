@@ -81,9 +81,9 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     }
     return extraRead?.(q as MenuQuery<Record<string, unknown>>) ?? ok(null);
   }, menuAction: req => new Promise(resolve => sent.push({ request: req, resolve })) });
-  window.history.replaceState(null, '', route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${ID}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
+  window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${ID}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
   const history = vi.spyOn(window.history, 'pushState');
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return { queries, sent, history, switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }) };
 }
 const issueRow = (id: string, title: string) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0 });
@@ -1073,8 +1073,8 @@ describe('F-1 lifecycle page head', () => {
   });
   it('places counted filters in the table toolbar and restores focus on Escape', async () => {
     mount('&priority=2', 1, 'requests', q => q.endpoint === 'logLifecycle.queueStatus' ? ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: false }) : undefined);
-    await waitFor(() => expect(button('추가 필터 (1) ▾')).toBeTruthy());
-    const filters = button('추가 필터 (1) ▾');
+    await waitFor(() => expect(button('추가 필터 (1)')).toBeTruthy());
+    const filters = button('추가 필터 (1)');
     expect(filters.closest('[data-table-page-controls]')).toBeTruthy();
     expect(document.body.textContent).toContain('시간대 밖');
     act(() => { filters.focus(); filters.click(); });
@@ -1123,7 +1123,7 @@ describe('Round compact table toolbar (#2308)', () => {
 
 it('warns on a malformed VF item URL before reading VF data', async () => {
   const host = mount('&request=' + ID + '&attempt=' + ID + '&vfItem=%2Fbad');
-  await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('VF 검토 항목'));
+  await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('로그 검증 항목'));
   expect(host.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems')).toBe(false);
   expect(document.querySelector('[data-testid="result-first-workbench"]')).toBeNull();
 });
@@ -1188,7 +1188,7 @@ it('keeps the VF page and offers a retry when the next page times out', async ()
   expect(button('다시 시도')).toBeTruthy();
   await act(async () => { await settleQueries(); });
   expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page']);
-  expect(document.body.textContent).not.toContain('VF 결정 필요 2');
+  expect(document.body.textContent).not.toContain('로그 검증 결정 필요 2');
 });
 
 // Review 2 (R1, R2): every VF read is a protected per-instance read. Each VF tab entry reads afresh and shows only its own
@@ -1202,7 +1202,7 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
   const snapshot = (rows: unknown[], nextCursor: string | null = null) => ({ verdictRevision: 'synthetic-1', counts, rows, selected: null, nextCursor, followups: { updateNeeded: false } });
   const unpublished = { ...snapshot([]), verdictRevision: null, counts: { all: 0, pending: 0, stale: 0, hold: 0, missing: 0 } };
   const listReads = (host: ReturnType<typeof mount>) => host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && !q.params.itemId);
-  const vfTab = () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(n => n.textContent?.startsWith('VF 검토 항목'));
+  const vfTab = () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(n => n.textContent?.startsWith('로그 검증 항목'));
   const anyDecider = () => /합성 검토자/.test(document.body.textContent ?? '');
   const anyCount = () => /결정 필요 \d|Gate 결정과 별개/.test(document.body.textContent ?? '');
 
@@ -1211,14 +1211,14 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
     const host = mount('', 1, 'round', q => q.endpoint === 'logLifecycle.vfReviewItems' ? ok(published ? snapshot([vfRow(1)]) : unpublished) : undefined);
     await ready();
     await waitFor(() => expect(listReads(host).length).toBeGreaterThan(0));
-    expect(vfTab()?.textContent).toBe('VF 검토 항목');
+    expect(vfTab()?.textContent).toBe('로그 검증 항목');
     const before = listReads(host).length;
     published = true;
-    activateRoundTab('VF 검토 항목');
+    activateRoundTab('로그 검증 항목');
     await waitFor(() => expect(text(decider(1))).toBe(true));
     expect(listReads(host).length).toBeGreaterThan(before);
-    expect(vfTab()?.textContent).toBe('VF 검토 항목3');
-    expect(button('VF 결정 필요 3 · 근거 변경 1')).toBeTruthy();
+    expect(vfTab()?.textContent).toBe('로그 검증 항목3');
+    expect(button('로그 검증 결정 필요 3 · 근거 변경 1')).toBeTruthy();
   });
 
   it('shows no decider name on VF tab entry once access is revoked after the summary read', async () => {
@@ -1228,14 +1228,14 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
       return revoked ? forbidden : ok(snapshot([vfRow(1)]));
     });
     await ready();
-    await waitFor(() => expect(button('VF 결정 필요 3 · 근거 변경 1')).toBeTruthy());
+    await waitFor(() => expect(button('로그 검증 결정 필요 3 · 근거 변경 1')).toBeTruthy());
     revoked = true;
-    activateRoundTab('VF 검토 항목');
+    activateRoundTab('로그 검증 항목');
     expect(anyDecider()).toBe(false);
     await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
     expect(anyDecider()).toBe(false);
     expect(anyCount()).toBe(false);
-    expect(vfTab()?.textContent).toBe('VF 검토 항목');
+    expect(vfTab()?.textContent).toBe('로그 검증 항목');
     // Withdrawn: leaving the tab sends no summary read and draws no count until the next VF tab entry.
     const withdrawnReads = listReads(host).length;
     activateRoundTab('결과·결함');
@@ -1267,17 +1267,17 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Gate 결정');
       expect(anyDecider()).toBe(false);
       expect(anyCount()).toBe(false);
-      expect(vfTab()?.textContent).toBe('VF 검토 항목');
+      expect(vfTab()?.textContent).toBe('로그 검증 항목');
       const before = listReads(host).length;
-      activateRoundTab('VF 검토 항목');
+      activateRoundTab('로그 검증 항목');
       await act(async () => { await settleQueries(); });
       expect(anyDecider()).toBe(false);
       expect(anyCount()).toBe(false);
-      expect(vfTab()?.textContent).toBe('VF 검토 항목');
+      expect(vfTab()?.textContent).toBe('로그 검증 항목');
       network(true);
       await waitFor(() => expect(text(decider(1))).toBe(true));
       expect(listReads(host).length).toBeGreaterThan(before);
-      expect(vfTab()?.textContent).toBe('VF 검토 항목3');
+      expect(vfTab()?.textContent).toBe('로그 검증 항목3');
     } finally { network(true); }
   });
 
@@ -1307,5 +1307,96 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
       expect(anyDecider()).toBe(false);
       expect(anyCount()).toBe(false);
     } finally { network(true); }
+  });
+});
+
+// #3728: the request list's 0-row state said «Round를 열고 요청을 등록해 주세요» above and «조건을 바꿔 다시 조회하세요» in the table, with or without a filter.
+describe('validation requests: 0 rows (#3728)', () => {
+  const buttonsNamed = (name: string) => [...document.querySelectorAll('button')].filter(node => node.textContent?.trim() === name);
+  const screenRoot = () => element('[data-testid="log-validation-requests"]');
+  /** Every element that states the 0-row guidance: the result area must say it once. */
+  const guidance = (message: string) => [...screenRoot().querySelectorAll('[role="status"]')].filter(node => node.textContent === message);
+  const filterButton = () => buttonsNamed('추가 필터 (0)');
+
+  it('shows loading while querying, then one unfiltered message with no condition to change and no clear action; the filter control is never remounted', async () => {
+    let release = () => {};
+    const pending = new Promise<ApiResponse<never>>(resolve => { release = () => resolve(ok({ rows: [], total: 0 })); });
+    mount('', 0, 'requests', q => (q.endpoint === 'logLifecycle.requests' ? pending : undefined) as unknown as ApiResponse<never> | undefined);
+    expect(document.body.textContent).toContain('불러오는 중');
+    expect(document.body.textContent).not.toContain('0건입니다');
+    expect(filterButton()).toHaveLength(1);
+    const filters = filterButton()[0]!;
+    await act(async () => { release(); await settleQueries(); });
+    await waitFor(() => expect(text('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBe(true));
+    expect(document.body.textContent).not.toContain('조건을 바꿔');
+    expect(buttonsNamed('필터 해제')).toHaveLength(0);
+    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(1);
+    // The guidance takes the whole action row, so the table's trace-number line wraps below it instead of floating beside it.
+    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')[0]!.parentElement!.className).toContain('w-full');
+    // The same button node survives loading → 0 rows: an open filter popover would otherwise close and drop keyboard focus.
+    expect(filterButton()[0]).toBe(filters);
+    expect(filters.closest('[data-table-page-controls]')).toBeTruthy();
+  });
+
+  it('shows one filtered message with one clear action', async () => {
+    mount('&state=failed', 0, 'requests');
+    await waitFor(() => expect(text('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toBe(true));
+    expect(document.body.textContent).not.toContain('Round를 열고 요청을 등록해 주세요.');
+    expect(document.body.textContent).not.toContain('조건을 바꿔');
+    expect(buttonsNamed('필터 해제')).toHaveLength(1);
+    expect(guidance('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toHaveLength(1);
+    expect(filterButton()).toHaveLength(1);
+  });
+
+  it('shows a failed read with the failure callout and none of the 0-row guidance, the filters staying', async () => {
+    const failed = { outcome: 'error', data: null, message: 'read_failed', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never>;
+    mount('&state=failed', 0, 'requests', q => (q.endpoint === 'logLifecycle.requests' ? failed : undefined));
+    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다'));
+    expect(document.body.textContent).not.toContain('검증 실행 요청이 없습니다');
+    expect(guidance('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toHaveLength(0);
+    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(0);
+    expect(buttonsNamed('필터 해제')).toHaveLength(0);
+    expect(filterButton()).toHaveLength(1);
+  });
+});
+
+// #3728: the menu label and the screen header read one bilingual name; the English header was Korean.
+describe('screen names follow the menu label (#3728)', () => {
+  const heading = () => document.querySelector('h1')?.textContent?.trim();
+  const label = (id: string) => manifests.find(menu => menu.id === id)!.label;
+
+  it.each([['models', 'log-models'], ['requests', 'log-validation-requests']] as const)('%s: the header is the menu label in Korean and in English', async (route, id) => {
+    mount('', 0, route);
+    await waitFor(() => expect(heading()).toBe(label(id).ko));
+    act(() => root.unmount());
+    root = createRoot(container);
+    const english = memoryStorage();
+    english.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', english);
+    mount('', 0, route);
+    await waitFor(() => expect(heading()).toBe(label(id).en));
+  });
+
+  it('names the invalid-key warning after the menu label in English', async () => {
+    const english = memoryStorage();
+    english.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', english);
+    mount('&priority=9', 0, 'requests');
+    await waitFor(() => expect(heading()).toBe(label('log-validation-requests').en));
+  });
+
+  it("names the Round crumb to its development project in the reader's language", async () => {
+    mount();
+    await ready();
+    expect([...document.querySelectorAll('a')].some(node => node.textContent?.trim() === '개발 건')).toBe(true);
+    act(() => root.unmount());
+    root = createRoot(container);
+    const english = memoryStorage();
+    english.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', english);
+    mount();
+    await ready();
+    expect([...document.querySelectorAll('a')].some(node => node.textContent?.trim() === 'Development project')).toBe(true);
+    expect([...document.querySelectorAll('a')].some(node => node.textContent?.trim() === '개발 건')).toBe(false);
   });
 });

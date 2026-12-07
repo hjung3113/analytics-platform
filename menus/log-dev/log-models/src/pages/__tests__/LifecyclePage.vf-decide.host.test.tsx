@@ -172,7 +172,7 @@ function activateTab(name: string) {
 }
 
 describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
-  it('shows 내 로그 검증 대기로 돌아가기 when arrived via accepted log-my-queue returnTo and hides it for other returnTo', async () => {
+  it('draws no second return link when arrived via accepted log-my-queue returnTo, and none for other returnTo (#3728)', async () => {
     let decided = false;
     const targetReturnTo = encodeURIComponent('/logDev/log-my-queue');
     mountRound(
@@ -201,11 +201,11 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     setInput(reasonInput(), '확인 완료');
     act(() => button('결정 기록').click());
 
-    // After the save the same item shows its decided summary (after-save automation is part c); the return link stays.
+    // After the save the same item shows its decided summary (after-save automation is part c).
     await waitFor(() => expect(button('결정 바꾸기')).toBeTruthy());
-    const link = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(a => a.textContent?.trim() === '내 로그 검증 대기로 돌아가기');
-    expect(link).toBeTruthy();
-    expect(link?.getAttribute('href')).toBe('/logDev/log-my-queue');
+    // #3728: the tab used to add its own link beside the shell's return row. The shell row is the one way back.
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('a')].filter(a => a.textContent?.trim() === '내 로그 검증 대기로 돌아가기');
+    expect(links).toHaveLength(0);
   });
 
   it('hides 내 로그 검증 대기로 돌아가기 when returnTo is another screen', async () => {
@@ -238,14 +238,14 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
 
     hidden = true;
     activateTab('결과·결함');
-    await waitFor(() => expect(document.body.textContent).not.toContain('VF 결정 필요'));
+    await waitFor(() => expect(document.body.textContent).not.toContain('로그 검증 결정 필요'));
     expect(document.querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
 
     await act(async () => {
       answer?.({ outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['expectedVersion'], code: 'supersedes_mismatch' }], replayed: false, correlationId: 'late' });
     });
     hidden = false;
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-002')).toBeTruthy());
     act(() => button('VF-002').click());
     await waitFor(() => expect(reasonInput().value).toBe(''));
@@ -291,7 +291,7 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
 
     // Tab switch preserves draft.
     activateTab('결과·결함');
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-002')).toBeTruthy());
     act(() => button('VF-002').click());
     await waitFor(() => expect(reasonInput().value).toBe('내 확인 사유'));
@@ -324,7 +324,7 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     setInput(reasonInput(), '권한 회수 전 초안');
     phase = 'forbidden';
     activateTab('결과·결함');
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
     phase = 'saved';
     act(() => button('다시 시도').click());
@@ -346,9 +346,9 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     setInput(reasonInput(), '대상 접근 상실 전 초안');
     act(() => button('결정 기록').click());
 
-    await waitFor(() => expect(document.body.textContent).toContain('VF 검토 항목을 찾을 수 없거나 읽을 수 없습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.'));
     expect(document.querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
-    expect(document.body.textContent).not.toContain('VF 결정 필요');
+    expect(document.body.textContent).not.toContain('로그 검증 결정 필요');
     expect(document.body.textContent).not.toContain('같은 요청 다시 확인');
 
     act(() => button('다시 시도').click());
@@ -461,7 +461,7 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
 
     // Leave the VF tab (its panel unmounts) and come back to the same target.
     activateTab('결과·결함');
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-002')).toBeTruthy());
     act(() => button('VF-002').click());
     await waitFor(() => expect(document.body.textContent).toContain('최신 결정 확인 · 김개발'));
@@ -508,9 +508,9 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     // The summary read withdraws access (the first reply is still held), then access is restored and the item reopened.
     hidden = true;
     activateTab('결과·결함');
-    await waitFor(() => expect(document.body.textContent).not.toContain('VF 결정 필요'));
+    await waitFor(() => expect(document.body.textContent).not.toContain('로그 검증 결정 필요'));
     hidden = false;
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-002')).toBeTruthy());
     act(() => button('VF-002').click());
     await waitFor(() => expect(button('결정 기록').disabled).toBe(false));
@@ -585,7 +585,7 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     // The right returns in the same generation (a tab round-trip re-reads it): still no new key, only the same request.
     rightLost = false;
     activateTab('결과·결함');
-    activateTab('VF 검토 항목');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-002')).toBeTruthy());
     act(() => button('VF-002').click());
     await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
@@ -627,14 +627,14 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     // Held: the drawer stays, with its loading inside.
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
     await waitFor(() => expect(drawerHost().textContent).toContain('불러오는 중…'));
-    expect(drawerHost().textContent).toContain('VF 항목 상세');
+    expect(drawerHost().textContent).toContain('로그 검증 항목 상세');
     expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
 
     // Failed: the read error and its retry stay inside the same drawer.
     mode = 'answer';
     await act(async () => { held.splice(0).forEach(resolve => resolve(failed)); });
     await waitFor(() => expect(drawerHost().textContent).toContain('데이터를 불러오지 못했습니다.'));
-    expect(drawerHost().textContent).toContain('VF 항목 상세');
+    expect(drawerHost().textContent).toContain('로그 검증 항목 상세');
     act(() => button('다시 시도', drawerHost()).click());
     await waitFor(() => expect(button('결정 바꾸기', drawerHost())).toBeTruthy());
     expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')?.getAttribute('data-vf-item')).toBe('VF-002');
