@@ -2,10 +2,11 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { StrictMode, useContext, useRef, useState, type ReactNode } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type MenuViewPanels } from '@ap/contracts';
+import { defineEndpoint, groupId, spaceId, type MenuViewPanels } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { DetailPanelFullscreenContext, DetailPanelSlotProvider, DirtyConfirmation, useDetailPanelSlotHost } from '@ap/ui';
+import { NextAnalysisRowsDrawer, type NextAnalysisRows } from '../../chart/NextAnalysisRowsDrawer';
 import { DetailDrawer } from '../DetailDrawer';
 import { PanelSettingsDrawer } from '../../workspace/PanelSettingsDrawer';
 
@@ -50,6 +51,40 @@ const tabs = (label: string) => [{ id: 'a', label, content: <p>{label}</p> }];
 const flushTask = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
 
 describe('DetailDrawer focus handover when explicit-return drawer closes over a returning detail (#3671)', () => {
+  it.each(['detail', 'source rows'] as const)('autofocuses the first %s body when both drawers registered in the same commit', kind => {
+    vi.useFakeTimers();
+    const sourceRows: NextAnalysisRows<Record<string, never>, string> = {
+      endpoint: defineEndpoint({
+        id: 'overview.sourceRows', menuId: 'home', paramKeys: {}, permission: 'platform:view',
+        requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+      }),
+      params: () => ({}),
+      columns: [{ id: 'id', header: 'ID', value: row => row }],
+      getRowId: row => row,
+    };
+    const title = kind === 'detail' ? 'Equipment Detail' : '원본 행';
+    function Fixture() {
+      const [settingsOpen, setSettingsOpen] = useState(true);
+      const settingsTrigger = useRef<HTMLButtonElement>(null);
+      return <DetailPanelSlotProvider>
+        <button type="button" ref={settingsTrigger}>open settings</button>
+        {kind === 'detail'
+          ? <DetailDrawer title={title} focusOnOpen onClose={() => {}} tabs={tabs('Detail body')} />
+          : <NextAnalysisRowsDrawer chartId="source" declaration={sourceRows} selection={{ shape: 'set', values: ['row'] }}
+              formatRange={value => value} returnFocusRef={settingsTrigger} onClose={() => {}} />}
+        {settingsOpen && <DetailDrawer title="Panel Settings" returnFocusRef={settingsTrigger} onClose={() => setSettingsOpen(false)} tabs={tabs('Settings body')} />}
+        <SlotHost />
+      </DetailPanelSlotProvider>;
+    }
+    render(tree(<Fixture />));
+    expect(screen.queryByRole('dialog', { name: title })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Panel Settings' }), { key: 'Escape' });
+    act(() => { vi.runAllTimers(); });
+
+    const detail = screen.getByRole('dialog', { name: title });
+    expect(document.activeElement).toBe(within(detail).getByRole('button', { name: '상세 닫기' }));
+  });
+
   it('F1: closing an explicit-return drawer with Escape returns focus to its opener, not the returning detail close button', async () => {
     vi.useFakeTimers();
     function Fixture() {

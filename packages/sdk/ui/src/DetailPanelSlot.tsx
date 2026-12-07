@@ -67,6 +67,9 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
   const pausedRef = useRef(new Set<string>());
   const [pausedKeys, setPausedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const syncPaused = useCallback(() => setPausedKeys(new Set(pausedRef.current)), []);
+  // A closed registrant is a content registrant whose node is `null`: it wins the slot but renders nothing.
+  const open = activeKey !== undefined && contents.get(activeKey) !== null && !pausedKeys.has(activeKey);
+  const committedPortals = useRef(new Set<string>());
   // The dock host is the private event boundary between the slot and portaled drawer bodies.
   // Only the exposed registrant can claim the outgoing body's focus return, once.
   const focusHandover = useRef<{
@@ -94,20 +97,25 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
     };
   }, [host]);
   useLayoutEffect(() => {
+    // Registration can batch multiple takeovers before any of their bodies commit.
+    if (host && open && activeKey !== undefined && portals.current.has(activeKey)) {
+      committedPortals.current.add(activeKey);
+    }
     // A returning body claims during its layout setup below this provider. Expire unused offers
     // after that commit so a body that appears later cannot inherit an old close.
     if (focusHandover.current?.recipient === activeKey) focusHandover.current = null;
-  }, [activeKey]);
+  }, [activeKey, host, open]);
   const unregister = useCallback((key: string, removed = false) => {
     const wasInFront = keys.current.at(-1) === key && !pausedRef.current.has(key);
     portals.current.delete(key);
+    if (removed) committedPortals.current.delete(key);
     setLocalKeys(previous => { if (!previous.has(key)) return previous; const next = new Set(previous); next.delete(key); return next; });
     if (pausedRef.current.delete(key)) syncPaused();
     keys.current = keys.current.filter(existing => existing !== key);
     const next = keys.current.at(-1);
     if (wasInFront || focusHandover.current?.recipient === key) {
       focusHandover.current = removed && wasInFront && next !== undefined
-        && portals.current.has(next) && !pausedRef.current.has(next)
+        && committedPortals.current.has(next) && !pausedRef.current.has(next)
         ? { recipient: next, destination: null }
         : null;
     }
@@ -201,8 +209,6 @@ export function DetailPanelSlotProvider({ children, expanded: controlledExpanded
       if (!paused && keys.current.at(-1) === key && (portals.current.has(key) || shown.current.get(key) === true)) setActivation(count => count + 1);
     },
   }), [takeSlot, unregister, syncPaused]);
-  // A closed registrant is a content registrant whose node is `null`: it wins the slot but renders nothing.
-  const open = activeKey !== undefined && contents.get(activeKey) !== null && !pausedKeys.has(activeKey);
   const [localExpanded, setLocalExpanded] = useState(false);
   // In-memory expansion serves any visible surface the shell reports (the VOC drawer registers no detail), not only an open detail.
   const [surfaceVisible, setSurfaceVisible] = useState(false);
