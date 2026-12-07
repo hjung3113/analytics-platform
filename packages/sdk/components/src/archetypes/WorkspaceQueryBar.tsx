@@ -6,7 +6,7 @@ import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } fro
 import { COMPONENTS_MESSAGES } from '../messages';
 import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope } from '@ap/ui';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
-import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
+import type { EditorState, PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
 
@@ -16,13 +16,12 @@ export const WorkspacePageFilterSummaryContext = createContext<PublishSummary | 
 
 type ContextLinePage = {
   active: boolean;
-  extension: ReactNode;
+  extension: PageExtension | null;
   notes: readonly ReactNode[];
   noticeStatus: ReactNode;
   summary: readonly PageFilterSummaryItem[];
   pending: string;
   issues: string;
-  publishSummary: PublishSummary;
   registerToolbar: () => () => void;
 };
 
@@ -146,7 +145,7 @@ function ContextLine(props: LineProps & {
   const { t } = useI18n();
   const previewGestures = useReadOnlyPreviewGestures();
   const compact = useCompactPageDensity();
-  const pageEditor = useLineEditor();
+  const pageEditor = useLineEditor(page.extension);
   const live = useLineEditor();
   const { trigger: pageTrigger } = pageEditor;
   const queryExpanded = props.liveEditor ? live.shown : props.queryOpen;
@@ -370,12 +369,8 @@ function ContextLine(props: LineProps & {
           {previewGestures ? <TransientOverlayScope active detached>{overflow}</TransientOverlayScope> : overflow}
         </div>
       </div>
-      {hasPageEditor && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
-        pinnedTarget={pinnedTarget} fallback={moreTrigger} content={
-          <WorkspacePageFilterSummaryContext.Provider value={page.publishSummary}>
-            <PageFilterExpandedContext.Provider value>{page.extension}</PageFilterExpandedContext.Provider>
-          </WorkspacePageFilterSummaryContext.Provider>
-        }>
+      {page.extension && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
+        pinnedTarget={pinnedTarget} fallback={moreTrigger} extension={page.extension}>
         {pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}
       </LineEditor>}
       <div ref={setParameterTarget} className="shrink-0 empty:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />
@@ -398,9 +393,11 @@ function ContextLine(props: LineProps & {
   </>;
 }
 
-function useLineEditor() {
+function useLineEditor(control?: Pick<PageExtension, 'state' | 'setState'> | null) {
   const id = useId();
-  const [state, setState] = useState<'closed' | 'popover' | 'pinned'>('closed');
+  const [localState, setLocalState] = useState<EditorState>('closed');
+  const state = control?.state ?? localState;
+  const setState = control?.setState ?? setLocalState;
   const opener = useRef<HTMLButtonElement | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const outside = useRef(false);
@@ -418,12 +415,13 @@ function useLineEditor() {
   return { id, state, setState, opener, trigger, outside, shown, toggle };
 }
 
-function LineEditor({ editor, label, handle, className, content, children, pinnedTarget, fallback, handleRef }: {
+function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, handleRef }: {
   editor: ReturnType<typeof useLineEditor>;
   label: string;
   handle: string;
   className: string;
-  content: ReactNode;
+  content?: ReactNode;
+  extension?: PageExtension;
   children: ReactNode;
   pinnedTarget?: HTMLDivElement | null;
   fallback: React.RefObject<HTMLButtonElement | null>;
@@ -433,7 +431,8 @@ function LineEditor({ editor, label, handle, className, content, children, pinne
   const m = useMessages(MESSAGES);
   const compact = useCompactPageDensity();
   const pin = useRef<HTMLButtonElement>(null);
-  const [host] = useState(() => typeof document === 'undefined' ? null : document.createElement('div'));
+  const [localHost] = useState(() => extension || typeof document === 'undefined' ? null : document.createElement('div'));
+  const host = extension ? extension.host : localHost;
   const focusOpener = () => {
     const target = opener.current?.isConnected ? opener.current : trigger.current ?? fallback.current;
     target?.focus({ preventScroll: true });
@@ -447,7 +446,7 @@ function LineEditor({ editor, label, handle, className, content, children, pinne
         {m(state === 'pinned' ? 'unpin' : 'pin')}
       </Button>
     </div>
-    <div ref={adopt} />
+    <div ref={extension?.adopt ?? adopt} />
   </>;
   useLayoutEffect(() => {
     if (state === 'pinned') pin.current?.focus({ preventScroll: true });
@@ -473,7 +472,7 @@ function LineEditor({ editor, label, handle, className, content, children, pinne
           const dialog = target instanceof Element ? target.closest('[role="dialog"][id]') : null;
           const ownedDialog = dialog && host && Array.from(host.querySelectorAll('[aria-haspopup="dialog"][aria-expanded="true"]'))
             .some(control => control.getAttribute('aria-controls') === dialog.id);
-          if (ownedDialog || (target instanceof Node && (opener.current?.contains(target) || trigger.current?.contains(target)))) event.preventDefault();
+          if (ownedDialog || extension?.contains(target) || (target instanceof Node && (opener.current?.contains(target) || trigger.current?.contains(target)))) event.preventDefault();
           else outside.current = true;
         }}
         onCloseAutoFocus={event => {
@@ -491,7 +490,7 @@ function LineEditor({ editor, label, handle, className, content, children, pinne
         setState('closed');
         focusOpener();
       }}>{body}</section>, pinnedTarget)}
-    {state === 'closed' && <div hidden ref={adopt} />}
-    {host && createPortal(<TransientOverlayScope active={shown}>{content}</TransientOverlayScope>, host)}
+    {state === 'closed' && <div hidden ref={extension?.adopt ?? adopt} />}
+    {localHost && createPortal(<TransientOverlayScope active={shown}>{content}</TransientOverlayScope>, localHost)}
   </>;
 }

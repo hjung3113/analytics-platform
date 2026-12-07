@@ -5,7 +5,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
 import { WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
+import type { PageExtension } from './usePageExtension';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { pageInsetX, useCompactPageDensity } from '../pageDensity';
 import { useCollapsePreference } from '../filters/useCollapsePreference';
@@ -23,7 +23,7 @@ export type PageContextHeadProps = {
   /** Per-menu preference id: the head memory is `platform:page-head-collapsed:v1:<userId>:<menuId>`. */
   menuId: string;
   notes: readonly ReactNode[];
-  extension: ReactNode;
+  extension: PageExtension;
   /** Applied labels of the page conditions (never a draft label: the collapsed line sits above results). */
   summary: readonly PageFilterSummaryItem[];
   /** Any draft page key of this menu differs from the applied one. */
@@ -44,9 +44,15 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   // Adopt one body host into either surface. Changing portal targets would remount the consumer's editor on every fold/open.
   const [bodyHost, setBodyHost] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => { setBodyHost(document.createElement('div')); }, []);
+  const { adopt, captureFocus, restoreFocus, state, setState } = extension;
+  const open = state === 'popover';
   const adoptBody = useCallback((parent: HTMLDivElement | null) => {
-    if (bodyHost && parent && bodyHost.parentElement !== parent) parent.appendChild(bodyHost);
-  }, [bodyHost]);
+    if (!bodyHost || !parent) return;
+    captureFocus();
+    if (bodyHost.parentElement !== parent) parent.appendChild(bodyHost);
+    restoreFocus();
+    return captureFocus;
+  }, [bodyHost, captureFocus, restoreFocus]);
   const id = useId();
   const contentId = `${id}-content`;
   const summaryId = `${id}-summary`;
@@ -58,11 +64,12 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const compact = useCompactPageDensity();
   const chips = useRef<HTMLDivElement>(null);
   const overflowing = useIsTruncated(chips);
-  const { collapsed, toggle, expandRef, collapseRef, liveText } = useCollapsePreference(`platform:page-head-collapsed:${menuId}`, summaryText, { defaultCollapsed: true, expandOnMount: issueCount > 0 });
+  const { collapsed: savedCollapsed, toggle, expandRef, collapseRef, liveText } = useCollapsePreference(`platform:page-head-collapsed:${menuId}`, summaryText, { defaultCollapsed: true, expandOnMount: issueCount > 0 });
+  const collapsed = savedCollapsed && !open;
   // The fade shows only while the chip list is cut off at the right edge.
 
-  const body = bodyHost ? createPortal(<PageFilterExpandedContext.Provider value={Boolean(workspace?.parameterTarget)}><PageHeadBody notes={notes} extension={extension} /></PageFilterExpandedContext.Provider>, bodyHost) : null;
-  const head = workspace?.parameterTarget ? createPortal(<Popover>
+  const body = bodyHost ? createPortal(<PageHeadBody notes={notes} extension={<div ref={adopt} />} />, bodyHost) : null;
+  const head = workspace?.parameterTarget ? createPortal(<Popover open={open} onOpenChange={next => setState(next ? 'popover' : 'closed')}>
     <PopoverTrigger asChild><Button type="button" variant="secondary" size="toolbar" className="max-w-80 break-keep" title={summaryText}>
       <span className="shrink-0 font-normal text-text-secondary">{m('workspacePageConditions')}</span>
       <span className="min-w-0 truncate">{summary.map(item => <span key={item.key}>
@@ -73,9 +80,11 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
       {issueCount > 0 && <span data-page-head-issues className="shrink-0 whitespace-nowrap font-medium text-text-danger-label">{t('pageIssuesCount', { count: issueCount })}</span>}
       <ChevronDown className="size-3.5 shrink-0" aria-hidden />
     </Button></PopoverTrigger>
-    <PopoverContent align="start" aria-label={m('workspacePageConditions')} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto break-keep">
+    <PopoverContent align="start" aria-label={m('workspacePageConditions')} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto break-keep"
+      onInteractOutside={event => { if (extension.contains(event.target)) event.preventDefault(); }}>
       <div ref={adoptBody} />
     </PopoverContent>
+    {!open && <div hidden ref={adoptBody} />}
     <div aria-live="polite" className="sr-only">{liveText}</div>
   </Popover>, workspace.parameterTarget) : <div data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}>
     {collapsed && <div data-page-head-line className="mb-1 flex items-center gap-2 rounded-md border border-border-subtle bg-surface-card px-3 py-1.5 text-xs text-text-secondary">
@@ -100,7 +109,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
     <div id={contentId} hidden={collapsed}>
       <div ref={adoptBody} />
       <div className="flex justify-end">
-        <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={() => toggle(true)}
+        <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={() => { setState('closed'); toggle(true); }}
           aria-expanded="true" aria-controls={contentId} aria-label={t('pageHeadCollapse')}>
           <ChevronUp className="size-3.5" aria-hidden />{t('collapseShort')}
         </Button>
