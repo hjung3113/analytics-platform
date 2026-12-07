@@ -1,0 +1,152 @@
+import { I18nProvider } from '@ap/kernel';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RichCommentComposer, type RichCommentComposerProps } from '../../index';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function renderComposer(options: Partial<RichCommentComposerProps> = {}) {
+  const onSubmit = vi.fn<RichCommentComposerProps['onSubmit']>().mockResolvedValue('ok');
+  return {
+    onSubmit,
+    ...render(<RichCommentComposer surface="comment" ariaLabel="Comment" limit={20}
+      submitLabel="Send" onSubmit={onSubmit} {...options} />, { wrapper: I18nProvider }),
+  };
+}
+
+function findEditor() {
+  return screen.findByRole('textbox', { name: 'Comment' });
+}
+
+function paste(editor: HTMLElement, content: Record<string, string>) {
+  // Same clipboard seam as the RichEditor extension tests. Keeps the real editor
+  // and exercises its public doc updates, including normalization.
+  fireEvent.paste(editor, {
+    clipboardData: { files: [], items: [], getData: (type: string) => content[type] ?? '' },
+  });
+}
+
+const submitButton = () => screen.getByRole('button', { name: 'Send' });
+
+describe('RichCommentComposer', () => {
+  it('submits the rich doc once, locks editing while pending and clears on success', async () => {
+    const { onSubmit } = renderComposer();
+    let finish: (value: 'ok') => void = () => {};
+    onSubmit.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const editor = await findEditor();
+    paste(editor, { 'text/html': '<p><strong>첫 댓글</strong></p>' });
+    expect(submitButton()).toBeEnabled();
+    fireEvent.click(submitButton());
+
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [{ type: 'text', text: '첫 댓글', marks: [{ type: 'bold' }] }],
+      }],
+    });
+    expect(submitButton()).toHaveAttribute('aria-busy', 'true');
+    expect(submitButton()).toBeDisabled();
+    await waitFor(() => expect(editor).toHaveAttribute('contenteditable', 'false'));
+    fireEvent.click(submitButton());
+    expect(onSubmit).toHaveBeenCalledOnce();
+
+    await act(async () => { finish('ok'); });
+    expect(editor).not.toHaveTextContent('첫 댓글');
+    expect(editor).toHaveAttribute('contenteditable', 'true');
+    expect(submitButton()).not.toHaveAttribute('aria-busy');
+    expect(screen.getByText('0 / 20')).toBeInTheDocument();
+  });
+
+  it.each([
+    { failure: 'returned error', error: 'Please retry this comment.' },
+    { failure: 'rejection', error: '댓글을 등록하지 못했습니다. 다시 시도해 주세요.' },
+  ])('keeps the draft and allows retry after $failure', async ({ failure, error }) => {
+    const { onSubmit } = renderComposer();
+    if (failure === 'returned error') onSubmit.mockResolvedValueOnce({ error });
+    else onSubmit.mockRejectedValueOnce(new Error('Private transport detail'));
+    const editor = await findEditor();
+    paste(editor, { 'text/plain': 'keep me' });
+
+    fireEvent.click(submitButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(error);
+    expect(editor).toHaveTextContent('keep me');
+    expect(submitButton()).toBeEnabled();
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(editor).not.toHaveTextContent('keep me'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { text: '   ', count: '0 / 5', reason: '댓글 내용을 입력해 주세요.' },
+    { text: '<p><em>abc</em></p><p>de</p>', count: '6 / 5', reason: '댓글은 5자까지 입력할 수 있습니다.' },
+  ])('refuses a draft counted as $count through click and the shortcut', async ({ text, count, reason }) => {
+    const { onSubmit } = renderComposer({ limit: 5 });
+    const editor = await findEditor();
+    paste(editor, { 'text/html': text });
+    expect(screen.getByText(count)).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toHaveAccessibleDescription(reason);
+    fireEvent.click(submitButton());
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { shortcut: 'Ctrl', modifiers: { ctrlKey: true } },
+    { shortcut: 'Cmd', modifiers: { metaKey: true } },
+  ])('submits at the limit with $shortcut+Enter', async ({ modifiers }) => {
+    const { onSubmit } = renderComposer({ limit: 5 });
+    const editor = await findEditor();
+    paste(editor, { 'text/plain': 'abcde' });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(editor, { key: 'Enter', ...modifiers });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    await waitFor(() => expect(editor).not.toHaveTextContent('abcde'));
+  });
+
+  it.each([
+    { phase: 'composition event', start: true, end: false, isComposing: false },
+    { phase: 'native composing flag', start: false, end: false, isComposing: true },
+    { phase: 'Safari composition-end Enter', start: true, end: true, isComposing: false },
+  ])('guards the submit shortcut during $phase', async ({ start, end, isComposing }) => {
+    const { onSubmit } = renderComposer();
+    const editor = await findEditor();
+    paste(editor, { 'text/plain': '한글' });
+    expect(submitButton()).toBeEnabled();
+    if (start) fireEvent.compositionStart(editor);
+    if (end) fireEvent.compositionEnd(editor);
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true, isComposing });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(editor).toHaveTextContent('한글');
+  });
+
+  it('puts the counter and submit button in one row and renders both extension slots', async () => {
+    renderComposer({
+      toolbar: <button type="button">Custom tool</button>,
+      references: <a href="#source">Reference</a>,
+    });
+    await findEditor();
+    const counter = screen.getByText('0 / 20');
+    expect(submitButton().parentElement).toBe(counter.parentElement);
+    const toolbar = screen.getByRole('group', { name: '댓글 서식' });
+    for (const name of ['굵게', '기울임', '인라인 코드', '글머리 목록', '링크', 'Custom tool']) {
+      expect(within(toolbar).getByRole('button', { name })).toBeEnabled();
+    }
+    expect(screen.getByRole('link', { name: 'Reference' })).toBeInTheDocument();
+  });
+
+  it('disables the editor and submit button with the caller’s reason', async () => {
+    renderComposer({ disabled: true, disabledReason: 'Read-only access' });
+    const editor = await findEditor();
+    expect(editor).toHaveAttribute('contenteditable', 'false');
+    expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toHaveAccessibleDescription('Read-only access');
+    expect(screen.getByRole('button', { name: '굵게' })).toBeDisabled();
+  });
+});
