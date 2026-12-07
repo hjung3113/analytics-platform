@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { HttpError } from '../../../lib/errors.js';
 import {
+  ATTACHMENT_PARENT_KINDS,
   type AttachmentLinkRow,
   type AttachmentParentReader,
   attachmentParentKindOf,
@@ -30,6 +31,10 @@ const link = (over: Partial<AttachmentLinkRow> = {}): AttachmentLinkRow => ({
 });
 
 describe('attachmentParentKindOf', () => {
+  it('includes validation_issue in the closed set of parent kinds', () => {
+    expect(ATTACHMENT_PARENT_KINDS).toContain('validation_issue');
+  });
+
   it.each([
     ['unlinked', link(), null],
     ['explicit voc', link({ parent_kind: 'voc', voc_id: PARENT }), 'voc'],
@@ -94,6 +99,16 @@ describe('download entitlement by parent kind', () => {
     const t = build({ parent_kind: 'surprise', parent_id: PARENT }, [other]);
     await expect(t.download()).rejects.toBeInstanceOf(HttpError);
     expect(other.assertCanRead).not.toHaveBeenCalled();
+  });
+
+  it('denies an issue attachment with no issue reader even to its uploader', async () => {
+    const round: AttachmentParentReader = { kind: 'validation_round', assertCanRead: vi.fn(async () => {}) };
+    const t = build({ parent_kind: 'validation_issue', parent_id: PARENT }, [round]);
+    await expect(t.download(ME)).rejects.toMatchObject({ code: 'permission.denied' });
+    expect(round.assertCanRead).not.toHaveBeenCalled();
+    expect(t.vocReadService.getVocDetail).not.toHaveBeenCalled();
+    expect(t.vocReadService.canReadConversationEntry).not.toHaveBeenCalled();
+    expect(t.vocPublicAttachmentReader.canReadPublicAttachment).not.toHaveBeenCalled();
   });
 
   it('judges a validation_round row by its own reader only; VOC rights never apply', async () => {

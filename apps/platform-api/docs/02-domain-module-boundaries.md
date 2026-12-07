@@ -114,7 +114,7 @@ Actor records and Role Level stay Core-owned. Permission decisions stay Permissi
 Attachments owns:
 - the shared attachment storage seam and its upload/download commands
 - filename and MIME allowlist
-- the attachment parent kinds (`voc`, `validation_round`) and the per-kind read seam (`AttachmentParentReader`, default-deny for a kind without a reader, #1451); each owning module supplies its own kind's reader and calls `linkAttachments` from its own write transaction; it also provides the `manual_validation_attachment` Entity Link provider (`entity-link-provider.ts`, no Managed System, readable exactly when the parent kind's reader allows; ADR-0123)
+- the attachment parent kinds (`voc`, `validation_round`, `validation_issue`) and the per-kind read seam (`AttachmentParentReader`, default-deny for a kind without a reader, #1451); each owning module supplies its own kind's reader and calls `linkAttachments` from its own write transaction; it also provides the `manual_validation_attachment` Entity Link provider (`entity-link-provider.ts`, no Managed System, readable exactly when the parent kind's reader allows; ADR-0123)
 This is the implementation of Core's attachment-governance bullet, not a second owner. Other modules reference attachments; they do not own the storage seam.
 Log Lifecycle owns who may read and attach a validation round's Evidence (reader `roundAttachmentParent` and the `roundEvidenceAttach` action) and lists it through the Attachments barrel `listAttachmentsByParent`; it never touches `voc.voc_attachments` directly.
 VOC owns the read projections of its own attachment links (`selectVocAttachments`,

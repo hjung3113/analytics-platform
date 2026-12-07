@@ -15,6 +15,7 @@ export interface ParentAttachmentRow {
   mimeType: string;
   uploadedByActorId: string;
   linkedAt: string;
+  sha256: string | null;
 }
 
 export async function listAttachmentsByParent(
@@ -28,8 +29,9 @@ export async function listAttachmentsByParent(
     mime_type: string;
     uploaded_by_actor_id: string;
     linked_at: Date | string;
+    sha256: string | null;
   }>(sql`
-    select id, name, size_bytes, mime_type, uploaded_by_actor_id, linked_at
+    select id, name, size_bytes, mime_type, uploaded_by_actor_id, linked_at, sha256
       from voc.voc_attachments
      where parent_kind = ${input.parentKind}
        and parent_id = ${input.parentId}
@@ -44,5 +46,6 @@ export async function listAttachmentsByParent(
     mimeType: r.mime_type,
     uploadedByActorId: r.uploaded_by_actor_id,
     linkedAt: (r.linked_at instanceof Date ? r.linked_at : new Date(r.linked_at)).toISOString(),
+    sha256: r.sha256,
   }));
 }

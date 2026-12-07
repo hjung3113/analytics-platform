@@ -16,6 +16,7 @@ import { HttpError } from '../../lib/errors.js';
 import { IDEMPOTENCY_KEY_REGEX } from '../../lib/http-headers.js';
 import { markAuthGuard } from '../../middleware/route-auth.js';
 import {
+  PLATFORM_FILE_MAX_BYTES,
   type AttachmentsService,
   type UploadAdmission,
   readUploadPart,
@@ -33,7 +34,7 @@ import {
 } from './transport.js';
 
 /** Largest upload of this route (32 MiB). `UPLOAD_FILE_MAX_BYTES` of `@ap/contracts` is the client's copy for pre-checks. */
-export const PLATFORM_FILE_MAX_BYTES = 32 * 1024 * 1024;
+export { PLATFORM_FILE_MAX_BYTES };
 export const PLATFORM_FILES_PATH = '/files';
 const BUSY_RETRY_AFTER_SECONDS = 5;
 

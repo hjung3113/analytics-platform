@@ -20,6 +20,7 @@ import { sql } from 'drizzle-orm';
 
 import type { Tx } from '../../db/tx.js';
 import type { AttachmentParentKind } from './parent-kinds.js';
+import { PLATFORM_FILE_MAX_BYTES } from './upload-part.js';
 
 export interface InsertAttachmentInput {
   id: string;
@@ -29,6 +30,7 @@ export interface InsertAttachmentInput {
   mimeType: string;
   storageKey: string;
   uploadedByActorId: string;
+  sha256: string | null;
 }
 
 export interface InsertedAttachmentRow {
@@ -58,10 +60,10 @@ export async function insertAttachment(
   }>(sql`
     insert into voc.voc_attachments
       (id, voc_id, comment_id, comment_kind, name, size_bytes, mime_type,
-       storage_key, uploaded_by_actor_id, linked_at)
+       storage_key, uploaded_by_actor_id, linked_at, sha256)
     values
       (${input.id}, null, null, null, ${input.name}, ${input.sizeBytes},
-       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null)
+       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256})
     returning id, name, size_bytes, mime_type, uploaded_by_actor_id, created_at
   `);
   const row = rows.rows[0];
@@ -86,9 +88,9 @@ export type LinkAttachmentsParent =
   | { kind: 'public_update'; commentId: string }
   | { kind: 'reporter_reply'; commentId: string }
   | { kind: 'internal_comment'; commentId: string }
-  // #1451: a non-VOC parent. `parentKind` is one of the closed `ATTACHMENT_PARENT_KINDS` other than 'voc'; the id is the
-  // parent's, and the owning module has already authorised the caller for it (its write right, workspace-scoped).
-  | { kind: 'validation_round'; roundId: string };
+  // The owning module authorizes the caller to write the non-VOC parent in its workspace.
+  | { kind: 'validation_round'; roundId: string }
+  | { kind: 'validation_issue'; issueId: string };
 
 export interface LinkAttachmentsInput {
   attachmentIds: string[];
@@ -109,7 +111,7 @@ export interface LinkedAttachmentRow {
 
 /**
  * Atomically link a batch of pre-uploaded, unlinked, actor-owned attachment
- * rows to a parent VOC or comment. Same transaction as the parent INSERT so
+ * rows to a parent. Same transaction as the parent write so
  * any link failure rolls the parent back (atomic-linking contract).
  *
  * Guard predicate per row (all must hold; otherwise → 422):
@@ -117,6 +119,7 @@ export interface LinkedAttachmentRow {
  *   - voc_id, comment_id and parent_id all NULL (unlinked)
  *   - uploaded_by_actor_id === uploaderActorId (owned by caller)
  *   - archived_at IS NULL (active row)
+ *   - issue attachment has a SHA-256 hash, or the other parent's size cap holds
  *
  * Returns the linked rows (one per requested id, in the SAME ORDER as the
  * input). Throws `LinkAttachmentsRejected` with the offending index when any
@@ -126,7 +129,7 @@ export class LinkAttachmentsRejected extends Error {
   constructor(
     public readonly index: number,
     public readonly attachmentId: string,
-    public readonly reason: 'not_found' | 'already_linked' | 'wrong_actor' | 'archived',
+    public readonly reason: 'not_found' | 'already_linked' | 'wrong_actor' | 'archived' | 'no_hash' | 'too_large_for_parent',
   ) {
     super(`attachment_ids[${index}] rejected: ${reason}`);
     this.name = 'LinkAttachmentsRejected';
@@ -154,10 +157,17 @@ export async function linkAttachments(
   } else if (input.parent.kind === 'validation_round') {
     parentKindSet = 'validation_round';
     parentIdSet = input.parent.roundId;
+  } else if (input.parent.kind === 'validation_issue') {
+    parentKindSet = 'validation_issue';
+    parentIdSet = input.parent.issueId;
   } else {
     commentIdSet = input.parent.commentId;
     commentKindSet = input.parent.kind;
   }
+
+  const parentPredicate = parentKindSet === 'validation_issue'
+    ? sql`sha256 is not null`
+    : sql`size_bytes <= ${PLATFORM_FILE_MAX_BYTES}`;
 
   // Per-id UPDATE with a guarded WHERE — predicate failure → row count 0 →
   // caller-supplied reason discrimination via a follow-up SELECT.
@@ -186,6 +196,7 @@ export async function linkAttachments(
          and parent_id is null
          and uploaded_by_actor_id = ${input.uploaderActorId}
          and archived_at is null
+         and ${parentPredicate}
        returning id, name, size_bytes, mime_type, uploaded_by_actor_id,
                  storage_key, created_at, linked_at
     `);
@@ -198,8 +209,10 @@ export async function linkAttachments(
         parent_id: string | null;
         uploaded_by_actor_id: string;
         archived_at: Date | null;
+        parent_eligible: boolean;
       }>(sql`
-        select voc_id, comment_id, parent_id, uploaded_by_actor_id, archived_at
+        select voc_id, comment_id, parent_id, uploaded_by_actor_id, archived_at,
+               (${parentPredicate}) as parent_eligible
           from voc.voc_attachments
          where id = ${id}
          limit 1
@@ -216,6 +229,10 @@ export async function linkAttachments(
       }
       if (r.uploaded_by_actor_id !== input.uploaderActorId) {
         throw new LinkAttachmentsRejected(i, id, 'wrong_actor');
+      }
+      if (!r.parent_eligible) {
+        const reason = parentKindSet === 'validation_issue' ? 'no_hash' : 'too_large_for_parent';
+        throw new LinkAttachmentsRejected(i, id, reason);
       }
       // Defensive: predicates not exhausted (shouldn't reach here).
       throw new LinkAttachmentsRejected(i, id, 'not_found');

@@ -136,8 +136,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     bytes: Buffer;
     mimeType: string;
     filename: string;
+    sha256: string | null;
   }): Promise<AttachmentEnvelope> {
-    const { tx, actor, attachmentId, storageKey, bytes, mimeType, filename } = input;
+    const { tx, actor, attachmentId, storageKey, bytes, mimeType, filename, sha256 } = input;
     const row = await insertAttachment(tx, {
       id: attachmentId,
       workspaceId: actor.workspace_id,
@@ -146,6 +147,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       mimeType,
       storageKey,
       uploadedByActorId: actor.actor_id,
+      sha256,
     });
 
     // Audit (same tx, FO ADR-0008). Detail schema rejects `filename`.
@@ -191,6 +193,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     filename: string;
     idempotencyKey: string;
     requestHash: string;
+    sha256?: string;
   }): Promise<{ status: number; body: AttachmentEnvelope; replayed: boolean }> {
     const { actor, bytes, mimeType, filename, idempotencyKey, requestHash } = args;
     const attachmentId = randomUUID();
@@ -218,6 +221,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
             bytes,
             mimeType,
             filename,
+            sha256: args.sha256 ?? null,
           });
           inserted = true;
           return envelope;
@@ -364,7 +368,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   ): Promise<DownloadAttachmentResult> {
     const { actor, id } = input;
 
-    // 1. Fetch attachment metadata.
+    // 1. Fetch active attachment metadata.
     const rows = await deps.db.execute<{
       id: string;
       voc_id: string | null;
@@ -382,6 +386,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
              mime_type, storage_key, uploaded_by_actor_id
         from voc.voc_attachments
        where id = ${id}
+         and archived_at is null
        limit 1
     `);
     const row = rows.rows[0];

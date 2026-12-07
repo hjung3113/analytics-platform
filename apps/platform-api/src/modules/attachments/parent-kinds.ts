@@ -11,7 +11,7 @@ import type { RoleLevel } from '@ap/feature-shared';
 // the second, and its reader is injected by the log-lifecycle module through `AttachmentsServiceDeps.parents`.
 
 /** The closed set of parent kinds (also the DB check `voc_attachments_parent_kind_check`). */
-export const ATTACHMENT_PARENT_KINDS = ['voc', 'validation_round'] as const;
+export const ATTACHMENT_PARENT_KINDS = ['voc', 'validation_round', 'validation_issue'] as const;
 export type AttachmentParentKind = (typeof ATTACHMENT_PARENT_KINDS)[number];
 
 export interface AttachmentActor {
