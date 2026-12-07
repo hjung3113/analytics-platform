@@ -1,11 +1,11 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
 import { WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { bindInlineEditorEscape, type PageExtension } from './usePageExtension';
+import { bindInlineEditorEscape, isInlineEditor, type PageExtension } from './usePageExtension';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { pageInsetX, useCompactPageDensity } from '../pageDensity';
 import { useCollapsePreference } from '../filters/useCollapsePreference';
@@ -46,7 +46,9 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   useLayoutEffect(() => { setBodyHost(document.createElement('div')); }, []);
   const { adopt, captureFocus, restoreFocus, state, setState } = extension;
   const open = state === 'popover';
+  const inlineOpen = isInlineEditor(state);
   const pinned = state === 'pinned';
+  const pinLabel = m(pinned ? 'unpinEditor' : 'pinEditor');
   const adoptBody = useCallback((parent: HTMLDivElement | null) => {
     if (!bodyHost || !parent) return;
     if (bodyHost.parentElement !== parent) {
@@ -79,9 +81,9 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   // The fade shows only while the chip list is cut off at the right edge.
 
   const body = bodyHost ? createPortal(<PageHeadBody notes={notes} extension={<div ref={adopt} />} />, bodyHost) : null;
-  const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => setState(next && !pinned ? 'popover' : 'closed')}>
+  const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => setState(next && !inlineOpen ? 'popover' : 'closed')}>
     <PopoverTrigger asChild><Button ref={popoverTrigger} type="button" variant="secondary" size="toolbar" className="max-w-80 break-keep" title={summaryText}
-      aria-expanded={open || pinned} aria-haspopup={pinned ? false : 'dialog'} {...(pinned ? { 'aria-controls': contentId } : {})}>
+      aria-expanded={open || inlineOpen} aria-haspopup={inlineOpen ? false : 'dialog'} {...(inlineOpen ? { 'aria-controls': contentId } : {})}>
       <span className="shrink-0 font-normal text-text-secondary">{m('workspacePageConditions')}</span>
       <span className="min-w-0 truncate">{summary.map(item => <span key={item.key}>
         <span aria-hidden className="text-text-muted"> · </span><span className="font-normal text-text-secondary">{item.label}</span> <span className="font-medium text-text-primary">{item.value}</span>
@@ -96,10 +98,10 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
       <div ref={adoptBody} />
     </PopoverContent>
     {state === 'closed' && <div hidden ref={adoptBody} />}
-    {!pinned && <div aria-live="polite" className="sr-only">{liveText}</div>}
+    {!inlineOpen && <div aria-live="polite" className="sr-only">{liveText}</div>}
   </Popover>, parameterTarget);
-  const inline = (!parameterTarget || pinned) && <div data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}
-    role={pinned ? 'region' : undefined} aria-label={pinned ? m('workspacePageConditions') : undefined}>
+  const inline = (!parameterTarget || inlineOpen) && <div data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}
+    role={inlineOpen ? 'region' : undefined} aria-label={inlineOpen ? m('workspacePageConditions') : undefined}>
     {collapsed && <div data-page-head-line className="mb-1 flex items-center gap-2 rounded-md border border-border-subtle bg-surface-card px-3 py-1.5 text-xs text-text-secondary">
       <div className="relative flex min-w-0 flex-1">
       <div ref={chips} id={summaryId} title={summaryText} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -119,9 +121,13 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
       </Button>
     </div>}
     {/* Same id and mounted in both states: aria-controls never dangles and the extension keeps its state. */}
-    <div id={contentId} hidden={collapsed} ref={pinned ? node => bindInlineEditorEscape(node, closeInline) : undefined}>
+    <div id={contentId} hidden={collapsed} ref={inlineOpen ? node => bindInlineEditorEscape(node, closeInline) : undefined}>
       <div ref={adoptBody} />
       <div className="flex justify-end">
+        {inlineOpen && <Button type="button" variant="ghost" size="toolbar" title={pinLabel} aria-pressed={pinned}
+          onClick={() => setState(pinned ? 'popover' : 'pinned')}>
+          {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{pinLabel}
+        </Button>}
         <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={closeInline}
           aria-expanded="true" aria-controls={contentId} aria-label={t('pageHeadCollapse')}>
           <ChevronUp className="size-3.5" aria-hidden />{t('collapseShort')}

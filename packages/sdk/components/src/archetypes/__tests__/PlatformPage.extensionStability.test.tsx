@@ -153,7 +153,7 @@ it('keeps contextExtension DOM node, typed input state and focus across registra
   expect(input).toHaveValue('교체 전 입력');
   expect(input).toHaveFocus();
 
-  // Workspace registers late: same input node, typed value, and focus survive into the pinned LineEditor.
+  // Workspace registers late: the inline editor retains the input without pinning.
   await act(async () => {
     mountWorkspace(true);
     await vi.advanceTimersByTimeAsync(0);
@@ -161,6 +161,7 @@ it('keeps contextExtension DOM node, typed input state and focus across registra
   expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
   expect(input.isConnected).toBe(true);
   const lineEditor = screen.getByRole('region', { name: '페이지 조건' });
+  expect.soft(within(lineEditor).queryByRole('button', { name: '편집기 고정', pressed: false })).toBeInTheDocument();
   expect(lineEditor).toBeVisible();
   expect(within(lineEditor).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('교체 전 입력');
@@ -177,6 +178,7 @@ it('keeps contextExtension DOM node, typed input state and focus across registra
   });
   expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
   const headEditor = screen.getByRole('region', { name: '페이지 조건' });
+  expect.soft(within(headEditor).queryByRole('button', { name: '편집기 고정', pressed: false })).toBeInTheDocument();
   expect(headEditor).toBeVisible();
   expect(within(headEditor).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('교체 후 입력');
@@ -328,7 +330,7 @@ function QueryBarWithoutPinnedTarget() {
   </section>;
 }
 
-it('pins below the chip row and keeps input focus when the host omits pinnedTarget', async () => {
+it('retains the unpinned editor below the chip row when the host omits pinnedTarget', async () => {
   const user = userEvent.setup();
   const update = renderExtensionPage(<StatefulExtension />, { workspace: false, contextBar: <QueryBarWithoutPinnedTarget /> });
   openPageEditor();
@@ -338,13 +340,59 @@ it('pins below the chip row and keeps input focus when the host omits pinnedTarg
 
   update(true);
   const chipRow = screen.getByRole('region', { name: '조회 조건' }).querySelector('[data-workspace-query-row]');
-  const pinned = screen.getByRole('region', { name: pageEditorName });
+  const inline = screen.getByRole('region', { name: pageEditorName });
+  expect.soft(within(inline).queryByRole('button', { name: '편집기 고정', pressed: false })).toBeInTheDocument();
   expect(chipRow).toBeInTheDocument();
-  expect(chipRow).not.toContainElement(pinned);
-  expect(chipRow?.nextElementSibling).toContainElement(pinned);
-  expect(within(pinned).getByRole('textbox', { name: '메모' })).toBe(input);
+  expect(chipRow).not.toContainElement(inline);
+  expect(chipRow?.nextElementSibling).toContainElement(inline);
+  expect(within(inline).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('draft');
   expect(input).toHaveFocus();
+});
+
+it.each([true, false])('pins a retained editor only on request (workspace initially %s)', async workspace => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<StatefulExtension />, { workspace });
+  openPageEditor();
+  const input = within(screen.getByRole('dialog', { name: pageEditorName })).getByRole('textbox', { name: '메모' });
+  await user.type(input, 'draft');
+  update(!workspace);
+
+  const inline = screen.getByRole('region', { name: pageEditorName });
+  const pin = within(inline).getByRole('button', { name: '편집기 고정', pressed: false });
+  const disclosure = screen.getByRole('button', { name: /^페이지 조건/ });
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  expect(disclosure).toHaveAttribute('aria-haspopup', 'false');
+  expect(input).toHaveFocus();
+
+  fireEvent.click(pin);
+  expect(within(inline).getByRole('button', { name: '편집기 고정 해제', pressed: true })).toBe(pin);
+  expect(within(inline).getByRole('textbox', { name: '메모' })).toBe(input);
+  expect(input).toHaveValue('draft');
+  expect(input).toHaveFocus();
+
+  await user.keyboard('{Escape}');
+  expect(disclosure).toHaveFocus();
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(disclosure).toHaveAttribute('aria-haspopup', 'dialog');
+  openPageEditor();
+  expect(within(screen.getByRole('dialog', { name: pageEditorName })).getByRole('textbox', { name: '메모' })).toBe(input);
+});
+
+it('closes the retained workspace editor with its close control and reopens a popover', async () => {
+  const user = userEvent.setup();
+  const update = renderExtensionPage(<StatefulExtension />, { workspace: false });
+  openPageEditor();
+  const input = screen.getByRole('textbox', { name: '메모' });
+  await user.type(input, 'draft');
+  update(true);
+
+  const inline = screen.getByRole('region', { name: pageEditorName });
+  await user.click(within(inline).getByRole('button', { name: '닫기' }));
+  expect(input).not.toBeVisible();
+  expect(screen.getByRole('button', { name: /^페이지 조건/ })).toHaveFocus();
+  openPageEditor();
+  expect(within(screen.getByRole('dialog', { name: pageEditorName })).getByRole('textbox', { name: '메모' })).toBe(input);
 });
 
 it('advertises a dialog only when the head disclosure can open a popover', async () => {

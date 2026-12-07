@@ -1,7 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 export type PageExtensionSurface = 'head' | 'inline' | 'flow' | 'line' | 'none';
-export type EditorState = 'closed' | 'popover' | 'pinned';
+export type EditorState = 'closed' | 'popover' | 'retained-inline' | 'pinned';
+
+export function isInlineEditor(state: EditorState) {
+  return state === 'retained-inline' || state === 'pinned';
+}
 
 type Presentation = {
   pageKey: string;
@@ -26,10 +30,9 @@ export function usePageExtension(surface: PageExtensionSurface, pageKey: string,
   if (presentation.pageKey !== pageKey || presentation.enabled !== enabled || surface === 'none' && presentation.surface !== surface) {
     setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false });
   } else if (presentation.surface !== surface) {
-    // An editor in use moves inline so a new popover cannot take focus or Escape from its child layers.
+    // Keep an editor in use inline so a new popover cannot take focus or Escape from its child layers.
     let editor = presentation.editor;
-    if (presentation.touched) editor = 'pinned';
-    else if (editor !== 'closed') editor = 'popover';
+    if (!isInlineEditor(editor) && presentation.touched) editor = 'retained-inline';
     setPresentation({ ...presentation, surface, editor });
   }
 

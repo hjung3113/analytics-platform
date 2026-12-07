@@ -7,7 +7,7 @@ import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExt
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
-import { usePageExtension, type PageExtensionSurface } from './usePageExtension';
+import { isInlineEditor, usePageExtension, type PageExtensionSurface } from './usePageExtension';
 import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
 import { createPortal } from 'react-dom';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
@@ -479,7 +479,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       : <div className={cn(pageInsetX(density === 'compact'), 'pt-3')}><PageHeadBody notes={notes} extension={renderExtension && <div ref={pageExtension.adopt} />} /></div>)}
     {renderExtension && pageExtension.host && createPortal(
       <WorkspacePageFilterSummaryContext.Provider value={contextLineReady ? publishSummary : null}>
-        <PageFilterExpandedContext.Provider value={extensionSurface === 'head' || extensionSurface === 'line' || pageExtension.state === 'pinned'}>
+        <PageFilterExpandedContext.Provider value={extensionSurface === 'head' || extensionSurface === 'line' || isInlineEditor(pageExtension.state)}>
           <TransientOverlayScope active={pageExtension.overlayActive}>
             <div className="contents" onFocusCapture={pageExtension.recordInteraction} onPointerDownCapture={pageExtension.recordInteraction}>{contextExtension}</div>
           </TransientOverlayScope>
