@@ -1,8 +1,8 @@
 # Source
 
-- Source repo: unknown. The first commit (61779e56d) names only the bundle «ui-ux-pro-max-skill»; the sibling `.agents/skills/slides` comes from https://github.com/nextlevelbuilder/ui-ux-pro-max-skill, which is likely but unconfirmed.
-- Commit: unknown
-- License: unknown
-- Copied: 2026-09-17 (61779e56d); moved from `.claude/skills/` with local edits to `SKILL.md` (run-location notes) in 2e46e3b89.
+- Source repo: https://github.com/nextlevelbuilder/ui-ux-pro-max-skill (path `.claude/skills/ui-ux-pro-max`)
+- Commit: a3cceff753ff78e86908584bf1c36e4fbfb4365b (`main`, after tag v2.15.0)
+- License: MIT (`LICENSE`, copied from the repo root)
+- Copied: 2026-12-08
 
-This copy is locally modified. Replace the unknown fields when the owner confirms the source; on a refresh, re-vendor from upstream and re-apply the local edits.
+Local edits, re-applied on every refresh: `SKILL.md` §Running the search tool gains the repo path of this skill, the note that no Claude-specific environment variable is needed, and the rule that this repository does not use the `--design-system --persist` generator (the design standard is `DESIGN.md` and the SDK tokens). Refresh by copying the upstream skill folder over this one, then re-applying these edits.
