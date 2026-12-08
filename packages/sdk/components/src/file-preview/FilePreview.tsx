@@ -1,4 +1,4 @@
-import { useMessages } from '@ap/kernel';
+import { formatFileSize, useMessages } from '@ap/kernel';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -18,14 +18,6 @@ export interface FilePreviewProps {
   fetchWindow: FilePreviewFetch;
   rowPicking?: { maxRows: number; onCite: (range: FilePreviewRange) => void };
   initialRange?: FilePreviewInitialRange;
-}
-
-const BYTES_PER_KIB = 1024;
-function formatFileSize(bytes: number): string {
-  if (bytes < BYTES_PER_KIB) return `${bytes} B`;
-  const kib = bytes / BYTES_PER_KIB;
-  if (kib < BYTES_PER_KIB) return `${Number(kib.toFixed(1))} KB`;
-  return `${Number((kib / BYTES_PER_KIB).toFixed(1))} MB`;
 }
 
 function encodingLabel(encoding: (typeof PREVIEW_ENCODINGS)[number]) {

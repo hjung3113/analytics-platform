@@ -3,7 +3,10 @@ import { isPreviewDelimiter, type FilePreviewWindow } from './usePreviewWindows'
 type SourceRows = { rowFrom: number; rowTo: number };
 type PreviewDelimiter = NonNullable<FilePreviewWindow['delimiter']>;
 
-/** The interpretation and inclusive source row bounds to store in a reference. */
+/**
+ * The interpretation and inclusive source row bounds to store in a reference. Same fields and meaning as `RowReference`
+ * in `packages/feature/shared/src/row-reference.ts` (the stored citation); the SDK cannot import a feature package.
+ */
 export type FilePreviewRange = SourceRows & (
   | { sheet: string; delimiter: null }
   | { sheet: null; delimiter: PreviewDelimiter }
