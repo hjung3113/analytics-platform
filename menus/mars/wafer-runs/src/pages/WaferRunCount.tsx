@@ -9,9 +9,9 @@ function byRuns<T extends { runs: RunCount }>(rows: readonly T[]): T[] {
   return [...rows].sort((a, b) => (b.runs ?? -1) - (a.runs ?? -1));
 }
 
-function RunBars({ chartId, title, points, onDrill, rowLabels }: {
+function RunBars({ chartId, title, points, onDrill, rowLabels, allEmptyLabel }: {
   chartId: string; title: string; points: [string, RunCount][]; onDrill?: (category: string) => void;
-  rowLabels?: AnalysisChartHorizontalOptions['rowLabels'];
+  rowLabels?: AnalysisChartHorizontalOptions['rowLabels']; allEmptyLabel?: string;
 }) {
   const { lang } = useI18n();
   const m = useMessages(MESSAGES);
@@ -19,7 +19,7 @@ function RunBars({ chartId, title, points, onDrill, rowLabels }: {
   return <AnalysisChartFrame
     chartId={chartId} title={title} description={m('description')} series={series} unit={m('unit')}
     valueFormat={value => formatNumber(value, lang)} xType="category" orientation="horizontal"
-    horizontal={{ rowLabelWidth: 'auto', emptyCategoryLabel: m('unmeasured'), rowLabels }} allEmptyLabel={m('allUnmeasured')}
+    horizontal={{ rowLabelWidth: 'auto', emptyCategoryLabel: m('unmeasured'), rowLabels }} allEmptyLabel={allEmptyLabel}
     canApplyRange={false} reaggregation="none"
     pointActivation={onDrill ? { on: 'dblclick', onActivate: point => onDrill(point.x) } : undefined} />;
 }
@@ -48,7 +48,7 @@ export default function WaferRunCountScreen() {
           if (!data.found) return null;
           const modules = new Map(data.rows.map(row => [row.moduleId, row]));
           return <RunBars chartId="wafer-runs-modules" title={m('modulesTitle', { equipment: data.equipmentId })}
-            points={byRuns(data.rows).map(row => [row.moduleId, row.runs])}
+            points={byRuns(data.rows).map(row => [row.moduleId, row.runs])} allEmptyLabel={m('allUnmeasured')}
             rowLabels={{ name: m('runsAndShare'), text: category => {
               const row = modules.get(category);
               if (!row) return undefined;

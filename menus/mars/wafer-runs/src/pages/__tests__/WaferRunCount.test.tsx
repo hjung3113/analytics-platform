@@ -46,6 +46,22 @@ it('replaces the plot with the all-unmeasured notice when every Module is unmeas
   }));
 });
 
+it('keeps the equipment chart at depth 1 when every equipment is unmeasured', () => {
+  const drill = vi.spyOn(kernel, 'useDrill').mockReturnValue({ levels: [] } as unknown as ReturnType<typeof kernel.useDrill>);
+  const query = vi.spyOn(kernel, 'useMenuQuery').mockReturnValue({ response: {
+    outcome: 'ok', data: { rows: [{ equipmentId: 'FIXTURE01', runs: null }, { equipmentId: 'FIXTURE02', runs: null }] },
+  } } as ReturnType<typeof kernel.useMenuQuery>);
+  try {
+    renderToStaticMarkup(<WaferRunCountScreen />);
+    const props = captured.mock.lastCall?.[0] as AnalysisChartFrameProps;
+    expect(props.chartId).toBe('wafer-runs-equipment');
+    expect(props.allEmptyLabel).toBeUndefined();
+  } finally {
+    drill.mockRestore();
+    query.mockRestore();
+  }
+});
+
 it('puts measured, unmeasured and zero-total text on the Module bars without a second table', () => {
   const query = vi.spyOn(kernel, 'useMenuQuery').mockReturnValue({ response: {
     outcome: 'ok', data: { found: true, equipmentId: 'FIXTURE01', rows: [

@@ -112,3 +112,25 @@ it('bounds an oversized bar-end label to a narrow chart', () => {
   expect(gridRight(option)).toBeLessThan(320);
   expect(option.series).toContainEqual(expect.objectContaining({ label: expect.objectContaining({ overflow: 'truncate' }) }));
 });
+
+function grid({ grid: value }: ReturnType<typeof build>) {
+  if (typeof value !== 'object' || value === null || !('left' in value) || !('right' in value)) throw new Error('Expected a chart grid with both gutters');
+  return { left: Number(value.left), right: Number(value.right) };
+}
+const longEndLabel = { name: 'Runs and share', byCategory: new Map([['R1', 'Long text']]) };
+
+it('gives the grouped row columns and the minimum plot their room before a long bar-end label (#3771)', () => {
+  setChartTextMeasurer(text => (text === 'Long text' ? 1000 : 40));
+  const rowGroups = { header: 'Tool', byCategory: new Map(['R1', 'R2', 'R3', 'R4'].map(row => [row, { group: 'GROUP-A' }])) };
+  const option = build({ stacked: false, valueLabels: undefined, chartWidth: 320, rowGroups, rowLabels: longEndLabel });
+  const { left, right } = grid(option);
+  expect(left + right).toBeLessThanOrEqual(320);
+  expect(320 - left - right, 'the plot keeps its minimum width').toBeGreaterThanOrEqual(32);
+});
+
+it('fits both gutters of a fixed-pitch chart with a bar-end label into a narrow chart (#3771)', () => {
+  setChartTextMeasurer(() => 1000);
+  const option = build({ stacked: false, valueLabels: undefined, chartWidth: 150, rowLabelWidth: 140, rowLabels: longEndLabel });
+  const { left, right } = grid(option);
+  expect(left + right).toBeLessThanOrEqual(150);
+});

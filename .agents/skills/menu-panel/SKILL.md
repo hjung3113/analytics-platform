@@ -11,8 +11,8 @@ Most shortages end as an **option** on a piece that exists: in HW Time, nearly e
 
 ## 0. Entry and return
 
-1. Note the **return stage**: the stage the person was in when the shortage appeared (3 from `menu-dev`, or 4–7 when it surfaced later).
-2. Coming from a later stage, first write the shortage under the spec's `## P.` as `- 열린 결정: <shortage at prop level> — <decision owner>`. `menu:status` then points at P until it is closed, so another session resumes here.
+1. Find the **return stage**: the stage the person was in when the shortage appeared (3 from `menu-dev`, or 4–7 when it surfaced later). Resuming P in a new session, read it from the open shortage's line (next item); the session that found it may be gone.
+2. Write the shortage under the spec's `## P.` before anything else, as `- 열린 결정: <shortage at prop level> — <decision owner> · 복귀 단계 <n>`. `menu:status` then points at P until it is closed, so another session resumes here and knows where to return.
 3. Status line to the person: `패널 만들기 — <shortage>, 돌아갈 단계 <n>`.
 
 ## 1. Prefill — is it really missing?
@@ -30,7 +30,10 @@ Ask each as: the question in one sentence, 2–3 options, your recommendation fi
 1. **Where** (P): SDK or menu. The test is domain knowledge, not consumer count ([ADR-0052](../../../docs/adr/0052-rich-content-stays-in-the-sdk.md)): a piece that names no menu, endpoint field or domain noun from [`GLOSSARY.md`](../../../GLOSSARY.md) goes to the SDK even with one consumer. A piece that needs domain knowledge stays in `menus/<system>/<group>/src/`; it is promoted only after 2–3 menus repeat it ([`platform-ui-contract.md`](../../../docs/contract/platform-ui-contract.md) §24 scope).
 2. **Option or new piece** (P): prefer an option on the piece that already draws this. A new piece only when no existing piece owns the job.
 3. **Declaration API** (P): draft it and show it — name, type, doc comment, what absent means. The menu declares what differs (labels, levels, gesture); the SDK acts ([ADR-0063](../../../docs/adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md)). Absent = today's behaviour, so existing consumers are untouched. Text the piece shows gets an accessible name. A limit the SDK imposes needs a reason the contract states (security, data integrity, accessibility).
-4. **Owner gate** (P): root [`AGENTS.md`](../../../AGENTS.md) §UI. Test A (a new visual component exported from `@ap/ui` or `@ap/components`, a new token family) or test B (a public prop or default menus must adapt to) → the owner picks from a prototype first; write `- 열린 결정:` and stop here until answered. An additive option with an unchanged default passes neither; say so in one line.
+4. **Owner gates** (P), two separate checks; both rules live in root [`AGENTS.md`](../../../AGENTS.md) §UI and [`PROFILE.md`](../../conductor/PROFILE.md) §Owner gates, so cite them, do not restate them:
+   - The piece: test A or B → the owner picks from a prototype first. An additive option with an unchanged default passes neither; say so in one line.
+   - The menu: adopting the piece changes how a product menu presents its information (which panels, what shows on or beside a chart, density) → the menu look gate: 2–3 variants and the owner's pick before step 4. A sample menu follows whoever owns its scope (the lead may exempt it); record who exempted it.
+   - Either gate open → keep the `- 열린 결정:` line, name the owner as decision owner, and stop here until answered.
 5. **Revert note** (P): one line — what removing it takes (the option and its consumers) and whether anything stored or linkable (URL keys, saved views) depends on it.
 
 ## 3. Build — tests first
@@ -50,4 +53,4 @@ Replace the workaround with the piece. A workaround decision gets `  - supersede
 
 1. Under `## P.`, one decision per shortage: `- **P<n>** <where> · <option or new piece> · <API in one line> · <gate result> · 되돌리기: <revert note>`, with its source and `이유:` lines. Delete the `- 열린 결정:` line it answers.
 2. `pnpm -s menu:status <spec>` exits 0 and no longer names P (unless another shortage is open).
-3. Tell the person the stage to go back to (step 0) and continue there with [`menu-dev`](../menu-dev/SKILL.md).
+3. Tell the person the stage to go back to (the `복귀 단계` of the line you deleted) and continue there with [`menu-dev`](../menu-dev/SKILL.md).

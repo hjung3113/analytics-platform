@@ -214,6 +214,8 @@ export type ChartOptionInput = {
   /** Read hover-only metadata from the current Frame by series ID or category key. */
   tooltipSeriesUnit?: (seriesId: string) => string | undefined;
   tooltipRowName?: (category: string) => string | undefined;
+  /** Plain `name: text` tooltip line of a declared row label (`horizontal.rowLabels`); the Frame passes a live reader. */
+  tooltipRowLabel?: (category: string) => string | undefined;
   /** Item mode resolves the installed option's raw index to a point before reading its live metadata. */
   itemTooltipText?: (seriesId: string, x: string, value: number) => { category: string; detail: string } | undefined;
   /** Axis mode reads membership from the current projection even when the installed drawing is retained. */
@@ -494,12 +496,19 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const baseGridRight = GRID_RIGHT + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
   const anchorRoom = TOTAL_GAP + ROW_LABEL_ANCHOR_SIZE;
   const fullLabelWidth = rowLabelFont ? Math.ceil(rowLabelData.reduce((max, { text }) => Math.max(max, measureChartText(text, rowLabelFont)), 0)) : 0;
-  // Preserve room for the plot in narrow panels. The tooltip and export retain text that the canvas ellipsizes.
-  const labelWidthBudget = Math.max(0, i.chartWidth - baseGridRight - (groups ? 52 : categoryRoom) - MIN_PLOT_WIDTH - anchorRoom);
+  // The row identity columns on the left and the minimum plot come first; the bar-end text takes what is left (#3771).
+  // The tooltip and export retain text that the canvas ellipsizes.
+  const leftNeed = !rowLabelFont ? 0 : groups
+    ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight: Math.min(baseGridRight, Math.max(0, i.chartWidth)) }, { label: axisLabel, font: measuredAxisFont!, active }).gutter
+    : categoryRoom;
+  const labelWidthBudget = Math.max(0, i.chartWidth - baseGridRight - leftNeed - MIN_PLOT_WIDTH - anchorRoom);
   const labelWidthOnCanvas = Math.min(fullLabelWidth, labelWidthBudget);
   const rawGridRight = baseGridRight + (labelWidthOnCanvas > 0 ? labelWidthOnCanvas + anchorRoom : 0);
   // Shrink the right totals gutter first when the chart cannot hold it, so `grid.left + grid.right <= chartWidth` holds at any width (#3470).
   const gridRight = groups ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
+  // With declared bar-end text a fixed-pitch row column also gives way, so both gutters fit the chart (#3771). Without it, as before.
+  const pitchGutter = rowLabelFont && horizontal && i.rowPitch !== undefined && !groups
+    ? Math.min(rowGutter, Math.max(0, Math.floor(i.chartWidth - gridRight))) : rowGutter;
   // The label columns fit what is left of the chart (#3470); a chart wide enough for both keeps them whole.
   const groupLayout = groups ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight }, { label: axisLabel, font: measuredAxisFont!, active }) : undefined;
   const xValue = (x: string) => (xType === 'time' ? toMs(x) : x);
@@ -509,7 +518,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const units = xType === 'time' ? i.timeExtent : categories.length;
   const pxPerUnit = units > 0 ? plotWidth / (units * zoomed) : 0;
   // A narrow plot (a 400px drawer) cannot hold five numeric ticks: fewer ticks, and any that still touch are dropped; a wide plot keeps ECharts' defaults instead of printing `1,0002,000`.
-  const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - (groupLayout?.gutter ?? categoryRoom) - gridRight;
+  const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - (groupLayout?.gutter ?? (i.rowPitch !== undefined ? pitchGutter : categoryRoom)) - gridRight;
   const valueAxisTicks = fittedValueAxisTicks(gridPlotWidth);
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
   const areas = [
@@ -554,7 +563,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     label: { show: true, position: 'right', distance: TOTAL_GAP, color: palette.totalText, ...rowLabelFont,
       ...(labelWidthOnCanvas < fullLabelWidth ? { width: labelWidthOnCanvas, overflow: 'truncate', ellipsis: '…' } : {}),
     },
-    data: rowLabelData.map(({ category, end, text }) => ({ value: [end, category], label: { formatter: () => text } })),
+    // `text` is data as well as the formatter's result: a declared panel holds an equal drawing, and functions compare equal (#3771).
+    data: rowLabelData.map(({ category, end, text }) => ({ value: [end, category], text, label: { formatter: () => text } })),
   } : undefined;
   const plotEmptyLabels = emptyLabels && barEndLabelSeries
     ? new Map([...emptyLabels].filter(([category]) => !i.rowLabels?.byCategory.has(category)))
@@ -566,9 +576,14 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   } : undefined;
   type TooltipPoint = { seriesId?: string; seriesIndex?: number; name?: string; dataIndex?: number; value?: unknown; marker?: string; axisValueLabel?: string };
   function tooltipRowLabel(category: string | undefined) {
-    if (!i.rowLabels || category === undefined) return undefined;
-    const text = i.rowLabels.byCategory.get(category);
-    return text === undefined ? undefined : escapeHtml(`${i.rowLabels.name}: ${text}`);
+    if (category === undefined) return undefined;
+    // The Frame passes a live reader: the tooltip formatter outlives a held drawing whose labels changed (#3771).
+    if (i.tooltipRowLabel) {
+      const line = i.tooltipRowLabel(category);
+      return line === undefined ? undefined : escapeHtml(line);
+    }
+    const text = i.rowLabels?.byCategory.get(category);
+    return text === undefined ? undefined : escapeHtml(`${i.rowLabels!.name}: ${text}`);
   }
   function itemTooltip(p: TooltipPoint) {
     const series = i.displayed.find(series => series.id === p.seriesId);
@@ -679,7 +694,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   };
   const option = {
     // Row-pitch mode: no containLabel, so the category band is exactly height - top - bottom = rows × pitch and row i starts at top + i × pitch (the reveal maths relies on it).
-    grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false } : horizontal && i.rowPitch !== undefined ? { left: rowGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false }
+    grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false } : horizontal && i.rowPitch !== undefined ? { left: pitchGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false }
       : { left: GRID_LEFT, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : {}) },
     ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: GRID_TOP, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
     tooltip: i.itemTooltipText ? {
@@ -707,7 +722,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         splitLine: theme.splitLine, ...valueAxisTicks } : timeBuckets
       ? { type: 'time', axisLine: theme.axisLine, splitLine: { show: false }, ...timeAxisTicks(timeBuckets, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: theme.axisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
-    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(rowGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName)] : valueAxis,
+    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(pitchGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: !i.brushMode }],
     // A rowPitch chart is updated in place (`dataZoom: []` merges, #3669), and an update empties the series first, so its bars are drawn
@@ -820,7 +835,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       {
         id: helperSeriesId('__overlay', takenSeriesIds), type: 'line', data: [], silent: true, symbol: 'none',
         markArea: { silent: true, data: [...areas, ...(references.markArea?.data ?? [])] },
-        markLine: lanes ? laneMarkLine(lanes, theme, i.chartWidth - (groupLayout?.gutter ?? (i.rowPitch !== undefined ? rowGutter : 52)) - gridRight)
+        markLine: lanes ? laneMarkLine(lanes, theme, i.chartWidth - (groupLayout?.gutter ?? (i.rowPitch !== undefined ? pitchGutter : 52)) - gridRight)
           : references.markLine,
       },
     ],
