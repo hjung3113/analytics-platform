@@ -1,6 +1,6 @@
 import { emptyGlobal, projectContext } from '@ap/contracts';
 import type { ApiResponse, EndpointSpec, GlobalContext } from '@ap/contracts';
-import { nextCorrelation, requiredContextProblem, serve, type MockResponseMetadata } from '../server';
+import { nextCorrelation, requiredContextProblem, serve, type EndpointOutcome, type MockResponseMetadata } from '../server';
 import { contextShapeError } from '../access/context-validation';
 import type { Equipment, RoleId } from '../world';
 
@@ -88,7 +88,7 @@ export async function serveEndpoint(
   endpoints: ReadonlyMap<string, AnyMockEndpoint>,
   req: unknown,
   signal?: AbortSignal,
-  opts?: { role?: RoleId; latency?: number },
+  opts?: { role?: RoleId; latency?: number; endpointOutcomes?: ReadonlyMap<string, EndpointOutcome> },
 ): Promise<ApiResponse<unknown>> {
   if (!isPlainObject(req)) return requestError('request must be a plain object');
 
@@ -154,6 +154,8 @@ export async function serveEndpoint(
     const invalid = endpoint.validate?.({ context: global, params: req.params });
     if (invalid) return requestError(invalid);
     return await serve({
+      endpointId: endpoint.spec.id,
+      endpointOutcome: opts?.endpointOutcomes?.get(endpoint.spec.id),
       permission: endpoint.spec.permission,
       extraPermissions: endpoint.requires ? [endpoint.requires] : undefined,
       kinds: [...endpoint.spec.kinds],
