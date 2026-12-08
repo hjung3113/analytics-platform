@@ -1,0 +1,27 @@
+{
+  "template": "options",
+  "stage": 2,
+  "step": "data-contract",
+  "decision": "D3",
+  "title": "집계를 누가 하나",
+  "question": "설비별 가동률을 서버가 계산해 줄지, 화면이 원자료를 받아 다시 묶을지 고르세요.",
+  "recommended": "server",
+  "options": [
+    {
+      "id": "server",
+      "label": "서버가 계산",
+      "summary": "엔드포인트가 설비별 값을 돌려준다.",
+      "pros": ["화면과 내보내기가 같은 값", "행 수 제한 안에 들어감"],
+      "cons": ["새 묶음 기준은 서버 변경"],
+      "effect": "3단계 패널은 queryInputs만 바뀌면 다시 조회"
+    },
+    {
+      "id": "client",
+      "label": "화면이 다시 묶음",
+      "summary": "원자료 행을 받아 화면에서 묶는다.",
+      "pros": ["묶음 기준을 화면에서 바로 바꿈"],
+      "cons": ["too_large에 자주 걸림", "표본이면 전체와 다름"],
+      "effect": "2단계에 maxRows와 표본 표시가 추가됨"
+    }
+  ]
+}
