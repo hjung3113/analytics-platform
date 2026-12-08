@@ -17,6 +17,14 @@ export function useScopeAccessRequest(): AccessRequestSlot | null {
 }
 
 /**
+ * The app's request slot for a capability request (a menu's own permission denial, L-03 #3764): the slot whatever the session's Scope
+ * data, since the target is a permission, not a site. Null when the app injects none. Site and room places use `useScopeAccessRequest`.
+ */
+export function useAccessRequestSlot(): AccessRequestSlot | null {
+  return useHostPlatformOptional()?.slots.accessRequest ?? null;
+}
+
+/**
  * The request target of a room place in a partially granted site: the first chosen room the user does not hold
  * (a deep-linked room, for example) → `site_room`; otherwise the site, and the dialog's candidates read lists the rooms.
  * Room names come only from the field's own values: the shell never derives one (ADR-0154 decision 5).

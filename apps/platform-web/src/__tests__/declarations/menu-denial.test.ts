@@ -8,6 +8,8 @@ describe('menu denial requests', () => {
     ['eqv-studio', 'eqv-studio:view', 'eqv.view'],
     ['eqv-onboarding', 'eqv-studio:view', 'eqv.view'],
     ['log-knowledge-catalog', 'knowledge:catalog-manage', 'knowledge.catalog.manage'],
+    // L-03: open to everyone (#252); the declaration feeds its own denial card's request.
+    ['log-my-queue', 'platform:view', 'lifecycle.item.decide'],
   ])('requests the capability behind %s', (id, permission, capability) => {
     const menu = registry.menuById(id);
     expect(menu).toMatchObject({

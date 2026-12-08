@@ -103,6 +103,8 @@ Decided (#1448, [ADR-0118](../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md
 
 `description`을 생략하면 카드가 상태에 맞는 설명을 표시한다. `pending`은 «검토 중» 배지 없이 본문으로 알리며, 본문에 `role="status"`를 둔다. 페이지 게이트는 `headingLevel={2}`와 `announceBody`를 쓰며 버튼은 알림 영역 밖에 둔다. 요청 대상과 제출 자격은 소비자와 서버가 판정한다. 카드는 조회·권한 판정·신청을 실행하지 않는다. 요약과 감사 메타데이터에는 기존 `summary`, `decisionId`, `evaluatedRelative` props를 쓴다.
 
+메뉴가 자기 화면 안에서 권한 거부를 그릴 때는 공개 훅 `useAccessRequestSlot()`(앱이 꽂은 요청 슬롯, 없으면 `null`)과 `AccessRequestEntry`에 `{ kind: 'permission', permission }` 대상을 주어 셸 메뉴 거부와 같은 «권한 요청»(원래 주소 포함)과 «홈으로»를 둔다(L-03, #3764). Site·room 자리는 `useScopeAccessRequest()`를 쓰며, 이 훅은 세션에 Scope 요청 데이터(`requestableScopes`)가 있을 때만 슬롯을 준다.
+
 #2640의 `useAccessRequestState`(`@ap/components`)는 메뉴·Scope 게이트와 기능의 페이지 링크형 요청 입구에 같은 확인 상태와 문구를 제공한다. 기능 다리는 이 훅을 기능 화면에 전달한다. 확인 중에는 요청 버튼을 포커스할 수 있지만 실행할 수 없고 `aria-busy`를 붙인다. 각 대상의 확인은 최대 8초이며, 실패하면 상태를 알리고 다시 읽을 수 있을 때 «다시 시도»를 표시한다. 메뉴와 Scope 슬롯은 원본 확인 상태, 재시도 함수, 세션·대상을 담은 `readKey`를 넘긴다. `useAccessRequestRead`가 제한 시간과 재시도를 한 곳에서 관리하고, 대상이 바뀌면 새로 시작한다. 확인이나 재시도 중 포커스한 버튼이 사라지면 남은 동작이나 페이지로 포커스를 옮긴다.
 
 ### UI Primitive

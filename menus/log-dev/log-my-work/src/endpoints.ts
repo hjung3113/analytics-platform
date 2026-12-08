@@ -8,6 +8,9 @@ export type VfReviewKind = 'defect_candidate' | 'review_candidate';
 export type VfReviewState = 'decidable' | 'hold' | 'missing';
 export type VfWaitingReason = 'undecided' | 'binding_changed';
 
+/** The queue menu's permission: open to every signed-in user (#252); its denial card requests the menu's declared capability (L-03). */
+export const MY_QUEUE_PERMISSION = 'platform:view' as const;
+
 /** Extra human-session capability required by the server handler on top of `platform:view` (ADR-0181 decision 7). */
 export const VF_ITEM_DECIDE_PERMISSION = menuPermission('lifecycle:item-decide');
 
@@ -55,7 +58,7 @@ export type VfMyQueueResponse = {
 export const vfMyQueue = defineEndpoint<VfMyQueueParams, VfMyQueueResponse>({
   id: 'logLifecycle.vfMyQueue',
   menuId: 'log-my-queue',
-  permission: 'platform:view',
+  permission: MY_QUEUE_PERMISSION,
   requiresScope: false,
   context: {},
   kinds: [],

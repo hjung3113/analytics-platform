@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, Clock3, Inbox, LockKeyhole } from 'lucide-react';
-import { PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
+import { AlertTriangle, Clock3, Inbox } from 'lucide-react';
+import { AccessRequestEntry, PlatformDataTable, PlatformPage, StateMessage, useAccessRequestSlot, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
   PlatformLink,
   useI18n,
@@ -14,6 +14,7 @@ import {
 import {
   Button,
   Callout,
+  PermissionBlockedPanel,
   Select,
   SelectContent,
   SelectItem,
@@ -23,6 +24,7 @@ import {
 } from '@ap/ui';
 import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../messages';
 import {
+  MY_QUEUE_PERMISSION,
   vfMyQueue,
   VF_MY_QUEUE_ORDERS,
   type VfMyQueueOrder,
@@ -268,11 +270,7 @@ export default function MyQueuePage(_props: PageProps) {
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
       {list.status === 'denied' ? (
-        <StateMessage
-          icon={<LockKeyhole className="size-4" aria-hidden />}
-          title={m('deniedTitle')}
-          body={m('deniedBody')}
-        />
+        <DeniedNotice />
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
           {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
@@ -282,4 +280,31 @@ export default function MyQueuePage(_props: PageProps) {
       {vfItem.view}
     </PlatformPage>
   );
+}
+
+/**
+ * The denial as the shell draws a menu denial (L-03, #3764): the same card, «권한 요청» and «홈으로». The request names this menu, so the
+ * app fills it from the menu's `requiredCapability` declaration (the decide capability) and carries this screen's address. Without the app's request slot the card keeps the wording that names the permission to ask for.
+ */
+function DeniedNotice() {
+  const { lang, t } = useI18n();
+  const m = useMessages(messages);
+  const { registry, resolveLink } = usePlatform();
+  const slot = useAccessRequestSlot();
+  const home = registry.platformHome ? resolveLink(registry.platformHome.id) : null;
+  const exit = home?.allowed
+    ? <Button asChild size="sm" variant="secondary"><PlatformLink href={home.href}>{t('goToHome')}</PlatformLink></Button>
+    : null;
+  const card = { layout: 'card', headingLevel: 2, announceBody: true, lang, category: m('deniedTitle'), exitAction: exit } as const;
+  if (!slot) return <PermissionBlockedPanel {...card} state="blocked_not_requestable" description={m('deniedBody')} requestStatus="not-requestable" />;
+  return <AccessRequestEntry slot={slot} emphasis="primary" target={{ kind: 'permission', permission: MY_QUEUE_PERMISSION }}
+    renderPendingAction={href => href === null ? null : <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>{t('accessRequestViewMine')}</PlatformLink></Button>}>
+    {(state, action) => {
+      const unavailable = state.requestHref === null && !state.pending;
+      return <PermissionBlockedPanel {...card} state={unavailable ? 'blocked_not_requestable' : 'request_access'}
+        description={state.pending ? undefined : m('deniedBody')} missing={state.missing} requiredRole={state.requiredRole}
+        requestStatus={unavailable ? 'not-requestable' : state.pending ? 'pending' : 'none'}
+        requestAction={unavailable ? null : action} />;
+    }}
+  </AccessRequestEntry>;
 }

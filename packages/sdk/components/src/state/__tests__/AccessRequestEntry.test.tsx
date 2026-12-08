@@ -9,7 +9,7 @@ import { Dialog as UiDialog, DialogContent, DialogDescription, DialogTitle } fro
 import { PlatformPage } from '../../archetypes/PlatformPage';
 import { QueryView } from '../../StateView';
 import { useRegisterContextEditorFocus } from '../../filters/QueryBarStatus';
-import { scopeRequestTarget } from '../AccessRequestEntry';
+import { scopeRequestTarget, useAccessRequestSlot } from '../AccessRequestEntry';
 
 // Synthetic site and room names only (ADR-0151).
 const registry = createRegistry({
@@ -69,6 +69,27 @@ describe('scopeRequestTarget: the room place target (ADR-0154 decision 5: room n
     ['the first ungranted room of several', ['RB5', 'RB4'], { kind: 'site_room', site: 'SITE-B', room: 'RB5' }],
   ] as const)('%s', (_, roomNames, expected) => {
     expect(scopeRequestTarget('SITE-B', roomNames === null ? null : [...roomNames], ['RB1', 'RB2'])).toEqual(expected);
+  });
+});
+
+// L-03 (#3764): a menu's own permission denial asks for a capability, not a site, so it needs the app's slot whatever the session's Scope data.
+describe('useAccessRequestSlot: the app request slot for a menu', () => {
+  let seen: AccessRequestSlot | null | undefined;
+  function Probe() { seen = useAccessRequestSlot(); return null; }
+  const renderProbe = (session: Session, slot?: AccessRequestSlot) => render(<I18nProvider><PlatformProvider adapter={adapterFor(session, forbiddenCheck)} registry={registry} slots={slot ? { accessRequest: slot } : undefined}><Probe /></PlatformProvider></I18nProvider>);
+  beforeEach(() => { seen = undefined; });
+
+  it.each([
+    ['a session from the grant table', requestable()],
+    ['a session without Scope request data', testSession(['platform:view'])],
+  ])('returns the app slot for %s', (_, session) => {
+    renderProbe(session, fakeSlot);
+    expect(seen).toBe(fakeSlot);
+  });
+
+  it('returns null when the app injects no slot', () => {
+    renderProbe(requestable());
+    expect(seen).toBeNull();
   });
 });
 
