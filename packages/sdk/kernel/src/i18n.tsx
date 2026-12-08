@@ -130,6 +130,7 @@ const dict = {
   serverDetail: { ko: '서버 세부', en: 'Server detail' },
   technicalInfo: { ko: '기술 정보', en: 'Technical info' },
   askAccessOwner: { ko: '관리자에게 요청하세요.', en: 'Ask the person who grants access.' },
+  askAdministratorToChangeRole: { ko: '이 화면은 권한 요청으로 열 수 없습니다. 역할 변경은 관리자에게 문의하세요.', en: 'This screen cannot be opened with an access request. Ask an administrator to change your role.' },
   sharedOutcomeRegion: { ko: '위젯 상태 요약', en: 'Widget state summary' },
   sharedOutcomeSummary: { ko: '위젯 {count}개가 같은 이유로 열리지 않았습니다.', en: '{count} widgets could not open for the same reason.' },
   sharedOutcomeNotice: { ko: '위 안내 참고', en: 'See the notice above' },

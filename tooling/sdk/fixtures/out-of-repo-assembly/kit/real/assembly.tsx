@@ -1,4 +1,4 @@
-import type { CreateHostAssembly, HostAssemblyOutcome } from '@ap/app-host';
+import type { CreateHostAssembly, HostAssemblyInput, HostAssemblyOutcome } from '@ap/app-host';
 import { type HttpAdapterOptions, bootstrapHttpAdapter } from '@ap/http-adapter';
 import { Alert, AlertDescription, AlertTitle, Button } from '@ap/ui';
 
@@ -41,9 +41,14 @@ function BootstrapFailure({
 }
 
 /** The kit has no legacy local saved views to import; it uses the bootstrap's server store directly. */
-export function createRealAssembly({ where = () => window.location, ...options }: Options = {}): () => Promise<HostAssemblyOutcome> {
-  return async () => {
-    const result = await bootstrapHttpAdapter({ ...options, onSessionLost: () => window.location.replace(loginHref(where())) });
+export function createRealAssembly({ where = () => window.location, ...options }: Options = {}): (input?: Pick<HostAssemblyInput, 'retireApp'>) => Promise<HostAssemblyOutcome> {
+  return async ({ retireApp } = {}) => {
+    const onSessionLost = () => {
+      const destination = loginHref(where());
+      retireApp?.();
+      window.location.replace(destination);
+    };
+    const result = await bootstrapHttpAdapter({ ...options, onSessionLost });
     if (result.kind === 'ready') return { adapter: result.adapter, topBarTools: null, serverPreferences: true, savedViews: result.store };
     if (result.kind === 'login') return { redirect: loginHref(where()) };
     return {

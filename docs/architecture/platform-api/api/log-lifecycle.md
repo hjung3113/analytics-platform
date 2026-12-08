@@ -184,7 +184,7 @@ No other personal data (a person's name, a phone number) is detected; it stays t
 
 #### File preview (#3807 c1)
 
-`logLifecycle.issueAttachmentPreview` reads one window of a linked text file on the server (no route of its own: the Attachments preview, ATT-14). It takes the gate of the other issue reads (human session, `platform:view`). Params are the contract's `attachmentPreviewRequestSchema` (`attachmentId`, `from`, `limit` 1–500, `encoding?` `utf-8` | `cp949` | `utf-8-bom`, `delimiter?` `comma` | `tab` | `none`, `sheet?`, `resume?`) plus `issueId`; both ids must be UUIDs. Any other key or value is `outcome: error`.
+`logLifecycle.issueAttachmentPreview` reads one window of a linked text file or XLSX worksheet on the server (no route of its own: the Attachments preview, ATT-14). It takes the gate of the other issue reads (human session, `platform:view`). Params are the contract's `attachmentPreviewRequestSchema` (`attachmentId`, `from`, `limit` 1–500, `encoding?` `utf-8` | `cp949` | `utf-8-bom`, `delimiter?` `comma` | `tab` | `none`, `sheet?`, `resume?`) plus `issueId`; both ids must be UUIDs. Any other key or value is `outcome: error`.
 
 | Case | Answer |
 | --- | --- |
@@ -192,7 +192,10 @@ No other personal data (a person's name, a phone number) is detected; it stays t
 | Unknown file or issue, an unlinked upload, a file of another issue or workspace, a deleted (archived) file | `ok`, `data: null`, `message: 'preview.not_found'` (a missing target reads as on every lifecycle read; the message is the contract's code); nothing is written |
 | The actor may not read the issue (the download rule of the same file, `issueAttachmentParent`) | the same not-found answer: a hidden issue is a missing one (LLC-14); nothing is written. Download answers this file 403 |
 | The bytes are gone from storage (a stale row) | the same not-found answer, after the read gate: its one audit row remains |
-| An `.xlsx` (until #3807 c2) | `error`, `message: 'preview.unsupported'` |
+| A readable linked `.xlsx` with a previewable worksheet | `ok`, `data` = the sheet arm of `attachmentPreviewSchema`, parsed before it leaves |
+| The requested XLSX sheet name is absent from the workbook | `ok`, `data: null`, `message: 'preview.not_found'` |
+| The XLSX exceeds the data-file compressed ceiling (64 MiB), the counted inflate ceiling (256 MiB per ZIP entry or 512 MiB across the archive), the 1 Mi UTF-16 unit XML token ceiling, the ZIP directory limits (4,096 records or 1 MiB of name bytes), the 320 MiB combined temporary write budget, or the [contract's sheet-list maximum](../../../../packages/sdk/contract-schemas/src/attachment-preview.ts) | `too_large`, `message: 'preview.too_large'`. The compressed size is checked before inflation and the sheet count is checked from the workbook metadata before opening any sheet |
+| An XLSX cannot be read as a workbook, has overlapping ZIP ranges or invalid ZIP offsets or names, or the selected tab has no worksheet data format | `error`, `message: 'preview.unsupported'` |
 | A csv record over 4 MiB, as the window's first record | `too_large`, `message: 'preview.too_large'` |
 | A quote that never closes (parse error), as the window's first record | `error`, `message: 'preview.unsupported'`; `delimiter: 'none'` reads the file as lines |
 | Either of the two after rows of the window | the rows before it, `nextFrom` = its first line; that next window answers the refusal |
@@ -201,11 +204,13 @@ No other personal data (a person's name, a phone number) is detected; it stays t
 
 The order is fixed: the file must be linked to the issue and the issue readable (else not found, nothing written), then the read gate judges the actor and writes one `attachment_read` audit row with `via: 'preview'` and the requested window `{ from, limit }` (never the filename, a sheet name or a cell), then the bytes are read. A failed audit fails the preview without reading a byte.
 
-One 10 s budget starts after admission and covers opening each storage read, probing the continuation boundary, and parsing the window, including any fallback from the start. Expiry or client disconnect cancels storage I/O and closes the open stream.
+One 10 s budget starts at preview entry. For text it covers opening each storage read, probing the continuation boundary, and parsing the window, including any fallback from the start. For XLSX it also covers waiting for one of the two per-process slots and opening storage. Expiry or client disconnect cancels storage I/O and closes the open stream.
 
 When a text response includes `resume`, send it back unchanged with `from: nextFrom` and the same encoding and delimiter settings. The server checks access and records the requested window before reading bytes for every request. It verifies the token against the file and parser settings, confirms the line break in storage, and starts the stream at the signed record boundary. An absent or invalid continuation reads from the start and skips to `from`. A `nextFrom` of `null` marks the end. Sheet responses omit `resume`.
 
 Encoding: a UTF-8 BOM is `utf-8-bom`; otherwise the first 64 KiB that are strict UTF-8 are `utf-8`; anything else is `cp949`; `encoding` overrides the detection and the answer names the encoding used. `encodingReplaced` is true when a row of the window holds a replacement character. Delimiter: `.csv` `comma`, `.tsv` `tab`, `.txt` and `.log` `none` (one cell per line, no quoting), unless `delimiter` names another. A row's `row` is the first physical line of its record, counting from 1 with the header and empty lines (an empty line is a row with one empty cell); it is the same in every window. `from` starts the window at the first record that begins on or after that line. `nextFrom` is the first line of the next record, `null` at the end. Line breaks are `\r\n`, `\n` and `\r`, each one line inside quotes as outside, so a row has the same number with and without a delimiter. Once a window holds `limit` rows, at most 64 Ki more characters are read to find where the next record starts. Caps: 200 columns and 2 000 characters per cell (cut, `truncated.columns` / `truncated.cells`); a window ends early once its cells pass 2 000 000 characters, and `nextFrom` continues from there, so a window may hold fewer than `limit` rows. Reading stops once the record after the window is seen: rows 1–500 of a 64 MiB csv read 192 KiB of it (measured, `preview-text.test.ts`).
+
+For XLSX, `sheets` contains every tab in workbook order. The preview selects the first tab by default or the exact name in `sheet`. Rows keep their one-based worksheet indices, so `from` and `nextFrom` can span gaps. Empty cells before a row's last cell appear as empty strings. Shared and inline strings resolve to their text. Other cells return their stored text, including serial numbers for dates stored as numbers and a formula's cached value if present. Worksheet answers carry `encoding: null`, `delimiter: null`, and `encodingReplaced: false`. The same row, column, cell, window character and time caps apply.
 
 #### Issue states (#1808 H3)
 

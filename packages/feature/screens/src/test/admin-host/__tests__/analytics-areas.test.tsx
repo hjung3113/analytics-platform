@@ -350,7 +350,7 @@ describe('/admin/analytics-areas route', () => {
     expect(within(drawer).queryByTestId('aa-workload-defer')).not.toBeInTheDocument();
     const unavailable = within(drawer).getByTestId('aa-findings-defer');
     expect(unavailable).toHaveTextContent(
-      'Findings · 근거 집계와 목록은 아직 제공되지 않습니다.',
+      'Finding · 근거 집계와 목록은 아직 제공되지 않습니다.',
     );
   });
 

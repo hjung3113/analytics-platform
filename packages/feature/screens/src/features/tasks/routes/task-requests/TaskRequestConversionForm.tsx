@@ -1,6 +1,6 @@
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
-import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
+import { MILESTONE_LABEL, RESPONSIBILITY_COPY, TASK_MILESTONE_COPY } from '../../../../lib/copy/tasks';
 import type { WorkspaceActor } from '../../../../lib/cross-system/useWorkspaceActors';
 import { shortId } from '../../../../lib/identity';
 import type { TaskPriority } from '@ap/feature-shared';
@@ -241,14 +241,14 @@ export function TaskRequestConversionForm({
         )}
       </div>
       <div className="flex flex-col gap-1">
-        <FieldLabel htmlFor="task-request-convert-milestone">Milestone</FieldLabel>
+        <FieldLabel htmlFor="task-request-convert-milestone">{MILESTONE_LABEL}</FieldLabel>
         <Select
           value={conversion.milestoneId || NO_SELECTION}
           onValueChange={(value) => conversion.setMilestoneId(value === NO_SELECTION ? '' : value)}
         >
           <SelectTrigger
             id="task-request-convert-milestone"
-            aria-label="Milestone"
+            aria-label={MILESTONE_LABEL}
             value={conversion.milestoneId}
           >
             <SelectValue />
@@ -281,7 +281,7 @@ export function TaskRequestConversionForm({
           >
             {conversion.milestonePickerError.denied
               ? conversion.milestonePickerError.message
-              : 'Milestone 목록을 불러올 수 없습니다.'}
+              : TASK_MILESTONE_COPY.choicesUnavailable}
           </span>
         )}
       </div>

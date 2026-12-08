@@ -46,6 +46,7 @@ export function ManagedSystemScopePicker({
   const listId = React.useId();
   const allNameId = React.useId();
   const allHelpId = React.useId();
+  const disabledReasonId = React.useId();
 
   // Roving real focus (not aria-activedescendant): opening moves focus to the current value's option.
   React.useEffect(() => {
@@ -60,15 +61,14 @@ export function ManagedSystemScopePicker({
   const scopeControlEnabled = !disabled;
   const selectedSystem = managedSystems.find((system) => system.id === value);
   const archived = value !== undefined && !selectedSystem && archivedSystemName !== undefined;
-  const selectedName = selectedSystem?.name ?? archivedSystemName;
-  // An empty list (loading, error, no systems) keeps `전체`; only a loaded list can prove a uuid unknown.
-  const isUnknown = value !== undefined && managedSystems.length > 0 && !selectedName;
+  const selectedName = scopeControlEnabled ? (selectedSystem?.name ?? archivedSystemName) : undefined;
+  // An empty list (loading, error, no systems) keeps the all-systems label; only a loaded list can prove a UUID unknown.
+  const isUnknown =
+    scopeControlEnabled && value !== undefined && managedSystems.length > 0 && !selectedName;
   const grantedSystems = managedSystems.filter((system) => system.granted);
   const isUnion = !workspaceWideScope && value === undefined;
-  const scopeName = scopeControlEnabled
-    ? (selectedName ??
-      (isUnknown ? SCOPE_SELECTOR_COPY.unknownLabel : SCOPE_SELECTOR_COPY.allLabel))
-    : SCOPE_SELECTOR_COPY.workspaceAll;
+  const scopeName =
+    selectedName ?? (isUnknown ? SCOPE_SELECTOR_COPY.unknownLabel : SCOPE_SELECTOR_COPY.allLabel);
   const scopeQualifier = scopeControlEnabled
     ? selectedSystem && !selectedSystem.granted
       ? SCOPE_SELECTOR_COPY.outOfScope
@@ -157,9 +157,8 @@ export function ManagedSystemScopePicker({
         aria-haspopup="listbox"
         aria-controls={open ? listId : undefined}
         aria-label={scopeAccessibleName}
-        title={
-          scopeControlEnabled ? scopeName : '이 화면은 시스템 범위를 지원하지 않습니다'
-        }
+        aria-describedby={disabled ? disabledReasonId : undefined}
+        title={scopeName}
         data-testid="scope-selector"
       >
         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent-primary/15 text-xs font-semibold text-accent-primary">
@@ -188,6 +187,11 @@ export function ManagedSystemScopePicker({
         </span>
         {scopeControlEnabled && <ChevronDown className="h-3 w-3 shrink-0 text-text-muted" />}
       </button>
+      {disabled && (
+        <p id={disabledReasonId} className="px-1 pt-1 text-caption text-text-muted">
+          {SCOPE_SELECTOR_COPY.disabledReason}
+        </p>
+      )}
       {scopeControlEnabled && open && (
         <div className="absolute left-2 right-2 top-full z-50 mt-1 rounded-md border border-border-subtle bg-surface-popover p-1 shadow-lg">
           {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus -- the options inside take focus (roving), not the listbox. */}

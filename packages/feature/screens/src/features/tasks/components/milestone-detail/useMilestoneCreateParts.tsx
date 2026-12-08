@@ -239,7 +239,7 @@ export function useMilestoneCreateParts({
   return {
     kind: 'create',
     requestClose,
-    title: 'Milestone 생성',
+    title: GLOSSARY.milestoneCreate,
     body: (
       <>
         <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
@@ -248,7 +248,7 @@ export function useMilestoneCreateParts({
           onSubmit={submitForm}
         >
           <div className="px-4 pb-3 pt-4">
-            <MilestonePanelSectionTitle>Milestone 생성</MilestonePanelSectionTitle>
+            <MilestonePanelSectionTitle>{GLOSSARY.milestoneCreate}</MilestonePanelSectionTitle>
           </div>
           <div className="border-t border-border-subtle py-2">
             <MilestonePanelSectionTitle className="px-4">속성</MilestonePanelSectionTitle>

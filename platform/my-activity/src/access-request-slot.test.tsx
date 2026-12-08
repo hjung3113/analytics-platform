@@ -1,18 +1,18 @@
 // #1844 node 1844f1b — the bridge's blocked-place request slot (ADR-0154 decision 6). Synthetic site names only (ADR-0151).
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PermissionRequestTarget } from '@ap/contracts';
-import { useAccessRequestRead } from '@ap/components';
-import { I18nProvider, PlatformProvider, usePlatform, type AccessRequestState } from '@ap/kernel';
+import type { Permission, PermissionRequestTarget } from '@ap/contracts';
+import { useAccessRequestRead, useAccessRequestState } from '@ap/components';
+import { I18nProvider, PlatformLink, PlatformProvider, usePlatform, type AccessRequestState } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { FeatureBridge, featureQueryClient } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { accessRequestSlot } from '@ap/feature-bridge/access-request-slot';
 import { RequestAccessButton } from '@ap/feature-screens/global-screens';
-import { permissionCheckQueryOptions, permissionRequestsMineAllKey } from '@ap/feature-screens/global-screens/core';
-import { eqvView, findingAccessRegistry, ID_A, ID_B, json, registry, stubFetch, switchableAdapter } from './feature/test-support';
+import { meBridgeQueryOptions, permissionCheckQueryOptions, permissionRequestsMineAllKey } from '@ap/feature-screens/global-screens/core';
+import { catalogManage, eqvView, findingAccessRegistry, ID_A, ID_B, json, registry, stubFetch, switchableAdapter, TestRoutes } from './feature/test-support';
 
 const MINE = '/api/features/permission-requests/mine';
 const CREATE = '/api/features/permission-requests';
@@ -23,6 +23,7 @@ const ME = '/api/features/me';
 const SYSTEMS = '/api/features/managed-systems';
 const CHECK = '/api/features/me/permissions/check';
 const FINDINGS = `/findings?v=1&managedSystem=${ID_A}`;
+const EQUIPMENT = '/mars/equipment-view?v=1';
 
 const REQUEST_READ_LIMIT_MS = 8000;
 
@@ -41,7 +42,7 @@ function ChangeSystem() {
   return <button type="button" onClick={() => navigate(linkTo('findings', { page: { managedSystem: ID_B } }))}>Beta</button>;
 }
 
-function mountMenuPermission(url: string, permission: 'features:access' | 'console:access' | typeof eqvView) {
+function mountMenuPermission(url: string, permission: 'features:access' | 'console:access' | typeof eqvView | typeof catalogManage) {
   window.history.replaceState(null, '', url);
   const { Pending } = accessRequestSlot;
   return render(<I18nProvider><PlatformProvider adapter={switchableAdapter('developer').adapter} registry={findingAccessRegistry}>
@@ -60,11 +61,11 @@ function heldResponse() {
   return { promise, resolve };
 }
 
-function stubFindingReads(overrides: (path: string, url: URL) => Response | Promise<Response> | undefined) {
-  return stubFetch(url => {
+function stubFindingReads(overrides: (path: string, url: URL, method: string, init: RequestInit | undefined) => Response | Promise<Response> | undefined) {
+  return stubFetch((url, method, _calls, init) => {
     const address = new URL(url, window.location.origin);
     const { pathname } = address;
-    const response = overrides(pathname, address);
+    const response = overrides(pathname, address, method, init);
     if (response !== undefined) return response;
     if (pathname === ME) return json({
       actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'developer' },
@@ -81,6 +82,27 @@ function stubFindingReads(overrides: (path: string, url: URL) => Response | Prom
     if (pathname === MINE) return json({ requests: [] });
     throw new Error(`Unexpected request: ${url}`);
   });
+}
+
+function RequestFlow({ origin, permission }: { origin: string; permission: Permission }) {
+  const { route, navigate } = usePlatform();
+  if (route?.menu.id === 'permission-requests') {
+    return <><TestRoutes /><button type="button" onClick={() => navigate(origin)}>Back</button></>;
+  }
+  const { Pending } = accessRequestSlot;
+  const equipment = route?.menu.id === 'equipment-view';
+  return <>
+    <Pending key={route?.menu.id} target={{ kind: 'permission', permission: equipment ? eqvView : permission }}>
+      {state => <RequestAction state={state} />}
+    </Pending>
+    <button type="button" onClick={() => navigate(equipment ? origin : EQUIPMENT)}>{equipment ? 'Finding' : 'Equipment'}</button>
+  </>;
+}
+
+function RequestAction({ state }: { state: AccessRequestState }) {
+  const container = useRef<HTMLDivElement>(null);
+  const { href, label, focusProps } = useAccessRequestState(state, { lang: 'ko', kind: 'link', container });
+  return <div ref={container}>{href && <PlatformLink href={href} {...focusProps}>{label}</PlatformLink>}</div>;
 }
 
 const mineRow = (site: string) => ({
@@ -249,6 +271,136 @@ describe('accessRequest slot', () => {
     });
 
     describe('menu permission regression', () => {
+      it('skips the declared primary capability when only the additional gate is missing', async () => {
+        const calls = stubFindingReads(() => undefined);
+        const origin = '/mars/equipment-with-extra-gate?v=1';
+        window.history.replaceState(null, '', origin);
+        const { Pending } = accessRequestSlot;
+        const host = switchableAdapter('developer', ['platform:view', eqvView]);
+        const tree = (shown: boolean) => <I18nProvider><PlatformProvider adapter={host.adapter} registry={findingAccessRegistry}>
+          <FeatureBridge>{shown && <Pending target={{ kind: 'permission', permission: 'features:access' }}>{state => <MenuPermissionActions state={state} />}</Pending>}</FeatureBridge>
+        </PlatformProvider></I18nProvider>;
+        const view = render(tree(false));
+        featureQueryClient.setQueryData(meBridgeQueryOptions().queryKey, {
+          actor: { id: 'developer', role_level: 'developer' }, workspace_id: 'workspace',
+        });
+        view.rerender(tree(true));
+        await act(async () => {});
+        expect(calls.filter(call => new URL(call.path, window.location.origin).pathname === CHECK)).toEqual([]);
+        expect(menuPermissionState()).toMatchObject({ pending: null, requestHref: null });
+        expect(screen.queryByRole('link', { name: '요청' })).toBeNull();
+      });
+
+      it.each([
+        { mode: 'single', origin: EQUIPMENT, permission: eqvView, capability: 'eqv.view', system: undefined, label: /^설비 시각화 Layout 조회/ },
+        { mode: 'batch', origin: `/mars${FINDINGS}`, permission: 'features:access', capability: 'finding.read', system: ID_A, label: /^Finding 조회/ },
+      ] as const)('shows pending on return after a $mode submission with a fresh point check', async ({ mode, origin, permission, capability, system, label }) => {
+        vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+        const batch = mode === 'batch';
+        const postPath = batch ? `${CREATE}/batch` : CREATE;
+        const receipt = { id: REQUEST_ID, status: 'pending', created_at: AT };
+        type SubmittedTarget = { requested_capability: string; requested_managed_system_id?: string };
+        let submitted: SubmittedTarget[] = [];
+        const calls = stubFindingReads((path, url, method, init) => {
+          if (method === 'POST' && path === postPath) {
+            if (typeof init?.body !== 'string') throw new Error('Expected a JSON request body');
+            const body = JSON.parse(init.body);
+            submitted = batch ? body.items : [body];
+            return json(batch ? { batch_id: ID_B, items: [receipt, { ...receipt, id: ID_B }] } : receipt, 201);
+          }
+          if (path === CHECK) {
+            const pending = submitted.some(item => item.requested_capability === url.searchParams.get('capability')
+              && (item.requested_managed_system_id ?? null) === url.searchParams.get('managed_system_id'));
+            return json({ state: pending ? 'pending_request' : 'request_access', decision: { allow: false } });
+          }
+          if (path === MINE && submitted.length > 0) return json({ requests: submitted.map((item, index) => ({
+            ...mineRow('site-alpha'), id: index === 0 ? REQUEST_ID : ID_B,
+            requested_scope_kind: 'managed_system', requested_scope_site: null,
+            requested_capability: item.requested_capability, requested_managed_system_id: item.requested_managed_system_id ?? null,
+          })) });
+          if (path === '/api/features/permission-groups' || path === '/api/features/me/permissions/declared-capabilities') return json({ items: [] });
+          return undefined;
+        });
+        window.history.replaceState(null, '', batch ? EQUIPMENT : origin);
+        render(<I18nProvider><PlatformProvider adapter={switchableAdapter('developer').adapter} registry={findingAccessRegistry}>
+          <RequestFlow origin={origin} permission={permission} />
+        </PlatformProvider></I18nProvider>);
+        if (batch) {
+          const equipmentRequest = await screen.findByRole('link', { name: '권한 요청' });
+          const params = new URL(equipmentRequest.getAttribute('href')!, window.location.origin).searchParams;
+          expect(params.get('capability')).toBe('eqv.view');
+          expect(params.has('managedSystem')).toBe(false);
+          fireEvent.click(screen.getByRole('button', { name: 'Finding' }));
+        }
+        const request = await screen.findByRole('link', { name: '권한 요청' });
+        const requestParams = new URL(request.getAttribute('href')!, window.location.origin).searchParams;
+        expect(requestParams.get('capability')).toBe(capability);
+        expect(requestParams.get('managedSystem')).toBe(system ?? null);
+        fireEvent.click(request);
+        const prefilled = await screen.findByRole('checkbox', { name: label });
+        expect(prefilled.getAttribute('aria-checked')).toBe('true');
+        if (batch) fireEvent.click(screen.getByRole('checkbox', { name: /^설비 시각화 Layout 조회/ }));
+        fireEvent.change(screen.getByRole('textbox', { name: /사유/ }), { target: { value: 'Need access' } });
+        fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }));
+        await waitFor(() => expect(prefilled.getAttribute('aria-checked')).toBe('false'));
+        expect(calls.filter(call => call.method === 'POST').map(call => call.path)).toEqual([postPath]);
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        const expectPendingLink = async () => {
+          const status = await screen.findByRole('link', { name: '내 권한 요청 보기' });
+          const statusUrl = new URL(status.getAttribute('href')!, window.location.origin);
+          expect(statusUrl.pathname).toBe('/permission-requests');
+          expect(statusUrl.searchParams.has('capability')).toBe(false);
+          expect(screen.queryByRole('link', { name: '권한 요청' })).toBeNull();
+        };
+        await expectPendingLink();
+        if (batch) {
+          fireEvent.click(screen.getByRole('button', { name: 'Equipment' }));
+          await expectPendingLink();
+        }
+      });
+
+      it.each(['request_access', 'blocked_non_requestable'])('checks workspace-wide entry access with server state %s', async state => {
+        const calls = stubFindingReads(path => path === CHECK ? json({ state, decision: { allow: false } }) : undefined);
+        const origin = '/mars/equipment-view?v=1&equipment=EQ1';
+        mountMenuPermission(origin, eqvView);
+        await waitFor(() => expect(menuPermissionState()).toMatchObject({ pending: false }));
+        const reads = calls.map(call => new URL(call.path, window.location.origin));
+        expect(reads.filter(url => url.pathname === CHECK).map(url => Object.fromEntries(url.searchParams))).toEqual([{ capability: 'eqv.view' }]);
+        expect(reads.some(url => url.pathname === SYSTEMS)).toBe(false);
+        if (state === 'blocked_non_requestable') {
+          expect(menuPermissionState()).toMatchObject({ requestHref: null });
+          expect(screen.queryByRole('link', { name: '요청' })).toBeNull();
+        } else {
+          const link = await screen.findByRole('link', { name: '요청' });
+          const url = new URL(link.getAttribute('href')!, window.location.origin);
+          expect(url.pathname).toBe('/permission-requests');
+          expect(Object.fromEntries(url.searchParams)).toEqual({ v: '1', capability: 'eqv.view', returnTo: origin });
+        }
+      });
+
+      it('shows the role requirement without offering a request for a capability the role cannot hold', async () => {
+        const calls = stubFindingReads(path => path === ME ? json({
+          actor: { id: 'viewer', external_id: 'viewer', email: '', display_name: 'Viewer', role_level: 'user' },
+          workspace_id: 'workspace',
+        }) : undefined);
+        mountMenuPermission('/mars/catalog-management?v=1', catalogManage);
+        await waitFor(() => expect(menuPermissionState()).toMatchObject({
+          requiredRole: 'Developer 이상', requestHref: null,
+        }));
+        expect(menuPermissionState()).not.toHaveProperty('missing');
+        expect(calls).toHaveLength(1);
+        expect(screen.queryByRole('link', { name: '요청' })).toBeNull();
+      });
+
+      it('keeps the return address and guesses no capability for an undeclared menu', () => {
+        const origin = '/mars/eqv-topview?v=1';
+        mountMenuPermission(origin, eqvView);
+        const link = screen.getByRole('link', { name: '요청' });
+        const url = new URL(link.getAttribute('href')!, window.location.origin);
+        expect(url.searchParams.get('capability')).toBeNull();
+        expect(url.searchParams.get('returnTo')).toBe(origin);
+      });
+
       it('checks and requests the capability declared by a new menu', async () => {
         const calls = stubFindingReads(() => undefined);
         mountMenuPermission(`/declared-capability?v=1&managedSystem=${ID_A}`, 'features:access');
@@ -508,6 +660,7 @@ describe('accessRequest slot', () => {
         <Pending target={{ kind: 'permission', permission: 'features:access' }}>{state => <>
           {state.requestHref && <a href={state.requestHref}>요청</a>}
           <p>{state.missing?.permission}</p><p>{state.missing?.system}</p>
+          <p data-testid="required-role">{state.requiredRole}</p>
         </>}</Pending>
       </PlatformProvider></I18nProvider>);
       const href = (await screen.findByRole('link', { name: '요청' })).getAttribute('href')!;
@@ -522,7 +675,7 @@ describe('accessRequest slot', () => {
       expect(screen.queryByRole('link', { name: '요청' })).toBeNull();
       expect(screen.queryByText('Alpha')).toBeNull();
       await act(async () => { finishRole(actor(role)); });
-      await screen.findByText('Developer 이상 역할 필요');
+      await waitFor(() => expect(screen.getByTestId('required-role').textContent).toBe('Developer 이상'));
       expect(screen.queryByRole('link', { name: '요청' })).toBeNull();
       expect(calls.filter(call => call.path.startsWith('/api/features/me/permissions/check?'))).toHaveLength(1);
     });

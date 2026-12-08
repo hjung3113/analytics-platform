@@ -130,6 +130,8 @@ export type AccessRequestState = {
   /** The same capability was approved for a different Managed System, while this target remains blocked. */
   approvedPartial?: boolean;
   missing?: { permission: string; system?: string };
+  /** The role the reader needs, shown as «필요한 역할» in place of the missing block. Omit to keep the standard permission display. */
+  requiredRole?: string;
   /**
    * Why `pending` is null, when the app knows (#1933): `checking` = the read is running, `error` = it failed (`retry` re-reads it). Absent = unknown for
    * another reason (a mock, a session not ready, a place with no mapping): the plain request entry, as before. Set `checking` only while a read really runs.

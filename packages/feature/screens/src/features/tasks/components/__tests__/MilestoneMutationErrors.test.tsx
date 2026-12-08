@@ -82,7 +82,7 @@ function fillRequiredCreateFields(): void {
   fireEvent.change(screen.getByRole('textbox', { name: '제목' }), {
     target: { value: 'Milestone 생성' },
   });
-  fireEvent.change(screen.getByRole('textbox', { name: '이 Milestone의 목적' }), {
+  fireEvent.change(screen.getByRole('textbox', { name: '이 마일스톤의 목적' }), {
     target: { value: 'A reason for this milestone' },
   });
   fireEvent.change(screen.getByLabelText('시작일'), { target: { value: '2026-05-10' } });
@@ -172,7 +172,7 @@ describe('Milestone create idempotency', () => {
     expect(screen.getByText('목표일을 선택해 주세요.')).toBeVisible();
     await user.type(title, 'Milestone');
     expect(title).not.toHaveAttribute('aria-invalid');
-    expect(screen.getByRole('textbox', { name: '이 Milestone의 목적' })).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('textbox', { name: '이 마일스톤의 목적' })).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('시작일')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('목표일')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText('사유를 입력해 주세요.')).toBeVisible();

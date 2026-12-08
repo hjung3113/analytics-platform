@@ -47,7 +47,7 @@ export const manifests: MenuEntry[] = [
   },
   {
     id: 'milestones', group: GROUP, label: { ko: '마일스톤', en: 'Milestones' },
-    description: { ko: 'Milestone 생성 · 진행 확인', en: 'Milestone creation · Progress review' },
+    description: { ko: '마일스톤 생성 · 진행 확인', en: 'Milestone creation · Progress review' },
     path: '/flow/milestones', icon: Flag, permission: 'features:access', requiresScope: false, pageType: 'management',
     requiredCapability: TASK_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,

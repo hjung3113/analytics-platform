@@ -160,7 +160,8 @@ function MenuPermissionCard({ heading, state }: { heading: string; state: Access
     <PlatformLink href={href} {...request.focusProps}>{request.label}</PlatformLink>
   </Button> : null;
   const exitAction = homeHref ? <Button asChild size="sm" variant="secondary"><PlatformLink href={homeHref}>{t('goToHome')}</PlatformLink></Button> : null;
-  const explanation = shown.pending || href || checking ? undefined : t('askAccessOwner');
+  const explanationKey = shown.requiredRole === undefined ? 'askAccessOwner' : 'askAdministratorToChangeRole';
+  const explanation = shown.pending || href || checking ? undefined : t(explanationKey);
   const action = checking ? <Button type="button" size="sm" variant="primary" {...request.focusProps} {...request.busyProps}>
     <Loader2 className="mr-1.5 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />{request.label}
   </Button> : requestAction;
@@ -171,6 +172,7 @@ function MenuPermissionCard({ heading, state }: { heading: string; state: Access
     description={request.readMessage ?? explanation}
     reason={request.readMessage && explanation}
     missing={shown.missing}
+    requiredRole={shown.requiredRole}
     requestStatus={request.requestStatus}
     requestAction={retryAction ? <>{action}{retryAction}</> : action}
     exitAction={exitAction}

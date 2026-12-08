@@ -12,6 +12,8 @@ import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons
 import { TASK_BOARD_COPY } from '../../../lib/copy/task-board';
 import { useListDenial, useScopedEmptyListPermission } from '../../../lib/cross-system/useListDenial';
 import {
+  MILESTONE_LABEL,
+  TASK_MILESTONE_COPY,
   TASK_REPORT_FILTER_COPY as FILTER_COPY,
   TASK_LINK_MISSING_MESSAGE,
 } from '../../../lib/copy/tasks';
@@ -529,8 +531,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
           label: `${milestone.display_id} ${milestone.title}`,
         }));
     return [
-      { value: '__any', label: 'Milestone 있음' },
-      { value: '__none', label: 'Milestone 없음' },
+      { value: '__any', label: TASK_MILESTONE_COPY.present },
+      { value: '__none', label: TASK_MILESTONE_COPY.none },
       // A settled read error hides retained choices.
       ...fetched,
     ];
@@ -547,7 +549,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       },
       {
         key: 'milestone',
-        label: 'Milestone',
+        label: MILESTONE_LABEL,
         options: milestoneOptions,
       },
       {

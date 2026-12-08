@@ -30,13 +30,28 @@ function ServerDetail({ detail, correlationId }: { detail?: string; correlationI
   </span>;
 }
 
-export function StateMessage({ icon, title, body, action, tone = 'neutral', correlationId, compact, detail, foldTrace }: StateProps) {
-  const { t } = useI18n();
+export function StateMessage(props: StateProps) {
+  const box = useStateMessageBox(props);
+  return <div role={box.role} className={box.className}><StateMessageContent {...props} /></div>;
+}
+
+/**
+ * Package-internal (not re-exported by `index.ts`): the role and classes of the `StateMessage` box, for a caller that
+ * keeps its own live-region element mounted across states and moves focus to it (`AuditTimeline`'s denial, #3807).
+ */
+export function useStateMessageBox({ tone = 'neutral', compact }: Pick<StateProps, 'tone' | 'compact'>) {
   const panel = useInQueryPanel();
   const surface = { danger: 'border border-text-danger-label bg-accent-danger-soft text-text-secondary', warning: 'bg-accent-warn-soft text-text-warning-label', neutral: 'bg-surface-sunken text-text-secondary' }[tone];
-  return <div role={tone === 'danger' ? 'alert' : 'status'} className={cn('flex flex-col items-start gap-2',
-    panel ? 'text-text-secondary' : ['rounded-md p-4', surface],
-    compact ? 'p-3' : 'min-h-24')}>
+  return {
+    role: tone === 'danger' ? 'alert' as const : 'status' as const,
+    className: cn('flex flex-col items-start gap-2', panel ? 'text-text-secondary' : ['rounded-md p-4', surface], compact ? 'p-3' : 'min-h-24'),
+  };
+}
+
+/** Package-internal: what a `StateMessage` box holds — icon and title, body, actions and support detail (trace folded with `foldTrace`). */
+export function StateMessageContent({ icon, title, body, action, tone = 'neutral', correlationId, detail, foldTrace }: StateProps) {
+  const { t } = useI18n();
+  return <>
     <div className={cn("flex items-center gap-2 font-semibold text-sm", tone === 'danger' && 'text-text-danger-label')}><span className={cn(tone === 'danger' ? 'text-text-danger' : tone === 'warning' && 'text-text-warning')}>{icon}</span>{title}</div>
     {body && <div className={cn("max-w-prose text-xs leading-4 break-keep", tone === 'danger' && 'text-text-secondary')}>{body}</div>}
     {(action || correlationId || detail) && <div className="flex flex-wrap items-center gap-3">
@@ -44,7 +59,7 @@ export function StateMessage({ icon, title, body, action, tone = 'neutral', corr
       {correlationId && !foldTrace && <span className="t-mono text-tiny">{t('correlationId')}: {correlationId}</span>}
       <ServerDetail detail={detail} correlationId={foldTrace ? correlationId : undefined} />
     </div>}
-  </div>;
+  </>;
 }
 
 function GroupedStateMessage({ action, correlationId, detail, bannerId, statusLabel, outcomeKind, widgetName, hideWidgetName }: StateProps & WidgetStateProps) {

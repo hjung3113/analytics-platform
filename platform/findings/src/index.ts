@@ -16,7 +16,7 @@ const FINDING_CAPABILITY = {
   id: 'finding.read',
   requestOnMenuDenial: {
     label: { ko: 'Finding 조회', en: 'Read Findings' },
-    roleRequired: { ko: 'Developer 이상 역할 필요', en: 'Developer role or higher required' },
+    roleRequired: { ko: 'Developer 이상', en: 'Developer or higher' },
   },
 };
 

@@ -1,4 +1,5 @@
 import { GLOSSARY } from '../../../../lib/copy/glossary';
+import { MILESTONE_COPY } from '../../../../lib/copy/tasks';
 import { useHostNavigate, useHostSeam } from '../../../../lib/host/host-seam';
 import type { MilestoneDetailDto } from '@ap/feature-shared';
 import { Button, DirtyConfirmation } from '@ap/ui';
@@ -76,7 +77,7 @@ export function MilestoneSourceSection({
           // No Finding → Milestone writer exists (#514 out-of-scope list):
           // ship the prototype's standalone copy without a Link control.
           <div className="mt-2 text-sm text-text-muted">
-            {'근거 Finding이 연결되어 있지 않습니다. ' + '단독 Milestone으로 운영 중입니다.'}
+            {MILESTONE_COPY.sourceUnlinked}
           </div>
         )}
       </div>

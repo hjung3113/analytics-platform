@@ -7,6 +7,7 @@
 import { ListLoadMore } from '../../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { LIST_SEARCH_PLACEHOLDER } from '../../../../lib/copy/list-search';
+import { SCOPE_SELECTOR_COPY } from '../../../../lib/copy/managed-system-scope';
 import { VOC_LIST_LOAD_ERROR_LABELS, VOC_SEARCH_EMPTY_LABEL } from '../../../../lib/copy/voc';
 import { fetchManagedSystems } from '../../../../lib/api/registry-reads';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
@@ -142,7 +143,7 @@ export function PublicVocListScreen({
                 <Select value={systemId ?? ALL_SYSTEMS} onValueChange={(value) => { onQueryChange({ systemId: value === ALL_SYSTEMS ? null : value }); }}>
                   <SelectTrigger className="w-28 shrink-0 [&>svg]:shrink-0" aria-label="시스템" disabled={systems.isError} aria-busy={systems.isPending || undefined}><span className="min-w-0 flex-1 truncate text-left"><SelectValue /></span></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={ALL_SYSTEMS}>모든 시스템</SelectItem>
+                    <SelectItem value={ALL_SYSTEMS}>{SCOPE_SELECTOR_COPY.allLabel}</SelectItem>
                     {!knownSystem && systemId !== null && <SelectItem value={systemId}>선택한 시스템</SelectItem>}
                     {systemItems.map((system) => <SelectItem key={system.id} value={system.id}>{system.name}</SelectItem>)}
                   </SelectContent>

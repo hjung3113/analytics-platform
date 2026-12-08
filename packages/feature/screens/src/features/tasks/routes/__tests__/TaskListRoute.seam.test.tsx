@@ -275,7 +275,7 @@ describe('TaskListScreen list read denial (#2677)', () => {
       expect(document.querySelector('[data-list-shell-tabs]')).not.toBeInTheDocument();
       expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
       expect(screen.queryByRole('combobox', { name: 'Task 상태' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('heading', { name: view === 'my' ? '내 Task' : 'Tasks' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: view === 'my' ? '내 Task' : '전체 Task' })).not.toBeInTheDocument();
     },
   );
 

@@ -247,8 +247,8 @@ function switchTask(view: RenderResult, client: QueryClient, taskId: string) {
 }
 
 async function pickMilestoneAndSave() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Milestone 수정' }));
-  fireEvent.click(await screen.findByRole('combobox', { name: 'Milestone 선택' }));
+  fireEvent.click(await screen.findByRole('button', { name: '마일스톤 수정' }));
+  fireEvent.click(await screen.findByRole('combobox', { name: '마일스톤 선택' }));
   fireEvent.click(await screen.findByRole('option', { name: MS2_OPTION }));
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   await act(async () => {
@@ -366,7 +366,7 @@ describe('Task detail Milestone row', () => {
     // Task switch while A's save is still in flight.
     switchTask(view, client, TASK_B_ID);
     expect(await screen.findByText('MS-B01 B 마일스톤')).toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Milestone 선택' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /^(?:Milestone|마일스톤) 선택$/ })).not.toBeInTheDocument();
 
     router.releasePost(
       jsonResponse({ ...taskADto, milestone_id: MS2_ID, updated_at: UPDATED_AT_NEXT }),
@@ -382,7 +382,7 @@ describe('Task detail Milestone row', () => {
     );
     // B's own read-only value and focus are untouched by A's completion.
     expect(screen.getByText('MS-B01 B 마일스톤')).toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Milestone 선택' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /^(?:Milestone|마일스톤) 선택$/ })).not.toBeInTheDocument();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -407,7 +407,7 @@ describe('Task detail Milestone row', () => {
     expect(post?.headers['if-match']).toBe(UPDATED_AT);
     // ['task'] invalidation refetches A; milestone_id flips to MS-2 and the row follows.
     await waitFor(() => expect(screen.getByText('MS-2 릴리스')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Milestone 수정' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: '마일스톤 수정' })).toHaveFocus();
     expect(screen.queryByText('MS-A01 A 마일스톤')).not.toBeInTheDocument();
   });
 
@@ -417,7 +417,7 @@ describe('Task detail Milestone row', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(['task', TASK_A_ID], taskA);
     renderPanel(client, TASK_A_ID);
-    expect(await screen.findByRole('button', { name: 'Milestone 수정' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '마일스톤 수정' })).toBeInTheDocument();
   });
 
   it('holds the submitted choice label in the row until the Task and new Milestone refetches settle', async () => {
@@ -437,7 +437,7 @@ describe('Task detail Milestone row', () => {
     await pickMilestoneAndSave();
     // Editor closed; the row keeps the submitted label — no old value, no —.
     await waitFor(() =>
-      expect(screen.queryByRole('combobox', { name: 'Milestone 선택' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('combobox', { name: /^(?:Milestone|마일스톤) 선택$/ })).not.toBeInTheDocument(),
     );
     expect(screen.getByText('MS-2 릴리스')).toBeInTheDocument();
     expect(screen.queryByText('MS-A01 A 마일스톤')).not.toBeInTheDocument();
@@ -504,7 +504,7 @@ describe('Task detail Milestone save retries', () => {
     // Retrying the unchanged choice replays the stored 200.
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() =>
-      expect(screen.queryByRole('combobox', { name: 'Milestone 선택' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('combobox', { name: /^(?:Milestone|마일스톤) 선택$/ })).not.toBeInTheDocument(),
     );
     const posts = postsToMilestone();
     expect(posts).toHaveLength(2);
@@ -533,7 +533,7 @@ describe('Task detail Milestone save retries', () => {
     idemRouter.config.postMode = 'commit';
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() =>
-      expect(screen.queryByRole('combobox', { name: 'Milestone 선택' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('combobox', { name: /^(?:Milestone|마일스톤) 선택$/ })).not.toBeInTheDocument(),
     );
     const posts = postsToMilestone();
     expect(posts).toHaveLength(2);
@@ -548,7 +548,7 @@ describe('Task detail Milestone save retries', () => {
       milestoneId: BM_ID as string | null,
       current: '현재: MS-B01 B 마일스톤',
     },
-    { scenario: 'no Milestone', milestoneId: null, current: '현재: Milestone 없음' },
+    { scenario: 'no Milestone', milestoneId: null, current: '현재: 마일스톤 없음' },
   ])(
     'shows the refreshed current value under the stale-write alert: $scenario',
     async ({ milestoneId, current }) => {
@@ -569,7 +569,7 @@ describe('Task detail Milestone save retries', () => {
       );
       // The user's choice stays selected, and the refreshed current value from
       // the refetched Task/Milestone is spelled out under the alert.
-      expect(screen.getByRole('combobox', { name: 'Milestone 선택' })).toHaveTextContent(
+      expect(screen.getByRole('combobox', { name: '마일스톤 선택' })).toHaveTextContent(
         /MS-2 릴리스/,
       );
       expect(await screen.findByText(current)).toBeInTheDocument();
