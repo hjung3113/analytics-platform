@@ -5,8 +5,9 @@ import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import { AnalysisChart } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
 
-// chart.md §16: ⌘, Ctrl or Shift held on a point click adds it to the selection. macOS turns Ctrl + primary
-// click into a `contextmenu` event (button 0) and fires no `click`, so the charts read that event as Ctrl+click.
+// chart.md §16: ⌘, Ctrl or Shift held on a point click adds it to the selection, once per press. macOS delivers
+// Ctrl + primary click as a `contextmenu`: button 0 and no `click` (Chromium), button 0 then a Ctrl `click` (Safari),
+// or button 2 with only the primary button pressed (Firefox release).
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => {
   plot = props;
@@ -23,8 +24,9 @@ const frame = (pointActions?: { id: string; label: string; onSelect: () => void 
   <AnalysisChartFrame chartId="plain" title="Plain" xType="category" unit="s" series={series} pointActions={pointActions} />
 </I18nProvider>);
 const both = 'A · Series · 1 s / B · Secondary · 2 s';
-/** What macOS delivers for Ctrl + primary click (and a right click when `button` is 2). */
-const macMenuEvent = (button: number) => new MouseEvent('contextmenu', { ctrlKey: true, button, cancelable: true, clientX: 10, clientY: 10 });
+/** The `contextmenu` of a Ctrl press: primary in Chromium/Safari, primary remapped by Firefox release, or a right click. */
+const PRESS = { primary: { button: 0, buttons: 1 }, firefoxPrimary: { button: 2, buttons: 1 }, right: { button: 2, buttons: 2 } };
+const macMenuEvent = (press: keyof typeof PRESS) => new MouseEvent('contextmenu', { ctrlKey: true, ...PRESS[press], cancelable: true, clientX: 10, clientY: 10 });
 
 it.each(MODIFIERS)('adds a Frame point to the selection with %s+click', async key => {
   frame();
@@ -34,11 +36,14 @@ it.each(MODIFIERS)('adds a Frame point to the selection with %s+click', async ke
   expect(screen.getByText(both)).toBeInTheDocument();
 });
 
-it.each([undefined, [{ id: 'open', label: 'Open', onSelect: () => {} }]])('reads macOS Ctrl+click on a Frame point as add, not a menu (actions: %o)', async actions => {
-  frame(actions);
+it.each([
+  ['primary', undefined], ['primary', [{ id: 'open', label: 'Open', onSelect: () => {} }]],
+  ['firefoxPrimary', [{ id: 'open', label: 'Open', onSelect: () => {} }]],
+] as const)('reads macOS Ctrl+click (%s) on a Frame point as add, not a menu (actions: %o)', async (press, actions) => {
+  frame(actions ? [...actions] : undefined);
   await screen.findByRole('img');
   act(() => plot.onEvents?.click?.({ seriesId: 's', dataIndex: 0 }, {} as never));
-  const event = macMenuEvent(0);
+  const event = macMenuEvent(press);
   act(() => plot.onEvents?.contextmenu?.({ seriesId: 't', dataIndex: 1, event: { event } }, {} as never));
   expect(event.defaultPrevented).toBe(true);
   expect(screen.getByText(both)).toBeInTheDocument();
@@ -48,8 +53,22 @@ it.each([undefined, [{ id: 'open', label: 'Open', onSelect: () => {} }]])('reads
 it('keeps a Ctrl + right click on a Frame point opening the point menu', async () => {
   frame([{ id: 'open', label: 'Open', onSelect: () => {} }]);
   await screen.findByRole('img');
-  act(() => plot.onEvents?.contextmenu?.({ seriesId: 't', dataIndex: 1, event: { event: macMenuEvent(2) } }, {} as never));
+  act(() => plot.onEvents?.contextmenu?.({ seriesId: 't', dataIndex: 1, event: { event: macMenuEvent('right') } }, {} as never));
   expect(await screen.findByRole('menuitem', { name: 'Open' })).toBeInTheDocument();
+});
+
+it('leaves the browser menu alone for a Ctrl+click that hits no chart point', async () => {
+  frame();
+  await screen.findByRole('img');
+  const offPoint = macMenuEvent('primary');
+  act(() => plot.onEvents?.contextmenu?.({ componentType: 'markLine', event: { event: offPoint } }, {} as never));
+  expect(offPoint.defaultPrevented).toBe(false);
+  cleanup();
+  ranking();
+  await screen.findByRole('img');
+  const offBar = macMenuEvent('primary');
+  act(() => plot.onEvents?.contextmenu?.({ componentType: 'markLine', seriesIndex: 0, dataIndex: 0, event: { event: offBar } }, {} as never));
+  expect(offBar.defaultPrevented).toBe(false);
 });
 
 const ranking = () => render(<I18nProvider><AnalysisChart chartId="ranking" title="Ranking" unit="min"
@@ -67,15 +86,30 @@ it.each(MODIFIERS)('adds a Top N bar to the selection with %s+click', async key 
   expect(screen.getByText(/Alpha, Beta/)).toBeInTheDocument();
 });
 
-it('reads macOS Ctrl+click on a Top N bar as add, not the browser menu', async () => {
+it.each(['primary', 'firefoxPrimary'] as const)('reads macOS Ctrl+click (%s) on a Top N bar as add, not the browser menu', async press => {
   ranking();
   await screen.findByRole('img');
   act(() => plot.onEvents?.click?.(bar(0), {} as never));
-  const event = macMenuEvent(0);
+  const event = macMenuEvent(press);
   act(() => plot.onEvents?.contextmenu?.(bar(1, event), {} as never));
   expect(event.defaultPrevented).toBe(true);
   expect(screen.getByText(/Alpha, Beta/)).toBeInTheDocument();
-  const right = macMenuEvent(2);
+  const right = macMenuEvent('right');
   act(() => plot.onEvents?.contextmenu?.(bar(0, right), {} as never));
   expect(right.defaultPrevented).toBe(false);
+});
+
+it('toggles a donut slice once for Safari\'s Ctrl+click pair (contextmenu, then click)', async () => {
+  render(<I18nProvider><AnalysisChart chartId="donut" title="Donut" unit="ea"
+    spec={{ kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 30 }, { id: 'b', label: 'Beta', value: 70 }] }} /></I18nProvider>);
+  await screen.findByRole('img');
+  const summary = () => screen.getByRole('region', { name: '선택 요약' });
+  act(() => plot.onEvents?.mousedown?.(bar(1), {} as never));
+  act(() => plot.onEvents?.contextmenu?.(bar(1, macMenuEvent('primary')), {} as never));
+  act(() => plot.onEvents?.click?.(bar(1, { ctrlKey: true, button: 0 }), {} as never));
+  expect(summary()).toHaveTextContent('Beta · 1개 선택');
+  // The next press (a Windows Ctrl click) toggles again.
+  act(() => plot.onEvents?.mousedown?.(bar(1), {} as never));
+  act(() => plot.onEvents?.click?.(bar(1, { ctrlKey: true, button: 0 }), {} as never));
+  expect(summary()).not.toHaveTextContent('Beta · 1개 선택');
 });

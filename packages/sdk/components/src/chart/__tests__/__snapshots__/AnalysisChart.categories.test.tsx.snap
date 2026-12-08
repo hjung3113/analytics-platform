@@ -22,6 +22,7 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
     ],
   ],
   "events": [
+    "mousedown",
     "click",
     "contextmenu",
     "finished",

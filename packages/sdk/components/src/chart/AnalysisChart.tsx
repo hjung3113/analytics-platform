@@ -36,7 +36,7 @@ import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMar
 import { releaseFocusLater } from '../state/releaseFocusLater';
 import { fittedSplit, type FittedSplit } from './valueAxisTicks';
 import { itemAt } from '../itemAt';
-import { addsToSelection, isCtrlPrimaryClick, type PointerGesture } from './pointGesture';
+import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from './pointGesture';
 
 /** ECharts series mouse event; `event.event` is the native event. */
 type PlotEvent = { componentType?: string; seriesIndex: number; dataIndex: number; event?: { event?: PointerGesture & { preventDefault?: () => void } } };
@@ -229,6 +229,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const [previousFollowed, setPreviousFollowed] = useState(followedKey);
   const brushedKeys = useRef<string[]>([]);
   const [brushMode, setBrushMode] = useState(false);
+  const ctrlPress = useCtrlPrimaryPress();
   const [instanceReady, setInstanceReady] = useState(0);
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
@@ -660,10 +661,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
         <EChart key={spec.kind} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
-          click: plotClick,
+          mousedown: ctrlPress.down,
+          click: (params: PlotEvent) => { if (!ctrlPress.tail(params.event?.event)) plotClick(params); },
           contextmenu: (params: PlotEvent) => {
             const event = params.event?.event;
-            if (!isCtrlPrimaryClick(event)) return;
+            // Only a press on a chart mark is the chart's: elsewhere the browser keeps its menu.
+            if (!ctrlPress.menu(event) || params.componentType !== 'series') return;
             event?.preventDefault?.();
             plotClick(params);
           },
