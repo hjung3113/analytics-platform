@@ -14,7 +14,7 @@ const session = testSession(['platform:view', 'knowledge:item-publish']);
 const detail: ItemDetail = {
   item: { id: itemId, itemNo: 1, title: '관계 기록', typeCode: 'anomaly', owner: { kind: 'model', modelId: model, modelName: 'MX-100' }, publicationState: 'published', verificationState: 'not_checked', processingState: 'open', latestRevisionNo: 1, updatedAt: '2026-11-08T00:00:00Z', createdAt: '2026-11-08T00:00:00Z', createdBy: 'author', version: '1' },
   revision: { revisionNo: 1, title: '관계 기록', typeCode: 'anomaly', observation: '관찰', expected: null, analysisOpinion: null, improvement: null, changeNote: null, evidence: [], publishedAt: '2026-11-08T00:00:00Z', publishedBy: 'author' },
-  revisions: [], assessments: [], links: [], subjects: [],
+  revisions: [], assessments: [], links: [], subjects: [], files: [],
   relations: [{ ordinal: 1, kind: 'observed', source: 'CHAMBER/A', predicate: 'before', target: 'CHAMBER/B', resolved: false, sourceLabel: null, targetLabel: null }],
 };
 let writes: MenuAction[] = [], restoreGeometry = () => {};

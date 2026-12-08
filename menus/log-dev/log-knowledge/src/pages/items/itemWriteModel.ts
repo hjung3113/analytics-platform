@@ -8,13 +8,28 @@ import type { Lang } from '@ap/kernel';
 import type { FieldError, Text } from '@ap/contracts';
 import {
   EVIDENCE_SOURCE_KINDS, ITEM_LIMITS, type EvidenceInput, type EvidenceSourceKind, type ItemCreateInput, type ItemDeriveInput, type ItemDetail, type ItemOwner,
-  type ItemReviseInput, type ItemTypeCode,
+  type ItemEvidence, type ItemReviseInput, type ItemTypeCode,
 } from '../../endpoints';
+import { citedFileName } from './itemModel';
 
-export type EvidenceRow = { sourceKind: EvidenceSourceKind; sourceOwner: string; sourceRef: string; sourceVersion: string; contentHash: string; locator: string; note: string };
+/**
+ * The file a carried `attachment` pointer cites (#3808 f), as the viewed Revision's read named it: still an active file of the Item, or gone
+ * (never named). Only a revise carries one; the row is shown read-only and sent unchanged, so the server checks it again on publish.
+ */
+export type CarriedFile = { state: 'active'; name: string } | { state: 'gone' };
+/** `file` is the cited file of a carried `attachment` pointer, null for a hand-typed row. */
+export type EvidenceRow = { sourceKind: EvidenceSourceKind; sourceOwner: string; sourceRef: string; sourceVersion: string; contentHash: string; locator: string; note: string; file: CarriedFile | null };
 export const EVIDENCE_FIELDS = ['sourceKind', 'sourceOwner', 'sourceRef', 'sourceVersion', 'contentHash', 'locator', 'note'] as const;
 export type EvidenceField = (typeof EVIDENCE_FIELDS)[number];
-export const emptyEvidence = (): EvidenceRow => ({ sourceKind: 'log_file', sourceOwner: '', sourceRef: '', sourceVersion: '', contentHash: '', locator: '', note: '' });
+export const emptyEvidence = (): EvidenceRow => ({ sourceKind: 'log_file', sourceOwner: '', sourceRef: '', sourceVersion: '', contentHash: '', locator: '', note: '', file: null });
+/** The carried file of a read evidence pointer; null for every kind but `attachment`. */
+function carriedFile(e: ItemEvidence): CarriedFile | null {
+  if (e.sourceKind !== 'attachment') return null;
+  const name = citedFileName(e);
+  return name === null ? { state: 'gone' } : { state: 'active', name };
+}
+/** The server's answers to a carried `attachment` pointer whose file left the Item (or changed): the row's own message, not a field's. */
+const FILE_LEFT_CODES: readonly string[] = ['attachment_not_on_item', 'hash_mismatch'];
 
 export type WriteMode = 'create' | 'revise' | 'derive';
 export type WriteForm = {
@@ -33,6 +48,7 @@ export function reviseForm(detail: ItemDetail): WriteForm {
     ...emptyForm(), typeCode: r.typeCode, title: r.title, observation: r.observation ?? '', expected: r.expected ?? '', analysisOpinion: r.analysisOpinion ?? '', improvement: r.improvement ?? '',
     evidence: r.evidence.map(e => ({
       sourceKind: (e.sourceKind as EvidenceSourceKind), sourceOwner: e.sourceOwner, sourceRef: e.sourceRef, sourceVersion: e.sourceVersion ?? '', contentHash: e.contentHash ?? '', locator: e.locator ?? '', note: e.note ?? '',
+      file: carriedFile(e),
     })),
   };
 }
@@ -62,6 +78,7 @@ export function itemErrorText(code: string, lang: Lang = 'ko'): string {
     case 'archived': return itemMessages.archivedReadOnly[lang];
     case 'unchanged': return itemMessages.unchangedState[lang];
     case 'invalid_state': return itemMessages.invalidState[lang];
+    case 'attachment_not_on_item': case 'hash_mismatch': return itemMessages.fileLeftItem[lang];
     default: return itemMessages.unknownItemError(code)[lang];
   }
 }
@@ -72,14 +89,15 @@ export type FormErrors = Record<string, string>;
 const localErrorCopy = new Map([
   itemMessages.required, itemMessages.observationRequired, itemMessages.tooLong, itemMessages.badEvidenceKind,
   itemMessages.ownerRequired, itemMessages.softwareRequired, itemMessages.relationLimit,
-  itemMessages.eventKeysRequired, itemMessages.sameEvent, itemMessages.duplicateRelation, itemMessages.removeMissingTargets,
+  itemMessages.eventKeysRequired, itemMessages.sameEvent, itemMessages.duplicateRelation, itemMessages.removeMissingTargets, itemMessages.fileLeftItem,
 ].map(text => [text.ko as string, text]));
 export const localErrorText = (message: string, lang: Lang = 'ko'): string => localErrorCopy.get(message)?.[lang] ?? message;
 /** Control keys: a content field, `owner`, `evidenceList`, `evidence.<index>.<field>`, `form` (a visible form error for what no control owns). */
 export const evidenceKey = (index: number, field: EvidenceField | string): string => `evidence.${index}.${field}`;
 
 /**
- * Server `invalid` paths → controls. `evidence.<i>.<field>` goes to that row's control, `owner`/`ownerModelId`/`ownerSoftwareId` to the owner
+ * Server `invalid` paths → controls. `evidence.<i>.<field>` goes to that row's control (a file that left the Item to the row itself),
+ * `owner`/`ownerModelId`/`ownerSoftwareId` to the owner
  * controls, `evidence` itself (the cap) to the list; anything else lands on a visible form error naming its path. One message per key, first wins.
  * `known` lists the content fields the active form shows.
  */
@@ -90,6 +108,7 @@ export function mapItemErrors(errors: readonly FieldError[], known: readonly str
     const [head = '', second, third] = path;
     if (head === 'evidence' && second !== undefined) {
       const index = Number(second);
+      if (Number.isInteger(index) && index >= 0 && index < evidenceCount && FILE_LEFT_CODES.includes(code)) { put(`evidence.${index}`, code); continue; }
       if (Number.isInteger(index) && index >= 0 && index < evidenceCount && (EVIDENCE_FIELDS as readonly string[]).includes(third ?? '')) { put(evidenceKey(index, third!), third === 'sourceKind' && code === 'malformed' ? 'bad_kind' : code); continue; }
       if (Number.isInteger(index) && index >= 0 && index < evidenceCount) { put(`evidence.${index}`, code); continue; }
     } else if (head === 'evidence') { put('evidenceList', code); continue; }
@@ -116,6 +135,9 @@ export function validateForm(form: WriteForm, mode: WriteMode, lang: Lang = 'ko'
   if (mode === 'revise') put('changeNote', form.changeNote.trim() === '' ? itemErrorText('required', lang) : textError(form.changeNote, ITEM_LIMITS.changeNote, lang));
   if (mode !== 'derive') {
     form.evidence.forEach((row, i) => {
+      // A carried file pointer is sent as read (nothing in it is typed); a file that left the Item blocks the publish until the row goes.
+      if (row.file?.state === 'gone') { put(`evidence.${i}`, itemMessages.fileLeftItem[lang]); return; }
+      if (row.file) return;
       if (!(EVIDENCE_SOURCE_KINDS as readonly string[]).includes(row.sourceKind)) out[evidenceKey(i, 'sourceKind')] ??= itemErrorText('bad_kind', lang);
       put(evidenceKey(i, 'sourceOwner'), row.sourceOwner.trim() === '' ? itemErrorText('required', lang) : textError(row.sourceOwner, ITEM_LIMITS.evidenceField, lang));
       put(evidenceKey(i, 'sourceRef'), row.sourceRef.trim() === '' ? itemErrorText('required', lang) : textError(row.sourceRef, ITEM_LIMITS.evidenceField, lang));

@@ -1,0 +1,15 @@
+{
+  "template": "panels",
+  "stage": 3,
+  "step": "panels",
+  "decision": "P2",
+  "title": "Q2 패널 후보",
+  "question": "«어느 모듈이 오래 걸렸나»에 보일 패널을 고르세요. 여러 개 고를 수 있습니다.",
+  "recommended": "bar",
+  "multi": true,
+  "options": [
+    { "id": "bar", "label": "가로 막대", "piece": "ChartFrame + 범주 행", "summary": "모듈별 합계, 막대를 누르면 다음 깊이로." },
+    { "id": "table", "label": "목록 표", "piece": "PlatformDataTable", "summary": "모듈·횟수·평균·최대, 정렬과 내보내기." },
+    { "id": "heat", "label": "열지도", "piece": "새 부품 필요", "summary": "모듈 × 날짜. SDK에 없어 P 단계로 감." }
+  ]
+}

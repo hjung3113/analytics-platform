@@ -120,14 +120,22 @@ function detail(params: ItemDetailParams): ItemDetail | null {
     const other = itemById(outgoing ? l.targetItemId : l.sourceItemId)!;
     return [{ kind: l.kind, direction: outgoing ? ('outgoing' as const) : ('incoming' as const), itemId: other.id, itemNo: other.itemNo, title: latestRevision(other).title, owner: ownerOf(other), sourceRevisionNo: l.sourceRevisionNo }];
   });
+  // #3808 f: an `attachment` pointer also names its file while it is the Item's; a pointer naming no file of the Item reads as gone (`item-read.ts`).
+  const fileOf = new Map(rec.attachments.map(file => [file.attachmentId, file]));
+  const evidence = rev.evidence.map(e => {
+    if (e.sourceKind !== 'attachment') return e;
+    const file = fileOf.get(e.sourceRef);
+    return { ...e, ...(file ? { fileName: file.fileName, deleted: false } : { fileName: null, deleted: true }) };
+  });
   return {
     item: { ...toRow(rec), version: String(rec.rowVersion), createdBy: rec.createdBy, createdAt: rec.createdAt },
-    revision: rev as ItemDetail['revision'],
+    revision: { ...rev, evidence } as ItemDetail['revision'],
     revisions: [...rec.revisions].reverse().map(r => ({ revisionNo: r.revisionNo, title: r.title, publishedBy: r.publishedBy, publishedAt: r.publishedAt, changeNote: r.changeNote })),
     assessments: [...rec.assessments].sort((a, b) => (a.observedAt === b.observedAt ? (a.id < b.id ? 1 : -1) : a.observedAt < b.observedAt ? 1 : -1)),
     links: linkRows,
     subjects: resolvedSubjects(rec, rev.revisionNo),
     relations: relationsForRead(rec, rev),
+    files: rec.attachments.map(file => ({ id: file.attachmentId, fileName: file.fileName, sizeBytes: file.sizeBytes, uploadedBy: file.actorId, uploadedAt: file.at })),
   };
 }
 

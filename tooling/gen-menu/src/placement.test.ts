@@ -32,7 +32,7 @@ describe('placement roots', () => {
     expect(res.stdout).not.toContain('menus/mars/gen-probe');
     const meta = JSON.parse(readFileSync(join(root, 'platform', FIXTURE_FOLDER, '.gen-menu.json'), 'utf8'));
     expect(meta).toMatchObject({ placement: 'platform', space: 'mars', folder: FIXTURE_FOLDER });
-    expect(readFileSync(join(root, 'platform', FIXTURE_FOLDER, 'src/manifest.test.ts'), 'utf8')).toContain("toBe('/mars/gen-probe')");
+    expect(readFileSync(join(root, 'platform', FIXTURE_FOLDER, 'src/__tests__/manifest.test.ts'), 'utf8')).toContain("toBe('/mars/gen-probe')");
     expect(existsSync(join(root, 'menus/mars', FIXTURE_FOLDER))).toBe(false);
   });
 

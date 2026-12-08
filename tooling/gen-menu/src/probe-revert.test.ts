@@ -5,10 +5,11 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildRevertSteps } from '../scripts/probe.ts';
 import { APP_PKG, MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS } from './generate.ts';
+import { CODEOWNERS } from './codeowners.ts';
 
 /** #805: the revert must put pnpm-lock.yaml back and install frozen, so a re-resolve cannot leave `M pnpm-lock.yaml`. */
 const SNAPSHOT_LOCK = 'lockfileVersion: snapshot\n';
-const snapshots = { menus: 'menus\n', main: 'main\n', style: 'style\n', appPkg: 'appPkg\n', lock: SNAPSHOT_LOCK };
+const snapshots = { menus: 'menus\n', main: 'main\n', style: 'style\n', appPkg: 'appPkg\n', codeowners: '/platform/ @fixture-owner\n', lock: SNAPSHOT_LOCK };
 
 const roots: string[] = [];
 afterEach(() => {
@@ -18,7 +19,7 @@ afterEach(() => {
 function tempRoot(lock: string): string {
   const root = mkdtempSync(join(tmpdir(), 'gen-menu-probe-revert-'));
   roots.push(root);
-  for (const [rel, text] of [[MENUS_TS, 'x'], [MOCK_ASSEMBLY_TSX, 'x'], [STYLE_CSS, 'x'], [APP_PKG, 'x'], ['pnpm-lock.yaml', lock]] as const) {
+  for (const [rel, text] of [[MENUS_TS, 'x'], [MOCK_ASSEMBLY_TSX, 'x'], [STYLE_CSS, 'x'], [APP_PKG, 'x'], [CODEOWNERS, '/platform/gen-probe/ @fixture-owner\n'], ['pnpm-lock.yaml', lock]] as const) {
     mkdirSync(dirname(join(root, rel)), { recursive: true });
     writeFileSync(join(root, rel), text);
   }
@@ -46,6 +47,12 @@ describe('probe revert restores the lockfile (#805)', () => {
 });
 
 describe('probe revert fallback follows the placement', () => {
+  it('restores the pre-probe CODEOWNERS bytes on fallback', () => {
+    const root = tempRoot(SNAPSHOT_LOCK);
+    buildRevertSteps(snapshots, root).fallbackRestore();
+    expect(readFileSync(join(root, CODEOWNERS), 'utf8')).toBe(snapshots.codeowners);
+  });
+
   it('platform placement: fallbackRestore removes platform/gen-probe, and the frozen install still restores the lockfile', () => {
     const root = tempRoot('lockfileVersion: rewritten by a re-resolve\n');
     mkdirSync(join(root, 'platform/gen-probe/src'), { recursive: true });

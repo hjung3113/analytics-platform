@@ -8,7 +8,7 @@ import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
 import { itemWriteDraftKey, ItemWriteDrawer, useItemWriteDraft, type ItemWriteTarget } from './ItemWriteDrawer';
-import { EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
+import { EvidenceList, FileList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
 import { ItemActivity } from './ItemActivity';
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
 import { SubjectChips } from './ItemSubjects';
@@ -44,7 +44,7 @@ function Header({ detail, viewing }: { detail: ItemDetailData; viewing: number }
 }
 
 /**
- * The body region: the viewed Revision's blocks, its evidence, then the Item's lists (subjects, links, Revisions; picking one sets `?rev=`).
+ * The body region: the viewed Revision's blocks, its evidence, then the Item's lists (files, subjects, links, Revisions; picking one sets `?rev=`).
  * The single values (owner, type, the state axes) live in the properties column.
  */
 function Body({ detail }: { detail: ItemDetailData }) {
@@ -62,6 +62,8 @@ function Body({ detail }: { detail: ItemDetailData }) {
     </div>}
     <ItemBodyBlocks revision={revision} />
     <Section title={tx(commonMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
+    {/* Only an Item with a file has the region (#3808 plan Decision 6: never an always-empty control). */}
+    {detail.files.length > 0 && <Section title={tx(itemMessages.itemFiles)} count={detail.files.length}><FileList files={detail.files} /></Section>}
     <Section title={tx(itemMessages.target)} count={detail.subjects.length}><SubjectChips subjects={detail.subjects} /></Section>
     <Section title={tx(itemMessages.linkedItems)} count={detail.links.length}><LinkList links={detail.links} /></Section>
     <Section title={tx(itemMessages.revision)} count={detail.revisions.length}>
@@ -141,8 +143,8 @@ export default function ItemDetail({ params }: PageProps) {
   if (changed) setIdentity({ adapter, revision, userId: user?.id, epoch });
   // Keyed by generation and Item, not by `rev`: the Kernel's kept previous result (#1365, ADR-0114) is for revision picks only; another Item
   // or another identity generation always starts fresh.
-  // One people lookup for the screen (header creator, revision publishers, activity actors: comments, assessments, revision
-  // publishes): one person reads the same everywhere.
+  // One people lookup for the screen (header creator, revision publishers, file uploaders, activity actors: comments, assessments,
+  // revision publishes, files): one person reads the same everywhere.
   return <PeopleNamesScope><ItemDetailScreen key={`${epoch}:${params.itemId}`} params={params} /></PeopleNamesScope>;
 }
 
@@ -215,7 +217,7 @@ function ItemDetailScreen({ params }: PageProps) {
       : <QueryView widgetName={tx(itemMessages.itemDetail)} query={view}>{data => data ? <DetailRegions regions={{
         body: <Body detail={data} />,
         properties: <ItemProperties detail={data} write={write} />,
-        activity: <ItemActivity item={data.item} />,
+        activity: <ItemActivity item={data.item} hasFiles={data.files.length > 0} />,
       }} /> : <NotFound revision={revisionNo} />}</QueryView>}
   </PlatformPage>;
 }

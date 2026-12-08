@@ -17,6 +17,15 @@
 // the DB delete for that row so the next hourly run retries. We do NOT
 // orphan the DB pointer by deleting the row when the storage tombstone
 // failed — that would lose our only handle on the unreachable object.
+//
+// #3807 h adds a second pass, the erase: a linked row whose owning module
+// requested it (`erase_requested_at`, written with `archived_at` by the
+// Attachments barrel `eraseLinkedAttachment`, e.g. an admin-deleted
+// validation issue file) loses its object but keeps its row, which that
+// module's records reference. Success sets `bytes_erased_at`, so a row is
+// erased once; a storage failure leaves it for the next run. Nothing without
+// the request is erased: active, merely archived and unlinked rows are the
+// first pass's or nobody's.
 
 import type pg from 'pg';
 import type { PgBoss } from 'pg-boss';
@@ -39,8 +48,10 @@ export interface AttachmentsPurgeResult {
   count: number;
   /** Sum of size_bytes for rows successfully purged (DB row gone). */
   bytes_reclaimed: number;
-  /** Rows whose storage.delete failed — DB row left in place for retry. */
+  /** Rows whose storage.delete failed (either pass) — DB row left in place for retry. */
   storage_delete_failures: number;
+  /** Objects of erase-requested rows deleted (#3807 h); their rows stay, marked `bytes_erased_at`. */
+  erased_objects: number;
 }
 
 export interface PurgeUnlinkedAttachmentsDeps {
@@ -145,13 +156,53 @@ export async function purgeUnlinkedAttachments(
     }
   }
 
+  const erased = await eraseRequestedObjects(deps);
+  storage_delete_failures += erased.failures;
+  const erased_objects = erased.erased;
+
   log?.info('core.attachments_purge complete', {
     count,
     bytes_reclaimed,
     storage_delete_failures,
+    erased_objects,
   });
 
-  return { count, bytes_reclaimed, storage_delete_failures };
+  return { count, bytes_reclaimed, storage_delete_failures, erased_objects };
+}
+
+/**
+ * The erase pass (#3807 h): deletes the object of each row with an erase request and no erase yet, then marks the row
+ * `bytes_erased_at`. No claim is needed: an erase request is only ever set on an archived row, which nothing links or
+ * un-archives, and a second worker deleting the same object again is harmless (the mark is written once).
+ */
+async function eraseRequestedObjects(
+  deps: PurgeUnlinkedAttachmentsDeps,
+): Promise<{ erased: number; failures: number }> {
+  const { pool, storage, log } = deps;
+  const requested = await pool.query<{ id: string; storage_key: string }>(
+    `SELECT id, storage_key FROM voc.voc_attachments
+      WHERE erase_requested_at IS NOT NULL AND bytes_erased_at IS NULL`,
+  );
+  let erased = 0;
+  let failures = 0;
+  for (const row of requested.rows) {
+    try {
+      await storage.delete(row.storage_key);
+    } catch (err) {
+      failures += 1;
+      log?.error('core.attachments_purge erase storage.delete failed', {
+        attachment_id: row.id,
+        ...errorFields(err),
+      });
+      continue;
+    }
+    const marked = await pool.query(
+      'UPDATE voc.voc_attachments SET bytes_erased_at = now() WHERE id = $1 AND bytes_erased_at IS NULL',
+      [row.id],
+    );
+    erased += marked.rowCount ?? 0;
+  }
+  return { erased, failures };
 }
 
 /**

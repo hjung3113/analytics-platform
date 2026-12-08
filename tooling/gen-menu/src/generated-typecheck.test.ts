@@ -70,7 +70,7 @@ describe('generated package typechecks against the real kernel (#548)', () => {
 
 describe('generated manifest test uses the real space (#548)', () => {
   it.each(CASES)('space $space', c => {
-    const test = renderFiles(inputsFor(c)).find(f => f.relPath === 'src/manifest.test.ts')!.content;
+    const test = renderFiles(inputsFor(c)).find(f => f.relPath === 'src/__tests__/manifest.test.ts')!.content;
     if (c.space === null) {
       expect(test).toContain('const spaces: SpaceDef[] = [];');
       expect(test).toContain('space: null }');

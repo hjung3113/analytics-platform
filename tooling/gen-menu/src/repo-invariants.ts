@@ -11,6 +11,7 @@ import {
 } from './generate.ts';
 import { SDK_RANGE } from './templates.ts';
 import { PACKAGE_PREFIX } from './prefix.ts';
+import { codeownerRow, readCodeownersLines } from './codeowners.ts';
 
 const MENUS_MARKERS = [IMPORT_START, IMPORT_END, GROUPS_END, SPREADS_START, SPREADS_END] as const;
 const MOCK_ASSEMBLY_MARKERS = [
@@ -83,15 +84,13 @@ function markerIndex(lines: string[], marker: string): number {
 
 /** Require explicit entries for every package folder and reject entries that point at nothing, in `menus/` and `platform/`. */
 export function checkCodeowners(folders: string[], codeowners: string, systems = [...new Set(folders.filter(f => f.startsWith('menus/')).map(f => f.split('/')[1]))]): void {
-  const paths = codeowners.split(/\r?\n/).map(line => line.trim()).filter(line => line !== '' && !line.startsWith('#'))
-    .map(line => line.split(/\s+/)[0])
-    .map(path => /^(menus|platform)\//.test(path) ? `/${path}` : path);
+  const lines = readCodeownersLines(codeowners);
   const existing = new Set(['/platform/', ...systems.map(system => `/menus/${system}/`), ...folders.map(folder => `/${folder}/`)]);
-  for (const path of paths) {
-    if (/^\/(menus|platform)\//.test(path) && !existing.has(path)) throw new Error(`CODEOWNERS points to nonexistent package folder: ${path}`);
+  for (const { entry } of lines) {
+    if (entry !== undefined && !existing.has(entry.path)) throw new Error(`CODEOWNERS points to nonexistent package folder: ${entry.path}`);
   }
   for (const folder of folders) {
-    if (!paths.includes(`/${folder}/`)) throw new Error(`CODEOWNERS missing ${folder}/`);
+    if (codeownerRow(lines, folder) === undefined) throw new Error(`CODEOWNERS missing ${folder}/`);
   }
 }
 

@@ -50,3 +50,26 @@ describe('right value axis (#1657)', () => {
     expect(mode).toEqual({ replaceMerge: expect.arrayContaining(['yAxis', 'series']) });
   });
 });
+
+describe('units on value axes with no numeric extent', () => {
+  const emptyRows: ChartSeries = { ...time('a'), points: [['R1', null], ['R2', null]] };
+
+  it('omits the unit on a blank horizontal value axis and keeps it for a measured zero', () => {
+    const input = baselineInput({ displayed: [emptyRows], categories: ['R1', 'R2'], unit: '건', markLines: undefined });
+    expect.soft(buildChartOption(input).xAxis).toHaveProperty('name', '');
+    const measured = { ...emptyRows, points: [['R1', 0], ['R2', null]] } satisfies ChartSeries;
+    expect(buildChartOption({ ...input, displayed: [measured] }).xAxis).toHaveProperty('name', '건');
+  });
+
+  it.each([
+    { empty: 'left', names: ['', '%'] },
+    { empty: 'right', names: ['건', ''] },
+  ] as const)('omits only the unit of the blank $empty value axis', ({ empty, names }) => {
+    const displayed = (['left', 'right'] as const).map(axis => {
+      const series = time(axis, axis);
+      return axis === empty ? { ...series, points: series.points.map(([x]) => [x, null] as [string, null]) } : series;
+    });
+    const option = vertical({ unit: '건', rightAxis: { unit: '%', valueFormat: String }, markLines: undefined }, displayed);
+    expect(option.yAxis).toMatchObject(names.map(name => ({ name })));
+  });
+});

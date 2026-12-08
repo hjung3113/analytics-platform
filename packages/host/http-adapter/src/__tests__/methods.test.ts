@@ -13,6 +13,7 @@ const TEXT = { ko: '제목', en: 'Title' };
 const NOTICE_CREATE = { title: TEXT, content: TEXT, scopeId: null, until: '2026-10-30T00:00:00', idempotencyKey: 'k-1' };
 const NOTICE_DELETE = { id: 'N-1', expectedVersion: 'v1', idempotencyKey: 'k-2' };
 const UPLOADED = { id: 'f-1', name: 'a.batch.json', size: 2, mimeType: 'application/json' };
+const FILE_ID = '0000000a-0000-4000-8000-00000000000B';
 
 type Http = { method: 'GET' | 'POST'; path: string; search?: string; body?: unknown; csrf?: boolean; keepalive?: boolean; correlationId?: string; multipart?: boolean };
 type Row = { http: Http | null; reply?: unknown; call: (a: PlatformAdapter) => unknown };
@@ -151,6 +152,7 @@ const TABLE = {
     reply: { ...ACTION_OK, data: UPLOADED },
     call: (a) => a.uploadFile?.({ file: new Blob(['{}'], { type: 'application/json' }), name: 'a.batch.json', idempotencyKey: 'k-3' }),
   },
+  fileDownloadHref: { http: null, call: (a) => a.fileDownloadHref?.(FILE_ID) },
 } satisfies Record<keyof PlatformAdapter, Row>;
 
 const entries = Object.entries(TABLE as Record<string, Row>);
@@ -386,6 +388,15 @@ describe('method table', () => {
     expect(sent().every((c) => c.init.signal !== undefined && c.init.signal !== null)).toBe(true);
     controller.abort();
     await expect(adapter.readPreferences(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('fileDownloadHref is the feature edge download route under the configured base, and null for an id that is not a UUID (#3808)', async () => {
+    const { adapter, sent } = await ready(() => json({}));
+    expect(adapter.fileDownloadHref?.(FILE_ID)).toBe(`/api/features/attachments/${FILE_ID}/download`);
+    const remote = await ready(() => json({}), { base: 'https://platform.example' });
+    expect(remote.adapter.fileDownloadHref?.(FILE_ID)).toBe(`https://platform.example/api/features/attachments/${FILE_ID}/download`);
+    for (const bad of ['', 'f-1', '../../platform/bootstrap', `${FILE_ID}/x`, `${FILE_ID}?a=1`]) expect(adapter.fileDownloadHref?.(bad)).toBeNull();
+    expect(sent()).toEqual([]);
   });
 
   it('every port sends its own request even for an argument it cannot read (backend drift guard calls with a placeholder)', async () => {

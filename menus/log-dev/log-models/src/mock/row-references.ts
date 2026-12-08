@@ -1,12 +1,12 @@
 /**
- * The server's checks of a comment's row citations (#3807 d) for the mock: the shape (`domain/validation-issue-references.ts`)
+ * The server's checks of a comment's row citations (#3807 d) for the mock: the shape (`lib/input/row-references.ts`)
  * and the file judgment (an active file of this issue with the stored hash), with the same field paths and codes.
  * No runtime import, so the platform-api drift test can load it beside the server rule.
  */
 import type { FieldError } from '@ap/contracts';
 
 /**
- * COPY of `VALIDATION_ISSUE_ROW_REFERENCE_LIMITS` (`@ap/feature-shared`), `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` and
+ * COPY of `ROW_REFERENCE_LIMITS` (`@ap/feature-shared`), `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` and
  * `ATTACHMENT_PREVIEW_DELIMITERS` (`@ap/contract-schemas`): menus may import neither package. Pinned by
  * `apps/platform-api/src/modules/log-lifecycle/__tests__/validation-issue-references-menu-drift.test.ts`.
  */

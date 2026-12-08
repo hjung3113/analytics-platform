@@ -140,7 +140,7 @@ Five more `menu-action` writes (#1197 w, [ADR-0109](../../../adr/0109-log-knowle
 ### Item comments (#3808)
 
 `logKnowledge.itemComment` is a `menu-action` on `log-knowledge-items` with `requiresScope: false` and `concurrency: none`.
-It accepts `{ id, bodyRichContent, correctsCommentId? }` and returns `data: { commentId }, version: null`.
+It accepts `{ id, bodyRichContent, correctsCommentId?, references? }` and returns `data: { commentId }, version: null`.
 A human session needs `platform:view` and the same Item visibility as `itemDetail`. Token callers are `forbidden`.
 On a fresh write, a missing or hidden Item returns `outcome: invalid` with `fieldErrors: [{ path: ['id'], code: 'not_found' }]`.
 An archived Item returns `outcome: invalid` with `id: archived`.
@@ -157,6 +157,32 @@ The write takes an Item share lock and preserves the Item's version and update t
 The same transaction records `knowledge.item.commented` on `knowledge_item`, mapped to the platform audit action `update`.
 The detail contains only `{ commentId, correctsCommentId }`. For an original comment, `correctsCommentId` is `null`.
 
+#### Item comment row references (#3808 f)
+
+`references` (absent = none) cites row ranges of the Item's own data files ([Item files](#item-files-3808-f)) beside the
+body, by the same rule as a validation issue comment ([Comment row references](log-lifecycle.md#comment-row-references-3807-d)):
+each citation is `{ attachmentId, sha256, sheet, rowFrom, rowTo, delimiter }` with exactly one of `sheet` (spreadsheet)
+and `delimiter` (`comma`, `tab` or `none`, the preview contract's), source rows (1-based, header row counted)
+inclusive; the limits are `ROW_REFERENCE_LIMITS` (`@ap/feature-shared`): at most 10 citations, at most 1,000 rows each,
+a sheet of at most 128 code points. The shape is parsed with `id` and `correctsCommentId`, before the document. After the
+Item's share lock and the visibility, archived and correction checks, every cited file must be an active file of this
+Item (linked to it in the workspace, not archived) with that stored SHA-256, read through the Attachments barrel. The
+citations are stored with the comment in one transaction (`knowledge.item_comment_reference`, append-only for every
+role), in the order given; a correction carries its own and the corrected comment's stay unchanged. The audit detail
+does not change (ids only). Any refusal writes no comment and no citation. `fieldErrors` with `outcome: 'invalid'`:
+
+| Field path | Code | Trigger |
+| --- | --- | --- |
+| `references` | `too_many` | More than 10 citations. |
+| `references`, `references.<i>`, `references.<i>.<field>` | `malformed` | Not a list, not an object, an unknown key, a missing field, an id that is not a UUID, a hash that is not 64 lowercase hex, an empty sheet, a sheet with a control character or a lone surrogate, a delimiter outside the preview's set, or a row that is not an integer from 1 to 2,147,483,647. |
+| `references.<i>.sheet` | `too_long` | The sheet name exceeds 128 code points. |
+| `references.<i>.delimiter` | `forbidden` | Both `sheet` and `delimiter` are set. |
+| `references.<i>.delimiter` | `required` | Neither `sheet` nor `delimiter` is set. |
+| `references.<i>.rowTo` | `before_row_from` | `rowTo` is less than `rowFrom`. |
+| `references.<i>.rowTo` | `too_many_rows` | The range spans more than 1,000 rows. |
+| `references.<i>.attachmentId` | `not_found` | The file is not an active file of this Item: another Item's or workspace's file, an archived file, an unlinked upload or an unknown id (one answer for all). |
+| `references.<i>.sha256` | `mismatch` | The hash differs from the file's stored hash. |
+
 ### Item files (#3808 f)
 
 Files attach to the Item, not to a Revision ([ADR-0109 개정](../../../adr/0109-log-knowledge-item-ownership-revisions-assessments.md#개정-2026-12-08-3808)). A file is an attachment with parent kind `knowledge_item` ([attachments.md](attachments.md)), uploaded with the `data-file` profile (64 MiB, hashed) and linked by this action:
@@ -169,7 +195,7 @@ Files attach to the Item, not to a Revision ([ADR-0109 개정](../../../adr/0109
 - **One transaction:** the Item and its owner chain are share-locked and visibility is judged again after the wait (as a comment); each id is linked through the Attachments `linkAttachments` (only the caller's own unlinked, active `data-file` uploads); one `attached` row per file goes to `knowledge.item_attachment_event`; `knowledge.item.files_attached` is audited with `{ attachmentIds }` only (no file name). Any refused id answers `attachmentIds.<i>: invalid` and nothing links. `attachmentIds` errors: `required`, `too_many`, `duplicate`. Ids are stored and audited lowercase.
 - **Concurrency `none`:** the Item's `row_version`, `updated_at` and search outbox are untouched, so an attach never conflicts with an open revise or assess form. Invalidates `logKnowledge.itemActivity`.
 - **Reading a file** (`GET /attachments/:id/download`): `platform:view` and the Item's read right in the actor's workspace (`itemDetail`'s visibility; an archived Item's files stay readable); every download writes one body-free `attachment_read` audit row.
-- **Evidence pointer kind `attachment`:** `sourceOwner` `platform`, `sourceRef` the attachment id, `contentHash` its stored SHA-256 (required), no `sourceVersion`, `locator` absent or a row span `[<sheet>!]<from>[-<to>]` (sheet 1–128 code points without `!`; `1 ≤ from ≤ to`; at most 1000 rows). Id and hash are stored lowercase. Every publish (create, revise, draft approval) checks in its transaction that the pointer names an active file linked to the same Item with that hash, so a new Item cannot carry one, derive takes no evidence, and a pointer carried into a new Revision is checked again. `itemDetail` returns an `attachment` pointer as stored plus `fileName` and `deleted` (`true` when the file is no longer active); other kinds are unchanged.
+- **Evidence pointer kind `attachment`:** `sourceOwner` `platform`, `sourceRef` the attachment id, `contentHash` its stored SHA-256 (required), no `sourceVersion`, `locator` absent or a row span `[<sheet>!]<from>[-<to>]` (sheet 1–128 code points without `!`; `1 ≤ from ≤ to`; at most 1000 rows). Id and hash are stored lowercase. Every publish (create, revise, draft approval) checks in its transaction that the pointer names an active file linked to the same Item with that hash, so a new Item cannot carry one, derive takes no evidence, and a pointer carried into a new Revision is checked again. `itemDetail` returns an `attachment` pointer as stored plus `fileName` and `deleted` (`true` with `fileName: null` when the file is no longer active); other kinds are unchanged.
 
 ## Item reads
 
@@ -210,7 +236,7 @@ All entries carry `kind`, `id`, `at` (UTC with microsecond precision), and `acto
 
 | Kind | ID | Additional fields |
 | --- | --- | --- |
-| `comment` | `comment:<uuid>` | `body`, `bodyRichContent`, `correctsCommentId` (nullable) |
+| `comment` | `comment:<uuid>` | `body`, `bodyRichContent`, `correctsCommentId` (nullable), `references` (the citations in order, each as written plus `fileName` and `deleted`; a file no longer active reads `deleted: true`, `fileName: null`; `[]` without citations) |
 | `assessment` | `assessment:<uuid>` | `axis` (`verification` or `processing`), `from`, `to`, `rationale` |
 | `revision` | `revision:<n>` | `revisionNo` |
 | `attachment` | `attachment:<uuid>` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached`) — never the storage key or the hash |
@@ -250,7 +276,7 @@ Both invalidate `logKnowledge.modelTopView`. Refusals are `invalid` with field e
 
 `notIn` on `ownerModelId` / `ownerSoftwareId` excludes items without that owner column. Enum filters accept only the listed values (anything else is an `error` outcome).
 
-`ItemDetail`: `item` (an `ItemRow` plus `version`, `createdBy`, `createdAt`); `revision` (the requested revision, default latest: `revisionNo, title, typeCode, observation, expected, analysisOpinion, improvement, changeNote, publishedBy, publishedAt, evidence: { ordinal, sourceKind, sourceOwner, sourceRef, sourceVersion, contentHash, locator, note }[]`; an `attachment` pointer also has `fileName` and `deleted`: the file's name and `false` while it is an active file of this Item, `true` once archived, and `fileName: null` with `deleted: true` for a pointer that names no file of this Item, which the publish check never stores, so only a row changed outside the app shows it); `revisions` (all, newest first: `revisionNo, title, publishedBy, publishedAt, changeNote`); `assessments` (all, newest first: `id, dimension, priorState, newState, rationale, actorId, basedOnRevisionNo, observedAt`); `links: { kind, direction: 'outgoing' | 'incoming', itemId, itemNo, title, owner, sourceRevisionNo }[]`. For `derived_from`, `outgoing` means this item was derived from `itemId` at `sourceRevisionNo` of that original; `incoming` means `itemId` was derived from this item. `related` has no revision (`null`).
+`ItemDetail`: `item` (an `ItemRow` plus `version`, `createdBy`, `createdAt`); `revision` (the requested revision, default latest: `revisionNo, title, typeCode, observation, expected, analysisOpinion, improvement, changeNote, publishedBy, publishedAt, evidence: { ordinal, sourceKind, sourceOwner, sourceRef, sourceVersion, contentHash, locator, note }[]`; an `attachment` pointer also has `fileName` and `deleted`: the file's name and `false` while it is an active file of this Item; `fileName: null` with `deleted: true` once the file is archived (a gone file is not named, as in comment citations) or for a pointer that names no file of this Item, which the publish check never stores, so only a row changed outside the app shows it); `revisions` (all, newest first: `revisionNo, title, publishedBy, publishedAt, changeNote`); `assessments` (all, newest first: `id, dimension, priorState, newState, rationale, actorId, basedOnRevisionNo, observedAt`); `links: { kind, direction: 'outgoing' | 'incoming', itemId, itemNo, title, owner, sourceRevisionNo }[]`; `files` (#3808 f2: the Item's active files whatever Revision is shown, oldest first, an archived Item's too: `id, fileName, sizeBytes, uploadedBy, uploadedAt`, where `uploadedBy` is the uploader, who is always the actor that attached it, and `uploadedAt` the instant it joined the Item, the same as its `attached` activity entry; never the storage key or the hash). For `derived_from`, `outgoing` means this item was derived from `itemId` at `sourceRevisionNo` of that original; `incoming` means `itemId` was derived from this item. `related` has no revision (`null`).
 
 ## Knowledge drafts (#1198 a, migration 0101)
 

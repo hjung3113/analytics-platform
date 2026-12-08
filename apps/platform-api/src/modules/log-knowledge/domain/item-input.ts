@@ -7,6 +7,8 @@
 // observation or expected), `invalid_state` (the state does not belong to the dimension), `invalid` (an `attachment`
 // evidence pointer's owner, version or row span breaks its rule; #3808 f).
 
+import { ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
+import { ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import { REQUIRED, bounded, isUuid, requiredText, uuid } from '../../../lib/input/fields.js';
@@ -60,9 +62,9 @@ export type EvidencePointer = z.infer<typeof evidencePointerSchema>;
 
 /** `sourceOwner` of an `attachment` pointer: the file is the platform's own (an Item file), not an outside system's. */
 export const ATTACHMENT_POINTER_OWNER = 'platform';
-/** The row span bounds of an `attachment` pointer's locator: the `RowReference` bounds of #3807 (Decision 6). */
-export const ROW_SPAN_MAX_ROWS = 1000;
-export const ROW_SPAN_SHEET_MAX = 128;
+/** The row span bounds of an `attachment` pointer's locator: the bounds of a comment's row citation (`RowReference`, #3807 d). */
+export const ROW_SPAN_MAX_ROWS = ROW_REFERENCE_LIMITS.rowSpan;
+export const ROW_SPAN_SHEET_MAX = ATTACHMENT_PREVIEW_SHEET_NAME_MAX;
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
 const ROW_SPAN = /^(?:([^!]+)!)?([1-9]\d*)(?:-([1-9]\d*))?$/u;
 

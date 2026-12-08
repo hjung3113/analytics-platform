@@ -1,0 +1,13 @@
+{
+  "template": "captures",
+  "stage": 7,
+  "step": "look",
+  "decision": "S4",
+  "title": "본문 나눔",
+  "question": "조립 뒤 화면입니다. 본문을 한 칸으로 둘지 두 칸으로 나눌지 고르세요.",
+  "recommended": "after",
+  "options": [
+    { "id": "before", "label": "지금 (한 칸)", "image": "capture-before.png", "caption": "막대 하나가 본문 전체." },
+    { "id": "after", "label": "두 칸", "image": "capture-after.png", "caption": "막대와 표를 나란히." }
+  ]
+}

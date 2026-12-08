@@ -13,6 +13,8 @@ export type MenuInputs = {
   space: string | null;
   /** Which root holds the package (`menus/<space>/<folder>` or `platform/<folder>`); absent in metadata written before platform/ existed (read as `menus`). */
   placement?: PlacementRoot;
+  /** A docs directory was present before generation and belongs to the spec author. */
+  preserveDocs?: boolean;
   menuId: string;
   page: string;
   path: string;
@@ -64,7 +66,9 @@ export const styleLine = (i: MenuInputs): string => `@import "${menuPackage(i.fo
 export const depLine = (i: MenuInputs): string => `    "${menuPackage(i.folder)}": "workspace:*",`;
 
 /** The generated files, paths relative to the package folder. LF, trailing newline, UTF-8. */
-export const renderFiles = (i: MenuInputs, date = new Date().toISOString().slice(0, 10)): { relPath: string; content: string }[] => [
+export const LEGACY_MANIFEST_TEST = 'src/manifest.test.ts';
+
+export const renderFiles = (i: MenuInputs, date = new Date().toISOString().slice(0, 10), { legacyTestLayout = false } = {}): { relPath: string; content: string }[] => [
   { relPath: 'package.json', content: packageJson(i) },
   { relPath: 'CHANGELOG.md', content: `# ${menuPackage(i.folder)} 변경 기록\n\n내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.\n\n## 0.1.0 — ${date}\n\n- 초기 기록: ${i.labelKo} 화면과 manifest 스켈레톤.\n` },
   {
@@ -82,8 +86,8 @@ export const renderFiles = (i: MenuInputs, date = new Date().toISOString().slice
   { relPath: 'src/index.ts', content: indexTs(i) },
   { relPath: 'src/messages.ts', content: messagesTs(i) },
   { relPath: `src/pages/${i.page}.tsx`, content: pageTsx(i) },
-  { relPath: 'src/manifest.test.ts', content: manifestTest(i) },
-  { relPath: 'src/mock/index.test.ts', content: mockIndexTest(i) },
+  { relPath: legacyTestLayout ? LEGACY_MANIFEST_TEST : 'src/__tests__/manifest.test.ts', content: manifestTest(i, { legacyTestLayout }) },
+  { relPath: legacyTestLayout ? 'src/mock/index.test.ts' : 'src/mock/__tests__/index.test.ts', content: mockIndexTest(i, { legacyTestLayout }) },
 ];
 
 const SAMPLE_PAGE_INPUTS: MenuInputs = {
@@ -337,7 +341,7 @@ export function canonicalPath(i: Pick<MenuInputs, 'space' | 'path' | 'menuId'>):
   return '/' + [i.space, menuSlug(i.menuId), ...params].join('/');
 }
 
-function manifestTest(i: MenuInputs): string {
+function manifestTest(i: MenuInputs, { legacyTestLayout }: { legacyTestLayout: boolean }): string {
   // The group's real space from GROUPS (#548): null is a global utility with no space to declare.
   const space = i.space === null ? 'null' : `spaceId('${i.space}')`;
   const expectedPath = canonicalPath(i);
@@ -347,11 +351,12 @@ function manifestTest(i: MenuInputs): string {
   const spaceExpect = i.space === null
     ? 'expect(registry.spaceOf(menu)).toBeNull();'
     : `expect(registry.spaceOf(menu)?.id).toBe('${i.space}');`;
+  const from = legacyTestLayout ? '.' : '..';
   return `import { describe, expect, it } from 'vitest';
 import { ${i.space === null ? '' : 'spaceId, '}type SpaceDef } from '${PACKAGE_PREFIX}contracts';
 import { createRegistry, type GroupDef } from '${PACKAGE_PREFIX}kernel';
-import { manifests } from './index';
-import { sampleEndpoint } from './endpoints';
+import { manifests } from '${from}/index';
+import { sampleEndpoint } from '${from}/endpoints';
 
 describe('manifest', () => {
   it('is the only menu of its group and passes createRegistry', () => {
@@ -376,18 +381,20 @@ describe('manifest', () => {
 `;
 }
 
-function mockIndexTest(i: MenuInputs): string {
+function mockIndexTest(i: MenuInputs, { legacyTestLayout }: { legacyTestLayout: boolean }): string {
+  const from = legacyTestLayout ? '.' : '..';
+  const fromSource = legacyTestLayout ? '..' : '../..';
   return `import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NO_FEATURES, contextCapabilities, groupId, type ApiResponse, type MenuMeta } from '${PACKAGE_PREFIX}contracts';
 import { createMockAdapter, getRole, setRole } from '${PACKAGE_PREFIX}mock-server';
-import { ${i.group}ActionsMock, ${i.group}Mock, ${i.group}WriteSamples } from './index';
-import { sampleEndpoint } from '../endpoints';
+import { ${i.group}ActionsMock, ${i.group}Mock, ${i.group}WriteSamples } from '${from}/index';
+import { sampleEndpoint } from '${fromSource}/endpoints';
 
 /**
- * Minimal inline MenuMeta mirroring the ${str(i.menuId)} manifest in '../index.ts'
- * (permission, requiresScope, context). Importing '../index' from 'src/mock/**' is lint-banned,
+ * Minimal inline MenuMeta mirroring the ${str(i.menuId)} manifest in '${fromSource}/index.ts'
+ * (permission, requiresScope, context). Importing '${fromSource}/index' from 'src/mock/**' is lint-banned,
  * so this test restates the registration-relevant fields the adapter validates against.
- * manifest('../index.ts')를 바꾸면 여기도 같이 바꾼다.
+ * manifest('${fromSource}/index.ts')를 바꾸면 여기도 같이 바꾼다.
  */
 const sampleMenu: MenuMeta = {
   id: ${str(i.menuId)},
