@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import { useVisibleAreaHeight } from '../visibleArea';
+import { restoreScrollOffset, useVisibleAreaHeight } from '../visibleArea';
 
 /** Menus declare content; the SDK owns its width-dependent placement. */
 export interface DetailDrawerRegions {
@@ -13,6 +13,12 @@ export interface DetailDrawerRegions {
    * two-column width, and passes the scroll root that holds every region's anchors.
    */
   navigation?: (scrollRoot: RefObject<HTMLElement | null>) => ReactNode;
+  /**
+   * True while the declared regions stand in for a detail that is being read (again): a loading state in place of the content. The drawer
+   * keeps the reader's scroll offsets from before (the body and activity scroll, and the properties column's own scroll at two columns) and
+   * puts them back, clamped to the room the new content has, when this turns false. Omitted or false: scroll behaves as before.
+   */
+  reading?: boolean;
 }
 
 /**
@@ -20,7 +26,7 @@ export interface DetailDrawerRegions {
  * chrome. A page has no scroll root of its own to hand a section navigation, so it takes no `navigation`. The drawer form (`DrawerRegions`)
  * stays internal: it needs the `detail-panel` container and bounded height only `DetailDrawer` provides.
  */
-type DetailRegionsProps = { regions: Omit<DetailDrawerRegions, 'navigation'> & { navigation?: never } };
+type DetailRegionsProps = { regions: Omit<DetailDrawerRegions, 'navigation' | 'reading'> & { navigation?: never; reading?: never } };
 
 type RegionClasses = { grid: string; body: string; properties: string; activity: string };
 
@@ -71,10 +77,70 @@ export function DrawerRegions({ regions }: { regions: DetailDrawerRegions }) {
     <div className="min-h-0 flex-1 [container-type:size]">
     <div ref={scrollRoot} role="region" aria-label={t('detailBodyActivity')} tabIndex={0} data-detail-main-scroll
       className="h-full scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0">
+      <ReadingScrollKeeper scrollRoot={scrollRoot} reading={regions.reading === true} />
       <RegionGrid regions={regions} classes={REGION_CLASSES.drawer} />
     </div>
     </div>
   </>;
+}
+
+type Offsets = { main: number; properties: number };
+/**
+ * What the keeper does with scroll. `tracking` records the reader's place; `holding` keeps it while the regions read, ignoring the scroll the
+ * shrunk stand-in causes (the browser clamps it); `restoring` has put the place back and may still retry while the new content grows, until
+ * `stop` (a focus inside, the next reading pass or unmount). It records like `tracking`.
+ */
+type Phase = { kind: 'tracking' } | { kind: 'holding' } | { kind: 'restoring'; stop: () => void };
+
+const propertiesScrollOf = (root: HTMLElement) => root.querySelector<HTMLElement>(':scope > [data-detail-regions] > [data-detail-region="properties"]');
+
+/**
+ * Keeps the reader's place through a `reading` pass of the drawer regions. Rendered before the grid inside the scroll root, so its layout
+ * effect puts the place back before the content's own layout effects run: a control the content focuses on arrival then scrolls from the
+ * restored place, and that focus ends the retries (the content has chosen what to show). Offsets are recorded from scroll events, because by
+ * the time the stand-in has committed the browser has already clamped them.
+ */
+function ReadingScrollKeeper({ scrollRoot, reading }: { scrollRoot: RefObject<HTMLElement | null>; reading: boolean }) {
+  const place = useRef<Offsets>({ main: 0, properties: 0 });
+  const phase = useRef<Phase>({ kind: 'tracking' });
+  useEffect(() => {
+    // A passive effect: on mount the scroll root's ref is attached only after this component's layout effects.
+    const root = scrollRoot.current;
+    if (!root) return;
+    const record = () => {
+      if (phase.current.kind !== 'holding') place.current = { main: root.scrollTop, properties: propertiesScrollOf(root)?.scrollTop ?? 0 };
+    };
+    // Scroll does not bubble; the capture phase also sees the properties column's own scroll.
+    root.addEventListener('scroll', record, { capture: true, passive: true });
+    return () => {
+      root.removeEventListener('scroll', record, { capture: true });
+      if (phase.current.kind === 'restoring') phase.current.stop();
+    };
+  }, [scrollRoot]);
+  useLayoutEffect(() => {
+    const current = phase.current;
+    if (reading) {
+      if (current.kind === 'restoring') current.stop();
+      phase.current = { kind: 'holding' };
+      return;
+    }
+    const root = scrollRoot.current;
+    if (current.kind !== 'holding' || !root) return;
+    const { main, properties } = place.current;
+    const propertiesScroll = propertiesScrollOf(root);
+    const cancels = [
+      main > 0 ? restoreScrollOffset(root, main) : null,
+      propertiesScroll && properties > 0 ? restoreScrollOffset(propertiesScroll, properties) : null,
+    ].filter(cancel => cancel !== null);
+    const stop = () => {
+      cancels.forEach(cancel => cancel());
+      root.removeEventListener('focusin', stop);
+      if (phase.current.kind === 'restoring') phase.current = { kind: 'tracking' };
+    };
+    phase.current = { kind: 'restoring', stop };
+    root.addEventListener('focusin', stop);
+  }, [reading, scrollRoot]);
+  return null;
 }
 
 /** `propertiesHeight`: the page form's measured cap for the sticky properties column; the drawer caps it in CSS (100cqh). */
