@@ -154,6 +154,7 @@ export async function serveEndpoint(
     const invalid = endpoint.validate?.({ context: global, params: req.params });
     if (invalid) return requestError(invalid);
     return await serve({
+      endpointId: endpoint.spec.id,
       permission: endpoint.spec.permission,
       extraPermissions: endpoint.requires ? [endpoint.requires] : undefined,
       kinds: [...endpoint.spec.kinds],

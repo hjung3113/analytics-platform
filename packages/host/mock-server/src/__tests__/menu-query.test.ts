@@ -3,7 +3,7 @@ import { defineEndpoint, type Capability, type ContextKey, type EndpointSpec, ty
 import { createMockAdapter } from '../adapter';
 import { defineMockEndpoint, MockRegistrationError, MockRequestError, serveEndpoint, type AnyMockEndpoint, type MockEndpoint } from '../query/endpoints';
 import { EQUIPMENT, type RoleId } from '../world';
-import { getRole, setRole, setScenario } from '../server';
+import { getRole, setEndpointOutcome, setRole, setScenario, subscribeServer } from '../server';
 
 type Params = { term: string; page?: number };
 const PERIOD = { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' };
@@ -86,6 +86,35 @@ it('applies an endpoint fixed-equipment cap after checking access and leaves an 
   expect(await serveEndpoint(endpoints, cappedRequest, undefined, { ...options, role: 'viewer' })).toMatchObject({ outcome: 'forbidden' });
   const unrestricted = await serveEndpoint(endpoints, { ...cappedRequest, endpoint: uncapped.spec.id }, undefined, options);
   expect(unrestricted).toMatchObject({ outcome: 'ok', data: { ids: selection } });
+});
+
+it.each(['empty', 'too_large', 'forbidden'] as const)('overrides only the named endpoint with %s until cleared', async outcome => {
+  const target = makeSpec();
+  const peer = makeSpec('analytics.peer');
+  const endpoints = new Map([[target.id, mockEndpoint(target)], [peer.id, { ...mockEndpoint(peer), mart: false }]]);
+  const read = (id: string) => serveEndpoint(endpoints, request(id), undefined, { role: 'engineer', latency: 0 });
+  const listener = vi.fn();
+  const unsubscribe = subscribeServer(listener);
+  try {
+    setEndpointOutcome(peer.id, outcome);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(await read(peer.id)).toMatchObject({ outcome, data: null });
+    expect((await read(target.id)).outcome).toBe('ok');
+    if (outcome === 'empty') {
+      expect((await read(peer.id)).assessments.map(assessment => assessment.kind)).toEqual(peer.kinds);
+    }
+    setScenario('error');
+    expect((await read(peer.id)).outcome).toBe(outcome);
+    expect((await read(target.id)).outcome).toBe('error');
+    setScenario('normal');
+    listener.mockClear();
+    setEndpointOutcome(peer.id, null);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect((await read(peer.id)).outcome).toBe('ok');
+  } finally {
+    unsubscribe();
+    setEndpointOutcome(peer.id, null);
+  }
 });
 
 describe('serveEndpoint request validation', () => {
