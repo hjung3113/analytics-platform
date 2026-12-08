@@ -102,7 +102,7 @@ it('names every person in the drawer from one people lookup and falls back for a
     asked.push({ ids, signal });
     return ids.flatMap(id => NAMES[id] ? [{ userId: id, displayName: NAMES[id], affiliation: '' }] : []);
   });
-  const comments = { busy: false, slot: () => ({ draft: null, reset: 0 }), edit: vi.fn(), submit: vi.fn(), retry: vi.fn() };
+  const comments = { busy: false, state: () => undefined, composer: vi.fn(), run: vi.fn() };
   const registry = createRegistry({
     permissions: [],
     spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그', en: 'Log' }, homeMenuId: 'log-models' }],
