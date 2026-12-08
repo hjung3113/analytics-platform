@@ -1401,7 +1401,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
     parents: [roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader],
-    log: { warn: (msg, meta) => app.log.warn(meta ?? {}, msg) },
+    log: toJobLog(app.log),
   });
   // One admission for both upload routes: they buffer into the same memory budget (ATTACHMENT_UPLOAD_CONCURRENCY).
   const uploadAdmission = createUploadAdmission(config.ATTACHMENT_UPLOAD_CONCURRENCY);

@@ -48,7 +48,9 @@ import {
 } from './parent-kinds.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
-import { isTextPreviewExtension, PREVIEW_TEXT_BUDGET_MS, previewText, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './preview-text.js';
+import { isTextPreviewExtension, previewText, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './preview-text.js';
+import { PREVIEW_BUDGET_MS } from './preview-window.js';
+import { previewXlsx } from './preview-xlsx.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
@@ -84,8 +86,8 @@ export interface AttachmentsServiceDeps {
    * kind has no reader is denied (#1451).
    */
   parents?: readonly AttachmentParentReader[];
-  /** Optional structured log for cleanup warnings (no keys, no filenames). */
-  log?: Pick<JobLog, 'warn'>;
+  /** Structured log for cleanup warnings and errors. */
+  log?: Pick<JobLog, 'warn'> & Partial<Pick<JobLog, 'error'>>;
 }
 
 /** Where one upload's object lives: a fresh attachment id and the key under it (ATT-04 keeps the key out of the audit). */
@@ -312,12 +314,13 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
   // The object of a stored row: `StorageUnavailableError` → `storage.unavailable` (502); `null` when the bytes are gone
   // (a stale row: NoSuchKey / NotFound), which each read answers as its own not-found.
-  async function getStoredObject(storageKey: string, read?: { signal: AbortSignal; range?: StorageReadRange }): Promise<StorageGetResult | null> {
+  async function getStoredObject(storageKey: string, read?: { signal: AbortSignal; range?: StorageReadRange; streamOwner?: 'reader' }): Promise<StorageGetResult | null> {
     const { signal, range } = read ?? {};
     signal?.throwIfAborted();
     try {
       const got = signal ? await deps.storage.get(storageKey, range, signal) : await deps.storage.get(storageKey);
-      if (signal?.aborted) {
+      // The XLSX reader owns closure even when storage delivers the stream after cancellation.
+      if (signal?.aborted && read?.streamOwner !== 'reader') {
         got.stream.destroy();
         signal.throwIfAborted();
       }
@@ -522,13 +525,13 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
   // ── previewAttachment (#3807 c1) ────────────────────────────────────────
   //
-  // One window of a stored data file, read on the server (`preview-text.ts`). Same row rules as download (active row,
+  // One window of a stored data file, read on the server. Same row rules as download (active row,
   // storage-key workspace gate) plus the parent: the row must be linked to `parent`, so a caller previews a file only as
   // part of the parent it has named; anything else is `preview.not_found`, before any judgment. Then the one read gate
   // judges and audits the read with its window (`admitRead`, ATT-12) before the bytes are fetched; a refused read throws
-  // as on download, a failed audit fails the preview. Only then the file kind: `.xlsx` is `preview.unsupported` until the
-  // sheet reader (#3807 c2), as is a row without the hash the answer names.
+  // as on download, a failed audit fails the preview. Only then choose the reader by extension and require the hash the answer names.
   async function previewAttachment(input: PreviewAttachmentInput): Promise<PreviewAttachmentResult> {
+    const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
     const { actor, request, parent } = input;
     const rows = await deps.db.execute<{
       id: string;
@@ -557,14 +560,25 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     await admitRead(actor, row, 'preview', { from: request.from, limit: request.limit });
 
     const extension = dataFileExtension(row.name);
-    if (!row.sha256 || !extension || !isTextPreviewExtension(extension)) return { ok: false, code: 'preview.unsupported' };
+    if (!row.sha256 || !extension) return { ok: false, code: 'preview.unsupported' };
+    if (extension === '.xlsx') {
+      const read = await previewXlsx({
+        window: request,
+        ...(input.signal ? { signal: input.signal } : {}),
+        ...(deps.log?.error ? { logError: deps.log.error } : {}),
+        budgetMs: expiresAt - performance.now(),
+        openSource: async signal => (await getStoredObject(row.storage_key, { signal, streamOwner: 'reader' }))?.stream ?? null,
+      });
+      if (!read.ok) return read;
+      return { ok: true, preview: { attachmentId: row.id, sha256: row.sha256, ...read.window } };
+    }
+    if (!isTextPreviewExtension(extension)) return { ok: false, code: 'preview.unsupported' };
     const file = { attachmentId: row.id, sha256: row.sha256, size: Number(row.size_bytes) };
     const delimiter = request.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[extension];
     let start = previewResume.decode(file, { ...request, delimiter });
     const deadline = new AbortController();
     const timeout = new Error('preview budget exceeded');
-    const expiresAt = performance.now() + PREVIEW_TEXT_BUDGET_MS;
-    const timer = setTimeout(() => deadline.abort(timeout), PREVIEW_TEXT_BUDGET_MS);
+    const timer = setTimeout(() => deadline.abort(timeout), expiresAt - performance.now());
     const signal = input.signal ? AbortSignal.any([deadline.signal, input.signal]) : deadline.signal;
     const abortIfExpired = () => {
       if (performance.now() >= expiresAt) deadline.abort(timeout);
@@ -575,6 +589,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     };
 
     try {
+      checkDeadline();
       let got: StorageGetResult | null = null;
       if (start && await hasPreviewBoundary(row.storage_key, start.offset, signal)) {
         checkDeadline();

@@ -87,6 +87,17 @@ describe('s3-compat', () => {
     expect(Buffer.concat(chunks).toString()).toBe('downloaded');
   });
 
+  it('get() forwards the caller signal to GetObject', async () => {
+    const { signal } = new AbortController();
+    ctx.mock.on(GetObjectCommand).resolves({ Body: Readable.from([]) as unknown as never });
+    await ctx.backend.get('ws-1/uuid/file.txt', undefined, signal);
+    const calls = ctx.mock.commandCalls(GetObjectCommand);
+    expect(calls).toHaveLength(1);
+    // The mock records send options at runtime but types only the command argument.
+    const args = calls[0]?.args as [GetObjectCommand, { abortSignal?: AbortSignal }?] | undefined;
+    expect(args?.[1]?.abortSignal).toBe(signal);
+  });
+
   it.each([
     [{ start: 12 }, 'bytes=12-'],
     [{ start: 11, end: 12 }, 'bytes=11-12'],
