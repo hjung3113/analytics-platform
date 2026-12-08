@@ -11,7 +11,7 @@ export const SECRET_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
   { name: 'slack_token', pattern: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
   { name: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/ },
   { name: 'bearer', pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/i },
-  { name: 'assignment', pattern: /\b(?:password|passwd|secret|token|api[_-]?key|(?:access|auth)[_-]?token)\b["']?\s*[=:]\s*["']?[^\s"']/i },
+  { name: 'assignment', pattern: /\b(?:password|passwd|secret|token|api[_-]?key|(?:access|auth)[_-]?token)\b["']?\s*[=:]\s*["']*[^\s"']/i },
 ];
 
 /** The name of the first pattern the text matches, or null. */

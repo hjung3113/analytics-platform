@@ -12,6 +12,7 @@ describe('findSecretPattern: one list for every free-text route', () => {
     ['a JWT', 'eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeKKF2QT4', 'jwt'],
     ['an access_token assignment', 'access_token=abc', 'assignment'],
     ['a short password assignment', 'password: a', 'assignment'],
+    ['an assignment whose value opens with two quotes', "password=''abcdef", 'assignment'],
   ])('finds %s', (_name, text, name) => {
     expect(findSecretPattern(text)).toBe(name);
   });
