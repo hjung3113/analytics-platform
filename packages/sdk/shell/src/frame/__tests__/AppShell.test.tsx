@@ -286,7 +286,7 @@ describe('shell accessibility (#194 FIX2)', () => {
     expect(within(recent).queryByRole('link')).toBeNull();
   });
 
-  // #3764 C-07: the 264px sidebar wrapped «☆로 추 / 가하세요» inside a word (DESIGN.md Korean line breaks).
+  // #3764 C-07: the sidebar wrapped «☆로 추 / 가하세요» inside a word (DESIGN.md Korean line breaks).
   it('wraps the empty-state guidance for favorites and recent at word boundaries', () => {
     window.history.replaceState(null, '', '/unregistered?v=1');
     localStorage.setItem('platform:sidebar-collapsed:v1:u1:', 'false');
