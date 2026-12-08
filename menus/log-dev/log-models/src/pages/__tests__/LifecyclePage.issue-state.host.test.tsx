@@ -334,6 +334,35 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     await waitFor(() => expect(properties().textContent).toContain('등록'));
   });
 
+  it('keeps the reader\'s place in the detail through the re-read a write causes (SDK regions.reading)', async () => {
+    // jsdom has no layout: the body scroll's room is 900 while it shows the item and 0 while the loading stands in, and an
+    // offset beyond the room is clamped for good when read, as a browser does on layout.
+    const offsets = new Map<Element, number>();
+    const mainScroll = () => find('[data-detail-main-scroll]');
+    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && element.textContent?.includes('합성 설명') ? 900 : 0);
+    const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
+      get(this: HTMLElement) { return read(this); },
+      set(this: HTMLElement, value: number) { offsets.set(this, Math.max(0, Math.min(value, roomOf(this)))); } });
+    try {
+      const server = mount({ permissions: [ISSUE_CONTRIBUTE] });
+      await waitFor(() => expect(find('[role="textbox"][aria-label="댓글 작성"]')).toBeTruthy());
+      act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+      let release!: () => void;
+      server.detailGate = new Promise(done => { release = done; });
+      pasteComment('합성 댓글');
+      click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+      await waitFor(() => expect(mainScroll().textContent).not.toContain('합성 설명'));
+      // The browser clamps the offset to the loading's room and reports it.
+      act(() => { mainScroll().dispatchEvent(new Event('scroll')); });
+      expect(mainScroll().scrollTop).toBe(0);
+      server.detailGate = null;
+      await act(async () => release());
+      await waitFor(() => expect(mainScroll().textContent).toContain('합성 설명'));
+      expect(mainScroll().scrollTop).toBe(600);
+    } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
+  });
+
   it.each([
     ['reason', 'secret_detected', '사유에서 비밀 정보로 보이는 내용을 지워 주세요.'],
     ['duplicateOfIssueId', 'other_project', '같은 개발 건의 항목만 고를 수 있습니다.'],
