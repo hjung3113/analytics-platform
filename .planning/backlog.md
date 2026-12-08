@@ -73,6 +73,16 @@
 
 ## 작은 후속 (확인된 것)
 
+- **구현 안 함 — `@ap/ui`↔`@ap/components` 포커스 인계 CustomEvent (v0.61 rq2 Q8):** `DetailDrawer`가 문자열 이벤트 두 개로 포커스를 넘긴다. 이유: 두 패키지가 함께 배포되고 시험이 이벤트 이름·모양을 고정해 사용자 결함이 없다. 다시 여는 조건: 다음 상세 등록자가 인계를 쓸 때 슬롯 컨텍스트로 옮긴다.
+
+- **구현 안 함 — `comment` 서식면 도구 막대 두 벌 (v0.61 rq3 Q14):** `RichCommentComposer`의 `window.prompt` 링크 입력과 `RichEditorToolbar minimal`. 이유: 두 소비자가 같은 `RichCommentComposer`를 써서 사본이 SDK 안 한 곳이고 사용자 결함 보고가 없다. 다시 여는 조건: 셋째 서식 댓글 소비자, 또는 링크 입력 접근성 보고.
+
+- **구현 안 함 — 보이는 영역 계산 두 벌 (v0.61 rq3 Q15):** `ActivityStream`과 `visibleArea.ts` `revealFocused`. 이유: 지금 같은 값을 내고 시험이 각각 고정한다. 다시 여는 조건: 둘 중 하나의 스크롤·sticky 계산을 고칠 때 `isPartlyVisible` 하나로 합친다.
+
+- **구현 안 함 — 공개 `uploadedFileSchema` 프로필 구분 (v0.61 rq4 Q21):** 프로필 구분 없이 64 MiB·해시 선택. 이유: 저장소 어댑터가 프로필별 상한·해시를 검사하고, 이 스키마로 검사하는 사내 서버가 아직 없다. 다시 여는 조건: 사내 서버가 `uploadFile`을 구현할 때.
+
+- **구현 안 함 — 지식 Item 보관 파일 이름 숨기기 (v0.61 rq13 Q54):** 근거 읽기·활동이 보관된 파일 이름을 보인다(사람 등록 항목은 숨김). 이유: 연결된 Item 파일을 보관할 길이 없어 사용자가 닿지 않는다. 다시 여는 조건: 보관 경로가 생길 때 같은 규칙으로 숨긴다.
+
 - **미구현 — 이전 선언의 확대 모드 유지 (L1, [#3607](https://github.com/hjung3113/analytics-platform/issues/3607)):** 이전 선언의 `rangeMode`가 병합에 남은 상태에서 한쪽 끝만 지정하는 `dataZoom` 액션을 보내면, 확대 선언이 그대로인 재생성 뒤 화면의 시작 값이 0에서 30으로 바뀐다. 재현 상태를 유지하려면 엔진의 비공개 `settledOption` 경계 네 개와 `_rangePropMode`를 복사해야 해 결정 1에 따라 미구현으로 둔다. 다시 열 조건은 실제 소비자의 재현 보고다.
 
 - **구현 안 함 — `hiddenPageKeys`와 `apHidden` 폐기 (#3366):** v1 모드를 쓰는 배포의 히스토리 및 반환 주소 호환 때문에 기존 계약을 유지한다. 모든 배포에서 state 모드가 기본이 되면 폐기 작업을 이슈로 등록한다. [ADR-0180](../docs/adr/0180-address-bar-state-id.md)
