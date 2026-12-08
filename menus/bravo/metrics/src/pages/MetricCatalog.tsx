@@ -99,9 +99,11 @@ export default function MetricCatalogPage(_: PageProps) {
   // The metric count is the full catalog: the count query never carries the conditions (UXA-4).
   const all = useMenuQuery(catalogListEndpoint, { lang: lang as Lang });
   // An answered empty catalog counts zero metrics; its notice says so in the read's own words (the count has no conditions).
-  const countOutcome = all.response?.outcome;
-  const metricCount = countOutcome === 'ok' ? all.response!.data!.rows.length : countOutcome === 'empty' ? 0 : null;
-  const showCountNotice = countOutcome === 'empty' || countOutcome === 'too_large' || countOutcome === 'forbidden';
+  const countResponse = all.response;
+  let metricCount: number | null = null;
+  if (countResponse?.outcome === 'ok' && countResponse.data) metricCount = countResponse.data.rows.length;
+  else if (countResponse?.outcome === 'empty') metricCount = 0;
+  const showCountNotice = countResponse?.outcome === 'empty' || countResponse?.outcome === 'too_large' || countResponse?.outcome === 'forbidden';
   // UXA-4: `…` only while the count is pending; a failed count query says nothing numeric.
   const metricCountText = metricCount !== null
     ? (m('metricCatalogSyntheticMetrics', { metricCount: String(metricCount) }))
