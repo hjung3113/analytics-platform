@@ -1,8 +1,9 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LoadingBlock, StateMessage } from '@ap/components';
-import { I18nProvider, pathFor, PlatformProvider, routeParamNames, useMenuQuery, usePlatform, type MenuEntry } from '@ap/kernel';
+import { formatText, I18nProvider, pathFor, PlatformProvider, routeParamNames, useMenuQuery, usePlatform, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries } from '@ap/kernel/testing';
 import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setRole } from '@ap/mock-server';
 import { Callout, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -48,12 +49,14 @@ type Outcome = typeof outcomes[number];
 type Address = ReturnType<typeof addresses>[number];
 type ScreenState = ReturnType<typeof screenState>;
 type Overrides = ReadonlyMap<string, Outcome>;
+type ReadPanel = NonNullable<MenuEntry['panels']>[number];
 const findings: { screen: string; address: string; endpoints: readonly string[]; outcome: Outcome;
   mode: 'endpoint' | 'menu'; result: 'hard failure' | 'text only'; detail: string }[] = [];
 const exercised = { endpoint: 0, menu: 0 };
 const deniedMenus: { screen: string; address: string; overridden: string[]; answered: string[] }[] = [];
 
 const endpointIds = new Set(MOCK_ENDPOINTS.map(({ spec }) => spec.id));
+const scopeTargetingReads = MOCK_ENDPOINTS.filter(({ spec }) => Object.hasOwn(spec.paramKeys, 'targetScopeId'));
 const menuIds = new Set(MOCK_ENDPOINTS.map(({ spec }) => spec.menuId));
 const menus = registry.menus.filter(menu => menuIds.has(menu.id) || (menu.parent && menuIds.has(menu.parent)));
 const covered = new Set<string>();
@@ -106,7 +109,10 @@ function addresses(menu: MenuEntry) {
   if (routeKeys.some(key => !Object.hasOwn(routeSamples, key))) return [];
   const params = Object.fromEntries(routeKeys.map(key => [key, routeSamples[key]!]));
   const base = new URLSearchParams({ v: '1' });
-  if (menu.requiresScope) base.set('scopeId', 'MEM');
+  // A read can take the selected Scope as a targeting param on a Scope-optional screen.
+  if (menu.requiresScope || scopeTargetingReads.some(({ spec }) => spec.menuId === (menu.parent ?? menu.id))) {
+    base.set('scopeId', 'MEM');
+  }
   if (menu.context.time === 'apply') {
     const range = menu.pageKeys?.includes('equipment')
       ? { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' } : period;
@@ -137,7 +143,9 @@ function addresses(menu: MenuEntry) {
     searches.push(new URLSearchParams([...deepest, ['pins', 'table'], ['focus', equipmentId]]));
     if (motion) searches.push(new URLSearchParams([...motion, ['motionBasis', 'day']]));
     for (const panel of menu.panels ?? []) {
-      if (panel.endpoints.length) searches.push(new URLSearchParams([...deepest, ['pins', panel.id]]));
+      // The Module step renders the automatic trend under its own dock ID.
+      const drill = panel.id === 'trend' && motion ? motion : deepest;
+      if (panel.endpoints.length) searches.push(new URLSearchParams([...drill, ['pins', panel.id]]));
     }
   }
   return searches.map(search => ({ params, search }));
@@ -154,10 +162,16 @@ const LOADING_WAIT_MS = 3000;
 const LOADING_POLL_MS = 10;
 
 async function mount(menu: MenuEntry, { search, params }: Address, {
-  crashes, endpointOutcomes, answered,
-}: { crashes?: string[]; endpointOutcomes?: Overrides; answered?: Set<string> } = {}) {
+  crashes, endpointOutcomes, answered, readPanel,
+}: { crashes?: string[]; endpointOutcomes?: Overrides; answered?: Set<string>; readPanel?: ReadPanel } = {}) {
   const Page = menu.component;
   if (!Page) throw new Error(`No platform screen for ${menu.id}`);
+  const address = `${pathFor(menu, params)}?${search}`;
+  const pins = new Set(search.getAll('pins'));
+  const panelsToOpen = (menu.panels ?? []).filter(panel => pins.has(panel.id) && panel.id !== readPanel?.id);
+  if (readPanel) panelsToOpen.push(readPanel);
+  // Opening a tab writes a layout preference. Each control and forced mount starts with the default layout.
+  vi.stubGlobal('localStorage', memoryStorage());
   const adapter = createMockAdapter({
     endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES,
     auditEvents: MOCK_AUDIT_EVENTS, people: MOCK_DIRECTORY, latency: 0, endpointOutcomes,
@@ -172,7 +186,7 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
     void reply.then(settled, settled);
     return reply;
   };
-  window.history.replaceState(null, '', `${pathFor(menu, params)}?${search}`);
+  window.history.replaceState(null, '', address);
   render(<I18nProvider>
     <PlatformProvider registry={registry} equipmentAxes={EQUIPMENT_AXES} adapter={{
       ...adapter,
@@ -194,27 +208,60 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
     </PlatformProvider>
   </I18nProvider>, crashes ? { onCaughtError: error => crashes.push(`React error boundary: ${String(error)}`) } : undefined);
   await act(async () => { await vi.dynamicImportSettled(); });
-  // Work that is not a read (a hash check, a timer, a chunk a render starts) can keep an SDK loading state on screen after
-  // every read has answered: keep settling while one shows. The deadline keeps a screen that never leaves it from hanging.
-  const loadingDeadline = Date.now() + LOADING_WAIT_MS;
-  let flushedThrough: number;
-  let loading: boolean;
-  do {
-    flushedThrough = requestsStarted;
-    await act(async () => {
-      await Promise.allSettled(pending);
-      await vi.dynamicImportSettled();
-    });
-    await settleQueries();
-    await act(async () => { await vi.dynamicImportSettled(); });
-    // Dockview positions open overlay content on the next animation frame.
-    if (document.querySelector('.dv-render-overlay[style*="visibility: hidden"] [data-dock-visible="true"]')) {
-      await act(async () => { await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); }); });
+  await settleMount();
+  for (const panel of panelsToOpen) {
+    const name = formatText(panel.title, 'ko', { module: search.get('drillModule') ?? 'Module' });
+    const target = `${menu.id} / ${panel.id} (${name}) at ${address}`;
+    const tabs = screen.queryAllByRole('tab', { name });
+    if (tabs.length !== 1) {
+      throw new Error(`${target}: ${tabs.length === 0 ? 'no matching tab' : `${tabs.length} matching tabs`}`);
     }
-    loading = document.querySelector(SDK_LOADING) !== null && Date.now() < loadingDeadline;
-    if (loading) await act(async () => { await new Promise<void>(resolve => { setTimeout(resolve, LOADING_POLL_MS); }); });
-  } while (pending.size > 0 || flushedThrough !== requestsStarted || loading);
+    await userEvent.click(tabs[0]!);
+    await waitFor(() => expect(screen.getByRole('tab', { name }), target).toHaveAttribute('aria-selected', 'true'));
+    await settleMount();
+    if (panelBody(panel.id)?.dataset.dockVisible !== 'true') {
+      throw new Error(`${target}: selected tab did not expose [data-dock-panel="${panel.id}"][data-dock-visible="true"]`);
+    }
+  }
   return received;
+
+  async function settleMount() {
+    // Work that is not a read (a hash check, a timer, a chunk a render starts) can keep an SDK loading state on screen after
+    // every read has answered: keep settling while one shows. The deadline keeps a screen that never leaves it from hanging.
+    const loadingDeadline = Date.now() + LOADING_WAIT_MS;
+    let flushedThrough: number;
+    let loading: boolean;
+    do {
+      flushedThrough = requestsStarted;
+      await act(async () => {
+        await Promise.allSettled(pending);
+        await vi.dynamicImportSettled();
+      });
+      await settleQueries();
+      await act(async () => { await vi.dynamicImportSettled(); });
+      // Dockview positions open overlay content on the next animation frame.
+      if (document.querySelector('.dv-render-overlay[style*="visibility: hidden"] [data-dock-visible="true"]')) {
+        await act(async () => { await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); }); });
+      }
+      loading = document.querySelector(SDK_LOADING) !== null && Date.now() < loadingDeadline;
+      if (loading) await act(async () => { await new Promise<void>(resolve => { setTimeout(resolve, LOADING_POLL_MS); }); });
+    } while (pending.size > 0 || flushedThrough !== requestsStarted || loading);
+  }
+}
+
+function panelBody(id: string) {
+  return [...document.querySelectorAll<HTMLElement>('[data-dock-panel]')]
+    .find(panel => panel.dataset.dockPanel === id) ?? null;
+}
+
+function hiddenReadPanel(menu: MenuEntry, endpoint: string) {
+  return menu.panels?.find(panel => {
+    if (!panel.endpoints.some(read => read.id === endpoint)) return false;
+    const body = panelBody(panel.id);
+    if (body) return body.dataset.dockVisible === 'false';
+    // The SDK tab marker distinguishes an unmounted body from an optional panel absent from this layout.
+    return [...document.querySelectorAll<HTMLElement>('[data-dock-tab]')].some(tab => tab.dataset.dockTab === panel.id);
+  });
 }
 
 const screenRegions = '#platform-main, aside[aria-label="상세 패널"], [data-dock-visible="true"], [role="dialog"]:not([data-state="closed"]), dialog[open]';
@@ -338,7 +385,7 @@ function textChange(before: string, after: string) {
   return `${JSON.stringify(before.slice(context, context + EXCERPT_LENGTH))} → ${JSON.stringify(after.slice(context, context + EXCERPT_LENGTH))}`;
 }
 
-async function exercise(menu: MenuEntry, address: Address, control: ScreenState, endpoints: readonly string[], outcome: Outcome, mode: 'endpoint' | 'menu', setup?: Overrides) {
+async function exercise(menu: MenuEntry, address: Address, control: ScreenState, endpoints: readonly string[], outcome: Outcome, mode: 'endpoint' | 'menu', setup?: Overrides, readPanel?: ReadPanel) {
   exercised[mode]++;
   const overrides = new Map(setup);
   for (const id of mode === 'menu' ? endpointIds : endpoints) overrides.set(id, outcome);
@@ -346,7 +393,7 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
   const onError = (event: ErrorEvent) => { crashes.push(`Uncaught error: ${event.message}`); };
   window.addEventListener('error', onError);
   try {
-    const replies = await mount(menu, address, { crashes, endpointOutcomes: overrides, answered });
+    const replies = await mount(menu, address, { crashes, endpointOutcomes: overrides, answered, readPanel });
     const observed = mode === 'menu' ? [...replies.keys()].filter(endpoint => overrides.has(endpoint)) : endpoints;
     const screenAddress = `${pathFor(menu, address.params)}?${address.search}`;
     if (mode === 'menu') deniedMenus.push({ screen: menu.id, address: screenAddress, overridden: [...new Set([...endpoints, ...observed])], answered: [...observed] });
@@ -408,10 +455,10 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
   }
 }
 
-async function exerciseOutcomes(menu: MenuEntry, address: Address, control: ScreenState, endpoint: string, setup?: Overrides) {
+async function exerciseOutcomes(menu: MenuEntry, address: Address, control: ScreenState, endpoint: string, setup?: Overrides, readPanel?: ReadPanel) {
   const attempts = [];
   for (const outcome of outcomes) {
-    const attempt = await exercise(menu, address, control, [endpoint], outcome, 'endpoint', setup);
+    const attempt = await exercise(menu, address, control, [endpoint], outcome, 'endpoint', setup, readPanel);
     if (attempt) expect.soft(attempt.unexpected, `${menu.id} / ${endpoint} / ${outcome} (endpoint)`).toEqual([]);
     attempts.push(attempt);
   }
@@ -627,7 +674,58 @@ it('denies a follow-up first requested after a refusal in the control mount’s 
   expect(screen.getByLabelText('Read generation')).toHaveTextContent(`${controlGeneration}|forbidden|forbidden`);
 });
 
-it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 45_000 }, async menu => {
+it('opens a declared read panel through a named tab without a Dockview tab ID', async () => {
+  const hwTime = registry.menuById('hw-time');
+  if (!hwTime.component) throw new Error('The tab fixture requires the HW Time screen route');
+  const endpoint = 'hwTime.tableRows';
+  let exposePanelBody = true;
+  function Probe() {
+    const [selected, select] = useState(false);
+    return <>
+      <button type="button" role="tab" aria-selected={selected} onClick={() => select(true)}><span data-dock-tab="table">원본 표</span></button>
+      {selected && exposePanelBody && <div data-dock-panel="table" data-dock-visible="true">Read panel body</div>}
+    </>;
+  }
+  const menu = { ...hwTime, component: lazy(async () => ({ default: Probe })) };
+  const [address] = addresses(menu);
+  await mount(menu, address!);
+  const readPanel = hiddenReadPanel(menu, endpoint);
+  expect(readPanel?.id).toBe('table');
+
+  cleanup();
+  await mount(menu, address!, { readPanel });
+  expect(screen.getByRole('tab', { name: '원본 표' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('Read panel body')).toBeVisible();
+
+  cleanup();
+  exposePanelBody = false;
+  await expect(mount(menu, address!, { readPanel })).rejects.toThrow('selected tab did not expose [data-dock-panel="table"]');
+});
+
+it.each([
+  { label: 'neither a body nor a tab exists', tabPresent: false, reason: 'no matching tab' },
+  { label: 'its selected tab leaves the body hidden', tabPresent: true, reason: 'selected tab did not expose [data-dock-panel="table"]' },
+])('rejects a pinned read panel when $label', async ({ tabPresent, reason }) => {
+  const hwTime = registry.menuById('hw-time');
+  if (!hwTime.component) throw new Error('The pinned read panel fixture requires the HW Time screen route');
+  function Probe() {
+    const [selected, select] = useState(false);
+    if (!tabPresent) return <p>Initial screen</p>;
+    return <>
+      <button type="button" role="tab" aria-selected={selected} onClick={() => select(true)}><span data-dock-tab="table">원본 표</span></button>
+      <div data-dock-panel="table" data-dock-visible="false">Read panel body</div>
+    </>;
+  }
+  const menu = { ...hwTime, component: lazy(async () => ({ default: Probe })) };
+  const address = addresses(menu).find(({ search }) => search.get('pins') === 'table')!;
+  const url = `${pathFor(menu, address.params)}?${address.search}`;
+  const readPanel = tabPresent ? menu.panels?.find(({ id }) => id === 'table') : undefined;
+  await expect(mount(menu, address, { readPanel })).rejects.toThrow(`hw-time / table (원본 표) at ${url}: ${reason}`);
+  if (tabPresent) expect(screen.getByRole('tab', { name: '원본 표' })).toHaveAttribute('aria-selected', 'true');
+});
+
+// Per menu, not per file: HW Time opens a hidden dock tab for each read (7 s locally); CI runs this file about 7× slower.
+it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 120_000 }, async menu => {
   surveyedMenus.add(menu.id);
   const tested = new Set<string>();
   const followUps = new Map<string, { address: Address; overrides: Overrides }>();
@@ -635,12 +733,26 @@ it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 
   for (const address of addresses(menu)) {
     const baseline = await mount(menu, address, { answered });
     const control = screenState();
-    cleanup();
     const registered = [...baseline.keys()].filter(endpoint => endpointIds.has(endpoint));
-    if (registered.length > (combined?.readCount ?? 0)) combined = { address, control, readCount: registered.length };
-    for (const endpoint of registered) await exerciseEndpoint(endpoint, address, control);
+    const targets = registered.filter(endpoint => !tested.has(endpoint))
+      .map(endpoint => ({ endpoint, readPanel: hiddenReadPanel(menu, endpoint) }));
+    cleanup();
+    // An all-read refusal can replace the workspace, so compare it against an unpinned address.
+    if (!address.search.has('pins') && registered.length > (combined?.readCount ?? 0)) {
+      combined = { address, control, readCount: registered.length };
+    }
+    const panelControls = new Map<string, ScreenState>();
+    for (const { endpoint, readPanel } of targets) {
+      if (scopeTargetingReads.some(({ spec }) => spec.id === endpoint)) {
+        expect.soft(baseline.get(endpoint), `${menu.id} / ${endpoint} should have a populated Scope control`).toEqual(new Set(['ok']));
+      }
+      if (readPanel && !panelControls.has(readPanel.id)) {
+        panelControls.set(readPanel.id, await panelControl(address, readPanel));
+      }
+      await exerciseEndpoint(endpoint, address, readPanel ? panelControls.get(readPanel.id)! : control, undefined, readPanel);
+    }
   }
-  // One menu-wide attempt at the address that reached the most reads. A denied parent can prevent dependent requests.
+  // One menu-wide attempt at the unpinned address that reached the most reads. A denied parent can prevent dependent requests.
   if (combined) {
     const result = await exercise(menu, combined.address, combined.control, [...tested], 'forbidden', 'menu');
     if (result) expect.soft(result.unexpected, `${menu.id} / ${[...tested].join(', ')} / forbidden (menu)`).toEqual([]);
@@ -653,11 +765,13 @@ it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 
     setup.delete(endpoint);
     const baseline = await mount(menu, address, { endpointOutcomes: setup, answered });
     const control = screenState();
+    const readPanel = hiddenReadPanel(menu, endpoint);
     cleanup();
     expect.soft(baseline.has(endpoint), `${menu.id} / ${endpoint} should answer with its discovery setup`).toBe(true);
     // The dependent control can itself reveal reads when the original target override is lifted.
     observeForced(address, { replies: baseline, overrides: setup });
-    await exerciseEndpoint(endpoint, address, control, setup);
+    const visibleControl = readPanel ? await panelControl(address, readPanel, setup) : control;
+    await exerciseEndpoint(endpoint, address, visibleControl, setup, readPanel);
   }
 
   function observeForced(address: Address, result: { replies: ReadonlyMap<string, ReadonlySet<string>>; overrides: Overrides } | undefined) {
@@ -667,10 +781,17 @@ it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 
     }
   }
 
-  async function exerciseEndpoint(endpoint: string, address: Address, control: ScreenState, setup?: Overrides) {
+  async function panelControl(address: Address, readPanel: ReadPanel, endpointOutcomes?: Overrides) {
+    await mount(menu, address, { endpointOutcomes, readPanel, answered });
+    const control = screenState();
+    cleanup();
+    return control;
+  }
+
+  async function exerciseEndpoint(endpoint: string, address: Address, control: ScreenState, setup?: Overrides, readPanel?: ReadPanel) {
     if (tested.has(endpoint)) return;
     tested.add(endpoint);
-    const { attempts, sameNotice } = await exerciseOutcomes(menu, address, control, endpoint, setup);
+    const { attempts, sameNotice } = await exerciseOutcomes(menu, address, control, endpoint, setup, readPanel);
     for (const result of attempts) observeForced(address, result);
     const unexpected = sameNotice.filter(failure => {
       const key = failureKey(failure);

@@ -521,6 +521,22 @@ const equipmentAxes = [
   { id: 'model', label: { ko: 'Model', en: 'Model' }, membershipHistory: false, dependsOn: 'maker' },
 ];
 
+it('shows the notices’ own empty sentence in the home notices section', async () => {
+  window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+  const session = testSession(BOTH);
+  const adapter = testAdapter({
+    session: () => session,
+    menuQuery: async () => ({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' }),
+  });
+  render(<I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter} registry={registry}><OperationsHome /></PlatformProvider></I18nProvider>);
+  const notices = within(screen.getByRole('region', { name: '공지' }));
+  const status = await notices.findByRole('status');
+  expect(status.textContent).toContain('새 공지가 없습니다.');
+  expect(status.textContent).not.toContain('조건에 맞는 결과가 없습니다');
+  expect(within(status).queryByRole('button', { name: '기술 정보' })).toBeNull();
+});
+
+
 // #1139: dismissal is module state (menu code may not touch web storage), so it lasts this visit and
 // the notice returns after a reload. The button copy must name that — this visit, not this session.
 describe('notice dismissal copy (#1139)', () => {

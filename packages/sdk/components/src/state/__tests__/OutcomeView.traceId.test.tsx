@@ -40,3 +40,14 @@ it.each([
   render(view({ outcome, data: null, assessments: [], trust: null, correlationId: `client-${outcome}-trace`, ...(message ? { message } : {}) } as unknown as ApiResponse<string[]>));
   expect(screen.getByText(new RegExp(`client-${outcome}-trace`))).toBeTruthy();
 });
+
+// #3772: a read whose zero rows are its normal state passes its own sentence; that card shows the sentence alone, without the trace fold.
+it('shows a declared empty sentence alone, without «기술 정보»', () => {
+  render(<I18nProvider><PlatformProvider adapter={testAdapter()} registry={registry}>
+    <OutcomeView response={{ outcome: 'empty', data: [], assessments: [], trust: null, correlationId: 'client-declared-trace' }} onRetry={() => {}}
+      emptyText="새 공지가 없습니다.">{(rows: string[]) => <p>{rows.join(',')}</p>}</OutcomeView>
+  </PlatformProvider></I18nProvider>);
+  expect(screen.getByRole('status')).toHaveTextContent('새 공지가 없습니다.');
+  expect(screen.getByRole('status')).not.toHaveTextContent('조건에 맞는 결과가 없습니다');
+  expect(screen.queryByRole('button', { name: '기술 정보' })).toBeNull();
+});

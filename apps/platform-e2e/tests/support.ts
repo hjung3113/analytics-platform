@@ -19,6 +19,16 @@ export async function setScenario(page: Page, label: string) {
   await page.keyboard.press('Escape');
 }
 
+type ForcedEndpointOutcome = 'empty' | 'too_large' | 'forbidden' | null;
+
+/** Pin one read in the tab's Vite dev mock server and refresh the mounted app. */
+export async function forceEndpointOutcome(page: Page, endpointId: string, outcome: ForcedEndpointOutcome) {
+  await page.evaluate(async ([url, id, value]) => {
+    const server: { setEndpointOutcome(endpoint: string, outcome: ForcedEndpointOutcome): void } = await import(/* @vite-ignore */ url);
+    server.setEndpointOutcome(id, value);
+  }, ['/@id/@ap/mock-server', endpointId, outcome] as const);
+}
+
 export async function switchScope(page: Page, label: string) {
   await page.getByRole('button', { name: /^Scope:/ }).click();
   await page.getByRole('menuitemradio', { name: new RegExp(label) }).click();

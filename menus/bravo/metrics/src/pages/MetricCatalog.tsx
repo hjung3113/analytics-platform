@@ -98,7 +98,12 @@ export default function MetricCatalogPage(_: PageProps) {
   const filter: CatalogFilter = { q, lang: lang as Lang };
   // The metric count is the full catalog: the count query never carries the conditions (UXA-4).
   const all = useMenuQuery(catalogListEndpoint, { lang: lang as Lang });
-  const metricCount = all.response?.outcome === 'ok' ? all.response.data!.rows.length : null;
+  // An answered empty catalog counts zero metrics; its notice says so in the read's own words (the count has no conditions).
+  const countResponse = all.response;
+  let metricCount: number | null = null;
+  if (countResponse?.outcome === 'ok' && countResponse.data) metricCount = countResponse.data.rows.length;
+  else if (countResponse?.outcome === 'empty') metricCount = 0;
+  const showCountNotice = countResponse?.outcome === 'empty' || countResponse?.outcome === 'too_large' || countResponse?.outcome === 'forbidden';
   // UXA-4: `…` only while the count is pending; a failed count query says nothing numeric.
   const metricCountText = metricCount !== null
     ? (m('metricCatalogSyntheticMetrics', { metricCount: String(metricCount) }))
@@ -122,6 +127,9 @@ export default function MetricCatalogPage(_: PageProps) {
       {global.selection !== null && <p className="text-xs text-text-secondary">
         {m('metricCatalogEquipmentSelectionIsReferenceOnlyOnThis', { length: String(global.selection.length) })}
       </p>}
+      {showCountNotice && <section aria-label={m('metricCatalogMetricCount')}>
+        <QueryView query={all} widgetName={m('metricCatalogMetricCount')} emptyText={m('metricCatalogNoMetrics')} compact>{() => null}</QueryView>
+      </section>}
       {invalid ? <TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} /> : <PlatformDataTable
         title={m('metricCatalogMetricCatalog')}
         subtitle={m('metricCatalogTheReleasedPointerIsStoredOnThe', { metricCountText: String(metricCountText) })}
