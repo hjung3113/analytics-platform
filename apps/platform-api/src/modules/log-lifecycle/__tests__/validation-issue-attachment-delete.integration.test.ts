@@ -100,12 +100,12 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file d
     return { status: res.statusCode, answer: res.statusCode === 200 ? res.json<Answer>() : null };
   }
   const remove = (issueId: string, attachmentId: string, reason: string = REASON, who: Person = admin) => act(DELETE_ACTION, { issueId, attachmentId, reason }, who);
-  async function activity(issueId: string): Promise<ValidationIssueActivityPage> {
+  async function activity(issueId: string, categories: readonly string[] = ['attachment']): Promise<ValidationIssueActivityPage> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-query',
       headers: cookie(viewer),
-      payload: { endpoint: 'logLifecycle.validationIssueActivity', context: {}, params: { issueId, categories: ['attachment'] } },
+      payload: { endpoint: 'logLifecycle.validationIssueActivity', context: {}, params: { issueId, categories } },
     });
     expect(res.statusCode, res.body).toBe(200);
     return defined(res.json<Answer>().data as ValidationIssueActivityPage | null);
@@ -332,6 +332,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file d
 
       const cite = await act('validationIssueComment', { issueId, body: 'Synthetic comment', references: [{ attachmentId: id, sha256: H('c'), sheet: null, rowFrom: 1, rowTo: 2, delimiter: 'tab' }] }, writer);
       expect(fieldCodes(cite)).toEqual(['references.0.attachmentId:not_found']);
+    });
+
+    it('reads a citation made before the delete as deleted, without the name', async () => {
+      const issueId = await newIssue();
+      const id = await attached(issueId);
+      const reference = { attachmentId: id, sha256: H('c'), sheet: null, rowFrom: 1, rowTo: 1, delimiter: 'none' };
+      expect((await act('validationIssueComment', { issueId, body: 'Synthetic comment', references: [reference] }, writer)).answer?.outcome).toBe('ok');
+      const cited = async () => (await activity(issueId, ['comment'])).rows.flatMap(row => (row.kind === 'comment' ? row.references : []));
+      expect(await cited()).toEqual([{ ...reference, fileName: FILE_NAME, deleted: false }]);
+
+      expect((await remove(issueId, id)).answer?.outcome).toBe('ok');
+
+      expect(await cited()).toEqual([{ ...reference, fileName: null, deleted: true }]);
     });
 
     it('lets the purge job delete the object once and keep the row the tombstone points at', async () => {
