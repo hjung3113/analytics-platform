@@ -144,7 +144,6 @@ function Loaded({ data, step, crumbs, title }: { data: EquipmentData; step: Step
   const revisions = rowsOf(revisionsQ);
   const revisionsOutcome = revisionsQ.response?.outcome;
   const templatesUnavailable = readFailed('onboardingBundledTemplates');
-  const baselineUnavailable = readFailed('onboardingBaselineInventory');
   const inActiveStep = ([label, query]: ReadNotice) => !settled(query) && NOTICE_STEPS[label]?.includes(step);
   const workspaceNotices = data.readNotices.filter((notice) => !inActiveStep(notice));
   if (revisionsOutcome && revisionsOutcome !== 'ok') workspaceNotices.push(['onboardingLayoutRevisions', revisionsQ]);
@@ -157,6 +156,12 @@ function Loaded({ data, step, crumbs, title }: { data: EquipmentData; step: Step
   // ---- status and step marks ----
   const latest = bindings ? latestBinding(bindings.bindings) ?? null : null;
   const drift = latest === null || previous === null || inventory === null ? null : evaluateDrift({ baseline: data.baseline, layout: data.driftLayout, driftProblem: data.driftProblem }, inventory, previous);
+  // Match the reason's input. evaluateDrift checks parse problems first, then Baseline before Layout.
+  const missingDriftRead = inventory === null ? 'onboardingObservedInventory' : 'onboardingMappingVersion';
+  const comparisonRead = data.baseline === null ? 'onboardingBaselineInventory' : 'onboardingPinnedRevision';
+  const driftReasonCovered = drift === null
+    ? data.readNotices.some(([label]) => label === missingDriftRead)
+    : data.driftProblem === null && readFailed(comparisonRead);
   const status: FleetStatusCode = data.windows.length === 0 ? 'no-observations'
     : latest === null ? (Object.keys(ruleFiles).length > 0 ? 'draft' : 'unstarted')
       : drift === null || drift.unknown !== null ? 'drift-unknown' : drift.drifted ? 'drift' : 'published';
@@ -223,7 +228,7 @@ function Loaded({ data, step, crumbs, title }: { data: EquipmentData; step: Step
         </TabsContent>
         <TabsContent value="drift" className="m-0 flex min-h-0 flex-1 flex-col">
           {step === 'drift' && stepNotices}
-          <DriftTab data={data} drift={drift} hasReadFailure={mappingUnavailable || baselineUnavailable || readFailed('onboardingPinnedRevision')} onMapping={() => go('mapping')} />
+          <DriftTab data={data} drift={drift} reasonCoveredByNotice={driftReasonCovered} onMapping={() => go('mapping')} />
         </TabsContent>
       </Tabs>
     </div></div>

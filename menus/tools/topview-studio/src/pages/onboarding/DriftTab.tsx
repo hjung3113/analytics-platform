@@ -29,10 +29,10 @@ function driftRows(drift: Drift): DriftRow[] {
  * ⑦ Drift of the selected window against the latest Binding's Baseline Inventory (ONBOARDING §6). Unknown is its own state with the
  * reason, never «no drift»; nothing changes automatically. A drifted state is the «Drift 검토» table (spec A).
  */
-export function DriftTab({ data, drift, hasReadFailure, onMapping }: { data: EquipmentData; drift: ReturnType<typeof evaluateDrift> | null; hasReadFailure: boolean; onMapping(): void }) {
+export function DriftTab({ data, drift, reasonCoveredByNotice, onMapping }: { data: EquipmentData; drift: ReturnType<typeof evaluateDrift> | null; reasonCoveredByNotice: boolean; onMapping(): void }) {
   const missingInput = data.inventory === null ? '선택한 Sample Window의 Inventory가 없습니다.' : '최신 Binding의 Mapping Version이 없습니다.';
   const unknownReason = drift === null ? missingInput : drift.unknown;
-  const unknown = <EmptyState title={DRIFT_UNKNOWN} body={hasReadFailure ? undefined : unknownReason ?? undefined} />;
+  const unknown = <EmptyState title={DRIFT_UNKNOWN} body={reasonCoveredByNotice ? undefined : unknownReason ?? undefined} />;
   const body = data.bindings === null || data.bindings.bindings.length === 0 ? <EmptyState title="게시된 Mapping이 없습니다" body="게시한 뒤 새 Sample Window와 비교합니다." />
     : !drift?.drift ? unknown
       : !drift.drifted ? <EmptyState title="기준 대비 Drift 없음" />

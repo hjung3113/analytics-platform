@@ -751,6 +751,21 @@ describe('Data, Template and Drift', () => {
     expect(screen.getByText('Baseline Inventory가 없습니다')).toBeTruthy();
     expect(screen.queryByText('기준 대비 Drift 없음')).toBeNull();
   });
+
+  it('keeps the missing Baseline reason beside the published Layout Revision timeout', async () => {
+    const binding = server.state.bindings.get('eqsynth01')!.at(-1)!;
+    binding.layoutRevision = `sha256:${'b'.repeat(64)}`;
+    const query = server.query;
+    vi.spyOn(server, 'query').mockImplementation(req => req.endpoint === 'eqv.layoutRevision'
+      ? Promise.resolve({ outcome: 'timeout', data: null, assessments: [], trust: null, correlationId: 'published-revision-timeout' })
+      : query(req));
+    mount('engineer', '&equipment=eqsynth01&step=drift');
+    const panel = within(await screen.findByRole('tabpanel', { name: /^Drift/ }, slow));
+    const revisionNotice = await panel.findByRole('group', { name: '게시된 Layout Revision' }, slow);
+    expect(within(revisionNotice).getByText('조회 시간이 초과되었습니다')).toBeTruthy();
+    expect(panel.getByText('Drift를 판단할 수 없습니다')).toBeTruthy();
+    expect(panel.getByText('Baseline Inventory가 없습니다')).toBeTruthy();
+  });
 });
 
 describe('read only (eqv-studio:view and eqv:view)', () => {
