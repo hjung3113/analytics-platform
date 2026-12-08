@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useRef, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps, ValidationIssueRow } from '../contracts';
 import { RoundFrame } from '../RoundScreen';
@@ -73,4 +73,40 @@ it('returns focus to the 사람 등록 항목 table when the linked issue is not
   fireEvent.click(screen.getByRole('button', { name: '연결된 항목 열기' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: '사람 등록 항목' })).getByRole('button', { name: '상세 닫기' }));
   expect(screen.getByRole('region', { name: '사람 등록 항목' })).toHaveFocus();
+});
+
+it('re-reads the Gate\'s issue read and the issue table when a VF item reports a changed link (#3809 recheck R2-2)', () => {
+  // Each read instance answers once, as the Round's protected reads do: only a remount reads again.
+  const reads: Record<string, unknown>[] = [];
+  let changed: (() => void) | undefined;
+  const ui = fakeUi({ vfItemDetail: parts => { changed = parts.onIssueChanged; return <section role="dialog" aria-label="VF 항목" />; } });
+  function Host() {
+    const [state, setState] = useState<Record<string, string>>({ request: request.id, attempt: attempt.id, vfItem: 'VF-002' });
+    const props: ScreenProps = {
+      ui, state, actorId: 'actor', canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
+      setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
+      api: {
+        useRead: <T,>(name: string, params: Record<string, unknown>): ReadState<T> => {
+          const seen = useRef(false);
+          if (name === 'validationIssues' && !seen.current) { seen.current = true; reads.push(params); }
+          const values: Record<string, unknown> = { roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] }, vfReviewItems: review };
+          return { status: 'done', data: (values[name] ?? null) as T | null, retry: vi.fn() };
+        },
+        useAction: () => ({ pending: false, run: vi.fn() }),
+      },
+    };
+    return <RoundFrame {...props} roundId={round.id} projectId={project.id} projectQuery={{ status: 'done', data: project, retry: vi.fn() }} />;
+  }
+  render(<Host />);
+  expect(changed).toBeDefined();
+  // The Gate drawer opens in the results view; the VF detail's last report arrives while it is open.
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '결과·결함' }), { button: 0 });
+  fireEvent.click(screen.getByRole('button', { name: 'Gate 결정' }));
+  expect(screen.getByRole('dialog', { name: 'Gate 결정' })).toBeVisible();
+  const gateReads = () => reads.filter(params => params.limit === 10).length;
+  const tableReads = () => reads.filter(params => params.limit === 50).length;
+  const [gate, table] = [gateReads(), tableReads()];
+  act(() => changed?.());
+  expect(gateReads()).toBe(gate + 1);
+  expect(tableReads()).toBe(table + 1);
 });

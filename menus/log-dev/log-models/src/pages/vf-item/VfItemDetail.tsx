@@ -11,7 +11,7 @@ import type { VfDetail, VfReview } from '../../endpoints';
 import { issueText, vfItemText } from '../../messages';
 import { VfActivity } from './VfActivity';
 import { VfConflictOnly, VfDecide } from './VfDecide';
-import { VfIssueLink, showsIssueRow, type VfIssueRights } from './VfIssueLink';
+import { VfIssueLink, showsIssueRow, useVfIssueOffer, type VfIssueRights } from './VfIssueLink';
 
 type Props = VfItemDetailParts & { api: LifecycleApi; issueRights: VfIssueRights };
 
@@ -121,9 +121,8 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   const { reads, deleteDraft, observeRead } = writes;
   const [read, setRead] = useState<DetailRead | null>(null);
   const [kept, setKept] = useState(false);
-  // Set by a create or link answered `ok`: the re-read replaces the form with the link, which then takes focus once.
-  const linkFocus = useRef(false);
-  const onLinked = useCallback(() => { linkFocus.current = true; }, []);
+  // The 사람 등록 항목 writes and their offer live here, above the protected regions that their answers' re-read unmounts.
+  const issueOffer = useVfIssueOffer(api, onIssueChanged);
   // An equal answer (same state, structurally equal body) keeps the stored read, so a reader whose body is rebuilt per render settles.
   const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) => setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
   const current = read?.reads === reads ? read : null;
@@ -175,8 +174,8 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
           onSubmit={(choice, reason, options) => writes.submit(itemId, choice, reason, options)} onRetryWrite={() => writes.retry(itemId)} />
       </div>,
       properties: <VfItemProperties item={selected} roundSeq={roundSeq} attemptNo={attemptNo}
-        issueLink={<VfIssueLink item={selected} rights={issueRights} useAction={api.useAction} label={own(issueLabels, selected.validationIssueId ?? undefined)}
-          onOpenIssue={onOpenIssue} onChanged={onIssueChanged} onLinked={onLinked} focusLink={linkFocus} />} />,
+        issueLink={<VfIssueLink item={selected} rights={issueRights} offer={issueOffer} label={own(issueLabels, selected.validationIssueId ?? undefined)}
+          onOpenIssue={onOpenIssue} />} />,
       activity: <VfActivity item={selected} />,
     };
   } else {
