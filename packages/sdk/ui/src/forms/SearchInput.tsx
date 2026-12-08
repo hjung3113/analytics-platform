@@ -63,6 +63,7 @@ export function SearchInput({
 }: SearchInputProps) {
   const defaultSize = useContext(SearchInputSizeContext);
   const inputSize = size ?? defaultSize;
+  const hasCustomClear = size === 'toolbar';
   const ime = useImeEnterGuard();
   // The clear button unmounts once the value is empty, so it hands focus to the box (#3142); the caller's ref still gets the element.
   const input = useRef<HTMLInputElement | null>(null);
@@ -130,7 +131,7 @@ export function SearchInput({
         value={value}
         placeholder={placeholder}
         aria-label={ariaLabel ?? placeholder}
-        className={cn('pl-9', inputSize === 'toolbar' && 'pr-9 [&::-webkit-search-cancel-button]:appearance-none')}
+        className={cn('pl-9', hasCustomClear && 'pr-9 [&::-webkit-search-cancel-button]:appearance-none')}
         onChange={(event) => onValueChange(event.target.value)}
         onCompositionStart={ime.onCompositionStart}
         onCompositionEnd={ime.onCompositionEnd}
@@ -153,7 +154,7 @@ export function SearchInput({
         }}
         {...(onCommit !== undefined ? { onBlur: () => onCommit() } : {})}
       />
-      {inputSize === 'toolbar' && value && <Button type="button" variant="navigation" size="icon-xs" className="absolute right-0.5" aria-label={clearLabel} onClick={() => { onValueChange(''); input.current?.focus(); }}><X className="size-4" aria-hidden /></Button>}
+      {hasCustomClear && value && <Button type="button" variant="navigation" size="icon-xs" className="absolute right-0.5" aria-label={clearLabel} onClick={() => { onValueChange(''); input.current?.focus(); }}><X className="size-4" aria-hidden /></Button>}
     </div>
   );
 }

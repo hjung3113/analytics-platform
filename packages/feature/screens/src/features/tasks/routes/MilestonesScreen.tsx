@@ -390,6 +390,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                     />
                     <Input
                       aria-label="Milestone 검색"
+                      inputSize="toolbar"
                       value={search}
                       onChange={(event) => setSearch(event.target.value)}
                       placeholder="Milestone 검색…"
