@@ -167,7 +167,7 @@ describe('FileAttachButton', () => {
     expect(second?.file).toBe(file);
   });
 
-  // Each response is one the upload policy can give for the picked file (the default profile refuses text/csv by MIME).
+  // The unsupported_type case uses the default profile, whose MIME policy refuses text/csv; the others are injected responses.
   it.each([
     ['type_mismatch', ['file'], 'data-file', 'CSV·텍스트는 UTF-8로, Excel 파일은 .xlsx 통합 문서로 새로 저장한 뒤 다시 골라 올리세요.'],
     ['invalid_filename', ['file', 'name'], 'data-file', '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.'],
