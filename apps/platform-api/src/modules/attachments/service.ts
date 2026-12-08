@@ -41,8 +41,7 @@ import type { VocAttachmentReader, VocPublicAttachmentReader } from '../voc/inde
 import {
   type AttachmentLinkRow,
   type AttachmentParentReader,
-  attachmentParentKindOf,
-  createAttachmentParentRegistry,
+  createAttachmentReadGate,
 } from './parent-kinds.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
@@ -334,23 +333,10 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     },
   };
 
-  const parentReaders = createAttachmentParentRegistry([vocParent, ...(deps.parents ?? [])]);
-
-  // Entitlement by parent kind. Unlinked: the uploader only. Linked: the reader registered for the row's kind;
-  // none registered = denied (default-deny). Resolves the reader that allowed a linked row (null for an unlinked one).
-  async function assertCanRead(actor: DownloadAttachmentActor, row: DownloadRow): Promise<AttachmentParentReader | null> {
-    const kind = attachmentParentKindOf(row);
-    if (kind === null) {
-      if (row.uploaded_by_actor_id !== actor.actor_id) {
-        throw new HttpError('permission.denied', 'attachment not accessible to caller');
-      }
-      return null;
-    }
-    const reader = parentReaders.get(kind);
-    if (!reader) throw new HttpError('permission.denied', 'attachment not accessible to caller');
-    await reader.assertCanRead({ actor, row });
-    return reader;
-  }
+  // The one read gate (rq7 Q29): entitlement by parent kind, then the kind's read audit. Every byte-returning read of
+  // a stored attachment goes through it (`readUnlinkedUpload` reads only the caller's own unlinked upload, which has no
+  // parent to judge or audit).
+  const admitRead = createAttachmentReadGate([vocParent, ...(deps.parents ?? [])]);
 
   // ── downloadAttachment — PLAN-22 C4a ────────────────────────────────────
   //
@@ -367,8 +353,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   //   * Unlinked (voc_id IS NULL AND comment_id IS NULL): permit only the
   //     original uploader.
   //   * Parent kind (#1451): a linked row is judged by the reader registered for its `parent_kind` (`voc`: built here;
-  //     `validation_round`, `validation_issue`: injected by log-lifecycle); a kind with no reader is denied. A reader
-  //     with `recordRead` (`validation_issue`, ADR-0182) audits the read before the bytes are fetched.
+  //     `validation_round`, `validation_issue`: injected by log-lifecycle); a kind with no reader is denied. `admitRead`
+  //     also asks a reader with `recordRead` (`validation_issue`, ADR-0182) to audit the read before the bytes are fetched.
   //   * Public arm (ADR-0110 decision 3): when the rules above deny, a VOC-body or `public_update`
   //     attachment of a VOC that passes the public read rule is permitted; reporter-reply and
   //     internal-comment attachments stay denied.
@@ -409,10 +395,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     }
 
     // 3. Entitlement by parent kind (#1451). `voc` keeps the operator/reporter rule first, then the public-read
-    //    arm; any other kind is judged by its registered reader only; an unregistered kind is denied.
-    const reader = await assertCanRead(actor, row);
-    // A kind that audits its reads records this one before any byte leaves (ADR-0182); a failed audit row fails the read.
-    await reader?.recordRead?.({ actor, attachmentId: row.id, row, via: 'download' });
+    //    arm; any other kind is judged by its registered reader only; an unregistered kind is denied. A kind that
+    //    audits its reads records this one before any byte leaves (ADR-0182); a failed audit row fails the read.
+    await admitRead(actor, row, 'download');
 
     // 4. Stream from storage. Surface StorageUnavailableError as 502;
     //    NoSuchKey (stale row whose bytes are missing) as 404.
