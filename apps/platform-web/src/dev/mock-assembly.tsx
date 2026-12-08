@@ -23,7 +23,7 @@ import { configurationMock } from '@ap/menu-configuration/mock';
 import { logAnalysisActionsMock, logAnalysisWriteSamples } from '@ap/menu-log-analysis/mock';
 import { logKnowledgeActionsMock, logKnowledgeWriteSamples } from '@ap/menu-log-knowledge/mock';
 import { improvementItemsActionsMock, improvementItemsWriteSamples } from '@ap/menu-improvement-items/mock';
-import { logModelsActionsMock, logModelsWriteSamples } from '@ap/menu-log-models/mock';
+import { logModelsActionsMock, logModelsPeople, logModelsWriteSamples } from '@ap/menu-log-models/mock';
 import { logRulesActionsMock, logRulesWriteSamples } from '@ap/menu-log-rules/mock';
 import { topviewStudioActionsMock, topviewStudioWriteSamples } from '@ap/menu-topview-studio/mock';
 // </gen:menu-mock-action-imports>
@@ -36,7 +36,7 @@ import { setSampleWindowImport } from '@ap/menu-topview-studio/mock';
 import { buildInventory, checkSampleWindowImport, eqvMockContext, eqvMockEquipmentOptions, eqvMockEvents } from '@ap/menu-topview/mock-data';
 import type { CreateAssembly } from '#platform-assembly';
 import { menuPermissions, type AuditEvent } from '@ap/contracts';
-import { createMockAdapter, createLocalSavedViewStore, createLocalShareSnapshotStore, seedUsageNext, storedUsage, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
+import { createMockAdapter, createLocalSavedViewStore, createLocalShareSnapshotStore, defaultSavedViewSeed, MOCK_PEOPLE, seedUsageNext, storedUsage, type AnyMockAction, type AnyMockEndpoint, type DirectoryPerson } from '@ap/mock-server';
 import { DevTools } from './DevTools';
 import { MockNotice } from './MockNotice';
 import { MOCK_SPACE_SYSTEMS } from './mock-space-systems';
@@ -131,6 +131,12 @@ export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = [
 ];
 
 /**
+ * The one people list of the mock app (3763i): `lookupPeople` (adapter) and `searchPeople` (saved-view store) both answer
+ * from it, so a person found by search reads back with the same name. Menu mocks add the people their fixtures act as.
+ */
+export const MOCK_DIRECTORY: readonly DirectoryPerson[] = [...MOCK_PEOPLE, ...logModelsPeople];
+
+/**
  * Mock assembly (#153, ADR-0009): what `#platform-assembly` resolves to in `vite` dev and `--mode mock` builds.
  * Menu mocks are registered in MOCK_ENDPOINTS by `pnpm gen:menu`; a production build never reaches this file.
  */
@@ -143,8 +149,9 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
     'seed-d4': 'productivity-overview', 'seed-d5': 'execution-detail', 'seed-d6': 'metric-detail',
   };
   if (storedUsage().length === 0 && Object.values(usageMenus).every(id => registry.menus.some(menu => menu.id === id))) seedUsageNext(Date.now(), usageMenus);
-  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, auditEvents: MOCK_AUDIT_EVENTS, actions: MOCK_ACTIONS });
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, auditEvents: MOCK_AUDIT_EVENTS, actions: MOCK_ACTIONS, people: MOCK_DIRECTORY });
   const savedViews = createLocalSavedViewStore({
+    seed: { ...defaultSavedViewSeed, directory: MOCK_DIRECTORY },
     menuPermissionsOf: menuId => { try { return menuPermissions(registry.menuById(menuId)); } catch { return undefined; } },
     spaceOf: menuId => registry.has(menuId) ? registry.spaceOf(registry.menuById(menuId))?.id : undefined,
     sessionPermissions: () => adapter.session().user.permissions,

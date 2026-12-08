@@ -16,7 +16,8 @@ export {
 } from './server';
 
 export { DEFAULT_RANGE_TO, EQUIPMENT, PUBLISHED_METRICS, USERS, type Equipment, type RoleId } from './world';
-export { ACTORS, defaultSavedViewSeed, type Actor, type DirectoryPerson, type GroupRecord, type SavedViewSeed } from './saved-view/saved-view-seed';
+export { ACTORS, defaultSavedViewSeed, type Actor, type GroupRecord, type SavedViewSeed } from './saved-view/saved-view-seed';
+export { MOCK_PEOPLE, type DirectoryPerson } from './services/people';
 export { createLocalSavedViewStore, savedViewDefaultStorageKey, savedViewGroupsStorageKey, savedViewsStorageKey } from './saved-view/saved-view-store';
 export { createLocalShareSnapshotStore } from './share-snapshot/share-snapshot-store';
 export { createMockAddressStateServer } from './address-state/address-state-store';

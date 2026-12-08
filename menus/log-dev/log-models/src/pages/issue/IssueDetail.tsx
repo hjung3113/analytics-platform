@@ -1,16 +1,16 @@
 import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
-import { PlatformLink, useI18n, usePlatform } from '@ap/kernel';
+import { PeopleNamesScope, PlatformLink, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
 import { useRef, useState, type ReactNode } from 'react';
 import { CircleAlert } from 'lucide-react';
-import { ISSUE_STATE_TEXT, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { actorLabel, ISSUE_STATE_TEXT, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { isUuid, type Round, type ValidationIssueDetail } from '../../endpoints';
 import { issueText } from '../../messages';
 import { IssueActivity, type IssueFilter } from './IssueActivity';
 import { IssueComposer, type IssueComments } from './IssueComposer';
 import { IssueOccurrences } from './IssueOccurrences';
 import { IssueStateControl, type IssueStateIssue } from './IssueState';
-import { issueActor, roundLabel } from './issueDisplay';
+import { roundLabel } from './issueDisplay';
 import { useIssuePages, type IssueApi } from './useIssuePages';
 
 type IssueDetailParts = Parameters<NonNullable<Presentation['issueDetail']>>[0];
@@ -20,7 +20,16 @@ type Props = IssueDetailParts & {
   triage?: Action | undefined;
 };
 
-export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContribute, comments, epoch, triage, source, hostRoundId, returnFocusRef, onClose }: Props) {
+/**
+ * One people lookup per detail: every name in the drawer (reporter, assignee, activity, comments, occurrence linkers and the
+ * state form) comes from the same scope, so one person reads the same everywhere. Inside a page that has a scope already,
+ * the detail joins it.
+ */
+export function IssueDetail(props: Props) {
+  return <PeopleNamesScope><IssueDetailBody {...props} /></PeopleNamesScope>;
+}
+
+function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, epoch, triage, source, hostRoundId, returnFocusRef, onClose }: Props) {
   const { lang, tx } = useI18n();
   const { linkTo, route } = usePlatform();
   const commentFocus = useRef<HTMLElement | null>(null);
@@ -36,6 +45,7 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
     accept: data => data.id === issueId && data.projectId === issue?.projectId,
   });
   const readable = issue && !pages.blocked ? issue : null;
+  const names = usePeopleNames(readable ? [readable.reporterActorId, ...(readable.assigneeActorId ? [readable.assigneeActorId] : []), ...pages.rows.map(row => row.linkerActorId)] : []);
   // The state control outlives the re-read a write causes (a protected read shows nothing while it loads): the last readable
   // state keeps it mounted, hidden, until the new answer arrives (LOG-09). Only a mounted control is held; a viewer without
   // one sees the normal loading. Any other outcome (denied, hidden, failed) drops it.
@@ -88,7 +98,7 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
               className="[&>dd]:min-w-0 [&>dd]:whitespace-pre-wrap [&>dd]:break-words">{readable[field]}</FieldRow> : null)}
           </FieldList>
         </section>
-        <IssueOccurrences issue={readable} rows={pages.rows} roundLabels={labels} source={source} hostRoundId={hostRoundId} actorId={actorId} />
+        <IssueOccurrences issue={readable} rows={pages.rows} roundLabels={labels} source={source} hostRoundId={hostRoundId} actorId={actorId} names={names} />
         {pages.error ? <div className="flex items-center gap-2">
           <p role="alert" className="t-caption">{tx(issueText.occurrencesError)}</p>
           <Button size="sm" variant="outline" onClick={pages.retry}>{tx(issueText.retry)}</Button>
@@ -97,11 +107,11 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
       </div>,
       properties: properties(<>
           <FieldRow layout="property" label={tx(issueText.assignee)}>
-            <StatusBadge tone="neutral">{readable.assigneeActorId ? issueActor(readable.assigneeActorId, actorId, lang) : tx(issueText.unassigned)}</StatusBadge>
+            <StatusBadge tone="neutral">{readable.assigneeActorId ? actorLabel(readable.assigneeActorId, actorId, lang, names) : tx(issueText.unassigned)}</StatusBadge>
           </FieldRow>
           <FieldRow layout="property" label="Round">{checkedRound ? <PlatformLink className="text-accent-primary hover:underline" href={linkTo('log-model-round', { params: { projectId: readable.projectId, roundId: checkedRound.id }, returnTo: true })}>{roundLabel(checkedRound.seq)}</PlatformLink>
             : <span className="t-caption">{tx(issueText.roundUnavailable)}</span>}</FieldRow>
-          <FieldRow layout="property" label={tx(issueText.reporter)}>{issueActor(readable.reporterActorId, actorId, lang)}</FieldRow>
+          <FieldRow layout="property" label={tx(issueText.reporter)}>{actorLabel(readable.reporterActorId, actorId, lang, names)}</FieldRow>
           {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}
         </>),
       activity: <IssueActivity api={api} issue={readable} actorId={actorId} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}

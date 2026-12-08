@@ -4,10 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
+import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
+import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type PeopleSearch } from '@ap/contracts';
 import { manifests } from '../../index';
 import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, type IssueActivityEntry, type IssueState, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
 import LifecyclePage from '../LifecyclePage';
@@ -58,6 +58,10 @@ type Options = {
   rows?: () => unknown[];
   /** The item's assignee before any change. */
   assignee?: string;
+  /** Names the people lookup knows (3763i); omitted, the lookup knows nobody. */
+  people?: Record<string, string>;
+  /** The platform people search (a host with a saved-view store); omitted, the platform has none. */
+  searchPeople?: PeopleSearch;
 };
 /** A fake server: the issue's state, version and activity live here, and a change moves them as the real action does. */
 function mount(options: Options = {}) {
@@ -73,8 +77,10 @@ function mount(options: Options = {}) {
     stateVersion: String(server.version), allowedTransitions: options.moves ?? MOVES[server.state] ?? [], occurrences: { rows: [] },
   });
   const session = testSession(['platform:view', ...(options.permissions ?? [ISSUE_CONTRIBUTE, ISSUE_TRIAGE])] as Parameters<typeof testSession>[0], { user: { id: ID } });
+  const people = options.people ?? {};
   const adapter = testAdapter({
     session: () => session,
+    lookupPeople: async ids => ids.flatMap(id => people[id] ? [{ userId: id, displayName: people[id], affiliation: '' }] : []),
     menuQuery: async q => {
       server.queries.push(q as MenuQuery<Record<string, unknown>>);
       const p = q.params as Record<string, unknown>;
@@ -113,7 +119,8 @@ function mount(options: Options = {}) {
     },
   });
   window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${ISSUE}`);
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>
+  const savedViews = options.searchPeople ? { ...createFakeSavedViewStore(), searchPeople: options.searchPeople } : undefined;
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(savedViews ? { savedViews } : {})}><DetailPanelSlotProvider>
     <LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost />
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return server;
@@ -405,5 +412,60 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     expect(assigned).toEqual(expect.arrayContaining(['VI-7', '수정 요청', '나']));
     // Decided copy (lead, 3763f fix 1c): no assignee reads «미지정» in the table as in the item detail.
     expect(unassigned).toEqual(expect.arrayContaining(['VI-8', '등록', '미지정']));
+  });
+});
+
+describe('people names and the assignee picker (3763i)', () => {
+  const PICKED = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  /** The radio choices of the 담당 field (the group its label names). */
+  const choices = () => {
+    const group = [...properties().querySelectorAll('[role="radiogroup"]')].find(g => document.getElementById(g.getAttribute('aria-labelledby') ?? '')?.textContent?.trim().startsWith('담당'));
+    return [...group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? []].map(r => properties().querySelector(`label[for="${r.id}"]`)?.textContent?.trim());
+  };
+  async function openAssignee(options: Options) {
+    const server = mount(options);
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    return server;
+  }
+
+  it('shows the current assignee by name in the detail and among the choices; without a people search only the two radio choices remain', async () => {
+    await openAssignee({ assignee: OTHER, people: { [OTHER]: '강민서' } });
+    await waitFor(() => expect(choices()).toEqual(['나', '강민서 (현재 담당)']));
+    expect([...properties().querySelectorAll('dt')].find(dt => dt.textContent === '담당')?.nextElementSibling?.textContent).toBe('강민서');
+    expect(properties().querySelector('[role="combobox"]')).toBeNull();
+  });
+
+  it('a searched person can be chosen as 담당 and is sent as assigneeActorId', async () => {
+    const searchPeople = vi.fn<PeopleSearch>(async query => query === '윤' ? [{ userId: PICKED, displayName: '윤도현', affiliation: '식각공정팀' }] : []);
+    const server = await openAssignee({ assignee: OTHER, people: { [OTHER]: '강민서' }, searchPeople });
+    await waitFor(() => expect(field('담당').getAttribute('role')).toBe('combobox'));
+    expect(choices()).toEqual([]);
+    click(field('담당'));
+    const listbox = () => find('[role="listbox"]');
+    expect([...listbox().querySelectorAll('[role="option"]')].map(o => o.textContent?.trim())).toEqual(['나', '강민서 (현재 담당)']);
+    type(find<HTMLInputElement>('[aria-autocomplete="list"]'), '윤');
+    await waitFor(() => expect(listbox().textContent).toContain('윤도현 (식각공정팀)'));
+    expect([...listbox().querySelectorAll('[role="option"]')].map(o => o.textContent?.trim())).toEqual(['나', '강민서 (현재 담당)', '윤도현 (식각공정팀)']);
+    click([...listbox().querySelectorAll<HTMLElement>('[role="option"]')].find(o => o.textContent?.includes('윤도현'))!);
+    expect(field('담당').textContent).toContain('윤도현 (식각공정팀)');
+    type(field('결정 사유'), '담당 지정');
+    click(button('조사 중', find('form', properties())));
+
+    await waitFor(() => expect(server.actions).toHaveLength(1));
+    expect(server.actions[0]).toMatchObject({ action: 'logLifecycle.validationIssueChangeState', input: { toState: 'investigating', assigneeActorId: PICKED } });
+  });
+
+  it('shows the assignee by name in the Round’s issue table, and the fallback for a person without a name', async () => {
+    mount({ people: { [OTHER]: '강민서' }, rows: () => [
+      { id: ISSUE, projectId: ID, firstRoundId: ID, title: '이름 있는 담당', reporterActorId: OTHER, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo: 7, state: 'fix_requested', assigneeActorId: OTHER },
+      { id: OTHER, projectId: ID, firstRoundId: ID, title: '이름 없는 담당', reporterActorId: OTHER, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo: 8, state: 'reported', assigneeActorId: PICKED },
+    ] });
+    const table = () => find('[role="region"][aria-label="사람 등록 항목"]');
+    const cells = (title: string) => [...table().querySelectorAll('[role="row"]')].map(row => [...row.querySelectorAll('[role="cell"], [role="gridcell"]')].map(cell => cell.textContent?.trim()))
+      .find(row => row.some(c => c?.includes(title)))!;
+    await waitFor(() => expect(cells('이름 있는 담당')).toContain('강민서'));
+    expect(cells('이름 없는 담당')).toContain('사용자 dddddddd');
   });
 });

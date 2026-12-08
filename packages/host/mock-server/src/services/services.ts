@@ -9,6 +9,7 @@ import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupM
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
 import { isBareUuid } from '../access/uuid';
+import { findPeople, MOCK_PEOPLE, type DirectoryPerson } from './people';
 
 export type ServiceOptions = { role?: RoleId; latency?: number };
 const DEFAULT_LATENCY_MS = 80;
@@ -133,17 +134,16 @@ export const importPreferences = (input: PreferencesImport, signal?: AbortSignal
 
 // ───────────────────────────── people ─────────────────────────────
 
-/** Exact lookup by opaque id. The mock directory is the world's users; a missing id is absent, never an error or a placeholder. */
-export async function lookupPeople(ids: readonly string[], signal?: AbortSignal, opts?: ServiceOptions): Promise<readonly GroupMember[]> {
+/**
+ * Exact lookup by opaque id in the mock people list (the one `searchPeople` reads too); a missing id is absent, never an
+ * error or a placeholder.
+ */
+export async function lookupPeople(ids: readonly string[], signal?: AbortSignal, opts?: ServiceOptions, directory: readonly DirectoryPerson[] = MOCK_PEOPLE): Promise<readonly GroupMember[]> {
   const pinned = pin(opts);
   await wait(pinned, signal, opts);
   if (!Array.isArray(ids) || ids.length > PEOPLE_LOOKUP_MAX || ids.some(id => typeof id !== 'string' || id.length === 0)) throw new PortError('invalid_input', `ids must be at most ${PEOPLE_LOOKUP_MAX} non-empty strings`, 'ids');
   if (new Set(ids).size !== ids.length) throw new PortError('invalid_input', 'ids must be distinct', 'ids');
-  const users = Object.values(activeWorld().users);
-  return ids.flatMap(id => {
-    const user = users.find(candidate => candidate.role === id);
-    return user ? [{ userId: user.role, displayName: user.name, affiliation: user.title.en }] : [];
-  });
+  return findPeople(directory, ids);
 }
 
 // ───────────────────────────── notices ─────────────────────────────

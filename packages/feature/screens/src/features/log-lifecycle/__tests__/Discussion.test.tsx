@@ -20,7 +20,7 @@ const comment = (id: string, body: string, author = 'other-actor-id'): Discussio
 type Read = unknown;
 /** Marks a read state (status/denied) rather than data; RoundDetail itself has a `status` field. */
 const state = (value: Partial<ReadState<unknown>>) => ({ readState: value });
-type Options = { source?: boolean; issueDetail?: Presentation['issueDetail'] | null; canContribute?: boolean; canLink?: boolean; reads?: Record<string, (params: Record<string, unknown>) => Read>; answers?: Record<string, (input: Record<string, unknown>) => Promise<WriteResult>> };
+type Options = { /** Names the host's people lookup knows (3763i); omitted, the host gives no lookup. */ people?: Record<string, string>; source?: boolean; issueDetail?: Presentation['issueDetail'] | null; canContribute?: boolean; canLink?: boolean; reads?: Record<string, (params: Record<string, unknown>) => Read>; answers?: Record<string, (input: Record<string, unknown>) => Promise<WriteResult>> };
 const ok = (data: Record<string, unknown>): WriteResult => ({ outcome: 'ok', data, version: null, fieldErrors: [] });
 const page = <T,>(rows: T[], nextCursor?: string): CursorPage<T> => ({ rows, ...(nextCursor ? { nextCursor } : {}) });
 const base: Record<string, (params: Record<string, unknown>) => Read> = {
@@ -31,6 +31,7 @@ const base: Record<string, (params: Record<string, unknown>) => Read> = {
 function setup(options: Options = {}) {
   const calls: { name: string; params: Record<string, unknown> }[] = [];
   const runs: { name: string; input: Record<string, unknown> }[] = [];
+  const asked: (readonly string[])[] = [];
   function Host() {
     const [state, setState] = useState<Record<string, string>>({});
     const props: ScreenProps = {
@@ -46,13 +47,14 @@ function setup(options: Options = {}) {
           const shaped = value && typeof value === 'object' && 'readState' in value ? (value as { readState: Partial<ReadState<T>> }).readState : { status: 'done' as const, data: value as T };
           return { status: 'done', data: null, retry: vi.fn(), ...shaped } as ReadState<T>;
         },
+        ...(options.people ? { usePeopleNames: (ids: readonly string[]) => { asked.push(ids); return new Map(ids.flatMap(id => options.people?.[id] ? [[id, options.people[id]] as const] : [])); } } : {}),
         useAction: (name: string) => ({ pending: false, run: (input: Record<string, unknown>) => { runs.push({ name, input }); return options.answers?.[name]?.(input) ?? Promise.resolve(ok({ id: 'new' })); } }),
       },
     };
     return <RoundScreen {...props} project={project} roundId={ROUND} />;
   }
   const view = render(<Host />);
-  return { ...view, refresh: () => view.rerender(<Host />), calls, runs };
+  return { ...view, refresh: () => view.rerender(<Host />), calls, runs, asked };
 }
 afterEach(cleanup);
 const tab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
@@ -330,4 +332,26 @@ it('omits the link section without the link capability', async () => {
   setup({ canContribute: true });
   await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   expect(within(screen.getByRole('dialog')).queryByText('사람 등록 항목 연결')).toBeNull();
+});
+
+it('names the Round discussion author and the issue table assignee through the host people lookup, with the fallback for anyone unnamed (3763i)', () => {
+  const t = setup({ people: { 'other-actor-id': '김개발', 'assignee-actor': '이담당' }, reads: {
+    validationIssues: () => page([{ ...issueRow, assigneeActorId: 'assignee-actor' }, { ...issueRow, id: 'b', title: '이름 없는 담당 항목', assigneeActorId: 'unnamed-actor' }]),
+    roundDiscussion: () => page([comment('r1', 'Round 전체 의견'), comment('r2', '이름 없는 의견', 'unnamed-actor')]),
+  } });
+  const table = within(screen.getByRole('region', { name: '사람 등록 항목' }));
+  expect(table.getByText('이담당')).toBeVisible();
+  expect(table.getByText('사용자 unnamed-')).toBeVisible();
+  tab('Round 토론');
+  const list = within(screen.getByRole('list', { name: 'Round 전체 댓글' }));
+  expect(list.getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^김개발 · /);
+  expect(list.getByText('이름 없는 의견').closest('article')).toHaveTextContent(/^사용자 unnamed- · /);
+  expect(t.asked.flat()).toEqual(expect.arrayContaining(['assignee-actor', 'other-actor-id', 'unnamed-actor']));
+});
+
+it('shows the fallback names when the host gives no people lookup', () => {
+  setup({ reads: { validationIssues: () => page([{ ...issueRow, assigneeActorId: 'actor' }]) } });
+  expect(within(screen.getByRole('region', { name: '사람 등록 항목' })).getByText('나')).toBeVisible();
+  tab('Round 토론');
+  expect(within(screen.getByRole('list', { name: 'Round 전체 댓글' })).getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^사용자 other-ac · /);
 });

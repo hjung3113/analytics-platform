@@ -16,6 +16,7 @@ import { DEFAULT_RANGE_TO, EQUIPMENT, PUBLISHED_METRICS, SITES, installWorld, ty
 import { MockRegistrationError, serveEndpoint, type AnyMockEndpoint } from './query/endpoints';
 import { deleteNotice, importPreferences, listNotices, lookupPeople, patchPreferences, readPreferences, saveNotice, uploadFile } from './services/services';
 import { serveAction, type AnyMockAction } from './actions/actions';
+import { checkDirectory, MOCK_PEOPLE, type DirectoryPerson } from './services/people';
 
 const siteBoundContextKeys = new Set<ContextKey>(SITE_BOUND_CONTEXT_KEYS);
 
@@ -84,6 +85,11 @@ export function createMockAdapter(o: {
    * another assembly's option never changes this adapter's gate.
    */
   annotationPermissions?: readonly Permission[];
+  /**
+   * The people `lookupPeople` answers from; omitted, `MOCK_PEOPLE`. An assembly that adds people (a menu mock's actors) gives
+   * the same list to its saved-view store's `seed.directory`, so search and lookup name a person alike.
+   */
+  people?: readonly DirectoryPerson[];
 }): PlatformAdapter {
   if (o.latency !== undefined && !(Number.isFinite(o.latency) && o.latency >= 0)) throw new MockRegistrationError('latency must be a finite number ≥ 0');
   setAdapterLatency(o.latency);
@@ -96,6 +102,8 @@ export function createMockAdapter(o: {
   const sessionFor = sessionsOf(world);
   const seeds = o.auditEvents ?? [];
   checkAuditSeeds(seeds);
+  const people = o.people ?? MOCK_PEOPLE;
+  checkDirectory(people);
   // An endpoint or action permission is some registered menu's own permission, or (opt-in) a member of the app
   // vocabulary: a write right that is no menu's entry permission still registers, and a typo is still caught.
   const permissionDeclared = (permission: string): boolean =>
@@ -228,7 +236,7 @@ export function createMockAdapter(o: {
     readPreferences: signal => readPreferences(signal),
     patchPreferences: (patch, signal) => patchPreferences(patch, signal),
     importPreferences: (input, signal) => importPreferences(input, signal),
-    lookupPeople: (ids, signal) => lookupPeople(ids, signal),
+    lookupPeople: (ids, signal) => lookupPeople(ids, signal, undefined, people),
     listNotices: signal => listNotices(signal),
     saveNotice: (input, signal) => saveNotice(input, signal),
     deleteNotice: (input, signal) => deleteNotice(input, signal),

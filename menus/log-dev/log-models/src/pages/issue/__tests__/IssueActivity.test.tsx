@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 // #3807 (rq9 Q34): an attachment entry reads its `action`. A deleted file is named on none of its entries (the server
 // sends `fileName: null`), and its `deleted` entry carries the deletion reason.
-import { I18nProvider } from '@ap/kernel';
-import { memoryStorage } from '@ap/kernel/testing';
+import { groupId, spaceId } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { Cpu } from 'lucide-react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { IssueActivityEntry, ValidationIssueDetail } from '../../../endpoints';
+import { manifests } from '../../../index';
 import { IssueActivity } from '../IssueActivity';
 import type { IssueApi } from '../useIssuePages';
 
@@ -24,6 +27,14 @@ const rows: IssueActivityEntry[] = [
   entry('22222222-2222-4222-8222-222222222222', { attachmentId: GONE }),
   entry('33333333-3333-4333-8333-333333333333', { attachmentId: GONE, action: 'deleted', reason: 'Synthetic wrong upload' }),
 ];
+// Actor names come from the platform's people lookup (3763i), so the stream renders inside a platform.
+const registry = createRegistry({
+  permissions: [],
+  spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그', en: 'Log' }, homeMenuId: 'log-models' }],
+  groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
+  menus: manifests,
+});
+const session = testSession(['platform:view'], { user: { id: ACTOR } });
 const issue = { id: ISSUE, reporterActorId: ACTOR, createdAt: '2026-01-01T00:00:00Z' } as ValidationIssueDetail;
 const api: IssueApi = {
   useRead: <T,>(_name: string, _params: Record<string, unknown>, enabled = true) =>
@@ -47,10 +58,10 @@ it.each([
   const root = createRoot(container);
   try {
     await act(async () => {
-      root.render(<I18nProvider>
+      root.render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}>
         <IssueActivity api={api} issue={issue} actorId={ACTOR} roundLabels={new Map()} epoch={0} composer={null}
           filter={{ category: 'attachment', change: 0 }} setFilter={vi.fn()} />
-      </I18nProvider>);
+      </PlatformProvider></I18nProvider>);
     });
     // Each entry reads as its heading, then its text; the heading ends where the actor name starts.
     const items = [...container.querySelectorAll('li')].map(node => node.textContent ?? '');

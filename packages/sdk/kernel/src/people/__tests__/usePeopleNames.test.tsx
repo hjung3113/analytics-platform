@@ -1,7 +1,8 @@
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { groupId, PEOPLE_LOOKUP_MAX, type GroupMember, type PlatformAdapter } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, usePeopleNames } from '../../index';
+import { createRegistry, I18nProvider, PeopleNamesScope, PlatformProvider, usePeopleNames } from '../../index';
 import { testAdapter, testMenu, testSession, testSpace } from '../../testing';
 
 const space = testSpace();
@@ -113,4 +114,67 @@ it.each(['change notice', 'user change without a notice'] as const)('hides the p
 
   expect(names).toEqual(new Map());
   expect(lookupPeople).toHaveBeenCalledTimes(2);
+});
+
+describe('PeopleNamesScope', () => {
+  const seen = new Map<string, ReadonlyMap<string, string>>();
+  function Named({ name, ids }: { name: string; ids: readonly string[] }) {
+    seen.set(name, usePeopleNames(ids));
+    return null;
+  }
+  const wrap = (adapter: PlatformAdapter, body: ReactNode) =>
+    <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{body}</PlatformProvider></I18nProvider>;
+  afterEach(() => seen.clear());
+
+  it('asks once for the union of its callers\' ids and gives every caller the same names', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope>
+      <Named name="one" ids={['b', 'a']} />
+      <Named name="two" ids={['c', 'a']} />
+    </PeopleNamesScope>));
+    await flush();
+
+    expect(lookupPeople).toHaveBeenCalledTimes(1);
+    expect(lookupPeople.mock.calls[0]?.[0]).toEqual(['a', 'b', 'c']);
+    expect(seen.get('one')).toBe(seen.get('two'));
+    expect(seen.get('two')?.get('b')).toBe('Name b');
+  });
+
+  it('joins an inner scope to the outer one and drops an unmounted caller\'s ids from the next request', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    const adapter = testAdapter({ lookupPeople });
+    const ui = (inner: boolean) => wrap(adapter, <PeopleNamesScope>
+      <Named name="outer" ids={['a']} />
+      <PeopleNamesScope>{inner ? <Named name="inner" ids={['b']} /> : null}<Named name="stay" ids={['c']} /></PeopleNamesScope>
+    </PeopleNamesScope>);
+    const view = render(ui(true));
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b', 'c']]);
+    expect(seen.get('inner')).toBe(seen.get('outer'));
+
+    view.rerender(ui(false));
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b', 'c'], ['a', 'c']]);
+  });
+
+  it('asks once when a caller mounts in a later commit of the same render cascade (a portal host, a ref)', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    function Later() {
+      const [shown, setShown] = useState(false);
+      useLayoutEffect(() => setShown(true), []);
+      return shown ? <Named name="later" ids={['z']} /> : null;
+    }
+    render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope><Named name="first" ids={['a']} /><Later /></PeopleNamesScope>));
+    await flush();
+
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'z']]);
+    expect(seen.get('first')?.get('z')).toBe('Name z');
+  });
+
+  it('asks nothing while no caller holds an id', async () => {
+    const lookupPeople = vi.fn(async () => []);
+    render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope><Named name="none" ids={[]} /></PeopleNamesScope>));
+    await flush();
+    expect(lookupPeople).not.toHaveBeenCalled();
+  });
 });
