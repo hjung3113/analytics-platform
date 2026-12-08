@@ -231,6 +231,36 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     await waitFor(() => expect(tableReads(queries)).toBeGreaterThan(before));
   });
 
+  it('after an ok whose re-read still reads the item unlinked, the link a later re-read draws does not take focus', async () => {
+    let linked = false;
+    const { queries } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', linked ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null })),
+      req => req.action === 'logLifecycle.vfItemLinkIssue' ? answer('ok')
+        : { outcome: 'ok', data: { decisionVersion: 1 }, version: null, fieldErrors: [], replayed: false, correlationId: 'c2' },
+      () => ({ rows: [issueRow] }));
+    const itemReads = () => queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001').length;
+    /** The offer's toggle, once the detail shows it (not while the drawer keeps it hidden behind a re-read). */
+    const shownOffer = () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '사람 등록 항목으로 토론' && !b.closest('[hidden]'));
+    await waitFor(() => expect(shownOffer()).toBeTruthy());
+    act(() => shownOffer()!.click());
+    setInput(field('기존 항목 번호'), 'VI-4');
+    const before = itemReads();
+    act(() => { button('연결').focus(); button('연결').click(); });
+    // The answer's re-read reads the item still unlinked (a lagging read): the closed offer shows again.
+    await waitFor(() => {
+      expect(itemReads()).toBeGreaterThan(before);
+      expect(shownOffer()?.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    // Someone else links the item; a decision re-reads it.
+    linked = true;
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '결정 사유');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(button('VI-4 합성 연결 후보 항목')).toBeTruthy());
+    expect(document.activeElement).not.toBe(button('VI-4 합성 연결 후보 항목'));
+  });
+
   it('after a link answered conflict, the other person\'s link the re-read draws does not take focus', async () => {
     let linkedElsewhere = false;
     mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
