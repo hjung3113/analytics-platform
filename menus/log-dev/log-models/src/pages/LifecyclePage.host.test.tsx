@@ -1622,7 +1622,8 @@ it('keeps the VF page and offers a retry when the next page times out', async ()
   const body = { verdictRevision: 'synthetic', counts: { all: 26, pending: 2, stale: 0, hold: 0, missing: 0 }, rows: [], selected: null, nextCursor: 'second-page', followups: { updateNeeded: false } };
   const host = mount('&view=vf-review', 1, 'round', q => {
     if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
-    return q.params.cursor ? { outcome: 'timeout', data: null, message: 'client_timeout', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never> : ok(body);
+    // The http adapter marks every client timeout retryable.
+    return q.params.cursor ? { outcome: 'timeout', data: null, message: 'client_timeout', assessments: [], trust: null, correlationId: 'synthetic', recovery: { retryable: true } } as ApiResponse<never> : ok(body);
   });
   const panel = () => element('[data-testid="vf-review-items"]');
   await waitFor(() => expect(button('다음', panel()).disabled).toBe(false));

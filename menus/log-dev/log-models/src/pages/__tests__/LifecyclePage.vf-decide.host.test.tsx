@@ -327,7 +327,9 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     activateTab('로그 검증 항목');
     await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     phase = 'saved';
-    act(() => button('다시 시도').click());
+    // A refusal offers no Retry (SDK outcome contract); opening the tab again starts a fresh read.
+    activateTab('결과·결함');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-002')).toBeTruthy());
     act(() => button('VF-002').click());
     await waitFor(() => expect(button('결정 바꾸기')).toBeTruthy());

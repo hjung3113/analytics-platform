@@ -39,8 +39,10 @@ const forbidden: ApiResponse<never> = {
   outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture',
 } as ApiResponse<never>;
 
+// A timeout answer is always retryable: the http adapter marks every client timeout `recovery.retryable` (calls.ts).
 const errorResponse = (message: string, outcome: 'error' | 'timeout' = 'error'): ApiResponse<never> => ({
   outcome, data: null, message, assessments: [], trust: null, correlationId: 'fixture',
+  ...(outcome === 'timeout' ? { recovery: { retryable: true } } : {}),
 }) as ApiResponse<never>;
 
 function makeRow(overrides: Partial<VfMyQueueRow> = {}): VfMyQueueRow {

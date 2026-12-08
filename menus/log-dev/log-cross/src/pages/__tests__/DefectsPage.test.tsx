@@ -29,8 +29,10 @@ const forbidden: ApiResponse<never> = {
   outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture',
 } as ApiResponse<never>;
 
+// A timeout answer is always retryable: the http adapter marks every client timeout `recovery.retryable` (calls.ts).
 const errorResponse = (message: string, outcome: 'error' | 'timeout' = 'error'): ApiResponse<never> => ({
   outcome, data: null, message, assessments: [], trust: null, correlationId: 'fixture',
+  ...(outcome === 'timeout' ? { recovery: { retryable: true } } : {}),
 }) as ApiResponse<never>;
 
 function makeDefect(overrides: Partial<VfDefectRow> = {}): VfDefectRow {
@@ -198,7 +200,7 @@ function mount(
   });
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const listeners = new Set<() => void>();
-  const session = testSession(permissions, { user: { id: ACTOR_1 } });
+  let session = testSession(permissions, { user: { id: ACTOR_1 } });
   const adapter = testAdapter({
     session: () => session,
     subscribe: l => { listeners.add(l); return () => listeners.delete(l); },
@@ -224,7 +226,9 @@ function mount(
       </PlatformProvider>
     </I18nProvider>,
   ));
-  return { queries, registry, triggerRefresh: () => triggerRefresh() };
+  // A fresh session of the same user, as the server issues after a granted right.
+  const renewSession = () => act(() => { session = testSession(permissions, { user: { id: ACTOR_1 } }); listeners.forEach(l => l()); });
+  return { queries, registry, triggerRefresh: () => triggerRefresh(), renewSession };
 }
 
 function element(selector: string, parent: ParentNode = document): HTMLElement {
@@ -523,9 +527,9 @@ describe('DefectsPage', () => {
     expect(document.querySelector('[role="table"]')).toBeNull();
   });
 
-  it('withdraws every surface on forbidden after a prior ok read until retry answers ok', async () => {
+  it('withdraws every surface on forbidden after a prior ok read until a new session reads ok', async () => {
     let denied = false;
-    mount(q => {
+    const host = mount(q => {
       if (denied) return forbidden;
       return ok(makeResponse({
         rows: [makeDefect({ itemId: q.params.cursor ? 'VF-002' : 'VF-001', reason: '민감 확인 사유' })],
@@ -548,8 +552,10 @@ describe('DefectsPage', () => {
     expect(document.body.textContent).not.toContain('근거 변경으로 재확인 대기');
     expect(document.body.textContent).not.toContain('확인된 결함이 없습니다.');
 
+    // A refusal offers no Retry (SDK outcome contract); the list reads again in the session a granted right brings.
+    expect(() => button('다시 시도')).toThrow('Missing button');
     denied = false;
-    click(button('다시 시도'));
+    host.renewSession();
     await waitFor(() => expect(document.body.textContent).toContain('민감 확인 사유'));
   });
 
