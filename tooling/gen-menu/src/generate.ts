@@ -1,7 +1,7 @@
 import { groupSpaces, idLiteral } from './menu-layout.ts';
 import { GenMenuError } from './errors.ts';
-import { locationPath, packageFolders, type PlacementRoot } from './package-location.ts';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { hasSpecDirectory, locationPath, packageFolders, type PlacementRoot } from './package-location.ts';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -582,16 +582,6 @@ export type GeneratePlan = {
   codeownerLine?: string;
 };
 
-/** An existing package path is usable only when its sole entry is a real docs directory. */
-function hasSpecDirectory(dir: string, display: string): boolean {
-  const state = lstatSync(dir, { throwIfNoEntry: false });
-  if (state === undefined) return false;
-  const entries = state.isDirectory() ? readdirSync(dir, { withFileTypes: true }) : [];
-  const [entry] = entries;
-  if (entries.length === 1 && entry.name === 'docs' && entry.isDirectory()) return true;
-  throw new GenMenuError(`${display} already exists`);
-}
-
 export type GenerateArgs = {
   root: string;
   group: string;
@@ -772,15 +762,14 @@ export function planGenerate(args: GenerateArgs): GeneratePlan {
     throw new GenMenuError(`planned ${APP_PKG} is invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const { lines: ownerLines, eol: ownerEol } = splitLines(readText(root, CODEOWNERS));
-  const codeownerLine = insertCodeowner(ownerLines, packageRel);
+  const ownerEdit = insertCodeowner(readText(root, CODEOWNERS), packageRel);
   const edits = [
     { relPath: MENUS_TS, after: menusEdit },
     { relPath: MOCK_ASSEMBLY_TSX, after: mainEdit },
     { relPath: STYLE_CSS, after: stylesEdit },
     { relPath: APP_PKG, after: pkgEdit },
   ];
-  if (codeownerLine !== undefined) edits.push({ relPath: CODEOWNERS, after: ownerLines.join(ownerEol) });
+  if (ownerEdit !== undefined) edits.push({ relPath: CODEOWNERS, after: ownerEdit.after });
 
   return {
     root,
@@ -789,7 +778,7 @@ export function planGenerate(args: GenerateArgs): GeneratePlan {
     packageDir,
     packageRel,
     edits,
-    codeownerLine,
+    codeownerLine: ownerEdit?.line,
   };
 }
 

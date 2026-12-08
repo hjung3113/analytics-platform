@@ -3,10 +3,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setAppFileWriter } from './app-write.ts';
 import { appSnapshot, FIXTURE_FOLDER, FIXTURE_GROUP, GEN_ARGS, makeFixture, menusTree, removeFixture, repoRoot, runCli, spawnNode } from './fixture.ts';
-import { applyGenerate, planGenerate } from './generate.ts';
-import { checkCodeowners } from './repo-invariants.ts';
+import { applyGenerate, MENUS_TS, planGenerate } from './generate.ts';
+import { checkCodeowners, checkGroups, loadShape } from './repo-invariants.ts';
 import { CODEOWNERS } from './codeowners.ts';
-import { renderFiles, type MenuInputs } from './templates.ts';
 
 const PACKAGE = 'menus/mars/' + FIXTURE_FOLDER;
 const OWNER_LINE = `/${PACKAGE}/ @system-owner`;
@@ -20,6 +19,10 @@ const OWNERS = [
   '/docs/ @docs-owner',
   '',
 ].join('\r\n');
+const DUPLICATE_OWNERS = OWNERS.replace(
+  '/menus/mars/metric-catalog/',
+  `${OWNER_LINE}\r\n${PACKAGE}/ @second-owner\r\n/menus/mars/metric-catalog/`,
+);
 const GENERATE = [FIXTURE_GROUP, ...GEN_ARGS];
 const REMOVE = ['--remove', FIXTURE_GROUP];
 
@@ -80,6 +83,63 @@ describe('sample menu walk', () => {
     expect(readFileSync(join(root, CODEOWNERS), 'utf8')).toBe(owners);
   });
 
+  it('inserts a single row without rewriting mixed CODEOWNERS line endings', async () => {
+    const before = '# 소유자\r\n/platform/ @platform-owner\n\n/menus/mars/ @system-owner\r\n';
+    const after = '/menus/mars/metric-catalog/ @group-owner\r\n\n/docs/ @docs-owner';
+    const root = workspace(before + after);
+    const generated = await runCli(GENERATE, root);
+    expect(generated.status, generated.stderr).toBe(0);
+    expect(readFileSync(join(root, CODEOWNERS))).toEqual(Buffer.from(before + OWNER_LINE + '\r\n' + after));
+  });
+
+  it.each([
+    { following: 'a comment', suffix: '# 다음 행\r\n' },
+    { following: 'a blank row', suffix: '\r\n' },
+  ])('keeps and removes exactly one LF owner row before $following in mixed CODEOWNERS', async ({ suffix }) => {
+    const row = '  ' + OWNER_LINE + '  \n';
+    const before = '# 소유자\r\n/platform/ @platform-owner\n\n/menus/mars/ @system-owner\r\n';
+    const after = suffix + '/menus/mars/metric-catalog/ @group-owner\r\n\n/docs/ @docs-owner';
+    const owners = before + row + after;
+    const root = workspace(owners);
+    const path = join(root, CODEOWNERS);
+    const generated = await runCli(GENERATE, root);
+    expect(generated.status, generated.stderr).toBe(0);
+    expect(readFileSync(path)).toEqual(Buffer.from(owners));
+    expect(() => checkCodeowners([PACKAGE, 'menus/mars/metric-catalog'], owners)).not.toThrow();
+
+    const removed = await runCli(REMOVE, root);
+    expect(removed.status, removed.stderr).toBe(0);
+    expect(readFileSync(path)).toEqual(Buffer.from(before + after));
+  });
+
+  it.each([
+    { operation: 'generate', args: GENERATE },
+    { operation: 'remove', args: REMOVE },
+  ])('refuses to $operation with duplicate exact CODEOWNERS rows before writing', async ({ operation, args }) => {
+    const root = workspace();
+    const path = join(root, CODEOWNERS);
+    if (operation === 'remove') {
+      const generated = await runCli(GENERATE, root);
+      expect(generated.status, generated.stderr).toBe(0);
+    }
+    writeFileSync(path, DUPLICATE_OWNERS);
+    const before = appSnapshot(root);
+    const tree = menusTree(root);
+
+    const result = await runCli(args, root);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain(`${CODEOWNERS} has multiple entries for /${PACKAGE}/ (rows 5, 6)`);
+    expect(readFileSync(path)).toEqual(Buffer.from(DUPLICATE_OWNERS));
+    expect(appSnapshot(root)).toEqual(before);
+    expect(menusTree(root)).toEqual(tree);
+  });
+
+  it('reports the path and row numbers for duplicate owners in the repo check', () => {
+    expect(() => checkCodeowners([PACKAGE, 'menus/mars/metric-catalog'], DUPLICATE_OWNERS)).toThrow(
+      `${CODEOWNERS} has multiple entries for /${PACKAGE}/ (rows 5, 6)`,
+    );
+  });
+
   it('inserts platform owners in the primary block before later overrides', async () => {
     const owners = OWNERS.replace('/platform/ @platform-owner', '/platform/ @platform-owner\r\n/platform/access/ @access-owner') +
       '/platform/feature-admin/ @feature-owner\r\n';
@@ -88,6 +148,21 @@ describe('sample menu walk', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(join(root, CODEOWNERS), 'utf8')).toBe(
       owners.replace('/platform/access/ @access-owner', `/platform/access/ @access-owner\r\n/platform/${FIXTURE_FOLDER}/ @platform-owner`),
+    );
+  });
+
+  it('sorts zeta after equipment across a comment inside the system owner block', async () => {
+    const owners = OWNERS.replace(
+      '/menus/mars/metric-catalog/ @group-owner',
+      '/menus/mars/analytics/ @analytics-owner\r\n# Equipment groups\r\n  /menus/mars/equipment/ @equipment-owner',
+    );
+    const root = workspace(owners);
+    const menus = join(root, MENUS_TS);
+    writeFileSync(menus, readFileSync(menus, 'utf8').replace(`groupId('${FIXTURE_GROUP}')`, "groupId('zeta')"));
+    const result = await runCli(['zeta', ...GEN_ARGS], root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(root, CODEOWNERS), 'utf8')).toBe(
+      owners.replace('@equipment-owner\r\n', '@equipment-owner\r\n/menus/mars/zeta/ @system-owner\r\n'),
     );
   });
 
@@ -120,11 +195,12 @@ describe('sample menu walk', () => {
     const pkg = join(root, PACKAGE);
     const generated = await runCli(GENERATE, root);
     expect(generated.status, generated.stderr).toBe(0);
-    const inputs: MenuInputs = JSON.parse(readFileSync(join(pkg, '.gen-menu.json'), 'utf8'));
-    for (const file of renderFiles(inputs).filter(file => file.relPath.endsWith('.test.ts'))) unlinkSync(join(pkg, file.relPath));
-    for (const file of renderFiles(inputs, undefined, { legacyTestLayout: true }).filter(file => file.relPath.endsWith('.test.ts'))) {
-      writeFileSync(join(pkg, file.relPath), file.content);
-    }
+    unlinkSync(join(pkg, 'src/__tests__/manifest.test.ts'));
+    unlinkSync(join(pkg, 'src/mock/__tests__/index.test.ts'));
+    // Saved from the pre-walk origin/main templates (7cc344256), using GENERATE's inputs.
+    const legacy = new URL('./fixtures/legacy-scaffold/', import.meta.url);
+    writeFileSync(join(pkg, 'src/manifest.test.ts'), readFileSync(new URL('manifest.test.ts.txt', legacy)));
+    writeFileSync(join(pkg, 'src/mock/index.test.ts'), readFileSync(new URL('mock-index.test.ts.txt', legacy)));
     writeFileSync(join(root, CODEOWNERS), OWNERS);
     const result = await runCli(REMOVE, root);
     expect(result.status, result.stderr).toBe(0);
@@ -145,6 +221,34 @@ describe('sample menu walk', () => {
     expect(removed.status, removed.stderr).toBe(0);
     expect(readdirSync(join(root, PACKAGE))).toEqual(['docs']);
     expect(readFileSync(spec)).toEqual(content);
+  });
+
+  it.each([
+    { folder: PACKAGE, args: GENERATE },
+    { folder: `platform/${FIXTURE_FOLDER}`, args: [...GENERATE, '--platform'] },
+  ])('passes package and owner checks after removing a scaffold from $folder with docs', async ({ folder, args }) => {
+    const root = workspace();
+    const specDir = join(root, folder, 'docs/src');
+    const spec = join(specDir, 'index.ts');
+    const content = Buffer.from('export const example = 1;\r\n');
+    mkdirSync(specDir, { recursive: true });
+    writeFileSync(spec, content);
+
+    const generated = await runCli(args, root);
+    expect(generated.status, generated.stderr).toBe(0);
+    const removed = await runCli(REMOVE, root);
+    expect(removed.status, removed.stderr).toBe(0);
+    expect(readFileSync(spec)).toEqual(content);
+
+    // The manually declared GROUPS row is removed by hand, as in a real sample walk.
+    const menus = join(root, MENUS_TS);
+    writeFileSync(menus, readFileSync(menus, 'utf8').split('\n').filter(
+      line => !line.includes(`id: groupId('${FIXTURE_GROUP}')`),
+    ).join('\n'));
+    const shape = loadShape(root);
+    expect(() => checkGroups(shape)).not.toThrow();
+    expect(() => checkCodeowners(shape.folders, readFileSync(join(root, CODEOWNERS), 'utf8'))).not.toThrow();
+    expect(shape.folders).toEqual(['menus/mars/metric-catalog']);
   });
 
   it.each(['notes.md', '.DS_Store'])('refuses docs alongside %s', async extra => {

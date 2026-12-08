@@ -10,7 +10,7 @@ import {
   checkAppMarkers, checkInsideRoot, kebab, ownedLine, parseDepLine, splitLines, type OwnedLineState,
 } from './generate.ts';
 import { writeAppFile } from './app-write.ts';
-import { CODEOWNERS, codeownerRow } from './codeowners.ts';
+import { CODEOWNERS, codeownerRow, readCodeownersLines } from './codeowners.ts';
 
 export type InsertSpec = { relPath: string; line: string; start?: string; end?: string };
 
@@ -120,8 +120,8 @@ export function planRemove(root: string, group: string): RemovePlan {
 
   const ownersPath = join(root, CODEOWNERS);
   if (existsSync(ownersPath)) {
-    const owner = codeownerRow(splitLines(readFileSync(ownersPath, 'utf8')).lines, location);
-    if (owner !== undefined) inserts.push({ relPath: CODEOWNERS, line: owner });
+    const owner = codeownerRow(readCodeownersLines(readFileSync(ownersPath, 'utf8')), location);
+    if (owner !== undefined) inserts.push({ relPath: CODEOWNERS, line: owner.text });
   }
 
   return { root, inputs, packageDir, inserts, deleteDir: location };
@@ -169,12 +169,12 @@ function checkEntries(dir: string, display: string, base: string, known: Set<str
 
 /** F4: remove exactly the owned occurrence; refuse anything ambiguous before touching a byte. */
 function removeOwnedLine(text: string, ins: InsertSpec, packageRel: string): string {
-  const { lines, eol } = splitLines(text);
   if (ins.relPath === CODEOWNERS) {
-    if (codeownerRow(lines, packageRel) !== ins.line) throw new GenMenuError(`--remove: ${CODEOWNERS} was edited since planning`);
-    lines.splice(lines.indexOf(ins.line), 1);
-    return lines.join(eol);
+    const row = codeownerRow(readCodeownersLines(text), packageRel);
+    if (row?.text !== ins.line) throw new GenMenuError(`--remove: ${CODEOWNERS} was edited since planning`);
+    return text.slice(0, row.start) + text.slice(row.end);
   }
+  const { lines, eol } = splitLines(text);
   const owned = ins.start !== undefined && ins.end !== undefined
     ? ownedLine(lines, ins.start, ins.end, ins.line)
     : depOwnership(lines, ins.line);
