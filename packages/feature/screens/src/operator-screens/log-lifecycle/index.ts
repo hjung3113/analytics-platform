@@ -8,3 +8,6 @@ export { wireInstant } from '../../features/log-lifecycle/wireInstant';
 export { STAGE_LABEL, STAGE_TEXT, GATE_LABEL, GATE_TEXT, ISSUE_STATE_TEXT } from '../../features/log-lifecycle/contracts';
 export { VF_EXCEPTIONS } from '../../features/log-lifecycle/VfReview.types';
 export type { VfBinding, VfChoice, VfDecision, VfDetail, VfException, VfFilter, VfFollowup, VfFrozenDecision, VfReview, VfRow, VfTarget } from '../../features/log-lifecycle/VfReview.types';
+export { useVfWriteController } from '../../features/log-lifecycle/VfWriteController';
+export type { VfWriteController, VfWriteControllerOptions } from '../../features/log-lifecycle/VfWriteController';
+export { useVfAccess } from '../../features/log-lifecycle/VfReviewPanel';

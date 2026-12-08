@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
-import { PlatformDataTable, PlatformPage, StateMessage, type PlatformColumn } from '@ap/components';
+import { PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
   PlatformLink,
   usePlatform,
@@ -34,6 +34,7 @@ import {
   type VfQueueRowBase,
   type VfReconfirmRow,
 } from '../endpoints';
+import { useVfItemDrawer } from './useVfItemDrawer';
 
 const ROUND_MENU = 'log-model-round';
 const PAGE_LIMIT = 50;
@@ -131,12 +132,23 @@ export default function DefectsPage(_props: PageProps) {
   });
   const { defects: cursor, reconfirm: reconfirmCursor } = list.cursor;
   const filtered = filters.modelId !== null || filters.period !== 'all';
+  const answered = list.status === 'answered' ? list.data : null;
+  const listSettled = list.status !== 'loading' && list.status !== 'idle';
+  const vfRows = useMemo<InPlaceDetailRows | null>(() => {
+    if (!listSettled) return null;
+    const reconfirm = answered?.reconfirm.rows.map(rowId) ?? [];
+    return { defects: answered?.rows.map(rowId) ?? [], reconfirm, reconfirmSummary: reconfirm };
+  }, [listSettled, answered]);
+  const vfItem = useVfItemDrawer({ refresh: list.retry, rows: vfRows });
+  const { itemControl } = vfItem;
 
   const roundLink = useCallback((
     row: VfQueueRowBase,
     label: ReactNode,
     target: 'round' | 'item' | 'issue',
     ariaLabel?: string,
+    /** Which list the item link sits in, so a closed drawer returns focus within that list. */
+    itemScope = 'defects',
   ) => {
     const link = resolveLink(ROUND_MENU, {
       params: { projectId: row.projectId, roundId: row.roundId },
@@ -147,10 +159,12 @@ export default function DefectsPage(_props: PageProps) {
         ...(target === 'issue' && row.validationIssueId ? { issue: row.validationIssueId } : {}),
       },
     });
-    return link.kind === 'link' && link.allowed
-      ? <PlatformLink className={linkClass} href={link.href} aria-label={ariaLabel}>{label}</PlatformLink>
-      : label;
-  }, [resolveLink]);
+    if (!(link.kind === 'link' && link.allowed)) return label;
+    const control = target === 'item'
+      ? itemControl(itemScope, rowId(row), { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
+      : {};
+    return <PlatformLink className={linkClass} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
+  }, [resolveLink, itemControl]);
 
   const defectColumns = useMemo<PlatformColumn<VfDefectRow>[]>(() => [
     {
@@ -238,7 +252,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', m('openItem', { itemId: row.itemId }))}
+          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', m('openItem', { itemId: row.itemId }), 'reconfirm')}
         </span>
       ),
     },
@@ -343,7 +357,7 @@ export default function DefectsPage(_props: PageProps) {
             {m('reconfirmHeading', { total: data.reconfirm.total })}
             {data.reconfirm.rows.map(row => (
               <span key={rowId(row)}>
-                {roundLink(row, row.itemId, 'item', m('openItem', { itemId: row.itemId }))}
+                {roundLink(row, row.itemId, 'item', m('openItem', { itemId: row.itemId }), 'reconfirmSummary')}
               </span>
             ))}
           </span>
@@ -487,6 +501,7 @@ export default function DefectsPage(_props: PageProps) {
           {renderContent()}
         </div>
       )}
+      {vfItem.view}
     </PlatformPage>
   );
 }
