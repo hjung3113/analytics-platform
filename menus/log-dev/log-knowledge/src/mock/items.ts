@@ -30,6 +30,14 @@ export type LinkRec = { kind: 'derived_from' | 'related'; sourceItemId: string; 
 const itemUuid = (n: number): string => `00000005-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 const assessmentUuid = (n: number): string => `00000006-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 const ACTORS = ['3c9d41e0-5a7b-4c2e-9b1f-0000000000a1', '8e12f7a4-6d3c-4f0b-8a55-0000000000a2'] as const;
+/**
+ * The fictional people the seeded items name (creators, publishers, assessors). The app's mock assembly adds them to the one
+ * mock people list, so the item detail shows their names; the signed-in user's own writes carry the session's id (3763i R2-1).
+ */
+export const logKnowledgePeople = [
+  { userId: ACTORS[0], displayName: '정다은', affiliation: '로그분석팀' },
+  { userId: ACTORS[1], displayName: '최유진', affiliation: '설비기술팀' },
+] as const;
 const day = (d: number, hour = 9): string => `2026-10-${String(d).padStart(2, '0')}T${String(hour).padStart(2, '0')}:00:00.000Z`;
 
 let items: ItemRec[] = [];
@@ -146,47 +154,44 @@ export function ownerOf(rec: ItemRec) {
 // Plain store changes; the rules (validation, refusals, outcomes) live in `itemActions.ts`. The server writes through
 // `repositories/item-write.ts`; here a bump of `rowVersion` and `updatedAt` marks every successful change.
 
-/** The acting user of every mock write. The mock engine hands the handler a role id, not a user id, so one fixed actor stands in. */
-export const MOCK_ACTOR_ID = ACTORS[0];
-
 export type EvidenceRec = RevisionRec['evidence'][number];
 /** The normalised content of one revision (blank optional texts are already null, title trimmed). */
 export type RevisionContent = Pick<RevisionRec, 'title' | 'typeCode' | 'observation' | 'expected' | 'analysisOpinion' | 'improvement'>;
 
 const now = (): string => new Date().toISOString();
 const bump = (rec: ItemRec): ItemRec => { rec.rowVersion += 1; rec.updatedAt = now(); return rec; };
-const revisionOf = (revisionNo: number, content: RevisionContent, changeNote: string | null, evidence: readonly Omit<EvidenceRec, 'ordinal'>[]): RevisionRec => ({
-  revisionNo, ...content, changeNote, publishedBy: MOCK_ACTOR_ID, publishedAt: now(),
+const revisionOf = (actor: string, revisionNo: number, content: RevisionContent, changeNote: string | null, evidence: readonly Omit<EvidenceRec, 'ordinal'>[]): RevisionRec => ({
+  revisionNo, ...content, changeNote, publishedBy: actor, publishedAt: now(),
   evidence: evidence.map((e, i) => ({ ordinal: i + 1, ...e })),
 });
 
-/** A new published item (`not_checked`, `open`) with revision 1; the number is the next of the workspace counter. */
-export function insertItem(owner: { modelId: string | null; softwareId: string | null }, content: RevisionContent, evidence: readonly Omit<EvidenceRec, 'ordinal'>[], subjects: readonly SubjectRec[] = []): ItemRec {
+/** A new published item (`not_checked`, `open`) with revision 1 by `actor` (the acting session's user id); the number is the next of the workspace counter. */
+export function insertItem(actor: string, owner: { modelId: string | null; softwareId: string | null }, content: RevisionContent, evidence: readonly Omit<EvidenceRec, 'ordinal'>[], subjects: readonly SubjectRec[] = []): ItemRec {
   const itemNo = nextItemNo++;
   const at = now();
   const rec: ItemRec = {
     id: itemUuid(itemNo), itemNo, ownerModelId: owner.modelId, ownerSoftwareId: owner.softwareId,
     verificationState: 'not_checked', processingState: 'open', publicationState: 'published', rowVersion: 1,
-    createdBy: MOCK_ACTOR_ID, createdAt: at, updatedAt: at, revisions: [revisionOf(1, content, null, evidence)], assessments: [], comments: [], subjects: { 1: subjects.map(s => ({ ...s })) },
+    createdBy: actor, createdAt: at, updatedAt: at, revisions: [revisionOf(actor, 1, content, null, evidence)], assessments: [], comments: [], subjects: { 1: subjects.map(s => ({ ...s })) },
   };
   items.push(rec);
   return rec;
 }
 /** Appends revision `latest + 1`; the evidence belongs to it, the earlier revisions stay as they are. `subjects` omitted carries the previous revision's links (link-time spec revision included); a list, even empty, replaces them. */
-export function appendRevision(rec: ItemRec, content: RevisionContent, changeNote: string, evidence: readonly Omit<EvidenceRec, 'ordinal'>[], subjects?: readonly SubjectRec[]): ItemRec {
+export function appendRevision(actor: string, rec: ItemRec, content: RevisionContent, changeNote: string, evidence: readonly Omit<EvidenceRec, 'ordinal'>[], subjects?: readonly SubjectRec[]): ItemRec {
   const previous = latestRevision(rec).revisionNo;
   const relations = structuredClone(latestRevision(rec).relations ?? []);
-  rec.revisions.push(revisionOf(previous + 1, content, changeNote, evidence));
+  rec.revisions.push(revisionOf(actor, previous + 1, content, changeNote, evidence));
   latestRevision(rec).relations = relations;
   rec.subjects[previous + 1] = (subjects ?? rec.subjects[previous] ?? []).map(s => ({ ...s }));
   return bump(rec);
 }
 /** One assessment event (prior = the current projection, based on the latest revision) and the dimension's new projection. */
-export function appendAssessment(rec: ItemRec, dimension: 'verification' | 'processing', newState: string, rationale: string): ItemRec {
+export function appendAssessment(actor: string, rec: ItemRec, dimension: 'verification' | 'processing', newState: string, rationale: string): ItemRec {
   const prior = dimension === 'verification' ? rec.verificationState : rec.processingState;
   rec.assessments.push({
     id: assessmentUuid(nextAssessmentNo++), dimension, priorState: prior, newState, rationale,
-    actorId: MOCK_ACTOR_ID, basedOnRevisionNo: latestRevision(rec).revisionNo, observedAt: now(),
+    actorId: actor, basedOnRevisionNo: latestRevision(rec).revisionNo, observedAt: now(),
   });
   if (dimension === 'verification') rec.verificationState = newState; else rec.processingState = newState;
   return bump(rec);

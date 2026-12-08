@@ -38,3 +38,7 @@ export function searchDirectory(directory: readonly DirectoryPerson[], query: st
 /** The display name of a listed person, or the id itself when the list does not know it (never a blank). */
 export const personName = (directory: readonly DirectoryPerson[], id: string): string =>
   directory.find(person => person.userId === id)?.displayName ?? id;
+
+/** An actor as the server joins it for a menu row: the id with `personName`'s name. Menu mocks stamp this, never the role id as the name. */
+export const personRef = (directory: readonly DirectoryPerson[], id: string): { id: string; displayName: string } =>
+  ({ id, displayName: personName(directory, id) });

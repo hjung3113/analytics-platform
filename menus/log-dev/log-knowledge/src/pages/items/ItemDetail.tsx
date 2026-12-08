@@ -141,7 +141,8 @@ export default function ItemDetail({ params }: PageProps) {
   if (changed) setIdentity({ adapter, revision, userId: user?.id, epoch });
   // Keyed by generation and Item, not by `rev`: the Kernel's kept previous result (#1365, ADR-0114) is for revision picks only; another Item
   // or another identity generation always starts fresh.
-  // One people lookup for the screen (header creator, revision publishers, assessment actors): one person reads the same everywhere.
+  // One people lookup for the screen (header creator, revision publishers, activity actors: comments, assessments, revision
+  // publishes): one person reads the same everywhere.
   return <PeopleNamesScope><ItemDetailScreen key={`${epoch}:${params.itemId}`} params={params} /></PeopleNamesScope>;
 }
 

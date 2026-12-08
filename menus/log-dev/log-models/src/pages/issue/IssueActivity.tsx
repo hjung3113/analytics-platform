@@ -47,11 +47,11 @@ function attachmentText(entry: AttachmentEntry, tx: ReturnType<typeof useI18n>['
   return entry.fileName ?? tx(issueText.deletedFile);
 }
 
-export function IssueActivity({ api, issue, actorId, roundLabels, epoch, composer, filter, setFilter }: {
-  api: IssueApi; issue: ValidationIssueDetail; actorId: string; roundLabels: ReadonlyMap<string, string>;
+export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter, setFilter }: {
+  api: IssueApi; issue: ValidationIssueDetail; roundLabels: ReadonlyMap<string, string>;
   epoch: number; composer: ReactNode; filter: IssueFilter; setFilter(filter: IssueFilter): void;
 }) {
-  const { lang, tx } = useI18n();
+  const { tx } = useI18n();
   const { category, change } = filter;
   const params = { issueId: issue.id, ...(category === 'all' ? {} : { categories: [category] }) };
   const binding = `${epoch}:${category}:${change}`;

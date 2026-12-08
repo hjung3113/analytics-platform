@@ -1,5 +1,5 @@
 /** Synthetic metadata only; never imported by the production screen graph. */
-import { MOCK_PEOPLE, personName } from '@ap/mock-server';
+import { MOCK_PEOPLE, personRef } from '@ap/mock-server';
 export const DS = '14810000-0000-4000-8000-000000000001';
 export const REV = '14810000-0000-4000-8000-000000000101';
 export const BASE = '14810000-0000-4000-8000-000000000201';
@@ -8,9 +8,7 @@ export const SUITE = '14810000-0000-4000-8000-000000000301';
 export const RUN = '14810000-0000-4000-8000-000000000401';
 export const RUN2 = '14810000-0000-4000-8000-000000000402';
 export const AT = '2026-11-07T09:00:00Z';
-/** A person as the server joins it: the id with the one mock people list's name (3763i Q38). */
-export const person = (id: string) => ({ id, displayName: personName(MOCK_PEOPLE, id) });
-const owner = person('admin');
+const owner = personRef(MOCK_PEOPLE, 'admin');
 const stale = { state: 'stale', reasons: ['spec_pin_changed'], unknown: ['rule_set', 'parser', 'engine_profile'] };
 const hash = 'a'.repeat(64);
 export const datasetRows = Array.from({ length: 40 }, (_, i) => ({ id: i ? `14810000-0000-4000-8000-${String(i + 1).padStart(12, '0')}` : DS, name: ['전원 복구 경계', '파일 경계 carryover', '시퀀스 정상 종료', '일부 Rule 미지원'][i % 4] + ` ${String(Math.floor(i / 4) + 1).padStart(2, '0')}`, purpose: '전원 복구와 파일 경계에서 규칙 결과가 기대와 일치하는지 반복 확인합니다.', owner, shareScope: 'workspace', modelIds: [], scenarioTags: [i % 2 ? 'exception' : 'normal', 'regression'], status: 'active', synthetic: true, revisionCount: 1, latestRevisionSeq: 3, version: '1', createdAt: AT, updatedAt: AT }));

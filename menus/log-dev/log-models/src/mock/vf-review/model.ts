@@ -1,10 +1,10 @@
 import type { FieldError } from '@ap/contracts';
-import { MockActionInvalid, mockDigest as mockDigestOf, MockRequestError, type RoleId } from '@ap/mock-server';
+import { MockActionInvalid, mockDigest as mockDigestOf, MockRequestError, personRef, type RoleId } from '@ap/mock-server';
 import {
   isUuid, isVfItemId, VF_BINDING_KEYS, VF_EXCEPTIONS, VF_ITEM_UNLINKED, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
   type VfFollowup, type VfFrozenDecision, type VfIssueLink, type VfReview, type VfRow,
 } from '../../endpoints';
-import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, REQUEST_ID, actorRef, fixtureId, requests, rounds, stageLifecycleFixture } from '../fixtures';
+import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture } from '../fixtures';
 import { handleIssueAction, issueProject, stageValidationIssue, validateIssueAction } from '../issues';
 
 type Params = Record<string, unknown>;
@@ -267,7 +267,7 @@ export function handleVfCommand(name: VfCommand, input: Params, actor: RoleId, i
     const recordedAt = new Date().toISOString();
     const decisionVersion = version + 1;
     const decisionDigest = mockDigest([decisionId, reason, choice, decisionVersion]);
-    item.decisions.unshift({ decisionId, choice, reason, actor: actorRef(actor), recordedAt, version: decisionVersion, digest: decisionDigest });
+    item.decisions.unshift({ decisionId, choice, reason, actor: personRef(LIFECYCLE_PEOPLE, actor), recordedAt, version: decisionVersion, digest: decisionDigest });
     const data = { decisionId, requestId, itemId: item.id, verdictRevision: REVISION, decisionDigest, decisionVersion, recordedAt };
     decisionReceipts.set(decisionId, { submitted, data });
     return { data, version: null };

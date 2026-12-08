@@ -106,8 +106,8 @@ function AssigneeSearch({ fields, required, choices, search }: Pick<AssigneeProp
 }
 
 /** The item's comments, newest first, read through the same activity read as the stream (comments only). */
-function BasisCommentField({ fields, required, api, issue, actorId, binding }: { fields: StatusChangeFields; required: boolean } & Omit<FieldContext, 'occurrences'>) {
-  const { lang, tx } = useI18n();
+function BasisCommentField({ fields, required, api, issue, binding }: { fields: StatusChangeFields; required: boolean } & Omit<FieldContext, 'occurrences' | 'actorId'>) {
+  const { tx } = useI18n();
   const params = { issueId: issue.id, categories: ['comment'] };
   const first = api.useRead<IssueActivityPage>('validationIssueActivity', params, true, binding);
   const pages = useIssuePages({ api, name: 'validationIssueActivity', params, binding, first, prepend: true,
@@ -159,7 +159,7 @@ function TransitionFields({ fields, requirements, context }: { fields: StatusCha
     const required = requirements[name] === 'required';
     switch (name) {
       case 'assigneeActorId': return <AssigneeField key={name} fields={fields} required={required} issue={context.issue} actorId={context.actorId} />;
-      case 'basisCommentId': return <BasisCommentField key={name} fields={fields} required={required} api={context.api} issue={context.issue} actorId={context.actorId} binding={context.binding} />;
+      case 'basisCommentId': return <BasisCommentField key={name} fields={fields} required={required} api={context.api} issue={context.issue} binding={context.binding} />;
       case 'occurrenceId': return <OccurrenceField key={name} fields={fields} required={required} occurrences={context.occurrences} />;
       case 'duplicateOfIssueId': return <DuplicateField key={name} fields={fields} required={required} />;
     }

@@ -114,7 +114,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           <FieldRow layout="property" label={tx(issueText.reporter)}>{label(readable.reporterActorId)}</FieldRow>
           {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}
         </>),
-      activity: <IssueActivity api={api} issue={readable} actorId={actorId} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
+      activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
         composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} refreshFocus={commentFocus} />
           // Without the comment right the composer's place says why, instead of leaving a silent gap.
           : <p className="t-caption">{tx(issueText.sendDenied)}</p>} />,

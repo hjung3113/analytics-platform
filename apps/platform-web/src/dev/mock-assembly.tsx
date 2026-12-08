@@ -6,7 +6,7 @@ import { homeMock } from '@ap/menu-home/mock';
 import { metricsMock } from '@ap/menu-metrics/mock';
 import { clasMock } from '@ap/menu-clas/mock';
 import { hwTimeMock } from '@ap/menu-hw-time/mock';
-import { logKnowledgeMock } from '@ap/menu-log-knowledge/mock';
+import { logKnowledgeMock, logKnowledgePeople } from '@ap/menu-log-knowledge/mock';
 import { systemsMock } from '@ap/menu-systems/mock';
 import { improvementItemsMock } from '@ap/menu-improvement-items/mock';
 import { logAnalysisMock } from '@ap/menu-log-analysis/mock';
@@ -134,7 +134,7 @@ export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = [
  * The one people list of the mock app (3763i): `lookupPeople` (adapter) and `searchPeople` (saved-view store) both answer
  * from it, so a person found by search reads back with the same name. Menu mocks add the people their fixtures act as.
  */
-export const MOCK_DIRECTORY: readonly DirectoryPerson[] = [...MOCK_PEOPLE, ...logModelsPeople];
+export const MOCK_DIRECTORY: readonly DirectoryPerson[] = [...MOCK_PEOPLE, ...logModelsPeople, ...logKnowledgePeople];
 
 /**
  * Mock assembly (#153, ADR-0009): what `#platform-assembly` resolves to in `vite` dev and `--mode mock` builds.

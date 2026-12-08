@@ -59,7 +59,7 @@ it.each([
   try {
     await act(async () => {
       root.render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}>
-        <IssueActivity api={api} issue={issue} actorId={ACTOR} roundLabels={new Map()} epoch={0} composer={null}
+        <IssueActivity api={api} issue={issue} roundLabels={new Map()} epoch={0} composer={null}
           filter={{ category: 'attachment', change: 0 }} setFilter={vi.fn()} />
       </PlatformProvider></I18nProvider>);
     });

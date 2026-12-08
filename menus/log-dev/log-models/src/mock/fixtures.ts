@@ -1,5 +1,5 @@
 /** Synthetic fixture only. No Validator integration or real equipment data. */
-import { MOCK_PEOPLE, personName } from '@ap/mock-server';
+import { MOCK_PEOPLE } from '@ap/mock-server';
 import type { Model, Project, ProjectEvent, RoundDetail, RequestDetail, RuleResult } from '../endpoints';
 export const fixtureId = (n: number) => `14470000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 export const PROJECT_ID = fixtureId(101), ROUND_ID = fixtureId(201), REQUEST_ID = fixtureId(301), ATTEMPT_ID = fixtureId(401);
@@ -11,9 +11,8 @@ export const DEVELOPER = { id: fixtureId(41), displayName: '김개발' } as cons
  * directory): item details then show the same name the project history shows (3763i).
  */
 export const logModelsPeople = [{ userId: DEVELOPER.id, displayName: DEVELOPER.displayName, affiliation: '합성 개발팀' }] as const;
-const PEOPLE = [...MOCK_PEOPLE, ...logModelsPeople];
-/** An actor as the server joins it: the id with the one people list's name (the id itself for a system actor). */
-export const actorRef = (id: string) => ({ id, displayName: personName(PEOPLE, id) });
+/** The people this menu's mock names actors from (`personRef`): the one mock list plus the fixtures' own people. */
+export const LIFECYCLE_PEOPLE = [...MOCK_PEOPLE, ...logModelsPeople];
 const at = '2026-11-07T00:30:00Z', sha = 'a'.repeat(64);
 export const models: Model[] = [
   { id: fixtureId(1), code: 'ETCH-300', name: '식각 모델', vendorName: '한빛설비', vendorId: fixtureId(11), processes: [{ id: fixtureId(21), name: '식각' }], updatedAt: at, validation: 'incomplete', pendingRequests: 0, gateDecision: null, project: { projectId: PROJECT_ID, stage: 'alpha', latestRound: { id: ROUND_ID, seq: 3, status: 'open' } } },
