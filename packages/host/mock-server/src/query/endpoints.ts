@@ -181,11 +181,10 @@ export async function serveEndpoint(
       isEmpty: endpoint.isEmpty,
       provisionalOf: endpoint.provisional ? data => endpoint.provisional!({ data, params: req.params, context: global }) : undefined,
       responseMetadata: endpoint.responseMetadata,
-      compute: ({ equipment, role }) => {
-        const input = { equipment, context: global, params: req.params, actor: role };
-        const data = endpoint.handle(input);
-        return opts?.probeSamples && endpoint.probeSample && endpoint.isEmpty?.(data) ? endpoint.probeSample(input) : data;
-      },
+      compute: ({ equipment, role }) => endpoint.handle({ equipment, context: global, params: req.params, actor: role }),
+      probeSample: opts?.probeSamples && endpoint.probeSample
+        ? ({ equipment, role }) => endpoint.probeSample!({ equipment, context: global, params: req.params, actor: role })
+        : undefined,
     });
   } catch (error) {
     // Cancellation is control flow for callers; malformed applied Context is a request error.

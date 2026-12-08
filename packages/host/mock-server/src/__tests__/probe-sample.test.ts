@@ -26,11 +26,16 @@ const endpoint = defineMockEndpoint(spec, {
   handle: ({ params }) => (seeded[params.key] ? { value: seeded[params.key]! } : null),
   probeSample,
 });
+const rowsSpec = defineEndpoint<Params, string[]>({
+  id: 'owner.rows', menuId: 'owner', paramKeys: { key: true }, permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+});
+const rowsSample = vi.fn((): string[] => ['sample row']);
+const rows = defineMockEndpoint(rowsSpec, { isEmpty: data => data.length === 0, handle: () => [], probeSample: rowsSample });
 const read = (adapter: ReturnType<typeof createMockAdapter>, key: string) => adapter.menuQuery({ endpoint: spec.id, context: {}, params: { key } });
 
 let previousRole: RoleId;
-beforeEach(() => { previousRole = getRole(); setRole('engineer'); setScenario('normal'); probeSample.mockClear(); });
-afterEach(() => { setRole(previousRole); });
+beforeEach(() => { previousRole = getRole(); setRole('engineer'); setScenario('normal'); probeSample.mockClear(); rowsSample.mockClear(); });
+afterEach(() => { setScenario('normal'); setRole(previousRole); });
 
 describe('probe samples', () => {
   it('stay off by default: a seeded empty read answers empty and the sample never runs', async () => {
@@ -55,6 +60,29 @@ describe('probe samples', () => {
       endpoints: [endpoint], registry: { menus: [menu] }, probeSamples: true, endpointOutcomes: new Map([[spec.id, outcome]]),
     });
     expect(await read(adapter, 'missing')).toMatchObject({ outcome, data: null });
+    expect(probeSample).not.toHaveBeenCalled();
+  });
+
+  it('replace a mart read whose seed answers empty under the normal scenario', async () => {
+    const adapter = createMockAdapter({ endpoints: [rows], registry: { menus: [menu] }, probeSamples: true });
+    expect(await adapter.menuQuery({ endpoint: rowsSpec.id, context: {}, params: { key: 'any' } })).toMatchObject({ outcome: 'ok', data: ['sample row'] });
+  });
+
+  it.each([
+    { scenario: 'empty', outcome: 'empty', data: [] },
+    { scenario: 'malformed', outcome: 'ok', data: {} },
+  ] as const)('leave the answer of the global $scenario scenario alone', async ({ scenario, outcome, data }) => {
+    const adapter = createMockAdapter({ endpoints: [rows], registry: { menus: [menu] }, probeSamples: true });
+    setScenario(scenario);
+    expect(await adapter.menuQuery({ endpoint: rowsSpec.id, context: {}, params: { key: 'any' } })).toMatchObject({ outcome, data });
+    expect(rowsSample).not.toHaveBeenCalled();
+  });
+
+  it('keep the opt-in an adapter was created with when the caller later changes its options object', async () => {
+    const options = { endpoints: [endpoint], registry: { menus: [menu] }, probeSamples: false };
+    const adapter = createMockAdapter(options);
+    options.probeSamples = true;
+    expect(await read(adapter, 'missing')).toMatchObject({ outcome: 'empty', data: null });
     expect(probeSample).not.toHaveBeenCalled();
   });
 

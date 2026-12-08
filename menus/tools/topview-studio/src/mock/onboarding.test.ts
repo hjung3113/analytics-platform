@@ -79,6 +79,11 @@ describe('onboarding mock reads', () => {
     expect(await query('eqv.baselineInventory', { equipmentId: 'eqsynth01', mappingHash })).toMatchObject({ outcome: 'empty', data: null });
     const probe = createMockAdapter({ endpoints: [...topviewStudioMock], registry: { menus }, permissions, probeSamples: true });
     const read = (params: Record<string, unknown>) => probe.menuQuery({ endpoint: 'eqv.baselineInventory', context: {}, params });
+    // An older active window listed first, with its own Inventory: the sample is the latest one's, not the first listed.
+    const older = 'c'.repeat(64);
+    onboarding().inventories.set(older, { schemaVersion: '0.4', aliases: [] });
+    const windows = onboarding().windows.get('eqsynth01')!;
+    windows.unshift({ ...windows.find((w) => w.state === 'active')!, hash: `sha256:${older}`, from: '2025-12-31T10:00:00.000', to: '2025-12-31T10:30:00.000' });
     expect(await read({ equipmentId: 'eqsynth01', mappingHash })).toMatchObject({ outcome: 'ok', data: { document: onboarding().inventories.get(G1) } });
     expect(await read({ equipmentId: 'eqsynth01', mappingHash: `sha256:${'0'.repeat(64)}` })).toMatchObject({ outcome: 'empty', data: null });
   });

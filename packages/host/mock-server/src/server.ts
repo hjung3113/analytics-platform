@@ -188,6 +188,8 @@ export type ServeOptions<T> = {
   /** `role` is the request's pinned session actor, for sources keyed by who asks (my VOCs). */
   compute: (ctx: { equipment: Equipment[]; role: RoleId }) => T;
   isEmpty?: (data: T) => boolean;
+  /** @internal Replaces an `isEmpty` answer the seed gave; never the empty or malformed scenario's (MP-03). */
+  probeSample?: (ctx: { equipment: Equipment[]; role: RoleId }) => T;
   /** @internal Menu-owned Data Trust verdict, after successful non-empty computation. */
   provisionalOf?: (data: T) => boolean;
   /** @internal Menu-owned metadata for the returned result. */
@@ -390,7 +392,11 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
 
   const equipment = mart && s === 'empty' ? [] : resolved.rows;
   // malformed: an ok envelope whose data does not match the declared shape, so a page that trusts it throws while rendering.
-  const computed = s === 'malformed' ? ({} as T) : o.compute({ equipment, role: requestRole });
+  const seeded = s === 'malformed' ? ({} as T) : o.compute({ equipment, role: requestRole });
+  // A probe sample stands in for an empty the seed gave, never for one a scenario made; row cap and metadata then judge the sample.
+  const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty') && o.isEmpty?.(seeded) === true
+    ? o.probeSample({ equipment, role: requestRole })
+    : seeded;
   // The empty scenario is a successful zero: a page result whose handler ignores equipment must not keep its rows or total (#1175 UX-1).
   const data = mart && s === 'empty' && isPageResult(computed) ? ({ ...computed, rows: [], total: 0 } as T) : computed;
   // Declared row cap (checklist §3-9), judged on what the handler returns — the whole result, so a selection

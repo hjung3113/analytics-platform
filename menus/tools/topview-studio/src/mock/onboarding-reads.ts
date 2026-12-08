@@ -11,6 +11,9 @@ const LEVELS: readonly ScopeLevel[] = ['global', 'maker', 'model', 'equipment'];
 const equipmentMessage = (id: unknown): string | null => (typeof id === 'string' && EQUIPMENT_ID_PATTERN.test(id) ? null : 'equipmentId must be an equipment id');
 const scopeMessage = (params: { level: ScopeLevel; vendorId?: string; modelId?: string; equipmentId?: string }): string | null =>
   !LEVELS.includes(params.level) ? 'level must be global, maker, model or equipment' : scopeKey(params) === null ? `level ${params.level} needs its ids` : null;
+/** The equipment's active Sample Window with the latest start, as the Fleet shows it; undefined when none is active. */
+const latestActiveWindow = (equipmentId: string) =>
+  [...(onboarding().windows.get(equipmentId) ?? [])].filter((w) => w.state === 'active').sort((a, b) => (a.from < b.from ? 1 : -1))[0];
 const versioned = (entry: { document: Record<string, unknown>; version: number } | undefined) => (entry ? { document: structuredClone(entry.document), version: String(entry.version) } : null);
 
 export const onboardingReadsMock: readonly AnyMockEndpoint[] = [
@@ -75,7 +78,7 @@ export const onboardingReadsMock: readonly AnyMockEndpoint[] = [
     // for a Mapping Version the equipment published, the Inventory of its latest active window, as publishMapping would store it.
     probeSample: ({ params }) => {
       if (!onboarding().mappings.get(params.equipmentId)?.has(params.mappingHash)) return null;
-      const latest = [...(onboarding().windows.get(params.equipmentId) ?? [])].filter((w) => w.state === 'active').sort((a, b) => (a.from < b.from ? 1 : -1))[0];
+      const latest = latestActiveWindow(params.equipmentId);
       const inventory = latest && onboarding().inventories.get(hexOf(latest.hash));
       return inventory ? { document: structuredClone(inventory) } : null;
     },
@@ -84,7 +87,7 @@ export const onboardingReadsMock: readonly AnyMockEndpoint[] = [
     mart: false,
     handle: () => ({
       rows: onboarding().equipment.map(({ status, coverage, unmappedReferences, ...identity }): FleetRowDto => {
-        const latest = [...(onboarding().windows.get(identity.equipmentId) ?? [])].filter((w) => w.state === 'active').sort((a, b) => (a.from < b.from ? 1 : -1))[0];
+        const latest = latestActiveWindow(identity.equipmentId);
         return { ...identity, status, coverage, unmappedReferences, latestWindow: latest ? { hash: latest.hash, from: latest.from, to: latest.to } : null };
       }),
     }),

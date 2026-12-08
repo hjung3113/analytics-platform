@@ -109,6 +109,7 @@ export function createMockAdapter(o: {
   probeSamples?: boolean;
 }): PlatformAdapter {
   const endpointOutcomes = new Map(o.endpointOutcomes);
+  const probeSamples = o.probeSamples === true;
   if (o.latency !== undefined && !(Number.isFinite(o.latency) && o.latency >= 0)) throw new MockRegistrationError('latency must be a finite number ≥ 0');
   setAdapterLatency(o.latency);
   // #1863: the annotation policy is this adapter's own, captured at creation — creating another assembly must
@@ -243,7 +244,7 @@ export function createMockAdapter(o: {
     },
     subscribe: subscribeServer,
     getEntity: (ref, signal) => getEntity(ref, signal),
-    menuQuery: (req, signal) => serveEndpoint(endpoints, req, signal, { endpointOutcomes, probeSamples: o.probeSamples === true }),
+    menuQuery: (req, signal) => serveEndpoint(endpoints, req, signal, { endpointOutcomes, probeSamples }),
     menuAction: (req, signal) => serveAction(actions, req, signal),
     // opts (test role pin, latency) stay server-side: the adapter passes the port arguments only.
     auditTrail: (query, signal) => auditTrail(query, signal, { seeds }),
