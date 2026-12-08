@@ -136,7 +136,7 @@ POST /api/v1/validation-catalog/report   { sourceSystem, validatorVersion, ruleS
 
 쓰기 액션은 없다.
 
-## 6. 화면 IA (analysis-platform-wireframe)
+## 6. 화면 IA
 
 ### 6.1 Requirements
 

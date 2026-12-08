@@ -1,6 +1,6 @@
 import { PlatformLink, usePlatform, usePlatformQuery } from '@ap/kernel';
 import type { Origin } from '../endpoints';
-import { useCopy } from '../copy';
+import { useCopy } from '../messages';
 import { originPeriod } from '../model';
 import { originLinkOptions } from '../origin';
 

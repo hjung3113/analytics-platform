@@ -441,6 +441,10 @@ function selfTest() {
   // An open shortage names where P returns, so another session hands back to that stage instead of routing by the next empty section (#3771).
   const waiting = summaryLine('x.md', checkSpec(spec({ P: `${filled.P}\n- 열린 결정: 막대 끝 글 옵션 — 소유자 · 복귀 단계 6\n- 열린 결정: 표 열 고정 — 팀장 · 복귀 단계 4` })));
   checks.push(['summary line names the lowest return stage of open shortages', waiting.startsWith('x.md: 다음 단계 P 패널 만들기 (복귀 단계 4) · '), `got «${waiting}»`]);
+  const earlier = summaryLine('x.md', checkSpec(spec({ 3: emptyLayers, P: `${filled.P}\n- 열린 결정: 막대 끝 글 옵션 — 소유자 · 복귀 단계 6` })));
+  checks.push(['an earlier empty stage stays next and names no return stage', earlier.startsWith('x.md: 다음 단계 3 패널 정의 · '), `got «${earlier}»`]);
+  const unnumbered = summaryLine('x.md', checkSpec(spec({ P: `${filled.P}\n- 열린 결정: 막대 끝 글 옵션 — 소유자` })));
+  checks.push(['an open shortage without 복귀 단계 keeps P next and names no return stage', unnumbered.startsWith('x.md: 다음 단계 P 패널 만들기 · '), `got «${unnumbered}»`]);
   const appendixLine = summaryLine('x.md', checkSpec(spec({}, '\n## 부록. 게시 후 URL 항목\n\n해당 없음: 게시 전\n\n## 열린 질문\n')));
   checks.push(['unknown section after the appendix is labelled 부록', appendixLine.endsWith('형식 오류 1(부록) · 제안 2'), `got «${appendixLine}»`]);
 

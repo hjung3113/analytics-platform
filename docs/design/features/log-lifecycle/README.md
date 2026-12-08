@@ -192,7 +192,7 @@ POST /api/v1/validation-queue/requests/:id/result    → 200 | 200 (같은 diges
 POST /api/v1/validation-queue/requests/:id/fail      → 200
 ```
 
-## 6. 화면 IA (analysis-platform-wireframe: Requirements → IA → Conceptual Contract → Wireframe → Open Decisions)
+## 6. 화면 IA
 
 ### 6.1 Requirements
 

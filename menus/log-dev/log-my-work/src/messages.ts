@@ -1,4 +1,4 @@
-/** UI copy for @ap/menu-log-my-work (내 로그 검증 대기, #3428). */
+/** UI messages for @ap/menu-log-my-work (내 로그 검증 대기, #3428). */
 import type { Text } from '@ap/kernel';
 import type { VfMyQueueOrder, VfReviewKind, VfWaitingReason } from './endpoints';
 

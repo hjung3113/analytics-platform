@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { STATUS_LABELS } from './copy';
+import { STATUS_LABELS } from './messages';
 
 describe('improvement-item status labels', () => {
   it('uses the wording also shown in notifications', () => {

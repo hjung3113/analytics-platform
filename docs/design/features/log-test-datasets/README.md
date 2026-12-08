@@ -191,7 +191,7 @@ log-datasets/
 
 작업자 REST는 새로 만들지 않는다(ADR-0117 4개 그대로).
 
-## 7. 화면 IA (analysis-platform-wireframe)
+## 7. 화면 IA
 
 ### 7.1 Requirements
 
