@@ -566,8 +566,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     const expiresAt = performance.now() + PREVIEW_TEXT_BUDGET_MS;
     const timer = setTimeout(() => deadline.abort(timeout), PREVIEW_TEXT_BUDGET_MS);
     const signal = input.signal ? AbortSignal.any([deadline.signal, input.signal]) : deadline.signal;
-    const checkDeadline = () => {
+    const abortIfExpired = () => {
       if (performance.now() >= expiresAt) deadline.abort(timeout);
+    };
+    const checkDeadline = () => {
+      abortIfExpired();
       signal.throwIfAborted();
     };
 
@@ -606,6 +609,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
         : undefined;
       return { ok: true, preview: { attachmentId: file.attachmentId, sha256: file.sha256, ...window, ...(resume ? { resume } : {}) } };
     } catch (err) {
+      abortIfExpired();
       if (signal.reason === timeout) return { ok: false, code: 'preview.timeout' };
       signal.throwIfAborted();
       throw err;

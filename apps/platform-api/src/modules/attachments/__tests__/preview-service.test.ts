@@ -193,6 +193,25 @@ describe('attachment preview storage', () => {
     }
   });
 
+  it('reports a timed-out storage open before the deadline timer fires', async () => {
+    const { read, storageGet } = fixture();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    storageGet.mockImplementationOnce(async (_key, _range, signal) => {
+      clock.mockReturnValue(PREVIEW_TEXT_BUDGET_MS + 1);
+      expect(vi.getTimerCount()).toBe(1);
+      expect(signal?.aborted).toBe(false);
+      throw new StorageUnavailableError('storage open failed');
+    });
+
+    try {
+      await expect(read({})).resolves.toEqual({ ok: false, code: 'preview.timeout' });
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['probe', 'suffix'] as const)('returns a safe 502 when opening the %s fails', async (failedRead) => {
     const { preview, read, get, row } = fixture();
     const next = continuation(await preview());
