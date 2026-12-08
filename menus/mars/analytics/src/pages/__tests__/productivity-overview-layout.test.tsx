@@ -12,7 +12,9 @@ import ProductivityOverview from '../ProductivityOverview';
 
 vi.mock('@ap/components', async importOriginal => {
   const actual = await importOriginal<typeof import('@ap/components')>();
-  return { ...actual, AnalysisChartFrame: ({ chartId }: { chartId: string }) => <figure aria-label={chartId} /> };
+  // The frame records the sizing the menu declares; chart rendering itself is covered by SDK tests.
+  return { ...actual, AnalysisChartFrame: ({ chartId, size, chrome, fillMin }: { chartId: string; size?: string; chrome?: string; fillMin?: number }) =>
+    <figure aria-label={chartId} data-size={size} data-chrome={chrome} data-fill-min={fillMin} /> };
 });
 
 afterEach(() => {
@@ -42,6 +44,7 @@ function answer({ endpoint }: MenuQuery): ApiResponse<unknown> {
   const success = (data: unknown): ApiResponse<unknown> => ({ outcome: 'ok', data, assessments: [...assessments], trust: null, correlationId: 'fixture' });
   if (endpoint.endsWith('.kpis')) return { ...success({ current: kpis, previous: null }), assessments: [...assessments, { kind: 'time_domain', state: 'clear' }] };
   if (endpoint.endsWith('.trend')) return success({ equipmentCount: 4, current: [bucket('2026-09-25T09:00:00', 3), bucket('2026-09-25T10:00:00', 4)], previous: [] });
+  if (endpoint.endsWith('.breakdown')) return success([{ key: 'PHOTO', equipmentCount: 2, occupiedHours: 1, observableHours: 2, jobs: 3 }]);
   if (endpoint.endsWith('.attention')) return success([
     ranking('p95', 'EQ-P95-B', 20), ranking('dwell', 'EQ-DWELL-B', 2),
     ranking('p95', 'EQ-P95-A', 10), ranking('dwell', 'EQ-DWELL-A', 1),
@@ -49,14 +52,17 @@ function answer({ endpoint }: MenuQuery): ApiResponse<unknown> {
   return { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' };
 }
 
-it('renders four KPI cards without mini trends and separates the two attention rankings', async () => {
+function renderOverview() {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
   const session = testSession(['analytics:view', 'platform:view'], { user: { id: 'analyst-a', name: 'analyst-a', title: { ko: '분석가', en: 'Analyst' } } });
   const adapter = testAdapter({ session: () => session, menuQuery: async request => answer(request) });
   window.history.replaceState(null, '', '/analytics/productivity?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00');
   render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={registry}><ProductivityOverview params={{}} /></PlatformProvider></I18nProvider>);
+}
 
+it('renders four KPI cards without mini trends and separates the two attention rankings', async () => {
+  renderOverview();
   await screen.findByRole('figure', { name: 'productivity-trend-throughput' });
   const summary = within(screen.getByRole('region', { name: '지표 요약' }));
   const cards = await summary.findAllByRole('button', { pressed: false });
@@ -75,4 +81,18 @@ it('renders four KPI cards without mini trends and separates the two attention r
   };
   expect.soft(idsIn('비Process 체류 상위')).toEqual(['EQ-DWELL-B', 'EQ-DWELL-A']);
   expect.soft(idsIn('P95 상위')).toEqual(['EQ-P95-B', 'EQ-P95-A']);
+});
+
+it('lets the trend and 점유 구성 panels fill one row and their charts take the leftover height', async () => {
+  renderOverview();
+  const trend = await screen.findByRole('figure', { name: 'productivity-trend-throughput' });
+  const breakdown = await screen.findByRole('figure', { name: 'productivity-occupancy-breakdown' });
+  for (const [chart, fillMin] of [[trend, '356'], [breakdown, '176']] as const) {
+    expect(chart.dataset).toMatchObject({ size: 'fill', chrome: 'standard', fillMin });
+  }
+  for (const name of ['Job 처리량 추세', '점유 구성']) {
+    const classes = screen.getByRole('region', { name }).classList;
+    expect(['flex', 'flex-auto', 'flex-col'].every(token => classes.contains(token)), `${name} fills its grid cell`).toBe(true);
+  }
+  expect(screen.getByRole('region', { name: '확인할 항목' }).classList.contains('flex-auto')).toBe(false);
 });

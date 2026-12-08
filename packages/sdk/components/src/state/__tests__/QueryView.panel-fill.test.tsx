@@ -80,3 +80,17 @@ it('keeps the workspace panel markup when fill is enabled', () => {
   rerender(<View result={result} workspace fill />);
   expect(frame.outerHTML).toBe(defaultMarkup);
 });
+
+it('lets a filling KPI panel grow its card grid without losing the grid', () => {
+  const kpi = { title: '지표 요약', kind: 'kpi', height: 120, columns: ['A', 'B'] } as const;
+  const KpiView = ({ fill }: { fill?: boolean }) => <I18nProvider>
+    <QueryView query={query(reply('ok'))} panel={fill === undefined ? kpi : { ...kpi, fill }}>{data => <p>{data}</p>}</QueryView>
+  </I18nProvider>;
+  const { rerender } = render(<KpiView />);
+  const grid = screen.getByText('결과 A').parentElement!;
+  expect(grid).toHaveClass('grid', 'grid-flow-col');
+  expect(grid).not.toHaveClass('flex-auto');
+
+  rerender(<KpiView fill />);
+  expect(grid).toHaveClass('grid', 'grid-flow-col', 'flex-auto');
+});
