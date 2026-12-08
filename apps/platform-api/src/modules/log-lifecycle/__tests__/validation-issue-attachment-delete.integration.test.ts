@@ -36,7 +36,7 @@ const DELETE_ACTION = 'validationIssueDeleteFile';
 const ISSUE_TABLES = ['validation_issue_comment_reference', 'validation_issue_attachment_event', 'validation_issue_comment', 'validation_issue_number', 'validation_issue'];
 
 interface Person { id: string; cookie: string; csrf: string }
-interface Answer { outcome: string; data: unknown; fieldErrors?: { path: string[]; code: string }[] }
+interface Answer { outcome: string; data: unknown; message?: string; fieldErrors?: { path: string[]; code: string }[] }
 interface Reply { status: number; answer: Answer | null }
 
 describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file delete (#3807 h)', () => {
@@ -111,6 +111,17 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file d
     return defined(res.json<Answer>().data as ValidationIssueActivityPage | null);
   }
   const download = (id: string) => app.inject({ method: 'GET', url: `/attachments/${id}/download`, headers: cookie(viewer) });
+  /** The issue's file preview (#3807 c1), which judges «active» by the row, as download does. */
+  async function preview(issueId: string, attachmentId: string): Promise<Answer> {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/menu-query',
+      headers: cookie(viewer),
+      payload: { endpoint: 'logLifecycle.issueAttachmentPreview', context: {}, params: { issueId, attachmentId, from: 1, limit: 10 } },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json<Answer>();
+  }
 
   const keyOf = (id: string) => `${WORKSPACE}/${id}/${FILE_NAME}`;
   /** A hashed data-file upload of the writer, still unlinked, with bytes in storage. */
@@ -302,13 +313,15 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file d
   });
 
   describe('after the delete', () => {
-    it('refuses the download, keeps the tombstone without the name and refuses a new citation', async () => {
+    it('refuses the download and the preview, keeps the tombstone without the name and refuses a new citation', async () => {
       const issueId = await newIssue();
       const id = await attached(issueId);
       expect((await download(id)).statusCode).toBe(200);
+      expect(await preview(issueId, id)).toMatchObject({ outcome: 'ok', data: { rows: [{ row: 1, cells: [BYTES] }] } });
       expect((await remove(issueId, id)).answer?.outcome).toBe('ok');
 
       expect((await download(id)).statusCode).toBe(404);
+      expect(await preview(issueId, id)).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
 
       const { rows } = await activity(issueId);
       expect(rows.filter(row => row.kind === 'attachment' && row.attachmentId === id)).toEqual([
