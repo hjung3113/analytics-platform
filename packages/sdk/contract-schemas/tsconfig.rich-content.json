@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.runtime.json",
+  "compilerOptions": {
+    "rootDir": "../contracts/src",
+    "outDir": "dist/rich-content"
+  },
+  "include": ["../contracts/src/globals.d.ts", "../contracts/src/rich-content/server.ts"]
+}

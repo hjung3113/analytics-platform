@@ -2,6 +2,7 @@
 // shared @ap/feature-shared SHARED_ALLOWLISTS. If this test fails, someone changed
 // one side without the other; align them before merging.
 
+import { COMMENT_ALLOWLIST } from '@ap/contract-schemas/rich-content';
 import {
   SHARED_ALLOWLISTS,
   SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES,
@@ -31,7 +32,7 @@ describe('backend ↔ shared allowlist drift', () => {
     '%s — node names, leaf node names, mark names, and attr key shape match shared',
     (surface) => {
       const be = SURFACE_ALLOWLISTS[surface];
-      const sh = SHARED_ALLOWLISTS[surface];
+      const sh = surface === 'comment' ? COMMENT_ALLOWLIST : SHARED_ALLOWLISTS[surface];
 
       expect([...be.nodes].sort()).toEqual([...sh.nodes].sort());
       expect([...be.leafNodes].sort()).toEqual([...sh.leafNodes].sort());

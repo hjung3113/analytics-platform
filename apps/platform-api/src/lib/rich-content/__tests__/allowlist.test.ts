@@ -1,18 +1,14 @@
-// PLAN-22 C9 RED — shared allowlist constants.
-// The shared layer is the single source of truth for per-surface node/mark/attr
-// allowlists. The backend imports and adapts it; the FE sanitizer mirrors it
-// locally because FO ADR-0016 forbids src/ui -> @ap/feature-shared imports.
-
 import { describe, expect, it } from 'vitest';
 
 import {
-  SHARED_ALLOWLISTS,
   SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES,
   SHARED_SURFACES,
   type SharedAllowlists,
   type SharedSurface,
   getExtensionsForSurface,
-} from '../allowlist.js';
+} from '@ap/feature-shared';
+
+import { SURFACE_ALLOWLISTS as SHARED_ALLOWLISTS } from '../surface-allowlists.js';
 
 describe('shared rich-content allowlist', () => {
   it('SHARED_SURFACES tuple has 5 entries', () => {

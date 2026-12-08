@@ -28,11 +28,11 @@ UI Primitive layer (06 §13) and the design-system CSS. It knows no platform con
 
 ## Rich content
 
-- **Allowlist parity (security):** `rich-content/allowlist-local.ts` and `fixtures-local.ts` are copies of the sanitizer allowlist. The `allowlist-drift` and `fixtures-drift` tests pin the copies to inline fixtures. The [feature-source parity test](../../../apps/platform-web/src/__tests__/assembly/rich-content-allowlist-parity.test.ts) compares the allowlist's full rules and the fixture corpus without importing the feature package set (`tooling/eslint/src/feature-packages.js`). Changing the allowlist here requires the same change in the feature.
+- **Allowlist parity (security):** `rich-content/allowlist-local.ts` and `fixtures-local.ts` are copies of the sanitizer allowlist. The `allowlist-drift` and `fixtures-drift` tests pin the copies to inline fixtures. The [source parity test](../../../apps/platform-web/src/__tests__/assembly/rich-content-allowlist-parity.test.ts) compares the allowlist's full rules and the fixture corpus without importing the feature package set (`tooling/eslint/src/feature-packages.js`). The originals: the `comment` surface in [`@ap/contracts`](../contracts/src/rich-content/comment-allowlist.ts), the other four surfaces in [`@ap/feature-shared`](../../feature/shared/src/rich-content/allowlist.ts). Changing the allowlist here requires the same change in the original.
 - **Extension boundary:** `RichEditor.tsx` is the lazy public wrapper. Editing plugins live in `RichEditorImpl.tsx` / `editor-extensions.ts`; `content-schema.ts` holds reader-safe schema/render definitions.
   - Drive all controls from the mirrored surface capabilities.
   - Inline images store only a UUID `id` and optional bounded `width`; resolve URLs through the optional editor/renderer prop.
-  - Keep full attr-schema and fixture parity with the feature original and the server ([ADR-0127](../../../docs/adr/0127-sdk-rich-editor-extensions-and-inline-attachment-images.md), [VOC §5.7](../../../packages/feature/screens/docs/specs/voc.md#57-richeditor-per-surface-contract)).
+  - Keep full attr-schema and fixture parity with the original (above) and the server ([ADR-0127](../../../docs/adr/0127-sdk-rich-editor-extensions-and-inline-attachment-images.md), [VOC §5.7](../../../packages/feature/screens/docs/specs/voc.md#57-richeditor-per-surface-contract)).
   - Engine DOM styling belongs in `styles/compat.css`, which both CSS entry recipes include.
 
 ## Detail panel slot

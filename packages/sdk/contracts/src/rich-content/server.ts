@@ -1,0 +1,11 @@
+export { COMMENT_BODY_MAX, normalizeCommentDocument } from './comment-document.js';
+export { COMMENT_ALLOWLIST } from './comment-allowlist.js';
+export { richContentPlainText } from './plain-text.js';
+export {
+  richContentFieldCode,
+  sanitizeTipTap,
+  type RichContentError,
+  type RichContentErrorCode,
+  type RichContentFieldsCode,
+  type SanitizeResult,
+} from './sanitize.js';

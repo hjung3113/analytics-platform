@@ -11,6 +11,10 @@ const FEATURE_ALLOWLIST_SOURCE = new URL(
   '../../../../../packages/feature/shared/src/rich-content/allowlist.ts',
   import.meta.url,
 );
+const COMMENT_ALLOWLIST_SOURCE = new URL(
+  '../../../../../packages/sdk/contracts/src/rich-content/comment-allowlist.ts',
+  import.meta.url,
+);
 const UI_FIXTURES_SOURCE = new URL('../../../../../packages/sdk/ui/src/rich-content/fixtures-local.ts', import.meta.url);
 const FEATURE_FIXTURES_SOURCE = new URL(
   '../../../../../packages/feature/shared/src/rich-content/fixtures.ts',
@@ -91,14 +95,23 @@ async function loadTypeScriptSource<T>(sourceUrl: URL, label: string): Promise<T
 }
 
 async function loadParitySources(): Promise<ParitySources> {
-  const [uiAllowlist, featureAllowlist, uiFixtures, featureFixtures] = await Promise.all([
+  const [uiAllowlist, featureAllowlist, { COMMENT_ALLOWLIST }, uiFixtures, featureFixtures] = await Promise.all([
     loadTypeScriptSource<UiAllowlistModule>(UI_ALLOWLIST_SOURCE, '@ap/ui allowlist'),
     loadTypeScriptSource<FeatureAllowlistModule>(FEATURE_ALLOWLIST_SOURCE, 'feature allowlist'),
+    loadTypeScriptSource<{ COMMENT_ALLOWLIST: SurfaceAllowlist }>(COMMENT_ALLOWLIST_SOURCE, 'comment allowlist'),
     loadTypeScriptSource<UiFixturesModule>(UI_FIXTURES_SOURCE, '@ap/ui fixtures'),
     loadTypeScriptSource<FeatureFixturesModule>(FEATURE_FIXTURES_SOURCE, 'feature fixtures'),
   ]);
 
-  return { uiAllowlist, featureAllowlist, uiFixtures, featureFixtures };
+  return {
+    uiAllowlist,
+    featureAllowlist: {
+      ...featureAllowlist,
+      SHARED_ALLOWLISTS: { ...featureAllowlist.SHARED_ALLOWLISTS, comment: COMMENT_ALLOWLIST },
+    },
+    uiFixtures,
+    featureFixtures,
+  };
 }
 
 let paritySourcesPromise: Promise<ParitySources> | undefined;
