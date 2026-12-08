@@ -388,6 +388,78 @@ describe('FilePreview review regressions', () => {
     }
   });
 
+  it('keeps long values on one line and opens their full accessible text from the keyboard', async () => {
+    const user = userEvent.setup();
+    const long = '0123456789'.repeat(200);
+    const multiline = 'First source line\nSecond source line';
+    const result = textWindow([1, 2, 3]);
+    result.rows[1]!.cells = [long];
+    result.rows[2]!.cells = [multiline];
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 400 : 0;
+    });
+    try {
+      mount(async () => result, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
+      const value = await screen.findByText(long);
+      expect(value).toHaveClass('whitespace-pre');
+      expect(value).not.toHaveClass('whitespace-break-spaces');
+      const sourceLines = screen.getByText('First source line Second source line');
+      expect(sourceLines).toHaveClass('whitespace-pre');
+      expect(sourceLines.textContent).toBe(multiline);
+      expect(value.closest('td')).toHaveAccessibleName(long);
+      const trigger = screen.getByRole('button', { name: long });
+      act(() => rowButton(1).focus());
+      await user.tab();
+      expect(trigger).toHaveFocus();
+      await user.keyboard('{Enter}');
+      const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
+      expect(fullValue).toHaveTextContent(long);
+      expect(fullValue).toHaveFocus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(trigger).toHaveFocus());
+      expect(fullValue).not.toBeInTheDocument();
+      expect(screen.getByRole('table', { name: '파일 행' })).toBeVisible();
+    } finally {
+      scrollWidth.mockRestore();
+      clientWidth.mockRestore();
+    }
+  });
+
+  it('reserves a filler column beside the gutter until data columns arrive', async () => {
+    const first = sheetWindow('Summary', [1, 2], 3);
+    for (const row of first.rows) row.cells = [];
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(first).mockResolvedValueOnce(sheetWindow('Summary', [3]));
+    mount(fetchWindow);
+    const table = await screen.findByRole('table', { name: '파일 행' });
+    const columnWidths = () => Array.from(table.querySelectorAll('col'), column => column.style.width);
+    const widths = columnWidths();
+    expect(widths).toHaveLength(2);
+    expect(widths[1]).toContain('100cqw');
+    scrollToEnd();
+    expect(await screen.findByText('Summary 3')).toBeVisible();
+    expect(columnWidths()).toHaveLength(2);
+    expect(columnWidths()[0]).toBe(widths[0]);
+  });
+
+  it('sizes the gutter for the largest accepted row number while keeping data columns stable', async () => {
+    const largeRow = 1_000_000;
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(textWindow([1, 2], largeRow))
+      .mockResolvedValueOnce(textWindow([largeRow]));
+    mount(fetchWindow, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
+    const table = await screen.findByRole('table', { name: '파일 행' });
+    const columnWidths = () => Array.from(table.querySelectorAll('col'), column => column.style.width);
+    const [gutter, ...data] = columnWidths();
+    scrollToEnd();
+    expect(await screen.findByRole('button', { name: `${largeRow}행` })).toBeVisible();
+    const [expandedGutter, ...sameData] = columnWidths();
+    expect(expandedGutter).toContain('7ch');
+    expect(expandedGutter).not.toBe(gutter);
+    expect(sameData).toEqual(data);
+  });
+
   it('keeps column widths and horizontal scroll when wide rows unmount and their window is evicted', async () => {
     const wide = 'wide first window '.repeat(8);
     const wider = 'wider second window '.repeat(12);

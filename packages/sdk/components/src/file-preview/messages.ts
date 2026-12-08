@@ -4,6 +4,7 @@ export const FILE_PREVIEW_MESSAGES = {
   title: { ko: '파일 미리보기', en: 'File preview' },
   close: { ko: '닫기', en: 'Close' },
   rows: { ko: '파일 행', en: 'File rows' },
+  fullValue: { ko: '셀 전체 값', en: 'Full cell value' },
   row: { ko: '{row}행', en: 'Row {row}' },
   rowRange: { ko: '{from}–{to}행', en: 'Rows {from}–{to}' },
   rowCount: { ko: '{count}행', en: '{count} rows' },

@@ -1,7 +1,7 @@
 import { useMessages } from '@ap/kernel';
-import { cn } from '@ap/ui';
+import { cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
 import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { FILE_PREVIEW_MESSAGES } from './messages';
 import { selectedBounds, type RowSelection } from './rowRange';
 import { pageAt, type PreviewPage, type PreviewRow } from './usePreviewWindows';
@@ -29,19 +29,29 @@ type PendingMove = { index: number; from: number; extend: boolean; source: HTMLB
 const ESTIMATED_ROW_HEIGHT = 24;
 const INITIAL_VIEWPORT = { width: 0, height: 20 * ESTIMATED_ROW_HEIGHT };
 const MAX_PINNED_ROW_HEIGHT = 4 * ESTIMATED_ROW_HEIGHT;
-const ROW_NUMBER_WIDTH = '3rem';
+const MIN_ROW_NUMBER_DIGITS = 4;
 const LATER_COLUMN_CH = 12;
 
-function tableColumns(initialWidths: readonly number[], count: number) {
+function rowNumberWidth(digits: number) {
+  // Include px-2 on both sides and the gutter's right border.
+  return `calc(${digits}ch + var(--spacing) * 4 + 1px)`;
+}
+
+function tableColumns(initialWidths: readonly number[], count: number, rowNumberDigits: number) {
+  const gutter = rowNumberWidth(rowNumberDigits);
+  if (count === 0) return {
+    width: `max(${gutter}, 100cqw)`,
+    widths: [gutter, `max(0px, 100cqw - ${gutter})`],
+  };
   const total = initialWidths.reduce((sum, width) => sum + width, 0);
-  // Share spare viewport width among the initial columns. Ragged later windows add
-  // columns at the end without redistributing that space.
-  const initialWidth = `max(${total}ch, 100cqw - ${ROW_NUMBER_WIDTH})`;
+  // Divide spare viewport width using the minimum gutter. Later columns and wider
+  // row labels extend the table without redistributing the initial column widths.
+  const initialWidth = `max(${total}ch, 100cqw - ${rowNumberWidth(MIN_ROW_NUMBER_DIGITS)})`;
   const laterColumns = count - initialWidths.length;
   return {
-    width: `calc(${ROW_NUMBER_WIDTH} + ${initialWidth} + ${laterColumns * LATER_COLUMN_CH}ch)`,
+    width: `calc(${gutter} + ${initialWidth} + ${laterColumns * LATER_COLUMN_CH}ch)`,
     widths: [
-      ROW_NUMBER_WIDTH,
+      gutter,
       ...initialWidths.map(width => `calc(${initialWidth} * ${width / total})`),
       ...Array.from({ length: laterColumns }, () => `${LATER_COLUMN_CH}ch`),
     ],
@@ -59,8 +69,28 @@ function spacer(key: number, height: number) {
   return <tr key={`space-${key}`} aria-hidden="true" style={{ height }} />;
 }
 
+const PreviewCell = memo(function PreviewCell({ value, fullValueLabel }: { value: string; fullValueLabel: string }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const clipped = useIsTruncated(textRef);
+  const text = <span ref={textRef} className="block overflow-hidden text-ellipsis whitespace-pre">{value}</span>;
+  return <td className="t-mono px-2 py-1 align-top">
+    {clipped ? <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className="block w-full cursor-pointer text-left hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">
+          {text}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent aria-label={fullValueLabel} align="start" tabIndex={0}
+        className="max-h-(--radix-popover-content-available-height) w-96 max-w-(--radix-popover-content-available-width) overflow-auto">
+        <div className="t-mono whitespace-pre-wrap wrap-anywhere">{value}</div>
+      </PopoverContent>
+    </Popover> : text}
+  </td>;
+});
+
 export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
+  const fullValueLabel = m('fullValue');
   const viewport = useRef<HTMLDivElement>(null);
   const revealed = useRef(false);
   const [focused, setFocused] = useState<{ index: number; row: PreviewRow }>();
@@ -70,7 +100,9 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
   const pinLimit = Math.min(MAX_PINNED_ROW_HEIGHT, geometry.gridHeight - (rows.count > 1 ? ESTIMATED_ROW_HEIGHT : 0));
   const pinFirst = !!rows.pinned && geometry.rowHeight <= pinLimit;
   const pinnedHeight = pinFirst ? geometry.rowHeight : 0;
-  const columns = useMemo(() => tableColumns(rows.initialColumnWidths, rows.columnCount), [rows.initialColumnWidths, rows.columnCount]);
+  const rowNumberDigits = Math.max(MIN_ROW_NUMBER_DIGITS, String(rows.pages.at(-1)?.last ?? 1).length);
+  const columns = useMemo(() => tableColumns(rows.initialColumnWidths, rows.columnCount, rowNumberDigits),
+    [rows.initialColumnWidths, rows.columnCount, rowNumberDigits]);
   const virtual = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
     count: rows.count,
     getScrollElement: () => viewport.current,
@@ -229,7 +261,7 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
             selected ? 'font-semibold text-accent-primary' : 'text-text-muted')}
         >{row}</button> : <span className="t-mono block min-h-6 px-2 py-1 text-text-muted">{row}</span>}
       </th>
-      {cells.map((cell, column) => <td key={column} className="t-mono whitespace-break-spaces wrap-anywhere px-2 py-1">{cell}</td>)}
+      {cells.map((value, column) => <PreviewCell key={column} value={value} fullValueLabel={fullValueLabel} />)}
     </tr>;
   }
 

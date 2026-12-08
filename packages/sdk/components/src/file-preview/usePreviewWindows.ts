@@ -11,7 +11,8 @@ type PreviewFormat = Omit<FilePreviewWindow, 'rows' | 'nextFrom'>;
 const WINDOW_ROWS = 100;
 const CACHE_ROWS = 6 * WINDOW_ROWS;
 const MIN_COLUMN_CH = 6;
-const MAX_COLUMN_CH = 64;
+// Leave horizontal panning room for a wide detail column in the preview dialog.
+const MAX_COLUMN_CH = 128;
 const CELL_PADDING_CH = 3;
 
 export type PreviewPage = { from: number; start: number; count: number; first: number; last: number };
