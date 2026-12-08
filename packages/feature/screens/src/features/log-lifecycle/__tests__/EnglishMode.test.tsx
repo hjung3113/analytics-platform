@@ -5,15 +5,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
-import type { Attempt, DiagnosticItem, DiagnosticList, GateDecision, LifecycleApi, Model, Project, QueueStatus, ReadState, RequestDetail, RequestRow, Round, RoundDetail, RuleResult, ScreenProps, ValidationIssueDetail, ValidationIssueRow } from '../contracts';
+import type { Attempt, DiagnosticItem, DiagnosticList, GateDecision, LifecycleApi, Model, Project, QueueStatus, ReadState, RequestDetail, RequestRow, Round, RoundDetail, RuleResult, ScreenProps, ValidationIssueRow } from '../contracts';
 import { LifecycleForm } from '../forms';
 import { GatePanel } from '../GatePanel';
 import { ModelsScreen } from '../ModelsScreen';
 import { ProjectScreen } from '../ProjectScreen';
 import { RequestDrawer, RequestRegister, RequestsScreen } from '../RequestsScreen';
 import { RoundFrame, RoundScreen } from '../RoundScreen';
-import type { VfBinding, VfDetail, VfFollowup, VfReview, VfRow } from '../VfReview.types';
-import { VfReviewDrawer } from '../VfReviewDrawer';
+import type { VfFollowup, VfReview, VfRow } from '../VfReview.types';
 import { VfReviewPanel } from '../VfReviewPanel';
 import { useVfWriteController } from '../VfWriteController';
 import { fakeUi } from './presentation';
@@ -35,7 +34,9 @@ const rounds: Round[] = [{ id: ID, projectId: ID, seq: 3, stage: 'alpha', status
 
 function makeProps(data: Record<string, unknown>): ScreenProps {
   const api: LifecycleApi = { useRead: <T,>(name: string): ReadState<T> => ({ status: 'done', data: (data[name] ?? null) as T | null, retry: vi.fn() }), useAction: () => ({ pending: false, run: vi.fn() }) };
-  return { api, ui: fakeUi({ sourceView: () => <p>Source view</p>, drawer: p => createPortal(<section role="dialog" aria-labelledby="test-drawer-title"><h2 id="test-drawer-title">{p.title}</h2>{p.subtitle}{p.body}<button type="button" onClick={p.requestClose}>Close</button></section>, document.body) }), canProject: true, canRound: true, actorId: ID, setSelection: vi.fn() };
+  return { api, ui: fakeUi({ sourceView: () => <p>Source view</p>, issueDetail: parts => <section role="dialog" aria-label="Item detail">
+    <span>{parts.issueId}</span><button type="button" onClick={parts.onClose}>Close</button>
+  </section>, drawer: p => createPortal(<section role="dialog" aria-labelledby="test-drawer-title"><h2 id="test-drawer-title">{p.title}</h2>{p.subtitle}{p.body}<button type="button" onClick={p.requestClose}>Close</button></section>, document.body) }), canProject: true, canRound: true, actorId: ID, setSelection: vi.fn() };
 }
 
 function assertNoHangulUi() {
@@ -189,8 +190,7 @@ const bAttempt: Attempt = { id: 'a1', attemptNo: 1, outcome: 'succeeded', worker
 const bRequest: RequestDetail = { ...requestRow, state: 'succeeded', attempts: [bAttempt], cancelReason: null };
 const bRound: RoundDetail = { ...roundDetail, sampleSet: { sourceOwner: 'team', files: [{ fileRef: 'sample.log', order: 1, sha256: SHA }] }, gateDecisions: [bDecision], gateAvailability: { targetStage: 'beta', projectVersion: '7', reasons: ['verdict_not_pass'], decisions: { approved: { allowed: false, reasons: ['verdict_not_pass'] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: { decisiveAttemptId: 'a1', attempts: [{ attemptId: 'a1', requestId: ID, attemptNo: 1, verdict: 'fail', ruleSetRevision: 'r1', endedAt: AT }], specPin: { revisionId: 'spec-1', changeSetDigest: SHA }, sampleManifestDigest: SHA, evidenceLinks: [{ attachmentId: 'att-1', linkedAt: AT }] } } };
 const bRule: RuleResult = { id: 'r1', ruleId: 'SYN-R001', result: 'FAIL', required: true, expected: 'Match', observed: 'Mismatch', evidence: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA, hasExcerpt: true }], hasExcerpt: true, opinion: { grade: { key: 'g1', label: 'G1' }, mark: null, hasNote: true, at: AT, count: 2 } };
-const bIssueRow: ValidationIssueRow = { id: ID_2, projectId: ID, firstRoundId: ID, title: 'Sample issue', reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 1, occurrenceCount: 1, roundCount: 1 };
-const bIssueDetail: ValidationIssueDetail = { ...bIssueRow, body: 'Issue body', expected: 'Exp', actual: 'Act', repro: 'Repro', occurrences: { rows: [{ id: 'occ-1', roundId: ID, attemptId: 'a1', ruleResultId: 'r1', linkerActorId: ID, createdAt: AT, evidence: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA }] }] } };
+const bIssueRow: ValidationIssueRow = { id: ID_2, projectId: ID, firstRoundId: ID, title: 'Sample issue', reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 1, occurrenceCount: 1, roundCount: 1, displayNo: 1, state: 'reported', assigneeActorId: null };
 const bDiagList: DiagnosticList = { access: 'granted', documents: [{ producer: 'prod-1', producerVersion: '1.0', schemaVersion: 1, itemCount: 1, createdAt: AT }], rows: [{ producer: 'prod-1', itemKey: 'diag-1', origin: 'rule', ruleResultId: 'r1', bodyState: 'live', title: 'Timing diff', evidenceCount: 1, tableCount: 1, rowCounts: [1] }], total: 1 };
 const bDiagItem: DiagnosticItem = { producer: 'prod-1', itemKey: 'diag-1', origin: 'rule', ruleResultId: 'r1', bodyState: 'live', title: 'Timing diff', explanation: 'Explanation text', evidenceRefs: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA }], tables: [{ tableKey: 't1', title: 'Table 1', columns: [{ key: 'c1', label: 'Col 1', type: 'string' }], totalRows: 1, rowOffset: 0, rows: [{ c1: 'val' }] }] };
 
@@ -202,9 +202,7 @@ function makeRoundData(): Record<string, unknown> {
     opinions: { rows: [{ id: 'op1', itemKey: 'SYN-R001', grade: { key: 'g1', label: 'G1' }, mark: null, at: AT, ruleResultId: 'r1', note: 'Query note', evidence: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA }], inputRevision: 'r1', producer: 'p1', author: { id: ID, displayName: '김개발' } }], total: 1 },
     evidenceStates: { rows: [{ ruleResultId: 'r1', evidenceIndex: 0, evidenceRef: { fileRef: 'sample.log', line: 10, fileSha256: SHA }, excerptState: 'not_loaded', sourceState: 'not_checked' }] },
     excerpt: { deleted: false, excerpt: 'log line 10' },
-    validationIssues: { rows: [bIssueRow] }, validationIssueDetail: bIssueDetail,
-    validationIssueThread: { rows: [{ id: 'c1', authorActorId: ID, body: 'Thread note', correctsCommentId: null, createdAt: AT }] },
-    validationIssueHistory: { rows: [{ id: 'h1', kind: 'field_corrected', field: 'body', body: 'Updated body', correctsEventId: null, actorId: ID, createdAt: AT }] },
+    validationIssues: { rows: [bIssueRow] },
     roundDiscussion: { rows: [{ id: 'd1', authorActorId: ID, body: 'Round note', correctsCommentId: null, createdAt: AT }] },
     diagnostics: bDiagList, diagnosticItem: { item: bDiagItem },
   };
@@ -289,8 +287,7 @@ describe('Scope B screens in English mode (#3722)', () => {
     await user.click(screen.getByRole('button', { name: 'Close' }));
 
     await user.click(screen.getByRole('button', { name: 'Sample issue' }));
-    expect(screen.getByRole('dialog', { name: /Sample issue/ })).toBeTruthy();
-    expect(screen.getByRole('list', { name: 'Occurrences · Linked evidence' })).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: 'Item detail' })).getByText(ID_2)).toBeTruthy();
     assertNoHangulUi();
     await user.click(screen.getByRole('button', { name: 'Close' }));
 
@@ -351,10 +348,6 @@ describe('Scope B screens in English mode (#3722)', () => {
   });
 });
 
-const vfBinding: VfBinding = {
-  verdictRevision: 'rev-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
-  membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
-};
 const vfProject: Project = {
   id: ID, modelId: ID, model: { code: 'ETCH-300', name: '식각', vendorName: '한빛설비' },
   softwareId: null, stage: 'alpha', kind: 'new', owner: { id: ID, displayName: '김개발' },
@@ -374,13 +367,6 @@ const vfRow = (itemId: string, overrides: Partial<VfRow> = {}): VfRow => ({
   reviewState: 'decidable', stale: false, pending: true, waitingReason: 'undecided',
   currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
   confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
-  ...overrides,
-});
-const vfDetail = (itemId: string, overrides: Partial<VfDetail> = {}): VfDetail => ({
-  ...vfRow(itemId, overrides), binding: vfBinding, reason: null,
-  candidateReasonCode: 'end_event_missing',
-  evidenceRefs: [{ artifactId: 'vf-review', sha256: 'a'.repeat(64), locator: `artifact:vf-review.${itemId}`, contentClass: 'synthetic', mediaType: 'application/json' }],
-  ruleResultIds: ['rule-1'], checkIds: [itemId], memberCount: 1, decisions: [], hasMoreDecisions: false,
   ...overrides,
 });
 const vfFollowup = (overrides: Partial<VfFollowup> = {}): VfFollowup => ({
@@ -474,7 +460,7 @@ function VfPanelHost({ review, initialItem = 'VF-002' }: { review: VfReview; ini
       itemId={itemId} roundSeq={3} attemptNo={1} roundOpen
       ruleLabels={{ 'rule-1': 'HEAD-005' }} drawerAvailable
       resolveVfReport={ref => `https://reports.internal.example/vf/${ref.artifactId}`}
-      onItem={setItemId} onOpenRule={vi.fn()} onAnswer={vi.fn()} onWithdraw={vi.fn()}
+      onItem={setItemId} onOpenRule={vi.fn()} onOpenIssue={vi.fn()} onIssueChanged={vi.fn()} issueLabels={{}} onAnswer={vi.fn()} onWithdraw={vi.fn()}
     />
   </>;
 }
@@ -518,77 +504,7 @@ describe('Scope C screens in English mode (#3722)', () => {
     assertNoHangulInTree(reviewActorCells());
   });
 
-  it('VfReviewDrawer renders detail, decide form, validation errors and switches lang cleanly (#3722)', async () => {
-    const user = userEvent.setup();
-    const detail = vfDetail('VF-002', {
-      decisions: [{ decisionId: 'd-0', choice: 'reject', actor: { id: 'a-1', displayName: '검토자 A' }, recordedAt: AT, version: 1, reason: '기존 사유' }],
-      hasMoreDecisions: true,
-    });
-    const review = makeVfReview({ selected: detail });
-    const ui = (lang: 'ko' | 'en') => (
-      <MenuQueryHost navigate={vi.fn()} time={time} lang={lang}>
-        <VfPanelHost review={review} initialItem="VF-002" />
-      </MenuQueryHost>
-    );
-    const { rerender } = render(ui('ko'));
-    const koDrawer = within(screen.getByRole('dialog', { name: '로그 검증 항목 상세' }));
-    await user.click(koDrawer.getByRole('button', { name: '결정 기록' }));
-    expect(koDrawer.getByText('결정을 선택해 주세요.')).toBeTruthy();
-    expect(koDrawer.getByText('결정 사유를 입력해 주세요.')).toBeTruthy();
-
-    rerender(ui('en'));
-    const enDrawer = within(screen.getByRole('dialog', { name: 'Item detail' }));
-    expect(enDrawer.getByText('Round 3 · attempt #1')).toBeTruthy();
-    expect(enDrawer.getByRole('region', { name: 'Log validation evidence' })).toBeTruthy();
-    expect(enDrawer.getByRole('button', { name: 'Open HEAD-005' })).toBeTruthy();
-    expect(enDrawer.getByRole('radiogroup', { name: 'Decision' })).toBeTruthy();
-    expect(enDrawer.getByRole('radio', { name: 'Confirm' })).toBeTruthy();
-    expect(enDrawer.getByRole('radio', { name: 'Reject' })).toBeTruthy();
-    expect(enDrawer.getByRole('radio', { name: 'Close unverified' })).toBeTruthy();
-    expect(enDrawer.getByText('Confirmed defect (shown in Log validation defects)')).toBeTruthy();
-    expect(enDrawer.getByText(/Reason \(one line\)/)).toBeTruthy();
-    expect(enDrawer.getByText('· Required')).toBeTruthy();
-    expect(enDrawer.getByText('Select a decision.')).toBeTruthy();
-    expect(enDrawer.getByText('Enter a decision reason.')).toBeTruthy();
-    expect(enDrawer.getByRole('button', { name: 'Record decision' })).toBeTruthy();
-    expect(enDrawer.getByRole('button', { name: 'Decision history' })).toBeTruthy();
-    assertNoHangulInTree(reviewActorCells());
-  });
-
-  it('VfReviewDrawer renders conflict, hold and missing states without Hangul (#3722)', () => {
-    const conflictItem = vfDetail('VF-001', {
-      decisionVersion: 1,
-      currentDecision: { decisionId: 'd-1', choice: 'reject', actor: { id: 'a-1', displayName: '검토자 A' }, recordedAt: AT, version: 1 },
-      reason: '기존 사유',
-    });
-    const holdItem = vfDetail('VF-003', { reviewState: 'hold', pending: false, waitingReason: null, holdReasonCode: 'synthetic_hold' });
-    const missingItem = vfDetail('VF-006', { reviewState: 'missing', pending: false, waitingReason: null });
-    render(
-      <MenuQueryHost navigate={vi.fn()} time={time} lang="en">
-        <VfReviewDrawer
-          item={conflictItem} ruleLabels={{}} onOpenRule={vi.fn()} canDecide
-          draft={{ choice: 'confirm', reason: 'My reason', baseVersion: 0, baseBinding: vfBinding }}
-          onChangeDraft={vi.fn()} onDismissDraft={vi.fn()} onSubmit={vi.fn()}
-        />
-        <VfReviewDrawer item={holdItem} ruleLabels={{}} onOpenRule={vi.fn()} />
-        <VfReviewDrawer item={missingItem} ruleLabels={{}} onOpenRule={vi.fn()} />
-      </MenuQueryHost>,
-    );
-    const superseded = screen.getByText('검토자 A already recorded ‘Reject’.');
-    const latest = screen.getByText('Latest decision: Reject · 검토자 A · 기존 사유');
-    expect(screen.getByText('Your selection: Confirm · Reason: My reason')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Re-record my decision' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
-    expect(screen.getByText('Hold reason')).toBeTruthy();
-    expect(screen.getByText(/Cannot decide now\. You can review again after log validation remerge\./)).toBeTruthy();
-    expect(screen.getByText(/missing from the current log validation results/)).toBeTruthy();
-    assertNoHangulInTree(new Map([
-      [screen.getByText('검토자 A', { selector: 'dd' }), ['검토자 A']],
-      [screen.getByText('기존 사유', { selector: 'dd' }), ['기존 사유']],
-      [superseded, ['검토자 A']],
-      [latest, ['검토자 A', '기존 사유']],
-    ]));
-  });
+  // The two «VfReviewDrawer …» tests moved with the item detail to `menus/log-dev/log-models/src/pages/vf-item/__tests__/VfItemDetail.english.test.tsx` (#3809).
 
   it('VfFollowupSection renders status, history, apply confirm and cancel dialog without Hangul (#3722)', async () => {
     const user = userEvent.setup();

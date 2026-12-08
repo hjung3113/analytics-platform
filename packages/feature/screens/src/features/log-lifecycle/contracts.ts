@@ -1,22 +1,24 @@
 import type { ReactNode, RefObject } from 'react';
-import type { VfReference } from './VfReview.types';
+import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
+import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
+import type { VfWriteController } from './VfWriteController';
+import type { HostText } from '../../lib/host/host-text';
 
-export type LifecycleText = { readonly ko: string; readonly en: string };
-const koOf = (map: Record<string, LifecycleText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
+const koOf = (map: Record<string, HostText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
-export const STAGE_TEXT: Record<string, LifecycleText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
+export const STAGE_TEXT: Record<string, HostText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
 export const STAGE_LABEL: Record<string, string> = koOf(STAGE_TEXT);
-export const STATE_TEXT: Record<string, LifecycleText> = {
+export const STATE_TEXT: Record<string, HostText> = {
   queued: { ko: '요청 대기', en: 'Queued' }, claimed: { ko: '실행 중', en: 'Running' }, succeeded: { ko: '결과 저장 완료', en: 'Results saved' }, failed: { ko: '실행 실패', en: 'Failed' },
   cancelled: { ko: '취소됨', en: 'Cancelled' }, expired: { ko: '만료', en: 'Expired' }, running: { ko: '실행 중', en: 'Running' }, lease_expired: { ko: 'lease 만료', en: 'Lease expired' },
   pass: { ko: '통과', en: 'Pass' }, fail: { ko: '실패', en: 'Fail' }, incomplete: { ko: '불완전', en: 'Incomplete' }, none: { ko: '검증 전', en: 'Not validated' },
   PASS: { ko: '통과', en: 'Pass' }, FAIL: { ko: '실패', en: 'Fail' }, WARN: { ko: '경고', en: 'Warn' }, ERROR: { ko: '오류', en: 'Error' }, NOT_CHECKED: { ko: '미검증', en: 'Not checked' }, SKIPPED: { ko: '건너뜀', en: 'Skipped' }, NOT_APPLICABLE: { ko: '해당 없음', en: 'Not applicable' },
 };
 export const STATE_LABEL: Record<string, string> = koOf(STATE_TEXT);
-export const GATE_TEXT: Record<string, LifecycleText> = { approved: { ko: '승인', en: 'Approved' }, rejected: { ko: '거절', en: 'Rejected' }, exception: { ko: '예외', en: 'Exception' }, none: { ko: '미결정', en: 'Undecided' } };
+export const GATE_TEXT: Record<string, HostText> = { approved: { ko: '승인', en: 'Approved' }, rejected: { ko: '거절', en: 'Rejected' }, exception: { ko: '예외', en: 'Exception' }, none: { ko: '미결정', en: 'Undecided' } };
 export const GATE_LABEL: Record<string, string> = koOf(GATE_TEXT);
 export const RESULT_ORDER = ['FAIL', 'ERROR', 'WARN', 'NOT_CHECKED', 'SKIPPED', 'PASS', 'NOT_APPLICABLE'] as const;
-export const REASON_TEXT: Record<string, LifecycleText> = {
+export const REASON_TEXT: Record<string, HostText> = {
   session_required: { ko: 'Gate 결정은 로그인한 사람만 기록할 수 있습니다.', en: 'Only a signed-in user can record a Gate decision.' },
   permission_denied: { ko: 'Gate 결정 권한이 없습니다. 관리자에게 요청해 주세요.', en: 'You do not have permission to decide Gates. Ask an administrator for access.' },
   project_not_open: { ko: '개발 건이 완료되거나 취소되어 결정할 수 없습니다.', en: 'Cannot decide because the development project is completed or cancelled.' },
@@ -54,9 +56,24 @@ export type OpinionListRow = OpinionSummary & { itemKey: string };
 export type OpinionEvidence = { fileRef: string; line: number; fileSha256: string };
 /** `logLifecycle.opinions` with `itemKey` or `ruleResultId`: the item's history, the only read that carries the note body. */
 export type Opinion = { id: string; itemKey: string; grade: OpinionValue; mark: OpinionValue | null; at: string; ruleResultId: string | null; note: string | null; evidence: OpinionEvidence[]; inputRevision: string | null; producer: string | null; author: { id: string; displayName: string } };
-/** Human validation records (#1808 N2): cursor pages (default 50, max 100), no total; ids only, no display names or status. */
+/** Human validation records (#1808 N2): cursor pages (default 50, max 100), no total; ids only, no display names; list rows carry the current state and assignee id (#1808 H3). */
 export type CursorPage<T> = { rows: T[]; nextCursor?: string };
-export type ValidationIssueRow = { id: string; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number };
+/** A human validation issue's state (#1808 H3): the server's state list, which the audit event schema also uses. */
+export type ValidationIssueState = (typeof VALIDATION_ISSUE_STATES)[number];
+/** The one label table of the nine states, shared by the Round's issue table and the menu's item detail. */
+export const ISSUE_STATE_TEXT: Readonly<Record<ValidationIssueState, HostText>> = {
+  reported: { ko: '등록', en: 'Reported' },
+  investigating: { ko: '조사 중', en: 'Investigating' },
+  fix_requested: { ko: '수정 요청', en: 'Fix requested' },
+  vendor_inquiry: { ko: '공급사 문의', en: 'Vendor inquiry' },
+  on_hold: { ko: '보류', en: 'On hold' },
+  fix_verified: { ko: '수정 확인', en: 'Fix verified' },
+  by_design: { ko: '설계대로', en: 'By design' },
+  waived: { ko: '예외 승인', en: 'Waived' },
+  dismissed: { ko: '기각', en: 'Dismissed' },
+};
+/** `displayNo` is shown as `VI-<n>`; `state` and `assigneeActorId` come from the issue's last transition (null before the first). */
+export type ValidationIssueRow = { id: string; displayNo: number; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number; state: ValidationIssueState; assigneeActorId: string | null };
 /** Reference-only evidence: locations and the supplied hash, never Source text. */
 export type IssueOccurrence = { id: string; roundId: string; attemptId: string | null; ruleResultId: string | null; linkerActorId: string; createdAt: string; evidence: OpinionEvidence[] };
 export type ValidationIssueDetail = { id: string; projectId: string; firstRoundId: string; title: string; body: string; expected: string | null; actual: string | null; repro: string | null; reporterActorId: string; createdAt: string; occurrences: CursorPage<IssueOccurrence> };
@@ -79,7 +96,14 @@ export type ReadState<T> = {
 export type WriteResult = { outcome: string; data: Record<string, unknown> | null; version: string | null; fieldErrors: readonly { path: readonly string[]; code: string }[]; message?: string; retry?: () => Promise<WriteResult> };
 export type Action = { pending: boolean; run(input: Params, options?: { expectedVersion?: string }): Promise<WriteResult> };
 /** Host supplies Kernel query/action hooks, so native menu dispatch owns session, idempotency and invalidation. */
-export type LifecycleApi = { useRead<T>(name: string, params: Params, enabled?: boolean): ReadState<T>; useAction(name: string): Action };
+export type LifecycleApi = {
+  useRead<T>(name: string, params: Params, enabled?: boolean): ReadState<T>; useAction(name: string): Action;
+  /**
+   * People's labels by id: the host's one rule (`@ap/kernel` `useActorLabels`: name, else «나», else «사용자 xxxxxxxx»). The host
+   * gives it inside one lookup scope per screen, so callers ask per row without a request per row. Absent, the screens show the id.
+   */
+  useActorLabels?(ids: readonly string[]): (id: string) => string;
+};
 export type Column<T> = { id: string; header: string; size?: number; align?: 'right'; cell: (row: T) => ReactNode; sortable: false; exportValue?: (row: T) => string | number | boolean | null };
 export type TableParts<T extends { id: string }> = { title: string; hideTitle?: boolean; compact?: boolean; compactDescription?: ReactNode; embedded?: boolean; rows: T[]; columns: Column<T>[]; rowAction?: (row: T) => ReactNode; activeRowId?: string | undefined; pageControls?: ReactNode; emptyAction?: ReactNode; pagination?: ReactNode; summary?: ReactNode; preferenceKey: string; fill?: boolean; /** The read behind `rows` is in flight: the table shows its loading state instead of an empty result. */ loading?: boolean; /** Identity of the list read (filters, sort, page, subject): a change drops the previous read's rows. */ filterKey?: string };
 export type DrawerParts = { id?: string; title: ReactNode; subtitle?: ReactNode; body: ReactNode; requestClose(): void; returnFocusRef?: RefObject<HTMLElement | null> };
@@ -97,5 +121,42 @@ export type PageParts = {
   actionReturnFocusRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 };
-export type Presentation = { page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
+type IssueDetailParts = {
+  issueId: string;
+  expectedProjectId?: string;
+  hostRoundId?: string;
+  returnFocusRef: RefObject<HTMLElement | null>;
+  onClose(): void;
+  source?: { roundId: string; files: readonly { order: number; fileRef: string; sha256: string }[]; open(order: number, line: number): void };
+};
+/**
+ * #3809: one VF review item in the item detail frame. The menu draws it and owns its protected detail read (a new read
+ * instance per `writes.reads`); a refused or hidden answer calls `onWithdraw`, which withdraws every VF surface of the target.
+ */
+export type VfItemDetailParts = {
+  target: VfTarget;
+  itemId: string;
+  roundSeq: number;
+  attemptNo?: number | undefined;
+  /** The Round's draft and write owner of this target's generation: drafts, writes and unconfirmed retries outlive the detail. */
+  writes: VfWriteController;
+  /** The Round's after-save receipt above the detail, judged against the detail's latest read; absent where no scan runs. */
+  postSave?: ((detail: ReadState<VfReview>) => ReactNode) | undefined;
+  onWithdraw(reason: VfBlock): void;
+  /** Rule ids by rule result id, for the rule result links. */
+  ruleLabels: Record<string, string>;
+  onOpenRule(ruleResultId: string): void;
+  /** `VI-n 제목` of the 사람 등록 항목 the Round has already loaded, by issue id; a linked issue outside it keeps a generic label. */
+  issueLabels: Record<string, string>;
+  /** Opens the linked 사람 등록 항목 in one URL change; the host decides where focus returns when that detail closes. */
+  onOpenIssue(issueId: string): void;
+  /**
+   * A create or link changed the item's 사람 등록 항목 (answered `ok` or `conflict`). The VF actions invalidate only
+   * `vfReviewItems`, so the host re-reads the issue lists it shows itself (API doc «VF item discussion issue», Re-read).
+   */
+  onIssueChanged(): void;
+  returnFocusRef: RefObject<HTMLElement | null>;
+  onClose(): void;
+};
+export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
 export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; /** Approved resolver for VF apply report references (`VfReference.locator` is never a UI URL; draw no link when absent or returning null). */ resolveVfReport?(ref: VfReference): string | null; state?: Record<string, string>; setState?(patch: Record<string, string | undefined>): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; /** Session generation for memory-only drafts (`adapter:revision:userId`, K6). */ sessionGeneration?: string; /** Workspace boundary for memory-only drafts (K6). */ workspaceId?: string; selection?: string; setSelection(id: string | undefined): void };

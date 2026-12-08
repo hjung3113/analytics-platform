@@ -123,7 +123,7 @@ function TopViewBody({ optionsState, refreshing, listFailed, retry }: { optionsS
           {scene.layout ? (
             <TopViewer layout={scene.layout} width={720} height={420} replay={replay} selectedId={selectedId}
               onSelectedChange={(id) => setSelection({ key: selectionKey, id })}
-              renderControls={(controls) => zoomHost && createPortal(<ViewerZoomControls controls={controls} labels={{ zoomIn: '확대', zoomOut: '축소', fit: '맞춤' }} />, zoomHost)} />
+              renderControls={(controls) => zoomHost && createPortal(<ViewerZoomControls controls={controls} labels={{ zoomIn: m('zoomIn'), zoomOut: m('zoomOut'), fit: m('fit') }} />, zoomHost)} />
           ) : <EmptyState size="sm" icon={<MapPinOff className="size-4" aria-hidden />} title="이 시점에 적용된 Binding이 없어 Top View를 표시할 수 없습니다" />}
         </Panel>
         <div className="min-w-0 flex-1 basis-96">

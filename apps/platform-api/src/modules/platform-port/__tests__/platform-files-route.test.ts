@@ -2,7 +2,7 @@
 // A fake attachments service stands in for storage and the idempotency frame, so what runs for real is the route layer:
 // session, CSRF, permission, the shared multipart intake, the per-request caps, admission and the outcome mapping.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -13,6 +13,7 @@ import FormData from 'form-data';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { HttpError } from '../../../lib/errors.js';
+import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import {
   MAX_ATTACHMENT_BYTES,
@@ -371,6 +372,21 @@ describe('POST /api/v1/platform/files and the /attachments cap (DB-free)', () =>
     ];
     expect((await post(FILES, part(0x20), { 'idempotency-key': key })).json()).toMatchObject({ outcome: 'ok' });
     expect((await post(FILES, part(0x21), { 'idempotency-key': key })).json()).toMatchObject({ outcome: 'conflict' });
+  });
+
+  it('keeps the default route fingerprint byte for byte (no profile key), so keys stored before #3807 still match', async () => {
+    const key = randomUUID();
+    const bytes = Buffer.from('{"fingerprint":1}');
+    await post(FILES, [{ bytes, filename: 'f.json', contentType: 'application/json' }], { 'idempotency-key': key });
+    expect(stored.get(key)?.hash).toBe(
+      hashRequestBody({
+        route: 'platform.file.upload',
+        filename: 'f.json',
+        mime_type: 'application/json',
+        size_bytes: bytes.byteLength,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      }),
+    );
   });
 
   it('settles a request whose client left during authorization and frees its admission slot (real socket)', async () => {

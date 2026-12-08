@@ -475,6 +475,32 @@ describe.skipIf(!runIntegration)('catalog import staging (#1195 a)', () => {
       expect(await jobCountByName(r.fileName)).toBe(0);
     });
 
+    // #3851 (rq12 Q51): a body without its closing boundary is unreadable, never a request that only forgot its file
+    // (`empty`) and never a staged job; the plugin alone would end the parts normally. `app.inject` shows the field-only case.
+    it.each([
+      ['only the entityType field', ''],
+      ['the entityType field and a whole file part', 'file'],
+    ])('refuses a body cut off without its closing boundary (%s) as unreadable — no job', async (_label, withFile) => {
+      const boundary = `----imp${randomUUID().replaceAll('-', '')}`;
+      const fileName = `${TAG}-cut-${n++}.csv`;
+      const field = `--${boundary}\r\nContent-Disposition: form-data; name="entityType"\r\n\r\nvendor\r\n--${boundary}`;
+      const file = `\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: application/octet-stream\r\n\r\ncode,name\nA,B\n\r\n--${boundary}`;
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/log-knowledge/imports',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          ...cookieHeader(admin.cookie),
+          'x-csrf-token': admin.csrf,
+          'idempotency-key': randomUUID(),
+        },
+        payload: withFile ? field + file : field,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json<{ code: string }>().code).toBe('unreadable');
+      expect(await jobCountByName(fileName)).toBe(0);
+    });
+
     it('replays the same key and request as one job; changed bytes or entityType under the same key conflict', async () => {
       const key = randomUUID();
       const fileName = `${TAG}-replay.csv`;

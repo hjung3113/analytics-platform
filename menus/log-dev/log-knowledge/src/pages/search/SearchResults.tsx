@@ -28,9 +28,9 @@ export function SearchRows({ items, lag }: { items: KnowledgeSearchItem[]; lag: 
 }
 
 export function SearchFailure({ retry, fromFirstPage = false }: { retry: () => void; fromFirstPage?: boolean }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   return <div className="p-3"><Callout tone="red" title={tx(s.searchFailed)}
-    action={<Button type="button" size="sm" variant="secondary" onClick={retry}>{fromFirstPage ? tx(s.restartSearch) : tx(k.retry)}</Button>}>
+    action={<Button type="button" size="sm" variant="secondary" onClick={retry}>{fromFirstPage ? tx(s.restartSearch) : t('retry')}</Button>}>
     {fromFirstPage ? tx(s.restartNote) : tx(s.retryNote)}
   </Callout></div>;
 }

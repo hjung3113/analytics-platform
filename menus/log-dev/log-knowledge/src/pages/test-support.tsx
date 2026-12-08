@@ -1,6 +1,6 @@
 // Shared mount harness of the log-knowledge screen tests (#1410 Q7): the registry, the detail-panel slot and the provider tree every
 // screen test used to copy. Only the mount moved here; adapters, sessions and fixtures stay in their tests.
-import { render } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { BookOpen } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { groupId, menuPermission, spaceId, type Permission, type Text } from '@ap/contracts';
@@ -45,3 +45,14 @@ export const treeWith = ({ registry, adapter, ui, slot = false, slotLabel, locat
 );
 
 export const mountWith = (options: MountWith) => render(treeWith(options));
+
+/** How long the detail helpers wait for a value to appear. */
+const DETAIL_WAIT = { timeout: 8000 };
+/** A value of the Item detail properties list by its label: the definition after the term (#3808). */
+export const property = (label: string) => screen.getAllByRole('term').find(term => term.textContent === label)!.nextElementSibling as HTMLElement;
+export const findProperty = (label: string) => waitFor(() => property(label), DETAIL_WAIT);
+/** A titled section of the Item detail body by its title (#3808: 대상, 연결 Item and 리비전 are body sections like 근거). */
+export const detailSection = (title: string) => within(document.querySelector<HTMLElement>('[data-detail-region="body"]')!).getByRole('region', { name: title });
+export const findDetailSection = (title: string) => waitFor(() => detailSection(title), DETAIL_WAIT);
+/** The entries of the Item detail activity stream. */
+export const activityEntries = () => within(document.querySelector<HTMLElement>('[data-detail-region="activity"]')!).getAllByRole('listitem');

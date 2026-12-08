@@ -13,9 +13,8 @@ let replacementDispatch: ECharts['dispatchAction'] | undefined;
 // Defer mounting the real renderer independently for each replacement.
 vi.mock('../EChartImpl', () => ({
   default: (props: EChartProps) => ready
-    ? <EChartImpl {...props} onReady={instance => {
+    ? <EChartImpl {...props} onInit={instance => {
       if (replacementDispatch) instance.dispatchAction = replacementDispatch;
-      props.onReady?.(instance);
     }} />
     : <div role="img" aria-label={props.ariaLabel} />,
 }));

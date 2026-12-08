@@ -147,7 +147,7 @@ function write({ ref, days, out }) {
   console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${until.slice(0, 10)} -> ${out}`);
 }
 
-/** Every `*REPORT*.md` under dir. An unreadable folder throws: a missing report folder must not read as «no citation». */
+/** Every `*REPORT*.md` under dir, in any case (lane reports are `W-…-REPORT.md`, slice-close reports `rq-report.md`). An unreadable folder throws: a missing report folder must not read as «no citation». */
 export function reportFiles(dir) {
   const found = [];
   const walk = (folder) => {
@@ -156,7 +156,7 @@ export function reportFiles(dir) {
     for (const entry of entries) {
       const full = path.join(folder, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && /REPORT.*\.md$/.test(entry.name)) found.push(full);
+      else if (entry.isFile() && /report.*\.md$/i.test(entry.name)) found.push(full);
     }
   };
   walk(dir);

@@ -33,7 +33,9 @@ export * from './platform-systems.js';
 export {
   VALIDATION_ISSUE_ACTIVITY_CATEGORIES,
   VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY,
+  VALIDATION_ISSUE_ROW_REFERENCE_LIMITS,
   type RowReference,
+  type RowReferenceRead,
   type ValidationIssueActivityCategory,
   type ValidationIssueActivityEntry,
   type ValidationIssueActivityPage,
@@ -41,6 +43,21 @@ export {
   type ValidationIssueActivityResponse,
 } from './validation-issue-activity.js';
 export * from './validation-issue-limits.js';
+export {
+  KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES,
+  KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY,
+  KNOWLEDGE_ITEM_ACTIVITY_LIMITS,
+  KNOWLEDGE_ITEM_FILES_PER_ATTACH,
+  type KnowledgeItemActivityCategory,
+  type KnowledgeItemActivityEntry,
+  type KnowledgeItemActivityPage,
+  type KnowledgeItemActivityParams,
+  type KnowledgeItemActivityResponse,
+  type KnowledgeItemAttachFilesInput,
+  type KnowledgeItemAttachFilesResult,
+  type KnowledgeItemCommentInput,
+  type KnowledgeItemCommentResult,
+} from './knowledge-item-activity.js';
 export * from './vf-review.js';
 export * from './findings/index.js';
 export * from './task-requests/index.js';

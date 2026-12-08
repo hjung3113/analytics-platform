@@ -1,5 +1,5 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
-import { createContext, useContext, useRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react';
 import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillTrailStep } from '@ap/kernel';
 import { useHostPlatform } from '@ap/kernel/host';
 import {
@@ -8,6 +8,7 @@ import {
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { drillDestinationOf, focusPageFallback, paneRootOf, requestReturnFocus } from '../state/pageFocus';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { StateMessage } from '../StateView';
 
 /** One sibling choice. `hint` is already display text; this layer does not know the domain. */
@@ -39,23 +40,29 @@ function focusDrillDestination(source: HTMLElement | null) {
 
 const focusRing = 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring';
 
-function SiblingMenu({ label, value, valueLabel, items, onSwitch, scopeRef }: {
+function SiblingMenu({ label, value, valueLabel, items, onSwitch, scopeRef, triggerRef, contentRef }: {
   label: string; value: string; valueLabel?: string; items: readonly DrillSibling[]; onSwitch: (value: string) => void;
   /** The path bar, which stays mounted when this trigger does not; it keeps the lookup inside the owning pane (#497 D1). */
   scopeRef: { readonly current: HTMLElement | null };
+  triggerRef?: (node: HTMLElement | null) => void;
+  contentRef?: RefObject<HTMLDivElement | null>;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const switched = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const setTrigger = useCallback((node: HTMLButtonElement | null) => {
+    trigger.current = node;
+    triggerRef?.(node);
+  }, [triggerRef]);
   const stepLabel = valueLabel !== undefined ? `${label}: ${valueLabel}` : label;
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <button ref={trigger} type="button" aria-label={m('drillChangeStep', { label: stepLabel })}
+      <button ref={setTrigger} type="button" aria-label={m('drillChangeStep', { label: stepLabel })}
         className="inline-flex size-6 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-sunken hover:text-text-primary">
         <ChevronDown className="size-3.5" aria-hidden />
       </button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent onCloseAutoFocus={event => { if (switched.current) { event.preventDefault(); switched.current = false; focusDrillDestination(trigger.current ?? scopeRef.current); } }} align="start" className="w-56">
+    <DropdownMenuContent ref={contentRef} onCloseAutoFocus={event => { if (switched.current) { event.preventDefault(); switched.current = false; focusDrillDestination(trigger.current ?? scopeRef.current); } }} align="start" className="w-56">
       <DropdownMenuRadioGroup value={value} onValueChange={next => { switched.current = next !== value; onSwitch(next); }}>
         {items.map(item => <DropdownMenuRadioItem key={item.value} value={item.value} className={focusRing}>
           <span className="t-mono">{item.value === value ? valueLabel ?? value : item.value}</span>
@@ -64,6 +71,35 @@ function SiblingMenu({ label, value, valueLabel, items, onSwitch, scopeRef }: {
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
   </DropdownMenu>;
+}
+
+function DrillStep({ name, step, stepValueText, current, options, onSelectStep, onSwitchSibling, scopeRef }: {
+  name: string;
+  step: DrillTrailStep;
+  stepValueText: string;
+  current: boolean;
+  options?: readonly DrillSibling[];
+  onSelectStep: () => void;
+  onSwitchSibling: (value: string) => void;
+  scopeRef: { readonly current: HTMLElement | null };
+}) {
+  const chipRef = useRef<HTMLButtonElement>(null);
+  const menuContentRef = useRef<HTMLDivElement>(null);
+  // When sibling options empty out while the trigger or open menu holds focus, stay on this step's chip (#3684).
+  const watchSiblingTrigger = useDetachFocusFallback(
+    () => {
+      if (chipRef.current?.isConnected) chipRef.current.focus({ preventScroll: true });
+      else focusDrillDestination(scopeRef.current);
+    },
+    () => [menuContentRef.current],
+  );
+  return <span className="inline-flex items-center">
+    <button ref={chipRef} type="button" aria-current={current ? 'step' : undefined} onClick={onSelectStep}
+      className={cn('rounded-md px-2 py-1', step.basis && 'break-keep', current ? 'bg-accent-primary-soft font-medium text-text-primary' : 'text-text-secondary hover:bg-surface-sunken')}>
+      {name}: {stepValueText}
+    </button>
+    {options && options.length > 0 && <SiblingMenu label={name} value={step.value} valueLabel={step.valueLabel} items={options} onSwitch={onSwitchSibling} scopeRef={scopeRef} triggerRef={watchSiblingTrigger} contentRef={menuContentRef} />}
+  </span>;
 }
 
 /**
@@ -97,13 +133,8 @@ export function DrillPath(props: DrillPathProps) {
     const name = tx(step.label);
     const options = siblings?.[step.key];
     const current = index === drill.depth - 1;
-    return <span key={step.key} className="inline-flex items-center">
-      <button type="button" aria-current={current ? 'step' : undefined} onClick={() => drill.goTo(index + 1)}
-        className={cn('rounded-md px-2 py-1', step.basis && 'break-keep', current ? 'bg-accent-primary-soft font-medium text-text-primary' : 'text-text-secondary hover:bg-surface-sunken')}>
-        {name}: {stepValue(step)}
-      </button>
-      {options && options.length > 0 && <SiblingMenu label={name} value={step.value} valueLabel={step.valueLabel} items={options} onSwitch={value => drill.enter(step.key, value)} scopeRef={nav} />}
-    </span>;
+    return <DrillStep key={step.key} name={name} step={step} stepValueText={stepValue(step)} current={current} options={options}
+      onSelectStep={() => drill.goTo(index + 1)} onSwitchSibling={value => drill.enter(step.key, value)} scopeRef={nav} />;
   };
 
   const hasSummary = !(summary === undefined || summary === null || summary === false);

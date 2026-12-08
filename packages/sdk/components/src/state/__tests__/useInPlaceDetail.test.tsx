@@ -1,0 +1,198 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useInPlaceDetail, type InPlaceDetail, type InPlaceDetailRows } from '../useInPlaceDetail';
+
+afterEach(cleanup);
+
+const probe: { detail: InPlaceDetail<string> | null } = { detail: null };
+const detail = () => {
+  if (!probe.detail) throw new Error('not mounted');
+  return probe.detail;
+};
+
+/** A virtual table stand-in: its rows mount in a commit of their own, after the list answer. */
+function LateRows({ children }: { children: React.ReactNode }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
+  return mounted ? <>{children}</> : null;
+}
+
+function Page({ rows, enabled = true, refresh, late = false, shown = rows }: {
+  rows: InPlaceDetailRows | null; enabled?: boolean; refresh?: () => void; late?: boolean;
+  /** The lists the page draws; `{}` stands for a branch that replaced them (a denial). */
+  shown?: InPlaceDetailRows | null;
+}) {
+  const state = useInPlaceDetail<string>({ rows, enabled, ...(refresh ? { refresh } : {}) });
+  useLayoutEffect(() => { probe.detail = state; });
+  const lists = shown ? Object.entries(shown).map(([list, keys]) => (
+    <ul key={list} aria-label={list}>
+      {keys.map(key => (
+        <li key={key}><a href={`/rows/${key}`} aria-label={`${list} ${key}`} {...state.control(list, key, `${list}:${key}`)}>{key}</a></li>
+      ))}
+    </ul>
+  )) : <p>loading</p>;
+  return (
+    <div data-platform-page>
+      <h1 tabIndex={0}>Queue</h1>
+      <button type="button">Elsewhere</button>
+      {late ? <LateRows key={JSON.stringify(shown)}>{lists}</LateRows> : lists}
+      {state.selected ? <div role="dialog"><button type="button" onClick={state.close}>Close</button></div> : null}
+    </div>
+  );
+}
+
+const link = (list: string, key: string) => screen.queryByRole('link', { name: `${list} ${key}` });
+const click = (element: HTMLElement, init: MouseEventInit = {}) => {
+  let prevented = false;
+  const observe = (event: Event) => { prevented = event.defaultPrevented; event.preventDefault(); };
+  document.addEventListener('click', observe, { once: true });
+  act(() => { element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init })); });
+  return prevented;
+};
+function closeDetail() {
+  const close = screen.getByRole('button', { name: 'Close' });
+  close.focus();
+  click(close);
+}
+
+describe('useInPlaceDetail', () => {
+  it('opens the clicked row in place: the value is selected, the link does not navigate, the return target is the link', () => {
+    render(<Page rows={{ queue: ['a', 'b'] }} />);
+
+    const prevented = click(link('queue', 'b')!);
+
+    expect(prevented).toBe(true);
+    expect(detail().selected).toBe('queue:b');
+    expect(detail().returnFocusRef.current).toBe(link('queue', 'b'));
+  });
+
+  it.each([
+    ['ctrl', { ctrlKey: true }],
+    ['meta', { metaKey: true }],
+    ['shift', { shiftKey: true }],
+    ['alt', { altKey: true }],
+    ['middle button', { button: 1 }],
+  ])('leaves a %s click to the browser', (_case, init) => {
+    render(<Page rows={{ queue: ['a'] }} />);
+
+    expect(click(link('queue', 'a')!, init)).toBe(false);
+    expect(detail().selected).toBeNull();
+  });
+
+  it('adds nothing while disabled: the link keeps its navigation', () => {
+    render(<Page rows={{ queue: ['a'] }} enabled={false} />);
+
+    expect(detail().control('queue', 'a', 'x')).toEqual({});
+    expect(click(link('queue', 'a')!)).toBe(false);
+    expect(detail().selected).toBeNull();
+  });
+
+  it('returns focus to the opening control on close', () => {
+    render(<Page rows={{ queue: ['a', 'b'] }} />);
+    click(link('queue', 'b')!);
+
+    closeDetail();
+
+    expect(detail().selected).toBeNull();
+    expect(document.activeElement).toBe(link('queue', 'b'));
+  });
+
+  it.each([
+    ['the same row', ['a', 'b', 'c'], 'b', ['a', 'b', 'c'], 'b'],
+    ['the next row when it left', ['a', 'b', 'c'], 'b', ['a', 'c'], 'c'],
+    ['the previous row when the last row left', ['a', 'b'], 'b', ['a'], 'a'],
+    ['the previous row, not the row now at its place', ['a', 'b', 'c'], 'c', ['b', 'x'], 'b'],
+    ['the row now at its place when its neighbours left too', ['a'], 'a', ['z'], 'z'],
+    ['the page heading when the list emptied', ['a'], 'a', [], null],
+  ] as const)('after a re-read, close focuses %s', (_case, first, opened, after, focused) => {
+    const view = render(<Page rows={{ queue: first }} />);
+    click(link('queue', opened)!);
+
+    view.rerender(<Page rows={null} />);
+    view.rerender(<Page rows={{ queue: after }} />);
+    expect(detail().selected).toBe(`queue:${opened}`);
+    closeDetail();
+
+    expect(document.activeElement).toBe(focused === null ? screen.getByRole('heading', { name: 'Queue' }) : link('queue', focused));
+  });
+
+  it('keeps the return target on the fallback while the detail stays open, for the drawer\'s own restore', () => {
+    const view = render(<Page rows={{ queue: ['a', 'b', 'c'] }} />);
+    click(link('queue', 'b')!);
+
+    view.rerender(<Page rows={{ queue: ['a', 'c'] }} />);
+
+    expect(detail().returnFocusRef.current).toBe(link('queue', 'c'));
+  });
+
+  it('keeps lists apart: the same key in another list is not the return target', () => {
+    render(<Page rows={{ summary: ['a'], table: ['a'] }} />);
+    click(link('summary', 'a')!);
+
+    closeDetail();
+
+    expect(document.activeElement).toBe(link('summary', 'a'));
+  });
+
+  it('moves focus once the rows are back when the detail closed while the list was reading', () => {
+    const view = render(<Page rows={{ queue: ['a', 'b'] }} />);
+    click(link('queue', 'a')!);
+    view.rerender(<Page rows={null} />);
+
+    closeDetail();
+    expect(document.activeElement).not.toBe(link('queue', 'b'));
+    view.rerender(<Page rows={{ queue: ['b'] }} />);
+
+    expect(document.activeElement).toBe(link('queue', 'b'));
+  });
+
+  it('waits for a row that mounts after the answer (a virtual table)', () => {
+    const view = render(<Page rows={{ queue: ['a', 'b'] }} />);
+    click(link('queue', 'a')!);
+    view.rerender(<Page rows={null} />);
+    closeDetail();
+
+    view.rerender(<Page rows={{ queue: ['b'] }} late />);
+
+    expect(document.activeElement).toBe(link('queue', 'b'));
+  });
+
+  it('does not take focus the user moved elsewhere while the list was reading', () => {
+    const view = render(<Page rows={{ queue: ['a', 'b'] }} />);
+    click(link('queue', 'a')!);
+    view.rerender(<Page rows={null} />);
+    closeDetail();
+    screen.getByRole('button', { name: 'Elsewhere' }).focus();
+
+    view.rerender(<Page rows={{ queue: ['b'] }} />);
+
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Elsewhere' }));
+  });
+
+  it('falls back to the page heading when a denial replaced the list body', () => {
+    const view = render(<Page rows={{ queue: ['a'] }} />);
+    click(link('queue', 'a')!);
+
+    view.rerender(<Page rows={{}} shown={{}} />);
+    closeDetail();
+
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Queue' }));
+  });
+
+  it('refresh is stable, calls the latest function and keeps the selection', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const view = render(<Page rows={{ queue: ['a'] }} refresh={first} />);
+    click(link('queue', 'a')!);
+    const stable = detail().refresh;
+
+    view.rerender(<Page rows={{ queue: ['a'] }} refresh={second} />);
+    act(() => detail().refresh());
+
+    expect(detail().refresh).toBe(stable);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(detail().selected).toBe('queue:a');
+  });
+});

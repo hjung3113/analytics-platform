@@ -163,6 +163,13 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     assertNoHangulInTextOrAccessibleNames();
   });
 
+  it('reads Cancel and Close of the create dialog from the Kernel words (#3761)', async () => {
+    mountEn();
+    fireEvent.click(await screen.findByRole('button', { name: 'New investigation' }));
+    const createDialog = await screen.findByRole('dialog', { name: 'New investigation' });
+    expect(within(createDialog).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(within(createDialog).getByRole('button', { name: 'Close' })).toBeTruthy();
+  });
   it('renders the sequence view in English with singular counts', async () => {
     mountEn();
     fireEvent.keyDown(await screen.findByRole('tab', { name: 'Sequence' }), { key: 'Enter' });

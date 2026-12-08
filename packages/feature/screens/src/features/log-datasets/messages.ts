@@ -1,15 +1,4 @@
-import { useHostLang } from '../../lib/host/host-seam';
-
-/** One user-visible string of the dataset screens (#3761). */
-export type DatasetText = { ko: string; en: string };
-export type DatasetLang = 'ko' | 'en';
-/** The host language the menu mounts these screens with (`MenuQueryHost lang`). */
-export function useDatasetI18n() {
-  const lang = useHostLang();
-  return { lang, tx: (text: DatasetText) => text[lang] };
-}
-
-const plural = (count: number, singular: string) => count === 1 ? singular : `${singular}s`;
+import { countedNoun, type HostText } from '../../lib/host/host-text';
 
 /** Every user-visible string of the dataset screens: one `{ ko, en }` declaration. Domain terms follow GLOSSARY.md; Dataset, Revision, Baseline, Rule and RuleSet stay as they are. */
 export const datasetMessages = {
@@ -25,7 +14,7 @@ export const datasetMessages = {
   sortName: { ko: '이름순', en: 'Name' },
   loading: { ko: '불러오는 중…', en: 'Loading…' },
   couldNotLoad: { ko: '불러오지 못했습니다', en: 'Could not load' },
-  openName: (name: string): DatasetText => ({ ko: `${name} 열기`, en: `Open ${name}` }),
+  openName: (name: string): HostText => ({ ko: `${name} 열기`, en: `Open ${name}` }),
   colName: { ko: '이름', en: 'Name' },
   colTags: { ko: '태그', en: 'Tags' },
   colModels: { ko: '모델 범위', en: 'Model scope' },
@@ -40,8 +29,8 @@ export const datasetMessages = {
   noMatchBody: { ko: '검색어나 상태 필터를 변경해 주세요.', en: 'Change the search term or state filter.' },
   noneRegisteredTitle: { ko: '등록된 테스트 데이터셋이 없습니다.', en: 'No registered Test dataset.' },
   noneRegisteredBody: { ko: '이 Workspace에는 아직 테스트 데이터셋이 등록되지 않았습니다. 샘플 목록과 기대 결과를 준비한 뒤 등록하세요.', en: 'No Test dataset is registered in this Workspace yet. Prepare a sample list and expectations, then register it.' },
-  pageSummary: (total: number, page: number, pages: number): DatasetText => ({ ko: `${total}건 · ${page}/${pages} 페이지`, en: `${total} ${plural(total, 'item')} · page ${page}/${pages}` }),
-  pageCount: (total: number, page: number): DatasetText => ({ ko: `${total}건 · ${page}페이지`, en: `${total} ${plural(total, 'item')} · page ${page}` }),
+  pageSummary: (total: number, page: number, pages: number): HostText => ({ ko: `${total}건 · ${page}/${pages} 페이지`, en: `${total} ${countedNoun(total, 'item')} · page ${page}/${pages}` }),
+  pageCount: (total: number, page: number): HostText => ({ ko: `${total}건 · ${page}페이지`, en: `${total} ${countedNoun(total, 'item')} · page ${page}` }),
   previous: { ko: '이전', en: 'Previous' },
   next: { ko: '다음', en: 'Next' },
 
@@ -56,15 +45,15 @@ export const datasetMessages = {
   scenarioTags: { ko: '시나리오 태그', en: 'Scenario tags' },
   noRevision: { ko: '등록된 Revision이 없습니다.', en: 'No registered Revision.' },
   revisionHistory: { ko: 'Revision 이력', en: 'Revision history' },
-  fileCount: (count: number): DatasetText => ({ ko: `${count}개 파일`, en: `${count} ${plural(count, 'file')}` }),
+  fileCount: (count: number): HostText => ({ ko: `${count}개 파일`, en: `${count} ${countedNoun(count, 'file')}` }),
   noNote: { ko: '메모 없음', en: 'No note' },
   noRevisionForBaseline: { ko: 'Baseline을 확인할 Revision이 없습니다.', en: 'No Revision to check the Baseline for.' },
-  sampleList: (seq: number): DatasetText => ({ ko: `샘플 목록 · r${seq} · 순서 고정`, en: `Sample list · r${seq} · fixed order` }),
+  sampleList: (seq: number): HostText => ({ ko: `샘플 목록 · r${seq} · 순서 고정`, en: `Sample list · r${seq} · fixed order` }),
   encodingNotSet: { ko: '인코딩 미지정', en: 'Encoding not set' },
   formatNotSet: { ko: '형식 미지정', en: 'Format not set' },
   manifestDigest: { ko: '매니페스트 digest', en: 'Manifest digest' },
   exploreNotLinked: { ko: '로그 탐색 메뉴가 아직 연결되지 않았습니다.', en: 'The Log Explore menu is not linked yet.' },
-  openInExplore: (fileRef: string): DatasetText => ({ ko: `${fileRef} 탐색에서 열기`, en: `Open ${fileRef} in Explore` }),
+  openInExplore: (fileRef: string): HostText => ({ ko: `${fileRef} 탐색에서 열기`, en: `Open ${fileRef} in Explore` }),
   openInExploreShort: { ko: '탐색에서 열기', en: 'Open in Explore' },
   oldFilesUnchecked: { ko: "이전 Revision의 파일 가용성은 다시 확인하지 않았습니다.", en: 'File availability of previous Revisions is not checked again.' },
 
@@ -76,26 +65,26 @@ export const datasetMessages = {
     notDraft: { ko: '초안 Baseline만 승인할 수 있습니다.', en: 'Only a draft Baseline can be approved.' },
     noExpectations: { ko: '기대 결과가 없어 승인할 수 없습니다.', en: 'It cannot be approved because it has no expectations.' },
   },
-  pin: (spec: string, ruleSet: string | undefined, parser: string | undefined, profile: string | undefined): DatasetText => ({ ko: `Spec ${spec} · RuleSet ${ruleSet ?? '미고정'} · Parser ${parser ?? '미고정'} · 실행 프로파일 ${profile ?? '미고정'}`, en: `Spec ${spec} · RuleSet ${ruleSet ?? 'Unpinned'} · Parser ${parser ?? 'Unpinned'} · Execution profile ${profile ?? 'Unpinned'}` }),
+  pin: (spec: string, ruleSet: string | undefined, parser: string | undefined, profile: string | undefined): HostText => ({ ko: `Spec ${spec} · RuleSet ${ruleSet ?? '미고정'} · Parser ${parser ?? '미고정'} · 실행 프로파일 ${profile ?? '미고정'}`, en: `Spec ${spec} · RuleSet ${ruleSet ?? 'Unpinned'} · Parser ${parser ?? 'Unpinned'} · Execution profile ${profile ?? 'Unpinned'}` }),
   pinHidden: { ko: '확인 불가(읽기 권한 없음)', en: 'Unavailable (no read permission)' },
   pinUnpinned: { ko: '미고정', en: 'Unpinned' },
-  expectations: (seq: number): DatasetText => ({ ko: `Baseline b${seq} 기대 결과`, en: `Baseline b${seq} expectations` }),
+  expectations: (seq: number): HostText => ({ ko: `Baseline b${seq} 기대 결과`, en: `Baseline b${seq} expectations` }),
   colExpected: { ko: '기대', en: 'Expected' },
   colException: { ko: '예외', en: 'Exception' },
   colEvidence: { ko: '근거 위치', en: 'Evidence location' },
-  viewFullException: (ruleId: string): DatasetText => ({ ko: `${ruleId} 예외 전체 보기`, en: `View ${ruleId} full exception` }),
-  viewAllEvidence: (ruleId: string): DatasetText => ({ ko: `${ruleId} 근거 위치 전체 보기`, en: `View ${ruleId} all evidence locations` }),
-  line: (line: number): DatasetText => ({ ko: `${line}행`, en: `line ${line}` }),
-  baselineState: (approved: { seq: number } | null, draft: { seq: number } | null, revisionSeq: number | null): DatasetText => ({ ko: `${approved ? `승인 b${approved.seq} · ` : '승인 없음 · '}${draft ? `초안 b${draft.seq} · ` : ''}r${revisionSeq ?? '—'} 고정`, en: `${approved ? `Approved b${approved.seq} · ` : 'No approval · '}${draft ? `Draft b${draft.seq} · ` : ''}r${revisionSeq ?? '—'} pinned` }),
-  approvedPin: (seq: number, pin: DatasetText): DatasetText => ({ ko: `승인 b${seq}: ${pin.ko}`, en: `Approved b${seq}: ${pin.en}` }),
-  selectedPin: (seq: number, pin: DatasetText, draft: boolean): DatasetText => ({ ko: `${draft ? '초안' : '선택'} b${seq}: ${pin.ko}`, en: `${draft ? 'Draft' : 'Selected'} b${seq}: ${pin.en}` }),
+  viewFullException: (ruleId: string): HostText => ({ ko: `${ruleId} 예외 전체 보기`, en: `View ${ruleId} full exception` }),
+  viewAllEvidence: (ruleId: string): HostText => ({ ko: `${ruleId} 근거 위치 전체 보기`, en: `View ${ruleId} all evidence locations` }),
+  line: (line: number): HostText => ({ ko: `${line}행`, en: `line ${line}` }),
+  baselineState: (approved: { seq: number } | null, draft: { seq: number } | null, revisionSeq: number | null): HostText => ({ ko: `${approved ? `승인 b${approved.seq} · ` : '승인 없음 · '}${draft ? `초안 b${draft.seq} · ` : ''}r${revisionSeq ?? '—'} 고정`, en: `${approved ? `Approved b${approved.seq} · ` : 'No approval · '}${draft ? `Draft b${draft.seq} · ` : ''}r${revisionSeq ?? '—'} pinned` }),
+  approvedPin: (seq: number, pin: HostText): HostText => ({ ko: `승인 b${seq}: ${pin.ko}`, en: `Approved b${seq}: ${pin.en}` }),
+  selectedPin: (seq: number, pin: HostText, draft: boolean): HostText => ({ ko: `${draft ? '초안' : '선택'} b${seq}: ${pin.ko}`, en: `${draft ? 'Draft' : 'Selected'} b${seq}: ${pin.en}` }),
   expectationsNotAutomatic: { ko: '기대 결과는 실행 결과로 자동 변경되지 않습니다.', en: 'Expectations are not changed automatically by run results.' },
-  approvePanel: (seq: number): DatasetText => ({ ko: `Baseline b${seq} 승인 · 세션 전용`, en: `Approve Baseline b${seq} · Session only` }),
-  approvalPeople: (author: string, reviewer: string | null): DatasetText => ({ ko: `작성자 ${author || '이름 확인 불가'} · 검토자 ${reviewer ?? '미정'} · 자기 승인 허용, 이력에 표시`, en: `Author ${author || 'Name unavailable'} · Reviewer ${reviewer ?? 'Not decided'} · Self-approval is allowed and recorded in the history` }),
+  approvePanel: (seq: number): HostText => ({ ko: `Baseline b${seq} 승인 · 세션 전용`, en: `Approve Baseline b${seq} · Session only` }),
+  approvalPeople: (author: string, reviewer: string | null): HostText => ({ ko: `작성자 ${author || '이름 확인 불가'} · 검토자 ${reviewer ?? '미정'} · 자기 승인 허용, 이력에 표시`, en: `Author ${author || 'Name unavailable'} · Reviewer ${reviewer ?? 'Not decided'} · Self-approval is allowed and recorded in the history` }),
   approvalReason: { ko: '승인 사유', en: 'Approval reason' },
-  approveDraft: (seq: number): DatasetText => ({ ko: `초안 b${seq} 승인`, en: `Approve draft b${seq}` }),
+  approveDraft: (seq: number): HostText => ({ ko: `초안 b${seq} 승인`, en: `Approve draft b${seq}` }),
   approveKeepsPrevious: { ko: '승인하면 이전 승인 Baseline은 superseded로 남깁니다.', en: 'On approval, the previously approved Baseline remains as superseded.' },
-  approver: (name: string | null | undefined): DatasetText => ({ ko: `승인자 ${name ?? '없음'} · `, en: `Approver ${name ?? 'None'} · ` }),
+  approver: (name: string | null | undefined): HostText => ({ ko: `승인자 ${name ?? '없음'} · `, en: `Approver ${name ?? 'None'} · ` }),
   selfApproved: { ko: ' · 자기 승인', en: ' · Self-approved' },
   baselineApproved: { ko: 'Baseline을 승인했습니다.', en: 'Baseline approved.' },
   baselineHistory: { ko: 'Baseline 상태 이력', en: 'Baseline state history' },
@@ -112,7 +101,7 @@ export const datasetMessages = {
     file_hash_changed: { ko: '파일 해시 변경', en: 'File hash changed' }, file_unavailable: { ko: '원본 열람 불가', en: 'Source unavailable' }, spec_pin_changed: { ko: '명세 고정값 변경', en: 'Spec pin changed' }, files: { ko: '원본', en: 'Source' }, spec_pin: { ko: '명세 고정값', en: 'Spec pin' }, rule_set: { ko: 'RuleSet', en: 'RuleSet' }, parser: { ko: 'Parser', en: 'Parser' }, engine_profile: { ko: '실행 프로파일', en: 'Execution profile' },
   } as const,
   stale: { stale: { ko: '기준 낡음', en: 'Stale' }, unknown: { ko: '기준 확인 불가', en: 'Baseline state unknown' }, fresh: { ko: '기준 확인됨', en: 'Baseline verified' } },
-  unknownPrefix: (items: string): DatasetText => ({ ko: `확인 불가: ${items}`, en: `Unknown: ${items}` }),
+  unknownPrefix: (items: string): HostText => ({ ko: `확인 불가: ${items}`, en: `Unknown: ${items}` }),
   reviewLabel: {
     false_positive: { ko: 'false_positive · 오탐', en: 'false_positive · False positive' }, false_negative: { ko: 'false_negative · 미탐', en: 'false_negative · False negative' }, accepted_change: { ko: 'accepted_change · 변경 수용', en: 'accepted_change · Accepted change' }, needs_review: { ko: 'needs_review · 검토 필요', en: 'needs_review · Needs review' },
   } as const,
@@ -142,7 +131,7 @@ export const datasetMessages = {
     requestsPanel: { ko: '회귀 실행 요청', en: 'Regression run requests' },
     openComparison: { ko: '비교 열기', en: 'Open comparison' },
     profileNotSet: { ko: '프로파일 미지정', en: 'profile not set' },
-    itemPin: (profile: string | null, attempt: number): DatasetText => ({ ko: `${profile ?? '프로파일 미지정'} 고정 · 시도 ${attempt}`, en: `${profile ?? 'profile not set'} pinned · Attempt ${attempt}` }),
+    itemPin: (profile: string | null, attempt: number): HostText => ({ ko: `${profile ?? '프로파일 미지정'} 고정 · 시도 ${attempt}`, en: `${profile ?? 'profile not set'} pinned · Attempt ${attempt}` }),
     requestState: { ko: '검증 실행 요청: ', en: 'Validation request: ' },
     requestFailed: { ko: ' · 검증 실행 요청이 실패했습니다. 성공한 시도의 결과를 확인하세요.', en: ' · The Validation request failed. Check the results of successful attempts.' },
     none: { ko: '아직 회귀 실행 요청이 없습니다.', en: 'No Regression run requests yet.' },
@@ -150,7 +139,7 @@ export const datasetMessages = {
     register: { ko: '회귀 실행 요청 등록', en: 'Register Regression run request' },
     pinnedItems: { ko: '요청에 고정할 항목', en: 'Items pinned by the request' },
     unreadableItem: { ko: '읽을 수 없는 항목입니다.', en: 'This item cannot be read.' },
-    cannotRequest: (problem: DatasetText | string): DatasetText => ({ ko: `요청 불가: ${typeof problem === 'string' ? problem : problem.ko}`, en: `Cannot request: ${typeof problem === 'string' ? problem : problem.en}` }),
+    cannotRequest: (problem: HostText | string): HostText => ({ ko: `요청 불가: ${typeof problem === 'string' ? problem : problem.ko}`, en: `Cannot request: ${typeof problem === 'string' ? problem : problem.en}` }),
     profile: { ko: '실행 프로파일: ', en: 'Execution profile: ' },
     notSet: { ko: '미지정', en: 'Not set' },
     pinNote: { ko: '등록 시점에 Revision·Baseline·프로파일을 고정합니다. 실행 결과가 기대 결과를 변경하지 않습니다.', en: 'The Revision, Baseline and profile are pinned at registration. Run results do not change the expectations.' },
@@ -175,10 +164,10 @@ export const datasetMessages = {
     item: { ko: '비교 항목', en: 'Compare item' },
     noDataset: { ko: '이 회귀 실행에 데이터셋이 없거나 읽을 수 없습니다.', en: 'This Regression run has no dataset, or it cannot be read.' },
     coverage: { ko: '실행 커버리지', en: 'Execution coverage' },
-    executed: (count: number): DatasetText => ({ ko: `실행 ${count}`, en: `Executed ${count}` }),
-    unchecked: (count: number): DatasetText => ({ ko: `미검사 ${count}`, en: `Unchecked ${count}` }),
-    requiredUnchecked: (count: number): DatasetText => ({ ko: `필수 미검사 ${count}`, en: `Required unchecked ${count}` }),
-    requiredRules: (rules: string): DatasetText => ({ ko: `필수 미검사: ${rules}`, en: `Required unchecked: ${rules}` }),
+    executed: (count: number): HostText => ({ ko: `실행 ${count}`, en: `Executed ${count}` }),
+    unchecked: (count: number): HostText => ({ ko: `미검사 ${count}`, en: `Unchecked ${count}` }),
+    requiredUnchecked: (count: number): HostText => ({ ko: `필수 미검사 ${count}`, en: `Required unchecked ${count}` }),
+    requiredRules: (rules: string): HostText => ({ ko: `필수 미검사: ${rules}`, en: `Required unchecked: ${rules}` }),
     uncomputed: { ko: '미산출', en: 'Not computed' },
     unknownCoverage: { ko: '실행 — · 미검사 — · 필수 미검사 —', en: 'Executed — · Unchecked — · Required unchecked —' },
     classification: { ko: '비교 분류', en: 'Comparison classification' },
@@ -188,7 +177,7 @@ export const datasetMessages = {
     pinned: { ko: '비교 대상 고정', en: 'Compared target pins' },
     ruleSetUnconfirmed: { ko: 'RuleSet 미확인', en: 'RuleSet unconfirmed' },
     noSuccessfulAttempt: { ko: '성공한 시도 없음', en: 'No successful attempt' },
-    pin: (name: string, revision: number, baseline: number, runId: string, observed: { attemptNo: number; ruleSetRevision: string | null } | null): DatasetText => ({
+    pin: (name: string, revision: number, baseline: number, runId: string, observed: { attemptNo: number; ruleSetRevision: string | null } | null): HostText => ({
       ko: `${name} · r${revision} · Baseline b${baseline} · 회귀 실행 ${runId} · ${observed ? `시도 ${observed.attemptNo} 완료 · ${observed.ruleSetRevision ?? 'RuleSet 미확인'}` : '성공한 시도 없음'}`,
       en: `${name} · r${revision} · Baseline b${baseline} · Regression run ${runId} · ${observed ? `Attempt ${observed.attemptNo} completed · ${observed.ruleSetRevision ?? 'RuleSet unconfirmed'}` : 'No successful attempt'}`,
     }),
@@ -209,7 +198,7 @@ export const datasetMessages = {
     } as const,
     addLabel: { ko: '결과 검토 라벨 남기기', en: 'Add review label' },
     drawerTitle: { ko: '결과 검토 라벨', en: 'Review label' },
-    drawerPin: (ruleId: string, revisionSeq: number, baselineSeq: number, runId: string): DatasetText => ({ ko: `${ruleId} · r${revisionSeq} · Baseline b${baselineSeq} · 회귀 실행 ${runId} 고정`, en: `${ruleId} · r${revisionSeq} · Baseline b${baselineSeq} · Regression run ${runId} pinned` }),
+    drawerPin: (ruleId: string, revisionSeq: number, baselineSeq: number, runId: string): HostText => ({ ko: `${ruleId} · r${revisionSeq} · Baseline b${baselineSeq} · 회귀 실행 ${runId} 고정`, en: `${ruleId} · r${revisionSeq} · Baseline b${baselineSeq} · Regression run ${runId} pinned` }),
     ruleResult: { ko: '규칙 결과', en: 'Rule result' },
     expected: { ko: '기대: ', en: 'Expected: ' },
     reviewReason: { ko: '검토 사유', en: 'Review reason' },
@@ -221,7 +210,7 @@ export const datasetMessages = {
     rerun: { ko: '같은 Revision 재실행 비교', en: 'Compare rerun of the same Revision' },
     selectRerun: { ko: '재실행 비교 대상 선택', en: 'Select a run to compare' },
     rerunNote: { ko: '이 표는 Suite 전체 항목의 재실행 차이입니다. Revision ID로 항목을 구분합니다.', en: 'This table shows rerun differences for every item in the Suite. Items are identified by Revision ID.' },
-    rerunTitle: (from: string, to: string): DatasetText => ({ ko: `재실행 비교: ${from} → ${to}`, en: `Rerun comparison: ${from} → ${to}` }),
+    rerunTitle: (from: string, to: string): HostText => ({ ko: `재실행 비교: ${from} → ${to}`, en: `Rerun comparison: ${from} → ${to}` }),
     rerunSomeUnavailable: { ko: '성공한 시도가 없어 비교할 수 없는 Revision이 있습니다.', en: 'Some Revisions cannot be compared because they have no successful attempt.' },
     rerunTable: { ko: 'Suite 전체 재실행 차이', en: 'Rerun differences across the Suite' },
     colChange: { ko: '변경', en: 'Change' },

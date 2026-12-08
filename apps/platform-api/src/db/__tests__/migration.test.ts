@@ -13,6 +13,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { SEARCH_ANALYZED_TABLES } from '../../modules/log-knowledge/repositories/search-analyze.js';
+
 const MIGRATIONS_DIR = join(__dirname, '..', '..', '..', 'migrations');
 
 describe('migrations directory', () => {
@@ -404,6 +406,39 @@ describe('migrations directory', () => {
     }
     expect(sql).not.toMatch(/DROP TABLE/i);
   });
+
+  it('#3441 migration 0153 installs SECURITY DEFINER knowledge.analyze_search_tables() for platform_app only', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, '0153_analyze_search_tables.sql'), 'utf8');
+    expect(sql).toMatch(/CREATE FUNCTION knowledge\.analyze_search_tables\(\)/);
+    expect(sql).toMatch(/SECURITY DEFINER/);
+    expect(sql).toMatch(/SET search_path = pg_catalog, pg_temp/);
+    expect(sql).toMatch(/SET lock_timeout = '100ms'/);
+    expect(sql).toMatch(/REVOKE ALL ON FUNCTION knowledge\.analyze_search_tables\(\) FROM PUBLIC/);
+    expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION knowledge\.analyze_search_tables\(\) TO platform_app/);
+    for (const table of SEARCH_ANALYZED_TABLES) {
+      expect(sql, `missing ANALYZE for knowledge.${table}`).toMatch(
+        new RegExp(`ANALYZE \\(SKIP_LOCKED\\) knowledge\\.${table};`),
+      );
+    }
+    const journal = JSON.parse(readFileSync(join(MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8'));
+    expect(journal.entries).toContainEqual(
+      expect.objectContaining({ idx: 153, tag: '0153_analyze_search_tables' }),
+    );
+  });
+
+  it('#3441 migration 0153 adds nullable backfill membership and grants the outbox writer column UPDATE', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, '0153_analyze_search_tables.sql'), 'utf8');
+    expect(sql).toMatch(/ALTER TABLE knowledge\.search_outbox ADD COLUMN backfill_generation integer;/);
+    expect(sql).toMatch(/GRANT UPDATE \(backfill_generation\) ON knowledge\.search_outbox TO platform_app;/);
+  });
+
+  it('#3441 migration 0153 fills membership only for unfinished rows of workspaces with backfill progress', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, '0153_analyze_search_tables.sql'), 'utf8');
+    const step = /-- BACKFILL_SEARCH_OUTBOX begin\n([\s\S]*?)-- BACKFILL_SEARCH_OUTBOX end/.exec(sql)?.[1]?.trim() ?? '';
+    expect(step).toMatch(
+      /^UPDATE knowledge\.search_outbox AS o\s+SET backfill_generation = p\.generation\s+FROM knowledge\.search_backfill_progress AS p\s+WHERE o\.workspace_id = p\.workspace_id\s+AND o\.state <> 'done';$/,
+    );
+  });
 });
 
 describe('migration journal', () => {
@@ -448,4 +483,18 @@ describe('migration journal', () => {
       `_journal.json tag(s) must start with their zero-padded idx: ${mismatchedTags.join(', ')}`,
     ).toEqual([]);
   });
+});
+
+it('limits the knowledge Item comment table to append-only runtime grants', () => {
+  const sql = readFileSync(join(MIGRATIONS_DIR, '0155_knowledge_item_comment.sql'), 'utf8');
+  const runtimeGrants = sql.match(/GRANT [^;]+ ON knowledge\.item_comment TO platform_app;/gi);
+  expect(runtimeGrants).toEqual(['GRANT SELECT, INSERT ON knowledge.item_comment TO platform_app;']);
+});
+
+it('0159 limits the knowledge Item attachment event table to append-only runtime grants and adds both check arms', () => {
+  const sql = readFileSync(join(MIGRATIONS_DIR, '0159_knowledge_item_attachments.sql'), 'utf8');
+  const runtimeGrants = sql.match(/GRANT [^;]+ ON knowledge\.item_attachment_event TO platform_app;/gi);
+  expect(runtimeGrants).toEqual(['GRANT SELECT, INSERT ON knowledge.item_attachment_event TO platform_app;']);
+  expect(sql).toContain(`"voc"."voc_attachments"."parent_kind" = 'knowledge_item'`);
+  expect(sql).toContain(`'other','attachment')`);
 });

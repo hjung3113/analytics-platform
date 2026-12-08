@@ -17,7 +17,7 @@ const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE = process.env.WORKSPACE_ID ?? '';
 const tag = `N2${randomUUID().slice(0, 8)}`;
 const id = () => randomUUID();
-const reads = ['validationIssues', 'validationIssueDetail', 'validationIssueThread', 'validationIssueHistory', 'roundDiscussion'];
+const reads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'];
 const actions = ['validationIssueRegister', 'validationIssueComment', 'validationIssueCorrect', 'validationIssueLinkOccurrence', 'validationIssueLinkEvidence', 'roundDiscussionComment'];
 interface Person { id: string; cookie: string; csrf: string }
 interface Answer {
@@ -217,14 +217,15 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     expect(audit[0]?.detail).toEqual({ projectId, firstRoundId: roundId });
     expect((await act('validationIssueRegister', { ...value, verdict: 'pass' }, who)).outcome).toBe('invalid');
   });
-  it('keeps Round discussion and issue thread/counts separate and accepts closed-Round comments', async () => {
+  it('keeps Round discussion and issue comments/counts separate and accepts closed-Round comments', async () => {
     const who = await person();
     await grant(who, 'lifecycle.issue.contribute');
     const comment = await act('validationIssueComment', { issueId, body: 'Issue only' }, who);
     expect(comment.outcome).toBe('ok');
     expect((await act('roundDiscussionComment', { roundId, body: 'Round only' }, who)).outcome).toBe('ok');
-    expect(pageOf(await read('validationIssueThread')).rows.map(r => r.body)).toContain('Issue only');
-    expect(pageOf(await read('validationIssueThread')).rows.map(r => r.body)).not.toContain('Round only');
+    const issueComments = pageOf(await read('validationIssueActivity', { issueId, categories: ['comment'] })).rows.map(r => r.body);
+    expect(issueComments).toContain('Issue only');
+    expect(issueComments).not.toContain('Round only');
     expect(pageOf(await read('roundDiscussion')).rows.map(r => r.body)).toContain('Round only');
     expect(defined(pageOf(await read('validationIssues')).rows.find(r => r.id === issueId)).commentCount).toBe(1);
     expect((await act('validationIssueComment', { issueId, body: 'Own correction', correctsCommentId: idOf(comment) }, who)).outcome).toBe('ok');

@@ -7,16 +7,25 @@
 export { attachmentsRoutes, MAX_ATTACHMENT_BYTES } from './routes.js';
 export { MIME_ALLOWLIST } from './mime-allowlist.js';
 export {
+  DATA_FILE_MAX_BYTES,
   MULTIPART_CEILING_BYTES,
+  PLATFORM_FILE_MAX_BYTES,
   UPLOAD_PARSER_LIMITS,
   isMultipartRequest,
   requestAborted,
   readUploadPart,
+  type UploadIntakeProfile,
   type UploadPartResult,
 } from './upload-part.js';
 export { createUploadAdmission, type UploadAdmission } from './upload-admission.js';
 export { sanitizeFilename, FilenameSanitizeError } from './filename-sanitize.js';
-export { createAttachmentsService, type AttachmentsService } from './service.js';
+export {
+  createAttachmentsService,
+  type AttachmentsService,
+  type PreviewAttachmentInput,
+  type PreviewAttachmentResult,
+} from './service.js';
+export type { DataFileIntakeResult } from './data-file-intake.js';
 export {
   LinkAttachmentsRejected,
   linkAttachments,
@@ -31,3 +40,4 @@ export {
   type AttachmentParentReader,
 } from './parent-kinds.js';
 export { listAttachmentsByParent, type ParentAttachmentRow } from './repo-read.js';
+export { recordAttachmentRead } from './read-audit.js';

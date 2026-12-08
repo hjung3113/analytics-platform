@@ -6,7 +6,6 @@ export const messages = {
   /** The screen name; the menu label reads this too, so the two cannot drift (#3690). */
   title: { ko: '내 로그 검증 대기', en: 'My log validation queue' },
   scope: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items you can decide on' },
-  loading: { ko: '불러오는 중…', en: 'Loading…' },
   deniedTitle: { ko: '로그 검증 항목 결정 권한이 없습니다.', en: 'You do not have permission to decide log validation items.' },
   /** The permission refresh and the menu reopen are the two ways back: a read that was refused stays refused until one of them (no retry button, #3728). */
   deniedBody: {
@@ -14,7 +13,6 @@ export const messages = {
     en: 'This screen shows the log validation items you can decide. To record a confirmation, rejection or unresolved close on a log validation item, ask an administrator for the ‘Decide log validation items’ permission. After the permission is granted, wait for the permission refresh or reopen this menu.',
   },
   loadError: { ko: '데이터를 불러오지 못했습니다.', en: 'Could not load data.' },
-  retry: { ko: '다시 시도', en: 'Retry' },
   cursorReset: { ko: '목록 기준이 바뀌어 첫 페이지부터 다시 불러왔습니다.', en: 'List criteria changed; reloaded from the first page.' },
   emptyTitle: { ko: '결정할 로그 검증 항목이 없습니다.', en: 'No log validation items to decide.' },
   emptyBody: { ko: '보류 중인 항목은 결정할 수 없어 여기 나오지 않습니다.', en: 'Items on hold cannot be decided and are not shown here.' },

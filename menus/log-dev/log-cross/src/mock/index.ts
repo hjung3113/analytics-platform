@@ -51,6 +51,7 @@ const CONFIRMED_ROWS: readonly VfDefectRow[] = [
     reviewState: 'decidable',
     reason: '두 이벤트의 순서가 명세와 다릅니다.',
     applyState: 'applied',
+    issueLink: 'none',
     validationIssueId: null,
     confirmation: {
       decisionId: '14470000-0000-4000-8000-000000342651',
@@ -76,6 +77,7 @@ const CONFIRMED_ROWS: readonly VfDefectRow[] = [
     reviewState: 'decidable',
     reason: '동일한 이벤트가 두 번 기록됐습니다.',
     applyState: 'unapplied',
+    issueLink: 'none',
     validationIssueId: null,
     confirmation: {
       decisionId: '14470000-0000-4000-8000-000000342707',
@@ -101,6 +103,7 @@ const CONFIRMED_ROWS: readonly VfDefectRow[] = [
     reviewState: 'decidable',
     reason: '센서 종료 이벤트가 기준 시각을 초과했습니다.',
     applyState: 'changed',
+    issueLink: 'none',
     validationIssueId: null,
     confirmation: {
       decisionId: '14470000-0000-4000-8000-000000342712',
@@ -129,6 +132,7 @@ const RECONFIRM_ROWS: readonly VfReconfirmRow[] = [
     reviewState: 'decidable',
     reason: '필드 값이 허용 범위를 벗어납니다.',
     applyState: 'changed',
+    issueLink: 'none',
     validationIssueId: null,
     previousDecision: {
       decisionId: '14470000-0000-4000-8000-000000342654',
@@ -155,6 +159,7 @@ const RECONFIRM_ROWS: readonly VfReconfirmRow[] = [
     reviewState: 'decidable',
     reason: '닫힌 Round에서 재병합 뒤 이전 확인 근거가 변경되었습니다.',
     applyState: 'unapplied',
+    issueLink: 'none',
     validationIssueId: null,
     previousDecision: {
       decisionId: '14470000-0000-4000-8000-000000342709',

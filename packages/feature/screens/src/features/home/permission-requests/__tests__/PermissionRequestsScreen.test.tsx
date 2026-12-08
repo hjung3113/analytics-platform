@@ -305,6 +305,25 @@ describe('새 권한 요청', () => {
     expect(options).toEqual(['Alpha', 'Beta']);
   });
 
+  it('offers no capability the server refuses on an ordinary request (#3837 review C1)', async () => {
+    mount();
+    expect(await screen.findByRole('checkbox', { name: 'VOC 조회' })).toBeInTheDocument();
+    for (const name of ['관리자 권한', '저장된 뷰 공식 승인']) {
+      expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it.each([
+    { role: 'user', absent: ['개선 아이템 관리', '지식 접근 규칙 관리'], present: 'VOC 조회' },
+    { role: 'developer', absent: ['지식 접근 규칙 관리'], present: '개선 아이템 관리' },
+  ] as const)('offers a $role session no capability its Role Level can never hold (#3837 review)', async ({ role, absent, present }) => {
+    mount(role);
+    expect(await screen.findByRole('checkbox', { name: present })).toBeInTheDocument();
+    for (const name of absent) {
+      expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
+    }
+  });
+
   it.each([
     {
       label: 'workspace.read has no 시스템 field',
@@ -318,6 +337,17 @@ describe('새 권한 요청', () => {
       system: null,
       expectedBody: { requested_capability: 'knowledge.catalog.manage', reason: '사유' },
     },
+    // #3837: the person-registered item rights are workspace-wide on the server; a 시스템 made the request fail.
+    ...([
+      ['lifecycle.issue.contribute', '사람 등록 항목 작성·댓글'],
+      ['lifecycle.issue.link', '사람 등록 항목 근거 연결'],
+      ['lifecycle.issue.triage', '사람 등록 항목 처리'],
+    ] as const).map(([capability, label]) => ({
+      label: `${capability} has no 시스템 field`,
+      capability: label,
+      system: null,
+      expectedBody: { requested_capability: capability, reason: '사유' },
+    })),
     {
       label: 'survey.export workspace-wide omits the 시스템',
       capability: '설문 데이터 내보내기',

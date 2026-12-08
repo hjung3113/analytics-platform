@@ -47,7 +47,7 @@ function row(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
   return {
     roundId: ID, requestId: ID, attemptId: ID, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, roundSeq: 3,
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: true,
-    waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
+    waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null, issueLink: 'none',
     confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
     ...overrides,
   };
@@ -484,6 +484,8 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
   const conflictReply: ActionResponse<unknown> = { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['expectedVersion'], code: 'supersedes_mismatch' }], replayed: false, correlationId: 'c1' };
   const forbiddenReply = { outcome: 'forbidden', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'refused' } as unknown as ActionResponse<unknown>;
   const drawerHost = () => document.querySelector('aside') as HTMLElement;
+  // #3809: the item detail's title is the item id (it was «로그 검증 항목 상세» before the detail moved into the item frame).
+  const detailTitle = () => document.getElementById(drawerHost().querySelector('[role="dialog"]')?.getAttribute('aria-labelledby') ?? '')?.textContent;
 
   it('C6: a write still in flight from an ended generation neither locks nor settles into the next one', async () => {
     let hidden = false;
@@ -608,8 +610,10 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     let mode: 'answer' | 'hold' = 'answer';
     const held: ((response: ApiResponse<never>) => void)[] = [];
     const failed = { outcome: 'unknown', data: null, assessments: [], trust: null, correlationId: 'read-timeout', message: 'timeout' } as unknown as ApiResponse<never>;
+    const savedDecision = { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 1 } as const;
+    // The server's history always holds the current decision, with its reason, newest first.
     const current = () => saved
-      ? detail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 1 }, reason: '저장한 사유' })
+      ? detail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: savedDecision, reason: '저장한 사유', decisions: [{ ...savedDecision, reason: '저장한 사유' }] })
       : detail('VF-002');
     mountRound(
       `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
@@ -627,14 +631,14 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     // Held: the drawer stays, with its loading inside.
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
     await waitFor(() => expect(drawerHost().textContent).toContain('불러오는 중…'));
-    expect(drawerHost().textContent).toContain('로그 검증 항목 상세');
+    expect(detailTitle()).toBe('VF-002');
     expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
 
     // Failed: the read error and its retry stay inside the same drawer.
     mode = 'answer';
     await act(async () => { held.splice(0).forEach(resolve => resolve(failed)); });
     await waitFor(() => expect(drawerHost().textContent).toContain('데이터를 불러오지 못했습니다.'));
-    expect(drawerHost().textContent).toContain('로그 검증 항목 상세');
+    expect(detailTitle()).toBe('VF-002');
     act(() => button('다시 시도', drawerHost()).click());
     await waitFor(() => expect(button('결정 바꾸기', drawerHost())).toBeTruthy());
     expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')?.getAttribute('data-vf-item')).toBe('VF-002');

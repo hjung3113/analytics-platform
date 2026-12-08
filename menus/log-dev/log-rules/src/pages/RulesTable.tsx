@@ -10,8 +10,8 @@ import { SnapshotTable } from './SnapshotTable';
 import { usePageWriter } from './usePageWriter';
 
 const m = rulesMessages;
-/** Initial column widths per language; the English headers «Support» and «Support scope summary» are longer than Korean. */
-const COL_SIZE = { support: { ko: 100, en: 140 }, scopeSummary: { ko: 180, en: 220 } } as const;
+/** Initial column widths per language, wide enough for each header at 1440×900 (the English «Support», «Support scope summary» and «Requirement IDs» are longer). */
+const COL_SIZE = { support: { ko: 100, en: 140 }, scopeSummary: { ko: 180, en: 220 }, requirementIdCount: { ko: 130, en: 160 } } as const;
 
 const FIELD_LABELS = { ruleSetKey: 'RuleSet', support: m.field.support, scope: m.field.scope, requirementIds: m.field.requirementIds, targetCount: m.field.targetText } as const;
 const unsafe = (value: string) => value.includes('\u0000') || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value);
@@ -67,8 +67,8 @@ export function RulesTable({ onOpen, activeRule }: { onOpen: () => void; activeR
     { id: 'support', header: m.colSupport[lang], size: COL_SIZE.support[lang], filter: specs.support, filterPinned: 2, cell: r => <SupportBadge value={r.support} /> },
     { id: 'scopeSummary', header: m.colScopeSummary[lang], size: COL_SIZE.scopeSummary[lang], sortable: false, cell: r => <ScopeText scope={r.scope} summary lang={lang} /> },
     { id: 'targetCount', header: m.colDeclaredTargets[lang], size: 250, filter: specs.targetCount, filterPinned: 4, filterLabel: m.field.targetText[lang], cell: r => r.firstTarget ? <span className="t-mono block truncate">{r.firstTarget.format} · {r.firstTarget.target}{r.targetCount > 1 ? m.moreTargets(r.targetCount - 1)[lang] : ''}</span> : m.noneDeclared[lang] },
-    { id: 'requirementIdCount', header: m.colRequirementIdCount[lang], size: 110, align: 'right' },
-    { id: 'revision', header: 'Revision', size: 90, cell: r => <Original>{r.revision}</Original> },
+    { id: 'requirementIdCount', header: m.colRequirementIdCount[lang], size: COL_SIZE.requirementIdCount[lang], align: 'right' },
+    { id: 'revision', header: 'Revision', size: 110, cell: r => <Original>{r.revision}</Original> },
   ], [specs, setPage, onOpen, lang]);
   const fields = useMemo<TableFilterField[]>(() => (['scope', 'requirementIds'] as const).map((id, i) => ({ id, label: FIELD_LABELS[id], spec: specs[id], pinned: id === 'requirementIds' ? 3 : false, order: i })), [specs]);
   const search = <CommittedSearch pageKey="q" placeholder={m.searchPlaceholder[lang]} />;

@@ -17,6 +17,7 @@ import {
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import { viewerOf } from './repositories/access-visibility.js';
+import { ITEM_ACTIVITY_ID } from './item-endpoints.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import { type ItemInput, parseItemInput, validateItemInput } from './domain/item-input.js';
 import { type ItemAuditType, ownerErrors, publishCreate, publishRevise, recordItemAudit } from './repositories/item-publish.js';
@@ -60,18 +61,21 @@ export interface ItemActionDeps {
 
 const invalid = (path: string, code: string) => new MenuActionInvalidError([{ path: [path], code }]);
 
-export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
-  const authorize = async (actor: PlatformActor, tx: Tx) =>
-    applyAdminModuleBypass(
-      actor.role_level,
+/** The gate of every Item write that needs `ITEM_PERMISSION` (these five and `itemAttachFiles`): the workspace capability, Admin through the module bypass. */
+export const authorizeItemPublish = (deps: ItemActionDeps) => async (actor: PlatformActor, tx: Tx) =>
+  applyAdminModuleBypass(
+    actor.role_level,
+    ITEM_PERMISSION,
+    await deps.checkService.checkCapability(
+      actor,
       ITEM_PERMISSION,
-      await deps.checkService.checkCapability(
-        actor,
-        ITEM_PERMISSION,
-        { workspace_id: actor.workspace_id },
-        { tx },
-      ),
-    ).allow;
+      { workspace_id: actor.workspace_id },
+      { tx },
+    ),
+  ).allow;
+
+export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
+  const authorize = authorizeItemPublish(deps);
 
   const record = (
     tx: Tx,
@@ -107,7 +111,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
     permission: ITEM_MENU_PERMISSION,
     requiresScope: false,
     concurrency,
-    invalidates: INVALIDATES,
+    invalidates: op === 'setArchived' ? INVALIDATES : [...INVALIDATES, ITEM_ACTIVITY_ID],
   });
 
   const create: MenuActionDeclaration = {

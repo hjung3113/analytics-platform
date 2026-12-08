@@ -13,11 +13,15 @@
     "size": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 33554432
+      "maximum": 67108864
     },
     "mimeType": {
       "type": "string",
       "minLength": 1
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     }
   },
   "required": [

@@ -23,7 +23,8 @@ interface Person { id: string; cookie: string; csrf: string }
 interface Answer { outcome: string; data: unknown; version?: string | null; replayed?: boolean; fieldErrors?: { path: string[]; code: string }[] }
 interface ListRow { id: string; state: string; assigneeActorId: string | null }
 interface ListPage { rows: ListRow[]; nextCursor?: string; counts: { open: number; closed: number; byState: Record<string, number> } }
-interface Transition { id: string; seq: number; fromState: string; toState: string; reason: string | null; occurrenceId: string | null; duplicateOfIssueId: string | null }
+interface ActivityRow { kind: string; from?: string; to?: string; occurrenceId?: string | null }
+interface ActivityPage { rows: ActivityRow[]; olderCursor?: string }
 const tables = ['validation_issue_transition', 'validation_issue_evidence_ref', 'validation_issue_occurrence', 'validation_issue_comment', 'round_comment', 'validation_issue_event', 'validation_issue_number', 'validation_issue'];
 
 describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue states (#1808 H3)', () => {
@@ -57,6 +58,17 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     const res = await app.inject({ method: 'POST', url: '/api/v1/menu-action', headers: headers(who, true), payload: { action: 'logLifecycle.validationIssueChangeState', context: {}, input, idempotencyKey: key, expectedVersion } });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
+  }
+  /** The issue's transitions oldest first, walking the merged activity read from its newest page back. */
+  async function transitions(issueId: string, limit?: number) {
+    const history = (cursor?: string) => read('validationIssueActivity', { issueId, categories: ['history'], ...(limit ? { limit } : {}), ...(cursor ? { cursor } : {}) });
+    let page = (await history()).data as ActivityPage;
+    const rows = [...page.rows];
+    while (page.olderCursor) {
+      page = (await history(page.olderCursor)).data as ActivityPage;
+      rows.unshift(...page.rows);
+    }
+    return rows.filter(row => row.kind === 'transition');
   }
   async function person(roleLevel: Role = 'user') {
     const externalId = `${tag}-${people.length}`;
@@ -167,7 +179,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     expect(await read('validationIssueDetail', { issueId })).toMatchObject({ outcome: 'ok', data: { state: 'reported', assigneeActorId: null, lastTransition: null } });
     const row = (await read('validationIssues', { projectId })).data as ListPage;
     expect(defined(row.rows.find(r => r.id === issueId))).toMatchObject({ state: 'reported', assigneeActorId: null });
-    expect((await read('validationIssueHistory', { issueId, of: 'transitions' })).data).toEqual({ rows: [] });
+    expect(await transitions(issueId)).toEqual([]);
   });
 
   // Seven walks cover all 20 legal pairs; each walk uses a fresh actor to stay inside its request budget.
@@ -182,12 +194,10 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
   ] as [IssueState[]][])('walks %j', async path => {
     const who = await triager(true);
     const issueId = await walk(path, who);
-    const history = (await read('validationIssueHistory', { issueId, of: 'transitions', limit: 3 })).data as { rows: Transition[]; nextCursor?: string };
-    expect(history.rows.map(r => r.seq)).toEqual([1, 2, 3].slice(0, path.length));
-    if (history.nextCursor) {
-      const next = (await read('validationIssueHistory', { issueId, of: 'transitions', limit: 3, cursor: history.nextCursor })).data as { rows: Transition[] };
-      expect(next.rows[0]?.seq).toBe(4);
-    }
+    // Pages of three entries, walked newest to oldest, give back every step of the path in order.
+    const walked = await transitions(issueId, 3);
+    expect(walked.map(r => r.to)).toEqual(path);
+    expect(walked.map(r => r.from)).toEqual(['reported', ...path.slice(0, -1)]);
     expect(await read('validationIssueDetail', { issueId })).toMatchObject({ data: { state: path.at(-1), lastTransition: { seq: path.length, toState: path.at(-1) } } });
   });
 
@@ -219,8 +229,9 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     expect(await change(base, '2', who)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['occurrenceId'], code: 'required' }] });
     const fresh = await occurrence(issueId, later);
     expect(await change({ ...base, occurrenceId: fresh }, '2', who)).toMatchObject({ outcome: 'ok', data: { state: 'fix_verified' } });
-    const rows = ((await read('validationIssueHistory', { issueId, of: 'transitions' })).data as { rows: Transition[] }).rows;
-    expect(rows.at(-1)).toMatchObject({ seq: 3, fromState: 'fix_requested', toState: 'fix_verified', occurrenceId: fresh });
+    const rows = await transitions(issueId);
+    expect(rows).toHaveLength(3);
+    expect(rows.at(-1)).toMatchObject({ from: 'fix_requested', to: 'fix_verified', occurrenceId: fresh });
   });
 
   it('answers conflict on a stale seq (ABA too) and writes once for a repeated key', async () => {
@@ -316,7 +327,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     try {
       expect(await read('validationIssues', { projectId })).toMatchObject({ outcome: 'ok', data: { rows: [], counts: { open: 0, closed: 0 } } });
       expect(await read('validationIssueDetail', { issueId: inRound })).toMatchObject({ outcome: 'ok', data: null });
-      expect(await read('validationIssueHistory', { issueId: held, of: 'transitions' })).toMatchObject({ outcome: 'ok', data: null });
+      expect(await read('validationIssueActivity', { issueId: held, categories: ['history'] })).toMatchObject({ outcome: 'ok', data: null });
       const res = await app.inject({ method: 'POST', url: '/api/v1/menu-action', headers: headers(who, true), payload: { action: 'logLifecycle.validationIssueChangeState', context: {}, input: { issueId: held, toState: 'fix_requested', assigneeActorId: who.id, reason: 'r' }, idempotencyKey: id(), expectedVersion: '1' } });
       expect(res.statusCode === 404 || res.json<Answer>().outcome === 'not_found', res.body).toBe(true);
     } finally {

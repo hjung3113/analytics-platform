@@ -79,7 +79,7 @@ it('opens the log-models mock Round and VF-002 detail drawer from the log-my-que
 
   // The arrival screen is reached through the link itself, in the same host.
   fireEvent.click(itemLink);
-  const drawer = await screen.findByRole('dialog', { name: '로그 검증 항목 상세' });
+  const drawer = await screen.findByRole('dialog', { name: 'VF-002' });
   expect(drawer.textContent).toContain('VF-002');
 
   // The shell's return row is the only way back to the queue on the arrival screen, and it goes to the queue.

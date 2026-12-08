@@ -1302,7 +1302,17 @@ describe('person names come from exact lookup (#1105)', () => {
     expect(within(dialog).getByRole('button', { name: /뷰 mine/ })).not.toHaveTextContent(new RegExp(`\\b${me.user.id}\\b`));
   });
 
-  it('chunks more than 200 ids and falls back to the opaque id when a lookup fails', async () => {
+  // One person reads the same in the shell as on every menu screen: the Kernel label rule (`useActorLabels`), not the raw id (rq12 Q50).
+  it('labels an owner the lookup does not name by the Kernel rule, never by the raw id', async () => {
+    const user = userEvent.setup();
+    const lookup = vi.fn(async () => []);
+    withLookup(lookup, createFakeViewStore([owned('a', 'u-far-away-owner')]));
+    const dialog = await openManage(user);
+    await within(dialog).findAllByText(/사용자 u-far-aw/);
+    expect(dialog).not.toHaveTextContent('u-far-away-owner');
+  });
+
+  it('chunks more than 200 ids and falls back to the Kernel label when a lookup fails', async () => {
     const user = userEvent.setup();
     const many = Array.from({ length: 201 }, (_, i) => owned(`v${i}`, `u-${String(i).padStart(3, '0')}`));
     const lookup = vi.fn(async (ids: readonly string[]) => { if (ids.length === 200) throw new Error('down'); return []; });
@@ -1310,6 +1320,7 @@ describe('person names come from exact lookup (#1105)', () => {
     await openManage(user);
     await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
     expect(lookup.mock.calls.map(c => c[0].length).sort()).toEqual([1, 200]);
+    expect(await screen.findAllByText(/사용자 u-\d{3}/)).not.toHaveLength(0);
     expect(screen.queryByText(/Error|down/)).toBeNull();
   }, 15_000); // This 201-row rendering fixture exceeded 5s under CI's concurrent package suites (#1105).
 
@@ -1510,6 +1521,18 @@ describe('My Menus sidebar', () => {
     await user.keyboard('{Enter}');
     expect(owned).toHaveAttribute('aria-expanded', 'false');
     expect(link).not.toBeInTheDocument();
+  });
+
+  // The sidebar names the owner of a shared view as every screen does (Kernel `useActorLabels`, rq12 Q50).
+  it.each([
+    { found: [{ userId: 'peer-unnamed-owner', displayName: '공유한 사람', affiliation: '' }], label: '공유한 사람' },
+    { found: [], label: '사용자 peer-unn' },
+  ])('labels the owner of a shared view as $label', async ({ found, label }) => {
+    const store = createFakeViewStore([viewOf({ ...shared, ownerId: 'peer-unnamed-owner' })]);
+    mount(store, '/', <AppSidebar onToggle={() => {}} />, registry, testAdapter({ session: () => session, lookupPeople: async () => found }));
+    await screen.findByRole('region', { name: '내 메뉴' });
+    const link = await within(section()).findByRole('link', { name: new RegExp(`공유 뷰.*${label}`) });
+    expect(link).not.toHaveTextContent('peer-unnamed-owner');
   });
 
   it('shows an empty group as its count only, with nothing to expand', async () => {

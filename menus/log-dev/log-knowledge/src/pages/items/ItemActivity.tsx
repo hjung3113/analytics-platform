@@ -1,0 +1,142 @@
+import { itemBadgeMessages, itemMessages } from '../../messages';
+import { useState, type ReactNode } from 'react';
+import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
+import type { ActionResult, Text } from '@ap/contracts';
+import { ActivityStream, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
+import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
+import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
+import {
+  ITEM_COMMENT_BODY_MAX, itemActivityEndpoint, itemComment,
+  type ItemActivityEntry, type ItemActivityPage, type ItemActivityParams, type ItemCommentDoc, type ItemCommentResult, type ItemDetail,
+} from '../../endpoints';
+import { stateLabel } from './itemModel';
+
+/** The filters this screen offers. Attachment entries show under 전체; the 첨부 filter comes with the screen that attaches files (#3808 f2), so it is never an always-empty control. */
+const CATEGORIES = ['all', 'comment', 'history'] as const;
+type Category = (typeof CATEGORIES)[number];
+const CATEGORY_LABEL: Record<Category, Text> = { all: itemMessages.activityAll, comment: itemMessages.activityComment, history: itemMessages.activityHistory };
+const ICON = { comment: MessageSquare, assessment: History, revision: GitCommitHorizontal, attachment: File } as const;
+/**
+ * One activity read as the SDK walk reads it. The last answer stays while the read runs again (a re-read after a write keeps
+ * the rows on screen); a new answer starts the walk again from the first page, so no row between two answers goes missing.
+ */
+function walkRead(query: QueryState<ItemActivityPage | null>): CursorWalkRead<ItemActivityPage> {
+  const response = query.response;
+  // A failed answer read again is loading, not still failed; a readable answer stays while it is read again.
+  if (!response || (query.status === 'refreshing' && response.outcome !== 'ok')) return { status: 'loading', data: null, retry: query.refetch };
+  if (response.outcome === 'forbidden') return { status: 'done', data: null, denied: true, retry: query.refetch };
+  if (response.outcome === 'ok') return { status: 'done', data: response.data ?? null, retry: query.refetch };
+  return { status: 'error', data: null, code: response.message, retry: query.refetch };
+}
+
+/** The first page (the newest rows) plus the older pages the reader asked for, oldest first (SDK `useCursorWalk`). */
+function useActivityPages(params: ItemActivityParams) {
+  const first = useMenuQuery(itemActivityEndpoint, params);
+  const pages = useCursorWalk({
+    binding: first.response, first: walkRead(first), newestFirst: true,
+    useNext: cursor => walkRead(useMenuQuery(itemActivityEndpoint, cursor === undefined ? params : { ...params, cursor }, { enabled: cursor !== undefined })),
+    select: page => ({ rows: page.rows, cursor: page.olderCursor }),
+  });
+  return { response: first.response, ...pages };
+}
+
+function EntryContent({ entry }: { entry: ItemActivityEntry }) {
+  const { lang, tx } = useI18n();
+  switch (entry.kind) {
+    case 'comment': return <RichContentRenderer doc={entry.bodyRichContent as TipTapDoc} mode="internal" surface="comment" />;
+    case 'assessment': return <>
+      <p className="flex flex-wrap items-center gap-1.5">
+        <span className="text-text-muted line-through decoration-text-muted">{stateLabel(entry.axis, entry.from, lang)}</span>
+        <ArrowRight className="size-3 text-text-muted" aria-label={tx(itemMessages.from)} />
+        <span>{stateLabel(entry.axis, entry.to, lang)}</span>
+      </p>
+      <p className="whitespace-pre-wrap break-words">{entry.rationale}</p>
+    </>;
+    case 'revision': return <p className="t-mono">r{entry.revisionNo}</p>;
+    case 'attachment': return <p className="break-words">{entry.fileName}</p>;
+  }
+}
+
+function entryTitle(entry: ItemActivityEntry): Text {
+  switch (entry.kind) {
+    case 'comment': return itemMessages.commentEntry;
+    case 'assessment': return itemMessages.assessmentEntry(itemBadgeMessages.axis[entry.axis]);
+    case 'revision': return itemMessages.revisionEntry;
+    case 'attachment': return itemMessages.attachmentEntry;
+  }
+}
+
+/** Why a comment was refused, for everything but the body itself (`bodyFieldError`). */
+function itemError(result: ActionResult<ItemCommentResult>): Text {
+  if (result.outcome === 'forbidden') return itemMessages.commentDenied;
+  switch (result.fieldErrors.find(error => error.path[0] === 'id')?.code) {
+    case 'archived': return itemMessages.commentArchived;
+    case 'not_found': return itemMessages.itemNotFound;
+    default: return itemMessages.commentError;
+  }
+}
+
+/** A refused comment body (`body` or `bodyRichContent`) is worded by the SDK (`useCommentFieldErrorText`); the other answers are this menu's. */
+function useSendErrorText() {
+  const { tx } = useI18n();
+  const fieldText = useCommentFieldErrorText();
+  return (result: ActionResult<ItemCommentResult>) => {
+    const body = result.fieldErrors.find(error => error.path[0] === 'body' || error.path[0] === 'bodyRichContent');
+    return body && result.outcome !== 'forbidden' ? fieldText(body.code) : tx(itemError(result));
+  };
+}
+
+/**
+ * Comment composer of one Item. An unconfirmed send (`unknown`) locks the draft until the same request is sent again and
+ * answered for certain, so the draft never goes out under a new key and a comment is never posted twice (SDK `useCommentSends`).
+ */
+function ItemComposer({ itemId }: { itemId: string }) {
+  const { tx } = useI18n();
+  const { toast } = usePlatform();
+  const comment = useMenuAction(itemComment);
+  const sends = useCommentSends<ActionResult<ItemCommentResult>>({ errorText: useSendErrorText(), onPosted: () => toast(tx(itemMessages.commentPosted)) });
+  const { key, props } = sends.composer(itemId, doc => comment.run({ id: itemId, bodyRichContent: doc as ItemCommentDoc }));
+  return <RichCommentComposer key={key} {...props} surface="comment" label={tx(itemMessages.commentEditor)} placeholder={tx(itemMessages.commentPlaceholder)}
+    limit={ITEM_COMMENT_BODY_MAX} submitLabel={tx(itemMessages.postComment)} />;
+}
+
+/**
+ * One activity stream of the Item (#3808): comments, assessment changes and Revision publishes, oldest first, older pages on request.
+ * Every reader may comment; an archived Item and a caller without the comment right get the reason instead of the composer.
+ */
+export function ItemActivity({ item }: { item: ItemDetail['item'] }) {
+  const { tx } = useI18n();
+  const { can } = usePlatform();
+  const [category, setCategory] = useState<Category>('all');
+  const pages = useActivityPages({ itemId: item.id, ...(category === 'all' ? {} : { categories: [category] }) });
+  const { response } = pages;
+  const denied = response?.outcome === 'forbidden' || pages.blocked === 'denied';
+  const hidden = (response?.outcome === 'ok' && response.data === null) || pages.blocked === 'hidden';
+  const readable = response?.outcome === 'ok' && response.data !== null;
+  let status: 'loading' | 'error' | 'ready' = 'loading';
+  if (denied || hidden || readable) status = 'ready';
+  else if (response) status = 'error';
+  let emptyText: Text = itemMessages.activityEmpty;
+  if (denied) emptyText = itemMessages.activityDenied;
+  if (hidden) emptyText = itemMessages.activityHidden;
+
+  let composer: ReactNode = null;
+  if (item.publicationState === 'archived') composer = <p className="t-caption">{tx(itemMessages.commentArchived)}</p>;
+  else if (!can(itemComment.permission)) composer = <p className="t-caption">{tx(itemMessages.commentNoRight)}</p>;
+  else composer = <ItemComposer key={item.id} itemId={item.id} />;
+
+  // The screen's one people lookup (`PeopleNamesScope` in `ItemDetail`): one person reads the same in the header, revisions and here.
+  const label = useActorLabels(pages.rows.map(entry => entry.actorId));
+  const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
+    const Icon = ICON[entry.kind];
+    return {
+      id: entry.id, at: entry.at, icon: <Icon aria-hidden />, title: tx(entryTitle(entry)),
+      actor: <span title={entry.actorId}>{label(entry.actorId)}</span>, content: <EntryContent entry={entry} />,
+    };
+  });
+  return <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}
+    category={category} onCategoryChange={id => { const next = CATEGORIES.find(candidate => candidate === id); if (next) setCategory(next); }}
+    hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
+    onLoadOlder={pages.error ? pages.retry : pages.load}
+    status={status} onRetry={pages.restart} emptyText={tx(emptyText)} composer={denied || hidden ? null : composer} />;
+}

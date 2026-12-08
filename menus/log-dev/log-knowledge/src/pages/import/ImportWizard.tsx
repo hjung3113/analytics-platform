@@ -75,7 +75,7 @@ export function ImportWizard({ onExit }: { onExit: (changed: boolean) => void })
 }
 
 function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed: boolean) => void }) {
-  const { lang, t, tx } = useI18n();
+  const { lang, t, tx, text: kernelText } = useI18n();
   const headers = importHeaders(lang);
   const { toast } = usePlatform();
   const paste = useMenuAction(importPaste as Spec<ImportPasteInput, ImportPasteResult>);
@@ -252,7 +252,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   /** 이어서 하기: reloads the saved job; only one that has not started applying can be picked up. */
   const resumeJob = async () => {
     if (!resume) return;
-    setError(null); setWorking(commonMessages.loading);
+    setError(null); setWorking(kernelText('loading'));
     try {
       const loaded = await read(resume.jobId);
       if (!loaded) return;
@@ -400,7 +400,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
       {ended && <p className="t-caption text-text-muted">{tx(importMessages.jobStatus)} {tx(JOB_STATUS_COPY[status])}</p>}
       {ended && <ImportRowsTable key={`result:${revision}`} mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />}
     </div>;
-  } else body = <p className="text-sm text-text-muted">{tx(commonMessages.loading)}</p>;
+  } else body = <p className="text-sm text-text-muted">{t('loading')}</p>;
 
   // The loop's own terminal status stands in when re-reading the job failed, so the retry button is never lost.
   const partial = finished && (result?.job.status ?? (end?.kind === 'done' ? end.status : job?.status)) === 'partial_failure';

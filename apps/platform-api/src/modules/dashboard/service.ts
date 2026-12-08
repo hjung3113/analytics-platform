@@ -71,6 +71,7 @@ import {
 } from './identity.js';
 import { lockRecoveryIdentity } from './recorder.js';
 import * as repo from './repo.js';
+import { isoInstantSql } from '../../lib/pg-timestamp.js';
 
 export interface DashboardActor {
   actor_id: string;
@@ -1191,7 +1192,7 @@ function createRecoveryReader(deps: {
         >;
       }>(sql`WITH sources AS (${projection.query}), matched AS MATERIALIZED (
         SELECT source.*, i.occurrence, ${presentationColumns()}, h.id, h.occurrence AS history_occurrence,
-          jsonb_build_object('resolved_at',to_char(h.resolved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          jsonb_build_object('resolved_at',${isoInstantSql(sql`h.resolved_at`)},
             'outcome',h.outcome,'evidence',h.evidence,'action',h.action) AS history_resolution,h.resolved_at
         FROM dashboard.recovery_history h JOIN dashboard.recovery_identities i
           ON i.workspace_id=h.workspace_id AND i.recovery_item_id=h.recovery_item_id

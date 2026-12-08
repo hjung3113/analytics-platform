@@ -642,7 +642,8 @@ test.describe('My Menus saved-view sharing', () => {
     await openCycle(recipient, `/analytics/cycle-time?v=1&scopeId=FDRY&${PERIOD}`);
     await savePrivate(recipient, adminAnchor);
     await recipient.goto(`/analytics/productivity?v=1&scopeId=FDRY&${PERIOD}`);
-    const sharedLink = myMenus(recipient).getByRole('group', { name: '공유받음' }).getByRole('link', { name: new RegExp(`${name}.*공정 엔지니어`) });
+    // The owner's name comes from the one mock people list that search also reads (3763i Q38): engineer is 한지우.
+    const sharedLink = myMenus(recipient).getByRole('group', { name: '공유받음' }).getByRole('link', { name: new RegExp(`${name}.*한지우`) });
     await expect(sharedLink).toBeVisible();
     await evidence(recipient, testInfo, 'my-menus-shared');
     await sharedLink.click();

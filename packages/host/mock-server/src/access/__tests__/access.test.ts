@@ -104,9 +104,10 @@ describe('accessDirectory (issue #49: the console access directory)', () => {
 
   it('sorts server-side by master name, permissionCount and grantCount; desc flips only the field', async () => {
     const byName = page(await accessDirectory({ sort: { field: 'name', desc: false } }, undefined, { role: 'admin', latency: 0 }));
-    expect(byName.items.map(p => p.name)).toEqual(['공정 엔지니어', '플랫폼 관리자', '현업 문의자']);
+    // Principal names are people's names from the one mock list (3763i Q38): viewer 문하늘, admin 오세진, engineer 한지우.
+    expect(byName.items.map(p => p.name)).toEqual(['문하늘', '오세진', '한지우']);
     const byNameDesc = page(await accessDirectory({ sort: { field: 'name', desc: true } }, undefined, { role: 'admin', latency: 0 }));
-    expect(byNameDesc.items.map(p => p.name)).toEqual(['현업 문의자', '플랫폼 관리자', '공정 엔지니어']);
+    expect(byNameDesc.items.map(p => p.name)).toEqual(['한지우', '오세진', '문하늘']);
     const byPermissions = page(await accessDirectory({ sort: { field: 'permissionCount', desc: true } }, undefined, { role: 'admin', latency: 0 }));
     expect(byPermissions.items.map(p => p.permissions)).toEqual([USERS.admin.permissions, USERS.engineer.permissions, USERS.viewer.permissions]);
     const byGrants = page(await accessDirectory({ sort: { field: 'grantCount', desc: true } }, undefined, { role: 'admin', latency: 0 }));

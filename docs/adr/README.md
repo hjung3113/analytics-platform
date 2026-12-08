@@ -120,7 +120,7 @@
 | [0106](0106-improvement-task-is-quest.md) | 과제(Quest)는 개선 실행 시스템의 객체: BRAVO·MARS·CLAS는 출처, 개선 아이템은 과제 아래 업무 객체(편집형 표 조각은 #540), 효과 확인은 SDK 기준일 전후 비교 조각(#1243), 이름 `과제(Quest)` 병용. 0065 보충 | Decided(2026-11-02, owner, #1241). 개정(2026-11-04, owner, #1303): Quest는 BRAVO가 발행한 이상 현상, 결정 2 대체. 과제와 같은 객체인지·개선 아이템 저장 위치는 열림; 개정 2(2026-11-04, #1323): Quest ≠ 개선 실행 과제, 개선 아이템은 플랫폼 DB, 개선 실행 공간 접음; 개정 3(2026-11-05, #1328): 직속 목록·A안 상태 흐름·B안 효과 대기 힌트 |
 | [0107](0107-log-knowledge-catalog-authority-keys-and-edit-rights.md) | 로그 지식 허브 P0 카탈로그: 원천은 허브(외부 공식 마스터는 `external_identity_map` 매핑만, 자동 병합 금지), 코드 원문 + NFKC·공백·대문자 `code_key` 유일, 비활성 행도 키 보유, Vendor 이동 거절, 편집은 `knowledge.catalog.manage`·`.import` capability(Admin 항상, Developer 요청) | Decided(2026-11-02, owner, #1192) |
 | [0108](0108-space-scope-presentation-field.md) | 사이드바 Scope 표시는 공간 필드 `SpaceDef.scopePresentation`(`default`·`hidden`)으로 숨긴다: `hidden`은 `ScopeSelector` 대체만 없애고 `scopeControl` 컴포넌트는 그대로, Registry는 `requiresScope` 메뉴를 거부, 엔드포인트는 앱 테스트로 확인(동작은 규칙만, 자동 검사 없음) | Decided(2026-11-02, owner 승인·코디네이터 설계, #1251) |
-| [0109](0109-log-knowledge-item-ownership-revisions-assessments.md) | 로그 지식 Item은 Model 또는 SW 하나가 소유하고 소유는 바뀌지 않는다; Revision·판단 이벤트(확인/처리 두 축)·근거 포인터·링크는 추가 전용; 파생은 새 Item + 고정 Revision의 `derived_from`; 번호는 워크스페이스 카운터 원자 upsert; 쓰기 권한은 `knowledge.item.publish` | Decided(2026-11-02, owner 승인·코디네이터 세부, #1197) |
+| [0109](0109-log-knowledge-item-ownership-revisions-assessments.md) | 로그 지식 Item은 Model 또는 SW 하나가 소유하고 소유는 바뀌지 않는다; Revision·판단 이벤트(확인/처리 두 축)·근거 포인터·링크는 추가 전용; 파생은 새 Item + 고정 Revision의 `derived_from`; 번호는 워크스페이스 카운터 원자 upsert; 쓰기 권한은 `knowledge.item.publish` | Decided(2026-11-02, owner 승인·코디네이터 세부, #1197), 개정 2026-12-08(#3808): 근거 포인터 종류 `attachment`(Item 자신의 파일 + 행, 발행 때 확인) |
 | [0110](0110-platform-feature-roles-and-scope.md) | 플랫폼 기능은 역할로 세 자리(직속·업무 흐름 `flow`·운영 콘솔)에 나눈다; VOC 공개 열람은 `voc.read_public` 시스템 단위 부여, 「플랫폼」 시스템 VOC는 로그인 전원 공개, Site·room은 #98 뒤; 업무 시스템은 `SpaceDef.feedbackTracking`과 빌드 산출물로 시스템을 스스로 등록하고 「플랫폼」 시스템을 늘 둔다; 화면 용어 `시스템`·`Task` | Decided(2026-11-03, 소유자, #1287–#1291) |
 | [0111](0111-log-knowledge-model-spec-is-the-source.md) | 로그 지식 허브: 모델 명세 Revision이 원본이고 SW 버전 차이는 «X부터» 추가 전용 변경점만, SW 순서 `release_order`, 명세 입력은 스트리밍·TSV txt·붙여넣기(첨부 아님), 모델 공통 후보→승인 흐름은 대체 | Decided(2026-11-04, 소유자, #1196) |
 | [0112](0112-catalog-joins-table-filter-model-analysis-bar-keeps-apply-once.md) | 지표 카탈로그는 표 필터 모델로 완전히 합치고(`status`·`domain` → 숨은 `filter` 키), 분석 조건 줄은 초안 + 적용 한 번을 지키며 적용된 조건·차트 좁히기만 같은 칩 줄 어휘로 보인다(`PageFilterBar` 추가형 opt-in); 버킷 값 표기 통일. 0105 보충 | Decided(2026-11-05, 사용자, #1218) |
@@ -130,7 +130,7 @@
 | [0116](0116-platform-api-tokens-personal-and-service.md) | 개인·서비스 API 토큰으로 기존 업무 API 호출, 고위험 동작은 세션 전용 | Decided(2026-11-07) |
 | [0117](0117-validation-request-queue-claim-lease-heartbeat.md) | 검증 요청 큐: pull 모델 claim·lease·heartbeat·멱등 결과, 서버가 실행 시간대 판단(개정 2: 규칙 결과 의견 축, 개정 3: claim이 실행 프로파일로 요청을 고름) | Decided(2026-11-07, 개정 2026-11-11·2026-12-02) |
 | [0118](0118-dynamic-hierarchy-navigation-sdk-piece.md) | 동적 계층 탐색: 메뉴 navTree + SDK HierarchyNav, 기본 drill·선택 tree, 본문 보류 | Decided(2026-11-07) |
-| [0119](0119-log-explorer-source-read-port-and-evidence-refs.md) | 로그 탐색: 서버 `SourceReadPort`로 원본을 요청 때 읽고 플랫폼에는 근거 위치 참조·조사 상태만 저장, 토큰 호출·내보내기 허용(scope 분리·예산·감사), 근거 위치 넘기기는 참조 전달 | Decided(2026-11-07) |
+| [0119](0119-log-explorer-source-read-port-and-evidence-refs.md) | 로그 탐색: 서버 `SourceReadPort`로 원본을 요청 때 읽고 플랫폼에는 근거 위치 참조·조사 상태만 저장, 토큰 호출·내보내기 허용(scope 분리·예산·감사), 근거 위치 넘기기는 참조 전달 | Decided(2026-11-07) — 결정 1·3은 사람 등록 항목에 사람이 올린 파일에 한해 0182가 개정(2026-12-08) |
 | [0120](0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md) | 테스트 Dataset·Baseline은 Round와 별도 ID, 회귀 실행은 검증 요청 큐를 요청 주체 확장으로 재사용(ADR-0117 개정 포함), Baseline 자동 갱신 금지 | Decided(2026-11-07) |
 | [0121](0121-ordered-interval-track-sdk-piece.md) | 시퀀스 보기는 도메인을 모르는 SDK 범용 조각 `OrderedIntervalTrack`(순서 축 기본, 열린 구간 표시) | Decided(2026-11-07) |
 | [0122](0122-rule-catalog-is-a-token-submitted-read-only-snapshot.md) | 규칙 카탈로그는 Validator가 토큰으로 보고한 읽기 전용 스냅샷(정의 본문 저장 금지), 연결은 선언/수동 구분, 명세 커버리지는 읽을 때 계산 | Decided(2026-11-08) |
@@ -152,7 +152,7 @@
 | [0137](0137-table-refresh-on-and-given-rows.md) | 표: `refreshOn`으로 쓰기 뒤 다시 읽기, `rows`로 가진 행 입력 | Decided(2026-11-11, lane sdk, 되돌릴 수 있음) — ADR-0054 다시 읽기 문장이 `refreshOn` 표에도 적용, #1672 |
 | [0138](0138-cross-site-guard-for-cookie-state-changing-requests.md) | 세션 쿠키 상태 변경 요청은 `Sec-Fetch-Site`가 `same-origin`이 아니면 거절 | Decided(2026-11-11, lane platform, 되돌릴 수 있음) — ADR-0071·0069 결정 4의 CSRF 문장을 고친다 |
 | [0139](0139-eqv-onboarding-storage-and-publish.md) | 서버 `eqv` Onboarding: alias 규칙·Type Dictionary·Mapping Version·Baseline·Binding의 저장과 게시 | Decided(2026-11-11, lane ev 코디네이터, 되돌릴 수 있음) — Scope 키는 Hub id, 게시는 한 트랜잭션, 구현 #1658 서버 |
-| [0140](0140-generic-file-upload-port.md) | 범용 파일 올리기는 선택 포트 `uploadFile`과 `POST /platform/files`, 저장은 첨부 모듈 재사용 | Decided(2026-11-11) |
+| [0140](0140-generic-file-upload-port.md) | 범용 파일 올리기는 선택 포트 `uploadFile`과 `POST /platform/files`, 저장은 첨부 모듈 재사용 | Decided(2026-11-11), 개정 2026-12-08(#3807): `data-file` 프로필(64 MiB, 해시, 별도 경로), 나눠 올리기는 64 MiB 초과부터 |
 | [0141](0141-in-house-assembly-in-separate-repository.md) | 사내 조립은 이 저장소 밖의 별도 저장소에서 한다(방향 채택, 전제 변경은 저장소 밖 조립 시험 통과 뒤 발효) | Decided(2026-11-11) |
 | [0142](0142-out-of-repo-menu-package-and-host-module-split.md) | 사내 메뉴는 «저장소 밖 메뉴 패키지», 자체 UI 제품은 호스트 모듈로 나눈다 | Decided(2026-11-11) |
 | [0143](0143-release-units-and-compatibility-train.md) | 릴리스 단위는 셋(SDK, Host·어댑터, 코어 서버 묶음), 호환은 «같은 열차 N, 롤백용 N-1»만 | Decided(2026-11-11) |
@@ -194,6 +194,7 @@
 | [0179](0179-share-snapshot-port.md) | 4,000자를 넘는 현재 조건 링크를 공유 스냅샷 포트로 발급하고 메뉴 접근은 Kernel이 확인 | Decided(2026-11-29, 소유자 결정, #1869) |
 | [0180](0180-address-bar-state-id.md) | 메뉴 주소창에 적용 조건의 상태 ID를 표시 | Decided(2026-11-30, 소유자 결정, #3366) |
 | [0181](0181-verification-item-decisions.md) | 플랫폼은 VF 검토 항목 결정의 정본을 보관하고, 작업자는 검토 묶음 적용과 재병합을 수행한다 | Decided(2026-12-03, 소유자 결정 ①–⑦, #3406) |
+| [0182](0182-person-attached-log-evidence-files.md) | 사람이 올린 로그 근거 파일은 항목의 읽기 권한을 따르고 열람마다 기록한다(0119 결정 1·3을 사람 등록 항목에 한해 개정) | Decided(2026-12-08, 소유자 결정, #3807) |
 
 새 ADR을 쓰면 이 표에 한 줄을 더한다.
 

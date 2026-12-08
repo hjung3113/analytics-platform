@@ -85,6 +85,7 @@ import {
   LOG_KNOWLEDGE_ROUTE_PREFIX,
   importRoutes as logKnowledgeImportRoutes,
   knowledgeLookup,
+  knowledgeItemAttachmentParent,
   logKnowledgeContribution,
   draftEvidenceIntake,
 } from './modules/log-knowledge/index.js';
@@ -95,6 +96,7 @@ import {
   createVfFollowupWorkerService,
   logLifecycleContribution,
   roundAttachmentParent,
+  issueAttachmentParent,
   workerRoutes,
   lifecycleEvidenceRead,
   lifecycleRoundRead,
@@ -410,8 +412,9 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   installCrossSiteGuard(app as unknown as FastifyInstance);
 
   // ── @fastify/multipart ─ PLAN-22 C3a ────────────────────────────────
-  // Global ceiling 32 MiB (POST /platform/files, #1741). Each multipart route passes its own, lower or equal
-  // `fileSize` per request: POST /attachments keeps its 25 MiB (D-06). Other routes still validate as JSON.
+  // Global ceiling: the largest upload profile (64 MiB, POST /platform/files/data-file, #3807). Each multipart route
+  // passes its own, lower or equal `fileSize` per request: POST /platform/files 32 MiB (#1741), POST /attachments
+  // 25 MiB (D-06). Other routes still validate as JSON.
   await app.register(multipart, {
     limits: {
       fileSize: MULTIPART_CEILING_BYTES,
@@ -742,6 +745,10 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
 
   // One Round attachment parent reader, shared by the Entity Links end check and the attachment download path (ADR-0123).
   const roundAttachmentParentReader = roundAttachmentParent({ db: dbHandle.db, checkService });
+  // The issue attachment parent reader (ADR-0182): the download path's judge for parent kind `validation_issue`; it also audits each read.
+  const issueAttachmentParentReader = issueAttachmentParent({ db: dbHandle.db, checkService });
+  // The 지식 Item file reader (#3808 f): the download path's judge for parent kind `knowledge_item`; it also audits each read.
+  const knowledgeItemAttachmentParentReader = knowledgeItemAttachmentParent({ db: dbHandle.db, checkService });
   // ── Entity Links module — Slice 4.1 issue #112 ────────────────────────────
   const entityLinksService = createEntityLinksService({
     reconcileFindingExecution,
@@ -1095,11 +1102,13 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       checkService,
       ruleCoverage,
       runnerPool: importApplyRunnerPool,
+      log: toJobLog(app.log),
       ...(opts.logKnowledgeImport?.applyBudgetMs !== undefined ? { applyBudgetMs: opts.logKnowledgeImport.applyBudgetMs } : {}),
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
     }),
     improvementItemsContribution({ db: dbHandle.db, checkService, notify, ...(scopeResolver ? { scopeResolver } : {}) }),
-    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage }),
+    // The issue file preview reads through the attachments service, built further down (called per request, never here).
+    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview: { previewAttachment: (input) => attachmentsService.previewAttachment(input) } }),
     logExplorerContribution(logExplorerDeps),
     logRulesContribution({ db: dbHandle.db, checkService, knowledgeLookup }),
     investigationContribution({
@@ -1378,7 +1387,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     vocReadService,
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
-    parents: [roundAttachmentParentReader],
+    parents: [roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader],
     log: { warn: (msg, meta) => app.log.warn(meta ?? {}, msg) },
   });
   // One admission for both upload routes: they buffer into the same memory budget (ATTACHMENT_UPLOAD_CONCURRENCY).

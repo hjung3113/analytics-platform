@@ -1,5 +1,5 @@
 import { filterRows, validateFilters, type ColumnFilter, type ColumnFilterSpec, type PageSort } from '@ap/contracts';
-import { defineMockAction, defineMockEndpoint, MockActionInvalid, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
+import { defineMockAction, defineMockEndpoint, MockActionInvalid, MOCK_PEOPLE, personRef, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
 import { datasetActions, datasetEndpoints, isUuid } from '../endpoints';
 import { AT, BASE, DRAFT, DS, REV, RUN, RUN2, SUITE, baselineDetail, baselineRows, comparison, datasetDetail, datasetRows, events, labels, revisionIdFor, runs, suite, suiteB, suiteDetail, suiteDetailB } from './datasets-fixtures';
 export { BASE, DRAFT, DS, REV, RUN, RUN2, SUITE } from './datasets-fixtures';
@@ -47,8 +47,8 @@ export const datasetActionsMock: readonly AnyMockAction[] = Object.entries(datas
       const b = baselineRows.find(b => b.id === input.id);
       if (!b || b.status !== 'draft') throw new MockActionInvalid([field('id', 'illegal_transition')]);
       baselineRows.filter(old => old.status === 'approved').forEach(old => { old.status = 'superseded'; old.version = String(Number(old.version) + 1); old.supersededAt = AT; });
-      b.status = 'approved'; b.version = String(Number(b.version) + 1); b.approvedBy = { id: actor, displayName: actor }; b.approvedAt = AT;
-      events[b.id]!.push({ id: crypto.randomUUID(), kind: 'approved', before: { status: 'draft' }, after: { status: 'approved' }, reason: String(input.reason), actor: { id: actor, displayName: actor }, selfApproved: b.author.id === actor, at: AT });
+      b.status = 'approved'; b.version = String(Number(b.version) + 1); b.approvedBy = personRef(MOCK_PEOPLE, actor); b.approvedAt = AT;
+      events[b.id]!.push({ id: crypto.randomUUID(), kind: 'approved', before: { status: 'draft' }, after: { status: 'approved' }, reason: String(input.reason), actor: personRef(MOCK_PEOPLE, actor), selfApproved: b.author.id === actor, at: AT });
       return { data: { version: b.version, supersededBaselineId: BASE, selfApproved: b.author.id === actor }, version: b.version };
     }
     if (name === 'suiteRun') {

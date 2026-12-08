@@ -20,6 +20,12 @@ export type VfDecisionSummary = {
   recordedAt: string;
 };
 
+/**
+ * #3809 e: the item's discussion-issue link state, as `logLifecycle.vfReviewItems` reports it: `visible` carries
+ * `validationIssueId`; `hidden` is a link to an issue the viewer cannot see (null id); `none` is no link.
+ */
+export type VfIssueLink = 'none' | 'visible' | 'hidden';
+
 export type VfQueueRowBase = {
   requestId: string;
   projectId: string;
@@ -36,6 +42,7 @@ export type VfQueueRowBase = {
   reviewState: VfReviewState;
   reason: string;
   applyState: VfApplyState;
+  issueLink: VfIssueLink;
   validationIssueId: string | null;
 };
 

@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
-import { looksSecret } from './result-payload.js';
+import { cleanText, oneLine } from '../../../lib/secret-text.js';
 
 export const OPINION_NOTE_MAX = 1000;
 export const OPINION_TEXT_MAX = 200;
@@ -49,11 +49,8 @@ export interface ParsedOpinionBody {
   opinions: ParsedOpinion[];
 }
 
-// eslint-disable-next-line no-control-regex -- the point: strip C0 / DEL / C1 controls
-const CONTROL_ANY = /[\u0000-\u001f\u007f-\u009f]/g;
 // eslint-disable-next-line no-control-regex -- a note keeps tab and line feed
 const CONTROL_KEEP_WS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
-const oneLine = (s: string): string => s.replace(CONTROL_ANY, '').trim();
 const multiLine = (s: string): string => s.replace(CONTROL_KEEP_WS, '').trim();
 const chars = (s: string): number => [...s].length;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -134,10 +131,10 @@ export function parseOpinionBody(raw: unknown, sampleRefs: ReadonlySet<string>, 
       return;
     }
     const d = r.data;
-    const itemKey = oneLine(d.itemKey);
+    const { text: itemKey, secret: itemKeySecret } = cleanText(d.itemKey);
     if (itemKey === '') add(['opinions', i, 'itemKey'], 'required');
     else if (chars(itemKey) > OPINION_TEXT_MAX) add(['opinions', i, 'itemKey'], 'too_long');
-    else if (looksSecret(itemKey) || looksSecret(d.itemKey)) add(['opinions', i, 'itemKey'], 'secret_detected');
+    else if (itemKeySecret) add(['opinions', i, 'itemKey'], 'secret_detected');
     else if (seenKeys.has(itemKey)) add(['opinions', i, 'itemKey'], 'duplicate');
     seenKeys.add(itemKey);
 
@@ -152,17 +149,17 @@ export function parseOpinionBody(raw: unknown, sampleRefs: ReadonlySet<string>, 
 
     let note: string | null = null;
     if (d.note !== undefined && d.note !== null) {
-      const n = multiLine(d.note);
+      const { text: n, secret } = cleanText(d.note, multiLine);
       if (chars(n) > OPINION_NOTE_MAX) add(['opinions', i, 'note'], 'too_long');
-      else if (looksSecret(n) || looksSecret(d.note)) add(['opinions', i, 'note'], 'secret_detected');
+      else if (secret) add(['opinions', i, 'note'], 'secret_detected');
       else if (n !== '') note = n;
     }
     const meta = (key: 'inputRevision' | 'producer'): string | null => {
       const v = d[key];
       if (v === undefined || v === null) return null;
-      const s = oneLine(v);
+      const { text: s, secret } = cleanText(v);
       if (chars(s) > OPINION_TEXT_MAX) add(['opinions', i, key], 'too_long');
-      else if (looksSecret(s) || looksSecret(v)) add(['opinions', i, key], 'secret_detected');
+      else if (secret) add(['opinions', i, key], 'secret_detected');
       return s === '' ? null : s;
     };
     const inputRevision = meta('inputRevision');

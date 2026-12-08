@@ -443,6 +443,7 @@ export const vocAttachments = vocSchema.table(
     name: text('name').notNull(),
     sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
     mimeType: text('mime_type').notNull(),
+    sha256: text('sha256'),
     // Migration 0012 (#22 / C2): renamed from storage_uri; opaque object
     // key shaped `{workspace_id}/{uuidv7}/{sanitized_filename}` per D-03.
     storageKey: text('storage_key').notNull().unique('voc_attachments_storage_key_unique'),
@@ -456,11 +457,13 @@ export const vocAttachments = vocSchema.table(
     // Migration 0012 (#22 / C2): populated by C3 link step; purge job (C4)
     // reclaims rows where linked_at IS NULL AND created_at < now() - 24h.
     linkedAt: timestamp('linked_at', { withTimezone: true }),
-    // Migration 0105 (#1451): attachment parent kind. `voc` rows keep voc_id / comment_id (kind 'voc');
-    // `validation_round` rows carry the round id in parent_id with voc_id / comment_id null. No FK: the parent
-    // lives in another module's schema and its registered resolver judges it. NULL = unlinked.
+    // VOC links use voc_id or comment_id. Validation round, issue and 지식 Item links use parent_id without an FK.
+    // Their parent belongs to another module, which owns authorization. Unlinked uploads leave all IDs NULL.
     parentKind: text('parent_kind'),
     parentId: uuid('parent_id'),
+    // Migration 0158 (#3807): the upload profile whose intake stored the row. Only a `data-file` row passed that
+    // profile's type and content judgment, so only it may become validation issue or 지식 Item evidence; never inferred from `sha256`.
+    intakeProfile: text('intake_profile').notNull().default('default'),
   },
   (t) => ({
     vocIdx: index('voc_attachments_voc_idx').on(t.vocId).where(sql`${t.vocId} IS NOT NULL`),
@@ -489,7 +492,17 @@ export const vocAttachments = vocSchema.table(
       sql`((${t.parentKind} is null and ${t.parentId} is null)
         or (${t.parentKind} = 'voc' and ${t.parentId} is null)
         or (${t.parentKind} = 'validation_round' and ${t.parentId} is not null
+            and ${t.vocId} is null and ${t.commentId} is null)
+        or (${t.parentKind} = 'validation_issue' and ${t.parentId} is not null
+            and ${t.vocId} is null and ${t.commentId} is null)
+        or (${t.parentKind} = 'knowledge_item' and ${t.parentId} is not null
             and ${t.vocId} is null and ${t.commentId} is null)) is true`,
+    ),
+    sha256Check: check('voc_attachments_sha256_check', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+    intakeProfileCheck: check('voc_attachments_intake_profile_check', sql`${t.intakeProfile} in ('default','data-file')`),
+    dataFileHashCheck: check(
+      'voc_attachments_data_file_sha256_check',
+      sql`${t.intakeProfile} <> 'data-file' or ${t.sha256} is not null`,
     ),
     parentIdx: index('voc_attachments_parent_idx')
       .on(t.parentKind, t.parentId)

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { GroupMember } from '@ap/contracts';
+import type { GroupMember, PeopleSearch } from '@ap/contracts';
 
-/** Async people lookup injected by the host (SavedViewStore.searchPeople shape). */
-export type PeopleSearch = (query: string, signal: AbortSignal) => Promise<readonly GroupMember[]>;
+/** Async people lookup injected by the host; the one definition lives in `@ap/contracts`. */
+export type { PeopleSearch };
 
 /**
  * Name with the affiliation that tells same-named people apart. When name and affiliation are both shared with

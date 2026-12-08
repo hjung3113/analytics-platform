@@ -20,15 +20,17 @@ export const VALIDATION_ISSUE_PERMISSIONS = [
   { permission: 'lifecycle:issue-link', capability: 'lifecycle.issue.link' },
   { permission: 'lifecycle:issue-triage', capability: 'lifecycle.issue.triage' },
 ] as const;
-const INVALIDATES = ['logLifecycle.validationIssues', 'logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueThread', 'logLifecycle.validationIssueHistory', 'logLifecycle.roundDiscussion'];
+const INVALIDATES = ['logLifecycle.validationIssues', 'logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity', 'logLifecycle.roundDiscussion'];
 const operations = {
   validationIssueRegister: 'create', validationIssueComment: 'commentIssue', validationIssueCorrect: 'correctField',
   validationIssueLinkOccurrence: 'linkOccurrence', validationIssueLinkEvidence: 'linkEvidence', roundDiscussionComment: 'commentRound',
+  validationIssueAttachFiles: 'attachFiles',
 } as const satisfies Record<string, ValidationIssueAction>;
 const inputKeys: Record<ValidationIssueAction, string[]> = {
   create: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'],
-  commentIssue: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId'], correctField: ['issueId', 'field', 'body', 'correctsEventId'],
+  commentIssue: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId', 'references'], correctField: ['issueId', 'field', 'body', 'correctsEventId'],
   linkOccurrence: ['issueId', 'roundId', 'attemptId', 'ruleResultId'], linkEvidence: ['occurrenceId', 'refs'], commentRound: ['roundId', 'body', 'correctsCommentId'],
+  attachFiles: ['issueId', 'attachmentIds'],
   changeState: ['issueId', 'toState', 'reason', 'assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId'],
 };
 /** Safe target lookup before the capability refusal, including replay: hidden ids are missing for every human. */
@@ -65,8 +67,10 @@ async function ownCorrection(tx: Tx, actor: PlatformActor, op: ValidationIssueAc
   }
 }
 
-const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
-function fieldErrors(e: unknown): never {
+/** A storage miss (`not_found.record`): the target is hidden or absent. */
+export const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
+/** Rethrows the storage service's `validation.failed` as the menu action's field errors; anything else as is. */
+export function fieldErrors(e: unknown): never {
   if (e instanceof HttpError && e.code === 'validation.failed' && e.detail && 'fields' in e.detail) {
     throw new MenuActionInvalidError(e.detail.fields.map(f => ({ path: f.path.map(String), code: f.code })));
   }

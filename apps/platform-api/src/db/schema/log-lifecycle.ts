@@ -20,6 +20,7 @@ import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFollow
 import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
 import { actors, workspaces } from './core.js';
+import { vocAttachments } from './voc.js';
 
 // Log lifecycle (#1444 node c, design docs/design/features/log-lifecycle/README.md §3, ADR-0117): the development
 // project of one model, its append-only history and its validation rounds. `model_id` / `software_id` are plain uuids
@@ -775,6 +776,59 @@ export const validationIssueEvents = logLifecycleSchema.table('validation_issue_
     pageIdx: index('validation_issue_event_page_idx').on(t.workspaceId, t.issueId, t.createdAt, t.id),
   }));
 
+// #3807 b (ADR-0182): the attach / delete record of a person-attached log evidence file of an issue. One `attached`
+// and at most one `deleted` event per file; a delete carries a reason (node h), an attach never does. Append-only.
+export const validationIssueAttachmentEvents = logLifecycleSchema.table('validation_issue_attachment_event', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
+    issueId: uuid('issue_id').notNull(),
+    attachmentId: uuid('attachment_id').notNull().references(() => vocAttachments.id),
+    action: text('action').notNull(),
+    reason: text('reason'),
+    actorId: uuid('actor_id').notNull().references(() => actors.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  }, (t) => ({
+    actionUq: unique('validation_issue_attachment_event_action_uq').on(t.attachmentId, t.action),
+    validation_issue_attachment_event_issue_fk: foreignKey({ name: 'validation_issue_attachment_event_issue_fk', columns: [t.workspaceId, t.issueId], foreignColumns: [validationIssues.workspaceId, validationIssues.id] }).onDelete('restrict'),
+    actionCheck: check('validation_issue_attachment_event_action_check', sql`${t.action} in ('attached','deleted')`),
+    reasonCheck: check('validation_issue_attachment_event_reason_check', sql`(${t.action} = 'deleted') = (${t.reason} is not null) and (${t.reason} is null or char_length(${t.reason}) between 1 and 500)`),
+    pageIdx: index('validation_issue_attachment_event_page_idx').on(t.workspaceId, t.issueId, t.createdAt, t.id),
+  }));
+
+/**
+ * The SQL bounds of a comment's row citations: the same values as `VALIDATION_ISSUE_ROW_REFERENCE_LIMITS`
+ * (`@ap/feature-shared`) and the preview contract's `ATTACHMENT_PREVIEW_DELIMITERS` / `ATTACHMENT_PREVIEW_SHEET_NAME_MAX`
+ * (`@ap/contract-schemas`); the schema bundle for drizzle-kit cannot load those packages, so
+ * `modules/log-lifecycle/__tests__/validation-issue-references.test.ts` pins these copies to them.
+ */
+export const COMMENT_REFERENCE_SQL = { perComment: 10, rowSpan: 1000, sheetMax: 128, delimiters: "('comma','tab','none')" } as const;
+// #3807 d: a comment's citations of row ranges in its issue's data files, written with the comment in one transaction
+// and append-only like it. `ordinal` keeps the order given (1-based). The service judges that each file is an active
+// file of the comment's issue with the stored hash; the table keeps the shape (bounds, exactly one of sheet / delimiter).
+export const validationIssueCommentReferences = logLifecycleSchema.table('validation_issue_comment_reference', {
+    workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
+    issueId: uuid('issue_id').notNull(),
+    commentId: uuid('comment_id').notNull(),
+    ordinal: integer('ordinal').notNull(),
+    attachmentId: uuid('attachment_id').notNull().references(() => vocAttachments.id),
+    sha256: text('sha256').notNull(),
+    sheet: text('sheet'),
+    rowFrom: integer('row_from').notNull(),
+    rowTo: integer('row_to').notNull(),
+    delimiter: text('delimiter'),
+  }, (t) => ({
+    pk: primaryKey({ name: 'validation_issue_comment_reference_pk', columns: [t.commentId, t.ordinal] }),
+    validation_issue_comment_reference_comment_fk: foreignKey({ name: 'validation_issue_comment_reference_comment_fk', columns: [t.workspaceId, t.issueId, t.commentId], foreignColumns: [validationIssueComments.workspaceId, validationIssueComments.issueId, validationIssueComments.id] }).onDelete('restrict'),
+    ordinalCheck: check('validation_issue_comment_reference_ordinal_check', sql`${t.ordinal} between 1 and ${sql.raw(String(COMMENT_REFERENCE_SQL.perComment))}`),
+    sha256Check: check('validation_issue_comment_reference_sha256_check', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+    rowsCheck: check('validation_issue_comment_reference_rows_check', sql`${t.rowFrom} >= 1 and ${t.rowTo} >= ${t.rowFrom} and ${t.rowTo} - ${t.rowFrom} + 1 <= ${sql.raw(String(COMMENT_REFERENCE_SQL.rowSpan))}`),
+    formatCheck: check('validation_issue_comment_reference_format_check', sql`(${t.sheet} is null) <> (${t.delimiter} is null)
+      and (${t.sheet} is null or char_length(${t.sheet}) between 1 and ${sql.raw(String(COMMENT_REFERENCE_SQL.sheetMax))})
+      and (${t.delimiter} is null or ${t.delimiter} in ${sql.raw(COMMENT_REFERENCE_SQL.delimiters)})`),
+    // The FK to voc_attachments is checked on every attachment row delete (the unlinked-upload purge); index its column.
+    attachmentIdx: index('validation_issue_comment_reference_attachment_idx').on(t.attachmentId),
+  }));
+
 // Same list and order as ISSUE_STATES in modules/log-lifecycle/domain/validation-issue-states.ts (drift test).
 const VALIDATION_ISSUE_STATES_SQL = "('reported','investigating','fix_requested','vendor_inquiry','on_hold','fix_verified','by_design','waived','dismissed')";
 // #1808 H3: append-only state transitions of a human validation issue. No status column on `validation_issue`: the
@@ -1069,4 +1123,29 @@ export const vfItemDecisionCurrent = logLifecycleSchema.table('vf_item_decision_
       vfItemDecisions.decisionVersion, vfItemDecisions.decisionId,
     ],
   }).onDelete('restrict'),
+}));
+
+// #3809 d: the 사람 등록 항목 (validation issue) that carries the discussion of one VF item. One link per item of a request,
+// stable across verdict revisions because `item_id` is stable within a request; insert-only (no unlink, no relink).
+// `item_id` takes the worker identifier grammar of `vfItemIdField` (vf_review_item has no SQL check of its own).
+export const vfItemIssueLinks = logLifecycleSchema.table('vf_item_issue_link', {
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
+  requestId: uuid('request_id').notNull(),
+  itemId: text('item_id').notNull(),
+  issueId: uuid('issue_id').notNull(),
+  linkerActorId: uuid('linker_actor_id').notNull().references(() => actors.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ name: 'vf_item_issue_link_pk', columns: [t.workspaceId, t.requestId, t.itemId] }),
+  requestFk: foreignKey({
+    name: 'vf_item_issue_link_request_fk',
+    columns: [t.workspaceId, t.requestId],
+    foreignColumns: [executionRequests.workspaceId, executionRequests.id],
+  }).onDelete('restrict'),
+  issueFk: foreignKey({
+    name: 'vf_item_issue_link_issue_fk',
+    columns: [t.workspaceId, t.issueId],
+    foreignColumns: [validationIssues.workspaceId, validationIssues.id],
+  }).onDelete('restrict'),
+  itemIdCheck: check('vf_item_issue_link_item_id_check', sql`char_length(${t.itemId}) between 1 and 200 and ${t.itemId} ~ '^[A-Za-z0-9][A-Za-z0-9._:-]*$'`),
 }));

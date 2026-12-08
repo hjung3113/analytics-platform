@@ -59,6 +59,7 @@ export function roundHandoffBlock(investigation: Investigation): ExplorerMessage
 type HandoffAnswer = ActionResult<HandoffResult>;
 function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFocus }: { investigation: Investigation; onOpenChange: (open: boolean) => void; onDone: (message: MessageRef) => void; onCloseAutoFocus: (event: Event) => void }) {
   const t = useMessages(EXPLORER_MESSAGES);
+  const { t: kt } = useI18n();
   const send = useMenuAction(evidenceHandoff);
   const [error, setError] = useState<MessageRef | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,7 +84,7 @@ function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFo
   return <AlertDialog open onOpenChange={open => { if (!open && !pending) onOpenChange(false); }}><AlertDialogContent onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }}><AlertDialogHeader><AlertDialogTitle>{t(refs.length === 1 ? 'roundHandoffTitleOne' : 'roundHandoffTitle', { count: refs.length })}</AlertDialogTitle><AlertDialogDescription className="break-keep">{t('roundHandoffDescription')}</AlertDialogDescription></AlertDialogHeader>
     <p className="break-keep text-xs text-text-secondary">{t('roundHandoffNote')}</p>
     {error && <p role="alert" className="break-keep text-sm text-text-danger-label">{t(error.key, error.params)}</p>}
-    <AlertDialogFooter><AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>{/* A plain button, not AlertDialogAction: a refusal keeps the dialog open. */}<Button disabled={pending} onClick={confirm}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : t('roundHandoffConfirm')}</Button></AlertDialogFooter>
+    <AlertDialogFooter><AlertDialogCancel disabled={pending}>{kt('cancel')}</AlertDialogCancel>{/* A plain button, not AlertDialogAction: a refusal keeps the dialog open. */}<Button disabled={pending} onClick={confirm}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : t('roundHandoffConfirm')}</Button></AlertDialogFooter>
   </AlertDialogContent></AlertDialog>;
 }
 export function BasketDrawer({ investigation, onClose, onVersion }: { investigation: Investigation; onClose: () => void; onVersion: (version: string) => void }) {
@@ -251,17 +252,18 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
 /** No export adapter exists yet. Keep the confirmed range/limit dialog and an honest disabled reason; never bypass PlatformAdapter. */
 export function ExportDialog({ open, onOpenChange, set, querySummary, onCloseAutoFocus }: { onCloseAutoFocus?: (event: Event) => void; open: boolean; onOpenChange: (open: boolean) => void; set: SampleSet; querySummary: string }) {
   const t = useMessages(EXPLORER_MESSAGES);
+  const { t: kt } = useI18n();
   const [rows, setRows] = useState('200');
   const [format, setFormat] = useState('csv');
   const range = exportRange(Number(rows));
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={t('close')} onCloseAutoFocus={onCloseAutoFocus}><DialogHeader><DialogTitle>{t('exportTitle')}</DialogTitle><DialogDescription>{t('exportDescription')}</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={kt('close')} onCloseAutoFocus={onCloseAutoFocus}><DialogHeader><DialogTitle>{t('exportTitle')}</DialogTitle><DialogDescription>{t('exportDescription')}</DialogDescription></DialogHeader>
     <div className="flex flex-col gap-3 break-keep text-sm"><p>{[...set.files].sort((a, b) => a.order - b.order).map(f => f.fileRef).join(' → ')}</p><p>{querySummary}</p>
       <Label htmlFor="explorer-export-rows">{t('exportRowsLabel')}</Label><Input id="explorer-export-rows" type="number" min={1} max={10000} value={rows} onChange={e => setRows(e.target.value)} aria-invalid={!range} />
       {!range && <p role="alert">{t('exportRowsError')}</p>}
       <Label htmlFor="explorer-export-format">{t('exportFormatLabel')}</Label><Select value={format} onValueChange={setFormat}><SelectTrigger id="explorer-export-format"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="csv">CSV</SelectItem><SelectItem value="jsonl">JSONL</SelectItem></SelectGroup></SelectContent></Select>
       <p className="text-xs text-text-secondary">{t('exportLimits')}</p>
       <p id="explorer-export-reason" className="text-xs text-text-secondary">{t('exportAdapterUnsupported')}</p>
-    </div><DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{t('close')}</Button><Button disabled aria-describedby="explorer-export-reason">{t('exportButton')}</Button></DialogFooter>
+    </div><DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{kt('close')}</Button><Button disabled aria-describedby="explorer-export-reason">{t('exportButton')}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
 
@@ -339,7 +341,7 @@ export function SampleDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; onOpenChange: (open: boolean) => void; identity: string }) {
   const create = useMenuAction(investigationCreate);
   const { can, navigate, linkTo } = usePlatform();
-  const { lang } = useI18n();
+  const { lang, t: kt } = useI18n();
   const t = useMessages(EXPLORER_MESSAGES);
   const recentIdentity = identity;
   const [recentState, dispatchRecent] = useReducer(recentSourcesReducer, { identity: recentIdentity, page: 0, rows: [], loaded: 0, status: 'idle', processedPage: null, responseKey: null });
@@ -463,7 +465,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   }
   const fileErrorKeys = Object.keys(fieldErrors).filter(key => key.startsWith('file:'));
   const filesDescribedBy = [fieldErrors.files ? 'explorer-files-error' : '', ...fileErrorKeys.map(key => `explorer-files-line-${key.split(':')[1]}-${key.split(':')[2]}-error`)].filter(Boolean).join(' ') || undefined;
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{t('createInvestigation')}</DialogTitle><DialogDescription>{t('createInvestigationDescription')}</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={kt('close')}><DialogHeader><DialogTitle>{t('createInvestigation')}</DialogTitle><DialogDescription>{t('createInvestigationDescription')}</DialogDescription></DialogHeader>
     <section aria-labelledby="explorer-recent-heading" className="grid gap-2">
       <h3 id="explorer-recent-heading" className="text-sm font-semibold">{t('recentSources')}</h3>
       {recentLoading && <p role="status" className="text-xs text-text-secondary">{t('recentSourcesLoading')}</p>}
@@ -486,6 +488,6 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     {fieldErrors.files && <p id="explorer-files-error" className="text-xs text-text-danger-label">{t(fieldErrors.files.key, fieldErrors.files.params)}</p>}
     {fileErrorKeys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(key => { const [, line, field] = key.split(':'); const ref = fieldErrors[key]!; return <p key={key} id={`explorer-files-line-${line}-${field}-error`} className="text-xs text-text-danger-label">{t('sampleFileLineError', { line, field: t(field === 'fileRef' ? 'fieldFileRef' : 'fieldSha256'), message: t(ref.key, ref.params) })}</p>; })}
     {error && <p role="alert" className="text-sm">{t(error.key, error.params)}</p>}{!can(investigationCreate.permission) && <p className="text-xs text-text-secondary">{t('roundInvestigationPermission')}</p>}
-    <DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{t('cancel')}</Button><Button disabled={create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
+    <DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{kt('cancel')}</Button><Button disabled={create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

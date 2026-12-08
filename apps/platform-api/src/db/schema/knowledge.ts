@@ -18,6 +18,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { actors, workspaces } from './core.js';
+import { vocAttachments } from './voc.js';
 
 // Log knowledge hub catalog (ADR-0107, #1193): tables 1–6 of design v0.6 §5.2. `code` keeps the
 // typed original; `code_key` is the module-computed comparison key (`toCodeKey`). Rows are never
@@ -442,7 +443,7 @@ export const itemRevisionEvidence = knowledgeSchema.table(
     ordinalCheck: check('item_revision_evidence_ordinal_check', sql`${t.ordinal} >= 1`),
     kindCheck: check(
       'item_revision_evidence_source_kind_check',
-      sql`${t.sourceKind} in ('log_file','spec','image','validation_run','other')`,
+      sql`${t.sourceKind} in ('log_file','spec','image','validation_run','other','attachment')`,
     ),
     sourceCheck: check(
       'item_revision_evidence_source_check',
@@ -495,6 +496,71 @@ export const itemAssessmentEvents = knowledgeSchema.table(
       'item_assessment_event_rationale_check',
       sql`char_length(${t.rationale}) between 1 and 2000 and btrim(${t.rationale}) <> ''`,
     ),
+  }),
+);
+
+export const itemComments = knowledgeSchema.table(
+  'item_comment',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    itemId: uuid('item_id').notNull(),
+    authorActorId: uuid('author_actor_id')
+      .notNull()
+      .references(() => actors.id),
+    body: text('body').notNull(),
+    bodyRichContent: jsonb('body_rich_content').notNull(),
+    correctsCommentId: uuid('corrects_comment_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({
+    targetUq: unique('item_comment_target_uq').on(t.workspaceId, t.itemId, t.authorActorId, t.id),
+    itemFk: foreignKey({
+      name: 'item_comment_item_fk',
+      columns: [t.workspaceId, t.itemId],
+      foreignColumns: [knowledgeItems.workspaceId, knowledgeItems.id],
+    }).onDelete('restrict'),
+    correctionFk: foreignKey({
+      name: 'item_comment_correction_fk',
+      columns: [t.workspaceId, t.itemId, t.authorActorId, t.correctsCommentId],
+      foreignColumns: [t.workspaceId, t.itemId, t.authorActorId, t.id],
+    }).onDelete('restrict'),
+    bodyCheck: check('item_comment_body_check', sql`char_length(${t.body}) between 1 and 4000`),
+    selfCheck: check('item_comment_self_check', sql`${t.correctsCommentId} <> ${t.id}`),
+    pageIdx: index('item_comment_page_idx').on(t.workspaceId, t.itemId, t.createdAt, t.id),
+  }),
+);
+
+// #3808 f: the attach record of a 지식 Item file (an attachment with parent kind `knowledge_item`). One `attached` event
+// per file; the runtime role only inserts. No `deleted` arm yet: deleting an Item file is not built.
+export const itemAttachmentEvents = knowledgeSchema.table(
+  'item_attachment_event',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    itemId: uuid('item_id').notNull(),
+    attachmentId: uuid('attachment_id')
+      .notNull()
+      .references(() => vocAttachments.id),
+    action: text('action').notNull(),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => actors.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({
+    actionUq: unique('item_attachment_event_action_uq').on(t.attachmentId, t.action),
+    itemFk: foreignKey({
+      name: 'item_attachment_event_item_fk',
+      columns: [t.workspaceId, t.itemId],
+      foreignColumns: [knowledgeItems.workspaceId, knowledgeItems.id],
+    }).onDelete('restrict'),
+    actionCheck: check('item_attachment_event_action_check', sql`${t.action} in ('attached')`),
+    pageIdx: index('item_attachment_event_page_idx').on(t.workspaceId, t.itemId, t.createdAt, t.id),
   }),
 );
 
@@ -1436,6 +1502,7 @@ export const searchOutbox = knowledgeSchema.table(
     workspaceId: uuid('workspace_id').notNull(),
     itemId: uuid('item_id').notNull(),
     reason: text('reason').notNull(),
+    backfillGeneration: integer('backfill_generation'),
     state: text('state').notNull().default('pending'),
     attemptCount: integer('attempt_count').notNull().default(0),
     availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),

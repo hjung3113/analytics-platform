@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./mock": "./src/mock/index.ts",
+    "./vf-item-slot": "./src/vf-item-slot.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {

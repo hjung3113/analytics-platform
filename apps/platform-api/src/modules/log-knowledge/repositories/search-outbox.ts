@@ -19,15 +19,25 @@ export const ENQUEUE_BATCH = 1000;
 
 /** Notifies these Items (any state). Coalescing UPDATE locks the pending row through the source commit:
  * a drain skips it until then, or, if the drain claimed first, this INSERT waits and creates a fresh pending row after it finishes.
- * `available_at` is the request marker; no source payload or additional column is needed. */
-export async function enqueueItems(tx: Tx, workspaceId: string, itemIds: readonly string[], reason: OutboxReason): Promise<void> {
+ * The latest backfill generation survives coalescing with a single-Item notification. */
+export async function enqueueItems(
+  tx: Tx,
+  workspaceId: string,
+  itemIds: readonly string[],
+  reason: OutboxReason,
+  backfillGenerations?: ReadonlyMap<string, number>,
+): Promise<void> {
   // One global ascending Item id order (across batches and inside each INSERT) so two concurrent writers lock pending rows in the same order and cannot deadlock.
   for (const batch of chunk([...new Set(itemIds)].sort(), ENQUEUE_BATCH)) {
+    const generations = batch.map((id) => backfillGenerations?.get(id) ?? null);
     await tx.execute(sql`
-      INSERT INTO knowledge.search_outbox (workspace_id, item_id, reason)
-      SELECT ${workspaceId}::uuid, i, ${reason} FROM unnest(${uuidArray(batch)}) AS i ORDER BY i
+      INSERT INTO knowledge.search_outbox AS pending (workspace_id, item_id, reason, backfill_generation)
+      SELECT ${workspaceId}::uuid, item_id, ${reason}, generation
+      FROM unnest(${uuidArray(batch)}, ${sql.param(generations)}::int[]) AS input(item_id, generation)
+      ORDER BY item_id
       ON CONFLICT (workspace_id, item_id) WHERE state = 'pending'
-      DO UPDATE SET available_at = EXCLUDED.available_at, updated_at = now()`);
+      DO UPDATE SET available_at = EXCLUDED.available_at, updated_at = now(),
+        backfill_generation = greatest(pending.backfill_generation, EXCLUDED.backfill_generation)`);
   }
 }
 

@@ -135,6 +135,7 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
             actor,
             authorize,
             config: { budgetMs: deps.applyBudgetMs ?? IMPORT_APPLY_BUDGET_MS, busyOnNoConnection: true, ...(deps.applyHooks ? { hooks: deps.applyHooks } : {}) },
+            ...(deps.log ? { log: deps.log } : {}),
           },
           (input.jobId as string).toLowerCase(),
           input.expectedPlanVersion as number,

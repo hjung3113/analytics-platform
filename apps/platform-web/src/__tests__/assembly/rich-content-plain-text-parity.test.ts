@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
-// `richContentPlainText` exists twice by rule (FO ADR-0016: `@ap/ui` must not import
-// `@ap/feature-shared`), and the composer's counter and the server's length rule
+// The UI keeps its own `richContentPlainText` at the package boundary. Its
+// composer counter and the server's length rule
 // must count the same text (#3763). This loads both source copies, as the
 // allowlist parity test next to it does, runs both over the shared fixtures, and
 // holds the two executable bodies identical so a change outside the fixtures
@@ -15,7 +15,9 @@ import { describe, expect, it } from 'vitest';
 
 const RICH_CONTENT_ROOT = '../../../../../packages/';
 const UI_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/ui/src/rich-content/plain-text.ts`, import.meta.url);
-const FEATURE_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}feature/shared/src/rich-content/plain-text.ts`, import.meta.url);
+const CONTRACT_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/contracts/src/rich-content/plain-text.ts`, import.meta.url);
+const UI_COMMENT_LIMIT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/ui/src/rich-content/comment-limit.ts`, import.meta.url);
+const CONTRACT_COMMENT_LIMIT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/contracts/src/rich-content/comment-limit.ts`, import.meta.url);
 const UI_FIXTURES_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/ui/src/rich-content/fixtures-local.ts`, import.meta.url);
 const FEATURE_FIXTURES_SOURCE = new URL(`${RICH_CONTENT_ROOT}feature/shared/src/rich-content/fixtures.ts`, import.meta.url);
 
@@ -47,17 +49,17 @@ async function loadTypeScriptSource<T>(sourceUrl: URL): Promise<T> {
   return await import(moduleUrl) as T;
 }
 
-describe('richContentPlainText parity between @ap/ui and @ap/feature-shared', () => {
+describe('richContentPlainText parity between @ap/ui and @ap/contracts', () => {
   it('gives the same text on both sides for every shared fixture', async () => {
     const [uiDerive, featureDerive] = await Promise.all([
       loadTypeScriptSource<{ richContentPlainText: DerivePlainText }>(UI_PLAIN_TEXT_SOURCE),
-      loadTypeScriptSource<{ richContentPlainText: DerivePlainText }>(FEATURE_PLAIN_TEXT_SOURCE),
+      loadTypeScriptSource<{ richContentPlainText: DerivePlainText }>(CONTRACT_PLAIN_TEXT_SOURCE),
     ]);
     const { PLAIN_TEXT_FIXTURES } = await loadTypeScriptSource<FeatureFixturesModule>(FEATURE_FIXTURES_SOURCE);
     expect(PLAIN_TEXT_FIXTURES.length).toBeGreaterThan(0);
 
     for (const [index, { doc, text }] of PLAIN_TEXT_FIXTURES.entries()) {
-      expect(featureDerive.richContentPlainText(doc as never), `feature-shared fixture ${index}`).toBe(text);
+      expect(featureDerive.richContentPlainText(doc as never), `contracts fixture ${index}`).toBe(text);
       expect(uiDerive.richContentPlainText(doc as never), `@ap/ui fixture ${index}`).toBe(text);
     }
   });
@@ -73,8 +75,18 @@ describe('richContentPlainText parity between @ap/ui and @ap/feature-shared', ()
   it('keeps the executable code of both copies identical', async () => {
     const [uiCode, featureCode] = await Promise.all([
       transformTypeScriptSource(UI_PLAIN_TEXT_SOURCE),
-      transformTypeScriptSource(FEATURE_PLAIN_TEXT_SOURCE),
+      transformTypeScriptSource(CONTRACT_PLAIN_TEXT_SOURCE),
     ]);
     expect(uiCode).toBe(featureCode);
+  });
+
+  it('keeps one comment length limit in both copies (#3808)', async () => {
+    const [uiCode, contractCode] = await Promise.all([
+      transformTypeScriptSource(UI_COMMENT_LIMIT_SOURCE),
+      transformTypeScriptSource(CONTRACT_COMMENT_LIMIT_SOURCE),
+    ]);
+    expect(uiCode).toBe(contractCode);
+    const { COMMENT_BODY_MAX } = await loadTypeScriptSource<{ COMMENT_BODY_MAX: number }>(UI_COMMENT_LIMIT_SOURCE);
+    expect(COMMENT_BODY_MAX).toBe(4000);
   });
 });

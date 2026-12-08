@@ -1,15 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, ChevronDown, ChevronRight, Users, type LucideIcon } from 'lucide-react';
 import type { MenuView } from '@ap/contracts';
-import { PlatformLink, useI18n, useMessages } from '@ap/kernel';
+import { PlatformLink, useActorLabels, useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatform, useMyMenus } from '@ap/kernel/host';
 import { Button, cn, navRowVariants, useIsTruncated } from '@ap/ui';
 import { SHELL_MESSAGES } from '../messages';
-import { lookupPeopleNames } from '../saved-view/lookupPeopleNames';
 import { useSavedViewPickWarning } from '../saved-view/useSavedViewPickWarning';
 import { SIDEBAR_GROUP_TITLE } from './SidebarHierarchy';
 
-type Item = { view: MenuView; owner?: string };
+const NO_VIEWS: readonly MenuView[] = [];
 
 export function MyMenusSection() {
   const { savedViewStore: store, session, revision, user, scope, adapter, canOpen, route, registry, resolveLink, reportShellError, toast } = useHostPlatform();
@@ -18,20 +17,16 @@ export function MyMenusSection() {
   const reporter = useRef(reportShellError);
   useLayoutEffect(() => { reporter.current = reportShellError; }, [reportShellError]);
   const pickFailed = useSavedViewPickWarning(toast);
-  const [result, setResult] = useState<{ owner: typeof owner; items: Item[] }>();
+  const [result, setResult] = useState<{ owner: typeof owner; views: readonly MenuView[] }>();
   useEffect(() => {
-    const { store, userId, adapter, canOpen } = owner;
+    const { store, userId, canOpen } = owner;
     if (!store?.listMyMenus) return;
     const controller = new AbortController();
     const load = async () => {
       const entries = await store.listMyMenus?.(userId) ?? [];
       if (controller.signal.aborted) return;
       const views = entries.flatMap(({ view, capabilities }) => view.kind === 'menu-view' && capabilities.canView && canOpen(view.menuId) ? [view] : []);
-      const ids = [...new Set(views.map(view => view.ownerId).filter(id => id !== userId))];
-      const names = await lookupPeopleNames(adapter, ids, controller.signal);
-      if (!controller.signal.aborted) setResult({ owner, items: views.map(view => ({
-        view, owner: view.ownerId === userId ? undefined : names.get(view.ownerId) ?? view.ownerId,
-      })) });
+      setResult({ owner, views });
     };
     void load().catch(error => {
       // Hide just this section if its list cannot be read.
@@ -45,7 +40,11 @@ export function MyMenusSection() {
 
   const m = useMessages(SHELL_MESSAGES);
   const { tx } = useI18n();
-  const rows = result?.owner === owner ? result.items.flatMap(({ view, owner }) => {
+  const views = result?.owner === owner ? result.views : NO_VIEWS;
+  // Owners of shared views are labelled by the Kernel rule, as on every screen (looked-up name, else «사용자 <id>»).
+  const ownerLabel = useActorLabels(useMemo(() => [...new Set(views.map(view => view.ownerId).filter(id => id !== user.id))], [views, user.id]));
+  const rows = views.flatMap(view => {
+    const owner = view.ownerId === user.id ? undefined : ownerLabel(view.ownerId);
     const menu = registry.menuById(view.menuId);
     const params = route?.menu.id === view.menuId ? route.params : undefined;
     // A view stores a menu ID; another parameterized path needs its own destination parameters.
@@ -53,7 +52,7 @@ export function MyMenusSection() {
     const target = resolveLink(view.menuId, { params });
     if (!target.allowed || target.href === null) return [];
     return [{ view, owner, href: target.href, Icon: menu.icon, source: tx(menu.label) }];
-  }) : [];
+  });
   if (!open || rows.length === 0) return null;
   const owned = rows.filter(row => row.owner === undefined);
   const shared = rows.filter(row => row.owner !== undefined);
@@ -68,7 +67,9 @@ export function MyMenusSection() {
   </section>;
 }
 
-type Row = Item & {
+type Row = {
+  view: MenuView;
+  owner?: string;
   href: string;
   Icon: LucideIcon;
   source: string;

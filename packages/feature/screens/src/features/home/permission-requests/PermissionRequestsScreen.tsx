@@ -46,14 +46,17 @@ import { managedSystemLabels } from '../../../lib/format/managed-system-label';
 import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
 import {
   CAPABILITIES,
-  type Capability,
   type MinePermissionRequestRow,
   OPEN_PERMISSION_REQUEST_STATUSES,
   PERMISSION_BATCH_MAX_ITEMS,
   grantOpensScreensFor,
   ROLE_LEVEL_VALUES,
   type RoleLevel,
-  isDeclaredCapabilityId,
+  isCapability,
+  isOrdinarilyRequestable,
+  isTokenOnlyCapability,
+  managedSystemScopeOf,
+  roleLevelMayHold,
 } from '@ap/feature-shared';
 import {
   Button,
@@ -71,42 +74,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
-// `workspace.admin` is never ordinarily requestable (supported-scope policy); `validation.catalog.report` is token-only
-// (a human session can never use it, so it is not offered); the server decides the rest.
-const REQUESTABLE_CAPABILITIES = CAPABILITIES.filter(
-  (c) => c !== 'scope.read' && c !== 'workspace.admin' && c !== 'validation.catalog.report',
-);
-// `workspace.read` and the log knowledge catalog capabilities take no Managed System; `survey.export` takes one or the whole workspace; the others need one.
-const NO_MANAGED_SYSTEM: ReadonlySet<string> = new Set<Capability>([
-  'workspace.read',
-  'knowledge.catalog.manage',
-  'knowledge.catalog.import',
-  'knowledge.item.publish',
-  'knowledge.spec.publish',
-  'improvement.manage',
-  'lifecycle.project.manage',
-  'lifecycle.round.manage',
-  'lifecycle.gate.decide',
-  'lifecycle.item.decide',
-  'lifecycle.followup.request',
-  'knowledge.draft.create',
-  'explorer.source.read',
-  'explorer.export',
-  'explorer.investigate',
-  'explorer.handoff',
-  'dataset.manage',
-  'dataset.baseline.approve',
-  'dataset.suite.run',
-  'knowledge.access.manage',
-  'eqv.view',
-  'eqv.layout.edit',
-  'eqv.layout.publish',
-  'eqv.rules.edit',
-  'eqv.dictionary.global_edit',
-  'eqv.mapping.publish',
-  'eqv.window.import',
-]);
-const OPTIONAL_MANAGED_SYSTEM: ReadonlySet<string> = new Set<Capability>(['survey.export']);
+// What may be requested, by whom, and which capabilities take a Managed System come from the declarations the server's
+// supported-scope policy reads (#3837). A token-only capability is not offered: a human session can never use it.
+const REQUESTABLE_CAPABILITIES = CAPABILITIES.filter((c) => isOrdinarilyRequestable(c) && !isTokenOnlyCapability(c));
+const managedSystemScope = (capability: string) => (isCapability(capability) ? (managedSystemScopeOf(capability) ?? 'none') : 'none');
 const WORKSPACE_WIDE = '__workspace__';
 const REASON_MAX = 2000;
 const SKELETON_KEYS = ['skeleton-0', 'skeleton-1', 'skeleton-2'];
@@ -178,21 +149,23 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   // capability is granted workspace-wide only, so it never asks for a Managed System.
   const declared = useDeclaredCapabilities();
   const requestableDeclared = declared.filter((item) => item.requestable);
-  const requestable: string[] = [...REQUESTABLE_CAPABILITIES, ...requestableDeclared.map(item => item.id)];
+  // Until the reader's Role Level is known every requestable capability is listed; the server still decides.
+  const requestablePlatform = REQUESTABLE_CAPABILITIES.filter(capability => !isRoleLevel(roleLevel) || roleLevelMayHold(capability, roleLevel));
+  const requestable: string[] = [...requestablePlatform, ...requestableDeclared.map(item => item.id)];
   const capabilities = chosenCapabilities ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
   const showFindingRoleNote = !isScope && capabilities.some(requiresScreenRole);
-  const takesManagedSystem = (capability: string) => !NO_MANAGED_SYSTEM.has(capability) && !isDeclaredCapabilityId(capability);
+  const takesManagedSystem = (capability: string) => managedSystemScope(capability) !== 'none';
   // Held exclusions must not erase the group's chosen target or hide its control.
   const systemCapabilities = (origin?.capabilities ?? capabilities).filter(takesManagedSystem);
   const showManagedSystem = !isScope && systemCapabilities.length > 0;
-  const managedSystemOptional = systemCapabilities.every(capability => OPTIONAL_MANAGED_SYSTEM.has(capability));
+  const managedSystemOptional = systemCapabilities.every(capability => managedSystemScope(capability) === 'optional');
   const overLimit = !isScope && capabilities.length > PERMISSION_BATCH_MAX_ITEMS;
   const activeSystems = (managedSystems.data?.items ?? []).filter((ms) => ms.archived_at === null);
   const systemLabels = managedSystemLabels(activeSystems);
   const initialSystem = managedSystems.isSuccess ? activeSystems.find(ms => ms.id === initialManagedSystemId) : undefined;
   const defaultManagedSystemId = showManagedSystem && managedSystemOptional ? WORKSPACE_WIDE : '';
   const managedSystemId = chosenManagedSystemId ?? initialSystem?.id ?? defaultManagedSystemId;
-  const requiresSelectedSystem = !isScope && capabilities.some(capability => takesManagedSystem(capability) && !OPTIONAL_MANAGED_SYSTEM.has(capability));
+  const requiresSelectedSystem = !isScope && capabilities.some(capability => managedSystemScope(capability) === 'required');
   const systemMissing = requiresSelectedSystem && (managedSystemId === '' || managedSystemId === WORKSPACE_WIDE);
   const noSystemsAvailable =
     requiresSelectedSystem && activeSystems.length === 0;
@@ -309,8 +282,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     setCapabilityError(null);
     setSystemError(null);
     const nextSystemCapabilities = next.filter(takesManagedSystem);
-    if (nextSystemCapabilities.length > 0 && nextSystemCapabilities.every(capability => OPTIONAL_MANAGED_SYSTEM.has(capability)) && managedSystemId === '') setManagedSystemId(WORKSPACE_WIDE);
-    else if (nextSystemCapabilities.some(capability => !OPTIONAL_MANAGED_SYSTEM.has(capability)) && managedSystemId === WORKSPACE_WIDE) setManagedSystemId('');
+    if (nextSystemCapabilities.length > 0 && nextSystemCapabilities.every(capability => managedSystemScope(capability) === 'optional') && managedSystemId === '') setManagedSystemId(WORKSPACE_WIDE);
+    else if (nextSystemCapabilities.some(capability => managedSystemScope(capability) !== 'optional') && managedSystemId === WORKSPACE_WIDE) setManagedSystemId('');
   };
 
   return (
@@ -399,7 +372,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
                 aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
                 value={capabilities} onChange={next => { if (!mutation.isPending) { setSelectionVersion(version => version + 1); setOrigin(null); onCapabilityChange(next); } }}
                 groups={groupPermissionItems([
-                  ...REQUESTABLE_CAPABILITIES.map(capability => {
+                  ...requestablePlatform.map(capability => {
                     const item = permissionSelectionItem(capability);
                     return requiresScreenRole(capability)
                       ? { ...item, capability, description: `${item.description} ${COPY.findingRoleRequired}` }

@@ -60,6 +60,8 @@ const PRESETS: Record<string, Linter.Config[]> = {
   'platform/voc': featureBridgeMenuPreset,
   'menus/log-dev/log-models': featureBridgeMenuPreset,
   'menus/log-dev/log-analysis': menu,
+  'menus/log-dev/log-cross': menu,
+  'menus/log-dev/log-my-work': menu,
   'menus/tools/topview-studio': eqvMenu,
   'menus/tools/topview': eqvMenu,
   'apps/platform-web': app,
@@ -851,6 +853,21 @@ rows.push(
   { file: 'apps/platform-web/src/main.tsx', code: `import { x } from '@ap/menu-log-knowledge/src/model-topview-slot';`, rule: 'no-restricted-imports' },
   { file: 'menus/log-dev/log-models/src/pages/LifecyclePage.tsx', code: `import { setModelTopView } from '@ap/menu-log-knowledge/model-topview-slot';`, rule: 'no-restricted-imports' },
   { file: 'menus/log-dev/log-models/src/pages/LifecyclePage.tsx', code: `import { ModelTopView } from '@ap/menu-topview/model-topview';`, rule: 'no-restricted-imports' },
+);
+// The queue VF item view (#3809): the app joins menu-log-models's view to the two queue slots in main.tsx only (the third ADR-0128 join).
+rows.push(
+  { file: 'apps/platform-web/src/main.tsx', code: `import { VfItemView } from '@ap/menu-log-models/vf-item-view';`, rule: '' },
+  { file: 'apps/platform-web/src/main.tsx', code: `import { setVfItemView } from '@ap/menu-log-cross/vf-item-slot';`, rule: '' },
+  { file: 'apps/platform-web/src/main.tsx', code: `import { setVfItemView } from '@ap/menu-log-my-work/vf-item-slot';`, rule: '' },
+  { file: 'apps/platform-web/src/slots.ts', code: `import { VfItemView } from '@ap/menu-log-models/vf-item-view';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/slots.ts', code: `import { setVfItemView } from '@ap/menu-log-cross/vf-item-slot';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/slots.ts', code: `import { setVfItemView } from '@ap/menu-log-my-work/vf-item-slot';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/main.tsx', code: `import { x } from '@ap/menu-log-cross/src/vf-item-slot';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/main.tsx', code: `import { x } from '@ap/menu-log-my-work/src/vf-item-slot';`, rule: 'no-restricted-imports' },
+  { file: 'menus/log-dev/log-models/src/pages/LifecyclePage.tsx', code: `import { setVfItemView } from '@ap/menu-log-cross/vf-item-slot';`, rule: 'no-restricted-imports' },
+  { file: 'menus/log-dev/log-cross/src/pages/DefectsPage.tsx', code: `import { VfItemView } from '@ap/menu-log-models/vf-item-view';`, rule: 'no-restricted-imports' },
+  { file: 'menus/log-dev/log-my-work/src/pages/MyQueuePage.tsx', code: `import { VfItemView } from '@ap/menu-log-models/vf-item-view';`, rule: 'no-restricted-imports' },
+  { file: 'menus/log-dev/log-my-work/src/pages/MyQueuePage.tsx', code: `import { setVfItemView } from '@ap/menu-log-cross/vf-item-slot';`, rule: 'no-restricted-imports' },
 );
 // The home 내 할 일 slot is main.tsx-only too (#657); `src/slots.ts` receives the value as a parameter.
 rows.push(

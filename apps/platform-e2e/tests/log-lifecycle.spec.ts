@@ -72,6 +72,29 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     }
   });
 
+  test('Round item renders a persisted bold activity comment', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(roundPath);
+    const issues = page.getByRole('region', { name: '사람 등록 항목' });
+    await issues.getByRole('button', { name: '종료 이벤트 순서 확인 필요' }).click();
+    const drawer = page.getByRole('dialog', { name: /VI-\d+.*종료 이벤트 순서 확인 필요/ });
+    await expect(drawer.getByRole('heading', { name: '속성' })).toBeVisible();
+    const activity = drawer.getByRole('region', { name: '대화', exact: true });
+    await expect(activity.getByRole('radiogroup').getByRole('radio')).toHaveText(['전체', '댓글', '이력', '첨부']);
+    const editor = activity.getByRole('textbox', { name: '댓글 작성' });
+    const message = `Synthetic bold comment ${Date.now()}`;
+    await editor.click();
+    await editor.press('ControlOrMeta+b');
+    await page.keyboard.insertText(message);
+    await activity.getByRole('button', { name: '댓글 남기기' }).click();
+    await expect(editor).toHaveText('');
+    await expect(editor).toBeFocused();
+    await expect(page.getByText('댓글을 남겼습니다.', { exact: true })).toBeVisible();
+    await expect(activity.getByRole('listitem').last().locator('strong')).toHaveText(message);
+    await evidence(page, testInfo, 'round-item-rich-comment');
+  });
+
   test('Round «원본/시퀀스» tab (#1475): same body as 로그 탐색, read-only, opened from a rule result line', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -133,5 +156,33 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await page.reload();
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toContainText('SEQ-002');
     await evidence(page, testInfo, 'rule-filter-restored');
+  });
+});
+
+test.describe('detail drawer keeps the reader’s place through a re-read (#3809, DetailDrawerRegions.reading)', () => {
+  test('a state change re-reads the 사람 등록 항목 under loading; the expanded drawer comes back at the same body scroll place', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.goto(`${roundPath}?issue=14470000-0000-4000-8000-000001808501`);
+    const drawer = page.getByRole('dialog', { name: /VI-1/ });
+    const body = drawer.locator('[data-detail-main-scroll]');
+    const properties = drawer.getByRole('region', { name: '속성' });
+    // Expanded: the properties column (with the state control) sits beside the body and scrolls on its own, so the control's focus leaves the body scroll alone.
+    await drawer.getByRole('button', { name: '크게 보기' }).click();
+    await properties.getByRole('button', { name: '상태 변경' }).click();
+    await properties.getByRole('radio', { name: '기각' }).click();
+    await properties.getByRole('textbox', { name: '결정 사유 (한 줄)' }).fill('합성 재현 안 됨');
+    // The reader is at the end of the body and activity: the place the re-read must not lose.
+    await body.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    const before = await body.evaluate(element => element.scrollTop);
+    expect(before).toBeGreaterThan(0);
+    await properties.locator('form').getByRole('button', { name: '기각' }).click();
+    await expect(drawer.locator('[data-detail-region="activity"]')).toContainText('합성 재현 안 됨');
+    // Back at the place, clamped to the room the new content has (without the option the loading's clamp leaves it at 0).
+    // Polled: the keeper writes on the frame after the content lands, so one read right after the text can be a frame early.
+    await expect.poll(() => body.evaluate((element, place) => {
+      const max = element.scrollHeight - element.clientHeight;
+      return element.scrollTop > 0 && Math.abs(element.scrollTop - Math.min(place, max)) <= 1;
+    }, before)).toBe(true);
+    await evidence(page, testInfo, 'issue-reread-keeps-place');
   });
 });

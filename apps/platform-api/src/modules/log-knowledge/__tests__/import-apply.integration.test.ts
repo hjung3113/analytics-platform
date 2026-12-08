@@ -15,6 +15,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { toCodeKey } from '../domain/code-key.js';
 import type { ImportApplyHooks } from '../import-apply-service.js';
+import { SEARCH_ANALYZED_TABLES } from '../repositories/search-analyze.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -896,6 +897,52 @@ describe.skipIf(!runIntegration)('catalog import resolve and apply (#1195 b)', (
       expect((await app.inject({ method: 'POST', url: `/api/v1/log-knowledge/imports/${jobId}/apply`, headers: { 'content-type': 'application/json', ...cookieHeader(owner.cookie) }, payload: '{}' })).statusCode).toBe(403); // no CSRF
       expect((await apply(jobId, granted)).body).toMatchObject({ status: 'completed', counts: { applied: 1 } });
       expect((await app.inject({ method: 'GET', url: `/api/v1/log-knowledge/imports/${jobId}/report.csv`, headers: cookieHeader(granted.cookie) })).statusCode).toBe(200);
+    });
+  });
+
+  describe('post-bulk ANALYZE (#3441)', () => {
+    it('refreshes last_analyze on the knowledge search tables after an import apply commits', async () => {
+      await seedVendor('AN-V', 'Analyze Vendor');
+      const count = 6;
+      const csv = [
+        'vendor_code,model_code,model_name',
+        ...Array.from({ length: count }, (_, i) => `${code('AN-V')},${code(`AN-M${i}`)},Analyze Model ${i}`),
+      ].join('\n');
+      const jobId = await stage('model', csv, { vendor_code: 'vendor_code', model_code: 'model_code', model_name: 'model_name' });
+      const applied = await applyToEnd(jobId);
+      expect(applied.last.body).toMatchObject({ status: 'completed', counts: { applied: count } });
+
+      const writeTimeRow = await sql(
+        `select max(created_at) as ts from knowledge.equipment_model where workspace_id = $1 and created_by = $2`,
+        [WORKSPACE_ID, admin.id],
+      );
+      const rawWrite = writeTimeRow.rows[0]?.ts;
+      const writeTime = rawWrite instanceof Date ? rawWrite : new Date(String(rawWrite));
+      expect(Number.isNaN(writeTime.getTime())).toBe(false);
+
+      const client = await migrate.pool.connect();
+      let stats: { relname: string; analyzed_at: Date | string | null }[];
+      try {
+        await client.query('select pg_stat_clear_snapshot()');
+        stats = (
+          await client.query<{ relname: string; analyzed_at: Date | string | null }>(
+            `select relname, greatest(last_analyze, last_autoanalyze) as analyzed_at
+               from pg_stat_user_tables
+              where schemaname = 'knowledge' and relname = any($1::text[])
+              order by relname`,
+            [[...SEARCH_ANALYZED_TABLES]],
+          )
+        ).rows;
+      } finally {
+        client.release();
+      }
+      expect(stats.map((r) => r.relname)).toEqual([...SEARCH_ANALYZED_TABLES].sort());
+      const stale = stats.filter((r) => {
+        if (!r.analyzed_at) return true;
+        const ts = r.analyzed_at instanceof Date ? r.analyzed_at : new Date(r.analyzed_at);
+        return ts.getTime() < writeTime.getTime();
+      });
+      expect(stale).toEqual([]);
     });
   });
 });

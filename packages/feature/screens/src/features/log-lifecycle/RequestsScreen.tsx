@@ -7,11 +7,12 @@ import { STATE_TEXT, type Attempt, type Model, type Page, type QueueStatus, type
 import { Choice, ChoiceField, Disclosure, GateBadge, Pager, ReadView, Section, StateBadge, writeFailure, WriteError } from './presentation';
 import { LifecycleForm } from './forms';
 import { RuleSetCell } from './RuleSetCell';
-import { formText, requestsText, sharedText, useLifecycleI18n } from './messages';
+import { formText, requestsText, sharedText } from './messages';
 import { requestPeriodFromInput, requestPeriodInputValue, requestPeriodInstant, type PeriodRefusal, type TimeInput } from './requestPeriod';
+import { useHostText } from '../../lib/host/host-text';
 
 export function QueueWindow({ api, compact = false }: Pick<ScreenProps, 'api'> & { compact?: boolean }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const q = api.useRead<QueueStatus>('queueStatus', {});
   const format = useFeatureTime();
   // The server time sits beside the window hours to compare with them, so it is shown in the window's zone, not the viewer's (#2587).
@@ -29,7 +30,7 @@ const ATTEMPT_COL_SIZE = {
 } as const;
 
 export function Attempts({ attempts, selected, onSelect, ui, compact = false, RuleSetLink }: { RuleSetLink?: ScreenProps['RuleSetLink']; compact?: boolean; attempts: Attempt[]; selected?: string | undefined; onSelect?(id: string): void; ui: ScreenProps['ui'] }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   return attempts.length === 0 ? <p className="text-sm text-text-secondary">{tx(requestsText.attemptsEmpty)}</p> : compact ? <section aria-label={tx(requestsText.attemptHistory)} className="grid min-w-0 grid-cols-1 gap-3"><h3 className="text-sm font-semibold">{tx(requestsText.attemptHistory)}</h3>{[...attempts].reverse().map(a => <div key={a.id} className="grid min-w-0 grid-cols-1 gap-2 border-t border-border-subtle pt-3"><div className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(requestsText.attemptLabel(a.attemptNo))}</span><StateBadge value={a.outcome} /><StateBadge value={a.verdict} /></div><dl className="grid min-w-0 grid-cols-1 gap-1 text-xs"><div><dt className="text-text-secondary">{tx(requestsText.worker)}</dt><dd className="break-all font-mono">{a.workerActorId}</dd></div><div><dt className="text-text-secondary">{tx(requestsText.ruleSet)}</dt><dd><RuleSetCell attempt={a} RuleSetLink={RuleSetLink} /></dd></div><div><dt className="text-text-secondary">{tx(requestsText.started)}</dt><dd><FeatureTimestamp at={a.startedAt} notation="summary" /></dd></div></dl></div>)}</section> : ui.table({ title: tx(requestsText.attemptHistory), preferenceKey: 'log-lifecycle-attempts', rows: [...attempts].reverse(), columns: [
     { id: 'attemptNo', size: ATTEMPT_COL_SIZE[lang].attemptNo, header: tx(requestsText.colAttempt), sortable: false, cell: a => onSelect ? <Button variant={a.id === selected ? 'secondary' : 'link'} size="toolbar" onClick={() => onSelect(a.id)}>{tx(requestsText.attemptLabel(a.attemptNo))}</Button> : a.attemptNo },
     { id: 'state', size: ATTEMPT_COL_SIZE[lang].state, header: tx(requestsText.colRunState), sortable: false, cell: a => <StateBadge value={a.outcome} /> },
@@ -40,7 +41,7 @@ export function Attempts({ attempts, selected, onSelect, ui, compact = false, Ru
   ] });
 }
 export function ResultSummary({ attempt }: { attempt?: Attempt | undefined }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   return <p className="text-xs text-text-secondary">{attempt ? `${tx(STATE_TEXT[attempt.verdict ?? 'none'] ?? sharedText.noVerdict)}${attempt.requiredUnchecked > 0 ? tx(requestsText.requiredUnchecked(attempt.requiredUnchecked)) : ''}${attempt.manifestMatches ? '' : tx(requestsText.manifestMismatch)}` : tx(requestsText.resultEmpty)}</p>;
 }
 
@@ -52,7 +53,7 @@ function validateRegister({ projectId, roundId }: RegisterFields, fixed: boolean
   return roundId === 'none' ? { roundId: 'roundRequired' } : {};
 }
 export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string; seq: number }; onClose(): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const { api, ui, fixedRound, onClose } = props;
   const create = api.useAction('requestCreate');
@@ -86,7 +87,7 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
   </form> });
 }
 export function RequestDrawer(props: ScreenProps & { requestId: string; onClose(): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const { api, ui, requestId, canRound, onClose } = props;
   const navigate = useLifecycleNavigate();
   const q = api.useRead<RequestDetail>('requestDetail', { requestId });
@@ -97,7 +98,7 @@ export function RequestDrawer(props: ScreenProps & { requestId: string; onClose(
 }
 /** A request-period input: a refused minute (DST gap or fold, bad date) stays in the field with its reason and is not written. */
 function PeriodInput({ id, label, value, input, onChange }: { id: string; label: string; value: string; input: TimeInput | undefined; onChange(value: string): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const [refused, setRefused] = useState<{ text: string; reason: PeriodRefusal } | null>(null);
   const [shown, setShown] = useState(value);
   // A new URL value (an edit, a reset, navigation) replaces a refused draft.
@@ -124,7 +125,7 @@ function requestIdPrefix(id: string, pageIds: string[]) {
 }
 
 export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string; seq: number }; register?: boolean; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const { api, ui, canRound, selection, setSelection, title } = props;
   const [state, setState] = usePageValue(props, 'state', 'all');
   const [page, setPage] = usePageValue(props, 'page', 0);

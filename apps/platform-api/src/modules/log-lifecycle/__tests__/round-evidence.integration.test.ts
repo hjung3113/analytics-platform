@@ -279,6 +279,15 @@ describe.skipIf(!runIntegration)('log lifecycle manual validation attachment (#1
     expect((await readEvidence(randomUUID(), admin)).data).toBeNull();
   });
 
+  it('answers exactly the documented Evidence fields, never storage fields such as sha256 (LLC-16)', async () => {
+    const round = await makeRound();
+    const id = await upload(grantee);
+    await act('roundEvidenceAttach', { roundId: round.roundId, attachmentIds: [id] }, grantee);
+    const a = await readEvidence(round.roundId, admin);
+    expect(a.data.rows).toHaveLength(1);
+    expect(Object.keys(a.data.rows[0]).sort()).toEqual(['id', 'linkedAt', 'mimeType', 'name', 'sizeBytes', 'uploadedByActorId']);
+  });
+
   it('lets any workspace user download a round attachment (the round is visible to them); the bytes arrive', async () => {
     const round = await makeRound();
     const id = await upload(grantee);

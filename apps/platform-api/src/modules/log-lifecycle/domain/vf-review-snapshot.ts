@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { UUID_REGEX } from '../../../lib/http-headers.js';
 import { canonicalJson } from '../../platform-port/index.js';
-import { looksSecret } from './result-payload.js';
+import { looksSecret } from '../../../lib/secret-text.js';
 
 export const VF_SNAPSHOT_BODY_LIMIT = 1024 * 1024;
 const NORMALIZED_BYTE_LIMIT = 512 * 1024;

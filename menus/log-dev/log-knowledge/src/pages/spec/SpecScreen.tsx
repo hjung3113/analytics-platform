@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Inbox, Loader2, LockKeyhole, ServerCrash } from 'lucide-react';
-import { formatListTime, formatSummaryTime, PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useUnsavedGuard, type PageProps } from '@ap/kernel';
+import { formatListTime, formatSummaryTime, PeopleNamesScope, PlatformLink, useActorLabels, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldList, FieldRow, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { isUuid, conceptMappingsEndpoint, conceptSuggestionsEndpoint, modelProfileEndpoint, modelSpecEndpoint, modelSpecRevisionsEndpoint, softwareVersionsEndpoint, specChangesEndpoint, SPEC_PUBLISH_PERMISSION, type SoftwareRow, type SpecChangeRow } from '../../endpoints';
@@ -39,7 +39,7 @@ function useChanges(modelId: string, softwareId: string | null, review: boolean,
   };
   return usePlatformQuery(run, { pageInputs: [modelId, softwareId, review, epoch], enabled });
 }
-function ChangeList({ rows, software, canWrite, navigate }: { rows: SpecChangeRow[]; software: SoftwareRow[]; canWrite: boolean; navigate: (patch: Record<string, string | string[] | null>) => void }) {
+function ChangeList({ rows, software, canWrite, navigate, person }: { rows: SpecChangeRow[]; software: SoftwareRow[]; canWrite: boolean; navigate: (patch: Record<string, string | string[] | null>) => void; person: Person }) {
   const { tx } = useI18n();
   const order = (id: string) => software.find(s => s.id === id)?.releaseOrder ?? Infinity;
   const sorted = [...rows].sort((a, b) => order(a.softwareId) - order(b.softwareId) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
@@ -47,7 +47,7 @@ function ChangeList({ rows, software, canWrite, navigate }: { rows: SpecChangeRo
     {sorted.length === 0 && <p role="status" className="text-sm text-text-muted">{tx(specMessages.noMatchingChanges)}</p>}
     {sorted.map(c => <article key={c.id} className="grid gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
       <div className="flex min-h-8 flex-wrap items-center gap-2 text-sm"><span>{c.softwareLabel}{tx(specMessages.onward)}{c.endsBeforeLabel && ` · ${c.endsBeforeLabel}${tx(specMessages.excluded)}`} [{c.softwareLabel}, {c.endsBeforeLabel ?? '∞'})</span><ChangeMark kind={c.changeKind} />{c.needsRevalidation && <StatusBadge tone="warning">{tx(specMessages.needsRevalidation)}</StatusBadge>}{c.retiredAt && <StatusBadge tone="neutral">{tx(specMessages.retired)}</StatusBadge>}</div>
-      <ChangeComparison row={c} /><p className="text-xs text-text-muted">{formatListTime(c.createdAt)} · {c.createdBy}</p>
+      <ChangeComparison row={c} /><p className="text-xs text-text-muted">{formatListTime(c.createdAt)} · {person(c.createdBy)}</p>
       {c.retiredByChangeId && (canWrite
         ? <Button size="sm" variant="link" onClick={() => navigate({ change: c.retiredByChangeId, drawer: 'retire' })}>{tx(specMessages.replacementRecord)}: {c.retiredByChangeId}</Button>
         : <p className="text-sm">{tx(specMessages.replacementRecord)}: {c.retiredByChangeId}</p>)}
@@ -55,9 +55,16 @@ function ChangeList({ rows, software, canWrite, navigate }: { rows: SpecChangeRo
     </article>)}
   </section>;
 }
-/** Owner-confirmed variant A: one hidden detail route, with the timeline in a tab. */
-export default function SpecScreen({ params }: PageProps) {
-  const { tx, lang } = useI18n(), { can, pageParam, setPage, linkTo } = usePlatform();
+/** A person of the spec by the Kernel's label (name, «나» or «사용자 <id 앞 8자>») with the id as its title; `—` when there is none. */
+type Person = (id: string | null) => ReactNode;
+
+/** Owner-confirmed variant A: one hidden detail route, with the timeline in a tab. One people lookup serves the whole screen (#3852). */
+export default function SpecScreen(props: PageProps) {
+  return <PeopleNamesScope><SpecPage {...props} /></PeopleNamesScope>;
+}
+
+function SpecPage({ params }: PageProps) {
+  const { t, tx, lang } = useI18n(), { can, pageParam, setPage, linkTo } = usePlatform();
   const modelId = params.modelId ?? '', softwareId = pageParam('software'), tab = pageParam('tab') ?? 'spec', drawer = pageParam('drawer'), change = pageParam('change'), revision = pageParam('revision');
   const keys = usePageKeyRules(RULES), enabled = isUuid(modelId) && !keys.invalid;
   const [epoch, setEpoch] = useState(0), [conceptEpoch, setConceptEpoch] = useState(0), [revisionPage, setRevisionPage] = useState(0);
@@ -140,6 +147,10 @@ export default function SpecScreen({ params }: PageProps) {
   const [projection, setProjection] = useState(spec.response), [freshness, setFreshness] = useState(0);
   if (spec.response !== projection) { setProjection(spec.response); setFreshness(value => value + 1); }
   const revisionData = history.response?.outcome === 'ok' ? history.response.data : null;
+  const changeRows = changes.response?.outcome === 'ok' ? changes.response.data?.rows ?? [] : [];
+  const actorIds = [current?.revision.publishedBy, ...(revisionData?.rows ?? []).map(r => r.publishedBy), ...changeRows.map(c => c.createdBy)];
+  const label = useActorLabels(actorIds.filter((id): id is string => id != null));
+  const person: Person = id => id === null ? '—' : <span title={id}>{label(id)}</span>;
   const openDraft = () => navigate({ drawer: 'draft', change: null, revision: revisionData?.rows.find(r => r.state === 'draft')?.id ?? null });
   const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
   const tabsList = <TabsList aria-label={tx(specMessages.modelSpecificationTabs)}><TabsTrigger value="spec">{tx(modelsMessages.spec)}</TabsTrigger><TabsTrigger value="changes">{tx(specMessages.changes)}</TabsTrigger><TabsTrigger value="concept" aria-label={conceptTabLabel}><span className="inline-block min-w-40 tabular">{conceptTabLabel}</span></TabsTrigger><TabsTrigger value="history">{tx(specMessages.revisionHistory)}</TabsTrigger></TabsList>;
@@ -150,13 +161,13 @@ export default function SpecScreen({ params }: PageProps) {
   </Tabs>;
   else if (!spec.response) content = <StateMessage icon={<Loader2 aria-hidden />} title={tx(specMessages.loadingSpecification)} />;
   else if (spec.response.outcome === 'forbidden') content = <StateMessage icon={<LockKeyhole aria-hidden />} title={tx(specMessages.specReadDenied)} />;
-  else if (!isAnswered(spec.response.outcome)) content = <StateMessage icon={<ServerCrash aria-hidden />} title={tx(specMessages.couldNotLoadSpecification)} tone="danger" correlationId={spec.response.correlationId} action={<Button size="sm" variant="secondary" onClick={spec.refetch}>{tx(commonMessages.retry)}</Button>} />;
+  else if (!isAnswered(spec.response.outcome)) content = <StateMessage icon={<ServerCrash aria-hidden />} title={tx(specMessages.couldNotLoadSpecification)} tone="danger" correlationId={spec.response.correlationId} action={<Button size="sm" variant="secondary" onClick={spec.refetch}>{t('retry')}</Button>} />;
   else content = <Tabs value={tab} onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
     {tabsList}
     <TabsContent value="spec">{current ? <SpecBody spec={current} modelId={modelId} freshness={freshness} onOpenEvent={id => navigate({ drawer: 'event', event: id, change: null })} conceptCounts={conceptReady ? conceptCounts : undefined} /> : <StateMessage icon={<Inbox aria-hidden />} title={tx(specMessages.noReleasedModelSpecification)} body={tx(specMessages.firstSpecExplanation)} action={canWrite && <Button onClick={openDraft}>{tx(specMessages.createFirstSpecification)}</Button>} />}</TabsContent>
     <TabsContent value="concept"><ConceptReview modelId={modelId} current={current} mappings={mappings} suggestions={suggestions} reload={reloadConcepts} historyQueries={[confirmed, rejected]} page={conceptPage} onPage={setConceptPage} historyPage={conceptHistoryPage} onHistoryPage={setConceptHistoryPage} /></TabsContent>
-    <TabsContent value="changes"><div className="grid gap-3"><div className="flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-sm"><Checkbox checked={pageParam('review') === 'needed'} onCheckedChange={value => setPage({ review: value === true ? 'needed' : null })} />{tx(specMessages.revalidationOnly)}</label>{canWrite && current && <Button size="sm" onClick={() => navigate({ drawer: 'add', change: null })}>{tx(specMessages.addChange)}</Button>}</div><QueryView widgetName={tx(specMessages.changes)} query={changes}>{data => <ChangeList rows={data.rows} software={software} canWrite={canWrite} navigate={navigate} />}</QueryView></div></TabsContent>
-    <TabsContent value="history"><QueryView widgetName={tx(specMessages.revisionHistory)} query={history}>{data => <div className="grid gap-3"><ul className="grid gap-2">{data.rows.map(r => <li key={r.id} className="grid min-h-8 gap-1 border-b border-border-subtle py-2 text-sm"><div className="flex items-center gap-2">r{r.revisionNo} · {tx(specMessages.revisionState[r.state])} · {tx(specMessages.eventCount(r.eventCount))} {canWrite && r.state === 'draft' && <Button size="sm" variant="secondary" onClick={() => navigate({ drawer: 'draft', revision: r.id })}>{tx(specMessages.editDraft)}</Button>}</div><p>{r.publishedBy ?? '—'} · {r.publishedAt ? formatListTime(r.publishedAt) : '—'}</p><p className="t-mono break-all">{r.contentSha256 ?? tx(specMessages.notSealed)}</p></li>)}</ul><Pager page={revisionPage} size={50} total={data.total} onChange={setRevisionPage} /></div>}</QueryView></TabsContent>
+    <TabsContent value="changes"><div className="grid gap-3"><div className="flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-sm"><Checkbox checked={pageParam('review') === 'needed'} onCheckedChange={value => setPage({ review: value === true ? 'needed' : null })} />{tx(specMessages.revalidationOnly)}</label>{canWrite && current && <Button size="sm" onClick={() => navigate({ drawer: 'add', change: null })}>{tx(specMessages.addChange)}</Button>}</div><QueryView widgetName={tx(specMessages.changes)} query={changes}>{data => <ChangeList rows={data.rows} software={software} canWrite={canWrite} navigate={navigate} person={person} />}</QueryView></div></TabsContent>
+    <TabsContent value="history"><QueryView widgetName={tx(specMessages.revisionHistory)} query={history}>{data => <div className="grid gap-3"><ul className="grid gap-2">{data.rows.map(r => <li key={r.id} className="grid min-h-8 gap-1 border-b border-border-subtle py-2 text-sm"><div className="flex items-center gap-2">r{r.revisionNo} · {tx(specMessages.revisionState[r.state])} · {tx(specMessages.eventCount(r.eventCount))} {canWrite && r.state === 'draft' && <Button size="sm" variant="secondary" onClick={() => navigate({ drawer: 'draft', revision: r.id })}>{tx(specMessages.editDraft)}</Button>}</div><p>{person(r.publishedBy)} · {r.publishedAt ? formatListTime(r.publishedAt) : '—'}</p><p className="t-mono break-all">{r.contentSha256 ?? tx(specMessages.notSealed)}</p></li>)}</ul><Pager page={revisionPage} size={50} total={data.total} onChange={setRevisionPage} /></div>}</QueryView></TabsContent>
   </Tabs>;
   return <PlatformPage title={tx(specMessages.title)} crumbs={model ? [{ label: modelLabel, href: linkTo('log-knowledge-model', { params: { modelId } }) }] : []} secondaryActions={<ReturnLink />} primaryAction={enabled && canWrite && !editingDraft && history.response?.outcome === 'ok' ? <Button onClick={openDraft}>{tx(specMessages.editDraft)}</Button> : undefined}>
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
@@ -168,7 +179,7 @@ export default function SpecScreen({ params }: PageProps) {
           <FieldRow label={tx(specMessages.sourceDocument)}>{current.revision.sourceDocRef.docLabel}</FieldRow>
           <FieldRow label={tx(specMessages.documentVersion)}>{current.revision.sourceDocRef.docVersion}</FieldRow>
           <FieldRow label={tx(specMessages.releasedAt)}>{formatSummaryTime(current.revision.publishedAt, lang)}</FieldRow>
-          <FieldRow label={tx(specMessages.releasedBy)}>{current.revision.publishedBy ?? '—'}</FieldRow>
+          <FieldRow label={tx(specMessages.releasedBy)}>{person(current.revision.publishedBy)}</FieldRow>
           {softwareId && <FieldRow label={tx(modelsMessages.spec)}>{'effective' in current && current.effective ? tx(specMessages.effectiveSpecification) : tx(specMessages.sameAsModelSpecification)}</FieldRow>}
         </FieldList>}
         {current && changes.response?.outcome === 'ok' && changes.response.data?.rows.some(c => c.needsRevalidation && !c.retiredAt) && <StatusBadge tone="warning">{tx(specMessages.needsRevalidation)}</StatusBadge>}
@@ -180,7 +191,7 @@ export default function SpecScreen({ params }: PageProps) {
       {enabled && !editingDraft && eventOpen && current && <EventDrawer spec={current} modelId={modelId} identity={eventKey} rows={mappingRows} count={conceptReady ? conceptCounts.get(eventKey)?.proposed ?? 0 : boundedCount === 0 ? 0 : null} reload={reloadConcepts} onClose={close} connectedChanges={<QueryView widgetName={tx(specMessages.connectedChanges)} query={eventChanges}>{data => <ConnectedChanges rows={data.rows} spec={current} identity={eventKey} onChange={id => navigate({ tab: 'changes', event: null, review: null, drawer: canWrite ? 'retire' : null, change: id })} />}</QueryView>} />}
       {enabled && drawer === 'add' && canWrite && current && <ChangeDrawer key={`add:${discardEpoch}`} modelId={modelId} software={software} selectedSoftware={softwareId} mode="add" onClose={close} onDirtyChange={onDirtyChange} />}
       {enabled && (drawer === 'retire' || drawer === 'confirm') && canWrite && <QueryView widgetName={tx(specMessages.changeDetail)} query={allChanges}>{() => changeRow ? <ChangeDrawer key={`${drawer}:${change}:${discardEpoch}`} modelId={modelId} software={software} selectedSoftware={softwareId} row={changeRow} mode={drawer} onClose={close} onDirtyChange={onDirtyChange} /> : <p role="status">{tx(specMessages.changeNotFound)}</p>}</QueryView>}
-      {leavePatch && <Dialog open onOpenChange={value => { if (!value) setLeavePatch(null); }}><DialogContent closeLabel={tx(commonMessages.close)}>
+      {leavePatch && <Dialog open onOpenChange={value => { if (!value) setLeavePatch(null); }}><DialogContent closeLabel={t('close')}>
         <DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.navigatingAwayDiscardsYourEdits)}</DialogDescription></DialogHeader>
         <DialogFooter><Button variant="secondary" onClick={() => setLeavePatch(null)}>{tx(specMessages.keepEditing)}</Button><Button onClick={discardAndLeave}>{tx(specMessages.discardAndLeave)}</Button></DialogFooter>
       </DialogContent></Dialog>}

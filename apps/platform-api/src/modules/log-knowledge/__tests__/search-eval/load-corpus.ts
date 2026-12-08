@@ -95,7 +95,7 @@ export async function loadCorpus(migrate: pg.Pool, corpus: Corpus, tag: string):
 
 /** Builds the index through the real backfill + outbox consumer. Returns how many notifications were processed. */
 export async function indexWorkspace(db: Db, workspaceId: string, batchSize = 200): Promise<number> {
-  await backfillWorkspace(db, workspaceId);
+  await backfillWorkspace(db, { workspaceId });
   let done = 0;
   for (;;) {
     const r = await drainBatch(db, { workspaceId, batchSize });

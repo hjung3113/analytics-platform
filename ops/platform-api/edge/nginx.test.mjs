@@ -24,6 +24,7 @@ test('edge: routes are declared in the decided order', () => {
     locations().map(([header]) => header),
     [
       '= /api/v1/platform/files',
+      '= /api/v1/platform/files/data-file',
       '^~ /api/features/',
       '^~ /api/',
       '^~ /auth/',
@@ -43,10 +44,19 @@ test('edge: only the generic upload route accepts a body above 32 MiB; every oth
   assert.ok(limit > 32, 'upload route allows more than 32 MiB');
   assert.doesNotMatch(upload, /rewrite|try_files/);
   for (const [header, body] of locations()) {
-    if (header !== '= /api/v1/platform/files')
+    if (header !== '= /api/v1/platform/files' && header !== '= /api/v1/platform/files/data-file')
       assert.doesNotMatch(body, /client_max_body_size/, header);
   }
   assert.equal([...conf.matchAll(/client_max_body_size 26m;/g)].length, 1);
+});
+
+test('edge: the data-file upload route alone accepts 66m (64 MiB + overhead) and is not buffered', () => {
+  const upload = Object.fromEntries(locations())['= /api/v1/platform/files/data-file'];
+  assert.match(upload, /client_max_body_size 66m;/);
+  assert.match(upload, /proxy_request_buffering off;/);
+  assert.match(upload, /proxy_pass http:\/\/\$backend_upstream;/);
+  assert.doesNotMatch(upload, /rewrite|try_files/);
+  assert.equal([...conf.matchAll(/client_max_body_size 66m;/g)].length, 1);
 });
 
 test('edge: /api/features/ is stripped, /api/ and /auth/ are forwarded unchanged', () => {
