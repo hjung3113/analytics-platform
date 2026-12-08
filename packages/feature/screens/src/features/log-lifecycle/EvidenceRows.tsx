@@ -1,17 +1,18 @@
 import { Button } from '@ap/ui';
-import type { EvidenceStateRow, ExcerptState, LifecycleText, RoundDetail, RuleResult, ScreenProps, SourceState } from './contracts';
-import { evidenceText, sharedText, useLifecycleI18n } from './messages';
+import type { EvidenceStateRow, ExcerptState, RoundDetail, RuleResult, ScreenProps, SourceState } from './contracts';
+import { evidenceText, sharedText } from './messages';
 import { ReadView, Section } from './presentation';
+import { useHostText, type HostText } from '../../lib/host/host-text';
 
 /** Two independent axes, each with its own wording: «원본 확인됨» and «삭제됨»/«만료» are never claimed (the server cannot know either). */
-export const EXCERPT_TEXT: Record<ExcerptState, LifecycleText> = {
+export const EXCERPT_TEXT: Record<ExcerptState, HostText> = {
   not_submitted: { ko: '발췌 미제출', en: 'Excerpt not submitted' },
   not_loaded: { ko: '발췌 열람 전', en: 'Excerpt not loaded' },
   no_permission: { ko: '발췌 열람 권한 없음', en: 'No permission to view excerpt' },
   unknown: { ko: '발췌 상태 알 수 없음', en: 'Excerpt state unknown' },
 };
 export const EXCERPT_LABEL: Record<ExcerptState, string> = { not_submitted: EXCERPT_TEXT.not_submitted.ko, not_loaded: EXCERPT_TEXT.not_loaded.ko, no_permission: EXCERPT_TEXT.no_permission.ko, unknown: EXCERPT_TEXT.unknown.ko };
-export const SOURCE_TEXT: Record<SourceState, LifecycleText> = {
+export const SOURCE_TEXT: Record<SourceState, HostText> = {
   no_permission: { ko: '원본 열람 권한 없음', en: 'No permission to view Source' },
   hash_mismatch: { ko: '원본 해시 불일치', en: 'Source hash mismatch' },
   not_checked: { ko: '원본 미확인', en: 'Source not checked' },
@@ -20,7 +21,7 @@ export const SOURCE_LABEL: Record<SourceState, string> = { no_permission: SOURCE
 
 /** Mounted only while the rule drawer shows this rule, so every open re-runs the read; the page hook hides a cached prior result. */
 export function RuleEvidence({ api, rule, round, onOpenSource, onExcerpt }: Pick<ScreenProps, 'api'> & { rule: RuleResult; round: RoundDetail; onOpenSource?: ((order: number, line: number) => void) | undefined; onExcerpt(index: number): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const query = api.useRead<{ rows: EvidenceStateRow[] }>('evidenceStates', { ruleResultId: rule.id }, rule.evidence.length > 0);
   if (rule.evidence.length === 0) return <Section title={tx(evidenceText.sectionTitle)}><p role="status" className="text-xs text-text-secondary">{tx(evidenceText.empty)}</p></Section>;
   return <Section title={tx(evidenceText.sectionTitle)}><ReadView query={query} empty={tx(evidenceText.readEmpty)}>{data => data.rows.length === 0 ? <p role="status" className="text-xs text-text-secondary">{tx(evidenceText.empty)}</p> : data.rows.map(row => {

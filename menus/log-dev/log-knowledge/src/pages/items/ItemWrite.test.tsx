@@ -5,11 +5,11 @@ import { usePlatform } from '@ap/kernel';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { encodeFilterParams, type ActionResponse, type ApiResponse, type ColumnFilter, type FieldError, type MenuAction, type MenuQuery } from '@ap/contracts';
-import { CATALOG_MANAGE_PERMISSION, type ItemAssessment, type ItemDetail as ItemDetailData, type ItemLinkRow, type ItemOwner, type ItemRevision, type ItemRow } from '../../endpoints';
+import { CATALOG_MANAGE_PERMISSION, type AssessmentDimension, type ItemActivityEntry, type ItemAssessment, type ItemDetail as ItemDetailData, type ItemLinkRow, type ItemOwner, type ItemRevision, type ItemRow } from '../../endpoints';
 import ModelProfile from '../models/ModelProfile';
 import ItemDetail from './ItemDetail';
 import ItemList from './ItemList';
-import { knowledgeRegistry, treeWith } from '../test-support';
+import { activityEntries, detailSection, findDetailSection, knowledgeRegistry, treeWith } from '../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage', 'knowledge:item-publish'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
 const user = { id: 'admin', name: 'admin', title: { ko: '관리자', en: 'Admin' } };
@@ -70,6 +70,14 @@ function detailOf(r: Rec, revisionNo?: number): ItemDetailData | null {
     revisions: [...r.revisions].reverse().map(x => ({ revisionNo: x.revisionNo, title: x.title, publishedBy: x.publishedBy, publishedAt: x.publishedAt, changeNote: x.changeNote })),
     assessments: [...r.assessments].reverse(), links: r.links,
   };
+}
+/** The activity read of the detail (#3808): Revision publishes and assessments of the record, oldest first, on one page. */
+function activityOf(r: Rec) {
+  const rows: ItemActivityEntry[] = [
+    ...r.revisions.map(x => ({ kind: 'revision' as const, id: `revision:${x.revisionNo}`, at: x.publishedAt, actorId: x.publishedBy, revisionNo: x.revisionNo })),
+    ...r.assessments.map(a => ({ kind: 'assessment' as const, id: `assessment:${a.id}`, at: a.observedAt, actorId: a.actorId, axis: a.dimension as AssessmentDimension, from: a.priorState, to: a.newState, rationale: a.rationale })),
+  ];
+  return { rows: rows.sort((a, b) => a.at.localeCompare(b.at)) };
 }
 type Cond = { value?: string[] } | undefined;
 const cond = (filters: ColumnFilter[] | undefined, id: string) => filters?.find(f => f.id === id) as Cond;
@@ -133,6 +141,7 @@ const adapter = testAdapter({
     const p = req.params as { itemId?: string; revisionNo?: number; q?: string | null; page?: number; pageSize?: number; filters?: ColumnFilter[] };
     if (req.endpoint === 'logKnowledge.itemDetail') { if (holdDetail) await holdDetail; if (failLatest && p.revisionNo === undefined) return { outcome: 'error', message: 'boom' } as unknown as ApiResponse<never>; const r = recOf(p.itemId); return ok(r ? detailOf(r, p.revisionNo) : null); }
     if (req.endpoint === 'logKnowledge.items') return ok(listOf(p));
+    if (req.endpoint === 'logKnowledge.itemActivity') { const r = recOf(p.itemId); return ok(r ? activityOf(r) : null); }
     if (req.endpoint === 'logKnowledge.models' || req.endpoint === 'logKnowledge.softwareVersions') {
       const pool: Record<string, unknown>[] = req.endpoint === 'logKnowledge.models' ? MODELS : SOFTWARE;
       if (ownerFailure && p.pageSize === 1) return { ...ok(null), outcome: 'error' };
@@ -195,7 +204,16 @@ const pick = async (comboboxIndex: number, name: string | RegExp) => {
 };
 
 const DRAWER_TITLES = ['기술 Item 수정', '판단 변경', '관련 Item으로 신규 작성'];
-const WRITE_ACTIONS = /^(보관|보관 해제|판단 변경|관련 Item으로 신규 작성)$/;
+const WRITE_ACTIONS = /^(보관|보관 해제|판단 변경|관련 Item으로 신규 작성|새 리비전|검증 상태 변경|처리 상태 변경)$/;
+/** The 검증 상태 control of the properties column (#3808: the inline state-change control replaced the assessment drawer). */
+const control = () => screen.getByRole('group', { name: '검증 상태 변경' });
+const findControl = () => waitFor(() => control(), slow);
+const reason = () => within(control()).getByRole('textbox', { name: /^사유/ }) as HTMLTextAreaElement;
+const typeReason = (value: string) => fireEvent.change(reason(), { target: { value } });
+const choose = (target = '검증됨') => fireEvent.click(within(control()).getByRole('radio', { name: target }));
+const sendAssess = (target = '검증됨') => fireEvent.click(within(control()).getByRole('button', { name: target }));
+const openAssess = async (target = '검증됨') => { fireEvent.click(await screen.findByRole('button', { name: '검증 상태 변경' }, slow)); choose(target); };
+const settled = () => waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull(), slow);
 
 describe('write controls follow the publish right', () => {
   it('a viewer sees no write affordance on the list, the detail (header, ⋯ menu, drawer URLs) or the profile', async () => {
@@ -229,7 +247,7 @@ describe('write controls follow the publish right', () => {
     expect(within(drawer()).getByRole('button', { name: '새 리비전 저장' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
     expect(await screen.findByRole('button', { name: '보관' }, slow)).toBeTruthy();
-    expect(screen.getByRole('button', { name: '판단 변경' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '검증 상태 변경' })).toBeTruthy();
   });
 });
 
@@ -450,7 +468,7 @@ describe('Item 상세 수정 (revise)', () => {
     expect(input()).toMatchObject({ id: ITEM(1), title: '챔버 압력 로그 지연 (3차)', changeNote: '재현 조건 추가' });
     await waitFor(() => expect(url().get('drawer')).toBeNull(), slow);
     expect(await screen.findByRole('heading', { level: 1, name: '챔버 압력 로그 지연 (3차)' }, slow)).toBeTruthy();
-    const list = within(screen.getByRole('region', { name: '리비전' }));
+    const list = within(detailSection('리비전'));
     expect(list.getAllByRole('button').map(b => b.textContent)).toEqual([expect.stringContaining('r3'), expect.stringContaining('r2'), expect.stringContaining('r1')]);
   });
 
@@ -473,7 +491,7 @@ describe('Item 상세 수정 (revise)', () => {
     await waitFor(() => expect(writes).toHaveLength(1), slow);
     expect(lastWrite()?.expectedVersion).toBe('1');
     await waitFor(() => { expect(url().get('rev')).toBeNull(); expect(url().get('drawer')).toBeNull(); }, slow);
-    const list = within(await screen.findByRole('region', { name: '리비전' }, slow));
+    const list = within(await findDetailSection('리비전'));
     expect(await list.findByRole('button', { name: /r1/ }, slow)).toBeTruthy();
     expect(list.getByRole('button', { name: /r3/ })).toBeTruthy();
   });
@@ -497,32 +515,26 @@ describe('Item 상세 수정 (revise)', () => {
 });
 
 describe('판단 변경 (assess)', () => {
-  it('changes one axis: the current state is disabled and labelled, the new state badge and the top history row follow', async () => {
+  it('changes one axis: the current state is not offered and is named, the new state badge and the last activity entry follow', async () => {
     mountDetail(ITEM(1), '&drawer=assess');
-    await screen.findByRole('heading', { name: '판단 변경' }, slow);
-    const current = within(drawer()).getByRole('radio', { name: /관찰됨/ });
-    expect(current.hasAttribute('disabled')).toBe(true);
-    expect(within(drawer()).getByText('현재')).toBeTruthy();
-    expect(within(drawer()).getByRole('region', { name: '현재 판단 상태' }).textContent).toContain('관찰됨');
-    submit('판단 변경');
-    expect(await within(drawer()).findByText('새 상태를 골라 주세요')).toBeTruthy();
+    await findControl();
+    expect(within(control()).queryByRole('radio', { name: '관찰됨' })).toBeNull();
+    expect(screen.getByText('기술 검증 · 관찰됨')).toBeTruthy();
+    choose('검증됨');
+    sendAssess();
+    expect(await within(control()).findByText('필수 항목입니다.')).toBeTruthy();
     expect(writes).toHaveLength(0);
     // No live role on the error (FormField contract): a failed submit moves focus to the first invalid input instead.
-    expect(document.activeElement).toBe(within(drawer()).getAllByRole('radio').find(r => !r.hasAttribute('disabled') && r.closest('[aria-label="새 상태"]'))!);
-    fireEvent.click(within(drawer()).getByRole('radio', { name: /검증됨/ }));
-    submit('판단 변경');
-    expect(await within(drawer()).findByText('필수 항목입니다.')).toBeTruthy();
-    expect(document.activeElement).toBe(field(/^사유/));
-    expect(within(drawer()).queryByRole('alert')).toBeNull();
-    type(/^사유/, '두 번째 설비에서도 재현');
-    submit('판단 변경');
+    await waitFor(() => expect(document.activeElement).toBe(reason()));
+    expect(within(control()).queryByRole('alert')).toBeNull();
+    typeReason('두 번째 설비에서도 재현');
+    sendAssess();
     await waitFor(() => expect(writes).toHaveLength(1), slow);
     expect(lastWrite()).toMatchObject({ action: 'logKnowledge.itemAssess', expectedVersion: '1' });
     expect(input()).toMatchObject({ id: ITEM(1), dimension: 'verification', newState: 'verified', rationale: '두 번째 설비에서도 재현' });
-    await waitFor(() => expect(url().get('drawer')).toBeNull(), slow);
-    const history = await screen.findByRole('list', { name: /판단 변경 이력/ }, slow);
-    await waitFor(() => expect(within(history).getAllByRole('listitem')[0]!.textContent).toContain('두 번째 설비에서도 재현'), slow);
-    expect(within(history).getAllByRole('listitem')[0]!.textContent).toContain('검증됨');
+    await waitFor(() => expect(screen.queryByRole('group', { name: '검증 상태 변경' })).toBeNull(), slow);
+    await waitFor(() => expect(activityEntries().at(-1)!.textContent).toContain('두 번째 설비에서도 재현'), slow);
+    expect(activityEntries().at(-1)!.textContent).toContain('검증됨');
     expect(screen.getAllByText(/검증됨/).length).toBeGreaterThan(1);
   });
 
@@ -530,175 +542,126 @@ describe('판단 변경 (assess)', () => {
     ['newState', 'unchanged', '현재와 같은 상태입니다.'],
     ['newState', 'invalid_state', '이 판단 축에서 쓸 수 없는 상태입니다.'],
   ])('shows a server %s/%s inline under the new state', async (path, code, text) => {
-    mountDetail(ITEM(1), '&drawer=assess');
-    await screen.findByRole('heading', { name: '판단 변경' }, slow);
-    fireEvent.click(within(drawer()).getByRole('radio', { name: /검증됨/ }));
-    type(/^사유/, '사유');
+    mountDetail(ITEM(1));
+    await openAssess();
+    typeReason('사유');
     nextError = { outcome: 'invalid', fieldErrors: [{ path: [path], code }] };
-    submit('판단 변경');
-    const message = await within(drawer()).findByText(text, {}, slow);
-    expect(message.id).toContain('newState-error');
+    sendAssess();
+    const message = await within(control()).findByText(text, {}, slow);
+    expect(message.id).toContain('target-error');
   });
 
   it('shows a server id/archived error as a visible form error', async () => {
-    mountDetail(ITEM(1), '&drawer=assess');
-    await screen.findByRole('heading', { name: '판단 변경' }, slow);
-    fireEvent.click(within(drawer()).getByRole('radio', { name: /검증됨/ }));
-    type(/^사유/, '사유');
+    mountDetail(ITEM(1));
+    await openAssess();
+    typeReason('사유');
     nextError = { outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'archived' }] };
-    submit('판단 변경');
-    expect(await within(drawer()).findByText('Item: 보관된 Item은 바꿀 수 없습니다.', {}, slow)).toBeTruthy();
+    sendAssess();
+    expect(await within(control()).findByText('Item: 보관된 Item은 바꿀 수 없습니다.', {}, slow)).toBeTruthy();
   });
 });
 
 describe('assessment conflict reload (#2109)', () => {
   const rationale = '충돌 뒤에도 남겨야 할 사유';
-  const notice = '최신 상태를 불러왔습니다. 새 상태를 다시 골라 주세요. 사유는 유지됩니다.';
-  const saveButton = () => within(drawer()).getByRole('button', { name: '판단 변경' }) as HTMLButtonElement;
-  const reload = () => fireEvent.click(within(drawer()).getByRole('button', { name: '새로 불러오기' }));
+  // The menu's own wording (#3808 C2): the detail is already read again, so neither text asks for a page refresh.
+  const conflictText = '이 Item이 그 사이 바뀌어 보내지 않았습니다. 다시 불러온 최신 상태를 확인한 뒤 다시 보내 주세요.';
+  const waitText = '최신 상태를 아직 불러오지 못해 보내지 않았습니다. 불러온 뒤 다시 보내 주세요.';
+  const failedText = '데이터를 불러오지 못했습니다';
   let reloadFails = false;
-  async function conflict() {
+  /** A conflict on the first send; `beforeSend` shapes the automatic re-read the conflict starts. */
+  async function conflict(beforeSend: () => void = () => {}) {
     reloadFails = false;
     const selected = testAdapter({ ...adapter, menuQuery: req => req.endpoint === 'logKnowledge.itemDetail' && reloadFails
       ? Promise.resolve({ ...ok(null), outcome: 'error', message: 'boom' } as ApiResponse<never>) : adapter.menuQuery(req) });
     window.history.replaceState(null, '', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=assess`);
     render(tree(<ItemDetail params={{ itemId: ITEM(1) }} />, selected));
-    await screen.findByRole('heading', { name: '판단 변경' }, slow);
-    fireEvent.click(within(drawer()).getByRole('radio', { name: /검증됨/ }));
-    type(/^사유/, '처음 쓴 사유');
+    await findControl();
+    choose('검증됨');
+    typeReason('처음 쓴 사유');
     nextError = { outcome: 'conflict' };
-    submit('판단 변경');
-    await within(drawer()).findByText('다른 사람이 먼저 고쳤습니다', {}, slow);
+    beforeSend();
+    sendAssess();
+    await within(control()).findByText(conflictText, {}, slow);
     await rtlAct(async () => {});
-    type(/^사유/, rationale);
+    typeReason(rationale);
   }
   function advance() { recOf(ITEM(1))!.version += 1; }
 
   it('keeps the conflict and submit gate during a delayed reload, then keeps rationale and writes against the new version', async () => {
-    await conflict();
     let release = () => {};
-    holdDetail = new Promise<void>(resolve => { release = resolve; });
-    advance();
-    reload();
+    await conflict(() => { holdDetail = new Promise<void>(resolve => { release = resolve; }); advance(); });
     try {
-      expect(within(drawer()).getByText('다른 사람이 먼저 고쳤습니다')).toBeTruthy();
-      expect(within(drawer()).getByText('최신 상태를 불러오는 중입니다')).toBeTruthy();
-      expect((within(drawer()).getByRole('button', { name: '새로 불러오기' }) as HTMLButtonElement).disabled).toBe(true);
-      expect(saveButton().disabled).toBe(true);
-      fireEvent.submit(saveButton().closest('form')!);
+      expect(within(control()).getByText(conflictText)).toBeTruthy();
+      sendAssess();
+      await rtlAct(async () => {});
       expect(writes).toHaveLength(1);
+      expect(within(control()).getByText(waitText)).toBeTruthy();
     } finally { await rtlAct(async () => { release(); }); }
-    await within(drawer()).findByText(notice, {}, slow);
-    expect((field(/^사유/) as HTMLTextAreaElement).value).toBe(rationale);
-    expect(within(drawer()).getByRole('radiogroup', { name: '새 상태' }).querySelector('[aria-checked="true"]')).toBeNull();
-    expect(saveButton().disabled).toBe(false);
-    submit('판단 변경');
-    expect(within(drawer()).getByText('새 상태를 골라 주세요')).toBeTruthy();
-    expect(writes).toHaveLength(1);
-    fireEvent.click(within(drawer()).getByRole('radio', { name: /검증됨/ }));
-    expect(within(drawer()).queryByText(notice)).toBeNull();
-    submit('판단 변경');
+    await settled();
+    expect(reason().value).toBe(rationale);
+    sendAssess();
     await waitFor(() => expect(writes).toHaveLength(2), slow);
     expect(lastWrite()).toMatchObject({ action: 'logKnowledge.itemAssess', expectedVersion: '2', input: { rationale, newState: 'verified' } });
   });
 
-  it.each(['failed', 'same version'])('keeps rationale and submit locked after a %s reload, then allows a successful retry', async outcome => {
-    await conflict();
-    reloadFails = outcome === 'failed';
-    reload();
-    await within(drawer()).findByText('최신 상태를 불러오지 못했습니다', {}, slow);
-    expect(saveButton().disabled).toBe(true);
-    expect((field(/^사유/) as HTMLTextAreaElement).value).toBe(rationale);
-    expect((within(drawer()).getByRole('button', { name: '새로 불러오기' }) as HTMLButtonElement).disabled).toBe(false);
-    reloadFails = false;
-    advance();
-    reload();
-    await within(drawer()).findByText(notice, {}, slow);
-    expect(saveButton().disabled).toBe(false);
-    expect((field(/^사유/) as HTMLTextAreaElement).value).toBe(rationale);
-    type(/^사유/, `${rationale} 보완`);
-    expect(within(drawer()).queryByText(notice)).toBeNull();
+  it.each(['failed', 'same version'])('keeps rationale after a %s reload, then allows a successful retry', async outcome => {
+    await conflict(() => { reloadFails = outcome === 'failed'; });
+    if (outcome === 'failed') {
+      await screen.findByText(failedText, {}, slow);
+      expect(reason().value).toBe(rationale);
+      // Locked: nothing is written against a version the failed re-read could not confirm.
+      sendAssess();
+      await rtlAct(async () => {});
+      expect(writes).toHaveLength(1);
+      reloadFails = false;
+      advance();
+      fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+      await waitFor(() => expect(screen.queryByText(failedText)).toBeNull(), slow);
+    }
+    await settled();
+    expect(reason().value).toBe(rationale);
+    typeReason(`${rationale} 보완`);
+    sendAssess();
+    await waitFor(() => expect(writes).toHaveLength(2), slow);
+    expect(lastWrite()).toMatchObject({ expectedVersion: outcome === 'failed' ? '2' : '1', input: { rationale: `${rationale} 보완` } });
   });
 
-  it('asks before closing after a successful reload with only the kept rationale dirty', async () => {
-    await conflict();
-    const originalField = field(/^사유/);
-    advance();
-    reload();
-    await waitFor(() => expect(field(/^사유/)).not.toBe(originalField), slow);
-    // No new state is picked and no input is edited after the remount.
-    fireEvent.click(within(drawer()).getByRole('button', { name: '취소' }));
-    await screen.findByText('작성 중인 내용이 사라집니다. 닫을까요?', {}, slow);
-    expect(url().get('drawer')).toBe('assess');
-    fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
-    expect((field(/^사유/) as HTMLTextAreaElement).value).toBe(rationale);
-  });
-
-  it('keeps the drawer, rationale and conflict callout when the automatic conflict read fails before any click, then clears on reload', async () => {
-    reloadFails = false;
-    const selected = testAdapter({ ...adapter, menuQuery: req => req.endpoint === 'logKnowledge.itemDetail' && reloadFails
-      ? Promise.resolve({ ...ok(null), outcome: 'error', message: 'boom' } as ApiResponse<never>) : adapter.menuQuery(req) });
-    window.history.replaceState(null, '', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=assess`);
-    render(tree(<ItemDetail params={{ itemId: ITEM(1) }} />, selected));
-    await screen.findByRole('heading', { name: '판단 변경' }, slow);
-    fireEvent.click(within(drawer()).getByRole('radio', { name: /검증됨/ }));
-    type(/^사유/, rationale);
-    reloadFails = true;
-    nextError = { outcome: 'conflict' };
-    submit('판단 변경');
-    await screen.findByText('데이터를 불러오지 못했습니다', {}, slow);
-    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
-    expect(within(drawer()).getByRole('heading', { name: '판단 변경' })).toBeTruthy();
-    expect(within(drawer()).getByText('다른 사람이 먼저 고쳤습니다')).toBeTruthy();
-    expect((field(/^사유/) as HTMLTextAreaElement).value).toBe(rationale);
-    expect(saveButton().disabled).toBe(true);
-    reloadFails = false;
-    advance();
-    reload();
-    await within(drawer()).findByText(notice, {}, slow);
-    expect(saveButton().disabled).toBe(false);
-    expect((field(/^사유/) as HTMLTextAreaElement).value).toBe(rationale);
-  });
-
-  it('keeps r1 detail and dirty rationale when latest navigation is requested during a conflict reload', async () => {
-    let failLatestRead = false;
-    const selected = testAdapter({ ...adapter, menuQuery: req => {
-      const p = req.params as { revisionNo?: number };
-      if (req.endpoint === 'logKnowledge.itemDetail' && failLatestRead && p.revisionNo === undefined) {
-        return Promise.resolve({ ...ok(null), outcome: 'error', message: 'boom' } as ApiResponse<never>);
-      }
-      return adapter.menuQuery(req);
-    } });
-    window.history.replaceState(null, '', `/log/knowledge/items/${ITEM(1)}?v=1&rev=1&drawer=assess`);
-    render(tree(<ItemDetail params={{ itemId: ITEM(1) }} />, selected));
-    await screen.findByRole('heading', { name: '판단 변경' }, slow);
-    expect(await screen.findByText(/이전 리비전 r1을 보고 있습니다/, {}, slow)).toBeTruthy();
-    fireEvent.click(within(drawer()).getByRole('radio', { name: /검증됨/ }));
-    type(/^사유/, '처음 쓴 사유');
-    nextError = { outcome: 'conflict' };
-    submit('판단 변경');
-    await within(drawer()).findByText('다른 사람이 먼저 고쳤습니다', {}, slow);
+  it('asks before leaving after a successful reload with only the kept rationale dirty', async () => {
+    await conflict(advance);
+    await settled();
+    // No input is edited after the re-read; another Revision is a move of the address.
+    fireEvent.click(within(detailSection('리비전')).getByRole('button', { name: /r1/ }));
     await rtlAct(async () => {});
-    type(/^사유/, rationale);
-    let release = () => {};
-    holdDetail = new Promise<void>(resolve => { release = resolve; });
+    expect(url().get('rev')).toBeNull();
+    expect(reason().value).toBe(rationale);
+  });
+
+  it('keeps the control, rationale and conflict notice when the automatic conflict read fails, then clears on reload', async () => {
+    await conflict(() => { reloadFails = true; });
+    await screen.findByText(failedText, {}, slow);
+    expect(within(control()).getByText(conflictText)).toBeTruthy();
+    expect(reason().value).toBe(rationale);
+    reloadFails = false;
     advance();
-    reload();
-    failLatestRead = true;
-    fireEvent.click(await screen.findByRole('button', { name: '최신 보기' }, slow));
-    expect(url().get('rev')).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(screen.queryByText(failedText)).toBeNull(), slow);
+    expect(reason().value).toBe(rationale);
+  });
+
+  it('keeps the detail and dirty rationale when another revision is requested during a conflict reload', async () => {
+    let release = () => {};
+    await conflict(() => { holdDetail = new Promise<void>(resolve => { release = resolve; }); advance(); });
+    fireEvent.click(within(detailSection('리비전')).getByRole('button', { name: /r1/ }));
+    expect(url().get('rev')).toBeNull();
     await rtlAct(async () => { release(); });
-    expect(screen.getByRole('heading', { name: '판단 변경' })).toBeTruthy();
-    expect((field(/^사유/) as HTMLTextAreaElement).value).toBe(rationale);
+    await settled();
+    expect(screen.queryByText(/이전 리비전 r1/)).toBeNull();
+    expect(reason().value).toBe(rationale);
   });
 
   it('does not enable header 수정 or feed revise from the kept detail when assessment reload fails on latest', async () => {
-    await conflict();
-    reloadFails = true;
-    reload();
-    await within(drawer()).findByText('최신 상태를 불러오지 못했습니다', {}, slow);
-    await screen.findByText('데이터를 불러오지 못했습니다', {}, slow);
-    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    await conflict(() => { reloadFails = true; });
+    await screen.findByText(failedText, {}, slow);
     expect(screen.queryByRole('button', { name: '수정' })).toBeNull();
     rtlAct(() => {
       window.history.pushState(null, '', `${window.location.pathname}?v=1&drawer=revise`);
@@ -709,14 +672,15 @@ describe('assessment conflict reload (#2109)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('keeps the dirty assessment drawer when switching to another viewed revision is requested', async () => {
-    mountDetail(ITEM(1), '&rev=1&drawer=assess');
-    await screen.findByRole('heading', { name: '판단 변경' }, slow);
-    type(/^사유/, rationale);
-    fireEvent.click(await screen.findByRole('button', { name: '최신 보기' }, slow));
-    expect(url().get('rev')).toBe('1');
-    expect(screen.getByText(/이전 리비전 r1을 보고 있습니다/)).toBeTruthy();
-    expect((field(/^사유/) as HTMLTextAreaElement).value).toBe(rationale);
+  it('keeps the dirty assessment control when switching to another viewed revision is requested', async () => {
+    mountDetail(ITEM(1));
+    await openAssess();
+    typeReason(rationale);
+    fireEvent.click(within(await findDetailSection('리비전')).getByRole('button', { name: /r1/ }));
+    await rtlAct(async () => {});
+    expect(url().get('rev')).toBeNull();
+    expect(screen.queryByText(/이전 리비전 r1을 보고 있습니다/)).toBeNull();
+    expect(reason().value).toBe(rationale);
   });
 });
 
@@ -746,7 +710,7 @@ describe('관련 Item으로 신규 작성 (derive)', () => {
     expect(screen.getAllByText(/미확인/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/열림/).length).toBeGreaterThan(0);
     expect(screen.getByText('등록된 근거 없음')).toBeTruthy();
-    const source = within(screen.getByRole('region', { name: '연결 Item' }));
+    const source = within(detailSection('연결 Item'));
     expect(source.getByText(/파생 원본/)).toBeTruthy();
     expect(source.getByRole('link', { name: 'KI-1' }).getAttribute('href')).toContain(ITEM(1));
   });
@@ -777,12 +741,12 @@ describe('보관 / 보관 해제', () => {
     expect(input()).toMatchObject({ archived: false });
   });
 
-  it('opens 판단 변경 and 관련 Item으로 신규 작성 from the ⋯ menu into the address', async () => {
+  it('opens 판단 변경 in place and 수정 into the address', async () => {
     mountDetail(ITEM(1));
     await screen.findByRole('heading', { level: 1, name: /챔버 압력/ }, slow);
-    fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    fireEvent.click(await screen.findByRole('button', { name: '판단 변경' }, slow));
-    await waitFor(() => expect(url().get('drawer')).toBe('assess'));
+    fireEvent.click(await screen.findByRole('button', { name: '검증 상태 변경' }, slow));
+    expect(await findControl()).toBeTruthy();
+    expect(url().get('drawer')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '수정' }));
     await waitFor(() => expect(url().get('drawer')).toBe('revise'));
     expect(await screen.findByRole('heading', { name: '기술 Item 수정' }, slow)).toBeTruthy();
@@ -873,7 +837,7 @@ describe('closing a drawer with unsaved input asks first', () => {
     expect(screen.queryByText('작성 중인 내용이 사라집니다. 닫을까요?')).toBeNull();
   });
 
-  it('the revise and assess drawers ask too, once something changed', async () => {
+  it('the revise drawer asks too, and a typed assessment rationale holds the address, once something changed', async () => {
     mountDetail(ITEM(1), '&drawer=revise');
     await screen.findByRole('heading', { name: '기술 Item 수정' }, slow);
     fireEvent.click(within(drawer()).getByRole('button', { name: '취소' }));
@@ -886,12 +850,13 @@ describe('closing a drawer with unsaved input asks first', () => {
     expect(url().get('drawer')).toBe('revise');
     fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
     cleanup();
-    mountDetail(ITEM(1), '&drawer=assess');
-    await screen.findByRole('heading', { name: '판단 변경' }, slow);
-    type(/^사유/, '쓰다 만 사유');
-    fireEvent.keyDown(drawer().querySelector('[role="dialog"]')!, { key: 'Escape' });
-    await asked();
-    expect(url().get('drawer')).toBe('assess');
+    mountDetail(ITEM(1));
+    await openAssess();
+    typeReason('쓰다 만 사유');
+    fireEvent.click(within(await findDetailSection('리비전')).getByRole('button', { name: /r1/ }));
+    await rtlAct(async () => {});
+    expect(url().get('rev')).toBeNull();
+    expect(reason().value).toBe('쓰다 만 사유');
   });
 });
 
@@ -1015,12 +980,15 @@ describe('쓰기는 불러온 리비전 기준으로만 (#1365 F5)', () => {
 
   it('while another revision loads the previous one is shown: every write control is disabled with a reason, and they work again once it arrives', async () => {
     mountDetail(ITEM(1));
-    const list = await screen.findByRole('region', { name: '리비전' }, slow);
+    const list = await findDetailSection('리비전');
     const release = hold();
     fireEvent.click(within(list).getByRole('button', { name: /r1/ }));
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('rev')).toBe('1'));
+    // The state controls close with the reason shown beside them (#3808); the buttons stay, disabled with the reason as title.
+    expect(screen.queryByRole('button', { name: /검증 상태 변경|처리 상태 변경/ })).toBeNull();
+    expect(screen.getAllByText(/선택한 리비전을 불러오는 중/)).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    for (const name of ['판단 변경', '관련 Item으로 신규 작성', '수정']) {
+    for (const name of ['관련 Item으로 신규 작성', '수정']) {
       const button = screen.getByRole('button', { name }) as HTMLButtonElement;
       expect(button.disabled).toBe(true);
       expect(button.title).toContain('불러오는 중');
@@ -1175,7 +1143,6 @@ describe('Item drawer address navigation guards (#2037 MEN-17)', () => {
     ['create', '/log/knowledge/items?v=1&focus=new', '새 기술 Item', /^제목/],
     ['revise', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=revise`, '기술 Item 수정', /^변경 사유/],
     ['derive', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=derive`, '관련 Item으로 신규 작성', /^제목/],
-    ['assess', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=assess`, '판단 변경', /^사유/],
   ] as const)('%s keeps dirty input on a menu move and a drawer-only address change', async (_mode, href, heading, label) => {
     window.history.replaceState(null, '', href);
     const view = render(tree(<><Routes /><GuardNavigation href="/logDev/log-knowledge-models" /></>));
@@ -1196,6 +1163,30 @@ describe('Item drawer address navigation guards (#2037 MEN-17)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Guard test navigation' }));
     expect(window.location.pathname + window.location.search).toBe(before);
     expect((field(label) as HTMLInputElement).value).toBe('unsaved address regression');
+  });
+
+  // The assessment drawer became the inline 검증 상태 control (#3808): `drawer=assess` opens it and leaves the address.
+  it('assess keeps dirty input on a menu move and a drawer-only address change', async () => {
+    window.history.replaceState(null, '', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=assess`);
+    const view = render(tree(<><Routes /><GuardNavigation href="/logDev/log-knowledge-models" /></>));
+    await findControl();
+    await waitFor(() => expect(url().get('drawer')).toBeNull());
+    const before = window.location.pathname + window.location.search;
+    choose('검증됨');
+    typeReason('unsaved guard regression');
+    fireEvent.click(screen.getByRole('button', { name: 'Guard test navigation' }));
+    expect(window.location.pathname + window.location.search).toBe(before);
+    expect(reason().value).toBe('unsaved guard regression');
+    view.unmount();
+    window.history.replaceState(null, '', before);
+    const otherRevision = new URL(before, window.location.origin);
+    otherRevision.searchParams.set('rev', '1');
+    render(tree(<><Routes /><GuardNavigation href={otherRevision.pathname + otherRevision.search} /></>));
+    await openAssess();
+    typeReason('unsaved address regression');
+    fireEvent.click(screen.getByRole('button', { name: 'Guard test navigation' }));
+    expect(window.location.pathname + window.location.search).toBe(before);
+    expect(reason().value).toBe('unsaved address regression');
   });
 });
 

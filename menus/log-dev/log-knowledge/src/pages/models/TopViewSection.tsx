@@ -43,7 +43,7 @@ const newestFirst = (options: Software): Software => [...options].reverse();
 
 function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: string; software: Software; links: TopViewLinkItem[]; onClose: () => void; onDone: () => void }) {
   const { toast } = usePlatform();
-  const { tx, lang } = useI18n();
+  const { t, tx, lang } = useI18n();
   const options = useMenuQuery(topViewRevisionOptionsEndpoint, {});
   const link = useMenuAction(linkTopView);
   const [pick, setPick] = useState('');
@@ -79,7 +79,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
     }).catch(() => undefined);
   };
   return <Dialog open onOpenChange={open => { if (!open && !link.pending) onClose(); }}>
-    <DialogContent closeLabel={tx(k.close)}>
+    <DialogContent closeLabel={t('close')}>
       <DialogHeader><DialogTitle>{tx(m.topViewLinkTitle)}</DialogTitle><DialogDescription className="break-keep">{tx(m.topViewLinkHelp)}</DialogDescription></DialogHeader>
       {/* Each submit clears the last answer first, so a repeated identical rejection mounts its alert again. */}
       <form noValidate className="contents" onSubmit={event => { if (link.pending) { event.preventDefault(); return; } setRejection(null); pickCheck.handleSubmit({ pick })(event); }}>
@@ -89,7 +89,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
             <SelectContent>{rows.map(r => <SelectItem key={revisionKey(r)} value={revisionKey(r)}><span className="t-mono">{r.layoutId}</span>{' · '}<span className="t-mono">{shortRevision(r.revision)}</span>{` · ${formatListTime(r.publishedAt)}`}</SelectItem>)}</SelectContent></Select>
           {optionsState === 'loading' && <p role="status" className="text-xs text-text-muted">{tx(m.revisionLoading)}</p>}
           {optionsState === 'ready' && rows.length === 0 && <p className="text-xs text-text-muted">{tx(m.noRevision)}</p>}
-          {optionsState === 'failed' && <p role="alert" className="flex items-center gap-2 text-xs text-text-danger-label">{tx(m.revisionLoadFailed)}<Button type="button" size="toolbar" variant="secondary" onClick={() => options.refetch()}>{tx(k.retry)}</Button></p>}
+          {optionsState === 'failed' && <p role="alert" className="flex items-center gap-2 text-xs text-text-danger-label">{tx(m.revisionLoadFailed)}<Button type="button" size="toolbar" variant="secondary" onClick={() => options.refetch()}>{t('retry')}</Button></p>}
           {errors['revision'] && <p id={errorId('revision')} className="text-xs text-text-danger-label">{errors['revision']}</p>}
         </div>
         <div className="grid gap-1.5"><FieldLabel htmlFor="topview-start">{tx(m.startSw)}</FieldLabel>
@@ -100,7 +100,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
         {existing && <p className="break-keep rounded-md border border-border-subtle bg-surface-sunken p-3 text-xs text-text-secondary">{tx(m.replaceLead(startLabel(existing.fromSoftwareVersion, lang)))}<span className="font-mono break-all">{existing.layoutId}</span>{tx(m.replaceTail(startLabel(existing.fromSoftwareVersion, lang)))}</p>}
         {errors['form'] && <p role="alert" className="break-keep text-xs text-text-danger-label">{errors['form']}</p>}
       </div>
-      <DialogFooter><Button type="button" size="toolbar" variant="secondary" disabled={link.pending} onClick={onClose}>{tx(k.cancel)}</Button><Button type="submit" size="toolbar" disabled={link.pending}>{link.pending ? tx(k.saving) : tx(m.link)}</Button></DialogFooter>
+      <DialogFooter><Button type="button" size="toolbar" variant="secondary" disabled={link.pending} onClick={onClose}>{t('cancel')}</Button><Button type="submit" size="toolbar" disabled={link.pending}>{link.pending ? tx(k.saving) : tx(m.link)}</Button></DialogFooter>
       </form>
     </DialogContent>
   </Dialog>;
@@ -108,7 +108,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
 
 function UnlinkDialog({ modelId, item, onClose, onDone, onUnlinked }: { modelId: string; item: TopViewLinkItem; onClose: () => void; onDone: () => void; onUnlinked: () => void }) {
   const { toast } = usePlatform();
-  const { tx, lang } = useI18n();
+  const { t, tx, lang } = useI18n();
   const unlink = useMenuAction(unlinkTopView);
   const succeeded = useRef(false);
   const confirm = () => {
@@ -124,7 +124,7 @@ function UnlinkDialog({ modelId, item, onClose, onDone, onUnlinked }: { modelId:
     <AlertDialogContent onCloseAutoFocus={e => { if (succeeded.current) e.preventDefault(); }}>
       <AlertDialogHeader><AlertDialogTitle>{startLabel(item.fromSoftwareVersion, lang)}{tx(m.unlinkQuestion)}</AlertDialogTitle>
         <AlertDialogDescription className="break-keep">{tx(m.unlinkLead)}<span className="font-mono break-all">{item.layoutId}</span>{tx(m.unlinkTail)}</AlertDialogDescription></AlertDialogHeader>
-      <AlertDialogFooter><Button asChild size="toolbar" variant="secondary"><AlertDialogCancel disabled={unlink.pending}>{tx(k.cancel)}</AlertDialogCancel></Button><Button type="button" size="toolbar" disabled={unlink.pending} onClick={confirm}>{unlink.pending ? tx(m.unlinking) : tx(m.unlink)}</Button></AlertDialogFooter>
+      <AlertDialogFooter><Button asChild size="toolbar" variant="secondary"><AlertDialogCancel disabled={unlink.pending}>{t('cancel')}</AlertDialogCancel></Button><Button type="button" size="toolbar" disabled={unlink.pending} onClick={confirm}>{unlink.pending ? tx(m.unlinking) : tx(m.unlink)}</Button></AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
 }

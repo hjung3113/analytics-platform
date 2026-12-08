@@ -329,3 +329,13 @@ it.each(['UNKNOWN', 'constructor'])('hides a %s comparison link even when the or
   expect(list.rows.find(row => row.id === itemId)?.effectCompareLink).toBeNull();
   expect(JSON.stringify((await query(a, 'improvement.itemEvents', { itemId })).data)).not.toContain(link);
 });
+
+describe('people names from the one mock people list (3763i Q38)', () => {
+  it('names the seeded assignee and the acting role as the people list does, not by the role id', async () => {
+    const a = adapter();
+    expect(await query(a, 'improvement.itemDetail', { itemId: id })).toMatchObject({ data: { assignee: { id: 'admin', displayName: '오세진' } } });
+    expect(await write(a, 'itemAssign', { itemId: id, assigneeId: null }, '1')).toMatchObject({ outcome: 'ok' });
+    const events = await query(a, 'improvement.itemEvents', { itemId: id }) as { data: { rows: { actor: { id: string; displayName: string } }[] } };
+    expect(events.data.rows[0]?.actor).toEqual({ id: 'admin', displayName: '오세진' });
+  });
+});

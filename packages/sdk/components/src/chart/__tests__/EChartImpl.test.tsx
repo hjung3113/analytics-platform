@@ -1,4 +1,5 @@
 import { cleanup, render, waitFor } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as EChartsCore from 'echarts/core';
 import { init } from 'echarts/core';
@@ -333,6 +334,23 @@ describe('EChartImpl resize (#399 F3)', () => {
     state.width = 320;
     notify();
     expect(onResize).toHaveBeenCalledWith(320);
+    state.width = 640;
+  });
+  it('hands a resize fired in the same commit to the new onResize only', () => {
+    stubReducedMotion(false);
+    let notify: () => void = () => {};
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { notify = cb; } observe() {} disconnect() {} });
+    // The parent's layout effect runs after the chart's layout effects and before its passive effects.
+    function Host({ onResize, resizeNow }: { onResize: (width: number) => void; resizeNow: boolean }) {
+      useLayoutEffect(() => { if (resizeNow) { state.width = 480; notify(); } }, [resizeNow]);
+      return <EChartImpl option={option} ariaLabel="plot" height={120} onResize={onResize} />;
+    }
+    const before = vi.fn();
+    const after = vi.fn();
+    const { rerender } = render(<Host onResize={before} resizeNow={false} />);
+    rerender(<Host onResize={after} resizeNow />);
+    expect(after).toHaveBeenCalledWith(480);
+    expect(before).not.toHaveBeenCalled();
     state.width = 640;
   });
 });

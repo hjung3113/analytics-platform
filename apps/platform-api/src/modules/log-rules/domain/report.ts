@@ -10,7 +10,8 @@ import {
   validationCatalogReportSchema,
 } from '@ap/contract-schemas';
 
-import { findSecretPattern, hasControlCharacter } from './secret-patterns.js';
+import { findSecretPattern } from '../../../lib/secret-text.js';
+import { hasControlCharacter } from './secret-patterns.js';
 
 export type FieldCode = (typeof VALIDATION_CATALOG_REPORT_FIELD_CODES)[number];
 export interface FieldError {

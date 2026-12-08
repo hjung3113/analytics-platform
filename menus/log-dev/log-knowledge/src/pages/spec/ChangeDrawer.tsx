@@ -31,7 +31,7 @@ const CHANGE_VALIDATION = {
 type ChangeValidationCode = keyof typeof CHANGE_VALIDATION;
 type ChangeInput = { softwareId: string; end: string; targetKind: SpecTargetKind; changeKind: SpecChangeKind; target: string; before: string; after: string; note: string; evidenceRef: string };
 export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, onClose, onDirtyChange }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
-  const { tx, lang } = useI18n(), uid = useId(), ime = useImeEnterGuard();
+  const { t, tx, lang } = useI18n(), uid = useId(), ime = useImeEnterGuard();
   const add = useMenuAction(specChangeAdd), retire = useMenuAction(specChangeRetire), confirm = useMenuAction(specChangeConfirm);
   const latest = useMenuFetch(modelSpecEndpoint), changes = useMenuFetch(specChangesEndpoint);
   const initial: ChangeInput = { softwareId: row?.softwareId ?? selectedSoftware ?? software[0]?.id ?? '', end: row?.endsBeforeSoftwareId ?? 'none', targetKind: row?.targetKind ?? 'event' as SpecTargetKind, changeKind: row?.changeKind ?? 'behavior' as SpecChangeKind,
@@ -124,7 +124,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
   const close = () => { if (dirty) setDiscard(true); else onClose(); };
   return <>
     <DetailDrawer title={mode === 'add' ? tx(specMessages.addChange) : mode === 'retire' ? tx(specMessages.retireOrReplaceChange) : tx(specMessages.confirmRevalidation)} copyPage={null} onClose={close}
-      footer={<div className="flex justify-end gap-2"><Button variant="secondary" disabled={pending} onClick={close}>{tx(commonMessages.cancel)}</Button><Button type="submit" form={formId} aria-busy={pending || undefined} disabled={disabled || noSoftware} {...(noSoftware ? { disabledReason: tx(specMessages.noStartSoftware) } : {})}>{pending ? tx(specMessages.working) : mode === 'add' ? tx(commonMessages.add) : tx(specMessages.confirm)}</Button></div>}
+      footer={<div className="flex justify-end gap-2"><Button variant="secondary" disabled={pending} onClick={close}>{t('cancel')}</Button><Button type="submit" form={formId} aria-busy={pending || undefined} disabled={disabled || noSoftware} {...(noSoftware ? { disabledReason: tx(specMessages.noStartSoftware) } : {})}>{pending ? tx(specMessages.working) : mode === 'add' ? tx(commonMessages.add) : tx(specMessages.confirm)}</Button></div>}
       tabs={[{ id: 'change', label: tx(commonMessages.content), content: <form id={formId} noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4" aria-busy={pending || undefined} onSubmit={event => {
         if (disabled || noSoftware) { event.preventDefault(); return; }
         // The hook checks again; the problem line needs the same verdict before it runs.
@@ -149,6 +149,6 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
           </>}
         </>}
       </form> }]} />
-    <Dialog open={discard} onOpenChange={setDiscard}><DialogContent closeLabel={tx(commonMessages.close)}><DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.changeUnsaved)}</DialogDescription></DialogHeader><DialogFooter><Button variant="secondary" onClick={() => setDiscard(false)}>{tx(specMessages.keepEditing)}</Button><Button onClick={onClose}>{tx(specMessages.discardAndClose)}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={discard} onOpenChange={setDiscard}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.changeUnsaved)}</DialogDescription></DialogHeader><DialogFooter><Button variant="secondary" onClick={() => setDiscard(false)}>{tx(specMessages.keepEditing)}</Button><Button onClick={onClose}>{tx(specMessages.discardAndClose)}</Button></DialogFooter></DialogContent></Dialog>
   </>;
 }

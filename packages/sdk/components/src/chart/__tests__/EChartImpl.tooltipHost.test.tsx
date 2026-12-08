@@ -8,7 +8,9 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '@ap/kernel';
 import EChartImpl from '../EChartImpl';
+import { EChart } from '../../host';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 echarts.use([BarChart, GridComponent, TooltipComponent, SVGRenderer]);
@@ -81,6 +83,43 @@ afterEach(() => {
   dest.remove();
   env.node = prevNode;
   vi.restoreAllMocks();
+});
+
+it('arms a rectangle from onReady after the initial cursor and event setup', async () => {
+  const option = {
+    ...barOption({}),
+    brush: { xAxisIndex: 0 },
+  };
+  const grab = { type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'rect' } } as const;
+  const taken = vi.fn();
+  const ended = vi.fn();
+  const onEvents = { globalcursortaken: taken, brushend: ended };
+  const onReady = vi.fn((chart: ECharts) => chart.dispatchAction(grab));
+  const plot = (ready: typeof onReady) => (
+    <I18nProvider>
+      <EChart ariaLabel="Ready Brush" option={option} onReady={ready} onEvents={onEvents} brushCursor={{ brushType: false, silent: true }} />
+    </I18nProvider>
+  );
+  const view = render(plot(onReady));
+  await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+  const chart = onReady.mock.calls[0]![0];
+  expect(taken).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type: 'globalcursortaken', key: 'brush', brushOption: { brushType: 'rect' },
+  }), chart);
+
+  const nextReady = vi.fn<typeof onReady>();
+  view.rerender(plot(nextReady));
+  expect(nextReady).not.toHaveBeenCalled();
+
+  const [x, y] = chart.convertToPixel({ gridIndex: 0 }, BAR_POINT) as [number, number];
+  act(() => {
+    chart.getZr().handler.dispatch('mousedown', Object.assign(new MouseEvent('mousedown'), { zrX: x, zrY: y }));
+    chart.getZr().handler.dispatch('mousemove', Object.assign(new MouseEvent('mousemove'), { zrX: x + 20, zrY: y + 20 }));
+    chart.getZr().handler.dispatch('mouseup', Object.assign(new MouseEvent('mouseup'), { zrX: x + 20, zrY: y + 20 }));
+  });
+  expect(ended).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    areas: [expect.objectContaining({ brushType: 'rect' })],
+  }), chart);
 });
 
 /** Mounts the chart, hovers its bar and returns the shown tooltip once its text is drawn somewhere in the document. */
@@ -595,10 +634,10 @@ describe('a changed tooltip destination with a root media array, or beside a cha
 
   it('U1 redraws the Brush chart with the tooltip in the new destination', async () => {
     const finished = vi.fn();
-    const onReady = (chart: ECharts) => chart.on('finished', finished);
+    const onInit = (chart: ECharts) => chart.on('finished', finished);
     const withBrush = (appendTo?: HTMLElement) => (
       <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
-        <EChartImpl ariaLabel="Chart" onReady={onReady} option={{
+        <EChartImpl ariaLabel="Chart" onInit={onInit} option={{
           ...barOption({ id: 'tip', appendTo }),
           media: ZOOM_MEDIA,
           brush: { xAxisIndex: 0, brushType: 'lineX', brushMode: 'single', throttleType: 'debounce', throttleDelay: BRUSH_DEBOUNCE_MS },

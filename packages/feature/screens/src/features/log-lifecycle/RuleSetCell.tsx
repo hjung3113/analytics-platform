@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import type { Attempt, LifecycleText } from './contracts';
-import { sharedText, useLifecycleI18n } from './messages';
+import type { Attempt } from './contracts';
+import { sharedText } from './messages';
+import { useHostText, type HostText } from '../../lib/host/host-text';
 
 const RULE_SET_STATE_BI = {
   ambiguous: { ko: '여러 RuleSet에 해당 — 연결하지 않음', en: 'Matches multiple RuleSets — not linked' },
@@ -8,7 +9,7 @@ const RULE_SET_STATE_BI = {
   no_catalog: { ko: '카탈로그 미수신', en: 'Catalog not received' },
   unavailable: { ko: '규칙 세트를 확인하지 못함', en: 'Could not verify RuleSet' },
   none: { ko: '—', en: '—' },
-} as const satisfies Record<string, LifecycleText>;
+} as const satisfies Record<string, HostText>;
 /** Text of an attempt's RuleSet state when it names no single Revision (design log-rules §6.3 «연동 표시»): words, never colour alone. */
 export const RULE_SET_STATE_TEXT: Record<keyof typeof RULE_SET_STATE_BI, string> = {
   ambiguous: RULE_SET_STATE_BI.ambiguous.ko,
@@ -23,7 +24,7 @@ export const RULE_SET_STATE_TEXT: Record<keyof typeof RULE_SET_STATE_BI, string>
  * re-judged). Only `matched` links, and only to the RuleSet history of the validation rules menu through the host-supplied link component.
  */
 export function RuleSetCell({ attempt, RuleSetLink, truncate = false }: { attempt: Pick<Attempt, 'ruleSet'>; RuleSetLink?: ((p: { ruleSetKey: string; children: ReactNode }) => ReactNode) | undefined; truncate?: boolean }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const state = attempt.ruleSet;
   if (!state) return <span>{tx(RULE_SET_STATE_BI.none)}</span>;
   if (state.state !== 'matched') return <span className="text-text-secondary">{tx(RULE_SET_STATE_BI[state.state])}</span>;

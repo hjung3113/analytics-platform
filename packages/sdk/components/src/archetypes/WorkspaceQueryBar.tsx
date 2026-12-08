@@ -1,14 +1,15 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Info, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { Button, cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
+import { Button, cn, FocusTooltip, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 
 type PublishSummary = (summary: readonly PageFilterSummaryItem[]) => () => void;
 /** Only the page editor publishes its filter summaries; panel-local filters never reach this line. */
@@ -111,6 +112,17 @@ function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number
   return { lane, probe, measuredFit: fit };
 }
 
+/** Return to the first usable action in the owning query row or to page content. */
+export function focusQueryRowFallback(source: HTMLElement | null) {
+  const row = source?.closest('[data-workspace-query-row]') ?? source?.querySelector('[data-workspace-query-row]');
+  for (const button of row?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? []) {
+    if (button.closest('[hidden], [inert], [aria-hidden="true"]')) continue;
+    button.focus({ preventScroll: true });
+    if (document.activeElement === button) return;
+  }
+  focusPageFallback(source?.closest<HTMLElement>('[data-platform-page]') ?? source);
+}
+
 /** Shell bridge for the live page line and the registered apply workspace line. */
 export function WorkspaceQueryBarRow({ render, line }: {
   render?: (active: boolean, pinText: { pin: string; unpin: string }, live?: { pinnedTarget: HTMLDivElement | null }) => ReactNode;
@@ -191,24 +203,21 @@ function ContextLine(props: LineProps & {
       if (moreContent.current?.contains(item)) noteOverflowDetach(item, false);
     };
   }, [noteOverflowDetach]);
-  // The last notice can leave while its trigger or its open list has focus: the whole popover root unmounts, so no close path has a
-  // trigger to return to. The list is portaled and React nulls the trigger's ref before it removes either node, so focus is read
-  // there from both.
-  const noticeTrigger = useRef<HTMLButtonElement>(null);
-  const noticeContent = useRef<HTMLDivElement>(null);
-  // The element that held focus when the notice popover was detached: read while it is still in the document. The restore effect clears it.
-  const noticeLoss = useRef<HTMLElement | null>(null);
-  const setNoticeTrigger = useCallback((node: HTMLButtonElement | null) => {
-    if (!node && noticeTrigger.current) {
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && (noticeTrigger.current.contains(active) || noticeContent.current?.contains(active))) {
-        noticeLoss.current = active;
-      }
+  // The page conditions trigger, the line's first enabled button, or the page fallback when no button remains (#3600, #3684).
+  const focusLineFallback = () => {
+    if (previewGestures) {
+      focusPageFallback(lane.current?.closest<HTMLElement>('[data-platform-page]') ?? lane.current);
+      return;
     }
-    noticeTrigger.current = node;
-  }, []);
-  // The page conditions trigger, or the line's first button, when the line has no page editor.
-  const lineFallbackTarget = () => pageTrigger.current ?? lane.current?.parentElement?.querySelector('button');
+    if (pageTrigger.current) pageTrigger.current.focus({ preventScroll: true });
+    else focusQueryRowFallback(lane.current);
+  };
+  // The last notice or page.extension can leave while its trigger or open layer has focus: the whole root unmounts, so focus is read on ref detach (#3600, #3684).
+  const noticeContent = useRef<HTMLDivElement>(null);
+  const watchNoticeTrigger = useDetachFocusFallback(focusLineFallback, () => [noticeContent.current]);
+  const pagePopoverContent = useRef<HTMLDivElement>(null);
+  const pageInlineRegion = useRef<HTMLElement | null>(null);
+  const watchPageEditorTrigger = useDetachFocusFallback(focusLineFallback, () => [pagePopoverContent.current, pageInlineRegion.current]);
   const hasPageEditor = Boolean(page.extension);
   const hasNotes = page.notes.length > 0;
   const noticeLabel = t('pageNotesCount', { count: page.notes.length });
@@ -233,27 +242,19 @@ function ContextLine(props: LineProps & {
   const fit = Math.min(chips.length, measuredFit);
   useLayoutEffect(() => {
     overflowLoss.current = null;
-    const lostNotice = noticeLoss.current;
-    noticeLoss.current = null;
-    if (lostNotice) {
-      // Another element took focus in the same commit: nothing to restore.
-      if (lostNotice.isConnected || document.activeElement !== document.body) return;
-      if (previewGestures) focusPageFallback(lane.current);
-      else lineFallbackTarget()?.focus({ preventScroll: true });
-      return;
-    }
     const previous = pendingFocus.current;
     // A key change can schedule the new fit during this commit's layout effects.
     if (!previous || previous.expectedFit !== measuredFit) return;
     pendingFocus.current = null;
     if (previous.from.isConnected || document.activeElement !== document.body) return;
     if (previewGestures) {
-      focusPageFallback(lane.current);
+      focusLineFallback();
       return;
     }
     const exposed = visibleChips.current?.children[previous.index];
     const next = previous.kind === 'overflow' && exposed instanceof HTMLButtonElement ? exposed : moreTrigger.current;
-    (next ?? lineFallbackTarget())?.focus({ preventScroll: true });
+    if (next) next.focus({ preventScroll: true });
+    else focusLineFallback();
   });
   const remaining = chips.length - fit;
   const overflowClass = cn(chip.query, 'shrink-0 tabular-nums', FOCUS);
@@ -371,7 +372,8 @@ function ContextLine(props: LineProps & {
         </div>
       </div>
       {page.extension && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
-        pinnedTarget={pinnedTarget ?? fallbackPinnedTarget} fallback={moreTrigger} extension={page.extension}>
+        pinnedTarget={pinnedTarget ?? fallbackPinnedTarget} fallback={moreTrigger} extension={page.extension}
+        watchTrigger={watchPageEditorTrigger} popoverContentRef={pagePopoverContent} inlineRegionRef={pageInlineRegion}>
         {pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}
       </LineEditor>}
       <div ref={setParameterTarget} className="shrink-0 empty:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />
@@ -380,7 +382,7 @@ function ContextLine(props: LineProps & {
       <div ref={setToolbarTarget} data-workspace-toolbar-slot className="flex shrink-0 items-center empty:hidden" />
       {hasNotes && <Popover>
         <PopoverTrigger asChild>
-          <button ref={setNoticeTrigger} type="button" className={cn(chip.query, 'shrink-0', FOCUS)} title={noticeLabel} aria-label={noticeLabel}>
+          <button ref={watchNoticeTrigger} type="button" className={cn(chip.query, 'shrink-0', FOCUS)} title={noticeLabel} aria-label={noticeLabel}>
             <Info className="size-4" aria-hidden />{page.notes.length}
           </button>
         </PopoverTrigger>
@@ -417,27 +419,7 @@ function useLineEditor(control?: Pick<PageExtension, 'state' | 'setState'> | nul
   return { id, state, setState, opener, trigger, outside, shown, inline: isInlineEditor(state), toggle };
 }
 
-function PinTooltip({ label, children, onEscapeKeyDown }: {
-  label: string;
-  children: ReactElement;
-  onEscapeKeyDown: (event: KeyboardEvent) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  // Hover uses the native title so it cannot take Escape from another popover.
-  return <TooltipProvider delayDuration={0}>
-    <Tooltip open={open} disableHoverableContent>
-      <TooltipTrigger asChild title={label} aria-describedby={undefined}
-        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
-        onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
-      <TooltipContent portal onEscapeKeyDown={event => {
-        onEscapeKeyDown(event);
-        setOpen(false);
-      }}>{label}</TooltipContent>
-    </Tooltip>
-  </TooltipProvider>;
-}
-
-function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, handleRef }: {
+function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, handleRef, watchTrigger, popoverContentRef, inlineRegionRef }: {
   editor: ReturnType<typeof useLineEditor>;
   label: string;
   handle: string;
@@ -448,6 +430,9 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   pinnedTarget?: HTMLDivElement | null;
   fallback: React.RefObject<HTMLButtonElement | null>;
   handleRef?: React.RefObject<HTMLButtonElement | null>;
+  watchTrigger?: (node: HTMLElement | null) => void;
+  popoverContentRef?: React.RefObject<HTMLDivElement | null>;
+  inlineRegionRef?: React.RefObject<HTMLElement | null>;
 }) {
   const { id, state, setState, opener, trigger, outside, shown, inline, toggle } = editor;
   const m = useMessages(MESSAGES);
@@ -471,7 +456,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const body = <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
     <div ref={extension?.adopt ?? adopt} className="min-w-0" />
     <div className="flex items-center gap-1">
-      <PinTooltip label={pinLabel} onEscapeKeyDown={event => {
+      <FocusTooltip label={pinLabel} onEscapeKeyDown={event => {
         // Pressing Escape on the pin itself still closes the editor.
         const surface = pin.current?.closest('[data-context-editor-pinned], [data-context-editor-retained], [role="dialog"]');
         if (event.defaultPrevented || !(event.target instanceof Node) || !surface?.contains(event.target)) return;
@@ -486,7 +471,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           }}>
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
         </Button>
-      </PinTooltip>
+      </FocusTooltip>
       {state === 'retained' && <Button type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
   </div>;
@@ -494,21 +479,30 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
     focusPin.current = false;
   }, [state, pinnedTarget]);
+  const setTrigger = useCallback((node: HTMLButtonElement | null) => {
+    trigger.current = node;
+    if (handleRef) handleRef.current = node;
+    watchTrigger?.(node);
+  }, [trigger, handleRef, watchTrigger]);
   const inlineRegion = inline && <section role="region" id={id} aria-label={label} data-context-editor-pinned={pinned || undefined} data-context-editor-retained={!pinned || undefined}
     className={cn('border-b border-border-chrome bg-surface-band py-2', compact ? 'px-4' : 'px-3')}
-    ref={node => bindInlineEditorEscape(node, closeInline)}>{body}</section>;
+    ref={node => {
+      if (inlineRegionRef) inlineRegionRef.current = node;
+      const unbind = bindInlineEditorEscape(node, closeInline);
+      return () => {
+        if (inlineRegionRef && inlineRegionRef.current === node) inlineRegionRef.current = null;
+        unbind?.();
+      };
+    }}>{body}</section>;
   const recordLocalEvent = (event: { nativeEvent: Event }) => { localEvents.add(event.nativeEvent); };
   return <>
     <Popover open={state === 'popover'} onOpenChange={open => { if (!open) setState('closed'); }}>
       <PopoverAnchor asChild><span className="flex shrink-0">
-        <button ref={node => {
-          trigger.current = node;
-          if (handleRef) handleRef.current = node;
-        }} type="button" className={cn(className, FOCUS)} title={handle}
+        <button ref={setTrigger} type="button" className={cn(className, FOCUS)} title={handle}
           aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>
       </span></PopoverAnchor>
-      <PopoverContent align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
+      <PopoverContent ref={popoverContentRef} align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
         onOpenAutoFocus={event => {
           // Start on the pin, as before it moved to the row end: Radix's first tabbable can be an info tip at the start of
           // the content, whose focus-opened tooltip would take the first Escape and leave the editor open.

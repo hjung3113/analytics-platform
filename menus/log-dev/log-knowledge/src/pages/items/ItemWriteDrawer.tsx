@@ -192,7 +192,7 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
     {restored && <Callout tone="blue" title={t('sessionDraftRestoredTitle')}>{t('sessionDraftRestored')}</Callout>}
     {banner?.kind === 'conflict' && <Callout tone="amber" title={tx(commonMessages.changedFirst)}
       action={<Button type="button" size="sm" variant="secondary" onClick={() => { if (target.mode === 'revise') setReloadBaseDetail(target.detail); onReload(); }}>{tx(itemMessages.loadLatest)}</Button>}>{tx(itemMessages.keepDraft)}</Callout>}
-    {banner?.kind === 'failed' && <Callout tone="red" title={tx(catalogMessages.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{tx(commonMessages.retry)}</Button> : undefined}>{tx(banner.text)}</Callout>}
+    {banner?.kind === 'failed' && <Callout tone="red" title={tx(catalogMessages.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{t('retry')}</Button> : undefined}>{tx(banner.text)}</Callout>}
     {errors['form'] && <Callout tone="red" title={tx(itemMessages.checkInput)}><span role="alert">{errors['form']}</span></Callout>}
     {target.mode === 'derive' && <Callout tone="blue" title={tx(itemMessages.derive)}>{deriveNotice(target.detail.item.itemNo, target.detail.revision.revisionNo, lang)}</Callout>}
     {target.mode === 'revise' && target.viewedRevisionNo !== null && target.viewedRevisionNo !== latest && <Callout tone="amber" title={tx(itemMessages.editingLatest)}>
@@ -232,7 +232,7 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
       <Input id={`${uid}-changeNote`} value={form.changeNote} onChange={e => set({ changeNote: e.target.value })} aria-invalid={err('changeNote') !== undefined} aria-describedby={describedBy('changeNote')} />
     </Field>}
     <div className="sticky bottom-0 z-10 -mx-5 mt-auto flex items-center justify-end gap-2 border-t border-border-subtle bg-surface-detail px-5 py-3">
-      <Button type="button" variant="secondary" onClick={guard.request}>{tx(commonMessages.cancel)}</Button>
+      <Button type="button" variant="secondary" onClick={guard.request}>{t('cancel')}</Button>
       <Button type="submit" disabled={busy || banner?.kind === 'conflict'}>{busy ? tx(commonMessages.saving) : target.mode === 'revise' ? tx(itemMessages.saveRevision) : target.mode === 'derive' ? tx(itemMessages.createRelated) : tx(itemMessages.register)}</Button>
     </div>
   </form>;
@@ -244,9 +244,9 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
  * A conflict keeps the form and its subjects; reload advances the version only after the new detail arrives.
  */
 function ItemWriteDrawerView({ target, onClose, draftState }: { target: ItemWriteTarget; onClose: () => void; draftState: WriteDraftHandle }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const [, , { discard }] = draftState;
-  const guard = useCloseGuard(() => { discard(); onClose(); }, closeGuardCopy(tx));
+  const guard = useCloseGuard(() => { discard(); onClose(); }, closeGuardCopy(t, tx));
   useUnsavedGuard(guard.dirty && !guard.released, { leaves: 'address', onDiscard: discard });
   const title = target.mode === 'create' ? tx(modelsMessages.newItem) : target.mode === 'revise' ? tx(itemMessages.editItem) : tx(itemMessages.deriveItem);
   const id = target.mode === 'revise' ? itemNoLabel(target.detail.item.itemNo) : undefined;

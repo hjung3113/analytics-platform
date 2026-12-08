@@ -3,14 +3,15 @@ import { Button, FieldList, FieldRow, InfoTip, Textarea } from '@ap/ui';
 import { CLASSIFICATIONS, type Classification, type ComparedItem, type Comparison, type RerunDiff, type RuleRow, type ScreenProps } from './contracts';
 import { Choice, DatasetBadge, Pager, Panel, ReadView, reviewLabel, StaleBadge, WriteError, pageSummary } from './presentation';
 import { useDatasetWrite } from './useDatasetWrite';
-import { datasetMessages as m, useDatasetI18n, type DatasetText } from './messages';
+import { datasetMessages as m } from './messages';
+import { useHostText, type HostText } from '../../lib/host/host-text';
 
 type VisibleItem = Extract<ComparedItem, { restricted: false }>;
-const REASONS: Record<Classification, DatasetText> = m.comparison.reason;
+const REASONS: Record<Classification, HostText> = m.comparison.reason;
 export function ComparisonPanel(props: ScreenProps & { datasetId: string; suiteRunId: string }) {
   const head = props.api.useRead<Comparison>('comparison', { suiteRunId: props.suiteRunId, page: 0, pageSize: 1 });
   const [ordinal, setOrdinal] = useState('');
-  const { tx } = useDatasetI18n();
+  const { tx } = useHostText();
   return <ReadView query={head}>{data => {
     const items = data.items.filter((i): i is VisibleItem => !i.restricted && i.datasetId === props.datasetId);
     const selected = items.find(i => String(i.ordinal) === ordinal) ?? items[0];
@@ -23,7 +24,7 @@ function ComparisonContent(props: ScreenProps & { datasetId: string; suiteRunId:
   const query = props.api.useRead<Comparison>('comparison', { suiteRunId: props.suiteRunId, ordinal: props.ordinal, page, pageSize: 25, filters: classification === 'all' ? [] : [{ id: 'classification', op: 'in', value: [classification] }], sorting: [] });
   const [reviewing, setReviewing] = useState<RuleRow | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const { lang, tx } = useDatasetI18n();
+  const { lang, tx } = useHostText();
   const c = m.comparison;
   return <ReadView query={query}>{data => {
     const items = data.items.filter((i): i is VisibleItem => !i.restricted && i.datasetId === props.datasetId && i.ordinal === props.ordinal);
@@ -52,13 +53,13 @@ function ReviewDrawer(props: ScreenProps & { suiteRunId: string; item: VisibleIt
   const [label, setLabel] = useState('needs_review');
   const [reason, setReason] = useState('');
   const write = useDatasetWrite(props.api.useAction('reviewLabelAdd'));
-  const { lang, tx } = useDatasetI18n();
+  const { lang, tx } = useHostText();
   const c = m.comparison;
   const reasonText = tx(REASONS[props.row.classification]);
   return props.ui.drawer({ footer: <Button size="toolbar" disabled={!props.canManage || !reason.trim() || write.pending || write.result?.outcome === 'unknown' || write.result?.outcome === 'ok'} onClick={() => { void write.submit({ suiteRunId: props.suiteRunId, ordinal: props.item.ordinal, datasetRevisionId: props.item.datasetRevisionId, ruleId: props.row.ruleId, label, reason: reason.trim() }); }}>{tx(c.addLabel)}</Button>, title: tx(c.drawerTitle), requestClose: props.onClose, returnFocusRef: props.returnFocusRef, body: <div className="space-y-4 break-keep"><p className="break-all text-xs">{tx(c.drawerPin(props.row.ruleId, props.item.revisionSeq, props.item.baselineSeq, props.suiteRunId))}</p><Panel title={tx(c.ruleResult)}><div className="flex flex-wrap items-center gap-2"><DatasetBadge value={props.row.classification} /><DatasetBadge value={props.row.observed} /></div><p className="text-xs">{tx(c.expected)}{props.row.expected ?? tx(c.noExpectation)}</p><p className="text-xs">{reasonText}</p></Panel><Choice visibleLabel fullWidth label={tx(c.colReviewLabel)} value={label} onChange={setLabel} options={Object.entries(m.reviewLabel).map(([id, text]) => [id, tx(text)] as [string, string])} disabled={!props.canManage || write.pending} /><label htmlFor="dataset-review-reason" className="block text-sm">{tx(c.reviewReason)}</label><Textarea id="dataset-review-reason" maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} disabled={!props.canManage || write.pending} /><p className="text-xs text-text-secondary">{tx(c.labelNote)}</p>{!props.canManage ? <p className="text-sm">{tx(c.labelNoPermission)}</p> : null}<Panel title={tx(c.latestLabel)}>{props.row.label ? <><p className="text-sm">{reviewLabel(props.row.label.label, lang)}</p><p className="text-xs">{props.row.label.reason}</p></> : <p className="text-xs text-text-muted">{tx(c.noLabel)}</p>}</Panel><WriteError result={write.result} onRetry={write.retry} />{write.result?.outcome === 'ok' ? <p role="status" className="text-sm">{tx(c.labelAdded)}</p> : null}</div> });
 }
 export function RerunPanel(props: ScreenProps & { datasetId: string; suiteRunId: string; options: [string, string][] }) {
-  const { lang, tx } = useDatasetI18n();
+  const { lang, tx } = useHostText();
   const c = m.comparison;
   const [fromRun, setFromRun] = useState<[string, string]>(['none', tx(c.selectRerun)]);
   const fromRunId = fromRun[0];

@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { sha256Schema } from './values.ts';
 
 // Log Explorer SourceReadPort wire contract, `v0` (provisional; ADR-0119, design log-explorer §3.1, #1467). The platform server calls a Source
 // owner's adapter with these shapes; the platform stores none of the answered text. Same boundary rule as service-ports.ts: strict objects,
@@ -50,7 +51,6 @@ const identifier = (max: number) =>
     .meta({ maxLength: max });
 const sourceOwner = identifier(200);
 const fileRef = identifier(1024);
-const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const line = z.int().min(1);
 const text = z.string().max(SOURCE_READ_ROW_CHARS_MAX);
 
@@ -58,7 +58,7 @@ const text = z.string().max(SOURCE_READ_ROW_CHARS_MAX);
 export const sourceSampleSetSchema = z
   .strictObject({
     sourceOwner,
-    files: z.array(z.strictObject({ fileRef, order: z.int().min(1).max(SOURCE_READ_SAMPLE_FILES_MAX), sha256 })).min(1).max(SOURCE_READ_SAMPLE_FILES_MAX),
+    files: z.array(z.strictObject({ fileRef, order: z.int().min(1).max(SOURCE_READ_SAMPLE_FILES_MAX), sha256: sha256Schema })).min(1).max(SOURCE_READ_SAMPLE_FILES_MAX),
   })
   .refine((set) => new Set(set.files.map((file) => file.fileRef)).size === set.files.length, { message: 'file refs must be distinct' })
   .refine((set) => new Set(set.files.map((file) => file.order)).size === set.files.length && set.files.every((file) => file.order <= set.files.length), {

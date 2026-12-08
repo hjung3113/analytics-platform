@@ -21,7 +21,7 @@
 
 ## Rich content
 
-- Rich-content uses TipTap per FO ADR-0011. The allowlist original stays in `packages/feature/shared`; its local mirror and drift anchors (`allowlist-local.ts`, `sanitizeClient.ts`, `fixtures-local.ts`) live in `packages/sdk/ui/src/rich-content/`.
+- Rich-content uses TipTap per FO ADR-0011. The allowlist originals: the `comment` surface in `@ap/contracts` (`packages/sdk/contracts/src/rich-content/comment-allowlist.ts`), the other four surfaces in `packages/feature/shared`; its local mirror and drift anchors (`allowlist-local.ts`, `sanitizeClient.ts`, `fixtures-local.ts`) live in `packages/sdk/ui/src/rich-content/`.
 
 ## CSS and tokens
 

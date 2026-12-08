@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -16,6 +17,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { MAX_ATTEMPTS } from '../domain/search-normalize.js';
+import { SEARCH_ANALYZED_TABLES, analyzeSearchTables } from '../repositories/search-analyze.js';
 import { enqueueItems } from '../repositories/search-outbox.js';
 import { setPublicationState } from '../repositories/item-write.js';
 import {
@@ -74,6 +76,14 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     return id;
   }
   const outboxOf = (item: string) => rows('select state, reason, attempt_count, last_error, available_at from knowledge.search_outbox where item_id = $1 order by outbox_id', [item]);
+  const applyOutboxMigration = async () => {
+    const migration = readFileSync(new URL('../../../../migrations/0153_analyze_search_tables.sql', import.meta.url), 'utf8');
+    const step = /-- BACKFILL_SEARCH_OUTBOX begin\n([\s\S]*?)-- BACKFILL_SEARCH_OUTBOX end/.exec(migration)?.[1]?.trim();
+    if (step) await sql(step);
+  };
+  const lastAnalyze = async (table: string) => Number((await sql(
+    `select extract(epoch from last_analyze) as ts from pg_stat_user_tables where schemaname = 'knowledge' and relname = $1`, [table],
+  )).rows[0]?.ts);
   const docsOf = (item: string) => rows('select index_generation, revision_no, source_row_version, search_text, term_text from knowledge.search_document where item_id = $1 order by index_generation', [item]);
   const drainAll = async () => {
     for (;;) if ((await drainBatch(dbHandle.db, { workspaceId: ws })).claimed === 0) return;
@@ -350,26 +360,26 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     const first = await backfillStep(dbHandle.db, ws, 2);
     expect(first).toEqual({ state: 'running', enqueued: 2 });
     // "Interrupted": the next call resumes from the stored position (same code path as a restart).
-    const rest = await backfillWorkspace(dbHandle.db, ws, 2);
+    const rest = await backfillWorkspace(dbHandle.db, { workspaceId: ws, batchSize: 2 });
     expect(rest).toEqual({ state: 'done', enqueued: 3 });
     const status = await dbHandle.db.transaction((tx) => searchIndexStatus(tx, ws));
     expect(status.backfill).toMatchObject({ state: 'done', done: 5, total: 5 });
     expect(await rows(`select distinct item_id from knowledge.search_outbox where workspace_id = $1 and reason = 'reindex'`, [ws])).toHaveLength(5);
     expect((await backfillStep(dbHandle.db, ws, 2)).enqueued).toBe(0); // a finished run does nothing
-    expect(await backfillWorkspace(dbHandle.db, emptyWs)).toEqual({ state: 'done', enqueued: 0 });
+    expect(await backfillWorkspace(dbHandle.db, { workspaceId: emptyWs })).toEqual({ state: 'done', enqueued: 0 });
     expect((await dbHandle.db.transaction((tx) => searchIndexStatus(tx, emptyWs))).backfill).toMatchObject({ state: 'done', done: 0, total: 0 });
   });
 
   it('builds a new generation next to the active one, switches with one UPDATE, rolls back, and purges the retired one', async () => {
     const item = await newItem(ws, actorId, modelId, `${TAG} generations`);
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await docsOf(item)).map((d) => d.index_generation)).toEqual([1]);
     expect(await switchGeneration(dbHandle.db, ws)).toEqual({ ok: false, reason: 'not_building' });
     expect((await startReindex(dbHandle.db, ws)).ok).toBe(true);
     expect(await startReindex(dbHandle.db, ws)).toEqual({ ok: false, reason: 'already_building' });
     expect(await switchGeneration(dbHandle.db, ws)).toEqual({ ok: false, reason: 'not_ready' }); // backfill not run yet
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await docsOf(item)).map((d) => d.index_generation)).toEqual([1, 2]); // the consumer keeps both in step
     const switched = await switchGeneration(dbHandle.db, ws);
@@ -389,14 +399,14 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
 
   it.each([false, true])('restarts an abandoned generation after rollback and archive (abandoned documents purged: %s)', async (purge) => {
     const item = await newItem(ws, actorId, modelId, `${TAG} abandoned build`);
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await startReindex(dbHandle.db, ws)).ok).toBe(true);
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect(await switchGeneration(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { activeGeneration: 2 } });
     expect(await startReindex(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { buildingGeneration: 3 } });
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     expect((await docsOf(item)).map((d) => d.index_generation)).toEqual([1, 2, 3]);
     expect(await rollbackGeneration(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { activeGeneration: 1, previousGeneration: 2, buildingGeneration: null } });
@@ -410,7 +420,7 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     }
     // The allocation watermark must survive rollback and document retention alike.
     expect(await startReindex(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { buildingGeneration: 4 } });
-    await backfillWorkspace(dbHandle.db, ws);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
     await drainAll();
     const switched = await switchGeneration(dbHandle.db, ws);
     expect(switched.ok).toBe(true);
@@ -450,6 +460,215 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     expect(requeue.data.requeued).toBeGreaterThanOrEqual(1);
     expect((await rows(`select state from knowledge.search_outbox where item_id = $1 order by outbox_id`, [item])).map((r) => r.state)).toEqual(['done', 'pending']);
     await sql(`update knowledge.equipment_model set access_mode = 'internal' where id = $1`, [mainModel]);
+  });
+
+  it('knowledge.analyze_search_tables() is a platform_migrate SECURITY DEFINER function callable only by platform_app (#3441)', async () => {
+    const res = await migrate.pool.query<{
+      owner: string;
+      definer: boolean;
+      app_exec: boolean;
+      public_exec: boolean;
+      config: string[] | null;
+    }>(
+      `select r.rolname as owner,
+              p.prosecdef as definer,
+              has_function_privilege('platform_app', p.oid, 'EXECUTE') as app_exec,
+              has_function_privilege('public', p.oid, 'EXECUTE') as public_exec,
+              p.proconfig as config
+         from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+         join pg_roles r on r.oid = p.proowner
+        where n.nspname = 'knowledge' and p.proname = 'analyze_search_tables'`,
+    );
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toEqual({
+      owner: 'platform_migrate',
+      definer: true,
+      app_exec: true,
+      public_exec: false,
+      config: expect.arrayContaining(['search_path=pg_catalog, pg_temp']),
+    });
+  });
+
+  it('returns from post-bulk ANALYZE while another transaction still holds a conflicting lock (#3441)', async () => {
+    const before = await lastAnalyze('knowledge_item');
+    const blocker = await migrate.pool.connect();
+    const deadline = new AbortController();
+    let refresh: Promise<boolean> | undefined;
+    try {
+      await blocker.query('begin');
+      await blocker.query('lock table knowledge.search_document in share update exclusive mode');
+      const lockHoldMs = 2500;
+      const expired = delay(lockHoldMs, 'still_waiting' as const, { signal: deadline.signal });
+      refresh = analyzeSearchTables(dbHandle.db, { source: 'search_backfill', log: { warn: () => undefined } });
+      expect(await Promise.race([refresh, expired])).toBe(true);
+      await expect.poll(() => lastAnalyze('knowledge_item')).toBeGreaterThan(before);
+    } finally {
+      deadline.abort();
+      try {
+        await blocker.query('rollback');
+      } finally {
+        blocker.release();
+      }
+      await refresh;
+    }
+  });
+
+  it('refreshes after a short final backfill page merges into a pending publish (#3441)', async () => {
+    await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
+    const item = await newItem(ws, actorId, modelId, `${TAG} merged backfill`);
+    await dbHandle.db.transaction((tx) => enqueueItems(tx, ws, [item], 'published'));
+    expect(await backfillStep(dbHandle.db, ws, 2)).toEqual({ state: 'done', enqueued: 1 });
+    expect(await outboxOf(item)).toMatchObject([{ reason: 'published', state: 'pending' }]);
+    const before = await lastAnalyze('search_document');
+    expect((await drainBatch(dbHandle.db, { workspaceId: ws })).done).toBe(1);
+    await expect.poll(() => lastAnalyze('search_document')).toBeGreaterThan(before);
+  });
+
+  it('skips refresh for a single-Item ops requeue after backfill has finished (#3441)', async () => {
+    await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
+    const item = await newItem(ws, actorId, modelId, `${TAG} ops requeue`);
+    expect(await backfillStep(dbHandle.db, ws, 2)).toEqual({ state: 'done', enqueued: 1 });
+    const beforeBackfill = await lastAnalyze('search_document');
+    await drainAll();
+    await expect.poll(() => lastAnalyze('search_document')).toBeGreaterThan(beforeBackfill);
+    await sql(`insert into knowledge.search_outbox (workspace_id, item_id, reason, state) values ($1,$2,'published','dead')`, [ws, item]);
+    expect(await dbHandle.db.transaction((tx) => requeueDead(tx, ws))).toBe(1);
+    const before = await lastAnalyze('search_document');
+    expect((await drainBatch(dbHandle.db, { workspaceId: ws })).done).toBe(1);
+    expect(await lastAnalyze('search_document')).toBe(before);
+  });
+
+  it('analyzes the touched search tables after a backfill generation completes, not after a single-Item publish (#3441)', async () => {
+    const readAnalyzeStats = async () => {
+      const client = await migrate.pool.connect();
+      try {
+        await client.query('select pg_stat_clear_snapshot()');
+        return (
+          await client.query<{ relname: string; last_analyze: Date | string | null; analyzed_at: Date | string | null }>(
+            `select relname, last_analyze, greatest(last_analyze, last_autoanalyze) as analyzed_at
+               from pg_stat_user_tables
+              where schemaname = 'knowledge' and relname = any($1::text[])
+              order by relname`,
+            [[...SEARCH_ANALYZED_TABLES]],
+          )
+        ).rows;
+      } finally {
+        client.release();
+      }
+    };
+    const toDate = (v: Date | string | null) => (v instanceof Date ? v : v ? new Date(v) : null);
+
+    await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
+    for (let i = 0; i < 6; i += 1) await newItem(ws, actorId, modelId, `${TAG} analyze bulk ${i}`);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
+    await drainAll();
+
+    const gen1Write = toDate((await rows(`select max(indexed_at) as ts from knowledge.search_document where workspace_id = $1`, [ws]))[0]?.ts as Date | string | null);
+    expect(gen1Write).not.toBeNull();
+    const afterGen1 = await readAnalyzeStats();
+    expect(afterGen1.map((r) => r.relname)).toEqual([...SEARCH_ANALYZED_TABLES].sort());
+    const staleAfterGen1 = afterGen1.filter((r) => {
+      const ts = toDate(r.analyzed_at);
+      return !ts || ts.getTime() < (gen1Write as Date).getTime();
+    });
+    expect(staleAfterGen1).toEqual([]);
+
+    // A single-Item publish drain must NOT re-run explicit ANALYZE (autovacuum handles single-Item edits).
+    const beforeSingle = toDate(afterGen1.find((r) => r.relname === 'search_document')?.last_analyze ?? null);
+    const single = await newItem(ws, actorId, modelId, `${TAG} single publish`);
+    await dbHandle.db.transaction((tx) => enqueueItems(tx, ws, [single], 'published'));
+    await drainAll();
+    const afterSingle = await readAnalyzeStats();
+    const afterSingleTs = toDate(afterSingle.find((r) => r.relname === 'search_document')?.last_analyze ?? null);
+    expect(afterSingleTs?.getTime()).toBe(beforeSingle?.getTime());
+
+    // A reindex generation switch also leaves fresh statistics after the new generation's writes.
+    expect((await startReindex(dbHandle.db, ws)).ok).toBe(true);
+    await backfillWorkspace(dbHandle.db, { workspaceId: ws });
+    await drainAll();
+    expect((await switchGeneration(dbHandle.db, ws)).ok).toBe(true);
+    const gen2Write = toDate((await rows(`select max(indexed_at) as ts from knowledge.search_document where workspace_id = $1 and index_generation = 2`, [ws]))[0]?.ts as Date | string | null);
+    expect(gen2Write).not.toBeNull();
+    const afterGen2 = await readAnalyzeStats();
+    const staleAfterGen2 = afterGen2.filter((r) => {
+      const ts = toDate(r.analyzed_at);
+      return !ts || ts.getTime() < (gen2Write as Date).getTime();
+    });
+    expect(staleAfterGen2).toEqual([]);
+  });
+
+  // Before 0153 a backfill notice merged into a pending row kept that row's reason, so a 'published' row can carry it.
+  it.each(['reindex', 'published'])('migration 0153 refreshes stats when the last pre-upgrade backfill row (reason %s) drains', async (reason) => {
+    await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
+    const item = await newItem(ws, actorId, modelId, `${TAG} pre-upgrade last row ${reason}`);
+    expect(await backfillStep(dbHandle.db, ws, 2)).toEqual({ state: 'done', enqueued: 1 });
+    await sql('update knowledge.search_outbox set backfill_generation = null, reason = $3 where workspace_id = $1 and item_id = $2', [ws, item, reason]);
+
+    await applyOutboxMigration();
+    const before = await lastAnalyze('search_document');
+    expect(await drainBatch(dbHandle.db, { workspaceId: ws })).toMatchObject({ claimed: 1, done: 1 });
+    await expect.poll(() => lastAnalyze('search_document')).toBeGreaterThan(before);
+  });
+
+  it('migration 0153 defers refresh until both tagged and pre-upgrade backfill rows drain', async () => {
+    await sql(`update knowledge.knowledge_item set publication_state = 'archived' where workspace_id = $1`, [ws]);
+    const legacy = await newItem(ws, actorId, modelId, `${TAG} pre-upgrade row`);
+    const tagged = await newItem(ws, actorId, modelId, `${TAG} tagged row`);
+    expect(await backfillStep(dbHandle.db, ws, 3)).toEqual({ state: 'done', enqueued: 2 });
+    await sql(
+      `update knowledge.search_outbox set backfill_generation = null, available_at = 'infinity'
+       where workspace_id = $1 and item_id = $2`,
+      [ws, legacy],
+    );
+
+    await applyOutboxMigration();
+    const before = await lastAnalyze('search_document');
+    expect(await drainBatch(dbHandle.db, { workspaceId: ws })).toMatchObject({ claimed: 1, done: 1 });
+    expect(await outboxOf(tagged)).toMatchObject([{ state: 'done' }]);
+    expect(await outboxOf(legacy)).toMatchObject([{ state: 'pending' }]);
+    expect(await lastAnalyze('search_document')).toBe(before);
+
+    await sql('update knowledge.search_outbox set available_at = now() where workspace_id = $1 and item_id = $2', [ws, legacy]);
+    expect(await drainBatch(dbHandle.db, { workspaceId: ws })).toMatchObject({ claimed: 1, done: 1 });
+    await expect.poll(() => lastAnalyze('search_document')).toBeGreaterThan(before);
+  });
+
+  it('migration 0153 scopes membership to unfinished rows of workspaces with backfill progress', async () => {
+    const otherActor = await insertActorRow(dbHandle, { workspaceId: emptyWs, externalId: `${TAG}-upgrade`, roleLevel: 'admin' });
+    actorIds.push(otherActor.id);
+    const otherVendor = await one(
+      `insert into knowledge.vendor (workspace_id, code, code_key, name, created_by, updated_by)
+       values ($1,'UPGRADE','upgrade','Upgrade vendor',$2,$2) returning id`,
+      [emptyWs, otherActor.id],
+    );
+    const otherModel = await one(
+      `insert into knowledge.equipment_model (workspace_id, vendor_id, code, code_key, name, created_by, updated_by)
+       values ($1,$2,'UPGRADE','upgrade','Upgrade model',$3,$3) returning id`,
+      [emptyWs, otherVendor, otherActor.id],
+    );
+    const otherItem = await newItem(emptyWs, otherActor.id, otherModel, `${TAG} no progress`);
+    const item = await newItem(ws, actorId, modelId, `${TAG} scoped membership`);
+    expect(await startReindex(dbHandle.db, ws)).toMatchObject({ ok: true, pointer: { buildingGeneration: 2 } });
+    await sql(
+      `insert into knowledge.search_outbox (workspace_id, item_id, reason, state)
+       values ($1,$2,'reindex','pending'), ($1,$2,'reindex','failed'), ($1,$2,'reindex','dead'),
+              ($1,$2,'reindex','done'), ($1,$2,'published','failed'), ($3,$4,'reindex','pending')`,
+      [ws, item, emptyWs, otherItem],
+    );
+
+    await applyOutboxMigration();
+    expect(await rows(
+      'select item_id, reason, state, backfill_generation from knowledge.search_outbox where item_id in ($1,$2) order by outbox_id',
+      [item, otherItem],
+    )).toEqual([
+      { item_id: item, reason: 'reindex', state: 'pending', backfill_generation: 2 },
+      { item_id: item, reason: 'reindex', state: 'failed', backfill_generation: 2 },
+      { item_id: item, reason: 'reindex', state: 'dead', backfill_generation: 2 },
+      { item_id: item, reason: 'reindex', state: 'done', backfill_generation: null },
+      { item_id: item, reason: 'published', state: 'failed', backfill_generation: 2 },
+      { item_id: otherItem, reason: 'reindex', state: 'pending', backfill_generation: null },
+    ]);
   });
 });
 

@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { uuid } from '../../../lib/input/fields.js';
 import { unsafeText } from '../../../lib/text-safety.js';
-import { looksSecret } from './result-payload.js';
+import { looksSecret } from '../../../lib/secret-text.js';
 import { vfInputFieldErrors } from './vf-review-snapshot.js';
 
 const LINE_BREAK_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;

@@ -2,6 +2,8 @@
 
 상태: **Decided (2026-11-07, 소유자 답 반영 — 토큰 호출·내보내기 허용, 근거 위치 넘기기 이번 릴리스).** 결정자: 소유자(2026-11-07). 초안: 설계 레인, 근거 [#1344](https://github.com/hjung3113/analytics-platform/issues/1344), 설계 [`log-explorer`](../design/features/log-explorer/README.md).
 
+개정: 결정 1·3은 사람 등록 항목에 사람이 올린 로그 파일에 한해 [ADR-0182](0182-person-attached-log-evidence-files.md)가 바꾼다(2026-12-08): 그 파일은 첨부로 보관하고 항목의 읽기 권한으로 열며 열람마다 감사한다. Source 근거 위치는 그대로다.
+
 ## 배경
 
 로그 탐색 워크벤치는 Round 없이도, Round 안에서도 같은 컴포넌트로 원본 레코드를 보여 준다. 원본·Parser 결과는 각 Source 소유자가 가지고 있고([ADR-0117](0117-validation-request-queue-claim-lease-heartbeat.md) 결정 7: 위치·해시와 짧은 발췌만 플랫폼), 소유자 ACL은 매 요청 확인해야 한다. 수천~수백만 줄 샘플을 브라우저가 통째로 다루면 안 된다.

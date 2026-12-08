@@ -4,10 +4,10 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { encodeFilterParams, type ApiResponse, type ColumnFilter, type MenuQuery } from '@ap/contracts';
-import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, type ItemAssessment, type ItemDetail as ItemDetailData, type ItemRevision, type ItemRow } from '../../endpoints';
+import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, type AssessmentDimension, type ItemActivityEntry, type ItemActivityPage, type ItemAssessment, type ItemDetail as ItemDetailData, type ItemRevision, type ItemRow } from '../../endpoints';
 import ItemDetail from './ItemDetail';
 import ItemList from './ItemList';
-import { knowledgeRegistry, mountWith } from '../test-support';
+import { activityEntries, findDetailSection, knowledgeRegistry, mountWith, property } from '../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
 const assessmentRegistry = knowledgeRegistry(['knowledge:catalog-manage', ITEM_PUBLISH_PERMISSION], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
@@ -63,6 +63,17 @@ function detailOf(n: number, revisionNo?: number): ItemDetailData | null {
     links: n === 1 ? [link('derived_from', 'incoming', 5, 2)] : n === 5 ? [link('derived_from', 'outgoing', 1, 2), link('related', 'outgoing', 7, null)] : [],
   };
 }
+/** The activity read of the detail (#3808): the fixture's Revision publishes and assessments, oldest first, on one page. */
+function activityOf(itemId: string | undefined): ItemActivityPage | null {
+  const found = ROWS.find(r => r.id === itemId);
+  const detail = found ? detailOf(found.itemNo) : null;
+  if (!detail) return null;
+  const rows: ItemActivityEntry[] = [
+    ...detail.revisions.map(r => ({ kind: 'revision' as const, id: `revision:${r.revisionNo}`, at: r.publishedAt, actorId: r.publishedBy, revisionNo: r.revisionNo })),
+    ...detail.assessments.map(a => ({ kind: 'assessment' as const, id: `assessment:${a.id}`, at: a.observedAt, actorId: a.actorId, axis: a.dimension as AssessmentDimension, from: a.priorState, to: a.newState, rationale: a.rationale })),
+  ];
+  return { rows: rows.sort((a, b) => a.at.localeCompare(b.at)) };
+}
 const conditionOf = (filters: ColumnFilter[] | undefined, id: string) => filters?.find(f => f.id === id) as { value: string[] } | undefined;
 function listOf(params: { q?: string | null; filters?: ColumnFilter[] }) {
   const published = conditionOf(params.filters, 'publicationState')?.value ?? ['published'];
@@ -84,6 +95,7 @@ const adapter = testAdapter({
       const found = ROWS.find(r => r.id === p.itemId);
       return ok(found ? detailOf(found.itemNo, p.revisionNo) : null);
     }
+    if (req.endpoint === 'logKnowledge.itemActivity') return ok(activityOf(p.itemId));
     return ok(listOf(p));
   },
   session: () => session,
@@ -97,6 +109,7 @@ const assessmentAdapter = testAdapter({
       const found = ROWS.find(r => r.id === p.itemId);
       return ok(found ? detailOf(found.itemNo, p.revisionNo) : null);
     }
+    if (req.endpoint === 'logKnowledge.itemActivity') return ok(activityOf(p.itemId));
     return ok(listOf(p));
   },
   session: () => assessmentSession,
@@ -233,29 +246,30 @@ describe('기술 Item detail', () => {
 
   it('links both directions: 이 Item에서 파생 on the original, 파생 원본 on the derived item', async () => {
     mountDetail(idOf(1));
-    const links = await screen.findByRole('region', { name: '연결 Item' }, slow);
+    const links = await findDetailSection('연결 Item');
     expect(links.textContent).toContain('이 Item에서 파생');
     expect(within(links).getByRole('link', { name: 'KI-5' }).getAttribute('href')).toContain(`/log-knowledge-item/${idOf(5)}`);
     cleanup();
     mountDetail(idOf(5));
-    const derived = await screen.findByRole('region', { name: '연결 Item' }, slow);
+    await screen.findByRole('heading', { level: 1, name: '파생된 SW 사례' }, slow);
+    const derived = await findDetailSection('연결 Item');
     expect(derived.textContent).toContain('파생 원본');
     expect(derived.textContent).toContain('r2');
     expect(within(derived).getByRole('link', { name: 'KI-1' }).getAttribute('href')).toContain(`/log-knowledge-item/${idOf(1)}`);
   });
 
-  it('lists the assessments newest first with axis, prior → new, rationale and basis revision', async () => {
+  it('lists the assessments in the activity stream, oldest first, with axis, prior → new and rationale', async () => {
     mountDetail(idOf(1));
-    const history = await screen.findByRole('list', { name: '판단 변경 이력 (최신 먼저)' }, slow);
-    const entries = within(history).getAllByRole('listitem');
-    expect(entries).toHaveLength(4);
-    expect(entries[0]!.textContent).toContain('원인 조사 시작');
-    expect(entries[0]!.textContent).toContain('처리');
-    expect(entries[1]!.textContent).toContain('정비 이력과 맞지 않는다는 이견');
-    expect(entries[1]!.textContent).toContain('검증됨');
-    expect(entries[1]!.textContent).toContain('이견 있음');
-    expect(entries[3]!.textContent).toContain('현장 로그에서 같은 현상을 확인');
-    expect(entries[3]!.textContent).toContain('r1 기준');
+    await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
+    await waitFor(() => expect(activityEntries().filter(entry => entry.textContent?.includes(' 변경'))).toHaveLength(4), slow);
+    const entries = activityEntries().filter(entry => entry.textContent?.includes(' 변경'));
+    expect(entries[3]!.textContent).toContain('원인 조사 시작');
+    expect(entries[3]!.textContent).toContain('처리 변경');
+    expect(entries[2]!.textContent).toContain('정비 이력과 맞지 않는다는 이견');
+    expect(entries[2]!.textContent).toContain('검증됨');
+    expect(entries[2]!.textContent).toContain('이견 있음');
+    expect(entries[0]!.textContent).toContain('현장 로그에서 같은 현상을 확인');
+    expect(entries[0]!.textContent).toContain('기술 검증 변경');
   });
 
   it('reads an older revision through ?rev=, shows the banner and returns to the latest', async () => {
@@ -269,25 +283,26 @@ describe('기술 Item detail', () => {
     expect(detailReads().at(-1)?.params).toEqual({ itemId: idOf(1) });
   });
 
-  it('disables assessment while the selected previous revision is loading', async () => {
-    mountDetail(idOf(1), '', true);
-    await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
+  it('disables assessment while the selected revision is loading', async () => {
+    // From r2 to the latest: assessment is closed while the pick loads and open again once the latest arrives (#3808: an older Revision keeps it closed).
+    mountDetail(idOf(1), '&rev=2', true);
+    expect(await screen.findByText(/이전 리비전 r2을 보고 있습니다/, {}, slow)).toBeTruthy();
     let release!: () => void;
     holdDetail = new Promise<void>(resolve => { release = resolve; });
-    fireEvent.click(screen.getByRole('button', { name: /r2/ }));
-    await waitFor(() => expect(url().get('rev')).toBe('2'));
+    fireEvent.click(screen.getByRole('button', { name: /r3/ }));
+    await waitFor(() => expect(url().get('rev')).toBeNull());
     await waitFor(() => expect(detailReads()).toHaveLength(2));
-    const action = screen.getByRole('button', { name: '판단 변경' });
-    expect((action as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/선택한 리비전을 불러오는 중/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '검증 상태 변경' })).toBeNull();
+    expect(screen.getAllByText(/선택한 리비전을 불러오는 중/).length).toBeGreaterThan(0);
     release();
-    expect(await screen.findByText(/이전 리비전 r2을 보고 있습니다/, {}, slow)).toBeTruthy();
-    expect((action as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect(screen.queryByText(/이전 리비전/)).toBeNull(), slow);
+    expect((screen.getByRole('button', { name: '검증 상태 변경' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('selecting a revision writes ?rev= and marks the current one', async () => {
     mountDetail(idOf(1));
-    const list = await screen.findByRole('region', { name: '리비전' }, slow);
+    await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
+    const list = await findDetailSection('리비전');
     expect(list.textContent).toContain('현재');
     expect(within(list).getByRole('button', { name: /r3/ }).getAttribute('aria-current')).toBe('true');
     fireEvent.click(within(list).getByRole('button', { name: /r2/ }));
@@ -319,28 +334,26 @@ describe('기술 Item detail', () => {
   it('renders no write control (writes are node s3)', async () => {
     mountDetail(idOf(1));
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
-    expect(screen.queryByRole('button', { name: /수정|판단 변경|보관|신규 작성|근거 추가/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /수정|판단 변경|검증 상태 변경|처리 상태 변경|보관|신규 작성|근거 추가/ })).toBeNull();
   });
 
-  it('puts assessment beside the state badges for publishers and returns focus after closing', async () => {
+  it('puts assessment in the state rows of the properties for publishers and returns focus after closing', async () => {
     mountDetail(idOf(1), '', true, true);
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
-    const action = screen.getByRole('button', { name: '판단 변경' });
-    const badgeRow = action.parentElement!;
-    expect(badgeRow.className).toContain('flex-wrap');
-    expect(badgeRow.lastElementChild).toBe(action);
-    expect(within(badgeRow).getByText('기술 검증')).toBeTruthy();
-    expect(within(badgeRow).getByText('처리')).toBeTruthy();
+    const action = within(property('검증 상태')).getByRole('button', { name: '검증 상태 변경' });
+    expect(within(property('처리 상태')).getByRole('button', { name: '처리 상태 변경' })).toBeTruthy();
+    expect(property('검증 상태').textContent).toContain('기술 검증');
+    expect(property('처리 상태').textContent).toContain('처리');
     fireEvent.click(action);
-    const drawer = await screen.findByRole('dialog', { name: /판단 변경$/ });
-    fireEvent.click(within(drawer).getByRole('button', { name: '취소' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /판단 변경$/ })).toBeNull());
+    const control = await screen.findByRole('group', { name: '검증 상태 변경' });
+    fireEvent.click(within(control).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('group', { name: '검증 상태 변경' })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(action));
 
     cleanup();
     mountDetail(idOf(3), '', true);
     await screen.findByRole('heading', { name: '보관된 사례' }, slow);
-    expect(screen.queryByRole('button', { name: '판단 변경' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /검증 상태 변경|처리 상태 변경/ })).toBeNull();
   });
 });
 
@@ -367,8 +380,8 @@ describe('기술 Item instants follow the viewer zone', () => {
 describe('기술 Item 상세 keeps the previous revision while another loads (#1365)', () => {
   it('picking an older revision keeps the shown revision with the refreshing label and no skeleton, then shows the picked one', async () => {
     mountDetail(idOf(1));
-    const list = await screen.findByRole('region', { name: '리비전' }, slow);
     expect(await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow)).toBeTruthy();
+    const list = await findDetailSection('리비전');
     let release = () => {};
     holdDetail = new Promise<void>(resolve => { release = resolve; });
     fireEvent.click(within(list).getByRole('button', { name: /r2/ }));
@@ -388,5 +401,38 @@ describe('기술 Item 상세 keeps the previous revision while another loads (#1
     cleanup();
     mountDetail(idOf(4));
     expect(screen.queryByRole('heading', { name: '챔버 압력 로그 지연' })).toBeNull();
+  });
+});
+
+describe('기술 Item detail names people (3763i Q44)', () => {
+  it('names the creator, revision publishers and activity actors from one people lookup, «나» for the viewer and «사용자 xxxxxxxx» otherwise', async () => {
+    const asked: { ids: readonly string[]; signal: AbortSignal | undefined }[] = [];
+    const named = testAdapter({
+      menuQuery: async (req: MenuQuery) => {
+        const p = req.params as { itemId?: string; revisionNo?: number };
+        if (req.endpoint === 'logKnowledge.itemActivity') {
+          // The newest assessment was the viewer's own.
+          const page = activityOf(p.itemId);
+          return ok(page ? { rows: page.rows.map(row => row.id === 'assessment:a-13' ? { ...row, actorId: 'admin' } : row) } : null);
+        }
+        const found = ROWS.find(r => r.id === p.itemId);
+        return ok(found ? detailOf(found.itemNo, p.revisionNo) : null);
+      },
+      lookupPeople: async (ids, signal) => {
+        asked.push({ ids, signal });
+        return ids.flatMap(id => id === 'actor-aaaa-1111' ? [{ userId: id, displayName: '김개발', affiliation: '' }] : []);
+      },
+      session: () => session,
+    });
+    window.history.replaceState(null, '', `/log/knowledge/items/${idOf(1)}?v=1`);
+    mountWith({ registry, adapter: named, ui: <ItemDetail params={{ itemId: idOf(1) }} /> });
+    await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
+    await waitFor(() => expect(screen.getAllByTitle('actor-aaaa-1111', { exact: true })[0]?.textContent).toBe('김개발'));
+    const titled = (id: string) => screen.getAllByTitle(id, { exact: true }).map(el => el.textContent);
+    expect(new Set(titled('actor-aaaa-1111'))).toEqual(new Set(['김개발']));
+    expect(titled('admin')).toEqual(['나']);
+    expect(new Set(titled('actor-bbbb-2222'))).toEqual(new Set(['사용자 actor-bb']));
+    // One lookup for the screen: the detail and the later activity page each ask only what is new, so every id is asked once.
+    expect(asked.flatMap(call => call.ids).sort()).toEqual(['actor-aaaa-1111', 'actor-bbbb-2222', 'admin']);
   });
 });

@@ -1,14 +1,16 @@
 import type { ValidationIssueActivityEntry } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
+import { isoInstantSql } from '../../../lib/pg-timestamp.js';
 import type { Viewer } from '../../log-knowledge/index.js';
 import { projectVisibleSql, roundVisibleSql } from './access-visibility.js';
+import { issueFileDeletedSql } from './validation-issue-attachments.js';
+import { commentReferencesSql } from './validation-issue-references.js';
 
 export interface IssueFilters { projectId?: string | undefined; roundId?: string | undefined; states?: readonly string[] | undefined }
 export interface IssuePageKey { at: string; id: string }
 export interface IssueListRow { id: string; displayNo: number; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number; state: string; assigneeActorId: string | null }
 export interface DiscussionRow { id: string; authorActorId: string; body: string; correctsCommentId: string | null; createdAt: string }
-export interface IssueEventRow { id: string; kind: string; field: string; body: string; correctsEventId: string | null; actorId: string; createdAt: string }
 export const issueVisibleSql = (viewer: Viewer, alias: SQL) => sql`${projectVisibleSql(viewer, sql`${alias}.project_id`)} and ${roundVisibleSql(viewer, sql`${alias}.first_round_id`)}`;
 
 /** Visible issues of the project/Round filter at the snapshot, each with its state and assignee as of the snapshot (#1808 H3). */
@@ -38,14 +40,14 @@ export async function readIssueList(tx: Tx, viewer: Viewer, filters: IssueFilter
   ), summaries as (
     select i.id, n.display_no as "displayNo", i.project_id as "projectId", i.first_round_id as "firstRoundId",
       coalesce((select e.body from log_lifecycle.validation_issue_event e where e.workspace_id = i.workspace_id and e.issue_id = i.id and e.field = 'title' and e.created_at <= ${snapshot}::timestamptz order by e.created_at desc, e.id desc limit 1), i.title) as title,
-      i.reporter_actor_id as "reporterActorId", i.created_at::text as "createdAt", i.state, i.assignee as "assigneeActorId",
+      i.reporter_actor_id as "reporterActorId", ${isoInstantSql(sql`i.created_at`)} as "createdAt", i.state, i.assignee as "assigneeActorId",
       (select max(a.at) from activities a where a.issue_id = i.id) as activity,
       (select count(*)::int from log_lifecycle.validation_issue_comment c where c.workspace_id = i.workspace_id and c.issue_id = i.id and c.created_at <= ${snapshot}::timestamptz) as "commentCount",
       (select count(*)::int from visible_occurrences o where o.issue_id = i.id) as "occurrenceCount",
       (select count(distinct o.round_id)::int from visible_occurrences o where o.issue_id = i.id) as "roundCount"
     from visible_issues i
     join log_lifecycle.validation_issue_number n on n.workspace_id = i.workspace_id and n.issue_id = i.id
-  ) select id, "displayNo", "projectId", "firstRoundId", title, "reporterActorId", "createdAt", activity::text as "lastActivityAt", "commentCount", "occurrenceCount", "roundCount", state, "assigneeActorId"
+  ) select id, "displayNo", "projectId", "firstRoundId", title, "reporterActorId", "createdAt", ${isoInstantSql(sql`activity`)} as "lastActivityAt", "commentCount", "occurrenceCount", "roundCount", state, "assigneeActorId"
     from summaries where true ${filters.states ? sql`and state in (${sql.join(filters.states.map(state => sql`${state}`), sql`, `)})` : sql``}
     ${after ? sql`and (activity, id) < (${after.at}::timestamptz, ${after.id}::uuid)` : sql``}
     order by activity desc, id desc limit ${limit}`);
@@ -59,7 +61,7 @@ export async function readIssueStateCounts(tx: Tx, viewer: Viewer, filters: Issu
 }
 export async function readIssueDetail(tx: Tx, viewer: Viewer, issueId: string) {
   const result = await tx.execute(sql`select i.id, n.display_no as "displayNo", i.project_id as "projectId", i.first_round_id as "firstRoundId", i.title, i.body, i.expected, i.actual, i.repro,
-    i.reporter_actor_id as "reporterActorId", i.created_at::text as "createdAt"
+    i.reporter_actor_id as "reporterActorId", ${isoInstantSql(sql`i.created_at`)} as "createdAt"
     from log_lifecycle.validation_issue i
     join log_lifecycle.validation_issue_number n on n.workspace_id = i.workspace_id and n.issue_id = i.id
     where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}`);
@@ -81,6 +83,22 @@ export async function readIssueDetail(tx: Tx, viewer: Viewer, issueId: string) {
   const visible = await tx.execute(sql`select i.id from log_lifecycle.validation_issue i where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}`);
   return visible.rows.length ? { ...row, ...state } : null;
 }
+
+export interface IssueDetailRejudgement { occurrenceIds: string[]; occurrenceId: string | null; duplicateOfIssueId: string | null }
+/**
+ * The detail's last statement, after every other read and wait: the issue, each read occurrence's Round and the last
+ * transition's citations under one fresh ACL, as the activity read projects its rows. Null when the issue is hidden now.
+ */
+export async function rejudgeIssueDetail(tx: Tx, viewer: Viewer, issueId: string, read: { occurrenceIds: readonly string[]; lastTransitionId: string | null }): Promise<IssueDetailRejudgement | null> {
+  const result = await tx.execute(sql`select
+      array(select o.id::text from log_lifecycle.validation_issue_occurrence o where o.workspace_id = i.workspace_id and o.issue_id = i.id
+        and o.id = any(${sql.param([...read.occurrenceIds])}::uuid[]) and ${roundVisibleSql(viewer, sql`o.round_id`)}) as "occurrenceIds",
+      ${transitionOccurrenceId(viewer)} as "occurrenceId", ${transitionDuplicateId(viewer)} as "duplicateOfIssueId"
+    from log_lifecycle.validation_issue i
+    left join log_lifecycle.validation_issue_transition t on t.workspace_id = i.workspace_id and t.issue_id = i.id and t.id = ${read.lastTransitionId}::uuid
+    where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}`);
+  return (result.rows[0] as unknown as IssueDetailRejudgement | undefined) ?? null;
+}
 export type DiscussionTarget = { kind: 'issue' | 'round'; id: string };
 export async function discussionVisible(tx: Tx, viewer: Viewer, target: DiscussionTarget): Promise<boolean> {
   const result = target.kind === 'issue'
@@ -88,24 +106,14 @@ export async function discussionVisible(tx: Tx, viewer: Viewer, target: Discussi
     : await tx.execute(sql`select r.id from log_lifecycle.validation_round r where r.workspace_id = ${viewer.workspaceId}::uuid and r.id = ${target.id}::uuid and ${roundVisibleSql(viewer, sql`r.id`)}`);
   return result.rows.length > 0;
 }
-export async function readDiscussion(tx: Tx, viewer: Viewer, target: DiscussionTarget, snapshot: string, after: IssuePageKey | null, limit: number): Promise<DiscussionRow[]> {
-  const table = target.kind === 'issue' ? sql`log_lifecycle.validation_issue_comment` : sql`log_lifecycle.round_comment`;
-  const ownership = target.kind === 'issue'
-    ? sql`exists (select 1 from log_lifecycle.validation_issue i where i.workspace_id = c.workspace_id and i.id = c.issue_id and ${issueVisibleSql(viewer, sql`i`)}) and c.issue_id = ${target.id}::uuid`
-    : sql`${roundVisibleSql(viewer, sql`c.round_id`)} and c.round_id = ${target.id}::uuid`;
-  const result = await tx.execute(sql`select c.id, c.author_actor_id as "authorActorId", c.body, c.corrects_comment_id as "correctsCommentId", c.created_at::text as "createdAt"
-    from ${table} c where c.workspace_id = ${viewer.workspaceId}::uuid and ${ownership} and c.created_at <= ${snapshot}::timestamptz
+/** Round discussion; issue comments are read through the merged activity (`readIssueActivity`). */
+export async function readRoundDiscussion(tx: Tx, viewer: Viewer, roundId: string, snapshot: string, after: IssuePageKey | null, limit: number): Promise<DiscussionRow[]> {
+  const result = await tx.execute(sql`select c.id, c.author_actor_id as "authorActorId", c.body, c.corrects_comment_id as "correctsCommentId", ${isoInstantSql(sql`c.created_at`)} as "createdAt"
+    from log_lifecycle.round_comment c where c.workspace_id = ${viewer.workspaceId}::uuid and ${roundVisibleSql(viewer, sql`c.round_id`)} and c.round_id = ${roundId}::uuid
+    and c.created_at <= ${snapshot}::timestamptz
     ${after ? sql`and (c.created_at, c.id) > (${after.at}::timestamptz, ${after.id}::uuid)` : sql``}
     order by c.created_at, c.id limit ${limit}`);
   return result.rows as unknown as DiscussionRow[];
-}
-export async function readIssueHistory(tx: Tx, viewer: Viewer, issueId: string, snapshot: string, after: IssuePageKey | null, limit: number): Promise<IssueEventRow[]> {
-  const result = await tx.execute(sql`select e.id, e.kind, e.field, e.body, e.corrects_event_id as "correctsEventId", e.actor_id as "actorId", e.created_at::text as "createdAt"
-    from log_lifecycle.validation_issue_event e join log_lifecycle.validation_issue i on i.workspace_id = e.workspace_id and i.id = e.issue_id
-    where e.workspace_id = ${viewer.workspaceId}::uuid and e.issue_id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}
-    and e.created_at <= ${snapshot}::timestamptz ${after ? sql`and (e.created_at, e.id) > (${after.at}::timestamptz, ${after.id}::uuid)` : sql``}
-    order by e.created_at, e.id limit ${limit}`);
-  return result.rows as unknown as IssueEventRow[];
 }
 
 export interface IssueTransitionRow { id: string; seq: number; fromState: string; toState: string; reason: string | null; assigneeActorId: string | null; basisCommentId: string | null; occurrenceId: string | null; duplicateOfIssueId: string | null; actorId: string; createdAt: string }
@@ -118,22 +126,11 @@ const transitionColumns = (viewer: Viewer) => sql`t.id, t.seq, t.from_state as "
     t.basis_comment_id as "basisCommentId",
     ${transitionOccurrenceId(viewer)} as "occurrenceId",
     ${transitionDuplicateId(viewer)} as "duplicateOfIssueId",
-    t.actor_id as "actorId", t.created_at::text as "createdAt"`;
-/** Transitions keyset by seq; the cursor's id names the last row seen (an unknown id ends the walk). */
-export async function readIssueTransitions(tx: Tx, viewer: Viewer, issueId: string, snapshot: string, after: IssuePageKey | null, limit: number): Promise<IssueTransitionRow[]> {
-  const rows = await tx.execute(sql`select ${transitionColumns(viewer)}
-    from log_lifecycle.validation_issue_transition t join log_lifecycle.validation_issue i on i.workspace_id = t.workspace_id and i.id = t.issue_id
-    where t.workspace_id = ${viewer.workspaceId}::uuid and t.issue_id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}
-    and t.created_at <= ${snapshot}::timestamptz
-    ${after ? sql`and t.seq > coalesce((select p.seq from log_lifecycle.validation_issue_transition p where p.workspace_id = t.workspace_id and p.issue_id = t.issue_id and p.id = ${after.id}::uuid), 2147483647)` : sql``}
-    order by t.seq limit ${limit}`);
-  return rows.rows as unknown as IssueTransitionRow[];
-}
-
+    t.actor_id as "actorId", ${isoInstantSql(sql`t.created_at`)} as "createdAt"`;
 export interface IssueOccurrenceRow { id: string; roundId: string; attemptId: string | null; ruleResultId: string | null; linkerActorId: string; createdAt: string; evidence: { fileRef: string; line: number; fileSha256: string }[] }
 export async function readIssueOccurrences(tx: Tx, viewer: Viewer, issueId: string, snapshot: string, after: IssuePageKey | null, limit: number): Promise<IssueOccurrenceRow[]> {
   const result = await tx.execute(sql`select o.id, o.round_id as "roundId", o.attempt_id as "attemptId", o.rule_result_id as "ruleResultId",
-    o.linker_actor_id as "linkerActorId", o.created_at::text as "createdAt",
+    o.linker_actor_id as "linkerActorId", ${isoInstantSql(sql`o.created_at`)} as "createdAt",
     coalesce((select jsonb_agg(jsonb_build_object('fileRef', e.file_ref, 'line', e.line, 'fileSha256', e.file_sha256) order by e.created_at, e.id)
       from log_lifecycle.validation_issue_evidence_ref e where e.workspace_id = o.workspace_id and e.occurrence_id = o.id and e.created_at <= ${snapshot}::timestamptz), '[]'::jsonb) as evidence
     from log_lifecycle.validation_issue_occurrence o join log_lifecycle.validation_issue i on i.workspace_id = o.workspace_id and i.id = o.issue_id
@@ -157,18 +154,18 @@ const activityRank: Record<ActivityKind, number> = {
 /** Select only keys before merging, then project them under one fresh ACL snapshot. */
 export async function readIssueActivity(
   tx: Tx,
-  viewer: Viewer,
-  issueId: string,
-  kinds: readonly ActivityKind[],
-  snapshot: string,
-  before: ActivityPageKey | null,
-  limit: number,
+  { viewer, issueId, kinds, page: { snapshot, before, limit } }: {
+    viewer: Viewer;
+    issueId: string;
+    kinds: readonly ActivityKind[];
+    page: { snapshot: string; before: ActivityPageKey | null; limit: number };
+  },
 ): Promise<{ rows: ValidationIssueActivityEntry[]; olderAfter?: ActivityPageKey } | null> {
   const sources: Record<ActivityKind, { table: SQL; payload: SQL; visible?: SQL } | null> = {
     comment: {
       table: sql`log_lifecycle.validation_issue_comment`,
       payload: sql`jsonb_build_object('actorId', t.author_actor_id, 'body', t.body, 'bodyRichContent', t.body_rich_content,
-        'correctsCommentId', t.corrects_comment_id, 'references', '[]'::jsonb)`,
+        'correctsCommentId', t.corrects_comment_id, 'references', ${commentReferencesSql(sql`t`)})`,
     },
     transition: {
       table: sql`log_lifecycle.validation_issue_transition`,
@@ -189,7 +186,17 @@ export async function readIssueActivity(
         'evidenceCount', (select count(*)::int from log_lifecycle.validation_issue_evidence_ref e
           where e.workspace_id = t.workspace_id and e.occurrence_id = t.id and e.created_at <= ${snapshot}::timestamptz))`,
     },
-    attachment: null,
+    // #3807 b (ADR-0182): the issue's attach / delete events with the file's name and size from its attachment row (the
+    // FK keeps it), never its storage key or hash. The issue's own ACL (`visibleIssue`) covers them. A file with a
+    // `deleted` event is named on none of its entries, whatever the snapshot: names can hold PII (ATT-04) and the admin
+    // delete exists for wrongly uploaded or sensitive files. The `deleted` entry carries its reason.
+    attachment: {
+      table: sql`log_lifecycle.validation_issue_attachment_event`,
+      payload: sql`jsonb_build_object('actorId', t.actor_id, 'attachmentId', t.attachment_id, 'action', t.action, 'reason', t.reason)
+        || (select jsonb_build_object('fileName', case when ${issueFileDeletedSql(sql`t.workspace_id`, sql`t.attachment_id`)} then null else a.name end,
+            'sizeBytes', a.size_bytes)
+          from voc.voc_attachments a where a.id = t.attachment_id)`,
+    },
   };
   const selected = kinds.flatMap(kind => {
     const source = sources[kind];
@@ -221,7 +228,7 @@ export async function readIssueActivity(
     select id as entry, kind from (${merged}) candidates order by ${candidateOrder}`);
 
   const projections = selected.map(source => sql`when ${source.kind}::text then (
-    select jsonb_build_object('id', t.id, 'at', t.created_at::text, 'kind', candidate.kind) || ${source.payload}
+    select jsonb_build_object('id', t.id, 'at', ${isoInstantSql(sql`t.created_at`)}, 'kind', candidate.kind) || ${source.payload}
     from ${source.table} t where ${target} and t.id = candidate.id
     ${source.visible ? sql`and ${source.visible}` : sql``})`);
   async function project(source: SQL) {

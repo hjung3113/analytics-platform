@@ -35,3 +35,31 @@ export const TooltipContent = React.forwardRef<
   return portal ? <TooltipPrimitive.Portal>{content}</TooltipPrimitive.Portal> : content;
 });
 TooltipContent.displayName = TooltipPrimitive.Content.displayName;
+
+export interface FocusTooltipProps {
+  /** The name of the control: shown as the tooltip and kept as the native `title`. */
+  label: string;
+  children: React.ReactElement;
+  /** Receives Escape before the tooltip closes, so a popover that owns the next Escape can close first. */
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
+}
+
+/**
+ * A tooltip for an icon-only control that opens on keyboard focus (`:focus-visible`) only, and closes on blur.
+ * Hover uses the native `title`, not a Radix tooltip: a tooltip open by pointer would hold the document
+ * Escape layer and take the first Escape from the popover that has keyboard focus (#3753, #3800).
+ */
+export function FocusTooltip({ label, children, onEscapeKeyDown }: FocusTooltipProps) {
+  const [open, setOpen] = React.useState(false);
+  return <TooltipProvider delayDuration={0}>
+    <Tooltip open={open} disableHoverableContent>
+      <TooltipTrigger asChild title={label} aria-describedby={undefined}
+        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
+        onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
+      <TooltipContent portal onEscapeKeyDown={event => {
+        onEscapeKeyDown?.(event);
+        setOpen(false);
+      }}>{label}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>;
+}

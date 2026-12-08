@@ -50,6 +50,7 @@ function makeDefect(overrides: Partial<VfDefectRow> = {}): VfDefectRow {
     reviewState: 'decidable',
     reason: '두 이벤트의 순서가 명세와 다릅니다. 전체 사유를 툴팁으로 확인합니다.',
     applyState: 'applied',
+    issueLink: 'none',
     validationIssueId: null,
     confirmation: {
       decisionId: '14470000-0000-4000-8000-000000342651',
@@ -79,6 +80,7 @@ function makeReconfirm(overrides: Partial<VfReconfirmRow> = {}): VfReconfirmRow 
     reviewState: 'decidable',
     reason: '필드 값이 허용 범위를 벗어납니다.',
     applyState: 'changed',
+    issueLink: 'none',
     validationIssueId: null,
     previousDecision: {
       decisionId: '14470000-0000-4000-8000-000000342654',
@@ -344,6 +346,7 @@ describe('DefectsPage', () => {
       softwareLabel: null,
       applyState: 'changed',
       reason: '동일한 이벤트가 두 번 기록됐습니다.',
+      issueLink: 'visible',
       validationIssueId: '14470000-0000-4000-8000-000000000501',
       confirmation: { decisionId: 'd2', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '' }, recordedAt: '2026-11-21T09:32:00Z' },
     });

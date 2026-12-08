@@ -1,8 +1,8 @@
 import type { SavedView } from '@ap/contracts';
+import { MOCK_PEOPLE, type DirectoryPerson } from '../services/people';
 
 /** Mock identity of the local ACL simulation (not a server): who the current role is, what it may open, which rooms it may read. */
 export type Actor = { userId: string; admin: boolean; permissions: readonly string[]; rooms: readonly string[]; approvalSpaces?: readonly string[] };
-export type DirectoryPerson = { userId: string; displayName: string; affiliation: string };
 /** Stored group: membership lives here, so a member leaving cuts the group path on the next read. */
 export type GroupRecord = { id: string; kind: 'org-team' | 'custom'; name: string; managerIds: string[]; memberIds: string[] };
 
@@ -13,19 +13,6 @@ export const ACTORS: Readonly<Record<string, Actor>> = {
   admin: { userId: 'admin', admin: true, permissions: ['analytics:view', 'metrics:view', 'equipment:view', 'master:view'], rooms: ['PHOTO', 'ETCH', 'CVD', 'DIFF', 'CMP'] },
   viewer: { userId: 'viewer', admin: false, permissions: ['metrics:view'], rooms: ['PHOTO'] },
 };
-
-/** Fictional people; two share a name so the affiliation line has work to do. */
-export const DIRECTORY: readonly DirectoryPerson[] = [
-  { userId: 'engineer', displayName: '한지우', affiliation: '포토공정1팀' },
-  { userId: 'admin', displayName: '오세진', affiliation: '플랫폼운영팀' },
-  { userId: 'viewer', displayName: '문하늘', affiliation: '현업지원팀' },
-  { userId: 'u-kangminseo', displayName: '강민서', affiliation: '포토공정1팀' },
-  { userId: 'u-yoondohyun', displayName: '윤도현', affiliation: '식각공정팀' },
-  { userId: 'u-seojia', displayName: '서지아', affiliation: '공정기술팀' },
-  { userId: 'u-limchaewon', displayName: '임채원', affiliation: '공정기술팀' },
-  { userId: 'u-kimminjun-a', displayName: '김민준', affiliation: '포토공정1팀' },
-  { userId: 'u-kimminjun-b', displayName: '김민준', affiliation: '설비기술팀' },
-];
 
 /** The menu schema the seed treats as current; the stale seed view is saved one version earlier. */
 const CURRENT_SCHEMA = 2;
@@ -71,6 +58,7 @@ export function seedViews(ownerId: string, menuId: string | null): SavedView[] {
 /** What the store starts from; a caller passing another seed replaces all four parts. */
 export type SavedViewSeed = {
   actors: Readonly<Record<string, Actor>>;
+  /** The people `searchPeople` answers from: the adapter's `people` list (`createMockAdapter`), so both people ports agree. */
   directory: readonly DirectoryPerson[];
   groups: () => GroupRecord[];
   views: (ownerId: string, menuId: string | null) => SavedView[];
@@ -78,4 +66,4 @@ export type SavedViewSeed = {
   myMenuSeedIds?: readonly string[];
 };
 
-export const defaultSavedViewSeed: SavedViewSeed = { actors: ACTORS, directory: DIRECTORY, groups: seedGroups, views: seedViews };
+export const defaultSavedViewSeed: SavedViewSeed = { actors: ACTORS, directory: MOCK_PEOPLE, groups: seedGroups, views: seedViews };

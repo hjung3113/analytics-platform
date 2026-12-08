@@ -5,7 +5,8 @@ import type { ItemOwner } from '../../endpoints';
 import { ownerText, type Axis } from './itemModel';
 import { itemBadgeMessages as copy } from '../../messages';
 
-const TONE: Record<Axis, Record<string, Tone>> = {
+/** Badge tone per state of each axis; the state-change controls take the same tones. */
+export const TONE: Record<Axis, Record<string, Tone>> = {
   verification: { not_checked: 'neutral', observed: 'info', verified: 'success', disputed: 'warning' },
   processing: { open: 'info', under_investigation: 'warning', resolved: 'success' },
   publication: { published: 'info', archived: 'neutral' },

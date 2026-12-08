@@ -3,9 +3,11 @@ import { vfWorkspaceQueueEndpoints } from './vf-workspace-queue-endpoints.js';
 import { vfItemDecisionAction, VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
 import { vfFollowupActions, VF_FOLLOWUP_REQUEST_PERMISSION } from './vf-followup-actions.js';
 import { validationIssueActions, VALIDATION_ISSUE_PERMISSIONS } from './validation-issue-actions.js';
+import { issueAttachmentPreviewEndpoint } from './validation-issue-preview.js';
+import { vfItemIssueActions } from './vf-item-issue-actions.js';
 import { withLifecycleReplayAccess } from './replay-access.js';
 import type { MenuDispatchContribution } from '../menu-dispatch/types.js';
-import type { LogLifecycleDeps } from './deps.js';
+import type { LogLifecycleContributionDeps } from './deps.js';
 import { LIFECYCLE_GATE_MENU_PERMISSION, LIFECYCLE_GATE_PERMISSION, gateActions } from './gate-actions.js';
 import { lifecycleEndpoints } from './lifecycle-endpoints.js';
 import { LIFECYCLE_PROJECT_MENU_PERMISSION, LIFECYCLE_PROJECT_PERMISSION, projectActions } from './project-actions.js';
@@ -13,13 +15,20 @@ import { requestActions } from './request-actions.js';
 import { requestEndpoints } from './request-endpoints.js';
 import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION, roundActions } from './round-actions.js';
 
-export function logLifecycleContribution(deps: LogLifecycleDeps): MenuDispatchContribution {
+export function logLifecycleContribution(deps: LogLifecycleContributionDeps): MenuDispatchContribution {
   return {
-    endpoints: [...lifecycleEndpoints(deps), ...requestEndpoints(deps), vfReviewEndpoint(deps), ...vfWorkspaceQueueEndpoints(deps)],
+    endpoints: [
+      ...lifecycleEndpoints(deps),
+      ...requestEndpoints(deps),
+      vfReviewEndpoint(deps),
+      ...vfWorkspaceQueueEndpoints(deps),
+      issueAttachmentPreviewEndpoint(deps),
+    ],
     actions: [
       ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),
       ...validationIssueActions(deps),
       vfItemDecisionAction(deps),
+      ...vfItemIssueActions(deps),
       ...vfFollowupActions(deps),
     ],
     permissions: [
@@ -33,8 +42,8 @@ export function logLifecycleContribution(deps: LogLifecycleDeps): MenuDispatchCo
   };
 }
 
-export { roundAttachmentParent } from './attachment-parent.js';
-export type { LogLifecycleDeps } from './deps.js';
+export { issueAttachmentParent, roundAttachmentParent } from './attachment-parent.js';
+export type { LogLifecycleContributionDeps, LogLifecycleDeps } from './deps.js';
 export { sampleManifestDigest, parseSampleSet } from './domain/sample-set.js';
 export type { SampleSet } from './domain/sample-set.js';
 export { LOG_MODELS_MENU_ID, LOG_VALIDATION_REQUESTS_MENU_ID } from './menu.js';

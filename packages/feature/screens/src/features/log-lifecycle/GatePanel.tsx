@@ -2,12 +2,13 @@ import { useId, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
-import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Attempt, type CursorPage, type LifecycleText, type Page, type ValidationIssueRow, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
+import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Attempt, type CursorPage, type Page, type ValidationIssueRow, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
 import { Disclosure, GateBadge, ReadView, writeFailure, WriteError } from './presentation';
 import { decisiveReference } from './RoundExecution';
-import { formText, sharedText, useLifecycleI18n } from './messages';
+import { formText, sharedText } from './messages';
 import { gateText } from './Gate.messages';
 import { roundText } from './Round.messages';
+import { useHostText, type HostText } from '../../lib/host/host-text';
 
 const GATE_DECISIONS = ['approved', 'rejected', 'exception'] as const;
 type GateFields = { reason: string; riskActor: string; scope: string };
@@ -113,19 +114,19 @@ function sparseCountValue(counts: Record<string, unknown> | null, key: string): 
   if (!counts) return undefined;
   return Object.prototype.hasOwnProperty.call(counts, key) ? countValue(counts[key]) : 0;
 }
-function countSummary(tx: (t: LifecycleText) => string, label: string, count: number | undefined): string {
+function countSummary(tx: (t: HostText) => string, label: string, count: number | undefined): string {
   if (count === undefined) return `${label} ${tx(gateText.unavailable)}`;
   return tx(gateText.countItem(label, count));
 }
-function gateResultSummary(tx: (t: LifecycleText) => string, decisive: Attempt | undefined, failureCount: number | undefined, uncheckedCount: number | undefined, ruleCount: number | undefined): string {
+function gateResultSummary(tx: (t: HostText) => string, decisive: Attempt | undefined, failureCount: number | undefined, uncheckedCount: number | undefined, ruleCount: number | undefined): string {
   if (!decisive) return tx(gateText.unavailable);
   const rules = ruleCount === undefined ? tx(gateText.totalRulesUnavailable) : tx(gateText.totalRules(ruleCount));
   return `${countSummary(tx, tx(gateText.fail), failureCount)} · ${countSummary(tx, tx(gateText.unchecked), uncheckedCount)} / ${rules}`;
 }
-function digestPreview(tx: (t: LifecycleText) => string, value: string | undefined): string {
+function digestPreview(tx: (t: HostText) => string, value: string | undefined): string {
   return value ? `${value.slice(0, GATE_DIGEST_PREVIEW_LENGTH)}…` : tx(gateText.unavailable);
 }
-function basisAttemptSummary(tx: (t: LifecycleText) => string, basis: GateBasisSummary | null, summaryTime: (at: string) => string, selectedAttempt?: Pick<Attempt, 'id' | 'attemptNo'>): string {
+function basisAttemptSummary(tx: (t: HostText) => string, basis: GateBasisSummary | null, summaryTime: (at: string) => string, selectedAttempt?: Pick<Attempt, 'id' | 'attemptNo'>): string {
   if (!basis || basis.decisiveAttemptId === undefined) return tx(gateText.unavailable);
   if (basis.decisiveAttemptId === null) return tx(sharedText.noCompletedAttempt);
   const attempt = basis.decisiveAttempt;
@@ -137,12 +138,12 @@ function basisAttemptSummary(tx: (t: LifecycleText) => string, basis: GateBasisS
   const endedAt = typeof attempt.endedAt === 'string' && Number.isFinite(Date.parse(attempt.endedAt)) ? summaryTime(attempt.endedAt) : tx(gateText.unavailable);
   return tx(gateText.completedAttemptSummary(attemptNumber, selectedAttemptNote, verdict, endedAt));
 }
-function ruleRevisionSummary(tx: (t: LifecycleText) => string, attempt: GateBasisAttempt | null | undefined): string {
+function ruleRevisionSummary(tx: (t: HostText) => string, attempt: GateBasisAttempt | null | undefined): string {
   if (!attempt) return tx(gateText.unavailable);
   if (attempt.ruleSetRevision === null) return tx(gateText.noRuleVersion);
   return attempt.ruleSetRevision ?? tx(gateText.unavailable);
 }
-function specPinSummary(tx: (t: LifecycleText) => string, basis: GateBasisSummary | null): string {
+function specPinSummary(tx: (t: HostText) => string, basis: GateBasisSummary | null): string {
   if (!basis || basis.specPinRevision === undefined) return tx(gateText.unavailable);
   return basis.specPinRevision ?? tx(gateText.unpinned);
 }
@@ -155,7 +156,7 @@ function StandaloneGatePanel(props: GateProps) {
   return <GatePanelView {...props} controller={controller} />;
 }
 function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, controller }: GateProps & { controller: GateController }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const format = useFeatureTime();
   const [confirmOpen, setConfirmOpen] = useState(false);

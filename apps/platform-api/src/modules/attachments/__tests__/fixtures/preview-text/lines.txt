@@ -1,0 +1,5 @@
+plain line
+"quoted, with comma"
+a	tab	line
+
+last "open quote

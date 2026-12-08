@@ -13,6 +13,7 @@ import { type ActorRecord, summarizeIp } from '../auth/session-service.js';
 import type { AuditService } from '../core/audit/index.js';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY } from '../permissions/check-service.js';
 import { bearerValue, generateToken, hashToken, hashesEqual, parseTokenPrefix } from './token-format.js';
+import { isoInstantSql } from '../../lib/pg-timestamp.js';
 
 export const LAST_USED_STAMP_INTERVAL_MS = 60_000;
 
@@ -186,7 +187,7 @@ export function createApiTokenService(deps: ApiTokenServiceDeps) {
    * Opaque keyset cursor over the list order `created_at desc, id desc`: base64url of `<created_at>,<id>`. The
    * timestamp travels as Postgres' own microsecond text (a JS Date would truncate it and skip rows of one millisecond).
    */
-  const CREATED_AT_TEXT = sql<string>`to_char(${apiTokens.createdAt} at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+  const CREATED_AT_TEXT = isoInstantSql(sql`${apiTokens.createdAt}`);
   const TS_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
   // Shape alone lets `2026-99-99T99:99:99…` reach the `::timestamptz` cast and fail there as a 500; a real instant

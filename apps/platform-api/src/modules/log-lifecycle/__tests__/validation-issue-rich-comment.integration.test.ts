@@ -124,7 +124,8 @@ describe.skipIf(!runIntegration)('validation issue rich comment menu API', () =>
     expect(result).toMatchObject({ outcome: 'ok', data: { issueId } });
     const id = defined(result.data).id;
     expect((await commentRows()).find(row => row.id === id)).toEqual({
-      id, body: 'Formatted note', body_rich_content: doc, corrects_comment_id: null,
+      // #3808 Q22: the stored document drops the same control characters as its plain text.
+      id, body: 'Formatted note', body_rich_content: richDoc('Formatted note'), corrects_comment_id: null,
     });
     expect((await audits()).filter(row => row.commentId === id)).toEqual([
       { commentId: id, correctsCommentId: null },

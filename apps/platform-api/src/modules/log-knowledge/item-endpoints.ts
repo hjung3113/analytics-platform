@@ -3,6 +3,9 @@
 // (`platform:view`, `requiresScope: false`, the workspace is the session actor's, never a param). The dispatch
 // outcome set has no `not_found`, so an unknown or other-workspace id answers `ok` with `data: null`.
 
+import { KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS } from '@ap/feature-shared';
+import { z } from 'zod';
+
 import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import {
@@ -11,10 +14,13 @@ import {
 } from './catalog-menu.js';
 import { CATALOG_FILTER_SPECS } from './domain/catalog-filters.js';
 import { ITEM_FILTER_SPECS } from './domain/item-filters.js';
+import { createSealedCursor, SEALED_CURSOR_TTL_MS } from '../../lib/cursor/sealed-cursor.js';
+import { pgTimestampText } from '../../lib/pg-timestamp.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import type { Viewer } from './repositories/access-visibility.js';
 import { MODEL_SORT_IDS, listModels } from './repositories/catalog-read.js';
+import { readItemActivity, type ItemActivityPosition } from './repositories/item-activity-read.js';
 import { ITEM_SORT_IDS, getItemDetail, getModelProfile, listItems } from './repositories/item-read.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -83,6 +89,51 @@ const itemDetailJudge: Judge = (params) => {
   if (revisionNoOf(params) === 'invalid') return { ok: false, message: 'revisionNo must be a positive integer' };
   return { ok: true };
 };
+
+export const ITEM_ACTIVITY_ID = 'logKnowledge.itemActivity';
+
+const ACTIVITY_PARAM_KEYS = ['itemId', 'categories', 'cursor', 'limit'] as const;
+const activityParams = z.object({
+  itemId: z.string().regex(UUID).transform((id) => id.toLowerCase()),
+  categories: z.array(z.enum(KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES)).min(1)
+    .refine((categories) => new Set(categories).size === categories.length)
+    .transform((categories) => categories.sort()).optional(),
+  cursor: z.string().min(1).max(KNOWLEDGE_ITEM_ACTIVITY_LIMITS.cursorMax).optional(),
+  limit: z.number().int().min(1).max(KNOWLEDGE_ITEM_ACTIVITY_LIMITS.pageMax).default(KNOWLEDGE_ITEM_ACTIVITY_LIMITS.pageDefault),
+}).strict();
+
+const ACTIVITY_KINDS: readonly unknown[] = Object.values(KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY).flat();
+const activityCursorSchema = z.object({
+  after: z.object({
+    at: pgTimestampText,
+    kind: z.custom<ItemActivityPosition['kind']>((kind) => ACTIVITY_KINDS.includes(kind)),
+    id: z.string().min(1),
+    snapshot: pgTimestampText,
+  }).strict(),
+  expires: z.number(),
+}).strict();
+
+export function itemActivityEndpoint(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
+  // Authentication proves the payload was encoded by this instance for this exact query; the schema checks its shape.
+  const cursors = createSealedCursor(activityCursorSchema);
+
+  const invalidParams = { ok: false, message: 'invalid Item activity params' } as const;
+  const judge: Judge = (params) => activityParams.safeParse(params).success ? { ok: true } : invalidParams;
+  return declareRead(deps, ITEM_ACTIVITY_ID, LOG_KNOWLEDGE_ITEMS_MENU_ID, ACTIVITY_PARAM_KEYS, judge, async (viewer, params) => {
+    const { itemId, categories, cursor, limit } = activityParams.parse(params);
+    const binding = Buffer.from(JSON.stringify([viewer.workspaceId, viewer.actorId, itemId, limit, categories ?? null]));
+    const prior = cursor ? cursors.decode(binding, cursor) : null;
+    if (cursor && !prior) return { outcome: 'error', data: null, message: 'cursor_invalid' };
+    const result = await readItemActivity(deps.db, viewer, { itemId, categories, limit, before: prior?.after ?? null });
+    if (!result) return { outcome: 'ok', data: null };
+    const { page, olderAfter } = result;
+    const expires = prior?.expires ?? Date.now() + SEALED_CURSOR_TTL_MS;
+    return {
+      outcome: 'ok',
+      data: olderAfter ? { ...page, olderCursor: cursors.encode(binding, { after: olderAfter, expires }) } : page,
+    };
+  });
+}
 
 export function itemEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
   return [

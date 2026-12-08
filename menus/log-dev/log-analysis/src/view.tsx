@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { useMessages } from '@ap/kernel';
+import { useI18n, useMessages } from '@ap/kernel';
 import type { SampleSet } from './endpoints';
 import { EXPLORER_MESSAGES } from './messages';
 
@@ -18,5 +18,6 @@ const Body = lazy(() => import('./roundSourceBody'));
 
 export function RoundSourceView(props: RoundSourceViewProps) {
   const t = useMessages(EXPLORER_MESSAGES);
-  return <Suspense fallback={<p role="status" className="text-sm text-text-secondary">{t('loading')}</p>}><Body {...props} /></Suspense>;
+  const { t: kt } = useI18n();
+  return <Suspense fallback={<p role="status" className="text-sm text-text-secondary">{kt('loading')}</p>}><Body {...props} /></Suspense>;
 }

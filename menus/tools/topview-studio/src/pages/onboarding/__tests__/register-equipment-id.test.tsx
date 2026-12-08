@@ -53,4 +53,12 @@ describe('Top View onboarding equipment ID rule (#3448)', () => {
       expect(within(dialog).getByRole('button', { name: '등록' }).hasAttribute('disabled')).toBe(true);
     }
   });
+
+  it('exposes the three required fields as required to assistive technology, not only by the visual mark', async () => {
+    const server = createServer();
+    mountAt(server, 'engineer');
+    fireEvent.click(await screen.findByRole('button', { name: '설비 등록' }, slow));
+    const dialog = await screen.findByRole('dialog', { name: '설비 등록' }, slow);
+    for (const name of [/설비 ID/, /이름/, /Model/]) expect(within(dialog).getByLabelText(name).getAttribute('aria-required'), String(name)).toBe('true');
+  });
 });

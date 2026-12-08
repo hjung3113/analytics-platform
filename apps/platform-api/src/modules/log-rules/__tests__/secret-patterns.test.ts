@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { generateToken } from '../../api-tokens/token-format.js';
-import { findSecretPattern, hasControlCharacter } from '../domain/secret-patterns.js';
+import { findSecretPattern } from '../../../lib/secret-text.js';
+import { hasControlCharacter } from '../domain/secret-patterns.js';
 
 describe('findSecretPattern', () => {
   it.each([

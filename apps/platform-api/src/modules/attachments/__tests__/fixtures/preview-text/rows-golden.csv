@@ -1,0 +1,12 @@
+id,note,value
+1,"first line
+second line",10
+
+2,plain,20
+
+
+3,"quoted ""inner"", comma",30
+4,"a
+b
+c",40
+5,last,50

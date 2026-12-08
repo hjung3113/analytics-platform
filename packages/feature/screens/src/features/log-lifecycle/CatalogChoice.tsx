@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Button, Input } from '@ap/ui';
 import type { Page, ScreenProps } from './contracts';
 import { Choice, Disclosure, ReadView } from './presentation';
-import { sharedText, useLifecycleI18n } from './messages';
+import { sharedText } from './messages';
+import { useHostText } from '../../lib/host/host-text';
 
 /** Search and page the existing authorized catalog; never enumerate an entire catalog for a filter. */
 export function CatalogChoice({ api, name, label, value, onChange }: Pick<ScreenProps, 'api'> & { name: 'vendors' | 'processes'; label: string; value: string; onChange(value: string): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const data = api.useRead<Page<{ id: string; name: string }>>(name, { q: q || null, page, pageSize: 25 });
