@@ -5,6 +5,7 @@ import { CircleAlert, Loader2 } from 'lucide-react';
 import { Component, createRef, type ReactNode } from 'react';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
+import { useDetailPartLoading } from '../drawer/DetailRegions';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { revealFocused, scrollContainerOf, stickyChromeHeight, stickyChromeOf } from '../visibleArea';
 
@@ -146,6 +147,8 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
 export function ActivityStream({ categories, onCategoryChange, status, onRetry, composer, ...listProps }: ActivityStreamProps) {
   const { lang, t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
+  // Inside detail regions, a stream that is still reading holds the reader's place until it has answered.
+  useDetailPartLoading(status === 'loading');
 
   return <div className="space-y-2.5">
     <header className="flex flex-wrap items-center justify-between gap-2">

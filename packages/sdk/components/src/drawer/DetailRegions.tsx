@@ -87,9 +87,12 @@ const declared = (node: ReactNode) => node !== undefined && node !== null && nod
 export function DetailRegions({ regions }: DetailRegionsProps) {
   const root = useRef<HTMLDivElement>(null);
   const visible = useVisibleAreaHeight(root, declared(regions.properties));
+  const parts = useLoadingParts();
   return <div ref={root} className="@container/detail-panel">
-    <ReadingScrollKeeper regionsRoot={root} mainOf={scrollContainerOf} reading={regions.reading === true} />
-    <HeldRegions regions={regions} classes={REGION_CLASSES.page} propertiesHeight={visible} />
+    <ReadingScrollKeeper regionsRoot={root} mainOf={scrollContainerOf} parts={parts} reading={regions.reading === true} />
+    <DetailPartsContext.Provider value={parts}>
+      <HeldRegions regions={regions} classes={REGION_CLASSES.page} propertiesHeight={visible} />
+    </DetailPartsContext.Provider>
   </div>;
 }
 
@@ -103,14 +106,17 @@ const ownScroll = (regionsRoot: HTMLElement) => regionsRoot;
 export function DrawerRegions({ regions }: { regions: DetailDrawerRegions }) {
   const { t } = useI18n();
   const scrollRoot = useRef<HTMLDivElement | null>(null);
+  const parts = useLoadingParts();
   // No token covers size containment or a 100cqh cap: properties use this scrollport's height, not the viewport's.
   return <>
     {regions.navigation && <DeclaredNavigation render={regions.navigation} scrollRoot={scrollRoot} />}
     <div className="min-h-0 flex-1 [container-type:size]">
     <div ref={scrollRoot} role="region" aria-label={t('detailBodyActivity')} tabIndex={0} data-detail-main-scroll
       className="h-full scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0">
-      <ReadingScrollKeeper regionsRoot={scrollRoot} mainOf={ownScroll} reading={regions.reading === true} />
-      <HeldRegions regions={regions} classes={REGION_CLASSES.drawer} />
+      <ReadingScrollKeeper regionsRoot={scrollRoot} mainOf={ownScroll} parts={parts} reading={regions.reading === true} />
+      <DetailPartsContext.Provider value={parts}>
+        <HeldRegions regions={regions} classes={REGION_CLASSES.drawer} />
+      </DetailPartsContext.Provider>
     </div>
     </div>
   </>;
@@ -132,8 +138,32 @@ type Phase = { kind: 'tracking' } | { kind: 'holding' } | { kind: 'restoring'; f
 type MainOf = (regionsRoot: HTMLElement) => HTMLElement | null;
 const propertiesOf = (regionsRoot: HTMLElement) => regionsRoot.querySelector<HTMLElement>(':scope > [data-detail-regions] > [data-detail-region="properties"]');
 const areaOf = (regionsRoot: HTMLElement, area: Area, mainOf: MainOf) => (area === 'main' ? mainOf(regionsRoot) : propertiesOf(regionsRoot));
-/** At two columns the properties column scrolls on its own; at one column it is part of the main scroll. */
-const scrollsOnItsOwn = (element: HTMLElement) => /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
+
+/** The parts of the regions that read on their own and are still loading (`useDetailPartLoading`). */
+type LoadingParts = Set<symbol>;
+const DetailPartsContext = createContext<LoadingParts | null>(null);
+
+/**
+ * A part of the detail regions that reads on its own after the detail (an activity stream, a list that pages in) reports while it loads.
+ * After a `reading` pass the reader's place lands only once the content has arrived, so the drawer or page keeps following that place,
+ * without spending its time bound, until every such part has answered. Outside detail regions it does nothing. `ActivityStream` reports
+ * its own loading.
+ */
+export function useDetailPartLoading(loading: boolean): void {
+  const parts = useContext(DetailPartsContext);
+  useLayoutEffect(() => {
+    if (!loading || !parts) return;
+    const part = Symbol('detail part');
+    parts.add(part);
+    return () => { parts.delete(part); };
+  }, [loading, parts]);
+}
+
+/** The registry of loading parts one form of the regions provides to its content and its keeper. */
+function useLoadingParts(): LoadingParts {
+  const [parts] = useState<LoadingParts>(() => new Set());
+  return parts;
+}
 
 /**
  * Keeps the reader's place through a `reading` pass of the detail regions (both forms). Rendered before the grids, so its layout
@@ -141,15 +171,17 @@ const scrollsOnItsOwn = (element: HTMLElement) => /(auto|scroll|overlay)/.test(g
  * restored place. Offsets are recorded from scroll events, because by the time the stand-in has committed the browser has already clamped them.
  *
  * Each area (the main scroll; the properties column when it scrolls on its own) is written at once, clamped by the browser to the room the
- * new content has, and written again each frame for up to `FOLLOW_MS` while content is still growing. An area stops following on user input
- * in it, or on a focus that the content moves into it (the content has chosen what to show there): a focus in the properties column at two
- * columns leaves the main scroll following.
+ * new content has, and written again each frame while content is still growing: while a part still loads (`useDetailPartLoading`), then
+ * for up to `FOLLOW_MS`. An area stops following on user input in it. Focus that the content moves itself (a control that returns focus
+ * after its own write) does not stop it: that is the content answering, not the reader moving away, and the place returns the reader to
+ * where the control was.
  */
-function ReadingScrollKeeper({ regionsRoot, mainOf, reading }: {
+function ReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: {
   /** The element whose grids hold the regions: the drawer's scroll root, or the page form's container. */
   regionsRoot: RefObject<HTMLElement | null>;
   /** The body and activity scroll: the drawer's own scroll root, or the page's scroll container (`null` when only the window scrolls). */
   mainOf: MainOf;
+  parts: LoadingParts;
   reading: boolean;
 }) {
   const place = useRef<Offsets>({ main: 0, properties: 0 });
@@ -196,31 +228,18 @@ function ReadingScrollKeeper({ regionsRoot, mainOf, reading }: {
       place.current = { ...place.current, [area]: targets.get(area)?.element.scrollTop ?? 0 };
       if (following.size === 0) stop();
     };
-    /** The content moved focus here: it has chosen what to show, so this area stops following. */
-    const settle = (area: Area) => {
-      following.get(area)?.();
-      end(area);
-    };
-    const onFocus = (event: FocusEvent) => {
-      const target = event.target as Node;
-      const properties = targets.get('properties')?.element ?? propertiesOf(root);
-      const inOwnProperties = !!properties && properties.contains(target) && scrollsOnItsOwn(properties);
-      if (inOwnProperties) settle('properties');
-      else { settle('main'); settle('properties'); }
-    };
     const stop = () => {
       for (const stopArea of following.values()) stopArea();
       following.clear();
-      root.removeEventListener('focusin', onFocus);
       if (phase.current.kind === 'restoring' && phase.current.stop === stop) phase.current = { kind: 'tracking' };
     };
     phase.current = { kind: 'restoring', following, stop };
-    root.addEventListener('focusin', onFocus);
+    const arriving = () => parts.size > 0;
     for (const [area, { element, offset }] of targets) {
-      following.set(area, followScrollOffset(element, offset, { until: { ms: FOLLOW_MS }, onEnd: () => end(area) }));
+      following.set(area, followScrollOffset(element, offset, { until: { ms: FOLLOW_MS }, waitWhile: arriving, onEnd: () => end(area) }));
     }
     if (following.size === 0) stop();
-  }, [reading, regionsRoot, mainOf]);
+  }, [reading, regionsRoot, mainOf, parts]);
   return null;
 }
 

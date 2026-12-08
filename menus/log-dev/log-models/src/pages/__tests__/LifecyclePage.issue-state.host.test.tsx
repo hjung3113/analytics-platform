@@ -74,6 +74,8 @@ function mount(options: Options = {}) {
     state: 'reported' as IssueState, version: 0, assignee: (options.assignee ?? null) as string | null, activity: [] as IssueActivityEntry[],
     /** While set, detail reads wait for it: the test decides when a re-read answers. */
     detailGate: null as Promise<void> | null,
+    /** While set, activity reads wait for it: the activity can answer after the item, as on a real server. */
+    activityGate: null as Promise<void> | null,
     actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[],
   };
   const detail = (): ValidationIssueDetail => ({
@@ -98,6 +100,7 @@ function mount(options: Options = {}) {
         return ok(p.issueId === ISSUE ? detail() : null);
       }
       if (q.endpoint === 'logLifecycle.validationIssueActivity') {
+        if (server.activityGate) await server.activityGate;
         const categories = p.categories as string[] | undefined;
         return ok({ rows: server.activity.filter(entry => !categories || categories.includes(entry.kind === 'transition' ? 'history' : entry.kind)) });
       }
@@ -423,6 +426,63 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       await waitFor(() => expect(visibleText(mainScroll())).toContain('합성 설명'));
       expect(mainScroll().scrollTop).toBe(600);
     } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
+  });
+
+  it('keeps the reader\'s place through a state change whose activity answers after the item, with the control\'s focus return in between (real-server order)', async () => {
+    // jsdom has no layout. The body scroll's room is 300 while it shows the item with its activity still loading, 900 once the activity
+    // has answered, and 0 while only the loading stand-in shows; an offset beyond the room is clamped for good when read.
+    const offsets = new Map<Element, number>();
+    const mainScroll = () => find('[data-detail-main-scroll]');
+    const activityAnswered = (root: Element) => [...root.querySelectorAll('[data-detail-region="activity"]')].some(region => !region.closest('[hidden]')
+      && ![...region.querySelectorAll('[aria-busy="true"]')].some(busy => !busy.closest('[hidden]')));
+    const roomOf = (element: Element) => {
+      if (!element.hasAttribute('data-detail-main-scroll') || !visibleText(element).includes('합성 설명')) return 0;
+      return activityAnswered(element) ? 900 : 300;
+    };
+    const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
+      get(this: HTMLElement) { return read(this); },
+      set(this: HTMLElement, value: number) { offsets.set(this, Math.max(0, Math.min(value, roomOf(this)))); } });
+    const fixup = focusFixup();
+    try {
+      const server = mount();
+      await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+      await waitFor(() => expect(roomOf(mainScroll())).toBe(900));
+      act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+      click(button('상태 변경', properties()));
+      choose(radio('조사 중', properties()));
+      await waitFor(() => expect(radio('나', properties())).toBeTruthy());
+      choose(radio('나', properties()));
+      type(field('결정 사유'), '실서버 순서 사유');
+      const submit = button('조사 중', find('form', properties()));
+      act(() => submit.focus());
+      let releaseDetail!: () => void;
+      let releaseActivity!: () => void;
+      server.detailGate = new Promise(done => { releaseDetail = done; });
+      server.activityGate = new Promise(done => { releaseActivity = done; });
+      click(submit);
+      await waitFor(() => expect(server.actions).toHaveLength(1));
+      await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
+      // The browser clamps the offset to the loading's room and reports it.
+      act(() => { mainScroll().dispatchEvent(new Event('scroll')); });
+      expect(mainScroll().scrollTop).toBe(0);
+
+      // The item answers first; its activity is still reading. The control puts focus back on its trigger meanwhile.
+      server.detailGate = null;
+      await act(async () => releaseDetail());
+      await waitFor(() => expect(document.activeElement).toBe(button('상태 변경', properties())));
+      expect(mainScroll().scrollTop).toBe(300);
+      // The activity takes longer than the keeper's 1 s window.
+      await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+      server.activityGate = null;
+      await act(async () => releaseActivity());
+      await waitFor(() => expect(find('[data-detail-region="activity"]').textContent).toContain('실서버 순서 사유'));
+      await waitFor(() => expect(mainScroll().scrollTop).toBe(600));
+      expect(document.activeElement).toBe(button('상태 변경', properties()));
+    } finally {
+      fixup.disconnect();
+      delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop;
+    }
   });
 
   it.each([

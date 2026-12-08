@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { ActivityStream } from '../../activity/ActivityStream';
 import { DetailDrawer, type DetailDrawerRegions } from '../DetailDrawer';
 
 /**
@@ -90,14 +91,14 @@ it('clamps the place to the room the new content has, and follows it while the c
   expect(main().scrollTop).toBe(600);
 });
 
-it('stops following once the content moves focus inside (the content chose what to show)', () => {
+it('keeps following when the content moves focus itself on arrival (its own answer, not the reader moving away)', () => {
   const { rerender } = render(<Fixture regions={content()} />);
   readAgain(rerender, { reading: true, room: 200 });
   rerender(<Fixture regions={content(<button type="button">Arrived</button>)} />);
   act(() => { screen.getByRole('button', { name: 'Arrived' }).focus(); });
   layout({ main: 900 });
   frames(3);
-  expect(main().scrollTop).toBe(200);
+  expect(main().scrollTop).toBe(600);
 });
 
 it('gives the properties column its own place back when it is shown again after the reading pass', () => {
@@ -169,10 +170,10 @@ it('keeps the main area following when the content focuses a control in the prop
   expect(properties().scrollTop).toBe(300);
 });
 
-it('stops the main area following when the focused properties are part of the main scroll (one column)', () => {
+it('keeps the main area following when the content focuses a control in properties that are part of the main scroll (one column)', () => {
   const { rerender } = render(<Fixture regions={content()} />);
   readAgainWithPropertiesControl(rerender, { ownScroll: false });
-  expect(main().scrollTop).toBe(200);
+  expect(main().scrollTop).toBe(600);
 });
 
 it('does not take a clamped step of its own restore as the place: a second pass still returns to the reader\'s place', () => {
@@ -214,4 +215,40 @@ it('keeps following through a main-thread stall: the activity that lands after i
     frame(1200);
     expect(main().scrollTop).toBe(600);
   } finally { vi.unstubAllGlobals(); }
+});
+
+/** The activity, reading on its own after the item (as IssueActivity does through the SDK ActivityStream). */
+function Activity({ loading }: { loading: boolean }) {
+  return <ActivityStream entries={[]} categories={[{ id: 'all', label: 'All' }]} category="all" onCategoryChange={() => {}}
+    hasOlder={false} loadingOlder={false} onLoadOlder={() => {}} status={loading ? 'loading' : 'ready'} onRetry={() => {}} emptyText="No activity" />;
+}
+const withActivity = (loading: boolean): DetailDrawerRegions => ({
+  body: 'Body', properties: <>Properties<button type="button">상태 변경</button></>, activity: <Activity loading={loading} />,
+});
+
+it.each([
+  ['one column (properties in the main scroll)', false],
+  ['two columns (properties scroll on their own)', true],
+] as const)('keeps the place for an activity that answers after the item, past the time bound, with the content\'s focus return in between: %s', (_, ownScroll) => {
+  const { rerender } = render(<Fixture regions={withActivity(false)} />);
+  layout({ main: 900, properties: 500 });
+  scroll(properties(), 300);
+  scroll(main(), 600);
+  rerender(<Fixture regions={standIn(true)} />);
+  layout({ main: 0 });
+  scroll(main());
+  // The item answers; its activity is still reading, so the body has room for 200 only.
+  layout({ main: 200 });
+  rerender(<Fixture regions={withActivity(true)} />);
+  if (ownScroll) properties().style.overflowY = 'auto';
+  // The state control puts focus back on its trigger after its own write.
+  act(() => { screen.getByRole('button', { name: '상태 변경' }).focus(); });
+  frames(90);
+  expect(main().scrollTop).toBe(200);
+  // The activity answers well after the 1 s window would have run out.
+  layout({ main: 900 });
+  rerender(<Fixture regions={withActivity(false)} />);
+  frames(2);
+  expect(main().scrollTop).toBe(600);
+  expect(properties().scrollTop).toBe(300);
 });

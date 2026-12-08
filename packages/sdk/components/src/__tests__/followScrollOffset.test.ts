@@ -118,3 +118,26 @@ it.each([
   frames(5);
   expect(element.scrollTop).toBe(expected);
 });
+
+it('does not spend a time window while content is still arriving, and still ends if it never arrives', () => {
+  const frame = handFrames();
+  try {
+    const arriving = clamped(200);
+    let loading = true;
+    followScrollOffset(arriving.element, 600, { until: { ms: 1000 }, waitWhile: () => loading });
+    for (let at = 0; at <= 5000; at += 50) frame(at);
+    // 5 s of waiting: the window has not run; the content arrives and the place lands.
+    loading = false;
+    arriving.grow(900);
+    frame(5050);
+    expect(arriving.element.scrollTop).toBe(600);
+
+    const never = clamped(200);
+    followScrollOffset(never.element, 600, { until: { ms: 1000 }, waitWhile: () => true });
+    // A part that never answers: the wait is bounded (30 s), then the 1 s window runs out.
+    for (let at = 0; at <= 32_000; at += 50) frame(at);
+    never.grow(900);
+    frame(32_050);
+    expect(never.element.scrollTop).toBe(200);
+  } finally { vi.unstubAllGlobals(); }
+});
