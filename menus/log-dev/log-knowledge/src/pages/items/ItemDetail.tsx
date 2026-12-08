@@ -206,7 +206,7 @@ function ItemDetailScreen({ params }: PageProps) {
     {canWrite && live && <ArchiveAction item={live.item} onChanged={query.refetch} disabledReason={waitingReason} />}
   </>;
   return <PlatformPage title={live?.revision.title ?? tx(itemMessages.technicalItem)} crumbs={[{ label: <span className="t-mono">{live ? itemNoLabel(live.item.itemNo) : '…'}</span> }]}
-    primaryAction={canWrite && !archived ? <Button type="button" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'revise' })}>{tx(catalogMessages.edit)}</Button> : undefined}
+    primaryAction={canWrite && !archived ? <Button type="button" size="sm" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'revise' })}>{tx(catalogMessages.edit)}</Button> : undefined}
     secondaryActions={secondary}>
     {!canWrite && live && <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.editPermission)}</p>}
     {writeDrawer && <WriteDrawerOwner key={writeDrawer} kind={writeDrawer} itemId={itemId} revisionNo={revisionNo} detail={drawerDetail} onReload={() => { setRetain(true); query.refetch(); }} />}

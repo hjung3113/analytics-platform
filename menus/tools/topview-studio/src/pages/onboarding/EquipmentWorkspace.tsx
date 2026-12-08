@@ -179,7 +179,7 @@ function Loaded({ data, step, crumbs, title }: { data: EquipmentData; step: Step
   const go = (next: string) => setPage({ step: next === DEFAULT_STEP ? null : next });
   const actions = step === 'validate' && canPublish && <span className="flex items-center gap-2">
     {publishReason && <span id="publish-reason" className="text-xs text-text-muted">{publishReason}</span>}
-    <Button size="toolbar" variant="primary" disabled={publishReason !== null} aria-describedby={publishReason ? 'publish-reason' : undefined} onClick={() => setReviewing(true)}>게시 검토</Button>
+    <Button size="sm" variant="primary" disabled={publishReason !== null} aria-describedby={publishReason ? 'publish-reason' : undefined} onClick={() => setReviewing(true)}>게시 검토</Button>
   </span>;
 
   return <TooltipProvider><PlatformPage layout="fill" bodyInset="none" crumbs={crumbs} title={title(status, names.label)} primaryAction={actions || undefined}>

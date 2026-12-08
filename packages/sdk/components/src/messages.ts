@@ -5,6 +5,19 @@ export const OUTCOME_OPEN_CONDITIONS = { ko: '조건 열기', en: 'Open conditio
 
 /** Component SDK UI copy (docs/06 §23): domain values and identifiers stay untranslated. */
 export const COMPONENTS_MESSAGES = {
+  fileAttach: { ko: '파일 첨부', en: 'Attach file' },
+  fileAttachUnavailable: { ko: '이 환경에서는 파일을 올릴 수 없습니다.', en: 'File uploads are unavailable here.' },
+  fileAttachTooLarge: { ko: '{limit}를 넘는 파일은 올릴 수 없습니다.', en: 'Files over {limit} cannot be uploaded.' },
+  fileAttachWrongType: { ko: '올릴 수 있는 파일 형식은 {extensions}입니다.', en: 'Accepted file types: {extensions}.' },
+  fileAttachFormatRefused: { ko: '이 형식의 파일은 올릴 수 없습니다. 다른 형식으로 저장한 파일을 골라 올리세요.', en: 'Files in this format cannot be uploaded. Save the file in another format, then pick it again.' },
+  fileAttachWrongContent: { ko: '파일 내용이 형식과 맞지 않습니다. CSV·텍스트는 UTF-8로, Excel 파일은 .xlsx 통합 문서로 새로 저장한 뒤 다시 골라 올리세요.', en: 'The file content does not match its format. Save a new copy (CSV or text as UTF-8, Excel as an .xlsx workbook), then pick it again.' },
+  fileAttachBadName: { ko: '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.', en: 'This file name cannot be used. Rename the file, then pick it again.' },
+  fileAttachRelogin: { ko: '다시 로그인한 뒤 파일을 다시 골라 올리세요.', en: 'Sign in again, then pick the file again to upload it.' },
+  fileAttachFailed: { ko: '파일을 올리지 못했습니다.', en: 'Could not upload the file.' },
+  fileAttachProgress: { ko: '{name} 올리는 중', en: 'Uploading {name}' },
+  fileAttachCancel: { ko: '올리기 취소', en: 'Cancel upload' },
+  fileAttachDismiss: { ko: '목록에서 지우기', en: 'Remove from list' },
+  fileDeleted: { ko: '삭제된 파일', en: 'Deleted file' },
   statusChangeTrigger: { ko: '상태 변경', en: 'Change status' },
   statusChangeTarget: { ko: '변경할 상태', en: 'New status' },
   statusChangeReason: { ko: '결정 사유 (한 줄)', en: 'Reason (one line)' },
@@ -627,6 +640,7 @@ export const COMPONENTS_MESSAGES = {
   tableSummaryCount: { ko: '{total}건', en: '{total} results' },
   tableSummaryOutOfRange: { ko: '{total}건 · {pages}페이지', en: '{total} results · {pages} pages' },
   tableSummaryPage: { ko: '{total}건 · {page}/{pages} 페이지', en: '{total} results · page {page}/{pages}' },
+  tableSummaryPageOne: { ko: '{total}건 · {page}/{pages} 페이지', en: '{total} result · page {page}/{pages}' },
   tableSelectedExcluded: { ko: '전체 {total}행 중 {excluded}행 제외', en: '{excluded} of {total} rows excluded' },
   tableSelectedAll: { ko: '전체 {total}행 선택', en: 'All {total} rows selected' },
   tableSelectedCount: { ko: '{count}행 선택', en: '{count} selected' },

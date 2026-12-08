@@ -1,6 +1,6 @@
 export const DEPARTMENT_RULE_COPY = {
   title: '부서 규칙',
-  add: '규칙 추가',
+  add: '규칙 생성',
   empty: '표시할 부서 규칙이 없습니다.',
   loading: '부서 규칙을 불러오는 중입니다.',
   missing: '규칙을 찾을 수 없습니다.',

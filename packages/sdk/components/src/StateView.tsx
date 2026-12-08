@@ -108,10 +108,15 @@ export function LoadingBlock({ rows = 3, height = 96, className }: { rows?: numb
   </div>;
 }
 
+/** Whether the declared sentence can replace the standard empty card (06 §19). */
+export function hasDeclaredEmptyText(response: ApiResponse<unknown> | null, emptyText?: string): emptyText is string {
+  return !!emptyText && response?.outcome === 'empty' && emptyCauses(response).length === 0;
+}
+
 /** Maps the exclusive outcome to the §19 taxonomy. Only `ok` renders children. Package-internal (not re-exported by `index.ts`): QueryView and PlatformDataTable draw their outcome through it. */
-export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, children }: {
+export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, emptyBody, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, children }: {
   response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; emptyText?: string; compact?: boolean; children: (data: T) => ReactNode; grouped?: boolean; bannerId?: string; widgetName?: string; hideWidgetName?: boolean;
-  busy?: boolean; current?: boolean;
+  emptyBody?: string; busy?: boolean; current?: boolean;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -120,19 +125,20 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, c
   if (response.outcome === 'ok') return <>{children(response.data as T)}</>;
   const detail = outcomeDiagnostic(response);
   const state = outcomePresentation(response, i18n);
-  // A read that declares what its zero rows mean shows that sentence alone: no generic body, no trace (06 §19). A confirmed cause still wins.
-  if (state && emptyText && response.outcome === 'empty' && !emptyCauses(response).length) {
+  if (state && hasDeclaredEmptyText(response, emptyText)) {
+    const evidence = recovery.evidence && <p className={cn('break-words', emptyBody && 'mt-1')}>{recovery.evidence}</p>;
     return <OutcomeStateMessage widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
       icon={<state.Icon className={icon} aria-hidden />} title={emptyText}
-      body={recovery.evidence && <p className="break-words">{recovery.evidence}</p>} action={recovery.action} />;
+      body={emptyBody ? <>{emptyBody}{evidence}</> : evidence} action={recovery.action} />;
   }
   if (!state) return <OutcomeStateMessage compact={compact} widgetName={widgetName} hideWidgetName={hideWidgetName}
     icon={<HelpCircle className={icon} aria-hidden />} title={t('stateUnknown')} body={t('stateUnknownBody')} detail={detail}
     correlationId={detail ? response.correlationId : undefined} />;
+  const body = recovery.evidence ? <>{state.body}<p className="mt-1 break-words">{recovery.evidence}</p></> : state.body;
   return <OutcomeStateMessage grouped={grouped} bannerId={bannerId} statusLabel={state.label} outcomeKind={classifyOutcome(response.outcome)}
     widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
     icon={<state.Icon className={icon} aria-hidden />} title={state.title} tone={outcomeTone(response)}
-    body={<>{state.body}{recovery.evidence && <p className="mt-1 break-words">{recovery.evidence}</p>}</>}
+    body={body}
     action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} foldTrace={response.outcome === 'empty'} />;
 }
 

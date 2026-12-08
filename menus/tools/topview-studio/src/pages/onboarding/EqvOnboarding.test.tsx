@@ -147,6 +147,12 @@ describe('independent workspace read outcomes', () => {
 });
 
 describe('Fleet', () => {
+  it('uses the small button variant for equipment registration in the page head', async () => {
+    mount('engineer');
+    const action = await screen.findByRole('button', { name: '설비 등록' }, slow);
+    expect(action.className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
+  });
+
   it('lists the synthetic equipment with the status words; the 상태 column filter narrows the rows', async () => {
     mount('engineer');
     expect(await screen.findByText('게시됨 · Drift 미확인', {}, slow)).toBeTruthy();

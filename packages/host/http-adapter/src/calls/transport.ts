@@ -1,4 +1,5 @@
 import { isSafeCorrelationId, newRequestId } from './correlation.js';
+import { sendUpload } from './upload-xhr.js';
 
 export type SendRequest = {
   method: 'GET' | 'POST';
@@ -6,8 +7,9 @@ export type SendRequest = {
   path: string;
   query?: Readonly<Record<string, string | undefined>>;
   body?: unknown;
-  /** A multipart body (one file upload). Mutually exclusive with `body`; no `Content-Type` is set, so `fetch` writes the boundary. */
+  /** Upload-only multipart body. XHR writes the boundary. */
   formData?: FormData;
+  onProgress?: (sentBytes: number, totalBytes: number) => void;
   headers?: Readonly<Record<string, string>>;
   /** Kernel cancellation. Only this signal means "cancelled"; the internal timeout never does. */
   signal?: AbortSignal;
@@ -27,15 +29,19 @@ export type Raw =
 
 export type Transport = { send(request: SendRequest): Promise<Raw> };
 
-export type TransportConfig = { fetch: typeof fetch; base: string };
+export type TransportConfig = { fetch: typeof fetch; base: string; createUploadXhr?: () => XMLHttpRequest };
 
-export function createTransport({ fetch: fetchImpl, base }: TransportConfig): Transport {
+export function createTransport({ fetch: fetchImpl, base, createUploadXhr }: TransportConfig): Transport {
   return {
     async send(request) {
       const requestId = request.correlationId ?? newRequestId();
       // A first-argument `signal` port (readPreferences, listNotices) can be called by a drift probe with a placeholder: only a real signal is linked.
       const kernelSignal = typeof request.signal?.addEventListener === 'function' ? request.signal : undefined;
       if (kernelSignal?.aborted) return { kind: 'aborted' };
+
+      const url = buildUrl(base, request.path, request.query);
+      const headers: Record<string, string> = { Accept: 'application/json', 'X-Correlation-Id': requestId, ...request.headers };
+      if (request.formData) return sendUpload(url, request.formData, headers, requestId, createUploadXhr, { ...request, signal: kernelSignal });
 
       // Manual link instead of AbortSignal.any (not in every in-house browser, #151): the timeout is ours and is
       // never an AbortError; cancellation is judged by `kernelSignal.aborted` alone.
@@ -48,14 +54,13 @@ export function createTransport({ fetch: fetchImpl, base }: TransportConfig): Tr
       const onKernelAbort = () => controller.abort();
       kernelSignal?.addEventListener('abort', onKernelAbort, { once: true });
 
-      const headers: Record<string, string> = { Accept: 'application/json', 'X-Correlation-Id': requestId, ...request.headers };
-      if (request.body !== undefined && request.formData === undefined) headers['Content-Type'] = 'application/json';
+      if (request.body !== undefined) headers['Content-Type'] = 'application/json';
 
       try {
-        const response = await fetchImpl(buildUrl(base, request.path, request.query), {
+        const response = await fetchImpl(url, {
           method: request.method,
           headers,
-          body: request.formData ?? (request.body === undefined ? undefined : JSON.stringify(request.body)),
+          body: request.body === undefined ? undefined : JSON.stringify(request.body),
           signal: controller.signal,
           credentials: 'same-origin',
           redirect: 'manual',

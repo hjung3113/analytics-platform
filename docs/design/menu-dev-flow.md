@@ -88,7 +88,7 @@
 | | mock 응답의 설비 ID ⊆ Scope 마스터 | `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts` |
 | | 같은 엔드포인트를 읽는 패널의 조회 키(같은 모집단) | `apps/platform-web/src/__tests__/declarations/panel-query-keys.test.ts` |
 | | 필수 Context 전에는 조회하지 않음 | `apps/platform-web/src/__tests__/declarations/required-context.test.tsx` |
-| | 엔드포인트 결과(`empty`·`too_large`·`forbidden`)마다 자기 안내. mock이 엔드포인트 하나에만 결과를 고정한다(`packages/host/mock-server`). 알려진 실패 목록은 줄기만 한다 | `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`, `endpoint-outcomes.known-failures.ts`·`endpoint-outcomes.unreachable.ts`(같은 폴더), `.github/scripts/check-endpoint-outcome-failures.mjs` |
+| | 엔드포인트 결과(`empty`·`too_large`·`forbidden`)마다 자기 안내. mock이 엔드포인트 하나에만 결과를 고정한다(`packages/host/mock-server`). 알려진 실패 목록은 줄기만 한다 | `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`(HW Time은 `endpoint-outcomes.hw-time.test.tsx`, 공통 조사 `test-support.tsx`), `endpoint-outcomes.known-failures.ts`·`endpoint-outcomes.unreachable.ts`(같은 폴더), `.github/scripts/check-endpoint-outcome-failures.mjs` |
 | | 드릴 깊이별 URL 진입·새로고침, 깊이별 캡처, 접근 가능한 이름 누락 | `apps/platform-e2e/tests/menu-depths.spec.ts` |
 | | 늦게 읽는 덩어리 | `tooling/scripts/check-lazy-chunks.mjs` |
 | | `linkTargets` | `apps/platform-web/src/__tests__/links/link-targets.test.ts` |

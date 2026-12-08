@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HostSeam } from '../../../lib/host/host-seam';
 import { BaselinePanel } from '../BaselinePanel';
-import type { Baseline, DatasetApi, DatasetDetail, Presentation, Revision, Run, ScreenProps, SuiteDetail, TableParts } from '../contracts';
+import type { Baseline, Dataset, DatasetApi, DatasetDetail, DatasetListParts, Page, Presentation, Revision, Run, ScreenProps, SuiteDetail, TableParts } from '../contracts';
 import { DatasetScreen } from '../DatasetScreen';
 import { DatasetsScreen } from '../DatasetsScreen';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
@@ -42,9 +42,10 @@ const dataset: DatasetDetail = { id: 'ds', name: '전원 복구 경계 01', purp
 const baseline: Baseline = { id: 'b', datasetId: 'ds', datasetRevisionId: 'rev', revisionSeq: 3, seq: 2, status: 'approved', profilePin: {}, expectationCount: 0, scopeCount: 0, author: owner, approvedBy: owner, approvedAt: AT, version: '4', stale: null, expectedScope: [], expectations: [], events: [] };
 const suite: SuiteDetail = { id: 'suite', name: '회귀 묶음', engineProfileRef: null, items: [], version: '1' };
 const run: Run = { id: 'run', suiteId: 'suite', state: 'succeeded', createdAt: AT, engineProfileRef: null, items: [] };
-function props(data: Record<string, unknown>): ScreenProps {
+function props(data: Record<string, unknown>) {
   const api: DatasetApi = { useRead: <T,>(name: string) => ({ status: 'done', data: (data[name] ?? null) as T | null, retry: vi.fn() }), useAction: () => ({ pending: false, run: vi.fn() }) };
-  return { api, ui, actorId: 'me', canManage: true, canApprove: true, canRun: true, navigate: vi.fn() };
+  const renderList = (parts: DatasetListParts) => ui.table({ ...parts, rows: (data.datasets as Page<Dataset> | undefined)?.rows ?? [] });
+  return { api, ui, renderList, actorId: 'me', canManage: true, canApprove: true, canRun: true, navigate: vi.fn() } satisfies ScreenProps & { renderList: typeof renderList };
 }
 
 describe('dataset instants use the host Kernel notation (#2587)', () => {

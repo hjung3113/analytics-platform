@@ -41,7 +41,7 @@ function SuiteRuns(props: RunsProps & { suiteId: string; pinnedRun?: Comparison[
   if (props.pinnedRun && !choices.some(r => r.id === props.pinnedRun?.id)) choices.unshift({ ...props.pinnedRun, engineProfileRef: null, items: [] });
   const suiteOptions: [string, string][] = (props.suites.data?.rows ?? []).map(s => [s.id, s.name]);
   if (!suite.notice && suite.data && !suiteOptions.some(([id]) => id === props.suiteId)) suiteOptions.push([suite.data.id, suite.data.name]);
-  const action = <Button ref={requestButton} size="toolbar" onClick={() => setRequesting(true)} disabled={!props.canRun || props.dataset.status === 'archived' || suite.status !== 'done' || !!suite.notice || !suite.data}>{tx(r.request)}</Button>;
+  const action = <Button ref={requestButton} size="sm" onClick={() => setRequesting(true)} disabled={!props.canRun || props.dataset.status === 'archived' || suite.status !== 'done' || !!suite.notice || !suite.data}>{tx(r.request)}</Button>;
   const content = <div className="flex min-h-0 flex-1 flex-col gap-3 break-keep">
     <div className="flex flex-wrap items-center gap-2">
       {props.suites.notice ?? <><Choice label={tx(r.suite)} value={props.suiteId} onChange={props.onSelect} options={suiteOptions} />{props.suitePager}</>}

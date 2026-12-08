@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { Button, ListShell, ObjectRow } from '@ap/ui';
 import { resolveActors } from '../../../lib/api/actors';
 import { useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
@@ -63,10 +64,10 @@ export function DepartmentRulesScreen({ renderDetail }: {
     if (search.selected) write(() => ({}));
   }
 
-  const action = <Button size="toolbar" onClick={() => {
+  const action = <Button size="sm" onClick={() => {
     if (search.selected) write(() => ({}));
     setCreating(true);
-  }}>{COPY.add}</Button>;
+  }}><Plus className="size-3.5" aria-hidden />{COPY.add}</Button>;
   let detail: ReactNode;
   if (creating && admin.allowed) detail = <DepartmentRuleCreate renderDetail={drawer} onClose={close} />;
   else if (search.selected) detail = <DepartmentRuleDetail key={search.selected} rule={selected}

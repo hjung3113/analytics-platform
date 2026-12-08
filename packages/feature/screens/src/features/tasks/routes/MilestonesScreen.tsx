@@ -340,7 +340,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     <HostPrimaryAction>
       <Button
         variant="primary"
-        size="toolbar"
+        size="sm"
         onClick={() => {
           // R3 — an edited unsaved title confirms before the
           // create block replaces the detail panel.

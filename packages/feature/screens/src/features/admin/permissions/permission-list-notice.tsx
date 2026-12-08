@@ -49,7 +49,7 @@ export function PermissionListNotice({ admin, query, empty, copy, retry, layout 
     case 'ready':
       if (!empty) return null;
       return inline
-        ? <p className="px-5 py-4 text-xs text-text-secondary">{copy.empty}</p>
+        ? <div className="px-5 py-3"><ListStateMessage variant="empty" align="start" title={copy.empty} /></div>
         : <ListStateMessage variant="empty" title={copy.empty} />;
   }
 }

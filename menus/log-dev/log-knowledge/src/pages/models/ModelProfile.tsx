@@ -53,7 +53,7 @@ export default function ModelProfile({ params }: PageProps) {
   const profile = query.response?.outcome === 'ok' ? query.response.data : null;
   const canEdit = can(CATALOG_MANAGE_PERMISSION);
   return <PlatformPage title={profile?.model.name} crumbs={profile ? [{ label: profile.model.vendor.name }] : []} secondaryActions={<ReturnLink />}
-    primaryAction={profile && canEdit && <Button asChild variant="secondary"><PlatformLink href={linkTo('log-knowledge-catalog', { page: softwareTabPage(modelId) })}><Plus className="size-3.5" aria-hidden />{tx(m.addSw)}</PlatformLink></Button>}>
+    primaryAction={profile && canEdit && <Button asChild variant="secondary" size="sm"><PlatformLink href={linkTo('log-knowledge-catalog', { page: softwareTabPage(modelId) })}><Plus className="size-3.5" aria-hidden />{tx(m.addSw)}</PlatformLink></Button>}>
     <div className="grid gap-3">
       {profile && <ModelMeta model={profile.model} />}
       <QueryView widgetName={tx(m.profile)} query={query}>{data => data

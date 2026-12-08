@@ -238,6 +238,12 @@ describe('lifecycle interactions with the real Kernel host', () => {
     act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{}} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
     await waitFor(() => expect(queries.find(q => q.endpoint === 'logLifecycle.models')?.params.filters).toContainEqual(condition));
   });
+  it('uses the small button variant for request registration in the page head', async () => {
+    mount('', 1, 'requests');
+    await waitFor(() => {
+      expect(button('요청 등록', element('header')).className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
+    });
+  });
   it('keeps request registration model search independent from the requests modelId filter', async () => {
     const t = mount(`&modelId=${ID}`, 1, 'requests');
     await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.requests' && q.params.modelId === ID)).toBe(true));
