@@ -1,0 +1,85 @@
+import { catalogMessages, itemBadgeMessages, itemMessages } from '../../messages';
+import { useEffect, useRef, useState } from 'react';
+import { useI18n, useMenuAction, usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { StatusChangeControl, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
+import { FormField, Textarea } from '@ap/ui';
+import { ITEM_LIMITS, PROCESSING_STATES, VERIFICATION_STATES, itemAssess, type AssessmentDimension, type ItemDetail } from '../../endpoints';
+import { TONE } from './ItemBadges';
+import { stateLabel } from './itemModel';
+import { itemErrorText, mapItemErrors } from './itemWriteModel';
+
+const STATES: Record<AssessmentDimension, readonly string[]> = { verification: VERIFICATION_STATES, processing: PROCESSING_STATES };
+const TRIGGER = { verification: itemMessages.changeVerification, processing: itemMessages.changeProcessing } as const;
+const KNOWN = ['dimension', 'newState', 'rationale'] as const;
+const RATIONALE = 'rationale';
+
+/**
+ * The rationale of one assessment choice: required, at most `ITEM_LIMITS.rationale` code points; typed text holds the address.
+ * `refusal` is the error code of the last refused send: the control only flags the field (its string clears on edit), and the text
+ * follows the current language, so a language switch relabels it without another write.
+ */
+function AssessFields({ api, refusal }: { api: StatusChangeFields; refusal: string | null }) {
+  const { lang, tx } = useI18n();
+  const value = api.values[RATIONALE] ?? '';
+  useUnsavedGuard(value !== '', { leaves: 'address' });
+  const error = api.errors[RATIONALE] ? itemErrorText(refusal ?? '', lang) : undefined;
+  return <FormField label={tx(itemMessages.reason)} required error={error} hint={tx(itemMessages.rationaleHint(ITEM_LIMITS.rationale))}>
+    {control => <Textarea {...control} value={value} disabled={api.disabled} onChange={event => api.setValue(RATIONALE, event.target.value)} />}
+  </FormField>;
+}
+
+/**
+ * 판단 변경 of one axis (#1197 s3b, #3808): the states other than the current one, each with the rationale field, written with the shown
+ * Item version. `reloading`: the shown version is not confirmed current (re-read pending or failed), so a send answers `conflict` unwritten.
+ * `autoOpen` opens the control once (the old `drawer=assess` link).
+ */
+export function AssessControl({ axis, item, disabledReason, reloading, onConflict, autoOpen = false }: {
+  axis: AssessmentDimension; item: ItemDetail['item']; disabledReason: string | undefined; reloading: boolean; onConflict: () => void; autoOpen?: boolean;
+}) {
+  const { lang, tx } = useI18n();
+  const { toast } = usePlatform();
+  const assess = useMenuAction(itemAssess);
+  const root = useRef<HTMLDivElement>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const renderFields = (api: StatusChangeFields) => <AssessFields api={api} refusal={refusal} />;
+  // The SDK control has no open prop; its trigger is the one closed disclosure button inside it.
+  useEffect(() => {
+    if (autoOpen) root.current?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click();
+  }, [autoOpen]);
+  const current = axis === 'verification' ? item.verificationState : item.processingState;
+  const targets: StatusChangeTarget[] = STATES[axis].filter(state => state !== current)
+    .map(state => ({ id: state, label: stateLabel(axis, state, lang), tone: TONE[axis][state] ?? 'neutral', reason: 'forbidden', renderFields }));
+
+  async function submit(newState: string, values: StatusChangeValues): Promise<StatusChangeResult> {
+    const rationale = values[RATIONALE] ?? '';
+    const local = rationale.trim() === '' ? 'required' : [...rationale].length > ITEM_LIMITS.rationale ? 'too_long' : null;
+    if (local) {
+      setRefusal(local);
+      return { fieldErrors: { [RATIONALE]: itemErrorText(local, lang) } };
+    }
+    if (reloading) return 'conflict';
+    const result = await assess.run({ id: item.id, dimension: axis, newState, rationale }, { expectedVersion: item.version });
+    switch (result.outcome) {
+      case 'ok':
+        toast(tx(itemMessages.assessmentChanged));
+        return 'ok';
+      case 'conflict':
+        onConflict();
+        return 'conflict';
+      case 'invalid': {
+        setRefusal(result.fieldErrors.find(error => error.path[0] === RATIONALE)?.code ?? null);
+        const errors = mapItemErrors(result.fieldErrors, KNOWN, 0, lang);
+        return { fieldErrors: { [RATIONALE]: errors[RATIONALE] ?? '' }, targetError: errors['newState'] ?? errors['dimension'] ?? errors['form'] };
+      }
+      case 'unknown':
+        return { fieldErrors: {}, targetError: tx(itemMessages.assessmentUnknown) };
+      default:
+        return { fieldErrors: {}, targetError: tx(catalogMessages.couldNotSaveRetry) };
+    }
+  }
+
+  return <div ref={root}>
+    <StatusChangeControl current={{ label: `${tx(itemBadgeMessages.axis[axis])} · ${stateLabel(axis, current, lang)}`, tone: TONE[axis][current] ?? 'neutral' }}
+      triggerLabel={tx(TRIGGER[axis])} targets={targets} onSubmit={submit} disabled={disabledReason !== undefined} disabledReason={disabledReason} />
+  </div>;
+}

@@ -26,15 +26,14 @@ export function SubjectChips({ subjects }: { subjects: readonly ItemSubject[] | 
   const { linkTo, location } = usePlatform();
   const { tx } = useI18n();
   const chips = subjectChips(subjects);
-  return <section aria-label={tx(itemMessages.target)} className="grid gap-2"><h3 className="text-sm font-semibold">{tx(itemMessages.target)}</h3>
-    {chips.length === 0 ? <p className="text-sm text-text-muted">{tx(itemMessages.noTargets)}</p> : <ul className="grid gap-2">{chips.map(c => {
+  // The properties list's «대상» row labels this list, so it carries no heading of its own.
+  return chips.length === 0 ? <p className="text-sm text-text-muted">{tx(itemMessages.noTargets)}</p> : <ul className="grid gap-2">{chips.map(c => {
       const href = c.link ? linkTo(c.link.menuId, { params: c.link.params, page: c.link.page }) : null;
       // Raw module keys can contain #. A document link through the injected browser boundary (base path) preserves them when the SPA guard refuses them.
       return <li key={c.key} className="flex flex-wrap items-center gap-2 text-sm">
       {href ? isAppRelativePath(href) ? <PlatformLink href={href}>{c.modelName} · {c.label}</PlatformLink> : <a href={location.href(href)}>{c.modelName} · {c.label}</a> : <span>{c.modelName} · {c.label}</span>}
       <span className="text-xs text-text-secondary">{tx(c.relation)}</span><StatusBadge tone={c.tone}>{tx(c.state)}</StatusBadge>
-    </li>; })}</ul>}
-  </section>;
+    </li>; })}</ul>;
 }
 export function SubjectPicker({ modelId, picks, onChange, disabled = false, subjects }: { modelId: string; picks: SubjectPick[]; onChange: (picks: SubjectPick[]) => void; disabled?: boolean; subjects?: readonly ItemSubject[] }) {
   const { can } = usePlatform(), uid = useId();

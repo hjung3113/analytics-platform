@@ -120,16 +120,6 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
   </div>;
 }
 
-/**
- * The item version a drawer's form is built on. A conflict makes the engine re-read the item, but the form must keep its banner and the user's
- * unsaved input: the form is rebuilt (keyed by `synced`) only after the user asks for the reload (`sync`) and the re-read has brought a new version.
- */
-export function useSyncedVersion(live: string) {
-  const [state, setState] = useState({ synced: live, waiting: false });
-  if (state.waiting && live !== state.synced) setState({ synced: live, waiting: false });
-  return { synced: state.synced, sync: () => setState(s => ({ ...s, waiting: true })) };
-}
-
 /** Another way out of a drawer than closing it (a tab that unmounts the form, a view that replaces the drawer), with its own question. */
 export type GuardedLeave = { run: () => void; title: string; message: string; confirmLabel: string };
 
