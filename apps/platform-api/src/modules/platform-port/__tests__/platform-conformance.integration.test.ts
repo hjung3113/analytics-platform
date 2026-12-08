@@ -152,6 +152,8 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
   serverSpec('logKnowledge.searchIndexStatus', 'log-knowledge-access', 'knowledge:access-manage', []),
   serverSpec('logExplorer.evidenceLinks', 'log-explorer', 'platform:view', ['fileRef', 'line', 'fileSha256', 'page', 'pageSize']),
   serverSpec('logExplorer.usage', 'log-explorer', 'console:access', ['day']),
+  // #3807 c1: the issue file preview; the log-dev menu declares it with the file evidence screen (#3807 g).
+  serverSpec('logLifecycle.issueAttachmentPreview', 'log-models', 'platform:view', ['attachmentId', 'sheet', 'from', 'limit', 'encoding', 'delimiter', 'issueId']),
 ];
 /** Reads only an admin session passes (`console:access` is the workspace-admin rule); the pool's developers cannot. */
 const ADMIN_ONLY_ENDPOINTS: readonly string[] = ['logExplorer.usage'];
@@ -245,6 +247,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.validationIssueDetail': { issueId: NO_ROW },
   'logLifecycle.validationIssueActivity': { issueId: NO_ROW },
   'logLifecycle.roundDiscussion': { roundId: NO_ROW },
+  'logLifecycle.issueAttachmentPreview': { issueId: NO_ROW, attachmentId: NO_ROW_2, from: 1, limit: 10 },
   'logLifecycle.vfReviewItems': { roundId: NO_ROW, requestId: NO_ROW, attemptId: NO_ROW },
   'logLifecycle.vfDefects': {},
   'logLifecycle.diagnostics': { attemptId: NO_ROW, page: 0, pageSize: 25 },

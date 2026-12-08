@@ -1107,7 +1107,8 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
     }),
     improvementItemsContribution({ db: dbHandle.db, checkService, notify, ...(scopeResolver ? { scopeResolver } : {}) }),
-    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage }),
+    // The issue file preview reads through the attachments service, built further down (called per request, never here).
+    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview: { previewAttachment: (input) => attachmentsService.previewAttachment(input) } }),
     logExplorerContribution(logExplorerDeps),
     logRulesContribution({ db: dbHandle.db, checkService, knowledgeLookup }),
     investigationContribution({

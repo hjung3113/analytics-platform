@@ -1,4 +1,4 @@
-import type { ATTACHMENT_READ_VIAS, RoleLevel } from '@ap/feature-shared';
+import type { ATTACHMENT_READ_VIAS, AttachmentReadWindow, RoleLevel } from '@ap/feature-shared';
 
 import { HttpError } from '../../lib/errors.js';
 // Attachment parent kinds and the per-parent read seam (#1451, log-lifecycle design D6).
@@ -45,6 +45,8 @@ export interface AttachmentReadInput {
   attachmentId: string;
   row: AttachmentLinkRow;
   via: AttachmentReadVia;
+  /** The rows a preview asked for (#3807 c1); absent for a download. */
+  window?: AttachmentReadWindow;
 }
 
 export interface AttachmentParentReader {
@@ -92,14 +94,19 @@ export interface AttachmentReadRow extends AttachmentLinkRow {
 /**
  * Admits one read of an attachment's bytes, or throws. Unlinked: the uploader only. Linked: the reader registered for
  * the row's kind judges it (none registered = denied), then its `recordRead`, when it has one, records the read with
- * `via`. A failed audit rejects, so the caller fetches no bytes.
+ * `via` (and a preview's `window`). A failed audit rejects, so the caller fetches no bytes.
  */
-export type AdmitAttachmentRead = (actor: AttachmentActor, row: AttachmentReadRow, via: AttachmentReadVia) => Promise<void>;
+export type AdmitAttachmentRead = (
+  actor: AttachmentActor,
+  row: AttachmentReadRow,
+  via: AttachmentReadVia,
+  window?: AttachmentReadWindow,
+) => Promise<void>;
 
 /** Builds the read gate over the readers' registry; a duplicate kind throws as in `createAttachmentParentRegistry`. */
 export function createAttachmentReadGate(readers: readonly AttachmentParentReader[]): AdmitAttachmentRead {
   const registry = createAttachmentParentRegistry(readers);
-  return async function admitRead(actor, row, via) {
+  return async function admitRead(actor, row, via, window) {
     const kind = attachmentParentKindOf(row);
     if (kind === null) {
       if (row.uploaded_by_actor_id !== actor.actor_id) {
@@ -110,6 +117,6 @@ export function createAttachmentReadGate(readers: readonly AttachmentParentReade
     const reader = registry.get(kind);
     if (!reader) throw new HttpError('permission.denied', 'attachment not accessible to caller');
     await reader.assertCanRead({ actor, row });
-    await reader.recordRead?.({ actor, attachmentId: row.id, row, via });
+    await reader.recordRead?.({ actor, attachmentId: row.id, row, via, ...(window ? { window } : {}) });
   };
 }

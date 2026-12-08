@@ -3,6 +3,7 @@ import { vfWorkspaceQueueEndpoints } from './vf-workspace-queue-endpoints.js';
 import { vfItemDecisionAction, VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
 import { vfFollowupActions, VF_FOLLOWUP_REQUEST_PERMISSION } from './vf-followup-actions.js';
 import { validationIssueActions, VALIDATION_ISSUE_PERMISSIONS } from './validation-issue-actions.js';
+import { issueAttachmentPreviewEndpoint } from './validation-issue-preview.js';
 import { vfItemIssueActions } from './vf-item-issue-actions.js';
 import { withLifecycleReplayAccess } from './replay-access.js';
 import type { MenuDispatchContribution } from '../menu-dispatch/types.js';
@@ -16,7 +17,13 @@ import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION, roundActio
 
 export function logLifecycleContribution(deps: LogLifecycleDeps): MenuDispatchContribution {
   return {
-    endpoints: [...lifecycleEndpoints(deps), ...requestEndpoints(deps), vfReviewEndpoint(deps), ...vfWorkspaceQueueEndpoints(deps)],
+    endpoints: [
+      ...lifecycleEndpoints(deps),
+      ...requestEndpoints(deps),
+      vfReviewEndpoint(deps),
+      ...vfWorkspaceQueueEndpoints(deps),
+      ...(deps.attachmentPreview ? [issueAttachmentPreviewEndpoint(deps, deps.attachmentPreview)] : []),
+    ],
     actions: [
       ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),
       ...validationIssueActions(deps),

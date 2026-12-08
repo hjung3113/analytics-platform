@@ -19,7 +19,12 @@ export {
 } from './upload-part.js';
 export { createUploadAdmission, type UploadAdmission } from './upload-admission.js';
 export { sanitizeFilename, FilenameSanitizeError } from './filename-sanitize.js';
-export { createAttachmentsService, type AttachmentsService } from './service.js';
+export {
+  createAttachmentsService,
+  type AttachmentsService,
+  type PreviewAttachmentInput,
+  type PreviewAttachmentResult,
+} from './service.js';
 export type { DataFileIntakeResult } from './data-file-intake.js';
 export {
   LinkAttachmentsRejected,

@@ -26,6 +26,7 @@ Gate `approved` and `exception` require a resolved owner matching the project's 
 | `validationIssueDetail` | `issueId`, `cursor?`, `limit?` | `displayNo`, corrected title/body/expected/actual/repro, reporter/time, `state`, `assigneeActorId`, `lastTransition`, `stateVersion`, `allowedTransitions` and `occurrences: { rows, nextCursor? }`, or null; occurrences contain Round/optional attempt/result ids and reference-only evidence |
 | `validationIssueActivity` | `issueId`, `categories?`, `cursor?`, `limit?` | issue comments, state transitions, field corrections and occurrence links in one newest-first stream; [§Merged validation issue activity](#merged-validation-issue-activity-3763b) |
 | `roundDiscussion` | `roundId`, `cursor?`, `limit?` | Round comments `{ rows, nextCursor? }` or null; never issue comments |
+| `issueAttachmentPreview` | `issueId`, `attachmentId`, `from`, `limit`, `encoding?`, `delimiter?`, `sheet?` | one window of a file of the issue (`attachmentPreviewSchema`), or null; [§File preview](#file-preview-3807-c1) |
 
 Round comment rows are `{ id, authorActorId, body, correctsCommentId, createdAt }`. Occurrence rows are `{ id, roundId, attemptId, ruleResultId, linkerActorId, createdAt, evidence: [{ fileRef, line, fileSha256 }] }`; hidden occurrences are omitted. Detail includes `id`, `displayNo` (positive integer, shown as `VI-<n>`), `projectId`, `firstRoundId`, `title`, `body`, `expected`, `actual`, `repro`, `reporterActorId`, `createdAt` and its occurrence page. List timestamps are `createdAt` and `lastActivityAt`; comment/occurrence/Round counts are `commentCount`, `occurrenceCount`, `roundCount`.
 
@@ -168,6 +169,24 @@ Any refusal writes no comment. `fieldErrors` with `outcome: 'invalid'`:
 | `attachmentIds.<i>` | `invalid` | The id is unknown, another actor's upload, already linked, archived or was not stored by the data-file intake; the whole call rolls back. |
 
 A linked file is downloaded through `GET /attachments/:id/download` by any actor who may read the issue ([Attachments](attachments.md)); each download writes one `attachment_read` audit row first (attachment id, issue id, `via`, actor; never the filename).
+
+#### File preview (#3807 c1)
+
+`logLifecycle.issueAttachmentPreview` reads one window of a linked text file on the server (no route of its own: the Attachments preview, ATT-14). It takes the gate of the other issue reads (human session, `platform:view`). Params are the contract's `attachmentPreviewRequestSchema` (`attachmentId`, `from`, `limit` 1–500, `encoding?` `utf-8` | `cp949` | `utf-8-bom`, `delimiter?` `comma` | `tab` | `none`, `sheet?`) plus `issueId`; both ids must be UUIDs. Any other key or value is `outcome: error`.
+
+| Case | Answer |
+| --- | --- |
+| A text file (`.csv`, `.tsv`, `.txt`, `.log`) linked to this issue, readable by the actor | `ok`, `data` = the text arm of `attachmentPreviewSchema`, parsed before it leaves |
+| Unknown file or issue, an unlinked upload, a file of another issue or workspace, a deleted (archived) file, bytes gone from storage | `ok`, `data: null`, `message: 'preview.not_found'` (a missing target reads as on every lifecycle read; the message is the contract's code) |
+| The actor may not read the issue (the download rule of the same file, `issueAttachmentParent`) | `forbidden`, like download's 403 |
+| An `.xlsx` (until #3807 c2) | `error`, `message: 'preview.unsupported'` |
+| A csv record over 4 MiB | `too_large`, `message: 'preview.too_large'` |
+| A quote that never closes (parse error) | `error`, `message: 'preview.unsupported'`; `delimiter: 'none'` reads the file as lines |
+| Reading took over 10 s | `timeout`, `message: 'preview.timeout'` |
+
+The order is fixed: the file must be linked to the issue (else not found, nothing written), then the read gate judges the actor and writes one `attachment_read` audit row with `via: 'preview'` and the requested window `{ from, limit }` (never the filename, a sheet name or a cell), then the bytes are read. A failed audit fails the preview without reading a byte.
+
+Encoding: a UTF-8 BOM is `utf-8-bom`; otherwise the first 64 KiB that are strict UTF-8 are `utf-8`; anything else is `cp949`; `encoding` overrides the detection and the answer names the encoding used. `encodingReplaced` is true when a row of the window holds a replacement character. Delimiter: `.csv` `comma`, `.tsv` `tab`, `.txt` and `.log` `none` (one cell per line, no quoting), unless `delimiter` names another. A row's `row` is the first physical line of its record, counting from 1 with the header and empty lines (an empty line is a row with one empty cell); it is the same in every window. `from` starts the window at the first record that begins on or after that line. `nextFrom` is the first line of the next record, `null` at the end. Line breaks are `\r\n`, `\n` and `\r`. Caps: 200 columns and 2 000 characters per cell (cut, `truncated.columns` / `truncated.cells`); a window ends early once its cells pass 2 000 000 characters, and `nextFrom` continues from there, so a window may hold fewer than `limit` rows. Reading stops once the record after the window is seen: rows 1–500 of a 64 MiB csv read 192 KiB of it (measured, `preview-text.test.ts`).
 
 #### Issue states (#1808 H3)
 
