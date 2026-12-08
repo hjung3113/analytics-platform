@@ -111,6 +111,17 @@ describe('catalog management URL state', () => {
     expect(tableReads('logKnowledge.models')).toBe(1);
   });
 
+  it('keeps the table search slot for the search field alone; 가져오기 sits outside it (#3764)', async () => {
+    mount(activeOnly());
+    await screen.findByText('A-100', {}, slow);
+    const slot = document.querySelector<HTMLElement>('[data-table-search]');
+    expect(slot).not.toBeNull();
+    // The slot is sized for one field: a button sharing it cut the placeholder to «모델 코드·이름 검».
+    expect(within(slot!).getByRole('searchbox', { name: '모델 코드·이름 검색' })).toBeTruthy();
+    expect(within(slot!).queryByRole('button', { name: '가져오기' })).toBeNull();
+    expect(screen.getByRole('button', { name: '가져오기' })).toBeTruthy();
+  });
+
   it('reads the list again after leaving 가져오기, even without an import (#2380)', async () => {
     mount(activeOnly());
     await screen.findByText('A-100', {}, slow);

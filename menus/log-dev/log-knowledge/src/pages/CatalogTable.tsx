@@ -82,7 +82,9 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   if (draft.applied !== q) setDraft({ applied: q, text: q });
   const commit = () => { if (draft.text.trim() !== q) setPage({ q: draft.text.trim() === '' ? null : draft.text.trim(), page: null }); };
   const searchInput = <SearchInput placeholder={tx(c.searchPlaceholder(noun))} value={draft.text} onValueChange={text => setDraft({ applied: q, text })} onCommit={commit} />;
-  const search = onImport ? <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{searchInput}</div><Button type="button" size="sm" variant="secondary" onClick={onImport}>{tx(c.import)}</Button></div> : searchInput;
+  // 가져오기 goes in the table's page-control slot, not the search slot: the search slot has one field's width, and a
+  // button beside the field there cut its placeholder to «모델 코드·이름 검» (#3764).
+  const importAction = onImport ? <Button type="button" size="sm" variant="secondary" onClick={onImport}>{tx(c.import)}</Button> : undefined;
 
   const columns = useMemo<PlatformColumn<CatalogRow>[]>(() => {
     const open = (row: CatalogRow) => { rememberLinkLabel(row.id, row.name || row.code); setPage(tabPatch(childLink(row, kind))); };
@@ -121,7 +123,7 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
     return spec ? [{ id, label: FIELD_NAME[id], spec, pinned: i + 2 }] : [];
   }), [specs]);
 
-  if (invalid) return <TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} />;
+  if (invalid) return <TableUrlWarning search={importAction ? <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{searchInput}</div>{importAction}</div> : searchInput} sentences={sentences} recoverKeys={recoverKeys} cause={cause} />;
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<GroupedPageResult<CatalogRow>>> => {
     const response = await pages.fetch({ q: q === '' ? null : q, ...query }, signal);
     if (response.outcome === 'ok' && response.data) {
@@ -132,7 +134,7 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   return <PlatformDataTable<CatalogRow>
     title={tx(k.list(tabLabel))} ariaLabel={tx(k.list(tabLabel))} columns={columns} getRowId={r => r.id}
     filterKey={q} preferenceKey={`log-knowledge-catalog:${kind}:v1`} activeRowId={focus} pageSize={25} urlState={urlState}
-    loadPage={loadPage} search={search} filterFields={fields} isRowMuted={isRowMuted} {...(cacheKey ? { cacheKey } : {})}
+    loadPage={loadPage} search={searchInput} pageControls={importAction} filterFields={fields} isRowMuted={isRowMuted} {...(cacheKey ? { cacheKey } : {})}
     rowAction={(r, { compact }) => <RowAction compact={compact} icon={PanelRight} label={tx(c.editCode(r.code))} text={tx(c.edit)} onClick={() => setPage({ focus: r.id })} />}
   />;
 }
