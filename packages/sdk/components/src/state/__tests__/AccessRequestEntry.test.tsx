@@ -98,20 +98,22 @@ describe('AccessRequestEntry kind="link"', () => {
   const permissionTarget: PermissionRequestTarget = { kind: 'permission', permission: 'platform:view' };
   const linkSlot = (state: AccessRequestState): AccessRequestSlot => ({
     Pending: ({ children }) => <>{children(state)}</>,
-    Dialog: ({ open, target, returnTo }) => { if (open) dialogs.push({ target, returnTo }); return null; },
+    Dialog: ({ open, target, returnTo }) => { dialogMounts += 1; if (open) dialogs.push({ target, returnTo }); return null; },
   });
+  let dialogMounts = 0;
   const messages: (string | undefined)[] = [];
   const renderEntry = (state: AccessRequestState) => render(<I18nProvider><PlatformProvider adapter={adapterFor(testSession(['platform:view']), forbiddenCheck)} registry={registry}>
     <AccessRequestEntry kind="link" slot={linkSlot(state)} target={permissionTarget}>
       {(_shown, action, request) => { messages.push(request.readMessage); return <div data-testid="card">{action}</div>; }}
     </AccessRequestEntry>
   </PlatformProvider></I18nProvider>);
-  beforeEach(() => { messages.length = 0; });
+  beforeEach(() => { messages.length = 0; dialogMounts = 0; });
 
-  it('offers the app form link and never opens a dialog', () => {
+  it('offers the app form link and never renders a dialog', () => {
     renderEntry({ pending: false, statusHref: null, requestHref: '/permission-requests?v=1&capability=x' });
     expect(within(screen.getByTestId('card')).getByRole('link', { name: '권한 요청' })).toHaveAttribute('href', '/permission-requests?v=1&capability=x');
     expect(within(screen.getByTestId('card')).queryByRole('button')).toBeNull();
+    expect(dialogMounts).toBe(0);
     expect(messages.at(-1)).toBeUndefined();
   });
 
@@ -133,6 +135,20 @@ describe('AccessRequestEntry kind="link"', () => {
     fireEvent.click(card.getByRole('button', { name: '다시 시도' }));
     expect(retry).toHaveBeenCalledTimes(1);
     expect(messages.at(-1)).toBe('요청 상태를 확인하지 못했습니다.');
+  });
+
+  it('offers no request after a failed read even when the slot kept a form link', () => {
+    renderEntry({ pending: null, statusHref: null, requestHref: '/permission-requests?v=1&capability=x', read: 'error', retry: vi.fn() });
+    const card = within(screen.getByTestId('card'));
+    expect(card.queryByRole('link')).toBeNull();
+    expect(card.queryByRole('button', { name: '권한 요청' })).toBeNull();
+    expect(card.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+  });
+
+  it('never offers the request-status address as the request', () => {
+    renderEntry({ pending: false, statusHref: '/permission-requests?v=1&mine=1' });
+    expect(within(screen.getByTestId('card')).queryByRole('link')).toBeNull();
+    expect(within(screen.getByTestId('card')).queryByRole('button', { name: '권한 요청' })).toBeNull();
   });
 });
 

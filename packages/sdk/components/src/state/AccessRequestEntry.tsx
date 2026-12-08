@@ -138,7 +138,9 @@ function EntryView({ state, kind, size, label, emphasis, holder, anchor, onReque
   const buttonSize = size === 'field' ? 'toolbar' : 'sm';
   const actionVariant = emphasis === 'primary' ? 'default' : 'secondary';
   const variant = size === 'field' ? 'ghost' : actionVariant;
-  const requestHref = checking ? undefined : request.href;
+  // A link entry follows only the slot's form link of a settled read: never a kept link after a failed read, never the status address.
+  const formLink = phase === 'request' && typeof shown.requestHref === 'string' ? shown.requestHref : undefined;
+  const requestHref = kind === 'link' ? formLink : checking ? undefined : request.href;
   // A link entry has nothing to open in place: no form link and no read in progress → no request control.
   const button = !requestHref && kind === 'link' && !checking ? null : requestHref
     ? <Button asChild size={buttonSize} variant={variant}><PlatformLink href={requestHref} aria-label={label}>{request.label}</PlatformLink></Button>
