@@ -1,5 +1,5 @@
 {
-  "id": "f2772f51-5389-4cc4-bb87-cd2cc383fb51",
+  "id": "fc64e45f-28bc-4699-b523-7f6c9b86d9ba",
   "prevId": "1e81748b-56c8-4627-b538-806a1dc9d37e",
   "version": "7",
   "dialect": "postgresql",
@@ -27831,6 +27831,22 @@
         }
       },
       "indexes": {
+        "voc_attachments_erase_idx": {
+          "name": "voc_attachments_erase_idx",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"voc\".\"voc_attachments\".\"erase_requested_at\" IS NOT NULL AND \"voc\".\"voc_attachments\".\"bytes_erased_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "voc_attachments_voc_idx": {
           "name": "voc_attachments_voc_idx",
           "columns": [

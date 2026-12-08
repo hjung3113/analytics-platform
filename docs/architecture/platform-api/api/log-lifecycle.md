@@ -179,7 +179,7 @@ A linked file is downloaded through `GET /attachments/:id/download` by any actor
 | `reason` | `too_long` | Over `VALIDATION_ISSUE_FILE_DELETE_REASON_MAX` (500 Unicode code points, the event table's check). |
 | `reason` | `secret_detected` | The shared secret rule matches. |
 | `reason` | `contains_email` | The reason holds an e-mail address (`local@domain.tld`; an address whose domain has no dot is not caught). |
-| `reason` | `contains_file_name` | The reason holds the file's stored name, with or without its last extension, in any letter case or Unicode normal form; a name or stem shorter than 2 code points is not looked for. Judged after the file is found. |
+| `reason` | `contains_file_name` | The reason holds the file's stored name, with or without its last extension, in any letter case or Unicode normal form, also inside another word (so a Korean particle after the name is caught, and a stem such as `data` refuses «wrong data»); a name or stem shorter than 2 code points is not looked for. Judged after the file is found. |
 
 No other personal data (a person's name, a phone number) is detected; it stays the admin's care.
 

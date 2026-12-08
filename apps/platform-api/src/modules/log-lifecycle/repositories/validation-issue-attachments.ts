@@ -68,7 +68,8 @@ export async function deleteIssueFile(
 ): Promise<{ eventId: string; attachmentId: string }> {
   const file = await eraseLinkedAttachment(tx, {
     attachmentId: input.attachmentId,
-    parent: { kind: 'validation_issue', id: input.issueId },
+    parentKind: 'validation_issue',
+    parentId: input.issueId,
     actorId: viewer.actorId,
   });
   if (!file) missing();

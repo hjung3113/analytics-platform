@@ -267,13 +267,14 @@ export async function linkAttachments(
 
 export interface EraseLinkedAttachmentInput {
   attachmentId: string;
-  /** A non-VOC parent; the owning module has judged, in its workspace, that the caller may delete its files. */
-  parent: { kind: Exclude<AttachmentParentKind, 'voc'>; id: string };
+  /** A non-VOC parent (as `listAttachmentsByParent` names it); its owning module has judged that the caller may delete its files. */
+  parentKind: Exclude<AttachmentParentKind, 'voc'>;
+  parentId: string;
   actorId: string;
 }
 
 /**
- * Archives one active attachment of `parent` and asks the purge job to erase its bytes (`erase_requested_at`), on the
+ * Archives one active attachment of the parent and asks the purge job to erase its bytes (`erase_requested_at`), on the
  * caller's transaction: download and preview refuse an archived row at once (ATT-11), and the object goes later, never
  * inside the request. The row itself stays, because the parent's records (a deletion tombstone, citations) reference it.
  * Returns the archived row's stored name for the caller's own checks, or `null` when the id is not an active
@@ -287,8 +288,8 @@ export async function eraseLinkedAttachment(
     update voc.voc_attachments
        set archived_at = now(), archived_by_actor_id = ${input.actorId}, erase_requested_at = now()
      where id = ${input.attachmentId}
-       and parent_kind = ${input.parent.kind}
-       and parent_id = ${input.parent.id}
+       and parent_kind = ${input.parentKind}
+       and parent_id = ${input.parentId}
        and archived_at is null
      returning id, name
   `);

@@ -471,6 +471,10 @@ export const vocAttachments = vocSchema.table(
     bytesErasedAt: timestamp('bytes_erased_at', { withTimezone: true }),
   },
   (t) => ({
+    // #3807 h: the purge job's erase pass reads only rows still waiting for their bytes to go (few, and a fixed condition).
+    eraseIdx: index('voc_attachments_erase_idx')
+      .on(t.id)
+      .where(sql`${t.eraseRequestedAt} IS NOT NULL AND ${t.bytesErasedAt} IS NULL`),
     vocIdx: index('voc_attachments_voc_idx').on(t.vocId).where(sql`${t.vocId} IS NOT NULL`),
     commentIdx: index('voc_attachments_comment_idx')
       .on(t.commentId, t.commentKind)
