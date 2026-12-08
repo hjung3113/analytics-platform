@@ -40,11 +40,11 @@ const failure = (outcome: 'error' | 'empty', message = 'Same response'): ApiResp
 const query = (outcome: 'error' | 'empty', refetch = vi.fn(), message = 'Same response'): QueryState<unknown> =>
   ({ response: failure(outcome, message), refetch, missing: [], completedAt: null, status: 'done' });
 
-function Page({ loadPage, sibling, scoped = true }: { loadPage: TableLoadPage<Row>; sibling?: QueryState<unknown>; scoped?: boolean }) {
+function Page({ loadPage, sibling, scoped = true, emptyMessage }: { loadPage: TableLoadPage<Row>; sibling?: QueryState<unknown>; scoped?: boolean; emptyMessage?: PlatformDataTableProps<Row>['emptyMessage'] }) {
   const body = <>
     {scoped && <OutcomeBanners />}
     {sibling && <QueryView query={sibling} widgetName="Sibling">{() => <p>Success</p>}</QueryView>}
-    <PlatformDataTable title="T" ariaLabel="지표 표" columns={columns} getRowId={r => r.id} loadPage={loadPage} filterKey="f" preferenceKey="scope-table" pageSize={25} height={200} />
+    <PlatformDataTable title="T" ariaLabel="지표 표" columns={columns} getRowId={r => r.id} loadPage={loadPage} filterKey="f" preferenceKey="scope-table" pageSize={25} height={200} emptyMessage={emptyMessage} />
   </>;
   return <I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter} registry={registry}>{scoped ? <div data-outcome-focus-target tabIndex={-1}><OutcomeScope>{body}</OutcomeScope></div> : body}</PlatformProvider></I18nProvider>;
 }
@@ -157,5 +157,17 @@ describe('PlatformDataTable in an OutcomeScope (#1175)', () => {
     await screen.findByRole('group', { name: '위젯 상태 요약' });
     expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
     expect(loadPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the shared empty referral above the table guidance', async () => {
+    const emptyMessage = { title: '등록된 지표가 없습니다.', body: '지표를 등록한 뒤 조회하세요.' };
+    render(<Page loadPage={async () => failure('empty')} sibling={query('empty')} emptyMessage={emptyMessage} />);
+
+    const banner = await screen.findByRole('group', { name: '위젯 상태 요약' });
+    const state = await screen.findByRole('group', { name: '지표 표' });
+    expect(banner.id).toBeTruthy();
+    expect(state).toHaveAttribute('aria-describedby', banner.id);
+    expect(state).toHaveTextContent(`위 안내 참고(0건)${emptyMessage.title}${emptyMessage.body}`);
+    expect(banner).not.toHaveTextContent(emptyMessage.title);
   });
 });

@@ -79,7 +79,8 @@ function GroupedStateMessage({ action, correlationId, detail, bannerId, statusLa
   }
   return <div data-widget-state role="group" aria-labelledby={widgetName && !hideWidgetName ? nameId : undefined} aria-label={hideWidgetName ? widgetName : undefined} aria-describedby={bannerId} className={cn('min-w-0 p-3 text-text-secondary', !panel && 'rounded-md bg-surface-sunken')}>
     {widgetName && !hideWidgetName && <p id={nameId} className="mb-1.5 text-sm font-semibold">{widgetName}</p>}
-    <p className="text-xs leading-4">{emptyMessage?.title ?? notice}</p>
+    <p className="text-xs leading-4">{notice}</p>
+    {emptyMessage && <p className="mt-1 text-xs leading-4">{emptyMessage.title}</p>}
     {emptyMessage?.body && <p className="mt-1 text-xs leading-4 break-keep">{emptyMessage.body}</p>}
     {(action || correlationId || detail) && <div className="mt-2 flex flex-wrap items-center gap-3">
       {action}
