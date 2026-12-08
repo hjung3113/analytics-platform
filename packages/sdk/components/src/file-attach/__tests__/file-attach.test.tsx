@@ -167,17 +167,17 @@ describe('FileAttachButton', () => {
     expect(second?.file).toBe(file);
   });
 
+  // Each response is one the upload policy can give for the picked file (the default profile refuses text/csv by MIME).
   it.each([
-    ['type_mismatch', ['file'], 'rows.csv', 'UTF-8 텍스트로 새로 저장한 뒤 다시 골라 올리세요.'],
-    ['type_mismatch', ['file'], 'book.xlsx', 'Excel에서 .xlsx로 새로 저장한 뒤 다시 골라 올리세요.'],
-    ['invalid_filename', ['file', 'name'], 'rows.csv', '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.'],
-    ['too_large', ['file'], 'rows.csv', '를 넘는 파일은 올릴 수 없습니다.'],
-    ['unsupported_type', ['file'], 'rows.csv', '이 형식의 파일은 올릴 수 없습니다. 다른 형식으로 저장한 파일을 골라 올리세요.'],
-  ] as const)('shows how to replace a file the server refuses (%s at %j for %s), without a same-file retry', async (code, path, name, guidance) => {
+    ['type_mismatch', ['file'], 'data-file', 'CSV·텍스트는 UTF-8로, Excel 파일은 .xlsx 통합 문서로 새로 저장한 뒤 다시 골라 올리세요.'],
+    ['invalid_filename', ['file', 'name'], 'data-file', '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.'],
+    ['too_large', ['file'], 'data-file', '를 넘는 파일은 올릴 수 없습니다.'],
+    ['unsupported_type', ['file'], 'default', '이 형식의 파일은 올릴 수 없습니다. 다른 형식으로 저장한 파일을 골라 올리세요.'],
+  ] as const)('shows how to replace a file the server refuses (%s at %j, %s profile), without a same-file retry', async (code, path, profile, guidance) => {
     const uploadFile = vi.fn<(input: UploadFileInput) => Promise<ActionResponse<UploadedFile>>>()
       .mockResolvedValueOnce({ ...reply, outcome: 'invalid', data: null, message: 'refused', fieldErrors: [{ path: [...path], code }] });
-    renderWithPorts(attachment({ accept: ['.csv', '.xlsx'] }), { uploadFile });
-    const file = makeFile(name);
+    renderWithPorts(attachment({ profile, accept: ['.csv', '.xlsx'] }), { uploadFile });
+    const file = makeFile();
     pick(file);
 
     const alert = await screen.findByRole('alert');
