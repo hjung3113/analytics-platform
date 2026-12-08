@@ -724,7 +724,8 @@ it.each([
   if (tabPresent) expect(screen.getByRole('tab', { name: '원본 표' })).toHaveAttribute('aria-selected', 'true');
 });
 
-it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 45_000 }, async menu => {
+// Per menu, not per file: HW Time opens a hidden dock tab for each read (7 s locally); CI runs this file about 7× slower.
+it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 120_000 }, async menu => {
   surveyedMenus.add(menu.id);
   const tested = new Set<string>();
   const followUps = new Map<string, { address: Address; overrides: Overrides }>();
