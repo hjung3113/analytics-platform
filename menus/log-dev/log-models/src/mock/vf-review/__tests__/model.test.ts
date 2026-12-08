@@ -181,6 +181,28 @@ it('validates the link commands with the register text rules', () => {
   const create = sample('vfItemCreateIssue');
   expect(action('vfItemCreateIssue').validate!({ ...create, title: '  ' })).toEqual([{ path: ['title'], code: 'required' }]);
   expect(action('vfItemCreateIssue').validate!({ ...create, body: '' })).toEqual([{ path: ['body'], code: 'required' }]);
+  // #3809 e: `body: null` is malformed on the server (`body` is an optional string), never read as an absent body.
+  expect(action('vfItemCreateIssue').validate!({ ...create, body: null })).toEqual([{ path: ['body'], code: 'malformed' }]);
   expect(action('vfItemCreateIssue').validate!({ ...create, itemId: 'bad id' })).toEqual([{ path: ['itemId'], code: 'malformed' }]);
   expect(action('vfItemLinkIssue').validate!({ ...sample('vfItemLinkIssue'), issueId: 'not-a-uuid' })).toEqual([{ path: ['issueId'], code: 'malformed' }]);
+});
+
+// #3809 e: the seeded VF-003 is linked to an issue the mock viewer cannot see, as the server reports it.
+it('reports the link state: none, visible, and a seeded hidden link whose id never shows', async () => {
+  const review = query({ itemId: 'VF-003' });
+  const states = Object.fromEntries(review.rows.map((row: { itemId: string; issueLink: string; validationIssueId: string | null }) => [row.itemId, [row.issueLink, row.validationIssueId]]));
+  expect(states).toMatchObject({ 'VF-001': ['none', null], 'VF-002': ['none', null], 'VF-003': ['hidden', null] });
+  expect(review.selected).toMatchObject({ itemId: 'VF-003', issueLink: 'hidden', validationIssueId: null });
+  const adapter = await issueLinkAdapter();
+  const { getRole, setRole } = await import('@ap/mock-server');
+  const previous = getRole();
+  setRole('admin');
+  try {
+    // Create or link on a hidden link conflicts with the server's hidden version, and the read keeps saying `hidden`.
+    const input = { requestId: REQUEST_ID, itemId: 'VF-003', title: 'x' };
+    expect(await adapter.menuAction!(linkCall('vfItemCreateIssue', input))).toMatchObject({ outcome: 'conflict', version: 'linked', data: null });
+    const created = await adapter.menuAction!(linkCall('vfItemCreateIssue', { ...input, itemId: 'VF-002' }));
+    expect(created).toMatchObject({ outcome: 'ok' });
+    expect(query({ itemId: 'VF-002' }).selected).toMatchObject({ issueLink: 'visible', validationIssueId: (created.data as { issueId: string }).issueId });
+  } finally { setRole(previous); }
 });

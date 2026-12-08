@@ -31,7 +31,7 @@ const ISSUE_TABLES = ['validation_issue_number', 'validation_issue'];
 type Headers = Record<string, string>;
 type Person = { id: string; headers: Headers };
 type Fixture = { workspaceId: string; projectId: string; roundId: string; requestId: string; attemptId: string; modelId: string };
-type Row = { itemId: string; requestId: string; validationIssueId: string | null };
+type Row = { itemId: string; requestId: string; issueLink: 'none' | 'visible' | 'hidden'; validationIssueId: string | null };
 
 describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation issue link (#3809 d)', { timeout: 30_000 }, () => {
   let app: FastifyInstance;
@@ -329,7 +329,7 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     expect(await links(f)).toEqual([]);
   });
 
-  it('fills validationIssueId in vfReviewItems, vfDefects and vfMyQueue only while the viewer can see the issue', async () => {
+  it('reports the link state and fills validationIssueId in vfReviewItems, vfDefects and vfMyQueue only while the viewer can see the issue', async () => {
     const f = await fixture(['d-hidden', 'd-shown', 'p-hidden', 'p-none', 'p-shown']);
     const shown = await issue(f, f.roundId);
     const { issueId: hidden, softwareId } = await hiddenIssue(f, []);
@@ -337,7 +337,9 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     await decide(f, 'd-shown');
     await decide(f, 'd-hidden');
 
-    const byItem = (rows: Row[]) => Object.fromEntries(rows.filter(r => r.requestId === f.requestId).map(r => [r.itemId, r.validationIssueId]));
+    // #3809 e: each row carries `[issueLink, validationIssueId]`; a hidden link is told apart from no link, never by its id.
+    const state = (row: Row | null | undefined) => row && [row.issueLink, row.validationIssueId];
+    const byItem = (rows: Row[]) => Object.fromEntries(rows.filter(r => r.requestId === f.requestId).map(r => [r.itemId, state(r)]));
     const params = { roundId: f.roundId, requestId: f.requestId, attemptId: f.attemptId };
     const observe = async () => {
       const review = await read<{ rows: Row[]; selected: Row | null }>('vfReviewItems', { ...params, itemId: 'p-hidden' });
@@ -345,25 +347,53 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
       const defects = await read<{ rows: Row[] }>('vfDefects', { limit: 100 });
       const mine = await read<{ rows: Row[] }>('vfMyQueue', { limit: 100 });
       return {
-        review: byItem(review.rows), selected: [review.selected?.validationIssueId, selectedShown.selected?.validationIssueId],
+        review: byItem(review.rows), selected: [state(review.selected), state(selectedShown.selected)],
         defects: byItem(defects.rows), mine: byItem(mine.rows),
       };
     };
     // Positive pair first: the viewer sees both links before the SW is denied to them.
+    const visible = (id: string) => ['visible', id];
+    const none = ['none', null];
+    const hiddenState = ['hidden', null];
     expect(await observe()).toEqual({
-      review: { 'd-hidden': hidden, 'd-shown': shown, 'p-hidden': hidden, 'p-none': null, 'p-shown': shown },
-      selected: [hidden, shown],
-      defects: { 'd-hidden': hidden, 'd-shown': shown },
-      mine: { 'p-hidden': hidden, 'p-none': null, 'p-shown': shown },
+      review: { 'd-hidden': visible(hidden), 'd-shown': visible(shown), 'p-hidden': visible(hidden), 'p-none': none, 'p-shown': visible(shown) },
+      selected: [visible(hidden), visible(shown)],
+      defects: { 'd-hidden': visible(hidden), 'd-shown': visible(shown) },
+      mine: { 'p-hidden': visible(hidden), 'p-none': none, 'p-shown': visible(shown) },
     });
     await sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'software',$2,'actor',$3,'deny',$3)", [workspaceId, softwareId, writer.id]);
     denied.push(writer.id);
-    expect(await observe()).toEqual({
-      review: { 'd-hidden': null, 'd-shown': shown, 'p-hidden': null, 'p-none': null, 'p-shown': shown },
-      selected: [null, shown],
-      defects: { 'd-hidden': null, 'd-shown': shown },
-      mine: { 'p-hidden': null, 'p-none': null, 'p-shown': shown },
+    const after = await observe();
+    expect(after).toEqual({
+      review: { 'd-hidden': hiddenState, 'd-shown': visible(shown), 'p-hidden': hiddenState, 'p-none': none, 'p-shown': visible(shown) },
+      selected: [hiddenState, visible(shown)],
+      defects: { 'd-hidden': hiddenState, 'd-shown': visible(shown) },
+      mine: { 'p-hidden': hiddenState, 'p-none': none, 'p-shown': visible(shown) },
     });
+    expect(JSON.stringify(after)).not.toContain(hidden);
+  });
+
+  it('answers forbidden, not missing, when the item and its Round are visible but the project is not (#3809 e)', async () => {
+    const f = await fixture(['item-1', 'item-2']);
+    const target = await issue(f, f.roundId);
+    // The project's current SW is denied, so the project is hidden while the Round (owned without SW) stays visible.
+    const label = `v9e-${randomUUID()}`;
+    const softwareId = defined((await sql('insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by) values ($1,$2,$3,$4,$3,$5,$5) returning id', [f.workspaceId, f.modelId, label, toCodeKey(label), admin.id])).rows[0]).id as string;
+    software.push(softwareId);
+    await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [f.projectId, softwareId]);
+    const blind = await person(['lifecycle.issue.contribute', 'lifecycle.issue.link']);
+    await sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'software',$2,'actor',$3,'deny',$3)", [workspaceId, softwareId, blind.id]);
+    denied.push(blind.id);
+
+    expect(await act('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title: 'Blind' }, blind.headers)).toMatchObject({ outcome: 'forbidden', data: null });
+    expect(await act('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: target }, blind.headers)).toMatchObject({ outcome: 'forbidden', data: null });
+    // A missing item is still missing for the same actor.
+    const missingItem = await post('vfItemCreateIssue', { requestId: f.requestId, itemId: 'no-such-item', title: 'Blind' }, blind.headers);
+    expect(missingItem.statusCode, missingItem.body).toBe(404);
+    expect(await issuesOf(f)).toHaveLength(1);
+    expect(await links(f)).toEqual([]);
+    // Positive pair: an actor who may see the project creates on the other item of the same request.
+    expect((await act('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-2', title: 'Seen' })).outcome).toBe('ok');
   });
 
   it('refuses UPDATE and DELETE of a link, for the app role and the migration role', async () => {

@@ -51,6 +51,13 @@ describe('logCrossMock vfDefects', () => {
     expect(result.reconfirm.closedTotal).toBe(result.reconfirm.rows.filter(row => row.roundClosed).length);
   });
 
+  it('reports no link on every seeded row of both lists (#3809 e)', () => {
+    const result = readVfDefects({}, 'engineer');
+    const rows = [...result.rows, ...result.reconfirm.rows];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.map(row => [row.issueLink, row.validationIssueId])).toEqual(rows.map(() => ['none', null]));
+  });
+
   it('filters by period and modelId while keeping modelCounts before model filtering', () => {
     const recent7d = readVfDefects({ period: '7d' }, 'engineer');
     expect(recent7d.rows.map(r => r.itemId)).toEqual(['VF-001']);

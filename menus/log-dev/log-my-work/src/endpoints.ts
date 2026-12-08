@@ -11,6 +11,12 @@ export type VfWaitingReason = 'undecided' | 'binding_changed';
 /** Extra human-session capability required by the server handler on top of `platform:view` (ADR-0181 decision 7). */
 export const VF_ITEM_DECIDE_PERMISSION = menuPermission('lifecycle:item-decide');
 
+/**
+ * #3809 e: the item's discussion-issue link state, as `logLifecycle.vfReviewItems` reports it: `visible` carries
+ * `validationIssueId`; `hidden` is a link to an issue the viewer cannot see (null id); `none` is no link.
+ */
+export type VfIssueLink = 'none' | 'visible' | 'hidden';
+
 export type VfMyQueueRow = {
   requestId: string;
   projectId: string;
@@ -30,6 +36,8 @@ export type VfMyQueueRow = {
   roundPendingCount: number;
   /** The 사람 등록 항목 that carries the item's discussion (#3809 d), or `null` when unlinked or not visible to the viewer. */
   validationIssueId: string | null;
+  /** #3809 e: the link state; offer create and link only for `none`. */
+  issueLink: VfIssueLink;
 };
 
 export type VfMyQueueParams = {
