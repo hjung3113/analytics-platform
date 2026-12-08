@@ -56,6 +56,79 @@ function* equipmentReferences(value: unknown, fields: ReferenceFields, path: str
   }
 }
 
+async function scanMockScope(
+  samples: readonly Sample[],
+  adapter: PlatformAdapter,
+  master: ReadonlySet<string>,
+  applied: Partial<GlobalContext>,
+) {
+  const violations = new Set<string>();
+  const outcomes = new Map<string, number>();
+  const sampleOutcomes = new Map<string, number>();
+  const anchor = adapter.defaultRangeTo();
+  if (anchor === null) throw new Error('Mock adapter must supply a default period anchor');
+  const scopeId = adapter.session().scopes[0]?.id;
+  if (!scopeId) throw new Error('Mock session must have a default Scope');
+  let endpoints = 0;
+  let menusWithResponses = 0;
+  let scopeFree = 0;
+  let scopedSamples = 0;
+  let endpointsWithIds = 0;
+  let references = 0;
+  for (const menu of registry.menus) {
+    const owned = samples.filter(({ spec }) => spec.menuId === menu.id);
+    if (owned.length) menusWithResponses += 1;
+    const period = menu.defaultPeriodHours === undefined ? calendarPeriod(anchor, 'yesterday')
+      : { from: shift(anchor, -menu.defaultPeriodHours), to: anchor };
+    const global = { ...emptyGlobal, ...period, scopeId };
+    for (const { spec, params, context } of owned) {
+      endpoints += 1;
+      // Scope-free reads can expose independent catalogs (for example the EQV fleet).
+      if (!spec.requiresScope) {
+        scopeFree += 1;
+        continue;
+      }
+      const defaultContext = projectContext(spec, global);
+      const first = await adapter.menuQuery({ endpoint: spec.id, params, context: defaultContext });
+      outcomes.set(first.outcome, (outcomes.get(first.outcome) ?? 0) + 1);
+      const reads = [{ response: first, context: defaultContext, path: 'data' }];
+      if (first.outcome !== 'ok') {
+        // Apply-mode endpoints can have no target, or nothing in the default period, on first entry. Reuse the
+        // conformance sample so a default error or empty answer cannot hide equipment in its successful response.
+        const appliedContext = projectContext(spec, { ...global, ...applied, ...context });
+        const sample = await adapter.menuQuery({ endpoint: spec.id, params, context: appliedContext });
+        reads.push({ response: sample, context: appliedContext, path: 'sample.data' });
+        scopedSamples += 1;
+      }
+      const owner = `${menu.id} · ${spec.id}`;
+      const last = reads.at(-1)!;
+      sampleOutcomes.set(last.response.outcome, (sampleOutcomes.get(last.response.outcome) ?? 0) + 1);
+      const answered = reads.filter(read => isAnswered(read.response.outcome));
+      if (!answered.length) {
+        const missing = missingRequiredContext(spec.requiredContext ?? [], last.context);
+        const alternatives = spec.requiredAnyContext ?? [];
+        if (alternatives.length && missingRequiredContext(alternatives, last.context).length === alternatives.length) {
+          missing.push(...alternatives);
+        }
+        violations.add(`${owner}: default ${first.outcome}; applied ${last.response.outcome}: ${last.response.message ?? 'no message'}${missing.length ? `; missing Context: ${missing.join(', ')}` : ''}`);
+        continue;
+      }
+      const fields = RESPONSE_FIELDS[spec.id] ?? {};
+      const ids = answered.flatMap(read => [...equipmentReferences(read.response.data, fields, read.path)]);
+      if (answered.some(read => read.response.outcome === 'ok') && !ids.length && !NO_EQUIPMENT_IDS.has(spec.id)) {
+        violations.add(`${owner}: successful sample yielded zero equipment IDs`);
+      }
+      if (ids.length) endpointsWithIds += 1;
+      for (const [path, id] of ids) {
+        references += 1;
+        if (!master.has(id)) violations.add(`${owner} · ${path}: ${id}`);
+      }
+    }
+  }
+  const summary = `Mock Scope: ${registry.menus.length} menus, ${menusWithResponses} with endpoints, ${endpoints} endpoint declarations, ${scopeFree} Scope-free endpoints, ${scopedSamples} applied retries, ${endpointsWithIds} responses with ${references} ID references. Default outcomes: ${JSON.stringify(Object.fromEntries(outcomes))}; final outcomes: ${JSON.stringify(Object.fromEntries(sampleOutcomes))}`;
+  return { endpoints, references, violations: [...violations], summary };
+}
+
 function describeMockScope(
   samples: readonly Sample[],
   adapter: PlatformAdapter,
@@ -65,72 +138,11 @@ function describeMockScope(
 ) {
   describe('registered mock response equipment IDs', () => {
     it('uses equipment from the Scope master', () => asGranted(async () => {
-      const violations = new Set<string>();
-      const outcomes = new Map<string, number>();
-      const sampleOutcomes = new Map<string, number>();
-      const anchor = adapter.defaultRangeTo();
-      if (anchor === null) throw new Error('Mock adapter must supply a default period anchor');
-      const scopeId = adapter.session().scopes[0]?.id;
-      if (!scopeId) throw new Error('Mock session must have a default Scope');
-      let endpoints = 0;
-      let menusWithResponses = 0;
-      let scopeFree = 0;
-      let scopedSamples = 0;
-      let endpointsWithIds = 0;
-      let references = 0;
-      for (const menu of registry.menus) {
-        const owned = samples.filter(({ spec }) => spec.menuId === menu.id);
-        if (owned.length) menusWithResponses += 1;
-        const period = menu.defaultPeriodHours === undefined ? calendarPeriod(anchor, 'yesterday')
-          : { from: shift(anchor, -menu.defaultPeriodHours), to: anchor };
-        const global = { ...emptyGlobal, ...period, scopeId };
-        for (const { spec, params, context } of owned) {
-          endpoints += 1;
-          // Scope-free reads can expose independent catalogs (for example the EQV fleet).
-          if (!spec.requiresScope) {
-            scopeFree += 1;
-            continue;
-          }
-          const defaultContext = projectContext(spec, global);
-          const first = await adapter.menuQuery({ endpoint: spec.id, params, context: defaultContext });
-          outcomes.set(first.outcome, (outcomes.get(first.outcome) ?? 0) + 1);
-          let response = first;
-          let requestContext = defaultContext;
-          let path = 'data';
-          if (!isAnswered(first.outcome)) {
-            // Apply-mode endpoints can have no target on first entry. Reuse the conformance sample
-            // so a default error cannot hide equipment in their successful response.
-            requestContext = projectContext(spec, { ...global, ...applied, ...context });
-            response = await adapter.menuQuery({ endpoint: spec.id, params, context: requestContext });
-            scopedSamples += 1;
-            path = 'sample.data';
-          }
-          const owner = `${menu.id} · ${spec.id}`;
-          sampleOutcomes.set(response.outcome, (sampleOutcomes.get(response.outcome) ?? 0) + 1);
-          if (!isAnswered(response.outcome)) {
-            const missing = missingRequiredContext(spec.requiredContext ?? [], requestContext);
-            const alternatives = spec.requiredAnyContext ?? [];
-            if (alternatives.length && missingRequiredContext(alternatives, requestContext).length === alternatives.length) {
-              missing.push(...alternatives);
-            }
-            violations.add(`${owner}: default ${first.outcome}; applied ${response.outcome}: ${response.message ?? 'no message'}${missing.length ? `; missing Context: ${missing.join(', ')}` : ''}`);
-            continue;
-          }
-          const ids = [...equipmentReferences(response.data, RESPONSE_FIELDS[spec.id] ?? {}, path)];
-          if (response.outcome === 'ok' && !ids.length && !NO_EQUIPMENT_IDS.has(spec.id)) {
-            violations.add(`${owner}: successful sample yielded zero equipment IDs`);
-          }
-          if (ids.length) endpointsWithIds += 1;
-          for (const [path, id] of ids) {
-            references += 1;
-            if (!master.has(id)) violations.add(`${owner} · ${path}: ${id}`);
-          }
-        }
-      }
-      console.info(`Mock Scope: ${registry.menus.length} menus, ${menusWithResponses} with endpoints, ${endpoints} endpoint declarations, ${scopeFree} Scope-free endpoints, ${scopedSamples} applied retries, ${endpointsWithIds} responses with ${references} ID references. Default outcomes: ${JSON.stringify(Object.fromEntries(outcomes))}; final outcomes: ${JSON.stringify(Object.fromEntries(sampleOutcomes))}`);
+      const { endpoints, references, violations, summary } = await scanMockScope(samples, adapter, master, applied);
+      console.info(summary);
       expect(endpoints).toBe(samples.length);
       expect(references).toBeGreaterThan(0);
-      expect([...violations]).toEqual([]);
+      expect(violations).toEqual([]);
     }), 30_000);
   });
 }
@@ -162,6 +174,25 @@ async function asRole<T>(role: RoleId, check: () => Promise<T>): Promise<T> {
 }
 
 describeMockScope(samples, adapter, new Set(EQUIPMENT.map(row => row.equipmentId)), SAMPLE_CONTEXT, check => asRole('admin', check));
+
+it('reads the applied sample when the default period answers empty', () => asRole('admin', async () => {
+  // An empty default answer must not end the check: the applied sample can still name equipment outside the master.
+  const spec = endpointSpec('waferRuns.modules');
+  let reads = 0;
+  const stub: PlatformAdapter = Object.assign(Object.create(adapter) as PlatformAdapter, {
+    menuQuery: async (request: Parameters<PlatformAdapter['menuQuery']>[0]) => {
+      const reply = await adapter.menuQuery(request);
+      if (request.endpoint !== spec.id) return reply;
+      reads += 1;
+      return reads === 1 ? { ...reply, outcome: 'empty' as const, data: [] }
+        : { ...reply, outcome: 'ok' as const, data: [{ equipmentId: 'UNLISTED0001' }] };
+    },
+  });
+  const sample = { spec, params: params[spec.id] ?? {}, context: sampleContext(spec.id) };
+  const { violations } = await scanMockScope([sample], stub, new Set(EQUIPMENT.map(row => row.equipmentId)), SAMPLE_CONTEXT);
+  expect(reads).toBe(2);
+  expect(violations).toEqual([`${spec.menuId} · ${spec.id} · sample.data[0].equipmentId: UNLISTED0001`]);
+}));
 
 describe('HW Time matrix equipment membership', () => {
   const broadRooms = ['PHOTO', 'ETCH', 'CVD'];
