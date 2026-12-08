@@ -30,7 +30,7 @@ function sameDetailRead(old: DetailRead, query: ReadState<VfReview>, blocked: Vf
  * on a refusal or hidden answer.
  */
 function VfDetailRead({ api, params, onWithdraw, onRead }: {
-  api: LifecycleApi; params: Record<string, unknown>; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: string): void;
+  api: LifecycleApi; params: Record<string, unknown>; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
   onRead(query: ReadState<VfReview>, blocked: VfBlock | null): void;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', params);

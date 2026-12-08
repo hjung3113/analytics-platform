@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, OutcomeView, useOutcomeLabel, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, useActorLabels, useMessages, usePlatform, usePlatformQuery, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
-import { defineEndpoint, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
+import { defineEndpoint, type ApiResponse, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
 import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, vfText, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { actions, endpoints, isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
@@ -19,6 +19,8 @@ const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fr
 /** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, activity, Round discussion, titles). */
 const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
 const ROUND_EMPTY_TEXT: Partial<Record<string, Text>> = { rounds: lifecycleMessages.roundsEmpty, vfReviewItems: vfText.noSnapshot };
+/** A read's outcome by its short SDK name, rendered in the reader's current language wherever the element is shown. */
+function OutcomeName({ response }: { response: ApiResponse<unknown> }) { return useOutcomeLabel(response); }
 function useRead<T>(name: string, params: Params, enabled = true, readKey?: string): ReadState<T> {
   const { pageParam, route } = usePlatform();
   const { lang } = useI18n();
@@ -52,8 +54,7 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
   const emptyText = route?.menu.id === 'log-model-round' ? ROUND_EMPTY_TEXT[name]?.[lang] : undefined;
   const notice = response && (!answered || (emptyText && response.outcome === 'empty'))
     ? <OutcomeView response={response} onRetry={retry} emptyText={emptyText} compact>{() => null}</OutcomeView> : undefined;
-  const outcomeLabel = useOutcomeLabel(response);
-  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, noticeLabel: notice ? outcomeLabel ?? undefined : undefined, retry };
+  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, noticeLabel: notice && response ? <OutcomeName response={response} /> : undefined, retry };
 }
 function useAction(name: string): Action {
   const spec = actions[name];

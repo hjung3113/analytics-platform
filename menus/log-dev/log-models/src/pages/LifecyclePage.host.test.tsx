@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -48,6 +48,9 @@ afterEach(() => { act(() => root.unmount()); container.remove(); restoreGeometry
 
 /** Optional extra server reads (#1808 issue endpoints); unset = the Kernel gets `ok(null)` as before. */
 let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>> | undefined) | null = null;
+/** The mounted screen's live language switch (the reader changing language on the open screen). */
+let switchLanguage: (lang: 'ko' | 'en') => void = () => { throw new Error('No screen mounted'); };
+function LanguageProbe() { switchLanguage = useI18n().setLang; return null; }
 function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | undefined) = []) {
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
@@ -86,7 +89,7 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   }, menuAction: req => new Promise(resolve => sent.push({ request: req, resolve })) });
   window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${ID}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
   const history = vi.spyOn(window.history, 'pushState');
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /><LanguageProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return { queries, sent, history, switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }) };
 }
 const issueRow = (id: string, title: string) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0 });
@@ -1616,6 +1619,15 @@ it('re-reads the first VF page once when the next cursor expires', async () => {
   click(button('다음', panel()));
   await waitFor(() => expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page', undefined]));
   await waitFor(() => expect(panel().textContent).toContain('1페이지'));
+});
+
+it('names a refused VF summary in the summary button\'s place, in the language the reader switches to', async () => {
+  const refused = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'refused' } as unknown as ApiResponse<never>;
+  mount('', 1, 'round', q => q.endpoint === 'logLifecycle.vfReviewItems' ? refused : undefined);
+  const summary = () => [...document.querySelectorAll('button')].find(node => /^(로그 검증|Log validation) · /.test(node.textContent ?? ''));
+  await waitFor(() => expect(summary()?.textContent).toBe('로그 검증 · 권한 없음'));
+  act(() => switchLanguage('en'));
+  await waitFor(() => expect(summary()?.textContent).toBe('Log validation · no access'));
 });
 
 it('keeps the VF page and offers a retry when the next page times out', async () => {

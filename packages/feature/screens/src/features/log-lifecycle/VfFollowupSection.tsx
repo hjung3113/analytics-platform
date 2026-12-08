@@ -128,7 +128,7 @@ type MissingPage = { rows: VfRow[]; nextCursor: string | null; verdictRevision: 
 
 function MissingPageRead({ api, params, onWithdraw, onPage, onError }: {
   api: LifecycleApi; params: Record<string, unknown>;
-  onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: string): void;
+  onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
   onPage(page: MissingPage): void;
   onError(code?: string): void;
 }) {
@@ -160,7 +160,7 @@ type MissingState = { rows: VfRow[]; cursor?: string; status: VfMissingStatus; r
  */
 function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, decisionSetDigest, onStatus, onStale, onWithdraw }: {
   api: LifecycleApi; target: VfTarget; missingCount: number; verdictRevision: string; decisionSetDigest: string;
-  onStatus(status: VfMissingStatus): void; onStale(): void; onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: string): void;
+  onStatus(status: VfMissingStatus): void; onStale(): void; onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
   const { tx } = useHostText();
   const [state, setState] = useState<MissingState>({ rows: [], status: 'loading', restarted: false, step: 0 });
@@ -300,7 +300,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   writes: VfWriteController;
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
   applyShortcut?: { trigger: HTMLElement | null; seq: number } | null | undefined;
-  onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: string): void;
+  onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
   const { lang, tx } = useHostText();
   const disabledReasonId = useId();

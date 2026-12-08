@@ -291,8 +291,8 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       {attempt && attempt.requiredUnchecked > 0 ? <StatusBadge tone="warning">{tx(roundText.requiredUnchecked(attempt.requiredUnchecked))}</StatusBadge> : null}
       <Button size="toolbar" variant="secondary" onClick={() => { setView('verify'); setDefectJump(value => value + 1); }}>{tx(roundText.issueJump)}</Button>
       {vfSnapshot ? <Button size="toolbar" variant="secondary" onClick={openVf}>{tx(vfText.summary(vfSnapshot))}</Button> : null}
-      {/* Where the summary button stands: the summary read's outcome by its short name; the VF tab shows the full notice. */}
-      {vfSummaryState ? <StatusBadge tone="warning">{tx(vfText.summaryUnavailable(vfSummaryState))}</StatusBadge> : null}
+      {/* The summary button's place, size and action: the summary read's outcome by its short name; the VF tab it opens shows the full notice. */}
+      {vfSummaryState ? <Button size="toolbar" variant="secondary" onClick={openVf}>{tx(vfText.summaryName)} · {vfSummaryState}</Button> : null}
       {attempt && !attempt.manifestMatches ? <p role="alert" className="text-xs text-text-warning-label">{tx(roundText.manifestMismatch)}</p> : null}
     </div>
     <Tabs value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}><TabsList className={lang === 'en' ? 'shrink-0 self-start flex-wrap' : 'shrink-0 self-start'} aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>

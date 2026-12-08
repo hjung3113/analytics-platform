@@ -93,8 +93,11 @@ export type ReadState<T> = {
   code?: string | undefined;
   /** The host SDK notice for a refused or failed answer, or for an explicit empty answer when the read declares its own empty sentence. */
   notice?: ReactNode;
-  /** The short name of `notice`'s outcome («권한 없음», «조회 과대», «0건», …) for a place with room for one phrase, such as a summary line. */
-  noticeLabel?: string | undefined;
+  /**
+   * The short name of `notice`'s outcome («권한 없음», «조회 과대», «0건», …) for a place with room for one phrase, such as a summary line.
+   * An element, not text: it renders in the reader's current language even when held after the read (a withdrawn VF target).
+   */
+  noticeLabel?: ReactNode;
   retry(): void;
 };
 export type WriteResult = { outcome: string; data: Record<string, unknown> | null; version: string | null; fieldErrors: readonly { path: readonly string[]; code: string }[]; message?: string; retry?: () => Promise<WriteResult> };
@@ -147,7 +150,7 @@ export type VfItemDetailParts = {
   /** The Round's after-save receipt above the detail, judged against the detail's latest read; absent where no scan runs. */
   postSave?: ((detail: ReadState<VfReview>) => ReactNode) | undefined;
   /** `notice` is the host's SDK notice of the refused read, shown where the withdrawn target was. */
-  onWithdraw(reason: VfBlock, notice?: ReactNode, label?: string): void;
+  onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
   /** Rule ids by rule result id, for the rule result links. */
   ruleLabels: Record<string, string>;
   onOpenRule(ruleResultId: string): void;

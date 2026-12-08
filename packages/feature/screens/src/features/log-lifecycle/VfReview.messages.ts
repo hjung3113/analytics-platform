@@ -128,8 +128,8 @@ export const vfText = {
   page: (n: number): HostText => ({ ko: `${n}페이지`, en: `Page ${n}` }),
   /** A withdrawn target's short reason for the summary line when the host gave no outcome name. */
   withdrawnShort: { denied: { ko: '권한 없음', en: 'no access' }, hidden: { ko: '볼 수 없음', en: 'not available' } } satisfies Record<VfBlock, HostText>,
-  /** The summary line when its read did not answer: «로그 검증 · 권한 없음». */
-  summaryUnavailable: (state: string): HostText => ({ ko: `로그 검증 · ${state}`, en: `Log validation · ${state}` }),
+  /** The summary line's name when its read did not answer, before the outcome's short name: «로그 검증 · 권한 없음». */
+  summaryName: { ko: '로그 검증', en: 'Log validation' },
   summary: ({ counts, updateNeeded }: VfOverview): HostText => ({
     ko: [
       `로그 검증 ${filters.pending.ko} ${counts.pending}`, `${filters.stale.ko} ${counts.stale}`, ...(updateNeeded ? [applyUpdate.ko] : []),
