@@ -32,7 +32,9 @@ function encodingLabel(encoding: (typeof PREVIEW_ENCODINGS)[number]) {
 
 type PreviewSelection = RowSelection & { origin: 'reference' | 'user' };
 
-function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange }: Omit<FilePreviewProps, 'open' | 'onOpenChange'>) {
+type PreviewBodyProps = Omit<FilePreviewProps, 'open' | 'onOpenChange'> & { dialog: HTMLDivElement | null };
+
+function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, dialog }: PreviewBodyProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
   const reference = readInitialRange(initialRange);
   const options: PreviewOptions = {};
@@ -114,7 +116,7 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange }
     ? <span className="t-caption ml-auto shrink-0 tabular-nums">{m('rowCount', { count: data.count })}</span>
     : null;
   const grid = data && data.count > 0 ? <FilePreviewGrid
-    rows={data} selection={selection} onPick={rowPicking ? pick : undefined}
+    rows={data} dialog={dialog} selection={selection} onPick={rowPicking ? pick : undefined}
     revealRow={initialSelection ? reference?.rowFrom : undefined} hasNext={hasNext}
     phase={state.phase} onNext={next} onRevisit={revisit}
   /> : null;
@@ -207,18 +209,19 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange }
 
 export function FilePreview({ open, onOpenChange, initialRange, ...preview }: FilePreviewProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
+  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
   const { id } = preview.file;
   const { sheet, delimiter, rowFrom, rowTo } = initialRange ?? {};
   const sessionKey = JSON.stringify([id, sheet, delimiter, rowFrom, rowTo]);
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    {open && <DialogContent closeLabel={m('close')} className="flex max-h-[80vh] max-w-5xl flex-col gap-3"
+    {open && <DialogContent ref={setDialog} closeLabel={m('close')} className="flex max-h-[80vh] max-w-5xl flex-col gap-3"
       onOpenAutoFocus={event => {
         if (event.target instanceof HTMLElement) {
           event.preventDefault();
           event.target.focus({ preventScroll: true });
         }
       }}>
-      <PreviewBody key={sessionKey} {...preview} initialRange={initialRange} />
+      <PreviewBody key={sessionKey} {...preview} initialRange={initialRange} dialog={dialog} />
     </DialogContent>}
   </Dialog>;
 }

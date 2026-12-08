@@ -16,6 +16,7 @@ type PreviewRows = {
 };
 interface FilePreviewGridProps {
   rows: PreviewRows;
+  dialog: HTMLDivElement | null;
   selection: RowSelection | null;
   onPick?: (row: number, options: { extend: boolean; from?: number }) => void;
   revealRow?: number;
@@ -69,7 +70,11 @@ function spacer(key: number, height: number) {
   return <tr key={`space-${key}`} aria-hidden="true" style={{ height }} />;
 }
 
-const PreviewCell = memo(function PreviewCell({ value, fullValueLabel }: { value: string; fullValueLabel: string }) {
+const PreviewCell = memo(function PreviewCell({ value, fullValueLabel, dialog }: {
+  value: string;
+  fullValueLabel: string;
+  dialog: HTMLDivElement | null;
+}) {
   const textRef = useRef<HTMLSpanElement>(null);
   const clipped = useIsTruncated(textRef);
   const text = <span ref={textRef} className="block overflow-hidden text-ellipsis whitespace-pre">{value}</span>;
@@ -80,7 +85,7 @@ const PreviewCell = memo(function PreviewCell({ value, fullValueLabel }: { value
           {text}
         </button>
       </PopoverTrigger>
-      <PopoverContent aria-label={fullValueLabel} align="start" tabIndex={0}
+      <PopoverContent aria-label={fullValueLabel} align="start" collisionBoundary={dialog} sticky="always" tabIndex={0}
         className="max-h-(--radix-popover-content-available-height) w-96 max-w-(--radix-popover-content-available-width) overflow-auto">
         <div className="t-mono whitespace-pre-wrap wrap-anywhere">{value}</div>
       </PopoverContent>
@@ -88,7 +93,7 @@ const PreviewCell = memo(function PreviewCell({ value, fullValueLabel }: { value
   </td>;
 });
 
-export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
+export function FilePreviewGrid({ rows, dialog, selection, onPick, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
   const fullValueLabel = m('fullValue');
   const viewport = useRef<HTMLDivElement>(null);
@@ -240,10 +245,11 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
       data-selected={selected || undefined} className={cn(
         selected && 'bg-surface-row-selected',
         !selected && pinned && 'bg-surface-sunken text-text-secondary',
+        !selected && !pinned && 'bg-surface-card',
         !selected && onPick && !pinned && 'hover:bg-surface-row-hover',
         row === 1 && '[&>*]:border-b [&>*]:border-border-subtle',
       )}>
-      <th scope="row" className="border-r border-border-subtle p-0 text-right align-top font-normal">
+      <th scope="row" className="sticky left-0 z-1 border-r border-border-subtle bg-inherit p-0 text-right align-top font-normal">
         {onPick ? <button
           type="button" data-source-row={row} aria-label={m('row', { row })} aria-pressed={selected}
           tabIndex={index === tabStop ? 0 : -1}
@@ -261,7 +267,7 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
             selected ? 'font-semibold text-accent-primary' : 'text-text-muted')}
         >{row}</button> : <span className="t-mono block min-h-6 px-2 py-1 text-text-muted">{row}</span>}
       </th>
-      {cells.map((value, column) => <PreviewCell key={column} value={value} fullValueLabel={fullValueLabel} />)}
+      {cells.map((value, column) => <PreviewCell key={column} value={value} fullValueLabel={fullValueLabel} dialog={dialog} />)}
     </tr>;
   }
 

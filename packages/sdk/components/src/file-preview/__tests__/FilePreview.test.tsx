@@ -505,6 +505,44 @@ describe('FilePreview review regressions', () => {
     }
   });
 
+  it('uses the preview dialog as the collision boundary for the scrollable full value', async () => {
+    const long = '0123456789'.repeat(200);
+    const result = textWindow([1, 2]);
+    result.rows[1]!.cells = [long];
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    try {
+      mount(async () => result);
+      const trigger = await screen.findByRole('button', { name: long });
+      const dialog = screen.getByRole('dialog', { name: file.name });
+      const measureBoundary = vi.spyOn(dialog, 'getBoundingClientRect');
+      fireEvent.click(trigger);
+      const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
+      await waitFor(() => expect(measureBoundary).toHaveBeenCalled());
+      expect(fullValue).toHaveClass(
+        'max-h-(--radix-popover-content-available-height)',
+        'max-w-(--radix-popover-content-available-width)',
+        'overflow-auto',
+      );
+    } finally {
+      scrollWidth.mockRestore();
+    }
+  });
+
+  it.each([false, true])('keeps each row number fixed at the left across windows (selectable: %s)', async selectable => {
+    const largeRow = 1_000_000;
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(textWindow([1, 2], largeRow))
+      .mockResolvedValueOnce(textWindow([largeRow]));
+    mount(fetchWindow, selectable ? { rowPicking: { maxRows: 10, onCite: vi.fn() } } : undefined);
+    const corner = await screen.findByRole('rowheader', { name: '1' });
+    expect(corner.closest('thead')).toHaveClass('sticky', 'top-0');
+    expect(corner).toHaveClass('sticky', 'left-0');
+    expect(screen.getByRole('rowheader', { name: '2' })).toHaveClass('sticky', 'left-0');
+    scrollToEnd();
+    expect(await screen.findByRole('rowheader', { name: String(largeRow) })).toHaveClass('sticky', 'left-0');
+  });
+
   it('reserves a filler column beside the gutter until data columns arrive', async () => {
     const first = sheetWindow('Summary', [1, 2], 3);
     for (const row of first.rows) row.cells = [];
