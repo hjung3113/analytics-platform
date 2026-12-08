@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Plus } from 'lucide-react';
 import type { ApiResponse, GroupedPageResult, TableQuery } from '@ap/contracts';
 import { PlatformLink, useI18n, useMenuFetch, usePlatform } from '@ap/kernel';
 import { ManagementLayout, PlatformDataTable, PlatformPage, RowAction, TableUrlWarning, encodeTableSort, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
@@ -83,7 +83,7 @@ export default function ModelExplore() {
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<GroupedPageResult<ExploreModelRow>>> =>
     pages.fetch({ q: q === '' ? null : q, ...query, sorting: query.sorting.length > 0 ? query.sorting : [DEFAULT_SORT] }, signal);
   return <PlatformPage description={tx(m.browserDescription)}
-    primaryAction={can(CATALOG_MANAGE_PERMISSION) && <Button asChild><PlatformLink href={linkTo('log-knowledge-catalog', { page: { tab: 'model', filter: defaultFilterParams() } })}>{tx(m.registerModel)}</PlatformLink></Button>}>
+    primaryAction={can(CATALOG_MANAGE_PERMISSION) && <Button asChild size="sm"><PlatformLink href={linkTo('log-knowledge-catalog', { page: { tab: 'model', filter: defaultFilterParams() } })}><Plus className="size-3.5" aria-hidden />{tx(m.registerModel)}</PlatformLink></Button>}>
     <ManagementLayout table={<PlatformDataTable<ExploreModelRow>
       title={tx(m.list)} ariaLabel={tx(m.list)} columns={columns} getRowId={r => r.id} filterKey={q} preferenceKey="log-knowledge-models:v1" pageSize={25}
       urlState={urlState} loadPage={loadPage} search={search} filterFields={fields} isRowMuted={isRowMuted}

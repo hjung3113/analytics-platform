@@ -341,10 +341,10 @@ export default function StudioEditor({ layoutId, layouts, templatesQuery, import
   };
 
   const actions = (canEdit || canPublish) && <div className="flex items-center gap-2">
-    {mode === 'draft' && canEdit && <Button size="toolbar" variant="secondary" disabled={!!saveReason || busy} aria-describedby={saveReason ? 'save-reason' : undefined} onClick={() => void onSave()}>초안 저장</Button>}
+    {mode === 'draft' && canEdit && <Button size="sm" variant="secondary" disabled={!!saveReason || busy} aria-describedby={saveReason ? 'save-reason' : undefined} onClick={() => void onSave()}>초안 저장</Button>}
     {mode !== 'template' && <>
-      <Button size="toolbar" variant="primary" disabled={!!publishReason || busy || edit === null} aria-describedby={publishReason ? 'publish-reason' : undefined} onClick={() => { setDialogError({ text: null, fields: [] }); setDialog('publish'); }}>Revision 게시</Button>
-      <Button size="toolbar" variant="secondary" disabled={!!promoteReason || busy} aria-describedby={promoteReason ? 'promote-reason' : undefined} onClick={() => { setDialogError({ text: null, fields: [] }); setDialog('promote'); }}>EV Template으로 승격</Button>
+      <Button size="sm" variant="primary" disabled={!!publishReason || busy || edit === null} aria-describedby={publishReason ? 'publish-reason' : undefined} onClick={() => { setDialogError({ text: null, fields: [] }); setDialog('publish'); }}>Revision 게시</Button>
+      <Button size="sm" variant="secondary" disabled={!!promoteReason || busy} aria-describedby={promoteReason ? 'promote-reason' : undefined} onClick={() => { setDialogError({ text: null, fields: [] }); setDialog('promote'); }}>EV Template으로 승격</Button>
     </>}
   </div>;
 

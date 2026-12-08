@@ -159,6 +159,11 @@ describe('MEN-8 dataset menu assertions', () => {
     await waitFor(() => expect(table.textContent).toContain('needs_review'));
     expect(table.textContent).toContain('NOT_CHECKED');
   });
+  it('uses the small button variant for the regression request in the page head', async () => {
+    mount({ datasetId: DS });
+    const action = await screen.findByRole('button', { name: '회귀 실행 요청' });
+    expect(action.className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
+  });
   it('request drawer pins baseline b2, queues three requests and reports the concurrent limit', async () => {
     mount({ datasetId: DS }); await tab('회귀 실행');
     for (let i = 0; i < 4; i++) {

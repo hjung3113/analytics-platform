@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { Button, FieldRow, ListShell, ListTabs, ObjectRow, PanelSectionTitle } from '@ap/ui';
 import { PERMISSION_BATCH_MAX_ITEMS, createPermissionGroupSchema, updatePermissionGroupSchema, type PermissionGroupItem } from '@ap/feature-shared';
 import { ListStateMessage } from '../../../components/ListStateMessage';
@@ -34,7 +35,7 @@ export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts
   const tab = (search.tab ?? 'all') as Tab;
   const group = list.data?.find(item => item.id === search.selected);
   const close = () => { setCreating(false); write(({ selected: _selected, ...rest }) => rest); };
-  const action = <Button size="toolbar" onClick={() => setCreating(true)}>{COPY.create}</Button>;
+  const action = <Button size="sm" onClick={() => setCreating(true)}><Plus className="size-3.5" aria-hidden />{COPY.create}</Button>;
   const detail = creating ? <GroupDrawer group={null} onClose={close} {...(renderDetail ? { renderDetail } : {})} /> : search.selected ? <SelectedGroupDrawer key={search.selected} id={search.selected} {...(group ? { placeholder: group } : {})} onClose={close} {...(renderDetail ? { renderDetail } : {})} /> : undefined;
   const shell = <ListShell {...(hostOwnsTitle ? {} : { toolbar: { title: COPY.title, actions: action } })}
     tabs={<ListTabs ariaLabel={COPY.title} activeTab={tab} onTabChange={next => write(previous => ({ ...previous, tab: next }))} tabs={(['all', 'operator', 'personal'] as const).map(value => ({ value, label: COPY.tabs[value], id: `pg-tab-${value}`, controlsId: 'pg-list', ...(!list.isPending && !list.isError ? { badgeCount: list.data.filter(item => value === 'all' || item.kind === value).length } : {}) }))} />}

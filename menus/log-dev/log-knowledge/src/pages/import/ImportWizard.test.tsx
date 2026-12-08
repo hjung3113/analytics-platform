@@ -110,7 +110,7 @@ const actions = () => calls.map(c => c.action.replace('logKnowledge.', ''));
 describe('catalog import wizard', () => {
   it('has no 가져오기 button on the SW 버전 tab', async () => {
     open('software');
-    await screen.findByRole('button', { name: 'SW 버전 추가' }, slow);
+    await screen.findByRole('button', { name: 'SW 버전 등록' }, slow);
     expect(screen.queryByRole('button', { name: '가져오기' })).toBeNull();
   });
 
@@ -142,7 +142,7 @@ describe('catalog import wizard', () => {
     expect(new Set(applyCalls.map(c => c.idempotencyKey)).size).toBe(2);
     expect(stepName()).toContain('적용 결과');
     fireEvent.click(screen.getByRole('button', { name: '카탈로그로 돌아가기' }));
-    await screen.findByRole('button', { name: '모델 추가' }, slow);
+    await screen.findByRole('button', { name: '모델 등록' }, slow);
   });
 
   it('skips step 3 when nothing needs a decision', async () => {
@@ -174,7 +174,7 @@ describe('catalog import wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: '목록으로' }));
     await screen.findByText('가져오기를 그만둘까요?', {}, slow);
     fireEvent.click(screen.getByText('그만두기'));
-    await screen.findByRole('button', { name: '모델 추가' }, slow);
+    await screen.findByRole('button', { name: '모델 등록' }, slow);
     expect(calls.filter(c => c.action.endsWith('importCancel'))).toHaveLength(1);
     expect(calls.find(c => c.action.endsWith('importCancel'))?.expectedVersion).toBe(String(version));
     expect(actions()).not.toContain('importApply');
@@ -197,7 +197,7 @@ describe('catalog import wizard', () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
     fireEvent.click(await screen.findByRole('button', { name: '목록으로' }, slow));
-    await screen.findByRole('button', { name: '모델 추가' }, slow);
+    await screen.findByRole('button', { name: '모델 등록' }, slow);
     expect(calls).toEqual([]);
   });
 
@@ -245,7 +245,7 @@ describe('catalog import wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: '목록으로' }));
     await screen.findByText('가져오기를 그만둘까요?', {}, slow);
     fireEvent.click(screen.getByText('그만두기'));
-    await screen.findByRole('button', { name: '모델 추가' }, slow);
+    await screen.findByRole('button', { name: '모델 등록' }, slow);
     expect(actions()).toContain('importCancel');
   });
 
@@ -314,7 +314,7 @@ describe('catalog import wizard', () => {
       fireEvent.click(screen.getByRole('button', { name: '목록으로' }));
       await screen.findByText('가져오기를 그만둘까요?', {}, slow);
       fireEvent.click(screen.getByText('그만두기'));
-      await screen.findByRole('button', { name: '모델 추가' }, slow);
+      await screen.findByRole('button', { name: '모델 등록' }, slow);
       expect(draftSaved()).toBe(false);
       fireEvent.click(await toApplyStep());
       await screen.findByText('적용했습니다', {}, slow);
@@ -382,7 +382,7 @@ describe('catalog import wizard', () => {
       fireEvent.click(screen.getByRole('button', { name: '목록으로' }));
       await screen.findByText(/이미 카탈로그에 반영됐을 수 있습니다/, {}, slow);
       fireEvent.click(screen.getByText('그만두기'));
-      await screen.findByRole('button', { name: '모델 추가' }, slow);
+      await screen.findByRole('button', { name: '모델 등록' }, slow);
       expect(actions()).not.toContain('importCancel');
       expect(draftSaved()).toBe(false);
     });

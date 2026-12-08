@@ -21,7 +21,7 @@ export function RegisterEquipmentControl({ rows }: { rows: readonly FleetRowDto[
   const [open, setOpen] = useState(false);
   if (!can(WINDOW_IMPORT_PERMISSION)) return null;
   return <>
-    <Button size="toolbar" variant="primary" onClick={() => setOpen(true)}><Plus className="size-3.5" aria-hidden />{TITLE}</Button>
+    <Button size="sm" variant="primary" onClick={() => setOpen(true)}><Plus className="size-3.5" aria-hidden />{TITLE}</Button>
     {open && <RegisterEquipmentDialog rows={rows} onClose={() => setOpen(false)} />}
   </>;
 }

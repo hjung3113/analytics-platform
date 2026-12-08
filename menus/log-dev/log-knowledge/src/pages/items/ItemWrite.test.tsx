@@ -221,8 +221,8 @@ describe('write controls follow the publish right', () => {
     session = reader;
     mountList(`${published}&focus=new`);
     await screen.findByText('KI-1', {}, slow);
-    expect(screen.queryByRole('button', { name: /새 기술 Item/ })).toBeNull();
-    expect(screen.queryByRole('heading', { name: '새 기술 Item' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /기술 Item 등록/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '기술 Item 등록' })).toBeNull();
     expect(screen.queryByRole('button', { name: '등록' })).toBeNull();
     cleanup();
     for (const drawerKind of ['revise', 'assess', 'derive']) {
@@ -239,7 +239,7 @@ describe('write controls follow the publish right', () => {
     }
     mountProfile();
     await screen.findByRole('heading', { level: 1, name: 'Alpha 100' }, slow);
-    expect(screen.queryByRole('link', { name: /새 기술 Item/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /기술 Item 등록/ })).toBeNull();
   });
 
   it('a publisher gets the same surfaces (so the viewer assertions above can fail)', async () => {
@@ -252,27 +252,27 @@ describe('write controls follow the publish right', () => {
   });
 });
 
-describe('새 기술 Item (create)', () => {
+describe('기술 Item 등록 (create)', () => {
   it('opens from the primary button into the address (focus=new) and keeps the drawer through a remount', async () => {
     mountList(published);
-    fireEvent.click(await screen.findByRole('button', { name: /새 기술 Item/ }, slow));
+    fireEvent.click(await screen.findByRole('button', { name: /기술 Item 등록/ }, slow));
     await waitFor(() => expect(url().get('focus')).toBe('new'));
-    expect(await screen.findByRole('heading', { name: '새 기술 Item' }, slow)).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '기술 Item 등록' }, slow)).toBeTruthy();
     cleanup();
     mountList(`${published}&focus=new`);
-    expect(await screen.findByRole('heading', { name: '새 기술 Item' }, slow)).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '기술 Item 등록' }, slow)).toBeTruthy();
   });
 
   // A Korean title's composing Enter must not create the item (useImeEnterGuard on the form, #2574 review).
   it('does not submit on the Enter that ends an IME composition', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_A}`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     expect(fireEvent.keyDown(field(/^제목/), { key: 'Enter', keyCode: 229 })).toBe(false);
   });
 
   it('creates a model-owned item and goes to its detail', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_A}`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     await waitFor(() => expect(within(drawer()).getAllByRole('combobox')[0]!.textContent).toContain('Alpha 100'), slow);
     type(/^제목/, '새 사례');
     type(/^관찰 사실/, '무엇이 보였다');
@@ -287,7 +287,7 @@ describe('새 기술 Item (create)', () => {
 
   it('creates an SW-owned item: the SW picker lists only that model\'s versions and resets when the model changes', async () => {
     mountList(`${published}&focus=new`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     fireEvent.click(within(drawer()).getByRole('radio', { name: 'SW 버전' }));
     await pick(0, /Alpha 100/);
     await pick(1, /v2\.0/);
@@ -307,7 +307,7 @@ describe('새 기술 Item (create)', () => {
 
   it('refuses a missing title, a missing fact and a missing owner before any write', async () => {
     mountList(`${published}&focus=new`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     submit('등록');
     expect(await within(drawer()).findByText('소유 대상을 골라 주세요.')).toBeTruthy();
     expect(within(drawer()).getByText('필수 항목입니다.')).toBeTruthy();
@@ -319,7 +319,7 @@ describe('새 기술 Item (create)', () => {
   // #2574: a local invalid submit moves focus to the first invalid control.
   it('focuses the first invalid control (the owner picker) after a local invalid submit', async () => {
     mountList(`${published}&focus=new`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     submit('등록');
     const owner = within(drawer()).getByRole('combobox', { name: /소유 대상/ });
     await waitFor(() => expect(document.activeElement).toBe(owner));
@@ -329,7 +329,7 @@ describe('새 기술 Item (create)', () => {
   // #2574 follow-up C2: several field errors at once are not each a live alert; focus plus aria-describedby announce them.
   it('ties each local field error to its control without a live alert role', async () => {
     mountList(`${published}&focus=new`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     fireEvent.click(within(drawer()).getByRole('button', { name: '근거 추가' }));
     submit('등록');
     const owner = within(drawer()).getByRole('combobox', { name: /소유 대상/ });
@@ -345,7 +345,7 @@ describe('새 기술 Item (create)', () => {
   });
   it('ties server row and list errors to their evidence group without a live alert role', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_A}`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     type(/^제목/, '근거 사례');
     type(/^관찰 사실/, '사실');
     fireEvent.click(within(drawer()).getByRole('button', { name: '근거 추가' }));
@@ -366,7 +366,7 @@ describe('새 기술 Item (create)', () => {
   // #2574 follow-up C6: editing a field clears only that field's local error (useValidatedSubmit clearError).
   it('clears a local field error when that field changes and keeps the others', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_A}`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     fireEvent.click(within(drawer()).getByRole('button', { name: '근거 추가' }));
     submit('등록');
     await waitFor(() => expect(field(/^제목/).getAttribute('aria-invalid')).toBe('true'));
@@ -381,7 +381,7 @@ describe('새 기술 Item (create)', () => {
   });
   it('clears the «관찰 사실 or 기대·기준» error when 기대·기준 is filled', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_A}`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     type(/^제목/, '제목');
     submit('등록');
     await waitFor(() => expect(field(/^관찰 사실/).getAttribute('aria-invalid')).toBe('true'));
@@ -393,7 +393,7 @@ describe('새 기술 Item (create)', () => {
   // #2574 fix round 1 (R-2574F C3): relation edits clear their local errors, and removing a row moves no error onto another row.
   it('clears local relation errors when a relation row is removed instead of shifting them onto the next row', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_A}`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     type(/^제목/, '관계 사례');
     type(/^관찰 사실/, '사실');
     fireEvent.click(within(drawer()).getByRole('button', { name: '관계 추가' }));
@@ -407,7 +407,7 @@ describe('새 기술 Item (create)', () => {
   });
   it('puts a nested server error on its own evidence row and an unmapped path in a visible form error', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_A}`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     type(/^제목/, '근거 사례');
     type(/^관찰 사실/, '사실');
     fireEvent.click(within(drawer()).getByRole('button', { name: '근거 추가' }));
@@ -793,12 +793,12 @@ describe('모델 프로파일 «모델 공통 Item»', () => {
     expect(read.filters).toContainEqual({ id: 'ownerModelId', op: 'in', value: [MODEL_A] });
   });
 
-  it('an empty model says so and offers 새 기술 Item to publishers only, opening create with the model chosen', async () => {
+  it('an empty model says so and offers 기술 Item 등록 to publishers only, opening create with the model chosen', async () => {
     store = store.filter(r => r.owner.modelId !== MODEL_A);
     mountProfile();
     const section = within(await screen.findByRole('region', { name: '모델 공통 Item' }, slow));
     expect(await section.findByText('이 모델이 소유한 Item이 없습니다', {}, slow)).toBeTruthy();
-    const link = section.getByRole('link', { name: /새 기술 Item/ });
+    const link = section.getByRole('link', { name: /기술 Item 등록/ });
     const target = new URLSearchParams(link.getAttribute('href')!.split('?')[1]);
     expect(target.get('focus')).toBe('new');
     expect(target.get('owner')).toBe(MODEL_A);
@@ -807,7 +807,7 @@ describe('모델 프로파일 «모델 공통 Item»', () => {
     mountProfile();
     const viewerSection = within(await screen.findByRole('region', { name: '모델 공통 Item' }, slow));
     expect(await viewerSection.findByText('이 모델이 소유한 Item이 없습니다', {}, slow)).toBeTruthy();
-    expect(viewerSection.queryByRole('link', { name: /새 기술 Item/ })).toBeNull();
+    expect(viewerSection.queryByRole('link', { name: /기술 Item 등록/ })).toBeNull();
   });
 });
 
@@ -815,7 +815,7 @@ describe('closing a drawer with unsaved input asks first', () => {
   const asked = () => screen.findByText('작성 중인 내용이 사라집니다. 닫을까요?', {}, slow);
   it('Escape on a dirty create form shows the confirm; 계속 작성 keeps the input, 닫기 closes', async () => {
     mountList(`${published}&focus=new`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     type(/^제목/, '쓰던 내용');
     fireEvent.keyDown(drawer().querySelector('[role="dialog"]')!, { key: 'Escape' });
     expect(await asked()).toBeTruthy();
@@ -827,12 +827,12 @@ describe('closing a drawer with unsaved input asks first', () => {
     await asked();
     fireEvent.click(screen.getByRole('button', { name: '닫기' }));
     await waitFor(() => expect(url().get('focus')).toBeNull(), slow);
-    expect(screen.queryByRole('heading', { name: '새 기술 Item' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '기술 Item 등록' })).toBeNull();
   });
 
   it('a clean form closes at once (Escape, 취소)', async () => {
     mountList(`${published}&focus=new`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     fireEvent.keyDown(drawer().querySelector('[role="dialog"]')!, { key: 'Escape' });
     await waitFor(() => expect(url().get('focus')).toBeNull(), slow);
     expect(screen.queryByText('작성 중인 내용이 사라집니다. 닫을까요?')).toBeNull();
@@ -869,7 +869,7 @@ describe('the create owner from the address', () => {
   ])('%s is refused: a notice, an empty owner, and no write', async (_name, owner) => {
     mountList(`${published}&focus=new&owner=${owner}`);
     expect(await screen.findByText(/활성 모델이 아니어서 비워 두었습니다/, {}, slow)).toBeTruthy();
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     expect(within(drawer()).getAllByRole('combobox')[0]!.textContent).not.toMatch(/Zeta|Alpha|Beta/);
     type(/^제목/, '사례');
     type(/^관찰 사실/, '사실');
@@ -880,7 +880,7 @@ describe('the create owner from the address', () => {
 
   it('an active model is accepted and sent', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_B}`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     await waitFor(() => expect(within(drawer()).getAllByRole('combobox')[0]!.textContent).toContain('Beta 10'), slow);
     expect(screen.queryByText(/활성 모델이 아니어서/)).toBeNull();
     type(/^제목/, '사례'); type(/^관찰 사실/, '사실');
@@ -894,7 +894,7 @@ describe('owner pickers page past the first 50 matches', () => {
   it('shows 더 보기 for the model list and loads the next page with the search kept', async () => {
     for (let n = 0; n < 60; n += 1) MODELS.push({ id: uuid(3, 100 + n), code: `P-${n}`, name: `Plenty ${String(n).padStart(2, '0')}`, active: true });
     mountList(`${published}&focus=new`);
-    await screen.findByRole('heading', { name: '새 기술 Item' }, slow);
+    await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
     fireEvent.click(within(drawer()).getAllByRole('combobox')[0]!);
     expect(await screen.findByRole('button', { name: '모델 더 보기' }, slow)).toBeTruthy();
     expect((await screen.findAllByRole('option', {}, slow)).length).toBe(50);
@@ -1028,13 +1028,13 @@ describe('a carried Item file pointer on revise (#3808 f2)', () => {
 });
 
 describe('an inactive model\'s profile', () => {
-  it('shows only the empty text, with no 새 기술 Item', async () => {
+  it('shows only the empty text, with no 기술 Item 등록', async () => {
     profileActive = false;
     store = store.filter(r => r.owner.modelId !== MODEL_A);
     mountProfile();
     const section = within(await screen.findByRole('region', { name: '모델 공통 Item' }, slow));
     expect(await section.findByText('이 모델이 소유한 Item이 없습니다', {}, slow)).toBeTruthy();
-    expect(section.queryByRole('link', { name: /새 기술 Item/ })).toBeNull();
+    expect(section.queryByRole('link', { name: /기술 Item 등록/ })).toBeNull();
   });
 });
 
@@ -1203,7 +1203,7 @@ function GuardNavigation({ href }: { href: string }) {
 
 describe('Item drawer address navigation guards (#2037 MEN-17)', () => {
   it.each([
-    ['create', '/log/knowledge/items?v=1&focus=new', '새 기술 Item', /^제목/],
+    ['create', '/log/knowledge/items?v=1&focus=new', '기술 Item 등록', /^제목/],
     ['revise', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=revise`, '기술 Item 수정', /^변경 사유/],
     ['derive', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=derive`, '관련 Item으로 신규 작성', /^제목/],
   ] as const)('%s keeps dirty input on a menu move and a drawer-only address change', async (_mode, href, heading, label) => {
@@ -1262,5 +1262,5 @@ it('MEN-49 distinguishes an unknown owner lookup and supports retry', async () =
   ownerFailure = false;
   fireEvent.click(screen.getByRole('button', { name: '소유 대상 다시 확인' }));
   await waitFor(() => expect(screen.queryByText('소유 대상(owner)을 확인하지 못했습니다.')).toBeNull());
-  expect(await screen.findByRole('heading', { name: '새 기술 Item' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: '기술 Item 등록' })).toBeTruthy();
 });
