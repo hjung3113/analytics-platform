@@ -68,6 +68,13 @@ describe('a declared panel keeps up with what its bar-end row labels say (#3771)
     expect(option().tooltip.formatter([{ seriesId: 'runs', dataIndex: 0 }])).toContain('Count · Share: 30 · 25%');
   });
 
+  it('labels declared later are drawn as bar-end text when the chart has room', async () => {
+    const panel = await mountDeclared(undefined);
+    expect(drawnLabels()).toBeUndefined();
+    await panel.rerenderWith(labelsOf('Runs · Share', '30 · 25%'));
+    expect(drawnLabels()).toEqual(['30 · 25%', '70 · 70%']);
+  });
+
   it('labels declared later reach the first installed tooltip even when the chart has no room to draw them', async () => {
     const panel = await mountDeclared(undefined);
     act(() => plotProps?.onResize?.(90));

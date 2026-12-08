@@ -23,7 +23,7 @@
 | 사내 적용(백엔드·인프라·사내 메뉴 개발자) | [사내 적용 가이드](integration/in-house-rollout.md) | [실서버 연결 체크리스트](integration/real-server-checklist.md), [전송 형식](integration/http-adapter-contract.md) |
 | 시간·기간·지연 완료 계약 변경 | [06 시간 계약](contract/kernel.md#ctx-time) | [01 R/H 정책 원본](architecture/architecture-and-data-contract.md#late-arrival-policy) |
 
-새 메뉴는 06 계약부터 읽고 Platform Done(§29)을 먼저 확인한다. 메뉴를 만드는 절차는 [메뉴 개발 흐름](design/menu-dev-flow.md)과 그 길잡이 [`menu-dev` 스킬](../.agents/skills/menu-dev/SKILL.md)이다.
+새 메뉴는 06 계약부터 읽고 Platform Done(§29)을 먼저 확인한다. 읽기 전용 분석 메뉴를 만드는 절차는 [메뉴 개발 흐름](design/menu-dev-flow.md)과 그 길잡이 [`menu-dev` 스킬](../.agents/skills/menu-dev/SKILL.md)이다(다른 화면은 흐름 §1).
 
 ## 작업별 읽기 경로
 

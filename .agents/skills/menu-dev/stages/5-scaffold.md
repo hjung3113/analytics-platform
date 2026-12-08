@@ -25,7 +25,7 @@ Prefill from stage 1 data preparation (columns, ranges, distributions, cardinali
 
 - `@ap/ui` in the package `dependencies` when a panel imports it, then `pnpm install`.
 - `changes/<issue>.md` in the package (`menus/AGENTS.md`).
-- One sample in `ENDPOINT_PARAMS` (`apps/platform-web/src/__tests__/declarations/endpoint-samples.ts`) per endpoint with `paramKeys`, and an entry in its `sampleContext` when the endpoint needs Context beyond `SAMPLE_CONTEXT`; conformance and the declaration checks read it.
+- One sample in `ENDPOINT_PARAMS` (`apps/platform-web/src/__tests__/declarations/endpoint-samples.ts`) per endpoint with `paramKeys`, and a branch in its `sampleContext` function when the endpoint needs Context beyond `SAMPLE_CONTEXT`; conformance and the declaration checks read it.
 - The new group in the group-order pin of `apps/platform-web/src/__tests__/assembly/workspace-assembly.test.tsx`.
 - A menu the real server has no data for (a mock-only sample): its binding joins `MOCK_ONLY_GROUPS` in `apps/platform-web/src/menus.ts`.
 - `pnpm --filter @ap/contract-schemas gen:endpoints`, which rewrites `packages/sdk/contract-schemas/endpoints.json`.
