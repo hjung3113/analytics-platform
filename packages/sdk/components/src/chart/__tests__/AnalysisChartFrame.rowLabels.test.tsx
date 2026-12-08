@@ -88,3 +88,17 @@ describe('a declared panel keeps up with what its bar-end row labels say (#3771)
     expect(option()).toBe(before);
   });
 });
+
+describe('a fixed-pitch chart with declared row labels lays out at its measured width (#3771)', () => {
+  it('fits both gutters into a narrow chart even when every declared text is undefined', async () => {
+    window.history.replaceState(null, '', '/?v=1');
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <AnalysisChartFrame chartId="rl-pitch" title="Row labels" series={series} xType="category" orientation="horizontal" unit="runs"
+        horizontal={{ rowPitch: 26, rowLabelWidth: 140, rowLabels: { name: 'Runs · Share', text: () => undefined } }} />
+    </PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    act(() => plotProps?.onResize?.(150));
+    const grid = (plotProps!.option as unknown as { grid: { left: number; right: number } }).grid;
+    expect(grid.left + grid.right).toBeLessThanOrEqual(150);
+  });
+});

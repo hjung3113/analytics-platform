@@ -863,7 +863,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const mismatchedLines = useMemo(() => (startAlign ? [] : (rawReferences ?? []).filter(mark => mark.type === 'line' && ((mark.unit !== undefined && mark.unit !== p.unit) || (mark.metricVersion !== undefined && mark.metricVersion !== p.metricVersion)))), [startAlign, rawReferences, p.unit, p.metricVersion]);
   const referenceMarks = useMemo(() => (mismatchedLines.length ? rawReferences?.filter(mark => !mismatchedLines.includes(mark)) : rawReferences), [rawReferences, mismatchedLines]);
   // Note labels, start-aligned lanes and the row-group label columns need the measured width. Time-axis ticks take it in 64px steps (#822, #2579).
-  const needsMeasuredWidth = noteSpans.length > 0 || (horizontal && !!stacked && startAlign) || rowGroups !== undefined || !!plotRowLabels?.byCategory.size;
+  // Declared row labels on a fixed pitch fit both gutters to the real width even when no text is drawn (#3771).
+  const needsMeasuredWidth = noteSpans.length > 0 || (horizontal && !!stacked && startAlign) || rowGroups !== undefined || !!plotRowLabels?.byCategory.size
+    || (horizontal && rowPitch !== undefined && plotRowLabels !== undefined);
   let optionWidth = NOTE_FALLBACK_WIDTH;
   if (needsMeasuredWidth) optionWidth = chartWidth;
   else if (xType === 'time') optionWidth = Math.max(TICK_ROOM_STEP, Math.floor(chartWidth / TICK_ROOM_STEP) * TICK_ROOM_STEP);
