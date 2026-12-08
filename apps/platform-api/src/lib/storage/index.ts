@@ -27,15 +27,21 @@ export interface StorageGetResult {
   stream: Readable;
   /** Content type as recorded by the upstream `put`. */
   mimeType: string;
-  /** Size in bytes as reported by the upstream object metadata. */
+  /** Response body size in bytes, including when only a range was requested. */
   size: number;
+}
+
+export interface StorageReadRange {
+  start: number;
+  /** Inclusive. Omit to read through the end of the object. */
+  end?: number;
 }
 
 export interface StorageBackend {
   /** Upload an object. Streams via multipart when the SDK decides to. */
   put(input: StoragePutInput): Promise<{ key: string }>;
-  /** Download an object as a stream. Throws on missing key. */
-  get(key: string): Promise<StorageGetResult>;
+  /** Open an object stream. The signal cancels opening it. The caller owns the returned stream. Throws on missing key. */
+  get(key: string, range?: StorageReadRange, signal?: AbortSignal): Promise<StorageGetResult>;
   /** Delete an object. Idempotent: missing key is not an error. */
   delete(key: string): Promise<void>;
   /** Existence probe via HEAD. Returns false for missing key. */

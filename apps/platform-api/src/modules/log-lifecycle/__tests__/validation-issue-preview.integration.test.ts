@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import type { StorageReadRange } from '../../../lib/storage/index.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -34,11 +35,11 @@ interface Answer { outcome: string; data: unknown; message?: string }
 
 describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file preview (#3807 c1)', () => {
   const storage = memoryStorage();
-  const storageReads: string[] = [];
+  const storageReads: Array<{ key: string; range: StorageReadRange | undefined }> = [];
   const read = storage.get.bind(storage);
-  storage.get = async (key) => {
-    storageReads.push(key);
-    return read(key);
+  storage.get = async (key, range, signal) => {
+    storageReads.push({ key, range });
+    return read(key, range, signal);
   };
 
   let app: FastifyInstance;
@@ -173,6 +174,26 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
       rows: [{ row: 1, cells: ['name', 'value'] }, { row: 2, cells: [CELL_TEXT, '1'] }, { row: 3, cells: ['synthetic-b', '2'] }],
       nextFrom: null, truncated: { columns: false, cells: false }, encodingReplaced: false,
     });
+  });
+
+  it('passes the text continuation through menu-query and audits the resumed window', async () => {
+    const { issueId, fileId } = await issueWithFile();
+    const params = { ...window(issueId, fileId), limit: 2 };
+    const first = await preview(params);
+    const data = attachmentPreviewSchema.parse(first.data);
+    expect(data).toMatchObject({ format: 'text', nextFrom: 3, resume: expect.any(String) });
+    if (data.format !== 'text' || !data.resume || data.nextFrom === null) throw new Error('expected a text continuation');
+
+    const readsBeforeResume = storageReads.length;
+    const resumed = await preview({ ...params, from: data.nextFrom, resume: data.resume });
+    expect(resumed).toMatchObject({ outcome: 'ok', data: { rows: [{ row: 3, cells: ['synthetic-b', '2'] }], nextFrom: null } });
+    const offset = Buffer.byteLength(`name,value\n${CELL_TEXT},1\n`);
+    const key = `${WORKSPACE}/${fileId}/evidence.csv`;
+    expect(storageReads.slice(readsBeforeResume)).toEqual([
+      { key, range: { start: offset - 1, end: offset } },
+      { key, range: { start: offset } },
+    ]);
+    expect((await readAudits(fileId)).map(audit => audit.detail.window)).toEqual([{ from: 1, limit: 2 }, { from: 3, limit: 2 }]);
   });
 
   it('writes exactly one body-free attachment_read row per preview, with the window and before any byte is read', async () => {

@@ -1397,6 +1397,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     db: dbHandle.db,
     idempotencyService,
     vocReadService,
+    ...(config.OIDC_CLIENT_SECRET ? { previewSigningKey: config.OIDC_CLIENT_SECRET } : {}),
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
     parents: [roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader],

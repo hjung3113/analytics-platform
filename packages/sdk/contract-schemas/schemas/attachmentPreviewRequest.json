@@ -35,6 +35,10 @@
         "tab",
         "none"
       ]
+    },
+    "resume": {
+      "type": "string",
+      "maxLength": 512
     }
   },
   "required": [

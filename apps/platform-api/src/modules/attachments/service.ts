@@ -24,7 +24,7 @@
 // replay, conflict or failed transaction deletes the extra object.
 
 import { randomUUID } from 'node:crypto';
-import type { Readable } from 'node:stream';
+import { addAbortSignal, type Readable } from 'node:stream';
 
 import { sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
@@ -33,7 +33,7 @@ import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import type { JobLog } from '../../lib/job-log.js';
-import type { StorageBackend, StorageGetResult } from '../../lib/storage/index.js';
+import type { StorageBackend, StorageGetResult, StorageReadRange } from '../../lib/storage/index.js';
 import { StorageUnavailableError } from '../../lib/storage/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
@@ -47,7 +47,8 @@ import {
   createAttachmentReadGate,
 } from './parent-kinds.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
-import { isTextPreviewExtension, previewText } from './preview-text.js';
+import { createPreviewResumeCodec } from './preview-resume.js';
+import { isTextPreviewExtension, PREVIEW_TEXT_BUDGET_MS, previewText, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './preview-text.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
@@ -74,6 +75,8 @@ export interface AttachmentsServiceDeps {
   db: Db;
   idempotencyService: IdempotencyService;
   vocReadService: VocAttachmentReader;
+  /** Existing OIDC secret when configured. Deployments without it sign with a process-local key. */
+  previewSigningKey?: string;
   /** Public-read arm of the download entitlement (ADR-0110 decision 3); absent = no public arm. */
   vocPublicAttachmentReader?: VocPublicAttachmentReader;
   /**
@@ -145,6 +148,7 @@ export interface PreviewAttachmentInput {
 export type PreviewAttachmentResult = { ok: true; preview: AttachmentPreview } | { ok: false; code: AttachmentPreviewErrorCode };
 
 export function createAttachmentsService(deps: AttachmentsServiceDeps) {
+  const previewResume = createPreviewResumeCodec(deps.previewSigningKey);
   // #1266 b4: object-store I/O never runs inside a DB transaction (a slow put
   // would hold a connection and trip the idle-in-transaction budget). The
   // command puts the object first, then the transaction only touches the DB.
@@ -308,16 +312,47 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
   // The object of a stored row: `StorageUnavailableError` → `storage.unavailable` (502); `null` when the bytes are gone
   // (a stale row: NoSuchKey / NotFound), which each read answers as its own not-found.
-  async function getStoredObject(storageKey: string): Promise<StorageGetResult | null> {
+  async function getStoredObject(storageKey: string, read?: { signal: AbortSignal; range?: StorageReadRange }): Promise<StorageGetResult | null> {
+    const { signal, range } = read ?? {};
+    signal?.throwIfAborted();
     try {
-      return await deps.storage.get(storageKey);
+      const got = signal ? await deps.storage.get(storageKey, range, signal) : await deps.storage.get(storageKey);
+      if (signal?.aborted) {
+        got.stream.destroy();
+        signal.throwIfAborted();
+      }
+      return got;
     } catch (err) {
+      signal?.throwIfAborted();
       if (err instanceof StorageUnavailableError) {
-        throw new HttpError('storage.unavailable', err.message);
+        throw new HttpError('storage.unavailable', 'storage.unavailable');
       }
       const name = (err as { name?: string } | null | undefined)?.name;
       if (name === 'NoSuchKey' || name === 'NotFound') return null;
+      if (range && name === 'InvalidRange') return null;
       throw err;
+    }
+  }
+
+  /** The signed parser checkpoint proves quote state. Confirm the physical break in storage before seeking. */
+  async function hasPreviewBoundary(storageKey: string, offset: number, signal: AbortSignal): Promise<boolean> {
+    const probe = await getStoredObject(storageKey, { range: { start: offset - 1, end: offset }, signal });
+    if (!probe) return false;
+    const boundary = Buffer.alloc(2);
+    try {
+      if (probe.size !== boundary.length) return false;
+      let length = 0;
+      for await (const chunk of addAbortSignal(signal, probe.stream)) {
+        if (!Buffer.isBuffer(chunk) || length + chunk.length > boundary.length) return false;
+        length += chunk.copy(boundary, length);
+      }
+      if (length !== boundary.length) return false;
+      const [before, after] = boundary;
+      const LF = 0x0a;
+      const CR = 0x0d;
+      return before === LF || (before === CR && after !== LF);
+    } finally {
+      probe.stream.destroy();
     }
   }
 
@@ -505,9 +540,10 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       name: string;
       storage_key: string;
       sha256: string | null;
+      size_bytes: string | number;
       uploaded_by_actor_id: string;
     }>(sql`
-      select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, uploaded_by_actor_id
+      select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, size_bytes, uploaded_by_actor_id
         from voc.voc_attachments
        where id = ${request.attachmentId}
          and parent_kind = ${parent.kind}
@@ -522,16 +558,64 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
     const extension = dataFileExtension(row.name);
     if (!row.sha256 || !extension || !isTextPreviewExtension(extension)) return { ok: false, code: 'preview.unsupported' };
-    const got = await getStoredObject(row.storage_key);
-    if (!got) return { ok: false, code: 'preview.not_found' };
-    const read = await previewText({
-      source: got.stream,
-      extension,
-      window: request,
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
-    if (!read.ok) return read;
-    return { ok: true, preview: { attachmentId: row.id, sha256: row.sha256, ...read.window } };
+    const file = { attachmentId: row.id, sha256: row.sha256, size: Number(row.size_bytes) };
+    const delimiter = request.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[extension];
+    let start = previewResume.decode(file, { ...request, delimiter });
+    const deadline = new AbortController();
+    const timeout = new Error('preview budget exceeded');
+    const expiresAt = performance.now() + PREVIEW_TEXT_BUDGET_MS;
+    const timer = setTimeout(() => deadline.abort(timeout), PREVIEW_TEXT_BUDGET_MS);
+    const signal = input.signal ? AbortSignal.any([deadline.signal, input.signal]) : deadline.signal;
+    const abortIfExpired = () => {
+      if (performance.now() >= expiresAt) deadline.abort(timeout);
+    };
+    const checkDeadline = () => {
+      abortIfExpired();
+      signal.throwIfAborted();
+    };
+
+    try {
+      let got: StorageGetResult | null = null;
+      if (start && await hasPreviewBoundary(row.storage_key, start.offset, signal)) {
+        checkDeadline();
+        got = await getStoredObject(row.storage_key, { range: { start: start.offset }, signal });
+        if (got && got.size !== file.size - start.offset) {
+          got.stream.destroy();
+          got = null;
+        }
+      }
+      if (!got) {
+        checkDeadline();
+        start = null;
+        got = await getStoredObject(row.storage_key, { signal });
+      }
+      if (!got) {
+        checkDeadline();
+        return { ok: false, code: 'preview.not_found' };
+      }
+      const read = await previewText({
+        source: got.stream,
+        extension,
+        window: request,
+        ...(start ? { start } : {}),
+        deadlineAt: expiresAt,
+        signal,
+      });
+      checkDeadline();
+      if (!read.ok) return read;
+      const { nextOffset, window } = read;
+      const resume = window.nextFrom !== null && nextOffset !== null && nextOffset > 0 && nextOffset < file.size
+        ? previewResume.encode(file, delimiter, { row: window.nextFrom, offset: nextOffset, encoding: window.encoding })
+        : undefined;
+      return { ok: true, preview: { attachmentId: file.attachmentId, sha256: file.sha256, ...window, ...(resume ? { resume } : {}) } };
+    } catch (err) {
+      abortIfExpired();
+      if (signal.reason === timeout) return { ok: false, code: 'preview.timeout' };
+      signal.throwIfAborted();
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // ── readUnlinkedUpload (#1658, ADR-0140 §6) ─────────────────────────────

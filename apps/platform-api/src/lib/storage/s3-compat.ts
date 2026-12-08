@@ -32,6 +32,7 @@ import { Upload } from '@aws-sdk/lib-storage';
 import {
   StorageUnavailableError,
   type StorageBackend,
+  type StorageReadRange,
   type StorageGetResult,
   type StoragePutInput,
 } from './index.js';
@@ -150,10 +151,15 @@ export class S3CompatStorageBackend implements StorageBackend {
     }
   }
 
-  async get(key: string): Promise<StorageGetResult> {
+  async get(key: string, range?: StorageReadRange, signal?: AbortSignal): Promise<StorageGetResult> {
     try {
       const out = await this.#client.send(
-        new GetObjectCommand({ Bucket: this.#bucket, Key: key }),
+        new GetObjectCommand({
+          Bucket: this.#bucket,
+          Key: key,
+          ...(range ? { Range: `bytes=${range.start}-${range.end ?? ''}` } : {}),
+        }),
+        signal ? { abortSignal: signal } : undefined,
       );
       const body = out.Body;
       if (!body) {

@@ -378,3 +378,30 @@ describe('refusals', () => {
     expect(slow.destroyed).toBe(true);
   });
 });
+
+describe('resuming from a parser checkpoint', () => {
+  it.each([
+    { encoding: 'cp949', codec: 'cp949', prefix: '', delimiter: 'comma', head: '이름,비고\r\n똠,"됬다\r\n계속"\r\n', tail: '마침,값\n', next: 4 },
+    { encoding: 'utf-8-bom', codec: 'utf-8', prefix: '\uFEFF', delimiter: 'comma', head: '이름,비고\r\n똠,"됬다\n계속"\r', tail: '\uFEFF마침,값\n', next: 4 },
+    { encoding: 'utf-8', codec: 'utf-8', prefix: '', delimiter: 'none', head: '이름\r\n똠\r\n', tail: '마침\n', next: 3 },
+  ] as const)('finds the source byte offset and resumes with $encoding and $delimiter', async ({ encoding, codec, prefix, delimiter, head, tail, next }) => {
+    // Push the last break beyond detection so the raw index and decoder see the cuts as separate chunks.
+    const paddedHead = head.replace('\r\n', `${'x'.repeat(PREVIEW_TEXT_DETECT_BYTES)}\r\n`);
+    const before = iconv.encode(prefix + paddedHead, codec, { addBOM: false });
+    const after = iconv.encode(tail, codec);
+    const bytes = Buffer.concat([before, after]);
+    const source = () => chunked(bytes, [before.length - 1, before.length, before.length + 1]);
+    const first = await previewText({ source: source(), extension: '.csv', window: { from: 1, limit: 2, delimiter } });
+    expect(first).toMatchObject({ ok: true, window: { nextFrom: next }, nextOffset: before.length });
+    if (!first.ok || first.nextOffset === null) throw new Error('missing preview checkpoint');
+    const resumed = await previewText({
+      source: chunked(bytes.subarray(first.nextOffset), [1]),
+      extension: '.csv',
+      window: { from: next, limit: 2, delimiter },
+      start: { row: next, offset: first.nextOffset, encoding },
+    });
+    const full = await previewText({ source: source(), extension: '.csv', window: { from: next, limit: 2, delimiter } });
+    expect(resumed).toEqual(full);
+    expect(resumed).toMatchObject({ ok: true, nextOffset: null });
+  });
+});

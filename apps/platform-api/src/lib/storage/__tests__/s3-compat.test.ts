@@ -87,6 +87,25 @@ describe('s3-compat', () => {
     expect(Buffer.concat(chunks).toString()).toBe('downloaded');
   });
 
+  it.each([
+    [{ start: 12 }, 'bytes=12-'],
+    [{ start: 11, end: 12 }, 'bytes=11-12'],
+  ])('get() forwards range %o to S3', async (range, header) => {
+    ctx.mock.on(GetObjectCommand).resolves({ Body: Readable.from([]) as unknown as never });
+    const { stream } = await ctx.backend.get('ws-1/uuid/file.txt', range);
+    stream.destroy();
+    expect(ctx.mock.commandCalls(GetObjectCommand)[0]?.args[0].input.Range).toBe(header);
+  });
+
+  it('passes the preview signal to the S3 get command', async () => {
+    const signal = new AbortController().signal;
+    ctx.mock.on(GetObjectCommand).resolves({ Body: Readable.from([]) as unknown as never });
+    const { stream } = await ctx.backend.get('ws-1/uuid/file.txt', { start: 12 }, signal);
+    stream.destroy();
+    const args: readonly unknown[] = ctx.mock.commandCalls(GetObjectCommand)[0]?.args ?? [];
+    expect(args[1]).toEqual({ abortSignal: signal });
+  });
+
   it('delete() is idempotent on missing key', async () => {
     ctx.mock
       .on(DeleteObjectCommand)
