@@ -5,3 +5,5 @@ export const loginReturnMessages = {
   continueLogin: '로그인 계속',
   restoreFailed: '이전 조회 조건을 복원하지 못했습니다.',
 };
+
+export const throttledMessages = { home: '홈으로' };

@@ -1,4 +1,5 @@
 import { GLOSSARY } from '../../../lib/copy/glossary';
+import { readErrorMessage } from '../../../lib/copy/rate-limit';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
@@ -264,7 +265,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     caches,
     JSON.stringify({ groupBy, ...scope, filters: serverFilters }),
   );
-  const { actors } = useWorkspaceActors();
+  const { actors, error: actorsError } = useWorkspaceActors();
+  const unknownActorLabel = readErrorMessage(actorsError, GLOSSARY.unknownUser);
   const systemNames = useTaskManagedSystemNames();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -380,10 +382,10 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
         key,
         label: key.startsWith('team:')
           ? taskTeamLabel(key.slice(5), teamNames)
-          : (actorNames.get(key) ?? GLOSSARY.unknownUser),
+          : (actorNames.get(key) ?? unknownActorLabel),
       }))
       .concat({ key: '__unassigned', label: '미배정' });
-  }, [actorNames, teamNames, items, groupBy, systemNames, data.columns]);
+  }, [actorNames, unknownActorLabel, teamNames, items, groupBy, systemNames, data.columns]);
 
   const milestoneChoices = useQuery({
     queryKey: ['milestones', 'board-options', managedSystem ?? null] as const,
@@ -801,6 +803,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                         selectedId={selectedId}
                         selectTask={selectRow}
                         names={{ systems: systemNames, actors: actorNames, teams: teamNames }}
+                        unknownActorLabel={unknownActorLabel}
                         enabled={statusGrouping}
                       />
                     );
@@ -812,6 +815,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                     {activeTask && (
                       <TaskBoardCardPreview
                         task={activeTask}
+                        unknownActorLabel={unknownActorLabel}
                         selected={activeTask.id === selectedId}
                         managedSystemName={
                           systemNames.get(activeTask.primary_managed_system_id) ?? '시스템'

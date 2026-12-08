@@ -4,6 +4,8 @@
 // wait phrase both policies render from `detail.retry_after_seconds`.
 // Rendered strings must stay byte-identical.
 
+import { isRateLimited, retryAfterSeconds } from '../api/types';
+
 export const RATE_LIMIT_TITLE = '요청이 너무 많습니다';
 
 /**
@@ -13,6 +15,11 @@ export const RATE_LIMIT_TITLE = '요청이 너무 많습니다';
 export function rateLimitedMessage(wait?: string): string {
   const tail = wait ? `${wait} 후 다시 시도해 주세요.` : '잠시 후 다시 시도해 주세요.';
   return `${RATE_LIMIT_TITLE}. ${tail}`;
+}
+
+export function readErrorMessage(error: unknown, fallback: string): string {
+  if (!isRateLimited(error)) return fallback;
+  return rateLimitedMessage(formatRetryAfter({ retry_after_seconds: retryAfterSeconds(error) }));
 }
 
 /**
