@@ -197,9 +197,12 @@ No other personal data (a person's name, a phone number) is detected; it stays t
 | A csv record over 4 MiB, as the window's first record | `too_large`, `message: 'preview.too_large'` |
 | A quote that never closes (parse error), as the window's first record | `error`, `message: 'preview.unsupported'`; `delimiter: 'none'` reads the file as lines |
 | Either of the two after rows of the window | the rows before it, `nextFrom` = its first line; that next window answers the refusal |
-| Reading took over 10 s | `timeout`, `message: 'preview.timeout'` |
+| The 10 s preview read budget expired | `timeout`, `message: 'preview.timeout'` |
+| The object store was unavailable when opening a read | HTTP 502 with `code` and `message` both `'storage.unavailable'` |
 
 The order is fixed: the file must be linked to the issue and the issue readable (else not found, nothing written), then the read gate judges the actor and writes one `attachment_read` audit row with `via: 'preview'` and the requested window `{ from, limit }` (never the filename, a sheet name or a cell), then the bytes are read. A failed audit fails the preview without reading a byte.
+
+One 10 s budget starts after admission and covers opening each storage read, probing the continuation boundary, and parsing the window, including any fallback from the start. Expiry or client disconnect cancels storage I/O and closes the open stream.
 
 When a text response includes `resume`, send it back unchanged with `from: nextFrom` and the same encoding and delimiter settings. The server checks access and records the requested window before reading bytes for every request. It verifies the token against the file and parser settings, confirms the line break in storage, and starts the stream at the signed record boundary. An absent or invalid continuation reads from the start and skips to `from`. A `nextFrom` of `null` marks the end. Sheet responses omit `resume`.
 

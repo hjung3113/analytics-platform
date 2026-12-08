@@ -1,9 +1,13 @@
 import { createHash, createHmac } from 'node:crypto';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 
+import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 
 import { HttpError } from '../../../lib/errors.js';
+import { StorageUnavailableError, type StorageReadRange } from '../../../lib/storage/index.js';
+import { platformErrorHandler } from '../../platform-port/transport.js';
+import { PREVIEW_TEXT_BUDGET_MS } from '../preview-text.js';
 import { createAttachmentsService, type PreviewAttachmentInput } from '../service.js';
 
 const FILE = 'evidence';
@@ -31,8 +35,10 @@ function fixture(bytes = BODY, { chunkSize = 64 * 1024 } = {}) {
     }
     return { stream: Readable.from(chunks()), size: end - start, mimeType: 'text/csv' };
   });
+  const storageGet = vi.fn((key: string, range?: StorageReadRange, _signal?: AbortSignal) =>
+    range ? get(key, range) : get(key));
   const service = createAttachmentsService({
-    storage: { put: vi.fn(), get, delete: vi.fn(), exists: vi.fn() },
+    storage: { put: vi.fn(), get: storageGet, delete: vi.fn(), exists: vi.fn() },
     auditService: {} as never,
     db: { execute: vi.fn(async () => ({ rows: [row] })) } as never,
     idempotencyService: {} as never,
@@ -40,17 +46,20 @@ function fixture(bytes = BODY, { chunkSize = 64 * 1024 } = {}) {
     parents: [{ kind: 'validation_issue', assertCanRead, recordRead }],
     previewSigningKey: SIGNING_KEY,
   });
-  const preview = async (request: Partial<PreviewAttachmentInput['request']> = {}) => {
-    const result = await service.previewAttachment({
+  const read = (request: Partial<PreviewAttachmentInput['request']>, signal?: AbortSignal) =>
+    service.previewAttachment({
       actor: { actor_id: 'reader', workspace_id: WORKSPACE, role_level: 'user' },
       parent: { kind: 'validation_issue', id: 'issue' },
       request: { attachmentId: row.id, from: 1, limit: 2, ...request },
+      ...(signal ? { signal } : {}),
     });
+  const preview = async (request: Partial<PreviewAttachmentInput['request']> = {}) => {
+    const result = await read(request);
     if (!result.ok) throw new Error(result.code);
     if (result.preview.format !== 'text') throw new Error('expected a text preview');
     return result.preview;
   };
-  return { preview, get, row, recordRead, assertCanRead };
+  return { preview, read, get, storageGet, row, recordRead, assertCanRead };
 }
 
 function continuation(window: Awaited<ReturnType<ReturnType<typeof fixture>['preview']>>) {
@@ -87,6 +96,126 @@ describe('attachment preview storage', () => {
     expect(get.mock.calls).toEqual([[KEY, { start: NEXT_OFFSET - 1, end: NEXT_OFFSET }], [KEY, { start: NEXT_OFFSET }]]);
     expect(recordRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ via: 'preview', window: { from: 4, limit: 2 } }));
     expect(recordRead).toHaveBeenCalledBefore(get);
+  });
+
+  it.each(['timeout', 'disconnect'] as const)('destroys a one-byte stalled probe on %s before opening another read', async (cancel) => {
+    const { preview, read, get, storageGet } = fixture();
+    const next = continuation(await preview());
+    get.mockClear();
+    storageGet.mockClear();
+    let firstByte = () => {};
+    const started = new Promise<void>(resolve => { firstByte = resolve; });
+    let sent = false;
+    const probe = new Readable({
+      read() {
+        if (sent) return;
+        sent = true;
+        this.push(BODY.subarray(NEXT_OFFSET - 1, NEXT_OFFSET));
+        firstByte();
+      },
+    });
+    get.mockResolvedValueOnce({ stream: probe, size: 2, mimeType: 'text/csv' });
+    const caller = new AbortController();
+    const disconnected = new Error('client disconnected');
+    vi.useFakeTimers();
+    const pending = read(next, caller.signal);
+    const settled = pending.catch((error: unknown) => error);
+    try {
+      await started;
+      if (cancel === 'timeout') await vi.advanceTimersByTimeAsync(PREVIEW_TEXT_BUDGET_MS);
+      else caller.abort(disconnected);
+      expect(probe.destroyed).toBe(true);
+      expect(storageGet.mock.lastCall?.[2]?.aborted).toBe(true);
+      expect(await settled).toEqual(cancel === 'timeout' ? { ok: false, code: 'preview.timeout' } : disconnected);
+      expect(get.mock.calls).toEqual([[KEY, { start: NEXT_OFFSET - 1, end: NEXT_OFFSET }]]);
+    } finally {
+      probe.destroy();
+      await settled;
+      vi.useRealTimers();
+    }
+  });
+
+  it('limits the suffix read to the budget left after the probe', async () => {
+    const { preview, read, get, storageGet } = fixture();
+    const next = continuation(await preview());
+    storageGet.mockClear();
+    const probe = new PassThrough();
+    const suffix = new PassThrough();
+    let openSuffix = () => {};
+    const opened = new Promise<void>(resolve => { openSuffix = resolve; });
+    get.mockResolvedValueOnce({ stream: probe, size: 2, mimeType: 'text/csv' });
+    get.mockImplementationOnce(async () => {
+      openSuffix();
+      return { stream: suffix, size: BODY.length - NEXT_OFFSET, mimeType: 'text/csv' };
+    });
+
+    vi.useFakeTimers();
+    const pending = read(next);
+    const settled = pending.catch((error: unknown) => error);
+    try {
+      await vi.advanceTimersByTimeAsync(PREVIEW_TEXT_BUDGET_MS - 1);
+      probe.end(BODY.subarray(NEXT_OFFSET - 1, NEXT_OFFSET + 1));
+      await opened;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(suffix.destroyed).toBe(true);
+      const [probeRead, suffixRead] = storageGet.mock.calls;
+      expect(suffixRead?.[2]).toBe(probeRead?.[2]);
+      expect(await settled).toEqual({ ok: false, code: 'preview.timeout' });
+    } finally {
+      probe.destroy();
+      suffix.destroy();
+      await settled;
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops reading buffered chunks when the wall-clock budget expires before the timer can fire', async () => {
+    const { read, get } = fixture();
+    let elapsed = 0;
+    let chunksRead = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+    const chunks = 5;
+    const source = Readable.from((function* () {
+      for (let index = 0; index < chunks; index += 1) {
+        chunksRead += 1;
+        elapsed += PREVIEW_TEXT_BUDGET_MS;
+        yield Buffer.from('x\n');
+      }
+    })());
+    get.mockResolvedValueOnce({ stream: source, size: 2 * chunks, mimeType: 'text/csv' });
+
+    try {
+      expect(await read({ from: chunks })).toEqual({ ok: false, code: 'preview.timeout' });
+      expect(source.destroyed).toBe(true);
+      expect(chunksRead).toBeLessThan(chunks);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each(['probe', 'suffix'] as const)('returns a safe 502 when opening the %s fails', async (failedRead) => {
+    const { preview, read, get, row } = fixture();
+    const next = continuation(await preview());
+    if (failedRead === 'suffix') {
+      get.mockResolvedValueOnce({
+        stream: Readable.from([BODY.subarray(NEXT_OFFSET - 1, NEXT_OFFSET + 1)]),
+        size: 2, mimeType: 'text/csv',
+      });
+    }
+    get.mockRejectedValueOnce(new StorageUnavailableError(`storage: get failed for key=${KEY}`));
+
+    const app = Fastify();
+    app.setErrorHandler(platformErrorHandler);
+    app.get('/preview', () => read(next));
+    try {
+      const response = await app.inject('/preview');
+      expect(response.statusCode).toBe(502);
+      expect(response.json()).toEqual({ code: 'storage.unavailable', message: 'storage.unavailable' });
+      expect(response.body).not.toContain(KEY);
+      expect(response.body).not.toContain(row.name);
+    } finally {
+      await app.close();
+    }
   });
 
   it('judges access again before touching storage', async () => {

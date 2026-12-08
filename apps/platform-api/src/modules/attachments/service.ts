@@ -24,7 +24,7 @@
 // replay, conflict or failed transaction deletes the extra object.
 
 import { randomUUID } from 'node:crypto';
-import type { Readable } from 'node:stream';
+import { addAbortSignal, type Readable } from 'node:stream';
 
 import { sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
@@ -48,7 +48,7 @@ import {
 } from './parent-kinds.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
-import { isTextPreviewExtension, previewText, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './preview-text.js';
+import { isTextPreviewExtension, PREVIEW_TEXT_BUDGET_MS, previewText, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './preview-text.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
@@ -312,12 +312,20 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
   // The object of a stored row: `StorageUnavailableError` → `storage.unavailable` (502); `null` when the bytes are gone
   // (a stale row: NoSuchKey / NotFound), which each read answers as its own not-found.
-  async function getStoredObject(storageKey: string, range?: StorageReadRange): Promise<StorageGetResult | null> {
+  async function getStoredObject(storageKey: string, read?: { signal: AbortSignal; range?: StorageReadRange }): Promise<StorageGetResult | null> {
+    const { signal, range } = read ?? {};
+    signal?.throwIfAborted();
     try {
-      return await (range ? deps.storage.get(storageKey, range) : deps.storage.get(storageKey));
+      const got = signal ? await deps.storage.get(storageKey, range, signal) : await deps.storage.get(storageKey);
+      if (signal?.aborted) {
+        got.stream.destroy();
+        signal.throwIfAborted();
+      }
+      return got;
     } catch (err) {
+      signal?.throwIfAborted();
       if (err instanceof StorageUnavailableError) {
-        throw new HttpError('storage.unavailable', err.message);
+        throw new HttpError('storage.unavailable', 'storage.unavailable');
       }
       const name = (err as { name?: string } | null | undefined)?.name;
       if (name === 'NoSuchKey' || name === 'NotFound') return null;
@@ -327,14 +335,14 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   }
 
   /** The signed parser checkpoint proves quote state. Confirm the physical break in storage before seeking. */
-  async function hasPreviewBoundary(storageKey: string, offset: number): Promise<boolean> {
-    const probe = await getStoredObject(storageKey, { start: offset - 1, end: offset });
+  async function hasPreviewBoundary(storageKey: string, offset: number, signal: AbortSignal): Promise<boolean> {
+    const probe = await getStoredObject(storageKey, { range: { start: offset - 1, end: offset }, signal });
     if (!probe) return false;
     const boundary = Buffer.alloc(2);
     try {
       if (probe.size !== boundary.length) return false;
       let length = 0;
-      for await (const chunk of probe.stream) {
+      for await (const chunk of addAbortSignal(signal, probe.stream)) {
         if (!Buffer.isBuffer(chunk) || length + chunk.length > boundary.length) return false;
         length += chunk.copy(boundary, length);
       }
@@ -553,32 +561,57 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     const file = { attachmentId: row.id, sha256: row.sha256, size: Number(row.size_bytes) };
     const delimiter = request.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[extension];
     let start = previewResume.decode(file, { ...request, delimiter });
-    let got: StorageGetResult | null = null;
-    if (start && await hasPreviewBoundary(row.storage_key, start.offset)) {
-      got = await getStoredObject(row.storage_key, { start: start.offset });
-      if (got && got.size !== file.size - start.offset) {
-        got.stream.destroy();
-        got = null;
+    const deadline = new AbortController();
+    const timeout = new Error('preview budget exceeded');
+    const expiresAt = performance.now() + PREVIEW_TEXT_BUDGET_MS;
+    const timer = setTimeout(() => deadline.abort(timeout), PREVIEW_TEXT_BUDGET_MS);
+    const signal = input.signal ? AbortSignal.any([deadline.signal, input.signal]) : deadline.signal;
+    const checkDeadline = () => {
+      if (performance.now() >= expiresAt) deadline.abort(timeout);
+      signal.throwIfAborted();
+    };
+
+    try {
+      let got: StorageGetResult | null = null;
+      if (start && await hasPreviewBoundary(row.storage_key, start.offset, signal)) {
+        checkDeadline();
+        got = await getStoredObject(row.storage_key, { range: { start: start.offset }, signal });
+        if (got && got.size !== file.size - start.offset) {
+          got.stream.destroy();
+          got = null;
+        }
       }
+      if (!got) {
+        checkDeadline();
+        start = null;
+        got = await getStoredObject(row.storage_key, { signal });
+      }
+      if (!got) {
+        checkDeadline();
+        return { ok: false, code: 'preview.not_found' };
+      }
+      const read = await previewText({
+        source: got.stream,
+        extension,
+        window: request,
+        ...(start ? { start } : {}),
+        deadlineAt: expiresAt,
+        signal,
+      });
+      checkDeadline();
+      if (!read.ok) return read;
+      const { nextOffset, window } = read;
+      const resume = window.nextFrom !== null && nextOffset !== null && nextOffset > 0 && nextOffset < file.size
+        ? previewResume.encode(file, delimiter, { row: window.nextFrom, offset: nextOffset, encoding: window.encoding })
+        : undefined;
+      return { ok: true, preview: { attachmentId: file.attachmentId, sha256: file.sha256, ...window, ...(resume ? { resume } : {}) } };
+    } catch (err) {
+      if (signal.reason === timeout) return { ok: false, code: 'preview.timeout' };
+      signal.throwIfAborted();
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    if (!got) {
-      start = null;
-      got = await getStoredObject(row.storage_key);
-    }
-    if (!got) return { ok: false, code: 'preview.not_found' };
-    const read = await previewText({
-      source: got.stream,
-      extension,
-      window: request,
-      ...(start ? { start } : {}),
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
-    if (!read.ok) return read;
-    const { nextOffset, window } = read;
-    const resume = window.nextFrom !== null && nextOffset !== null && nextOffset > 0 && nextOffset < file.size
-      ? previewResume.encode(file, delimiter, { row: window.nextFrom, offset: nextOffset, encoding: window.encoding })
-      : undefined;
-    return { ok: true, preview: { attachmentId: file.attachmentId, sha256: file.sha256, ...window, ...(resume ? { resume } : {}) } };
   }
 
   // ── readUnlinkedUpload (#1658, ADR-0140 §6) ─────────────────────────────

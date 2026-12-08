@@ -79,9 +79,11 @@ export interface TextPreviewInput {
   window: Pick<AttachmentPreviewRequest, 'from' | 'limit' | 'encoding' | 'delimiter'>;
   /** A verified checkpoint at the start of `source`. */
   start?: TextPreviewStart;
-  /** Default `PREVIEW_TEXT_BUDGET_MS`; a test passes a short one. */
+  /** Optional local timer for standalone parsing. The attachment service bounds storage and parsing with its signal. */
   budgetMs?: number;
-  /** The caller is gone (the client closed the request): reading stops and the call rejects with the signal's reason. */
+  /** Monotonic deadline for buffered input that can keep reading before the enclosing timer fires. */
+  deadlineAt?: number;
+  /** Interrupts reading if the caller disconnects or the enclosing read budget expires. */
   signal?: AbortSignal;
 }
 
@@ -144,18 +146,24 @@ const hasReplacement = (text: string) => text.includes(REPLACEMENT_CHARACTER);
 
 /** Reads one window of a text data file, or answers why it cannot. Never reads more of the source than the window needs. */
 export async function previewText(input: TextPreviewInput): Promise<TextPreviewOutcome> {
-  const { source, signal } = input;
+  const { source, signal, budgetMs, deadlineAt } = input;
   let expired = false;
-  const timer = setTimeout(() => {
+  const timer = budgetMs === undefined ? undefined : setTimeout(() => {
     expired = true;
     source.destroy(new Error('preview budget exceeded'));
-  }, input.budgetMs ?? PREVIEW_TEXT_BUDGET_MS);
+  }, budgetMs);
+  const checkDeadline = () => {
+    if (deadlineAt !== undefined && performance.now() >= deadlineAt) {
+      expired = true;
+      throw new Error('preview budget exceeded');
+    }
+  };
   const onAbort = () => source.destroy(signal?.reason instanceof Error ? signal.reason : new Error('preview aborted'));
   signal?.addEventListener('abort', onAbort, { once: true });
   try {
     signal?.throwIfAborted();
     const positions = sourceLinePositions(input.start);
-    const text = await openText(source, positions, input.window.encoding, input.start);
+    const text = await openText(source, positions, input.window.encoding, input.start, checkDeadline);
     const delimiter = input.window.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[input.extension];
     const window = windowCollector(input.window);
     const nextOffset = delimiter === 'none'
@@ -176,13 +184,18 @@ export async function previewText(input: TextPreviewInput): Promise<TextPreviewO
 /** Reads the detection prefix, names the encoding and returns the whole source as decoded text chunks. */
 async function openText(
   source: Readable, positions: SourceLinePositions, requested: PreviewEncoding | undefined, start: TextPreviewStart | undefined,
+  checkDeadline: () => void,
 ): Promise<{ encoding: PreviewEncoding; chunks: AsyncGenerator<string> }> {
   const bytes: AsyncIterator<unknown> = source[Symbol.asyncIterator]();
+  const nextChunk = () => {
+    checkDeadline();
+    return bytes.next();
+  };
   const head: Buffer[] = [];
   let headLength = 0;
   let ended = false;
   while (!start && headLength < PREVIEW_TEXT_DETECT_BYTES) {
-    const next = await bytes.next();
+    const next = await nextChunk();
     if (next.done) {
       ended = true;
       break;
@@ -199,10 +212,11 @@ async function openText(
     return decoder.write(chunk);
   };
   async function* chunks(): AsyncGenerator<string> {
+    checkDeadline();
     const decodedHead = decode(first);
     if (decodedHead) yield decodedHead;
     while (!ended) {
-      const next = await bytes.next();
+      const next = await nextChunk();
       if (next.done) break;
       const decoded = decode(asBuffer(next.value));
       if (decoded) yield decoded;

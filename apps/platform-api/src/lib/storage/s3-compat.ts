@@ -151,7 +151,7 @@ export class S3CompatStorageBackend implements StorageBackend {
     }
   }
 
-  async get(key: string, range?: StorageReadRange): Promise<StorageGetResult> {
+  async get(key: string, range?: StorageReadRange, signal?: AbortSignal): Promise<StorageGetResult> {
     try {
       const out = await this.#client.send(
         new GetObjectCommand({
@@ -159,6 +159,7 @@ export class S3CompatStorageBackend implements StorageBackend {
           Key: key,
           ...(range ? { Range: `bytes=${range.start}-${range.end ?? ''}` } : {}),
         }),
+        signal ? { abortSignal: signal } : undefined,
       );
       const body = out.Body;
       if (!body) {
