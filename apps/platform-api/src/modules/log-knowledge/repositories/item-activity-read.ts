@@ -8,6 +8,7 @@ import { type SQL, sql } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
 import { visibleItemSql, type Viewer } from './access-visibility.js';
+import { isoInstantSql } from '../../../lib/pg-timestamp.js';
 
 type Kind = KnowledgeItemActivityEntry['kind'];
 
@@ -100,7 +101,7 @@ export async function readItemActivity(tx: Tx, viewer: Viewer, query: ActivityQu
     select snapshot::text as snapshot, coalesce((
       select jsonb_agg(payload || jsonb_build_object(
         'id', id, 'kind', kind, 'actorId', actor_id,
-        'at', to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+        'at', ${isoInstantSql(sql`at`)}
       ) order by at desc, rank desc, id collate "C" desc) from page
     ), '[]'::jsonb) as entries from visible
   `);

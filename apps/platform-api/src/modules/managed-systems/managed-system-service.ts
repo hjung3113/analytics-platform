@@ -48,6 +48,7 @@ import {
   responsibilityTargetFailure,
   validateResponsibilityDefault,
 } from './responsibility-target.js';
+import { isoInstantSql } from '../../lib/pg-timestamp.js';
 
 // FO ADR-0017 slug shape: lower-kebab, must start with a letter.
 export const MS_SLUG_REGEX = /^[a-z][a-z0-9-]*$/;
@@ -479,7 +480,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
 
         // The row is exclusively locked until commit. Do not use transaction-start now().
         const changedAt = await tx.execute<{ changed_at: string }>(
-          sql`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as changed_at`,
+          sql`select ${isoInstantSql(sql`clock_timestamp()`)} as changed_at`,
         );
         const configurationChangedAt = changedAt.rows[0]?.changed_at;
         if (!configurationChangedAt) throw new HttpError('internal.unexpected', 'DB clock missing');
