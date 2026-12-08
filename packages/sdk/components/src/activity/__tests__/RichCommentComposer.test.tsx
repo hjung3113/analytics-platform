@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RichCommentComposer, type RichCommentComposerProps } from '../../index';
+import { RichCommentComposer, useCommentFieldErrorText, type RichCommentComposerProps } from '../../index';
 
 afterEach(() => {
   cleanup();
@@ -199,6 +199,28 @@ describe('RichCommentComposer', () => {
     });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { code: 'required', message: '댓글 내용을 입력해 주세요.' },
+    { code: 'too_long', message: '댓글이 글자 수 제한을 넘었습니다.' },
+    { code: 'secret_detected', message: '댓글에서 비밀 정보로 보이는 내용을 지워 주세요.' },
+    { code: 'unsupported_mark', message: '지원하지 않는 서식 또는 값이 있습니다.' },
+    { code: 'constructor', message: '지원하지 않는 서식 또는 값이 있습니다.' },
+  ])('words the server field code $code through useCommentFieldErrorText and keeps the draft', async ({ code, message }) => {
+    function FieldRefusal() {
+      const fieldText = useCommentFieldErrorText();
+      return <RichCommentComposer surface="comment" label="Comment" limit={20} submitLabel="Send"
+        onSubmit={async () => ({ error: fieldText(code) })} />;
+    }
+    render(<FieldRefusal />, { wrapper: I18nProvider });
+    const editor = await findEditor();
+    paste(editor, { 'text/plain': 'keep me' });
+
+    fireEvent.click(submitButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(await findEditor()).toHaveTextContent('keep me');
+    expect(submitButton()).toBeEnabled();
   });
 
   it.each([

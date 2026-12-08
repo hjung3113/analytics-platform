@@ -82,6 +82,20 @@ function CommentToolbar({ editor, disabled, editorRegion, children }: {
   </>;
 }
 
+const FIELD_ERROR_MESSAGES: Record<string, keyof typeof COMPONENTS_MESSAGES> = {
+  required: 'commentBlank', too_long: 'commentFieldTooLong', secret_detected: 'commentFieldSecret',
+};
+
+/**
+ * Wording for a server field code on a `comment` surface body (`required`, `too_long`, `secret_detected`; any other code
+ * is unsupported formatting). Callers pass the result to `onSubmit`'s `{ error }` or show it beside the composer.
+ */
+export function useCommentFieldErrorText(): (code: string) => string {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  // Own keys only: an inherited name such as `constructor` is an unknown code too.
+  return useCallback((code: string) => m((Object.hasOwn(FIELD_ERROR_MESSAGES, code) ? FIELD_ERROR_MESSAGES[code] : undefined) ?? 'commentFieldInvalid'), [m]);
+}
+
 type Submission =
   | { status: 'idle' }
   | { status: 'submitting' }
