@@ -114,6 +114,13 @@ const envSchema = z
     ),
     // #1266 b4: per-process cap on concurrent POST /attachments (each buffers up to 25 MiB).
     ATTACHMENT_UPLOAD_CONCURRENCY: z.coerce.number().int().positive().default(4),
+    // rq16 Q64: HMAC key of the text-preview resume token, at least 32 characters. Never an IdP credential. Unset: a
+    // random key per process, so a token from another instance or before a restart reads from the start instead
+    // (slower, same rows). Set one shared value when more than one API instance serves previews.
+    ATTACHMENT_PREVIEW_RESUME_KEY: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(32, { message: 'ATTACHMENT_PREVIEW_RESUME_KEY must be at least 32 characters' }).optional(),
+    ),
     // #1729 node b: menu declaration/forwarder/resolver path (ADR-0146/0147/0148).
     // All optional; bundle-aware setup requires upstream/identity settings only for
     // envelope destinations (ADR-0153). Grant-service URL absent =
