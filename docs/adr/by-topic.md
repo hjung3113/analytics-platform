@@ -194,7 +194,7 @@ FeedbackOps 합류, 플랫폼 기능 메뉴, VOC·과제·감사 화면.
 - [0152](0152-worker-input-delivery-source-owner-step.md) — 작업자 입력 전달은 공급자 중립인 Source 소유자의 별도 단계로 둔다
 - [0159](0159-attempt-diagnostic-separate-worker-write-and-source-acl-read.md) — 시도별 진단(`AttemptDiagnostic`)은 별도 worker 쓰기 경로·유한 상한·Source ACL 읽기, summary 투영은 자유 텍스트 없는 키 다섯 개, 첨부는 Source 참조로 미룸
 - [0181](0181-verification-item-decisions.md) — VF 검토 항목 결정, VF 검토 스냅샷 제출, 검토 묶음 적용·재병합 요청
-- [0182](0182-person-attached-log-evidence-files.md) — 사람 등록 항목에 올린 로그 근거 파일: 첨부로 보관, 읽기는 항목 권한, 열람마다 본문 없는 감사, 올리기는 댓글 권리, 삭제는 관리자·사유·tombstone(0119 개정)
+- [0182](0182-person-attached-log-evidence-files.md) — 항목 첨부(사람 등록 항목에 올린 파일): 첨부로 보관, 읽기는 항목 권한, 열람마다 본문 없는 감사, 올리기는 댓글 권리, 삭제는 관리자·사유·tombstone(0119 개정)
 
 ## EV (설비 시각화)
 

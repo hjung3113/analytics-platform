@@ -19,7 +19,7 @@
 
 ## 개정 (2026-12-08, #3807)
 
-항목 상세의 파일 근거(#3807)가 큰 표·텍스트 파일을 올리면서 결정 1과 4를 아래처럼 바꾼다. 위 본문은 당시 기록으로 남긴다.
+항목 상세의 항목 첨부(#3807)가 큰 표·텍스트 파일을 올리면서 결정 1과 4를 아래처럼 바꾼다. 위 본문은 당시 기록으로 남긴다.
 
 - **결정 1 — 프로필.** 입력은 `{ file: Blob, name, idempotencyKey, profile? }`이고 `profile`은 `'default' | 'data-file'`(없으면 `default`)이다. `UploadedFile`은 `sha256?`를 더한다. `data-file` 성공 응답에는 저장한 바이트의 SHA-256(소문자 16진수 64자리)이 반드시 있다. 상한은 프로필별로 `UPLOAD_FILE_MAX_BYTES_BY_PROFILE`(기본 32 MiB, `data-file` 64 MiB)이 정하고 `UPLOAD_FILE_MAX_BYTES`는 기본 프로필의 값이다. 서버는 이 값을 `@ap/contract-schemas`에서 import하며 사본을 두지 않는다.
 - **프로필별 형식.** `default`는 지금처럼 닫힌 MIME 집합에서 선언한 `file.type`을 요구한다. `data-file`은 `.csv .tsv .txt .log .xlsx`(대소문자 무관)만 받고, 선언한 MIME이 비어 있어도 서버가 확장자와 내용으로 형식을 판정한다. 이름은 쓰임이 아니라 능력을 가리킨다(ADR-0052): 큰 표·텍스트 파일을 올리는 다음 메뉴도 같은 프로필을 그대로 쓴다.
