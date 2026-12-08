@@ -321,6 +321,8 @@ export function validateVfIssueCommand(name: VfIssueCommand, input: Params): Fie
 export function handleVfIssueCommand(name: VfIssueCommand, input: Params, actor: RoleId): { data: Params; version: string } {
   const target = issueTarget(input);
   if (!target) return invalid('itemId', 'not_found');
+  // Insert-only like the server: a re-send with the version a conflict returned is refused and never re-points the link.
+  if (issueLinks.has(linkKey(target.requestId, target.itemId))) return invalid('expectedVersion', 'already_linked');
   const issueId = name === 'vfItemCreateIssue'
     ? String(handleIssueAction('validationIssueRegister', { projectId: target.projectId, firstRoundId: target.roundId, title: input.title, body: input.body ?? input.title }, actor, rounds, []).data.id)
     : String(input.issueId).toLowerCase();

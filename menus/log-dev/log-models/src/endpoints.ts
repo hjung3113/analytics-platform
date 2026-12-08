@@ -64,10 +64,13 @@ for (const [name, input] of Object.entries(vfInputs)) actions[name] = defineActi
 });
 /**
  * #3809 d: open a 사람 등록 항목 as the discussion of one VF item, by creating one in the request's Round or linking a
- * visible one of the same project. Versioned on the link's absence: send `expectedVersion: VF_ITEM_UNLINKED`; an item
- * that already has a link answers `conflict` whose version is the linked issue id (`'linked'` when it is not visible).
+ * visible one of the same project. The version is the item's link state: send `expectedVersion: VF_ITEM_UNLINKED`; an item
+ * that already has a link answers `conflict` whose version is the linked issue id (`VF_ITEM_HIDDEN_LINK` when it is not
+ * visible). A re-send with that version is `invalid` (`expectedVersion / already_linked`).
  */
 export const VF_ITEM_UNLINKED = 'unlinked';
+/** The conflict version of a link whose issue the viewer cannot see: the id is never disclosed; re-read `vfReviewItems`. */
+export const VF_ITEM_HIDDEN_LINK = 'linked';
 const vfIssueInputs = {
   vfItemCreateIssue: { input: ['requestId', 'itemId', 'title', 'body'], permission: ISSUE_CONTRIBUTE },
   vfItemLinkIssue: { input: ['requestId', 'itemId', 'issueId'], permission: ISSUE_LINK },

@@ -1,16 +1,16 @@
 // #3809 d: a VF 검토 항목 has no comments of its own; its discussion lives on one linked 사람 등록 항목 (validation issue),
-// opened by an explicit create or link. Both actions are versioned on the link's absence: the client sends
+// opened by an explicit create or link. The version of both actions is the item's link state: the client sends
 // `expectedVersion: 'unlinked'`, and an item that already has a link answers `conflict` with the linked issue id as the
-// version (`'linked'` when the actor cannot see that issue). The rights and visibility follow `validation-issue-actions.ts`.
+// version (`'linked'` when the actor cannot see that issue); a re-send with that version is `invalid` (`already_linked`).
+// The rights and visibility follow `validation-issue-actions.ts`.
 import type { Capability } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
-import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf, type Viewer } from '../log-knowledge/index.js';
-import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { vfRowId } from './domain/vf-human-input.js';
@@ -20,12 +20,13 @@ import {
   insertVfItemIssueLink, lockVfItemIssueLink, readVfItemIssueLink, vfItemIssueTarget,
 } from './repositories/vf-item-issue-links.js';
 import { issueOwner, lockIssueRound, missing } from './repositories/validation-issue-write.js';
+import { fieldErrors as issueFieldErrors, notFound } from './validation-issue-actions.js';
 import { createValidationIssueService } from './validation-issue-service.js';
 
 /** The version of an item with no link; any other version names the existing link. */
-export const VF_ITEM_UNLINKED_VERSION = 'unlinked';
+const UNLINKED_VERSION = 'unlinked';
 /** The version of a link whose issue the actor cannot see: the conflict never discloses that issue's id. */
-export const VF_ITEM_HIDDEN_LINK_VERSION = 'linked';
+const HIDDEN_LINK_VERSION = 'linked';
 
 const target = { requestId: vfRowId, itemId: vfItemIdField };
 const schemas = {
@@ -38,7 +39,6 @@ const rights: Record<Name, { permission: string; capability: Capability }> = {
   vfItemLinkIssue: { permission: 'lifecycle:issue-link', capability: 'lifecycle.issue.link' },
 };
 const fieldErrors = (issues: z.ZodIssue[]) => issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
-const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
 
 export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
   const audit = createAuditService();
@@ -97,11 +97,13 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
         if (!await vfItemIssueTarget(tx, viewer, v)) return null;
         await lockVfItemIssueLink(tx, viewer.workspaceId, v);
         const link = await readVfItemIssueLink(tx, viewer, v);
-        return link ? link.issueId ?? VF_ITEM_HIDDEN_LINK_VERSION : VF_ITEM_UNLINKED_VERSION;
+        return link ? link.issueId ?? HIDDEN_LINK_VERSION : UNLINKED_VERSION;
       },
       async handle(tx, actor, input) {
         const v = parse(input);
         const viewer = viewerOf(actor);
+        // Under the item lock `currentVersion` took: a client that re-sends the version a conflict returned meets the link here.
+        if (await readVfItemIssueLink(tx, viewer, v)) throw new MenuActionInvalidError([{ path: ['expectedVersion'], code: 'already_linked' }]);
         let issueId: string;
         if ('issueId' in v) {
           const found = await visibleTarget(tx, viewer, v);
@@ -115,14 +117,9 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
           // The register path itself: its rules, its locks (project -> Round -> owner access) and its audit row.
           try {
             ({ id: issueId } = await issues.handle(tx, actor, 'create', { projectId, firstRoundId: roundId, title: v.title, body: v.body ?? v.title }));
-          } catch (e) {
-            if (e instanceof HttpError && e.code === 'validation.failed' && e.detail && 'fields' in e.detail) {
-              throw new MenuActionInvalidError(e.detail.fields.map(f => ({ path: f.path.map(String), code: f.code })));
-            }
-            throw e;
-          }
+          } catch (e) { return issueFieldErrors(e); }
         }
-        if (!await allowed(actor, tx)) throw new MenuActionForbiddenError();
+        // The right is judged once more by `authorizeAtCommit` as the last statement; no per-lock re-check here (LLC-12).
         if (!await insertVfItemIssueLink(tx, viewer, { requestId: v.requestId, itemId: v.itemId, issueId })) {
           throw new Error('VF item issue link written outside its item lock');
         }

@@ -67,8 +67,10 @@ async function ownCorrection(tx: Tx, actor: PlatformActor, op: ValidationIssueAc
   }
 }
 
-const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
-function fieldErrors(e: unknown): never {
+/** A storage miss (`not_found.record`): the target is hidden or absent. */
+export const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
+/** Rethrows the storage service's `validation.failed` as the menu action's field errors; anything else as is. */
+export function fieldErrors(e: unknown): never {
   if (e instanceof HttpError && e.code === 'validation.failed' && e.detail && 'fields' in e.detail) {
     throw new MenuActionInvalidError(e.detail.fields.map(f => ({ path: f.path.map(String), code: f.code })));
   }

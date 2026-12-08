@@ -121,8 +121,8 @@ async function issueLinkAdapter() {
     }] },
   });
 }
-const linkCall = (name: string, input: Record<string, unknown>) =>
-  ({ action: `logLifecycle.${name}`, input, context: {}, idempotencyKey: crypto.randomUUID(), expectedVersion: VF_ITEM_UNLINKED });
+const linkCall = (name: string, input: Record<string, unknown>, expectedVersion = VF_ITEM_UNLINKED) =>
+  ({ action: `logLifecycle.${name}`, input, context: {}, idempotencyKey: crypto.randomUUID(), expectedVersion });
 const linkedIssueOf = (input: Record<string, unknown>, itemId = input.itemId) => {
   const request = requests.find(row => row.id === input.requestId)!;
   const review = query({ roundId: request.roundId, requestId: request.id, attemptId: request.attempts[0]!.id, itemId });
@@ -151,6 +151,10 @@ it('creates an issue in the request Round and links it once; a second create or 
     const other = stageValidationIssue({ projectId: request.projectId, roundId: request.roundId }).issueId;
     for (const again of [linkCall('vfItemCreateIssue', input), linkCall('vfItemLinkIssue', { requestId: input.requestId, itemId: input.itemId, issueId: other })]) {
       expect(await adapter.menuAction!(again)).toMatchObject({ outcome: 'conflict', version: issueId, data: null });
+    }
+    // A re-send with the version the conflict returned is refused like the server and never re-points the link.
+    for (const again of [linkCall('vfItemCreateIssue', input, issueId), linkCall('vfItemLinkIssue', { requestId: input.requestId, itemId: input.itemId, issueId: other }, issueId)]) {
+      expect(await adapter.menuAction!(again)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['expectedVersion'], code: 'already_linked' }] });
     }
     expect(linkedIssueOf(input)).toEqual([issueId, issueId]);
   } finally { setRole(previous); }

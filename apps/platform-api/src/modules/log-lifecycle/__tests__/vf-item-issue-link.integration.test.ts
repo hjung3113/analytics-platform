@@ -130,10 +130,10 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
   const links = async (f: Fixture) => (await sql('select item_id, issue_id, linker_actor_id from log_lifecycle.vf_item_issue_link where request_id = $1 order by item_id', [f.requestId])).rows;
   const issuesOf = async (f: Fixture) => (await sql('select id, first_round_id, title, body, reporter_actor_id from log_lifecycle.validation_issue where project_id = $1 order by created_at', [f.projectId])).rows;
 
-  const post = (name: string, input: Record<string, unknown>, headers: Headers = writer.headers, idempotencyKey: string = randomUUID()) =>
-    app.inject({ method: 'POST', url: '/api/v1/menu-action', headers, payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey, expectedVersion: UNLINKED } });
-  async function act(name: string, input: Record<string, unknown>, headers?: Headers) {
-    const res = await post(name, input, headers);
+  const post = (name: string, input: Record<string, unknown>, headers: Headers = writer.headers, expectedVersion = UNLINKED) =>
+    app.inject({ method: 'POST', url: '/api/v1/menu-action', headers, payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey: randomUUID(), expectedVersion } });
+  async function act(name: string, input: Record<string, unknown>, headers?: Headers, expectedVersion?: string) {
+    const res = await post(name, input, headers, expectedVersion);
     expect(res.statusCode, res.body).toBe(200);
     return res.json<ActionAnswer>();
   }
@@ -238,8 +238,15 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     ] as const) {
       expect(await act(name, input, headers)).toMatchObject({ outcome: 'conflict', version: issueId, data: null });
     }
+    // A re-send with the version the conflict returned is refused as invalid, never a 500, and changes nothing.
+    for (const [name, input, headers] of [
+      ['vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title: 'Again' }, writer.headers],
+      ['vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: other }, linker.headers],
+    ] as const) {
+      expect(await act(name, input, headers, issueId)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['expectedVersion'], code: 'already_linked' }], data: null });
+    }
     expect((await issuesOf(f)).map(r => r.id)).toEqual([issueId, other]);
-    expect(await links(f)).toHaveLength(1);
+    expect(await links(f)).toEqual([{ item_id: 'item-1', issue_id: issueId, linker_actor_id: writer.id }]);
 
     const withBody = await act('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-2', title: 'Second', body: 'Synthetic details' });
     expect(withBody.outcome).toBe('ok');
@@ -281,7 +288,7 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     const second = await seedSecondWorkspace(migrate);
     const foreign = await fixture(['item-1'], second.workspaceId, second.adminActorId);
     const foreignWorkspace = await issue(foreign, foreign.roundId, second.adminActorId);
-    const { issueId: hidden } = await hiddenIssue(f, [linker]);
+    const { issueId: hidden } = await hiddenIssue(f, [linker, writer]);
     const missing = async (name: string, input: Record<string, unknown>, headers: Headers) => {
       const res = await post(name, input, headers);
       expect(res.statusCode, res.body).toBe(404);
@@ -293,6 +300,8 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
       expect(await missing('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId }, linker.headers)).toEqual(unknown);
     }
     expect(await missing('vfItemLinkIssue', { requestId: f.requestId, itemId: 'no-such-item', issueId: hidden }, linker.headers)).toEqual(unknown);
+    // Without the link right, a hidden issue is still missing, not forbidden: the target is judged before the capability.
+    expect(await missing('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: hidden }, writer.headers)).toEqual(unknown);
     expect(await missing('vfItemCreateIssue', { requestId: f.requestId, itemId: 'no-such-item', title: 'x' }, writer.headers)).toEqual(unknown);
     expect(await missing('vfItemCreateIssue', { requestId: foreign.requestId, itemId: 'item-1', title: 'x' }, writer.headers)).toEqual(unknown);
     // Positive pair: a linker who may see that issue links it, so the refusal above is the visibility, not the id.
@@ -314,6 +323,8 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     const { token, item } = issued.json<{ token: string; item: { id: string } }>();
     tokens.push(item.id);
     expect((await act('vfItemCreateIssue', create, { authorization: `Bearer ${token}` })).outcome).toBe('forbidden');
+    // A token is refused before any statement, so it never learns whether a target exists.
+    expect((await act('vfItemCreateIssue', { ...create, itemId: 'no-such-item' }, { authorization: `Bearer ${token}` })).outcome).toBe('forbidden');
     expect(await issuesOf(f)).toHaveLength(1);
     expect(await links(f)).toEqual([]);
   });
