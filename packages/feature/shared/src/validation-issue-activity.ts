@@ -1,5 +1,5 @@
 import type { VALIDATION_ISSUE_STATES } from './audit/log-lifecycle.js';
-import type { RowReferenceRead } from '@ap/contracts';
+import type { RowReferenceRead } from './row-reference.js';
 import type { TipTapDoc } from './vocs/create-request.js';
 
 export const VALIDATION_ISSUE_ACTIVITY_CATEGORIES = ['comment', 'history', 'attachment'] as const;

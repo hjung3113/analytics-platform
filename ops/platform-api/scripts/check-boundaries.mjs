@@ -16,8 +16,7 @@
 //      src/test-support also MUST NOT import owner symbols from db/schema/core.
 //  11. Source outside tests (apps/*, packages/*) MUST NOT import a platform package `@ap/*` other than
 //      `@ap/ui`, own feature identities, and core-server-only `@ap/contract-schemas` (ADR-0097). Tests (__tests__/, tests/, test-support/, *.test.*) may import
-//      `@ap/contracts`, `@ap/server-conformance` and `@ap/http-adapter` as devDependencies. Server and feature-shared
-//      may also import `@ap/contracts` types in production source; the imports are erased.
+//      `@ap/contracts`, `@ap/server-conformance` and `@ap/http-adapter` as devDependencies.
 //      The manifests say the same: no feature manifest (ops, apps/*, packages/*) lists an `@ap/*` package
 //      outside these runtime allowances under dependencies, peerDependencies or optionalDependencies.
 //      One lint-only exception (#1102): the exact root `eslint.config.js` of a package whose lint runs on ESLint may import
@@ -112,7 +111,7 @@ const RULES = [
   ...[FEATURE_BACKEND, FEATURE_FRONTEND, FEATURE_SHARED, FEATURE_OPS].map((scope) => ({
     scope,
     kind: 'platform-package-imports',
-    msg: 'Feature source permits @ap/ui, core-server @ap/contract-schemas and server/shared type-only @ap/contracts (ADR-0097)',
+    msg: 'Feature source may import only @ap/ui from the platform; core-server also permits @ap/contract-schemas; other SDK packages remain test-only (ADR-0097)',
   })),
 ];
 
@@ -416,10 +415,8 @@ for (const rule of RULES) {
     if (rule.kind === 'platform-package-imports') {
       if (isTestPath(file)) continue;
       const isLintConfig = LINT_CONFIG_FILES.has(file);
-      for (const { specifier, line, typeOnly } of collectImportSpecifiers(file, content)) {
+      for (const { specifier, line } of collectImportSpecifiers(file, content)) {
         if (isLintConfig && specifier === LINT_CONFIG_PACKAGE) continue;
-        // The server and feature-shared cite the same SDK DTO as menus, with no SDK runtime link.
-        if (typeOnly && specifier === '@ap/contracts' && [FEATURE_BACKEND, FEATURE_SHARED].includes(rule.scope)) continue;
         if (
           /^@ap\//.test(specifier) &&
           !isFeaturePackage(specifier) &&

@@ -1,4 +1,4 @@
-import type { RowReference, RowReferenceRead } from '@ap/contracts';
+import type { RowReference, RowReferenceRead } from './row-reference.js';
 import type { TipTapDoc } from './vocs/create-request.js';
 
 export interface KnowledgeItemCommentInput {

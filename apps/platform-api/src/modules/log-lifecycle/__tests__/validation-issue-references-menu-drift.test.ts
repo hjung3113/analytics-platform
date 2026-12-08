@@ -1,16 +1,14 @@
 import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
-import { type RowReference, type RowReferenceRead, ROW_REFERENCE_LIMITS } from '@ap/contracts';
+import { type RowReference, type RowReferenceRead, ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
 import { describe, expect, it } from 'vitest';
 
 import type { RowReference as MenuRowReference, RowReferenceRead as MenuRowReferenceRead } from '@ap/contracts';
 import { ROW_REFERENCE_RULES, rowReferenceShapeErrors } from '../../../../../../menus/log-dev/log-models/src/mock/row-references.js';
 import { parseValidationIssueInput } from '../domain/validation-issue-input.js';
 
-// #3807 d: the log-models menu keeps hand copies of the row citation types and of the mock's citation rules (menus
-// cannot import the server, feature packages or contract-schemas). The types are held by a compile-time identity
-// (typechecked by tsconfig.platform-tests.json), the rule constants by value, and the mock's shape check by running it
-// beside the server rule over one table. This file is outside tsconfig.json for the same reason as
-// log-knowledge/__tests__/catalog-menu-drift.test.ts (it imports a menu).
+// The log-models menu uses the SDK citation types. Compare them with the server leaf at compile time,
+// and compare the mock rule with the server rule over one table at runtime. This menu import is
+// typechecked by tsconfig.platform-tests.json.
 
 type Identical<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertIdentical = <A, B>(_ok: Identical<A, B>) => undefined;
