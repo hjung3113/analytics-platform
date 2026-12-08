@@ -1,6 +1,6 @@
 import { catalogMessages, itemBadgeMessages, itemMessages } from '../../messages';
 import { useState } from 'react';
-import { useI18n, useMenuAction, usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { StatusChangeControl, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { FormField, Textarea } from '@ap/ui';
 import { ITEM_LIMITS, PROCESSING_STATES, VERIFICATION_STATES, itemAssess, type AssessmentDimension, type ItemDetail } from '../../endpoints';
@@ -20,14 +20,14 @@ type Unwritten = 'changed' | 'waiting';
 const UNWRITTEN_TEXT = { changed: itemMessages.assessConflict, waiting: itemMessages.assessWaitLatest } as const;
 
 /**
- * The rationale of one assessment choice: required, at most `ITEM_LIMITS.rationale` code points; typed text holds the address.
+ * The rationale of one assessment choice: required, at most `ITEM_LIMITS.rationale` code points. The control's `confirmDiscard` holds the
+ * address while a choice is made, so the typed text is guarded there.
  * `refusal` is the error code of the last refused send: the control only flags the field (its string clears on edit), and the text
  * follows the current language, so a language switch relabels it without another write.
  */
 function AssessFields({ api, refusal }: { api: StatusChangeFields; refusal: string | null }) {
   const { lang, tx } = useI18n();
   const value = api.values[RATIONALE] ?? '';
-  useUnsavedGuard(value !== '', { leaves: 'address' });
   const error = api.errors[RATIONALE] ? itemErrorText(refusal ?? '', lang) : undefined;
   return <FormField label={tx(itemMessages.reason)} required error={error} hint={tx(itemMessages.rationaleHint(ITEM_LIMITS.rationale))}>
     {control => <Textarea {...control} value={value} disabled={api.disabled} onChange={event => api.setValue(RATIONALE, event.target.value)} />}
@@ -37,7 +37,7 @@ function AssessFields({ api, refusal }: { api: StatusChangeFields; refusal: stri
 /**
  * 판단 변경 of one axis (#1197 s3b, #3808): the states other than the current one, each with the rationale field, written with the shown
  * Item version. `reloading`: the shown version is not confirmed current (re-read pending or failed), so a send waits unwritten.
- * `autoOpen` opens the control at mount (the old `drawer=assess` link); closing a typed draft asks first.
+ * `autoOpen` opens the control at mount (the old `drawer=assess` link); closing a typed draft or leaving the address asks first.
  */
 export function AssessControl({ axis, item, disabledReason, reloading, onConflict, autoOpen = false }: {
   axis: AssessmentDimension; item: ItemDetail['item']; disabledReason: string | undefined; reloading: boolean; onConflict: () => void; autoOpen?: boolean;
