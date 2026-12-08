@@ -7,12 +7,14 @@ import { DetailDrawer, type DetailDrawerRegions } from '../DetailDrawer';
 
 /**
  * jsdom keeps any `scrollTop` it is given. These tests model the browser: each scroll area has a room (scrollHeight − clientHeight) set by
- * what it shows, a write is clamped to it, and a stand-in that shrinks the room clamps the offset already held (`layout`).
+ * what it shows, a write is clamped to it, and a stand-in that shrinks the room clamps the offset already held (`layout`). An area under
+ * `[hidden]` has no box, so no room.
  */
 type Rooms = { main: number; properties: number };
 let rooms: Rooms = { main: 0, properties: 0 };
 const offsets = new Map<Element, number>();
 const roomOf = (element: Element) => {
+  if (element.closest('[hidden]')) return 0;
   if (element.hasAttribute('data-detail-main-scroll')) return rooms.main;
   if (element.getAttribute('data-detail-region') === 'properties') return rooms.properties;
   return 0;
@@ -98,14 +100,16 @@ it('stops following once the content moves focus inside (the content chose what 
   expect(main().scrollTop).toBe(200);
 });
 
-it('gives the properties column its own place back when it is drawn again after the reading pass', () => {
+it('gives the properties column its own place back when it is shown again after the reading pass', () => {
   const { rerender } = render(<Fixture regions={content()} />);
   layout({ main: 900, properties: 500 });
   scroll(properties(), 300);
   scroll(main(), 100);
   rerender(<Fixture regions={standIn(true)} />);
-  expect(document.querySelector('[data-detail-region="properties"]')).toBeNull();
+  // Kept behind the stand-in (hidden), it has no room meanwhile and loses its offset, as in a browser.
+  expect(properties().closest('[hidden]')).not.toBeNull();
   layout({ main: 0 });
+  expect(properties().scrollTop).toBe(0);
   scroll(main());
   layout({ main: 900 });
   rerender(<Fixture regions={content()} />);

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import { useVisibleAreaHeight } from '../visibleArea';
@@ -14,11 +14,38 @@ export interface DetailDrawerRegions {
    */
   navigation?: (scrollRoot: RefObject<HTMLElement | null>) => ReactNode;
   /**
-   * True while the declared regions stand in for a detail that is being read (again): a loading state in place of the content. The drawer
-   * keeps the reader's scroll offsets from before (the body and activity scroll, and the properties column's own scroll at two columns) and
-   * puts them back, clamped to the room the new content has, when this turns false. Omitted or false: scroll behaves as before.
+   * True while the detail is being read (again) and the declared regions stand in for it, such as a loading state. The drawer shows the
+   * stand-in and keeps the regions it last drew outside a reading pass mounted behind it, hidden and inert: their local state, typed input
+   * and writes in flight survive, and `useDetailReading()` is true inside them. They are the elements of that last render: their
+   * components keep their own state and context but get no new props until the pass ends. When this turns false the regions declared
+   * then take their place, so a refusal, failure or not-found declared at that point replaces them and nothing of the earlier answer
+   * stays. The reader's scroll offsets from before (the body and activity scroll, and the properties column's own scroll at two columns)
+   * are put back, clamped to the room the new content has. Before a first answer there is nothing to keep, and the stand-in shows alone.
+   * Omitted or false: the declared regions replace the drawn ones and scroll behaves as before.
    */
   reading?: boolean;
+}
+
+const DetailReadingContext = createContext(false);
+
+/**
+ * True while the drawer keeps the detail regions around the caller behind a `reading` pass: mounted, but hidden and inert, so the browser
+ * has moved focus out of them. Content whose own state learned an answer meanwhile (a write it owns) and that would move focus does it when
+ * this turns false. False outside detail regions and outside a pass.
+ */
+export function useDetailReading(): boolean {
+  return useContext(DetailReadingContext);
+}
+
+/**
+ * The regions to keep behind a reading pass: those last drawn outside one, while a pass runs; `null` outside a pass and in a pass that
+ * started before any answer. State rather than a ref, because the render that starts the pass reads it.
+ */
+function useHeldRegions(regions: DetailDrawerRegions): DetailDrawerRegions | null {
+  const reading = regions.reading === true;
+  const [drawn, setDrawn] = useState<DetailDrawerRegions | null>(reading ? null : regions);
+  if (!reading && drawn !== regions) setDrawn(regions);
+  return reading ? drawn : null;
 }
 
 /**
@@ -71,6 +98,7 @@ export function DetailRegions({ regions }: DetailRegionsProps) {
 export function DrawerRegions({ regions }: { regions: DetailDrawerRegions }) {
   const { t } = useI18n();
   const scrollRoot = useRef<HTMLDivElement | null>(null);
+  const held = useHeldRegions(regions);
   // No token covers size containment or a 100cqh cap: properties use this scrollport's height, not the viewport's.
   return <>
     {regions.navigation && <DeclaredNavigation render={regions.navigation} scrollRoot={scrollRoot} />}
@@ -78,7 +106,11 @@ export function DrawerRegions({ regions }: { regions: DetailDrawerRegions }) {
     <div ref={scrollRoot} role="region" aria-label={t('detailBodyActivity')} tabIndex={0} data-detail-main-scroll
       className="h-full scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0">
       <ReadingScrollKeeper scrollRoot={scrollRoot} reading={regions.reading === true} />
-      <RegionGrid regions={regions} classes={REGION_CLASSES.drawer} />
+      {/* The stand-in in front of the kept regions. The kept grid holds one place in both states, so it never remounts. */}
+      {held && <RegionGrid regions={regions} classes={REGION_CLASSES.drawer} />}
+      <DetailReadingContext.Provider value={held !== null}>
+        <RegionGrid regions={held ?? regions} classes={REGION_CLASSES.drawer} held={held !== null} />
+      </DetailReadingContext.Provider>
     </div>
     </div>
   </>;
@@ -201,11 +233,15 @@ function ReadingScrollKeeper({ scrollRoot, reading }: { scrollRoot: RefObject<HT
   return null;
 }
 
-/** `propertiesHeight`: the page form's measured cap for the sticky properties column; the drawer caps it in CSS (100cqh). */
-function RegionGrid({ regions, classes, propertiesHeight = null }: { regions: Omit<DetailDrawerRegions, 'navigation'>; classes: RegionClasses; propertiesHeight?: number | null }) {
+/**
+ * `propertiesHeight`: the page form's measured cap for the sticky properties column; the drawer caps it in CSS (100cqh). `held`: regions
+ * kept behind a reading pass: out of sight, the accessibility tree and the tab order. `hidden` also drops their room, so the scroll room is
+ * the stand-in's.
+ */
+function RegionGrid({ regions, classes, propertiesHeight = null, held = false }: { regions: Omit<DetailDrawerRegions, 'navigation'>; classes: RegionClasses; propertiesHeight?: number | null; held?: boolean }) {
   const { t } = useI18n();
   const hasProperties = declared(regions.properties);
-  return <div data-detail-regions className={cn(classes.grid, hasProperties && TWO_COLUMNS)}>
+  return <div data-detail-regions hidden={held || undefined} inert={held || undefined} className={cn(classes.grid, hasProperties && TWO_COLUMNS)}>
     <section aria-label={t('detailBody')} data-detail-region="body" className={classes.body}>{regions.body}</section>
     {hasProperties && <section role="region" aria-label={t('detailProperties')} tabIndex={0} data-detail-region="properties"
       style={propertiesHeight === null ? undefined : { '--detail-properties-height': `${propertiesHeight}px` } as CSSProperties}
