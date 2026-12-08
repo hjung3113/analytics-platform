@@ -72,7 +72,7 @@
 - **D9** 집계 단위는 패널마다 선언한다: 설비 × Module 셀(`matrixStat`), Motion 통계(`motionStat`), 회차(`run`), 일별(`dailyStat`), 설비 × 일(`equipmentDay`), 감사 이벤트(`auditEvent`), 단계 원본 행(`rootAggregate`).
   - 이유: 같은 화면이 다섯 가지 단위의 질문(Q2–Q7)에 답한다.
   - 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
-- **D10** 서버는 Motion 평균과 HTM 판정을 계산하고, Motion 평균의 합을 Module 값으로 낸다. 기존 차트의 히트맵은 Motion 드릴 전에는 체크한 Motion 값의 합을, Motion으로 드릴한 뒤에는 그 Motion의 서버 값만 표시하고, 깊이 1에서는 그 합의 Module 타입별 평균을 설비마다 표시한다. «종류로 만들기»의 Module·Motion 지표에는 `reaggregation: 'none'`을 선언해 서버 값을 설비·일·Motion에 걸쳐 재집계하지 않는다.
+- **D10** 서버는 Motion 평균과 HTM 판정을 계산하고, Motion 평균의 합을 Module 값으로 낸다. 기존 차트의 히트맵은 Motion 드릴 전에는 체크한 Motion 값의 합을, Motion으로 드릴한 뒤에는 그 Motion의 서버 값만 표시한다. 깊이 1의 차트는 그 합의 Module 타입별 평균을 설비마다 표시한다. «종류로 만들기»의 Module·Motion 지표에는 `reaggregation: 'none'`을 선언해 서버 값을 설비·일·Motion에 걸쳐 재집계하지 않는다.
   - 이유: 판정 키(Maker + Model + PPID + Recipe + Module + Motion)를 서버만 안다.
   - 제안: 판정 계약 #1794, `newPanelData.ts`의 `heatmapValues`, `stepped.ts`의 `chartRows`, `chartFields`의 `reaggregation: 'none'`(#2761)
 - **D11** 산점도는 표본이고 `shown`/`total`을 함께 낸다. 일별 평균과 분포 구간은 표본 전 전체 모집단에서 서버가 계산한다.
