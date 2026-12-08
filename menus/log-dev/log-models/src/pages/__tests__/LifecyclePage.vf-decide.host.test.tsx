@@ -610,8 +610,10 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     let mode: 'answer' | 'hold' = 'answer';
     const held: ((response: ApiResponse<never>) => void)[] = [];
     const failed = { outcome: 'unknown', data: null, assessments: [], trust: null, correlationId: 'read-timeout', message: 'timeout' } as unknown as ApiResponse<never>;
+    const savedDecision = { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 1 } as const;
+    // The server's history always holds the current decision, with its reason, newest first.
     const current = () => saved
-      ? detail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 1 }, reason: '저장한 사유' })
+      ? detail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: savedDecision, reason: '저장한 사유', decisions: [{ ...savedDecision, reason: '저장한 사유' }] })
       : detail('VF-002');
     mountRound(
       `&request=${ID}&attempt=${ID}&vfItem=VF-002`,

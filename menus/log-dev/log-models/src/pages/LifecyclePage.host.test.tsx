@@ -1581,7 +1581,7 @@ it('re-reads VF detail on reopen and removes decision reasons when access is den
     if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
     if (!q.params.itemId) return ok({ ...body, selected: null });
     if (revoked) return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never>;
-    return ok({ ...body, selected: { ...row, reason, evidenceRefs: [], ruleResultIds: [], decisions: [] } });
+    return ok({ ...body, selected: { ...row, reason, evidenceRefs: [], ruleResultIds: [], decisions: [{ ...decision, reason }] } });
   });
   await waitFor(() => expect(button('VF-001')).toBeTruthy());
   click(button('VF-001'));

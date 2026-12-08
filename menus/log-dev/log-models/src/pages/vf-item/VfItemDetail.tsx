@@ -1,5 +1,5 @@
 import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
-import { useI18n, usePlatform, useTimeNotation } from '@ap/kernel';
+import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, Callout, FieldList, FieldRow } from '@ap/ui';
 import { CircleAlert } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -85,8 +85,6 @@ const own = <T,>(table: Readonly<Record<string, T>>, key: string | undefined): T
 /** The properties: kind, decidability, current (or kept previous) decision, apply state, Round · attempt, 사람 등록 항목. */
 function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDetail; roundSeq: number; attemptNo: number | undefined; issueLink: ReactNode }) {
   const { tx } = useI18n();
-  const time = useTimeNotation();
-  const decision = item.currentDecision ?? item.previousDecision;
   const reviewState = own(vfItemText.reviewState, item.reviewState);
   const applyState = own(vfItemText.applyStates, item.applyState);
   return <section className="grid gap-2">
@@ -95,11 +93,8 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
       <FieldRow layout="property" label={tx(vfText.kind)}>{tx(vfText.kindLabel[item.itemKind])}</FieldRow>
       <FieldRow layout="property" label={tx(vfItemText.decidability)}>{reviewState ? tx(reviewState) : '—'}</FieldRow>
       <FieldRow layout="property" label={tx(item.previousDecision ? vfText.previousDecision : vfText.decision)}>
-        <div className="grid min-w-0 gap-1">
-          <VfDecisionBadges item={item} />
-          {decision ? <span className="t-caption">{decision.actor.displayName || '—'} · <time dateTime={decision.recordedAt}>{time.summary(decision.recordedAt)}</time></span> : null}
-          {decision && item.reason ? <p className="whitespace-pre-wrap break-words">{item.reason}</p> : null}
-        </div>
+        {/* One value per property (owner rule): who, when and why are the activity's decision entry. */}
+        <VfDecisionBadges item={item} />
       </FieldRow>
       <FieldRow layout="property" label={tx(vfItemText.applyState)}>{applyState ? tx(applyState) : '—'}</FieldRow>
       <FieldRow layout="property" label={tx(vfItemText.roundAttempt)}>{tx(vfText.drawerSubtitle(roundSeq, attemptNo))}</FieldRow>

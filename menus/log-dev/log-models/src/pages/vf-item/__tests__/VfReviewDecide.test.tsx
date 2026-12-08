@@ -207,6 +207,7 @@ describe('VF item decisions (#3426 part b)', () => {
     const decidedDetail = makeDetail('VF-001', {
       pending: false, waitingReason: null, decisionVersion: 1,
       currentDecision: decision('confirm', '검토자 A', 1), reason: '기존 확인 사유',
+      decisions: [{ ...decision('confirm', '검토자 A', 1), reason: '기존 확인 사유' }],
     });
     setup({
       sessionGeneration: 'gen-edit',
@@ -771,10 +772,14 @@ describe('VF item decisions — review 4 (#3426 part b: generation action slot, 
     let calls = 0;
     const landedVersion = sends;
     const recheck = vi.fn(async (): Promise<WriteResult> => rightLost ? forbiddenWrite : okWrite({ decisionVersion: landedVersion, replayed: true }));
+    // The server's history holds every decision newest first: the other reviewer's reject lands before mine on a re-record.
+    const theirs = { ...decision('reject', '박검토', 1), reason: '먼저 거절함' };
+    const mine = { ...decision('confirm', '나검토', landedVersion), reason: '내 확인 사유' };
+    const landedHistory = origin === 'conflict re-record' ? [mine, theirs] : [mine];
     const current = () => {
       if (phase === 'initial') return makeDetail('VF-002');
-      if (phase === 'conflict') return makeDetail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: decision('reject', '박검토', 1), reason: '먼저 거절함' });
-      return makeDetail('VF-002', { pending: false, waitingReason: null, decisionVersion: landedVersion, currentDecision: decision('confirm', '나검토', landedVersion), reason: '내 확인 사유' });
+      if (phase === 'conflict') return makeDetail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: decision('reject', '박검토', 1), reason: '먼저 거절함', decisions: [theirs] });
+      return makeDetail('VF-002', { pending: false, waitingReason: null, decisionVersion: landedVersion, currentDecision: decision('confirm', '나검토', landedVersion), reason: '내 확인 사유', decisions: landedHistory });
     };
     const { itemDecide } = setup({
       sessionGeneration: `gen-r4-c8-${sends}`,
