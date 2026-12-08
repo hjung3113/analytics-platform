@@ -516,7 +516,11 @@ describe('request-body budgets of the upload routes (#3807 rq12 Q49)', () => {
     try {
       for (const url of ['/api/v1/platform/files', '/api/v1/platform/files/data-file']) {
         // No session: refused with 401 before any body is read; the route's `onRequest` already saw its config.
-        expect((await app.inject({ method: 'POST', url })).statusCode).toBe(401);
+        const response = await app.inject({ method: 'POST', url });
+        expect(response.statusCode).toBe(401);
+        expect(response.headers['location']).toBeUndefined();
+        expect(response.headers['content-type']).toMatch(/^application\/json\b/);
+        expect(response.json()).toMatchObject({ code: 'auth.session_invalid' });
       }
       expect(declared.get('/api/v1/platform/files')).toBeUndefined();
       expect(declared.get('/api/v1/platform/files/data-file')).toBe(DATA_FILE_BODY_TIMEOUT_MS);
