@@ -15,7 +15,15 @@ export function DatasetsScreen(props: ScreenProps) {
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState('active');
   const [sort, setSort] = useState('updatedAt');
-  const query = props.api.useRead<Page<Dataset>>('datasets', { q: q || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: status === 'all' ? [] : [{ id: 'status', op: 'in', value: [status] }] });
+  const searchTerm = q.trim();
+  const query = props.api.useRead<Page<Dataset>>('datasets', { q: searchTerm || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: status === 'all' ? [] : [{ id: 'status', op: 'in', value: [status] }] });
+  const ready = query.status === 'done' ? query.data : null;
+  // The default Active view can be empty even when archived datasets exist.
+  const checkAllStates = status === 'active' && !searchTerm && ready?.total === 0;
+  const allStates = props.api.useRead<Pick<Page<Dataset>, 'total'>>('datasets', FIRST_USE_CHECK, checkAllStates);
+  const unfilteredTotal = status === 'all' ? ready?.total : allStates.data?.total;
+  const showFirstUse = !searchTerm && (status === 'all' || (checkAllStates && allStates.status === 'done')) && unfilteredTotal === 0;
+  const loading = query.status === 'loading' || (checkAllStates && allStates.status === 'loading');
   const searchInput = <SearchInput className="min-w-0 flex-1" value={q} size="toolbar" onValueChange={v => { setQ(v.slice(0, 200)); setPage(0); }} placeholder={tx(m.searchPlaceholder)} aria-label={tx(m.searchDatasets)} />;
   const choices = <>
     <Choice filter label={tx(m.stateFilter)} value={status} onChange={v => { setStatus(v); setPage(0); }} options={['active', 'archived', 'all'].map(v => [v, v === 'active' ? tx(m.state.active) : v === 'archived' ? tx(m.state.archived) : tx(m.allStates)])} />
@@ -25,7 +33,6 @@ export function DatasetsScreen(props: ScreenProps) {
   // they left the Korean search field 0px wide (#3764).
   const search = searchInput;
   const pageControls = choices;
-  const ready = query.status === 'done' ? query.data : null;
   const none = tx(m.none);
   const anyModel = tx(m.anyModel);
   const table = (data: Page<Dataset>, loading = false, failed = false) => props.ui.table({ title: tx(m.listTitle), rows: data.rows, loading, filterKey: JSON.stringify([q, page, status, sort]), search, pageControls, summary: loading ? tx(m.loading) : failed ? tx(m.couldNotLoad) : pageSummary(data.total, page, lang), preferenceKey: 'log-datasets-list', fill: true, pagination: <Pager showCount={false} page={page} total={data.total} onChange={setPage} />, rowAction: { label: r => tx(m.openName(r.name)), open: r => props.navigate(r.id) }, columns: [
@@ -36,8 +43,19 @@ export function DatasetsScreen(props: ScreenProps) {
     { id: 'owner', header: tx(m.colOwner), size: 100, sortable: false, cell: r => r.owner.displayName || tx(m.nameUnavailable), exportValue: r => r.owner.displayName },
     { id: 'updatedAt', header: tx(m.colUpdated), size: 170, sortable: false, cell: r => <FeatureTimestamp at={r.updatedAt} notation="list" />, exportValue: r => format.list(r.updatedAt) },
   ] });
-  const filtered = !!q || status !== 'active';
-  return props.ui.page({ children: <div className="flex min-h-0 flex-1 flex-col gap-3 break-keep"><p className="text-xs text-text-muted">{tx(m.listIntro)}</p>{ready && ready.rows.length === 0 ? <section role="status" className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4"><h3 className="text-sm font-semibold">{tx(filtered ? m.noMatchTitle : m.noneRegisteredTitle)}</h3><p className="mt-2 text-sm text-text-secondary">{tx(filtered ? m.noMatchBody : m.noneRegisteredBody)}</p></section> : null}{query.status === 'error' || (query.status === 'done' && !query.data) ? <ReadView query={query}>{() => null}</ReadView> : null}{table(ready ?? EMPTY_PAGE, query.status === 'loading', !ready && query.status !== 'loading')}</div> });
+  return props.ui.page({
+    children: <div className="flex min-h-0 flex-1 flex-col gap-3 break-keep">
+      <p className="text-xs text-text-muted">{tx(m.listIntro)}</p>
+      {query.status === 'error' || (query.status === 'done' && !query.data) ? <ReadView query={query}>{() => null}</ReadView> : null}
+      {showFirstUse ? (
+        <section role="status" className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4">
+          <h3 className="text-sm font-semibold">{tx(m.noneRegisteredTitle)}</h3>
+          <p className="mt-2 text-sm text-text-secondary">{tx(m.noneRegisteredBody)}</p>
+        </section>
+      ) : table(ready ?? EMPTY_PAGE, loading, !ready && !loading)}
+    </div>,
+  });
 }
 
+const FIRST_USE_CHECK = { q: null, page: 0, pageSize: 1, filters: [] };
 const EMPTY_PAGE: Page<Dataset> = { rows: [], total: 0 };

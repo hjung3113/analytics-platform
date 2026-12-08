@@ -25,8 +25,6 @@ export const datasetMessages = {
   none: { ko: '없음', en: 'None' },
   anyModel: { ko: '모델 무관', en: 'Any model' },
   nameUnavailable: { ko: '이름 확인 불가', en: 'Name unavailable' },
-  noMatchTitle: { ko: '조건에 맞는 테스트 데이터셋이 없습니다.', en: 'No Test dataset matches the conditions.' },
-  noMatchBody: { ko: '검색어나 상태 필터를 변경해 주세요.', en: 'Change the search term or state filter.' },
   noneRegisteredTitle: { ko: '등록된 테스트 데이터셋이 없습니다.', en: 'No registered Test dataset.' },
   noneRegisteredBody: { ko: '이 Workspace에는 아직 테스트 데이터셋이 등록되지 않았습니다. 샘플 목록과 기대 결과를 준비한 뒤 등록하세요.', en: 'No Test dataset is registered in this Workspace yet. Prepare a sample list and expectations, then register it.' },
   pageSummary: (total: number, page: number, pages: number): HostText => ({ ko: `${total}건 · ${page}/${pages} 페이지`, en: `${total} ${countedNoun(total, 'item')} · page ${page}/${pages}` }),

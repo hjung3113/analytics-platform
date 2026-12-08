@@ -38,6 +38,50 @@ describe('log dataset captured states', () => {
     expect(screen.getByText('등록된 테스트 데이터셋이 없습니다.')).toBeVisible();
     expect(screen.getByText(/샘플 목록과 기대 결과를 준비한 뒤/)).toBeVisible();
   });
+  describe('list empty placement', () => {
+    const firstUse = '등록된 테스트 데이터셋이 없습니다.';
+    const tableEmpty = '조건에 맞는 결과가 없습니다';
+    const headNoMatch = '조건에 맞는 테스트 데이터셋이 없습니다.';
+
+    function renderDatasetList({ archivedOnly = false, populated = false } = {}) {
+      const p = props();
+      p.api.useRead = <T,>(_name: string, params: Params, enabled = true) => {
+        const status = (params.filters as { value: string[] }[])[0]?.value[0];
+        const rows: Dataset[] = [];
+        if (archivedOnly && !status && !params.q) rows.push({ ...dataset, status: 'archived' });
+        if (populated && status === 'active' && !params.q) rows.push(dataset);
+        return { status: 'done', data: enabled ? { rows, total: rows.length } as T : null, retry: vi.fn() };
+      };
+      p.ui = {
+        ...ui,
+        table: parts => <>{ui.table(parts)}{!parts.loading && parts.rows.length === 0 && <p>{tableEmpty}</p>}</>,
+      };
+      render(<DatasetsScreen {...p} />);
+    }
+
+    it('shows the first-use card once when there are no datasets', () => {
+      renderDatasetList();
+      expect(screen.getAllByText(firstUse)).toHaveLength(1);
+      expect(screen.queryByText(tableEmpty)).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['search', async () => userEvent.setup().type(screen.getByRole('searchbox', { name: '데이터셋 검색' }), '없는 데이터셋')],
+      ['status filter', async () => choose('상태', '보관')],
+    ])('shows only the table empty when a %s returns no datasets', async (_condition, apply) => {
+      renderDatasetList({ populated: true });
+      await apply();
+      expect(screen.getAllByText(tableEmpty)).toHaveLength(1);
+      expect(screen.queryByText(firstUse)).not.toBeInTheDocument();
+      expect(screen.queryByText(headNoMatch)).not.toBeInTheDocument();
+    });
+
+    it('shows the table empty in the default view when all datasets are archived', () => {
+      renderDatasetList({ archivedOnly: true });
+      expect(screen.getAllByText(tableEmpty)).toHaveLength(1);
+      expect(screen.queryByText(firstUse)).not.toBeInTheDocument();
+    });
+  });
   it.each(['loading', 'error', 'denied'] as const)('shows %s separately from a successful empty list', state => {
     const p = props(); p.api.useRead = () => ({ status: state === 'loading' ? 'loading' : 'error', denied: state === 'denied', data: null, retry: vi.fn() });
     render(<DatasetsScreen {...p} />);
