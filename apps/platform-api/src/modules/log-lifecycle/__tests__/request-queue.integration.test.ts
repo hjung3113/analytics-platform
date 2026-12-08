@@ -974,6 +974,19 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect((await post(workerA, `/requests/${request.id}/heartbeat`, { attemptNo: 1 })).statusCode).toBe(200);
     });
 
+    it('refuses a fail reason whose secret only matches before control characters are dropped, and stores nothing', async () => {
+      const round = await makeRound();
+      const request = await makeRequest(round.roundId);
+      await claim();
+      const before = await requestRow(request.id);
+      const res = await post(workerA, `/requests/${request.id}/fail`, { attemptNo: 1, reason: 'Bearer\rabcdefghijklmnopqrstuvwxyz123456' });
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().detail.fields.map((f: { path: (string | number)[]; code: string }) => `${f.path.join('.')}:${f.code}`)).toContain('reason:secret_detected');
+      expect(res.body).not.toContain('abcdefghijklmnopqrstuvwxyz123456');
+      expect((await attempts(request.id))[0]).toMatchObject({ outcome: 'running', worker_summary: null });
+      expect(await requestRow(request.id)).toMatchObject({ state: 'claimed', row_version: before.row_version });
+    });
+
     it('refuses a token-looking rule id: 422, no rows, lease untouched, the token string nowhere', async () => {
       const round = await makeRound();
       const request = await makeRequest(round.roundId);

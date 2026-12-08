@@ -66,7 +66,16 @@ export const looksSecret = (text: string): boolean => SECRET_PATTERNS.some((p) =
 const CONTROL_ANY = /[\u0000-\u001f\u007f-\u009f]/g;
 // eslint-disable-next-line no-control-regex -- excerpts keep tab and line feed
 const CONTROL_KEEP_WS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
-const oneLine = (s: string): string => s.replace(CONTROL_ANY, '').trim();
+export const oneLine = (s: string): string => s.replace(CONTROL_ANY, '').trim();
+/**
+ * Worker text with control characters removed by `clean` (one line by default), and whether it holds a secret as sent or
+ * as cleaned: removing a control character can split a pattern (`Bearer\r<token>` matches only as sent) or join one
+ * (`ap_…\u0000…` only after).
+ */
+export function cleanText(raw: string, clean: (s: string) => string = oneLine): { text: string; secret: boolean } {
+  const text = clean(raw);
+  return { text, secret: looksSecret(raw) || looksSecret(text) };
+}
 const multiLine = (s: string): string => s.replace(CONTROL_KEEP_WS, '');
 const chars = (s: string): number => [...s].length;
 
@@ -142,8 +151,8 @@ const DEEP = Symbol('deep');
 function cleanSummary(value: unknown, depth: number): unknown {
   if (depth > SUMMARY_MAX_DEPTH) return DEEP;
   if (typeof value === 'string') {
-    const s = oneLine(value);
-    return looksSecret(s) || looksSecret(value) ? SECRET : s;
+    const { text, secret } = cleanText(value);
+    return secret ? SECRET : text;
   }
   if (Array.isArray(value)) {
     const out: unknown[] = [];
@@ -157,8 +166,8 @@ function cleanSummary(value: unknown, depth: number): unknown {
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      const key = oneLine(k);
-      if (looksSecret(key) || looksSecret(k)) return SECRET;
+      const { text: key, secret } = cleanText(k);
+      if (secret) return SECRET;
       const c = cleanSummary(v, depth + 1);
       if (c === SECRET || c === DEEP) return c;
       out[key] = c;
@@ -182,9 +191,9 @@ export function parseResultBody(raw: unknown, sampleRefs: ReadonlySet<string>): 
   const meta = (key: 'executorVersion' | 'executorDigest' | 'ruleSetRevision'): string | null => {
     const v = body[key];
     if (v === undefined || v === null) return null;
-    const s = oneLine(v);
+    const { text: s, secret } = cleanText(v);
     if (chars(s) > META_MAX) add([key], 'too_long');
-    else if (looksSecret(s)) add([key], 'secret_detected');
+    else if (secret) add([key], 'secret_detected');
     return s === '' ? null : s;
   };
   const executorVersion = meta('executorVersion');
@@ -210,19 +219,19 @@ export function parseResultBody(raw: unknown, sampleRefs: ReadonlySet<string>): 
       errors.push(...zodErrors(r.error, ['results', i]));
       return;
     }
-    const ruleId = oneLine(r.data.ruleId);
+    const { text: ruleId, secret: ruleIdSecret } = cleanText(r.data.ruleId);
     if (ruleId === '') add(['results', i, 'ruleId'], 'required');
     else if (chars(ruleId) > RULE_ID_MAX) add(['results', i, 'ruleId'], 'too_long');
-    else if (looksSecret(ruleId)) add(['results', i, 'ruleId'], 'secret_detected');
+    else if (ruleIdSecret) add(['results', i, 'ruleId'], 'secret_detected');
     else if (seenRules.has(ruleId)) add(['results', i, 'ruleId'], 'duplicate');
     seenRules.add(ruleId);
 
     const line = (key: 'expected' | 'observed'): string | null => {
       const v = r.data[key];
       if (v === undefined || v === null) return null;
-      const s = oneLine(v);
+      const { text: s, secret } = cleanText(v);
       if (chars(s) > OBSERVED_MAX) add(['results', i, key], 'too_long');
-      else if (looksSecret(s)) add(['results', i, key], 'secret_detected');
+      else if (secret) add(['results', i, key], 'secret_detected');
       return s === '' ? null : s;
     };
     const expected = line('expected');
@@ -245,9 +254,9 @@ export function parseResultBody(raw: unknown, sampleRefs: ReadonlySet<string>): 
       if (!sampleRefs.has(fileRef)) add(['results', i, 'evidence', j, 'fileRef'], 'not_in_sample');
       let excerpt: string | null = null;
       if (e.data.excerpt !== undefined && e.data.excerpt !== null) {
-        const raw = multiLine(e.data.excerpt);
+        const { text: raw, secret } = cleanText(e.data.excerpt, multiLine);
         if (chars(raw) > EXCERPT_MAX) add(['results', i, 'evidence', j, 'excerpt'], 'too_long');
-        else if (looksSecret(raw)) add(['results', i, 'evidence', j, 'excerpt'], 'secret_detected');
+        else if (secret) add(['results', i, 'evidence', j, 'excerpt'], 'secret_detected');
         else if (raw !== '') {
           excerpt = raw;
           excerptBytes += Buffer.byteLength(raw, 'utf8');

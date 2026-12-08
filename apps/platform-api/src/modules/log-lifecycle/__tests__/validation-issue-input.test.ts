@@ -115,6 +115,13 @@ describe('validation issue intake', () => {
   it.each(['title', 'body', 'expected', 'actual', 'repro'])('rejects secrets in %s', (field) => {
     expect(parseValidationIssueInput('create', { ...issue, [field]: 'Bearer abcdefghijklmnopqrstuvwxyz123456' }).success).toBe(false);
   });
+  // #3827: dropping the carriage return splits the pattern, so only the text as sent matches.
+  it.each(['title', 'body', 'expected', 'actual', 'repro'])('rejects a secret in %s that only matches before control characters are dropped', (field) => {
+    expect(parseValidationIssueInput('create', { ...issue, [field]: 'Bearer\rabcdefghijklmnopqrstuvwxyz123456' }).success).toBe(false);
+  });
+  it('rejects a plain comment secret that only matches before control characters are dropped', () => {
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, body: 'Bearer\rabcdefghijklmnopqrstuvwxyz123456' })).toMatchObject({ success: false });
+  });
   it('rejects unknown state fields and empty required prose', () => {
     expect(parseValidationIssueInput('create', { ...issue, status: 'resolved' }).success).toBe(false);
     expect(parseValidationIssueInput('create', { ...issue, body: '\u0000 ' }).success).toBe(false);

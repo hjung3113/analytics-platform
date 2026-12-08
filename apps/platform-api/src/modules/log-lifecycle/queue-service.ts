@@ -20,7 +20,7 @@ import { createAuditService } from '../core/audit/audit-service.js';
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { parseClaimFilter } from './domain/claim-filter.js';
-import { type ParsedResult, looksSecret, parseResultBody } from './domain/result-payload.js';
+import { type ParsedResult, cleanText, parseResultBody } from './domain/result-payload.js';
 import { isWithinRunWindow } from './domain/run-window.js';
 import { computeVerdict } from './domain/verdict.js';
 import type { Verdict } from './domain/request-states.js';
@@ -270,10 +270,9 @@ export function createQueueService(deps: QueueServiceDeps) {
     let summary: Record<string, unknown> | null = null;
     if (body.reason !== undefined && body.reason !== null) {
       if (typeof body.reason !== 'string') throw invalidField(['reason'], 'malformed');
-      // eslint-disable-next-line no-control-regex -- the point: strip control characters
-      const reason = body.reason.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
+      const { text: reason, secret } = cleanText(body.reason);
       if ([...reason].length > 500) throw invalidField(['reason'], 'too_long');
-      if (looksSecret(reason)) throw invalidField(['reason'], 'secret_detected');
+      if (secret) throw invalidField(['reason'], 'secret_detected');
       if (reason !== '') summary = { reason };
     }
     return workerWrite(caller, async (tx) => {
