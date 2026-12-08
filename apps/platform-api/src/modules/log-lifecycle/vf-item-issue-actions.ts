@@ -10,7 +10,7 @@ import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf, type Viewer } from '../log-knowledge/index.js';
-import { MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { vfRowId } from './domain/vf-human-input.js';
@@ -38,6 +38,11 @@ const rights: Record<Name, { permission: string; capability: Capability }> = {
   vfItemCreateIssue: { permission: 'lifecycle:issue-contribute', capability: 'lifecycle.issue.contribute' },
   vfItemLinkIssue: { permission: 'lifecycle:issue-link', capability: 'lifecycle.issue.link' },
 };
+/**
+ * #3809 e: the item, its request and Round are visible but the project is not. The visible Round already names the
+ * project, so this is a refused right (`forbidden`, as for a visible target without the capability), never a missing target.
+ */
+const PROJECT_HIDDEN = Symbol('project hidden');
 const fieldErrors = (issues: z.ZodIssue[]) => issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
 
 export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
@@ -55,12 +60,16 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
       return parsed.data;
     };
 
-    /** The item in the request's current snapshot and, for a link, the actor's visible issue of the same project; hidden = missing. */
+    /**
+     * The item in the request's current snapshot and, for a link, the actor's visible issue of the same project; a hidden
+     * item, request or issue is missing. Judged in that order, so a hidden project answers before any issue is looked at.
+     */
     async function visibleTarget(tx: Tx, viewer: Viewer, input: unknown) {
       const parsed = schema.safeParse(input);
       if (!parsed.success) return null;
       const v = parsed.data;
       const found = await vfItemIssueTarget(tx, viewer, v) ?? missing();
+      if (!found.projectVisible) return PROJECT_HIDDEN;
       if ('issueId' in v) {
         const issue = await issueOwner(tx, viewer, v.issueId);
         // Another project's issue answers like a missing one: the project of a hidden id is never disclosed.
@@ -78,7 +87,7 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
       async authorize(actor, tx, input) {
         // Every token is refused before any statement; a hidden target is missing before the capability refusal.
         if (currentAuthContext().kind !== 'session') return false;
-        await visibleTarget(tx, viewerOf(actor), input);
+        if (await visibleTarget(tx, viewerOf(actor), input) === PROJECT_HIDDEN) return false;
         return allowed(actor, tx);
       },
       authorizeAtCommit: allowed,
@@ -87,6 +96,7 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
         return parsed.success ? [] : fieldErrors(parsed.error.issues);
       },
       async canReplay(tx, actor, input) {
+        // `authorize` already refused a hidden project before the replay lookup.
         try { return await visibleTarget(tx, viewerOf(actor), input) !== null; }
         catch (e) { if (notFound(e)) return false; throw e; }
       },
@@ -107,10 +117,12 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
         let issueId: string;
         if ('issueId' in v) {
           const found = await visibleTarget(tx, viewer, v);
+          // `authorize` refused a hidden project before the write; a project hidden since then is refused the same way.
+          if (found === PROJECT_HIDDEN) throw new MenuActionForbiddenError();
           if (!found || !('issue' in found)) missing();
           // Stabilise the issue's project -> Round -> owner access like every issue write, then judge both ends again.
           await lockIssueRound(tx, viewer, found.issue.project_id, found.issue.first_round_id);
-          await visibleTarget(tx, viewer, v);
+          if (await visibleTarget(tx, viewer, v) === PROJECT_HIDDEN) throw new MenuActionForbiddenError();
           issueId = found.issue.id;
         } else {
           const { projectId, roundId } = await vfItemIssueTarget(tx, viewer, v) ?? missing();

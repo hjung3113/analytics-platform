@@ -12,7 +12,7 @@ import { compareVfItemId, deriveVfReview, emptyVfReviewCounts, matchesVfReviewFi
 import { vfItemIdField } from './domain/vf-review-snapshot.js';
 import { actorIsHuman } from './repositories/gate.js';
 import { readVfFollowups } from './repositories/vf-followups.js';
-import { visibleVfItemIssueLinks } from './repositories/vf-item-issue-links.js';
+import { vfItemIssueLinkStates } from './repositories/vf-item-issue-links.js';
 import { currentVfDecisionBindings } from './repositories/vf-item-decisions.js';
 import {
   readCurrentVfItems, readMissingVfItems, readVfAttemptTarget, readVfDecisionActorNames,
@@ -120,8 +120,8 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
           if (decision) actorIds.add(decision.actorId);
         }
         const actors = await readVfDecisionActorNames(tx, viewer, [...actorIds]);
-        // #3809 d: the discussion issue of each shown item, only when the viewer can see it; one statement for the page.
-        const linkOf = await visibleVfItemIssueLinks(tx, viewer, [...window, ...(selectedRow ? [selectedRow] : [])]
+        // #3809 d/e: the link state of each shown item, its issue id only when the viewer can see it; one statement for the page.
+        const linkOf = await vfItemIssueLinkStates(tx, viewer, [...window, ...(selectedRow ? [selectedRow] : [])]
           .map(row => ({ requestId, itemId: row.itemId })));
         const summary = (decision: Pick<Decision, 'decisionId' | 'choice' | 'actorId' | 'recordedAt' | 'decisionVersion'> | null) =>
           decision && {
@@ -133,7 +133,7 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
           canDecide: _decidable, ...row }: typeof review.rows[number]) => ({
           ...row, ...metadata, roundId, requestId, attemptId,
           currentDecision: summary(currentDecision), previousDecision: summary(previousDecision),
-          validationIssueId: linkOf({ requestId, itemId: row.itemId }),
+          ...linkOf({ requestId, itemId: row.itemId }),
         });
         const selected = detail && selectedRow && history ? {
           ...rowOut(selectedRow),

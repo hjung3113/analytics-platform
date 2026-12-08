@@ -65,12 +65,10 @@ for (const [name, input] of Object.entries(vfInputs)) actions[name] = defineActi
 /**
  * #3809 d: open a 사람 등록 항목 as the discussion of one VF item, by creating one in the request's Round or linking a
  * visible one of the same project. The version is the item's link state: send `expectedVersion: VF_ITEM_UNLINKED`; an item
- * that already has a link answers `conflict` whose version is the linked issue id (`VF_ITEM_HIDDEN_LINK` when it is not
- * visible). A re-send with that version is `invalid` (`expectedVersion / already_linked`).
+ * that already has a link answers `conflict` (re-read `vfReviewItems` for its `issueLink`). A re-send with that version is
+ * `invalid` (`expectedVersion / already_linked`). Offer both only for an item whose `issueLink` is `none`.
  */
 export const VF_ITEM_UNLINKED = 'unlinked';
-/** The conflict version of a link whose issue the viewer cannot see: the id is never disclosed; re-read `vfReviewItems`. */
-export const VF_ITEM_HIDDEN_LINK = 'linked';
 const vfIssueInputs = {
   vfItemCreateIssue: { input: ['requestId', 'itemId', 'title', 'body'], permission: ISSUE_CONTRIBUTE },
   vfItemLinkIssue: { input: ['requestId', 'itemId', 'issueId'], permission: ISSUE_LINK },
@@ -83,7 +81,16 @@ export const endpointSpecs = Object.values(endpoints);
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
 export {
-  VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
-  type VfFollowup, type VfFrozenDecision, type VfReview, type VfRow,
+  VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfException,
+  type VfFollowup, type VfFrozenDecision,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import type { VfDetail as ScreenVfDetail, VfReview as ScreenVfReview, VfRow as ScreenVfRow } from '@ap/feature-screens/operator-screens/log-lifecycle';
+/**
+ * #3809 e: the item's discussion-issue link state on the `vfReviewItems` wire. `visible` carries `validationIssueId`;
+ * `hidden` is a link to an issue the viewer cannot see (null id); `none` is no link, the only state that offers create and link.
+ */
+export type VfIssueLink = 'none' | 'visible' | 'hidden';
+export type VfRow = ScreenVfRow & { issueLink: VfIssueLink };
+export type VfDetail = ScreenVfDetail & { issueLink: VfIssueLink };
+export type VfReview = Omit<ScreenVfReview, 'rows' | 'selected'> & { rows: VfRow[]; selected: VfDetail | null };
 

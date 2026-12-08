@@ -28,7 +28,8 @@ const LINKED_ATTEMPT_ID = '14470000-0000-4000-8000-000000000401';
 type SeedWaitingRow = Omit<VfMyQueueRow, 'roundPendingCount'>;
 
 /**
- * No seeded row carries a discussion issue (`validationIssueId: null`): a link created in the log-models mock is not shared here.
+ * No seeded row carries a discussion issue (`issueLink: 'none'`, `validationIssueId: null`): a link created in the log-models
+ * mock is not shared here.
  * Decidable waiting items only: VF-002 and VF-005 are undecided, VF-004 is binding_changed on the linked mock Round
  * (`roundPendingCount` = 3); VF-003 (hold) and VF-006 (missing) never appear. Every row targets the seeded
  * `log-models` mock Round so its item and Round links open real mock targets (app test `vf-my-queue-link`).
@@ -51,6 +52,7 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     waitingSince: '2026-12-01T00:05:00Z',
     waitingReason: 'undecided',
     validationIssueId: null,
+    issueLink: 'none',
   },
   {
     requestId: LINKED_REQUEST_ID,
@@ -69,6 +71,7 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     waitingSince: '2026-12-01T00:05:00Z',
     waitingReason: 'undecided',
     validationIssueId: null,
+    issueLink: 'none',
   },
   {
     requestId: LINKED_REQUEST_ID,
@@ -87,6 +90,7 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     waitingSince: '2026-12-01T00:27:00Z',
     waitingReason: 'binding_changed',
     validationIssueId: null,
+    issueLink: 'none',
   },
 ];
 

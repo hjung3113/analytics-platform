@@ -192,7 +192,7 @@ export interface WorkspaceVfDecisionRow {
 
 /**
  * `hasIssueLink` (#3809 d): the item has a discussion-issue link, judged without object access. It only spares the caller the
- * visibility read of a page without links; the linked issue reaches the wire only through `visibleVfItemIssueLinks`.
+ * visibility read of a page without links (every row then reports `none`); the link state and issue id reach the wire only through `vfItemIssueLinkStates`.
  */
 export interface WorkspaceVfPendingPageRow {
   item: WorkspaceVfItemClassification;
