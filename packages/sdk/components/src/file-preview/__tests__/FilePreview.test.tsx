@@ -531,6 +531,25 @@ describe('FilePreview review regressions', () => {
     }
   });
 
+  it('sizes the value button to its own text, not to a taller neighbour in the row', async () => {
+    const long = '0123456789'.repeat(200);
+    const tall = Array.from({ length: 20 }, (_, index) => `line ${index}`).join('\n');
+    const result = textWindow([1, 2]);
+    result.rows = result.rows.map(row => ({ ...row, cells: [row.cells[0]!, row.cells[0]!] }));
+    result.rows[1]!.cells = [long, tall];
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    mount(async () => result);
+    const trigger = await screen.findByRole('button', { name: long });
+    // The button covers the box of its own text: its positioned container is that text's wrapper, not the row's cell.
+    const box = trigger.parentElement!;
+    expect(box.tagName).not.toBe('TD');
+    expect(box).toHaveClass('relative');
+    expect(box.querySelector('span')).toHaveTextContent(long);
+    expect(trigger.closest('td')).not.toHaveClass('relative');
+  });
+
   it.each([
     { cell: 'taller than the grid', selectable: false, top: -357, height: 1768, anchorHeight: 0 },
     { cell: 'taller than the grid', selectable: true, top: -357, height: 1768, anchorHeight: 0 },
@@ -588,11 +607,14 @@ describe('FilePreview review regressions', () => {
   });
 
   it('keeps observing the live text when a clipped cell gains its value button and popover anchor', async () => {
-    const observed: Element[] = [];
+    // Only live registrations: a target leaves on unobserve() or disconnect().
+    const watching = new Set<{ targets: Set<Element> }>();
     vi.stubGlobal('ResizeObserver', class {
-      observe(target: Element) { observed.push(target); }
-      unobserve() {}
-      disconnect() {}
+      targets = new Set<Element>();
+      constructor() { watching.add(this); }
+      observe(target: Element) { this.targets.add(target); }
+      unobserve(target: Element) { this.targets.delete(target); }
+      disconnect() { this.targets.clear(); }
     });
     const long = '0123456789'.repeat(200);
     const result = textWindow([1, 2]);
@@ -606,8 +628,9 @@ describe('FilePreview review regressions', () => {
       // Let the popover register its anchor (a passive effect that re-renders the trigger).
       await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
       // A desktop ResizeObserver reports a detached node as 0 × 0, which would unclip the cell and remount the
-      // button in a loop: the clipped text the hook watches must be the one on the page.
-      const watchedText = observed.filter(element => element.tagName === 'SPAN' && element.textContent === long);
+      // button in a loop: the clipped text the hook still watches must be the one on the page.
+      const watchedText = [...watching].flatMap(observer => [...observer.targets])
+        .filter(element => element.tagName === 'SPAN' && element.textContent === long);
       expect(watchedText.length).toBeGreaterThan(0);
       for (const element of watchedText) expect(element.isConnected).toBe(true);
       fireEvent.click(screen.getByRole('button', { name: long }));

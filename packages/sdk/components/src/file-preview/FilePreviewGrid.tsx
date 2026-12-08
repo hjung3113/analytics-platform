@@ -120,12 +120,15 @@ function ClippedValue({ value, fullValueLabel, dialog, selectable }: PreviewCell
 const PreviewCell = memo(function PreviewCell({ value, ...popover }: PreviewCellProps) {
   const textRef = useRef<HTMLSpanElement>(null);
   const clipped = useIsTruncated(textRef);
-  // The measured text stays a direct child of the cell. The value button is a sibling laid over the cell: Radix
+  // The measured text never sits inside the value button. The button is a sibling laid over the text: Radix
   // re-renders its trigger when the popover's anchor registers, and a measured node inside that trigger would be
   // replaced under the ResizeObserver, read 0 × 0 as detached, unclip the cell and remount the button in a loop.
-  return <td className={cn('t-mono relative px-2 py-1 align-top', clipped && 'has-[>button:hover]:underline')}>
-    <span ref={textRef} aria-hidden={clipped || undefined} className="block overflow-hidden text-ellipsis whitespace-pre">{value}</span>
-    {clipped && <ClippedValue value={value} {...popover} />}
+  // The wrapper sizes the button to this text, not to a taller cell beside it in the row.
+  return <td className="t-mono px-2 py-1 align-top">
+    <div className={cn('relative', clipped && 'has-[>button:hover]:underline')}>
+      <span ref={textRef} aria-hidden={clipped || undefined} className="block overflow-hidden text-ellipsis whitespace-pre">{value}</span>
+      {clipped && <ClippedValue value={value} {...popover} />}
+    </div>
   </td>;
 });
 
