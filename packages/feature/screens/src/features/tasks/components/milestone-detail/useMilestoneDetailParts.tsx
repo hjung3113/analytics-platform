@@ -1,6 +1,7 @@
 import { getMilestone } from '../../../../lib/api/milestones';
 import { isPermissionDenied } from '../../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
+import { MILESTONE_COPY, MILESTONE_LABEL } from '../../../../lib/copy/tasks';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
@@ -103,22 +104,24 @@ export function useMilestoneDetailParts({
       view: {
         kind: loading ? 'loading' : denied ? 'denied' : 'error',
       },
-      title: 'Milestone',
+      title: MILESTONE_LABEL,
       body: (
         <>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {loading ? (
-              <div className="p-4 text-sm text-text-muted">Milestone을 불러오는 중…</div>
+              <div className="p-4 text-sm text-text-muted">
+                {MILESTONE_COPY.detailLoading}
+              </div>
             ) : denied ? (
               <PermissionBlockedPanel
                 state="denied"
-                category="Milestone 상세"
+                category={MILESTONE_COPY.detailTitle}
                 reason={PERMISSION_BLOCKED_REASONS.milestoneDetail}
                 className="m-4"
               />
             ) : (
               <div className="p-4 text-sm text-accent-danger">
-                Milestone 상세를 불러오지 못했습니다.
+                {MILESTONE_COPY.detailError}
               </div>
             )}
           </div>

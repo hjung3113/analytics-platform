@@ -651,7 +651,7 @@ describe('Task detail Milestone row (#514 B3b)', () => {
   }
 
   async function milestoneRow(): Promise<HTMLElement> {
-    const row = (await screen.findByText('Milestone')).parentElement;
+    const row = (await screen.findByText('마일스톤')).parentElement;
     if (!(row instanceof HTMLElement)) throw new Error('Milestone row not found');
     return row;
   }

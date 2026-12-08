@@ -1,4 +1,5 @@
 import { AREA_REPORT_COPY as AREA_COPY } from '../../../lib/copy/area-report';
+import { SCOPE_SELECTOR_COPY } from '../../../lib/copy/managed-system-scope';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import {
   DASHBOARD_HOP_ROUTES,
@@ -304,10 +305,10 @@ export function CoverageScreen(): React.ReactElement {
                       id="coverage-filter-managed-system"
                       data-testid="coverage-filter-managed-system"
                     >
-                      <SelectValue placeholder="전체 시스템" />
+                      <SelectValue placeholder={SCOPE_SELECTOR_COPY.allLabel} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">전체 시스템</SelectItem>
+                      <SelectItem value="all">{SCOPE_SELECTOR_COPY.allLabel}</SelectItem>
                       {(systemsQuery.data?.items ?? []).map((system) => (
                         <SelectItem key={system.id} value={system.id}>
                           {system.name}

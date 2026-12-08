@@ -394,7 +394,7 @@ describe('TaskRequestPanel next actions', () => {
     ['마감일', 'task-request-convert-due-date'],
     ['담당자', 'task-request-convert-assignee'],
     ['분석 영역', 'task-request-convert-analytics-area'],
-    ['Milestone', 'task-request-convert-milestone'],
+    ['마일스톤', 'task-request-convert-milestone'],
   ] as const)('uses an associated FieldLabel for %s', (labelText, controlId) => {
     useConversion.mockReturnValue({
       analyticsAreaSelection: { kind: 'none' },

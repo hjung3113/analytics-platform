@@ -309,7 +309,7 @@ describe('FindingsListPage', () => {
   it('renders finding rows from the list hook', async () => {
     await renderFindingsPage();
 
-    expect(screen.getByText('Findings')).toBeInTheDocument();
+    expect(screen.getByText('Finding')).toBeInTheDocument();
     expect(screen.getByTestId('finding-row-FND-101')).toHaveTextContent('결제 실패 반복');
     expect(screen.getByTestId('finding-row-FND-102')).toHaveTextContent('배송 지연 문의 증가');
   });
