@@ -530,6 +530,37 @@ describe('FilePreview review regressions', () => {
     }
   });
 
+  it.each([
+    { cell: 'taller than the grid', selectable: false, top: -357, height: 1768, anchorHeight: 0 },
+    { cell: 'taller than the grid', selectable: true, top: -357, height: 1768, anchorHeight: 0 },
+    { cell: 'inside the grid', selectable: false, top: 300, height: 24, anchorHeight: 24 },
+  ])('anchors the full value of a cell $cell to its visible part (selectable: $selectable)', async ({ selectable, top, height, anchorHeight }) => {
+    const lines = Array.from({ length: 100 }, (_, index) => `line ${index}`).join('\n') + '\n' + 'x'.repeat(180);
+    const result = textWindow([1, 2]);
+    result.rows[1]!.cells = [lines];
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === lines ? 2000 : 0;
+    });
+    mount(async () => result, selectable ? { rowPicking: { maxRows: 10, onCite: vi.fn() } } : undefined);
+    const trigger = await screen.findByRole('button', { name: lines });
+    const region = screen.getByRole('region', { name: '파일 행' });
+    const dialog = screen.getByRole('dialog', { name: file.name });
+    // Desktop geometry: dialog 90–810 and grid 193–790.
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 90, 1040, 720));
+    vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(220, 193, 1000, 597));
+    Object.defineProperty(region, 'clientWidth', { configurable: true, value: 1000 });
+    Object.defineProperty(region, 'clientHeight', { configurable: true, value: 597 });
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(268, top, 400, height));
+    fireEvent.click(trigger);
+    const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
+    const popper = fullValue.parentElement!;
+    await waitFor(() => expect(popper.style.getPropertyValue('--radix-popper-anchor-height')).not.toBe(''));
+    // A tall cell anchors at the top edge of its visible part (JSDOM has no viewport, so placement itself is a desktop check).
+    expect(parseFloat(popper.style.getPropertyValue('--radix-popper-anchor-height'))).toBe(anchorHeight);
+    await userEvent.keyboard('{Escape}');
+    expect(trigger).toHaveFocus();
+  });
+
   it('tabs through the remembered row and reaches its clipped cells with arrow keys', async () => {
     const user = userEvent.setup();
     const long = (row: number, column: number) => `${row}:${column} ${'long value '.repeat(40).trimEnd()}`;
