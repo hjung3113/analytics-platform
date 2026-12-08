@@ -1,7 +1,7 @@
 /** Menu-owned repeatable conformance inputs (#2010); never imported by production screens. */
 import { stageLifecycleFixture } from './fixtures';
 import { stageValidationIssue } from './issues';
-import { stageVfSample } from './vf-review/model';
+import { stageVfIssueSample, stageVfSample } from './vf-review/model';
 // #1447 lifecycle actions are stateful; stage fresh mock-only targets for each conformance request.
 const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
   projectCreate: () => ({ modelId: stageLifecycleFixture({ withoutProject: true }).modelId, kind: 'new', ownerActorId: 'admin' }),
@@ -15,6 +15,8 @@ const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
   itemDecide: () => stageVfSample('itemDecide'),
   vfFollowupCreate: () => stageVfSample('vfFollowupCreate'),
   vfFollowupCancel: () => stageVfSample('vfFollowupCancel'),
+  vfItemCreateIssue: () => stageVfIssueSample('vfItemCreateIssue'),
+  vfItemLinkIssue: () => stageVfIssueSample('vfItemLinkIssue'),
   gateDecide: () => ({ roundId: stageLifecycleFixture().roundId, targetStage: 'beta', decision: 'rejected', reason: '적합성 검토' }),
   // #1808 human validation records: each request gets a fresh Round and issue.
   validationIssueRegister: () => { const t = stageLifecycleFixture(); return { projectId: t.projectId, firstRoundId: t.roundId, title: '적합성 항목', body: '적합성 설명' }; },

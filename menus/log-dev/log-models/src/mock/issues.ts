@@ -166,6 +166,8 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
   store.occurrences.push(occ);
   return { data: { id: occ.id, issueId: issue.id, added: true }, version: null };
 }
+/** The project of an issue, or `null` for an unknown id (#3809 d: a VF item links only an issue of its own project). */
+export const issueProject = (issueId: string) => store.issues.find(i => i.id === issueId)?.projectId ?? null;
 /** A fresh issue on a fresh Round per conformance request. */
 export function stageValidationIssue(target: { projectId: string; roundId: string }) {
   const issue: Issue = { id: crypto.randomUUID(), projectId: target.projectId, firstRoundId: target.roundId, title: '합성 적합성 항목', body: '합성 설명', expected: null, actual: null, repro: null, reporterActorId: 'admin', createdAt: now() };

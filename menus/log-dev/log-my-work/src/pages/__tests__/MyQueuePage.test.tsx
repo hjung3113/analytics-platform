@@ -53,6 +53,7 @@ function makeRow(overrides: Partial<VfMyQueueRow> = {}): VfMyQueueRow {
     modelCode: 'ETCH-300',
     softwareId: '14470000-0000-4000-8000-000000000031',
     softwareLabel: '3.2.1',
+    validationIssueId: null,
     roundSeq: 3,
     itemId: 'VF-002',
     itemKind: 'single',

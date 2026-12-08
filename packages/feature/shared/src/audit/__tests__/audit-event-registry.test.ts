@@ -190,6 +190,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'lifecycle.validation_issue.commented',
   'lifecycle.validation_issue.field_corrected',
   'lifecycle.validation_issue.state_changed',
+  'lifecycle.validation_issue.vf_item_linked',
   'lifecycle.round.commented',
   'knowledge.draft.created',
   'knowledge.draft.updated',

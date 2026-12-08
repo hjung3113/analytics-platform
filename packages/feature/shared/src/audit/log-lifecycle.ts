@@ -46,6 +46,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.validation_issue.commented',
   'lifecycle.validation_issue.field_corrected',
   'lifecycle.validation_issue.state_changed',
+  'lifecycle.validation_issue.vf_item_linked',
   'lifecycle.round.commented',
 ] as const;
 
@@ -215,6 +216,12 @@ const ISSUE_STATE = z.enum(VALIDATION_ISSUE_STATES);
 const issueStateChangedDetail = z.object({ transitionId: z.string().uuid(), seq: z.number().int().min(1), fromState: ISSUE_STATE, toState: ISSUE_STATE }).strict();
 const issueCorrectionDetail = z.object({ eventId: z.string().uuid(), field: z.enum(['title', 'body', 'expected', 'actual', 'repro']), correctsEventId: z.string().uuid().nullable() }).strict();
 
+/** #3809 d: a VF review item linked to the issue that carries its discussion; ids only. Subject id is the issue id. */
+const issueVfItemLinkedDetail = z.object({
+  requestId: z.string().uuid(),
+  itemId: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
+}).strict();
+
 const lifecycleItemDecidedDetailSchema = z.object({
   decisionId: z.string().uuid(),
   itemId: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
@@ -277,5 +284,6 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.validation_issue.commented': discussionCommentDetail,
   'lifecycle.validation_issue.field_corrected': issueCorrectionDetail,
   'lifecycle.validation_issue.state_changed': issueStateChangedDetail,
+  'lifecycle.validation_issue.vf_item_linked': issueVfItemLinkedDetail,
   'lifecycle.round.commented': discussionCommentDetail,
 } as const satisfies Record<(typeof LOG_LIFECYCLE_AUDIT_EVENT_TYPES)[number], z.ZodTypeAny>;

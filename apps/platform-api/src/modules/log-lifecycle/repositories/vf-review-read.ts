@@ -190,16 +190,22 @@ export interface WorkspaceVfDecisionRow {
   ruleDigest: string;
 }
 
+/**
+ * `hasIssueLink` (#3809 d): the item has a discussion-issue link, judged without object access. It only spares the caller the
+ * visibility read of a page without links; the linked issue reaches the wire only through `visibleVfItemIssueLinks`.
+ */
 export interface WorkspaceVfPendingPageRow {
   item: WorkspaceVfItemClassification;
   waitingSince: Date;
   decision: WorkspaceVfDecisionRow | null;
+  hasIssueLink: boolean;
 }
 
 export interface WorkspaceVfDefectPageRow {
   item: WorkspaceVfItemClassification;
   decision: WorkspaceVfDecisionRow;
   displayName: string | null;
+  hasIssueLink: boolean;
 }
 
 const itemAliasRefs: VfSqlItemRefs = {
@@ -248,7 +254,9 @@ const queueItemDecisionColumnsSql = sql`
   d.claim_digest as "decisionClaimDigest",
   d.membership_digest as "decisionMembershipDigest",
   d.evidence_digest as "decisionEvidenceDigest",
-  d.rule_digest as "decisionRuleDigest"
+  d.rule_digest as "decisionRuleDigest",
+  exists (select 1 from log_lifecycle.vf_item_issue_link l
+    where l.workspace_id = i.workspace_id and l.request_id = i.request_id and l.item_id = i.item_id) as "hasIssueLink"
 `;
 
 interface RawQueueRowJson {
@@ -275,6 +283,7 @@ interface RawQueueRowJson {
   decisionMembershipDigest: string | null;
   decisionEvidenceDigest: string | null;
   decisionRuleDigest: string | null;
+  hasIssueLink: boolean;
   waitingSince?: string;
   displayName?: string | null;
 }
@@ -317,13 +326,13 @@ function mapRawQueueRow(raw: RawQueueRowJson): {
 
 function mapRawPendingRow(raw: RawQueueRowJson): WorkspaceVfPendingPageRow {
   const { item, decision } = mapRawQueueRow(raw);
-  return { item, waitingSince: toDate(raw.waitingSince as string), decision };
+  return { item, waitingSince: toDate(raw.waitingSince as string), decision, hasIssueLink: raw.hasIssueLink };
 }
 
 function mapRawDefectRow(raw: RawQueueRowJson): WorkspaceVfDefectPageRow {
   const { item, decision } = mapRawQueueRow(raw);
   if (decision === null) throw new Error(`VF defect row missing decision: ${raw.requestId}/${raw.itemId}`);
-  return { item, decision, displayName: raw.displayName ?? null };
+  return { item, decision, displayName: raw.displayName ?? null, hasIssueLink: raw.hasIssueLink };
 }
 
 interface PendingKey {

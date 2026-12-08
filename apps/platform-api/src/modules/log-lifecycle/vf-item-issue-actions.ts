@@ -1,0 +1,138 @@
+// #3809 d: a VF 검토 항목 has no comments of its own; its discussion lives on one linked 사람 등록 항목 (validation issue),
+// opened by an explicit create or link. Both actions are versioned on the link's absence: the client sends
+// `expectedVersion: 'unlinked'`, and an item that already has a link answers `conflict` with the linked issue id as the
+// version (`'linked'` when the actor cannot see that issue). The rights and visibility follow `validation-issue-actions.ts`.
+import type { Capability } from '@ap/feature-shared';
+import { z } from 'zod';
+
+import type { Tx } from '../../db/tx.js';
+import { currentAuthContext } from '../../lib/auth-context.js';
+import { HttpError } from '../../lib/errors.js';
+import { createAuditService } from '../core/audit/audit-service.js';
+import { viewerOf, type Viewer } from '../log-knowledge/index.js';
+import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
+import type { LogLifecycleDeps } from './deps.js';
+import { vfRowId } from './domain/vf-human-input.js';
+import { ISSUE_CREATE_TEXT } from './domain/validation-issue-input.js';
+import { vfItemIdField } from './domain/vf-review-snapshot.js';
+import {
+  insertVfItemIssueLink, lockVfItemIssueLink, readVfItemIssueLink, vfItemIssueTarget,
+} from './repositories/vf-item-issue-links.js';
+import { issueOwner, lockIssueRound, missing } from './repositories/validation-issue-write.js';
+import { createValidationIssueService } from './validation-issue-service.js';
+
+/** The version of an item with no link; any other version names the existing link. */
+export const VF_ITEM_UNLINKED_VERSION = 'unlinked';
+/** The version of a link whose issue the actor cannot see: the conflict never discloses that issue's id. */
+export const VF_ITEM_HIDDEN_LINK_VERSION = 'linked';
+
+const target = { requestId: vfRowId, itemId: vfItemIdField };
+const schemas = {
+  vfItemCreateIssue: z.object({ ...target, ...ISSUE_CREATE_TEXT, body: ISSUE_CREATE_TEXT.body.optional() }).strict(),
+  vfItemLinkIssue: z.object({ ...target, issueId: vfRowId }).strict(),
+};
+type Name = keyof typeof schemas;
+const rights: Record<Name, { permission: string; capability: Capability }> = {
+  vfItemCreateIssue: { permission: 'lifecycle:issue-contribute', capability: 'lifecycle.issue.contribute' },
+  vfItemLinkIssue: { permission: 'lifecycle:issue-link', capability: 'lifecycle.issue.link' },
+};
+const fieldErrors = (issues: z.ZodIssue[]) => issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
+const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
+
+export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
+  const audit = createAuditService();
+  const issues = createValidationIssueService(deps);
+
+  return (Object.keys(schemas) as Name[]).map((name): MenuActionDeclaration => {
+    const schema = schemas[name];
+    const { permission, capability } = rights[name];
+    const allowed = async (actor: PlatformActor, tx: Tx) =>
+      currentAuthContext().kind === 'session' && holdsMenuPermission(deps.checkService, actor, capability, { tx });
+    const parse = (input: unknown) => {
+      const parsed = schema.safeParse(input);
+      if (!parsed.success) throw new MenuActionInvalidError(fieldErrors(parsed.error.issues));
+      return parsed.data;
+    };
+
+    /** The item in the request's current snapshot and, for a link, the actor's visible issue of the same project; hidden = missing. */
+    async function visibleTarget(tx: Tx, viewer: Viewer, input: unknown) {
+      const parsed = schema.safeParse(input);
+      if (!parsed.success) return null;
+      const v = parsed.data;
+      const found = await vfItemIssueTarget(tx, viewer, v) ?? missing();
+      if ('issueId' in v) {
+        const issue = await issueOwner(tx, viewer, v.issueId);
+        // Another project's issue answers like a missing one: the project of a hidden id is never disclosed.
+        if (issue.project_id !== found.projectId) missing();
+        return { ...found, issue };
+      }
+      return found;
+    }
+
+    return {
+      spec: {
+        id: `logLifecycle.${name}`, menuId: 'log-model-round', inputKeys: Object.keys(schema.shape), permission,
+        requiresScope: false, concurrency: 'version', invalidates: ['logLifecycle.vfReviewItems'],
+      },
+      async authorize(actor, tx, input) {
+        // Every token is refused before any statement; a hidden target is missing before the capability refusal.
+        if (currentAuthContext().kind !== 'session') return false;
+        await visibleTarget(tx, viewerOf(actor), input);
+        return allowed(actor, tx);
+      },
+      authorizeAtCommit: allowed,
+      validate(input) {
+        const parsed = schema.safeParse(input);
+        return parsed.success ? [] : fieldErrors(parsed.error.issues);
+      },
+      async canReplay(tx, actor, input) {
+        try { return await visibleTarget(tx, viewerOf(actor), input) !== null; }
+        catch (e) { if (notFound(e)) return false; throw e; }
+      },
+      // The item lock serialises racing writers, so a second call meets the committed link here and never the primary key.
+      async currentVersion(tx, actor, input) {
+        const v = parse(input);
+        const viewer = viewerOf(actor);
+        if (!await vfItemIssueTarget(tx, viewer, v)) return null;
+        await lockVfItemIssueLink(tx, viewer.workspaceId, v);
+        const link = await readVfItemIssueLink(tx, viewer, v);
+        return link ? link.issueId ?? VF_ITEM_HIDDEN_LINK_VERSION : VF_ITEM_UNLINKED_VERSION;
+      },
+      async handle(tx, actor, input) {
+        const v = parse(input);
+        const viewer = viewerOf(actor);
+        let issueId: string;
+        if ('issueId' in v) {
+          const found = await visibleTarget(tx, viewer, v);
+          if (!found || !('issue' in found)) missing();
+          // Stabilise the issue's project -> Round -> owner access like every issue write, then judge both ends again.
+          await lockIssueRound(tx, viewer, found.issue.project_id, found.issue.first_round_id);
+          await visibleTarget(tx, viewer, v);
+          issueId = found.issue.id;
+        } else {
+          const { projectId, roundId } = await vfItemIssueTarget(tx, viewer, v) ?? missing();
+          // The register path itself: its rules, its locks (project -> Round -> owner access) and its audit row.
+          try {
+            ({ id: issueId } = await issues.handle(tx, actor, 'create', { projectId, firstRoundId: roundId, title: v.title, body: v.body ?? v.title }));
+          } catch (e) {
+            if (e instanceof HttpError && e.code === 'validation.failed' && e.detail && 'fields' in e.detail) {
+              throw new MenuActionInvalidError(e.detail.fields.map(f => ({ path: f.path.map(String), code: f.code })));
+            }
+            throw e;
+          }
+        }
+        if (!await allowed(actor, tx)) throw new MenuActionForbiddenError();
+        if (!await insertVfItemIssueLink(tx, viewer, { requestId: v.requestId, itemId: v.itemId, issueId })) {
+          throw new Error('VF item issue link written outside its item lock');
+        }
+        await audit.record(tx, {
+          workspace_id: viewer.workspaceId, actor_id: viewer.actorId, event_type: 'lifecycle.validation_issue.vf_item_linked',
+          subject_type: 'validation_issue', subject_id: issueId, summary: 'VF review item linked to a validation issue',
+          detail: { requestId: v.requestId, itemId: v.itemId },
+        });
+        return { data: { issueId }, version: issueId };
+      },
+    };
+  });
+}

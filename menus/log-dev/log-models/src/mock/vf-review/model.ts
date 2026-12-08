@@ -1,9 +1,11 @@
+import type { FieldError } from '@ap/contracts';
 import { MockActionInvalid, mockDigest as mockDigestOf, MockRequestError, type RoleId } from '@ap/mock-server';
 import {
-  isUuid, isVfItemId, VF_BINDING_KEYS, VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
+  isUuid, isVfItemId, VF_BINDING_KEYS, VF_EXCEPTIONS, VF_ITEM_UNLINKED, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
   type VfFollowup, type VfFrozenDecision, type VfReview, type VfRow,
 } from '../../endpoints';
 import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture } from '../fixtures';
+import { handleIssueAction, issueProject, stageValidationIssue, validateIssueAction } from '../issues';
 
 type Params = Record<string, unknown>;
 type VfCommand = 'itemDecide' | 'vfFollowupCreate' | 'vfFollowupCancel';
@@ -25,6 +27,9 @@ const snapshots = new Map<string, Snapshot>();
 const decisionReceipts = new Map<string, { submitted: string; data: Params }>();
 /** Follow-up creations by Workspace command ID (the idempotency key), as the server's `vfFollowupByCommandId`: any Actor's reuse is judged. */
 const followupReceipts = new Map<string, { actor: RoleId; submitted: string; data: Params }>();
+/** #3809 d: the discussion issue of each VF item, keyed by request and item; insert-only like the server's link table. */
+const issueLinks = new Map<string, string>();
+const linkKey = (requestId: string, itemId: string) => `${requestId}\n${itemId}`;
 const binding: VfBinding = {
   verdictRevision: REVISION, snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
   membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
@@ -68,6 +73,7 @@ export function resetVfReview() {
   snapshots.clear();
   decisionReceipts.clear();
   followupReceipts.clear();
+  issueLinks.clear();
   const applied = followup(fixtureId(342661), 'apply', 'succeeded', fixtureId(342642), {
     createdAt: AT, verdictRevision: 'synthetic-v1', decisionSetDigest: mockDigest([]),
   });
@@ -112,7 +118,8 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
     return {
       ...classification, requestId, roundId, attemptId, projectId, modelId, modelCode, softwareLabel: softwareLabel ?? null, roundSeq,
       reviewState: item.state, stale, pending, waitingReason: pending ? (stale ? 'binding_changed' : 'undecided') : null,
-      decisionVersion: decision?.version ?? 0, currentDecision, previousDecision, validationIssueId: null,
+      decisionVersion: decision?.version ?? 0, currentDecision, previousDecision,
+      validationIssueId: issueLinks.get(linkKey(requestId, item.id)) ?? null,
       confirmedDefect: item.state === 'decidable' && item.reviewKind === 'defect_candidate' && currentDecision?.choice === 'confirm',
       staleReconfirmEligible: item.reviewKind === 'defect_candidate' && pending && stale && previousDecision?.choice === 'confirm',
       applyState: applied ? (applied.decisionId === currentDecision?.decisionId ? 'applied' : 'changed') : 'unapplied',
@@ -279,6 +286,53 @@ export function handleVfCommand(name: VfCommand, input: Params, actor: RoleId, i
   const data = { followupId, requestId, kind, state: 'queued', verdictRevision: REVISION, decisionSetDigest };
   followupReceipts.set(commandId, { actor, submitted, data });
   return { data, version: null };
+}
+
+type VfIssueCommand = 'vfItemCreateIssue' | 'vfItemLinkIssue';
+const issueCommandNames: readonly VfIssueCommand[] = ['vfItemCreateIssue', 'vfItemLinkIssue'];
+export const isVfIssueCommand = (name: string): name is VfIssueCommand => issueCommandNames.some(value => value === name);
+/** The item in the request's current snapshot (a `missing` item is not in it) with the request's Round and project. */
+function issueTarget(input: Params) {
+  if (!validId(input.requestId) || !validVfId(input.itemId)) return null;
+  const request = requestOf(input.requestId.toLowerCase());
+  const item = request && snapshots.get(request.id)?.items.find(row => row.id === input.itemId && row.state !== 'missing');
+  return request && item ? { requestId: request.id, itemId: item.id, roundId: request.roundId, projectId: request.projectId } : null;
+}
+/**
+ * The server's version of a link command (#3809 d): `null` (not found) for an unknown request or item, or a link to an issue
+ * of another project; otherwise the linked issue id, or `VF_ITEM_UNLINKED`. The mock has no object access, so every link is visible.
+ */
+export function vfIssueVersion(name: VfIssueCommand, input: Params): string | null {
+  const target = issueTarget(input);
+  if (!target) return null;
+  if (name === 'vfItemLinkIssue' && (!validId(input.issueId) || issueProject(input.issueId.toLowerCase()) !== target.projectId)) return null;
+  return issueLinks.get(linkKey(target.requestId, target.itemId)) ?? VF_ITEM_UNLINKED;
+}
+export function validateVfIssueCommand(name: VfIssueCommand, input: Params): FieldError[] {
+  const ids: FieldError[] = [
+    ...(validId(input.requestId) ? [] : [{ path: ['requestId'], code: 'malformed' }]),
+    ...(validVfId(input.itemId) ? [] : [{ path: ['itemId'], code: 'malformed' }]),
+  ];
+  if (name === 'vfItemLinkIssue') return validId(input.issueId) ? ids : [...ids, { path: ['issueId'], code: 'malformed' }];
+  // The register rules; a missing body takes the title on write, so only a body that was sent is judged.
+  const text = validateIssueAction('validationIssueRegister', { title: input.title, body: input.body ?? input.title });
+  return [...ids, ...(input.body === undefined ? text.filter(error => error.path[0] !== 'body') : text)];
+}
+export function handleVfIssueCommand(name: VfIssueCommand, input: Params, actor: RoleId): { data: Params; version: string } {
+  const target = issueTarget(input);
+  if (!target) return invalid('itemId', 'not_found');
+  const issueId = name === 'vfItemCreateIssue'
+    ? String(handleIssueAction('validationIssueRegister', { projectId: target.projectId, firstRoundId: target.roundId, title: input.title, body: input.body ?? input.title }, actor, rounds, []).data.id)
+    : String(input.issueId).toLowerCase();
+  issueLinks.set(linkKey(target.requestId, target.itemId), issueId);
+  return { data: { issueId }, version: issueId };
+}
+/** A fresh request with a VF snapshot per conformance request; a link sample also gets a fresh issue of that project. */
+export function stageVfIssueSample(name: VfIssueCommand): Params {
+  const { requestId, itemId } = stageVfSample('itemDecide');
+  if (name === 'vfItemCreateIssue') return { requestId, itemId, title: '합성 적합성 토론' };
+  const request = requestOf(requestId)!;
+  return { requestId, itemId, issueId: stageValidationIssue({ projectId: request.projectId, roundId: request.roundId }).issueId };
 }
 
 export function stageVfSample(name: VfCommand): Params {

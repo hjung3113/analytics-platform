@@ -96,6 +96,8 @@ Targets are checked before capability denial: a hidden/foreign target is `404 no
 
 The document and derived text stay in the comment row; the audit detail stays ids only.
 
+A VF item opens its discussion on an issue through `vfItemCreateIssue` and `vfItemLinkIssue` (menu `log-model-round`, audit `lifecycle.validation_issue.vf_item_linked`): see [VF item discussion issue](#vf-item-discussion-issue-3809-d).
+
 #### Comment field errors
 
 `validationIssueComment` returns these `fieldErrors` with `outcome: 'invalid'`.
@@ -593,6 +595,24 @@ Both commands use the existing port's replay and different-input rules. Replays 
 
 **Decision-set digest.** For apply, a current decision is applicable when its item exists, is decidable and matches the current revision and all five binding digests. Sort the applicable `{ item_id, decision_id, decision_digest }` entries by ASCII `item_id` ascending and hash the array with the same canonical JSON and SHA-256. This has the same form as the VF `ApplyBatch` decision-set digest. AP uses the same calculation for previews and for creation under the original request lock. An `apply` freezes the IDs, versions, digests and revision. The worker builds `user-verdicts.json` from the entire set.
 
+### VF item discussion issue (#3809 d)
+
+A VF item has no comments of its own. Its discussion lives on one linked 사람 등록 항목 ([validation issue](#human-validation-records--as-built-1808-n1n2)), opened by an explicit create or link. Both actions use `menuId: 'log-model-round'`, `requiresScope: false` and `context: {}`, and are human-only like the issue writes: a session with the explicit Workspace grant (no role bypass); every token gets `forbidden`.
+
+| Action | Permission | `input` | Success `data` |
+| --- | --- | --- | --- |
+| `logLifecycle.vfItemCreateIssue` | `lifecycle:issue-contribute` | `{ requestId, itemId, title, body? }` | `{ issueId }` |
+| `logLifecycle.vfItemLinkIssue` | `lifecycle:issue-link` | `{ requestId, itemId, issueId }` | `{ issueId }` |
+
+- **Target.** The request must be visible and the item must be in its current snapshot. For a link, the issue must be visible to the Actor (the issue read rule: its project and first Round) and belong to the project of the request's Round. A missing or hidden request or item, and an unknown, hidden, other-project or other-Workspace issue all get the same 404 `not_found.record` as the issue actions; the answer never tells them apart.
+- **Create.** Runs the `validationIssueRegister` path in the same transaction: its text rules, its project → Round → owner-access locks and its `lifecycle.validation_issue.created` audit. `projectId` and `firstRoundId` are the request's Round; an absent `body` takes the title. Field errors answer `invalid` as the register does.
+- **One link per item.** The link is keyed by `(requestId, itemId)`, so it survives verdict revisions, and it is insert-only: there is no unlink or relink.
+- **Versioned on the link state.** Both actions use `concurrency: 'version'`, and their version is the item's link state: `'unlinked'`, the linked issue id when the Actor can see that issue, or `'linked'` when it cannot (the id of a hidden issue is never disclosed). Send `expectedVersion: 'unlinked'`. Success answers `version` = the linked `issueId`. An item that already has a link answers `conflict` with that state as `version` and `data: null`; the menu-action envelope is unchanged. After a conflict the client re-reads `vfReviewItems` to get the link (`validationIssueId`). Writers of one item serialise on a per-item transaction lock taken before the version is read, so two racing calls end in one `ok` and one `conflict`, never a key violation.
+- **Audit.** Each new link writes `lifecycle.validation_issue.vf_item_linked` (subject: the issue; detail: `requestId`, `itemId`), after the `created` row on a create. Replays add no audit row.
+- **Re-read.** Both actions invalidate `vfReviewItems`. The issue list belongs to the `log-models` menu, so a screen that shows it re-reads it itself.
+
+Reads show a link only to a viewer who can see the linked issue and its request: `vfReviewItems` (`rows` and `selected`), `vfDefects` (both lists) and `vfMyQueue` rows carry `validationIssueId`, the linked issue id or `null` when there is no link or the issue is hidden. Each read judges it in one statement after its other reads, in the same read-only snapshot; a queue page without links runs no such statement.
+
 ### Screen queries
 
 Use the existing `POST /api/v1/menu-query` with the `logLifecycle.` prefix. These queries do not project global Context or Scope. Apply the [permission and visibility policy](../05-permission-policy.md#vf-review-permissions). A missing, hidden or foreign-Workspace single target returns `ok` with `null`. Page size defaults to 50 and is capped at 100. Break sort ties by `requestId, itemId` ascending. As with human validation queries, bind the cursor to the Workspace, Actor, target, filters, sort and page size for 30 minutes. A mismatched cursor or unsupported key or value returns `outcome: 'error'`. Recheck ACL on each page and distinguish empty results from failures.
@@ -611,8 +631,8 @@ Rows carry `requestId, projectId, roundId, attemptId, itemId, itemKind, reviewKi
 
 A decision summary is `{ decisionId, choice, actor: { id, displayName }, recordedAt, version }`. Selected detail adds the reason, binding, hold and candidate reason codes, references, rule links and the latest 50 decisions with a flag for more.
 
-Defect rows add `confirmation` (the decision summary), `reason` and `applyState`. Reconfirm rows carry the previous confirmation as `previousDecision` and add `roundClosed`. A closed Round reconfirm row is read-only. `unapplied|applied|changed` correspond to 미적용, 적용됨 and 적용 뒤 변경 in the design. `validationIssueId` is null until explicit links to visible validation issues are implemented.
+Defect rows add `confirmation` (the decision summary), `reason` and `applyState`. Reconfirm rows carry the previous confirmation as `previousDecision` and add `roundClosed`. A closed Round reconfirm row is read-only. `unapplied|applied|changed` correspond to 미적용, 적용됨 and 적용 뒤 변경 in the design. `validationIssueId` is the item's [discussion issue](#vf-item-discussion-issue-3809-d) when the viewer can see it, otherwise null.
 
-Waiting rows add `waitingSince`, `waitingReason: undecided|binding_changed` and `roundPendingCount`, and are limited to open Rounds. `waitingSince` is stored at millisecond precision on `vf_review_item.waiting_since` by the `BEFORE INSERT` trigger `vf_review_item_set_waiting_since` (migration 0150; snapshot publication omits `waiting_since` so the trigger is the single live writer, matching the 0150 backfill) as the truncated recorded time of the earliest snapshot in the current contiguous predecessor chain run where the item is decidable and all five binding digests match, irrespective of revision changes; `vfMyQueue` and `vfDefects` read through the viewer-bound queue reader and filter, sort, keyset-page (`COLLATE "C"` tie-break) and aggregate in SQL.
+Waiting rows add `waitingSince`, `waitingReason: undecided|binding_changed`, `roundPendingCount` and `validationIssueId`, and are limited to open Rounds. `waitingSince` is stored at millisecond precision on `vf_review_item.waiting_since` by the `BEFORE INSERT` trigger `vf_review_item_set_waiting_since` (migration 0150; snapshot publication omits `waiting_since` so the trigger is the single live writer, matching the 0150 backfill) as the truncated recorded time of the earliest snapshot in the current contiguous predecessor chain run where the item is decidable and all five binding digests match, irrespective of revision changes; `vfMyQueue` and `vfDefects` read through the viewer-bound queue reader and filter, sort, keyset-page (`COLLATE "C"` tie-break) and aggregate in SQL.
 
 Compute revision and decision counts at the same read point. Per-model defect counts include authorized defects after the period filter and before the model filter. Anchor the last 7 or 30 days in UTC at the first page read and carry that time in each defect cursor. A single supplied cursor sets the anchor for both lists. Cursors with different anchors return `cursor_invalid`. Workspace queue cursors page by time, request ID and item ID across revision changes. Counts can change between pages.
