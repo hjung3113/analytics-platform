@@ -2,9 +2,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, expect, it } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { DetailPanelSlotProvider, Popover, PopoverContent, PopoverTrigger, useDetailPanelSlotHost } from '@ap/ui';
 import { DetailDrawer, type DetailDrawerRegions } from '../DetailDrawer';
-import { useDetailReading } from '../DetailRegions';
+import { DetailRegions, useDetailReading } from '../DetailRegions';
 
 afterEach(cleanup);
 
@@ -121,4 +121,30 @@ it('keeps nothing for a different target: a changed identity during the pass sta
   expect(document.body.textContent).not.toContain('Answer one');
   rerender(<Fixture regions={content()} identity="two" />);
   expect(draft().value).toBe('');
+});
+
+/** A region control with a portaled picker (as the assignee Combobox): its search field lives in a popover outside the regions. */
+function Picker() {
+  return <Popover defaultOpen><PopoverTrigger>Pick</PopoverTrigger><PopoverContent><input aria-label="Search people" /></PopoverContent></Popover>;
+}
+const withPicker = (answer = 'Answer one'): DetailDrawerRegions => ({ body: <p>{answer}</p>, properties: <><Draft /><Picker /></>, activity: <p>Activity of {answer}</p> });
+const search = () => document.querySelector<HTMLInputElement>('input[aria-label="Search people"]');
+
+it.each([
+  ['the drawer', (regions: DetailDrawerRegions) => <Fixture regions={regions} />],
+  ['the page form', (regions: DetailDrawerRegions) => <I18nProvider><div data-platform-page><DetailRegions regions={{ ...regions, navigation: undefined }} /></div></I18nProvider>],
+] as const)('closes a popover the kept regions opened when a reading pass starts in %s, and keeps what was typed', (_, view) => {
+  const { rerender } = render(view(withPicker()));
+  fireEvent.change(draft(), { target: { value: 'typed reason' } });
+  search()!.focus();
+  expect(document.activeElement).toBe(search());
+
+  rerender(view(standIn(true)));
+  // The popover is portaled outside the hidden grid: the pass must close it, so no earlier choice or focus stays on screen.
+  expect(search()).toBeNull();
+  expect(document.activeElement).not.toBe(document.querySelector('input[aria-label="Search people"]'));
+
+  rerender(view(withPicker('Answer two')));
+  expect(draft().value).toBe('typed reason');
+  expect(search()).toBeNull();
 });

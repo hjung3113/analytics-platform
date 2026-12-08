@@ -1,6 +1,6 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
-import { cn } from '@ap/ui';
+import { cn, TransientOverlayScope } from '@ap/ui';
 import { followScrollOffset, scrollContainerOf, useVisibleAreaHeight } from '../visibleArea';
 
 /** Menus declare content; the SDK owns its width-dependent placement. */
@@ -226,14 +226,18 @@ function ReadingScrollKeeper({ regionsRoot, mainOf, reading }: {
 
 /**
  * The declared regions, or during a reading pass the declared stand-in in front of the regions drawn before it, kept mounted (see
- * `DetailDrawerRegions.reading`). The kept grid holds one place in both states, so it never remounts.
+ * `DetailDrawerRegions.reading`). The kept grid holds one place in both states, so it never remounts. Transient overlays it opened
+ * (popovers, menus) close when the pass starts, as for a hidden surface; their owners' other state stays.
  */
 function HeldRegions({ regions, classes, propertiesHeight }: { regions: Omit<DetailDrawerRegions, 'navigation'>; classes: RegionClasses; propertiesHeight?: number | null }) {
   const held = useHeldRegions(regions);
   return <>
     {held && <RegionGrid regions={regions} classes={classes} propertiesHeight={propertiesHeight} />}
     <DetailReadingContext.Provider value={held !== null}>
-      <RegionGrid regions={held ?? regions} classes={classes} propertiesHeight={propertiesHeight} held={held !== null} />
+      {/* Popovers and menus the kept regions opened are portaled outside the hidden grid: the pass closes them (SDK overlay policy). */}
+      <TransientOverlayScope active={held === null}>
+        <RegionGrid regions={held ?? regions} classes={classes} propertiesHeight={propertiesHeight} held={held !== null} />
+      </TransientOverlayScope>
     </DetailReadingContext.Provider>
   </>;
 }
