@@ -47,7 +47,10 @@ describe('confirmed A visual content', () => {
     expect(meta!.querySelectorAll('dt')).toHaveLength(6);
     expect(within(meta!).getByText('r4', { exact: true }).tagName).toBe('DD');
     expect(within(meta!).getByText('2.1', { exact: true }).tagName).toBe('DD');
-    expect(within(meta!).getByText('specification-owner', { exact: true }).tagName).toBe('DD');
+    // The publisher is a person label with its id as the title since rq12 Q47; the lookup knows no name for the fixture id.
+    const publisher = within(meta!).getByTitle('specification-owner');
+    expect(publisher.parentElement?.tagName).toBe('DD');
+    expect(publisher.textContent).toBe(lang === 'ko' ? '사용자 specific' : 'User specific');
     const releaseTerm = within(meta!).getByText(releaseLabel, { exact: true });
     expect(releaseTerm.tagName).toBe('DT');
     expect(releaseTerm.nextElementSibling?.tagName).toBe('DD');
