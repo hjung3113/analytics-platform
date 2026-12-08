@@ -5,9 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { finished, type Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
 import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
+
+import { errorFields, type JobLog } from '../../lib/job-log.js';
 
 import { PREVIEW_BUDGET_MS, windowCollector } from './preview-window.js';
 import { indexSharedStrings, readWorksheet, sharedStringLookup, workbookParts, workbookTabs } from './preview-xlsx-xml.js';
@@ -19,6 +22,8 @@ const COMPRESSED_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file'];
 const PREVIEW_XLSX_MAX_CONCURRENT = 2;
 const SPOOL_BUFFER_BYTES = 256 * 1024;
 const SOURCE_CLOSE_POLL_MS = 10;
+const TEMP_REMOVE_ATTEMPTS = 3;
+const TEMP_REMOVE_BACKOFF_MS = 10;
 // The archive can use 64 MiB. Its derived shared-string files share the remaining 256 MiB.
 const PREVIEW_XLSX_MAX_WRITE_BYTES = 5 * COMPRESSED_MAX_BYTES;
 interface XlsxLimits { compressedBytes: number; entryBytes: number; totalBytes: number; writeBytes: number }
@@ -40,6 +45,7 @@ type XlsxPreviewInput = ({ source: Readable } | { openSource: OpenSource }) & {
   signal?: AbortSignal;
   limits?: Partial<XlsxLimits>;
   admission?: ReturnType<typeof createXlsxPreviewAdmission>;
+  logError?: JobLog['error'];
 };
 
 export function createXlsxPreviewAdmission(limit: number) {
@@ -127,7 +133,7 @@ function openBeforeAbort(openSource: OpenSource, signal: AbortSignal): Promise<R
   });
 }
 
-async function spool(source: Readable, archive: string, ceiling: number, countWrite: (bytes: number) => void, signal: AbortSignal): Promise<number> {
+async function spool(source: ReturnType<typeof ownSource>, archive: string, ceiling: number, countWrite: (bytes: number) => void, signal: AbortSignal): Promise<number> {
   let size = 0;
   const count = new Transform({
     highWaterMark: SPOOL_BUFFER_BYTES,
@@ -143,8 +149,35 @@ async function spool(source: Readable, archive: string, ceiling: number, countWr
       callback(null, chunk);
     },
   });
-  await pipeline(source, count, createWriteStream(archive, { flags: 'wx', highWaterMark: SPOOL_BUFFER_BYTES }), { signal });
+  // The owned transform and file writer can settle on abort even when the source emits no terminal event.
+  const stopObserving = finished(source.stream, { writable: false, error: false }, error => {
+    if (error) count.destroy(error);
+  });
+  try {
+    source.stream.pipe(count);
+    await pipeline(count, createWriteStream(archive, { flags: 'wx', highWaterMark: SPOOL_BUFFER_BYTES }), {
+      signal: AbortSignal.any([signal, source.failure]),
+    });
+  } finally {
+    source.stream.unpipe(count);
+    stopObserving();
+  }
   return size;
+}
+
+async function removeTempDir(dir: string, logError: XlsxPreviewInput['logError']): Promise<void> {
+  for (let attempt = 1; attempt <= TEMP_REMOVE_ATTEMPTS; attempt++) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt === TEMP_REMOVE_ATTEMPTS) {
+        logError?.('attachments: XLSX preview temp directory removal failed', { dir, code: errorFields(error).err_code });
+        return;
+      }
+      await delay(TEMP_REMOVE_BACKOFF_MS * attempt);
+    }
+  }
 }
 
 export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewOutcome> {
@@ -175,7 +208,7 @@ export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewO
     source.failure.throwIfAborted();
     signal.throwIfAborted();
     const archive = join(dir, 'archive');
-    const size = await spool(source.stream, archive, limits.compressedBytes, countWrite, signal);
+    const size = await spool(source, archive, limits.compressedBytes, countWrite, signal);
     const result = await readWorkbook(archive, size, dir, window, limits, countWrite, signal);
     signal.throwIfAborted();
     return { ok: true, window: result };
@@ -189,7 +222,7 @@ export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewO
     clearTimeout(timer);
     try {
       await source?.close();
-      if (dir) await rm(dir, { recursive: true, force: true });
+      if (dir) await removeTempDir(dir, input.logError);
     } finally {
       release?.();
     }

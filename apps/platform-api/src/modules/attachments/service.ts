@@ -86,8 +86,8 @@ export interface AttachmentsServiceDeps {
    * kind has no reader is denied (#1451).
    */
   parents?: readonly AttachmentParentReader[];
-  /** Optional structured log for cleanup warnings (no keys, no filenames). */
-  log?: Pick<JobLog, 'warn'>;
+  /** Structured log for cleanup warnings and errors. */
+  log?: Pick<JobLog, 'warn'> & Partial<Pick<JobLog, 'error'>>;
 }
 
 /** Where one upload's object lives: a fresh attachment id and the key under it (ATT-04 keeps the key out of the audit). */
@@ -565,6 +565,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       const read = await previewXlsx({
         window: request,
         ...(input.signal ? { signal: input.signal } : {}),
+        ...(deps.log?.error ? { logError: deps.log.error } : {}),
         budgetMs: expiresAt - performance.now(),
         openSource: async signal => (await getStoredObject(row.storage_key, { signal, streamOwner: 'reader' }))?.stream ?? null,
       });

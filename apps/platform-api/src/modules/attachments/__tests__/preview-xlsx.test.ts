@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtemp, readdir, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { createInflateRaw } from 'node:zlib';
@@ -364,6 +364,101 @@ describe('XLSX preview resource guards', () => {
     }
     expect(source.closed).toBe(true);
   }, 1000);
+
+  it('times out when the source silently destroys itself mid-copy and admits the next waiter', async () => {
+    const admission = createXlsxPreviewAdmission(1);
+    const copying = deferred<undefined>();
+    const source = new Readable({ emitClose: false, read() {} });
+    source.once('resume', () => {
+      source.push(Buffer.from('partial archive'));
+      copying.resolve(undefined);
+      setImmediate(() => source.destroy());
+    });
+    const openSource = vi.fn(async () => {
+      await expect(stat(defined(temps[0]).path)).rejects.toMatchObject({ code: 'ENOENT' });
+      return null;
+    });
+    const preview = previewXlsx({ source, window, admission, budgetMs: 75 });
+    await copying.promise;
+    const next = previewXlsx({ openSource, window, admission, budgetMs: 450 });
+    expect(openSource).not.toHaveBeenCalled();
+    await expect(next).resolves.toEqual({ ok: false, code: 'preview.not_found' });
+    await expect(preview).resolves.toEqual({ ok: false, code: 'preview.timeout' });
+    expect(source.closed).toBe(true);
+    expect(source.readableEnded).toBe(false);
+    expect(openSource).toHaveBeenCalledOnce();
+  }, 800);
+
+  it('retries a transient directory removal failure before admitting the next waiter', async () => {
+    const admission = createXlsxPreviewAdmission(1);
+    const removing = deferred<undefined>();
+    const failRemoval = deferred<undefined>();
+    const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    vi.mocked(rm).mockImplementationOnce(async () => {
+      removing.resolve(undefined);
+      await failRemoval.promise;
+      throw Object.assign(new Error('directory temporarily busy'), { code: 'EBUSY' });
+    });
+    const openSource = vi.fn(async () => {
+      await expect(stat(defined(temps[0]).path)).rejects.toMatchObject({ code: 'ENOENT' });
+      return null;
+    });
+    const preview = read(await simpleWorkbook(), { admission });
+    await removing.promise;
+    const next = previewXlsx({ openSource, window, admission, budgetMs: 450 });
+    try {
+      expect(openSource).not.toHaveBeenCalled();
+      failRemoval.resolve(undefined);
+      await Promise.all([
+        expect(preview).resolves.toMatchObject({ ok: true }),
+        expect(next).resolves.toEqual({ ok: false, code: 'preview.not_found' }),
+      ]);
+    } finally {
+      failRemoval.resolve(undefined);
+      await Promise.allSettled([preview, next]);
+      await real.rm(defined(temps[0]).path, { recursive: true, force: true });
+    }
+  }, 800);
+
+  it('logs an exhausted directory removal and admits the next waiter after the attempts', async () => {
+    const admission = createXlsxPreviewAdmission(1);
+    const removing = deferred<undefined>();
+    const failRemoval = deferred<undefined>();
+    const remove = defined(vi.mocked(rm).getMockImplementation());
+    const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const logError = vi.fn();
+    let attempts = 0;
+    vi.mocked(rm).mockImplementation(async () => {
+      attempts++;
+      removing.resolve(undefined);
+      await failRemoval.promise;
+      throw Object.assign(new Error('cannot remove private-file.xlsx'), { code: 'EACCES' });
+    });
+    const openSource = vi.fn(async () => {
+      expect(attempts).toBe(3);
+      expect(logError.mock.calls).toEqual([
+        ['attachments: XLSX preview temp directory removal failed', { dir: defined(temps[0]).path, code: 'EACCES' }],
+      ]);
+      return null;
+    });
+    const preview = read(Buffer.from('invalid workbook'), { admission, logError });
+    await removing.promise;
+    const next = previewXlsx({ openSource, window, admission, budgetMs: 450 });
+    try {
+      expect(openSource).not.toHaveBeenCalled();
+      failRemoval.resolve(undefined);
+      await Promise.all([
+        expect(preview).resolves.toEqual({ ok: false, code: 'preview.unsupported' }),
+        expect(next).resolves.toEqual({ ok: false, code: 'preview.not_found' }),
+      ]);
+      await expect(stat(defined(temps[0]).path)).resolves.toBeDefined();
+    } finally {
+      failRemoval.resolve(undefined);
+      await Promise.allSettled([preview, next]);
+      vi.mocked(rm).mockImplementation(remove);
+      await real.rm(defined(temps[0]).path, { recursive: true, force: true });
+    }
+  }, 800);
 
   it('times out waiting for a preview slot and makes the slot available after cancellation', async () => {
     const admission = createXlsxPreviewAdmission(1);
