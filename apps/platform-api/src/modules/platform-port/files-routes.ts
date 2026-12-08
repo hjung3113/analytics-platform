@@ -14,6 +14,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 
 import { HttpError } from '../../lib/errors.js';
@@ -44,6 +45,17 @@ export { PLATFORM_FILE_MAX_BYTES };
 export const PLATFORM_FILES_PATH = '/files';
 export const PLATFORM_DATA_FILE_PATH = '/files/data-file';
 const BUSY_RETRY_AFTER_SECONDS = 5;
+/**
+ * Time the data-file route leaves between its body budget and the client's `DATA_FILE_UPLOAD_TIMEOUT_MS`: room for the
+ * server's judged answer (or its 408) to cross the edge and reach the client before the client gives up on its own.
+ */
+const DATA_FILE_ANSWER_MARGIN_MS = 15_000;
+/**
+ * #3807 (rq12 Q49): the data-file route's request-body budget (225 s), declared as `config.requestBodyTimeoutMs`. Every
+ * other route keeps the server's `HTTP_REQUEST_TIMEOUT_MS` (lib/request-body-timeout.ts); the server's `requestTimeout`
+ * is at least this.
+ */
+export const DATA_FILE_BODY_TIMEOUT_MS = DATA_FILE_UPLOAD_TIMEOUT_MS - DATA_FILE_ANSWER_MARGIN_MS;
 
 /** `ActionResponse<T>` of the port (contracts adapter/action.ts). Never an `ApiResponse`. */
 interface FieldError {
@@ -193,9 +205,13 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
     }
   };
 
-  /** One upload route: the shared gates, admission and outcome mapping around the profile's own intake. */
+  /**
+   * One upload route: the shared gates, admission and outcome mapping around the profile's own intake. A profile may
+   * declare its own request-body budget; without one the route keeps the server's default.
+   */
   const uploadRoute = (
     path: string,
+    { requestBodyTimeoutMs }: { requestBodyTimeoutMs?: number },
     intake: (req: FastifyRequest, actor: { actor_id: string; workspace_id: string }, key: string) => Promise<IntakeOutcome>,
   ) =>
     app.post(
@@ -206,9 +222,10 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
           const refused = await gates(req, reply);
           return refused ? (reply as never) : undefined;
         }),
-        ...(opts.rateLimitConfig
-          ? { config: { rateLimit: opts.rateLimitConfig.attachmentMutation as never } }
-          : {}),
+        config: {
+          ...(requestBodyTimeoutMs === undefined ? {} : { requestBodyTimeoutMs }),
+          ...(opts.rateLimitConfig ? { rateLimit: opts.rateLimitConfig.attachmentMutation as never } : {}),
+        },
       },
       async (req, reply) => {
         const loaded = authenticated.get(req);
@@ -243,7 +260,7 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
       },
     );
 
-  uploadRoute(PLATFORM_FILES_PATH, async (req, actor, key) => {
+  uploadRoute(PLATFORM_FILES_PATH, {}, async (req, actor, key) => {
     const read = await readUploadPart(req, { maxBytes: PLATFORM_FILE_MAX_BYTES });
     if (!read.ok) return read;
     const requestHash = hashRequestBody({
@@ -266,7 +283,7 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
     return { ok: true, data: { id, name, size, mimeType }, replayed: result.replayed };
   });
 
-  uploadRoute(PLATFORM_DATA_FILE_PATH, async (req, actor, key) => {
+  uploadRoute(PLATFORM_DATA_FILE_PATH, { requestBodyTimeoutMs: DATA_FILE_BODY_TIMEOUT_MS }, async (req, actor, key) => {
     const read = await opts.attachmentsService.intakeDataFile(req, {
       actor,
       idempotencyKey: key,
