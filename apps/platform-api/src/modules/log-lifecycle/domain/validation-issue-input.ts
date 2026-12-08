@@ -5,7 +5,7 @@ import { commentSecretField } from '../../../lib/rich-content/comment-secret.js'
 import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
 import { reasonHasEmail } from './file-delete-reason.js';
-import { rowReferenceList } from './validation-issue-references.js';
+import { rowReferenceList } from '../../../lib/input/row-references.js';
 import { cleanText, looksSecret } from '../../../lib/secret-text.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
 

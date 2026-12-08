@@ -1,5 +1,5 @@
 // Row citations of a validation issue comment (#3807 d): the write-time file judgment, the insert and the read payload.
-// The input shape is `domain/validation-issue-references.ts`; the comment insert and the audit stay in the service.
+// The input shape is `lib/input/row-references.ts`; the comment insert and the audit stay in the service.
 import type { RowReference } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
 import { validationIssueCommentReferences } from '../../../db/schema/log-lifecycle.js';

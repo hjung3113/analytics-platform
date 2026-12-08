@@ -7,7 +7,7 @@ import { ITEM_LIMITS, EVIDENCE_SOURCE_KINDS, modelsEndpoint, softwareVersionsEnd
 import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
 import { useOptionPicker, toOption, type Option } from '../useCatalogOptions';
 import { emptyEvidence, evidenceKey, type EvidenceRow, type WriteForm } from './itemWriteModel';
-import { evidenceKindLabel } from './itemModel';
+import { evidenceKindLabel, rowsText } from './itemModel';
 import { isAnswered } from '@ap/contracts';
 
 export function Field({ id, label, error, hint, required, badge, children }: { id: string; label: string; error?: string | undefined; hint?: string; required?: boolean; badge?: string; children: React.ReactNode }) {
@@ -90,7 +90,7 @@ export function OwnerPicker({ uid, form, onChange, error }: { uid: string; form:
 export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; rows: EvidenceRow[]; onChange: (rows: EvidenceRow[]) => void; errors: Record<string, string> }) {
   const { lang, tx } = useI18n();
   const patch = (i: number, change: Partial<EvidenceRow>) => onChange(rows.map((row, at) => (at === i ? { ...row, ...change } : row)));
-  const text = (i: number, field: keyof EvidenceRow, label: string, required = false) => {
+  const text = (i: number, field: Exclude<keyof EvidenceRow, 'file'>, label: string, required = false) => {
     const key = evidenceKey(i, field), id = `${uid}-ev-${i}-${field}`;
     return <Field key={field} id={id} label={label} required={required} error={errors[key]}>
       <Input id={id} value={rows[i]![field]} onChange={e => patch(i, { [field]: e.target.value })} aria-invalid={errors[key] !== undefined} aria-describedby={errors[key] ? `${id}-error` : undefined} />
@@ -105,6 +105,7 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
         <Button type="button" variant="ghost" size="icon-sm" aria-label={tx(itemMessages.removeEvidence(i + 1))} onClick={() => onChange(rows.filter((_, at) => at !== i))}><X className="size-3.5" aria-hidden /></Button>
       </legend>
       {errors[`evidence.${i}`] && <p id={rowErrorId(i)} className="text-xs text-text-danger-label">{errors[`evidence.${i}`]}</p>}
+      {row.file ? <CarriedFileField id={`${uid}-ev-${i}-file`} row={row} file={row.file} errorId={errors[`evidence.${i}`] ? rowErrorId(i) : undefined} /> : <>
       <Field id={`${uid}-ev-${i}-sourceKind`} label={tx(itemMessages.sourceKind)} error={errors[evidenceKey(i, 'sourceKind')]}>
         <Select value={row.sourceKind} onValueChange={next => patch(i, { sourceKind: next as EvidenceSourceKind })}>
           <SelectTrigger appearance="field" id={`${uid}-ev-${i}-sourceKind`} aria-invalid={errors[evidenceKey(i, 'sourceKind')] !== undefined} aria-describedby={errors[evidenceKey(i, 'sourceKind')] ? `${uid}-ev-${i}-sourceKind-error` : undefined}><SelectValue placeholder={tx(itemMessages.chooseKind)} /></SelectTrigger>
@@ -114,10 +115,22 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
       <div className="grid grid-cols-2 gap-2">{text(i, 'sourceOwner', tx(itemMessages.sourceOwner), true)}{text(i, 'sourceRef', tx(itemMessages.reference), true)}</div>
       <div className="grid grid-cols-3 gap-2">{text(i, 'sourceVersion', tx(modelsMessages.version))}{text(i, 'contentHash', tx(itemMessages.hash))}{text(i, 'locator', tx(itemMessages.location))}</div>
       {text(i, 'note', tx(commonMessages.note))}
+      </>}
     </fieldset>)}
     <div><Button type="button" size="sm" variant="secondary" disabled={rows.length >= ITEM_LIMITS.evidence} onClick={() => onChange([...rows, emptyEvidence()])}><Plus className="size-3.5" aria-hidden />{tx(itemMessages.addEvidence)}</Button>
       <span className="ml-2 text-xs text-text-muted">{rows.length}/{ITEM_LIMITS.evidence}</span></div>
   </div>;
+}
+
+/**
+ * A carried `attachment` pointer (#3808 f): the cited file (or «삭제된 파일», never its name once gone) and its rows, read-only; the row is
+ * sent as read. Its row message (a file that left the Item) is tied here, so the submit focuses this control.
+ */
+function CarriedFileField({ id, row, file, errorId }: { id: string; row: EvidenceRow; file: NonNullable<EvidenceRow['file']>; errorId: string | undefined }) {
+  const { tx } = useI18n();
+  return <Field id={id} label={tx(itemMessages.attachmentEvidence)} hint={row.locator === '' ? undefined : rowsText(row.locator, tx)}>
+    <Input id={id} readOnly value={file.state === 'active' ? file.name : tx(itemMessages.deletedFile)} aria-invalid={errorId !== undefined} aria-describedby={errorId} />
+  </Field>;
 }
 
 /** Another way out of a drawer than closing it (a tab that unmounts the form, a view that replaces the drawer), with its own question. */

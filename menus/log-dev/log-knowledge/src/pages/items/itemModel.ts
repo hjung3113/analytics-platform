@@ -1,4 +1,4 @@
-import { isUuid, type EvidenceSourceKind } from '../../endpoints';
+import { isUuid, type EvidenceFile, type EvidenceSourceKind } from '../../endpoints';
 /**
  * Pure model of the item screens (#1197 s2): vocabulary labels (ADR-0109), the item number and owner wording, the
  * default list filter and the `rev` page-key rule. No React, so it is unit-tested without a DOM and node s3 reuses it.
@@ -68,3 +68,27 @@ export type { ItemTypeCode, ProcessingState, PublicationState, VerificationState
 /** Korean label of an evidence source kind; an unknown kind shows as sent. */
 export const EVIDENCE_KIND_LABEL: Record<EvidenceSourceKind, Text> = { log_file: itemMessages.logFile, spec: modelsMessages.spec, image: itemMessages.image, validation_run: itemMessages.validationRun, other: itemMessages.other, attachment: itemMessages.attachmentEvidence };
 export const evidenceKindLabel = (kind: string, lang: Lang = 'ko'): string => (EVIDENCE_KIND_LABEL as Record<string, Text>)[kind]?.[lang] ?? kind;
+
+/** The rows an `attachment` pointer cites (#3808 f): its `locator` is `[<sheet>!]<from>[-<to>]` (the server's row-span rule). */
+export type RowSpan = { sheet: string | null; from: number; to: number };
+const ROW_SPAN = /^(?:(?<sheet>[^!]+)!)?(?<from>[1-9]\d*)(?:-(?<to>[1-9]\d*))?$/;
+/** The row span of a locator, or null when it is not one (the caller then shows the locator as sent). */
+export function parseRowSpan(locator: string): RowSpan | null {
+  const groups = ROW_SPAN.exec(locator)?.groups;
+  if (!groups) return null;
+  const from = Number(groups.from);
+  const to = groups.to === undefined ? from : Number(groups.to);
+  return to < from ? null : { sheet: groups.sheet ?? null, from, to };
+}
+/** «Sheet1 · 3–7행», «3–7행», «3행». */
+export function rowSpanText(span: RowSpan): Text {
+  const rows = itemMessages.rowSpan(span.from, span.to);
+  return span.sheet === null ? rows : itemMessages.sheetRows(span.sheet, rows);
+}
+/** The rows a locator cites, or the locator as sent when it is not a row span (never dropped). */
+export function rowsText(locator: string, tx: (text: Text) => string): string {
+  const span = parseRowSpan(locator);
+  return span === null ? locator : tx(rowSpanText(span));
+}
+/** The name of the file an `attachment` pointer cites while it is an active file of the Item; null once it is gone (a gone file is not named). */
+export const citedFileName = (file: Partial<EvidenceFile>): string | null => (file.deleted === false && typeof file.fileName === 'string' ? file.fileName : null);

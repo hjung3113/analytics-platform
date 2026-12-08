@@ -379,6 +379,7 @@ const IMPLEMENTED: readonly PortMethod[] = [
   'saveNotice',
   'deleteNotice',
   'uploadFile',
+  'fileDownloadHref',
 ];
 
 /**

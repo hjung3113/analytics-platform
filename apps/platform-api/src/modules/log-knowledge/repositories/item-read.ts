@@ -22,7 +22,7 @@ import type { Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { type Viewer, ref, visibleItemSql, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
 import { escapeLike, type ListQuery, type Page } from './catalog-read.js';
-import { type EvidenceFile, evidenceFiles } from './item-attachments.js';
+import { type EvidenceFile, type ItemFile, readItemFiles } from './item-attachments.js';
 import { type ItemRelationRow, itemRelations } from './item-relation.js';
 import { type ResolvedSubject, resolvedSubjects } from './item-subject.js';
 
@@ -224,6 +224,8 @@ export interface ItemDetail {
   subjects: ResolvedSubject[];
   /** The Event relation records of the shown revision (#1505): `before` pairs, empty for an item without any. */
   relations: ItemRelationRow[];
+  /** The Item's active files (#3808 f2), oldest first, whatever Revision is shown. */
+  files: ItemFile[];
 }
 
 /** One item with one revision (`revisionNo`, default the latest); null when the item or the revision does not exist in the workspace. */
@@ -255,7 +257,7 @@ export async function getItemDetail(
       ),
     )
     .orderBy(asc(itemRevisionEvidence.ordinal));
-  const files = await evidenceFiles(tx, workspaceId, itemId, evidence.flatMap((e) => (e.sourceKind === 'attachment' ? [e.sourceRef] : [])));
+  const files = await readItemFiles(tx, workspaceId, itemId);
   const revisions = await tx
     .select({
       revisionNo: r.revisionNo,
@@ -316,7 +318,7 @@ export async function getItemDetail(
         contentHash: e.contentHash,
         locator: e.locator,
         note: e.note,
-        ...(e.sourceKind === 'attachment' ? files.get(e.sourceRef) ?? FILE_NOT_ON_ITEM : {}),
+        ...(e.sourceKind === 'attachment' ? files.byId.get(e.sourceRef) ?? FILE_NOT_ON_ITEM : {}),
       })),
     },
     revisions: revisions.map((x) => ({
@@ -354,6 +356,7 @@ export async function getItemDetail(
     }),
     subjects,
     relations,
+    files: files.active,
   };
 }
 

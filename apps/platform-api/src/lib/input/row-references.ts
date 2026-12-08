@@ -1,7 +1,8 @@
-// Row citations of a validation issue comment (#3807 d): the input shape. Whether each cited file is an active file of
-// the commented issue with the cited hash is judged against the database by `repositories/validation-issue-references.ts`.
+// A comment's row citations (`references`): the input shape, one rule for every comment that cites rows of its parent's
+// data files (validation issue comment #3807 d, 지식 Item comment #3808 f). Whether each cited file is an active file of
+// the commented parent with the cited hash is judged against the database by that parent's module.
 import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
-import { type RowReference, VALIDATION_ISSUE_ROW_REFERENCE_LIMITS as LIMITS } from '@ap/feature-shared';
+import { type RowReference, ROW_REFERENCE_LIMITS as LIMITS } from '@ap/feature-shared';
 import { z } from 'zod';
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -13,7 +14,7 @@ const CONTROL = /\p{Cc}/u;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /**
- * One citation. A type error is `malformed` (the service maps every non-custom issue to it); the bounds are named codes.
+ * One citation. A type error is `malformed` (callers map every non-custom issue to it); the bounds are named codes.
  * The preview contract makes the pairing unambiguous: a text file always has a delimiter and no sheet, a spreadsheet
  * a sheet and no delimiter, so a citation sets exactly one of them. Sheet and row bounds are not re-read from the file.
  */
@@ -37,7 +38,10 @@ const rowReference = z.object({
   else if (ref.rowTo - ref.rowFrom + 1 > LIMITS.rowSpan) refuse('rowTo', 'too_many_rows');
 });
 
-/** The `references` of `commentIssue`: at most `perComment` citations, kept in the order given (that order is stored). */
+/** A comment's `references`: at most `perComment` citations, kept in the order given (that order is stored). */
 export const rowReferenceList = z.array(rowReference).superRefine((refs, ctx) => {
   if (refs.length > LIMITS.perComment) ctx.addIssue({ code: 'custom', message: 'too_many' });
 });
+
+/** The field code of an issue `rowReferenceList` raised: a bound is its named custom code, any type or format error `malformed`. */
+export const rowReferenceIssueCode = (issue: z.ZodIssue): string => (issue.code === 'custom' ? issue.message : 'malformed');

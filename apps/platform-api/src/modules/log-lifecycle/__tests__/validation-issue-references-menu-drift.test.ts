@@ -1,5 +1,5 @@
 import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
-import { type RowReference, type RowReferenceRead, VALIDATION_ISSUE_ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
+import { type RowReference, type RowReferenceRead, ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
 
 import type { RowReference as MenuRowReference, RowReferenceRead as MenuRowReferenceRead } from '../../../../../../menus/log-dev/log-models/src/row-reference.js';
@@ -19,7 +19,7 @@ assertIdentical<MenuRowReferenceRead, RowReferenceRead>(true);
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const text: RowReference = { attachmentId: ID, sha256: 'c'.repeat(64), sheet: null, rowFrom: 2, rowTo: 4, delimiter: 'tab' };
-const { perComment, rowSpan } = VALIDATION_ISSUE_ROW_REFERENCE_LIMITS;
+const { perComment, rowSpan } = ROW_REFERENCE_LIMITS;
 
 describe('the log-models copy of the comment row reference rules', () => {
   it('has the shared limits and the preview contract’s sheet bound and delimiters', () => {

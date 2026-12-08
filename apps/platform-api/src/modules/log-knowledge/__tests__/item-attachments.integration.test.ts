@@ -309,6 +309,48 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
     });
   });
 
+  describe('detail files (#3808 f2)', () => {
+    interface DetailFile { id: string; fileName: string; sizeBytes: number; uploadedBy: string; uploadedAt: string }
+    async function detailFiles(itemId: string, who = reader): Promise<DetailFile[]> {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/menu-query', headers: { cookie: who.cookie },
+        payload: { endpoint: 'logKnowledge.itemDetail', context: {}, params: { itemId } },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const answer = res.json<Answer<{ files: DetailFile[] }>>();
+      expect(answer.outcome, res.body).toBe('ok');
+      return defined(answer.data).files;
+    }
+    const linkedAt = async (ids: string[]) => new Map(
+      ((await sql('select id, linked_at from voc.voc_attachments where id = any($1)', [ids])).rows as { id: string; linked_at: Date }[])
+        .map((row) => [row.id, new Date(row.linked_at).toISOString()]),
+    );
+
+    it('lists the Item’s active files oldest first with name, size, uploader and link time, never a hash or key, nor another Item’s', async () => {
+      const itemId = await seedItem();
+      const files = [await upload(admin), await upload(admin)];
+      for (const id of files) expect((await attach(itemId, [id])).outcome).toBe('ok');
+      const gone = await upload(admin);
+      expect((await attach(itemId, [gone])).outcome).toBe('ok');
+      await sql('update voc.voc_attachments set archived_at = now() where id = $1', [gone]);
+      expect((await attach(await seedItem(), [await upload(admin)])).outcome).toBe('ok');
+
+      const listed = await detailFiles(itemId);
+      const at = await linkedAt(files);
+      expect(listed).toEqual(files.map((id) => ({ id, fileName: FILE_NAME, sizeBytes: BYTES.length, uploadedBy: admin.id, uploadedAt: at.get(id) })));
+      expect(JSON.stringify(listed)).not.toContain(HASH);
+      expect(JSON.stringify(listed)).not.toContain(workspace); // no storage key
+    });
+
+    it('still lists an archived Item’s files, and none for an Item without a file', async () => {
+      const itemId = await seedItem({ archived: true });
+      const id = await upload(admin);
+      await linkRow(id, itemId);
+      expect((await detailFiles(itemId)).map((file) => file.id)).toEqual([id]);
+      expect(await detailFiles(await seedItem())).toEqual([]);
+    });
+  });
+
   describe('activity', () => {
     it('merges attach entries by time with comments, assessments and Revisions, filters to them, and pages across kinds', async () => {
       const itemId = await seedItem();

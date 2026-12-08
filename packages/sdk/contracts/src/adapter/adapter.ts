@@ -400,6 +400,14 @@ export type PlatformAdapter = {
    */
   uploadFile?(input: UploadFileInput, signal?: AbortSignal): Promise<ActionResponse<UploadedFile>>;
   /**
+   * Optional. A URL the browser follows itself (`<a href>`) to read one stored file, such as a file linked to a record the caller
+   * may read. The href carries no grant: the server judges the caller's right to that file on every request and writes a read audit
+   * where the file's kind requires it, so a menu offers it to everyone who sees the file's name. `null` when `fileId` is not a
+   * well-formed file id (a UUID). Synchronous, no request. Absent = this environment cannot hand out a download: show the name as
+   * plain text.
+   */
+  fileDownloadHref?(fileId: string): string | null;
+  /**
    * Announces that the session or server-side state changed. The kernel then re-reads the session,
    * re-validates the scope when the session changed, and hides every earlier query result.
    */

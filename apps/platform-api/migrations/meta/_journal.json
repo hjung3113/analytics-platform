@@ -1135,6 +1135,13 @@
       "when": 1796732052732,
       "tag": "0161_attachment_erase",
       "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "7",
+      "when": 1796737713395,
+      "tag": "0162_knowledge_item_comment_reference",
+      "breakpoints": true
     }
   ]
 }
