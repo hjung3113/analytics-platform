@@ -6,7 +6,7 @@ import { lazy } from 'react';
 import { History, Inbox } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
-import { messages } from './copy';
+import { messages } from './messages';
 
 const GROUP = groupId('logMyWork');
 

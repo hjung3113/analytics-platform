@@ -21,7 +21,7 @@ import {
   SelectValue,
   StatusBadge,
 } from '@ap/ui';
-import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../copy';
+import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../messages';
 import {
   vfMyQueue,
   VF_MY_QUEUE_ORDERS,

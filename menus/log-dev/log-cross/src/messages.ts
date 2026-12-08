@@ -1,4 +1,4 @@
-/** UI copy for @ap/menu-log-cross (로그 검증 결함 큐, #3427). */
+/** UI messages for @ap/menu-log-cross (로그 검증 결함 큐, #3427). */
 import type { Text } from '@ap/kernel';
 import type { VfApplyState, VfDefectsOrder, VfDefectsPeriod } from './endpoints';
 

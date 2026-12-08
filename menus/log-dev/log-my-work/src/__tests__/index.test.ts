@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, type GroupDef } from '@ap/kernel';
-import { messages } from '../copy';
+import { messages } from '../messages';
 import { manifests } from '../index';
 
 it('names the personal queue apart from the validation request queue in English (#3553)', () => {
