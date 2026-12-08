@@ -19,7 +19,7 @@ function RunBars({ chartId, title, points, onDrill, rowLabels }: {
   return <AnalysisChartFrame
     chartId={chartId} title={title} description={m('description')} series={series} unit={m('unit')}
     valueFormat={value => formatNumber(value, lang)} xType="category" orientation="horizontal"
-    horizontal={{ rowLabelWidth: 'auto', emptyCategoryLabel: m('unmeasured'), rowLabels }}
+    horizontal={{ rowLabelWidth: 'auto', emptyCategoryLabel: m('unmeasured'), rowLabels }} allEmptyLabel={m('allUnmeasured')}
     canApplyRange={false} reaggregation="none"
     pointActivation={onDrill ? { on: 'dblclick', onActivate: point => onDrill(point.x) } : undefined} />;
 }

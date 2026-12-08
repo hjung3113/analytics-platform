@@ -38,6 +38,14 @@ it('passes an unmeasured marker and null count to the horizontal chart', () => {
   }));
 });
 
+it('replaces the plot with the all-unmeasured notice when every Module is unmeasured', () => {
+  renderToStaticMarkup(<WaferRunCountScreen />);
+  expect(captured).toHaveBeenLastCalledWith(expect.objectContaining({
+    allEmptyLabel: MESSAGES.allUnmeasured.en,
+    series: [expect.objectContaining({ points: [['PM1', null]] })],
+  }));
+});
+
 it('puts measured, unmeasured and zero-total text on the Module bars without a second table', () => {
   const query = vi.spyOn(kernel, 'useMenuQuery').mockReturnValue({ response: {
     outcome: 'ok', data: { found: true, equipmentId: 'FIXTURE01', rows: [
