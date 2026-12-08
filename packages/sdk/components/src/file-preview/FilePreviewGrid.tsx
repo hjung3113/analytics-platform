@@ -92,6 +92,13 @@ function isVisibleInGrid(button: HTMLButtonElement, bounds: ReturnType<typeof vi
   return rect.bottom > top && rect.top < bounds.bottom && rect.right > left && rect.left < bounds.right;
 }
 
+/** The grid's focus destination when a value popover closes by scrolling: the visible Tab stop, another visible row, or the grid. */
+function visibleGridStop(grid: HTMLDivElement, bounds: ReturnType<typeof visibleGridBounds>): HTMLElement {
+  const stop = grid.querySelector<HTMLButtonElement>(`${ROW_BUTTON}[tabindex="0"]`);
+  if (stop && isVisibleInGrid(stop, bounds)) return stop;
+  return Array.from(grid.querySelectorAll<HTMLButtonElement>(ROW_BUTTON)).find(button => isVisibleInGrid(button, bounds)) ?? grid;
+}
+
 function moveBetweenValues(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -115,41 +122,25 @@ type PreviewCellProps = {
 function ClippedValue({ value, fullValueLabel, dialog, viewport, selectable, children }: PreviewCellProps & { children: ReactNode }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const scrollClose = useRef<{ grid: HTMLDivElement; focusBeforeClose: Element | null } | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const grid = viewport.current;
     const trigger = triggerRef.current;
     if (!open || !grid || !trigger) return;
     const closeIfHidden = (event: Event) => {
-      if (event.target !== grid || isVisibleInGrid(trigger, visibleGridBounds(grid))) return;
-      scrollClose.current = { grid, focusBeforeClose: grid.ownerDocument.activeElement };
+      if (event.target !== grid) return;
+      const bounds = visibleGridBounds(grid);
+      if (isVisibleInGrid(trigger, bounds)) return;
+      // Move focus out of the popover before it unmounts: no focus trap then falls back to the dialog, Radix does not
+      // return focus to the hidden anchor (focus moved outside), and a later move the user makes is never overridden.
+      if (contentRef.current?.contains(grid.ownerDocument.activeElement)) visibleGridStop(grid, bounds).focus({ preventScroll: true });
       setOpen(false);
     };
     // Capture the scroll before the virtualizer can remove the anchor row.
     grid.addEventListener('scroll', closeIfHidden, { capture: true, passive: true });
     return () => grid.removeEventListener('scroll', closeIfHidden, { capture: true });
   }, [open, viewport]);
-
-  function returnAfterScroll(event: Event) {
-    const intent = scrollClose.current;
-    if (!intent) return;
-    scrollClose.current = null;
-    event.preventDefault();
-    const { grid, focusBeforeClose } = intent;
-    if (!grid.isConnected) return;
-    const { activeElement, body } = grid.ownerDocument;
-    const popover = event.currentTarget instanceof Node ? event.currentTarget : null;
-    const focusLost = !activeElement || activeElement === body || popover?.contains(activeElement);
-    // Radix's outer focus trap can focus the dialog when the focused popover is removed.
-    const resetToDialog = activeElement === dialog && popover?.contains(focusBeforeClose);
-    if (!focusLost && !resetToDialog) return;
-    const bounds = visibleGridBounds(grid);
-    const stop = grid.querySelector<HTMLButtonElement>(`${ROW_BUTTON}[tabindex="0"]`);
-    const target = stop && isVisibleInGrid(stop, bounds) ? stop
-      : Array.from(grid.querySelectorAll<HTMLButtonElement>(ROW_BUTTON)).find(button => isVisibleInGrid(button, bounds));
-    (target ?? grid).focus({ preventScroll: true });
-  }
 
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
@@ -159,8 +150,7 @@ function ClippedValue({ value, fullValueLabel, dialog, viewport, selectable, chi
         {children}
       </button>
     </PopoverTrigger>
-    <PopoverContent aria-label={fullValueLabel} align="start" collisionBoundary={dialog} sticky="always" tabIndex={0}
-      onCloseAutoFocus={returnAfterScroll}
+    <PopoverContent ref={contentRef} aria-label={fullValueLabel} align="start" collisionBoundary={dialog} sticky="always" tabIndex={0}
       className="max-h-(--radix-popover-content-available-height) w-96 max-w-(--radix-popover-content-available-width) overflow-auto">
       <div className="t-mono whitespace-pre-wrap wrap-anywhere">{value}</div>
     </PopoverContent>

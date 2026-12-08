@@ -639,7 +639,7 @@ describe('FilePreview review regressions', () => {
     expect(fullValue).not.toBeInTheDocument();
   });
 
-  it('keeps focus on the delimiter reached before deferred scroll-close autofocus', async () => {
+  it.each(['delimiter', 'preview dialog'] as const)('keeps focus on the %s reached before deferred scroll-close autofocus', async destination => {
     const long = '0123456789'.repeat(200);
     const result = textWindow([1, 2, 3]);
     result.rows[1]!.cells = [long];
@@ -649,7 +649,7 @@ describe('FilePreview review regressions', () => {
     mount(async () => result, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
     const trigger = await screen.findByRole('button', { name: long });
     const region = screen.getByRole('region', { name: '파일 행' });
-    const delimiter = screen.getByRole('combobox', { name: '구분자' });
+    const target = destination === 'delimiter' ? screen.getByRole('combobox', { name: '구분자' }) : screen.getByRole('dialog');
     Object.defineProperty(region, 'clientWidth', { configurable: true, value: 500 });
     vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 240));
     vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(
@@ -660,11 +660,11 @@ describe('FilePreview review regressions', () => {
     expect(fullValue).toHaveFocus();
     scrollPreview(region, 48, result.rows.length);
     expect(fullValue).not.toBeInTheDocument();
-    act(() => delimiter.focus());
-    expect(delimiter).toHaveFocus();
+    act(() => target.focus());
+    expect(target).toHaveFocus();
     // Radix schedules close autofocus after unmount with a zero-delay timer.
     await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
-    expect(delimiter).toHaveFocus();
+    expect(target).toHaveFocus();
   });
 
   it.each([false, true])('closes a full value scrolled into overscan (selectable: %s)', async selectable => {
