@@ -1,9 +1,9 @@
 import { useMemo, useRef } from 'react';
 
-/** The pointer fields of a native click or `contextmenu` event that the shared charts read. */
+/** The fields of a native click, key or `contextmenu` event that analysis selection reads (charts and table cells). */
 export type PointerGesture = { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; button?: number; buttons?: number };
 
-/** ⌘, Ctrl or Shift held on a point click adds the point to the selection instead of replacing it (chart.md §16). */
+/** ⌘, Ctrl or Shift held on a click adds the value to the analysis selection instead of replacing it (chart.md §16, components.md). */
 export const addsToSelection = (event?: PointerGesture) => !!(event?.metaKey || event?.ctrlKey || event?.shiftKey);
 
 /**
@@ -15,14 +15,15 @@ export const isCtrlPrimaryClick = (event?: PointerGesture) => !!event?.ctrlKey &
 
 /**
  * Reads each macOS Ctrl+primary press once. Chromium and Firefox send only the `contextmenu`; Safari follows it with a
- * Ctrl `click` of the same press, which `tail` reports so the chart does not select twice (a set selection would add,
- * then remove). Each press starts with `down` (the chart's `mousedown` on a mark), so a later click is never a tail.
+ * Ctrl `click` of the same press, which `tail` reports so the selection does not change twice (a set would add, then
+ * remove). Each press starts with `down` (the chart's `mousedown` on a mark, a cell's `mousedown`), so a later click is
+ * never a tail.
  */
 export function useCtrlPrimaryPress() {
   const readFromMenu = useRef(false);
   return useMemo(() => ({
     down: () => { readFromMenu.current = false; },
-    /** True when this `contextmenu` is a Ctrl+primary press that the chart reads as that press's click. */
+    /** True when this `contextmenu` is a Ctrl+primary press, read as that press's click. */
     menu: (event?: PointerGesture) => (readFromMenu.current = isCtrlPrimaryClick(event)),
     /** True when this `click` ends a press already read from its `contextmenu`. */
     tail: (event?: PointerGesture) => readFromMenu.current && !!event?.ctrlKey,

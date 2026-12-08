@@ -58,7 +58,7 @@ function mount({ rowAction, highlightedRowIds, bulkActions }: { rowAction?: () =
 const selected = () => new URLSearchParams(window.location.search).getAll(output.key);
 const equipment = (value: string) => screen.getByRole('gridcell', { name: value });
 
-it.each([{ metaKey: true }, { shiftKey: true }])('replaces on click and toggles with %o', async modifier => {
+it.each([{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }])('replaces on click and toggles with %o', async modifier => {
   mount();
   await screen.findByText('E-1');
   fireEvent.click(equipment('E-1'));
@@ -72,7 +72,7 @@ it.each([{ metaKey: true }, { shiftKey: true }])('replaces on click and toggles 
   expect(selected()).toEqual(['E-1']);
 });
 
-it.each([['{Enter}', '{Shift>}{Enter}{/Shift}'], [' ', '{Meta>} {/Meta}']])('selects from a focused cell with %s and supports a modifier', async (key, modified) => {
+it.each([['{Enter}', '{Shift>}{Enter}{/Shift}'], [' ', '{Meta>} {/Meta}'], ['{Enter}', '{Control>}{Enter}{/Control}']])('selects from a focused cell with %s and supports %s', async (key, modified) => {
   mount();
   await screen.findByText('E-1');
   const user = userEvent.setup();
@@ -86,6 +86,36 @@ it.each([['{Enter}', '{Shift>}{Enter}{/Shift}'], [' ', '{Meta>} {/Meta}']])('sel
   expect(equipment('E-2')).toHaveAttribute('aria-selected', 'false');
   await user.keyboard(modified);
   expect(selected()).toEqual(['E-1', 'E-2']);
+});
+
+// macOS sends Ctrl + primary click as a `contextmenu`: button 0 alone (Chromium), button 0 then a Ctrl `click` (Safari),
+// or button 2 with only the primary button pressed (Firefox release). The cell reads it as Ctrl+click, once per press.
+it.each([
+  ['Chromium', { button: 0, buttons: 1 }, false],
+  ['Safari', { button: 0, buttons: 1 }, true],
+  ['Firefox release', { button: 2, buttons: 1 }, false],
+] as const)('adds once and opens no menu for a macOS Ctrl+click (%s)', async (_, press, thenClick) => {
+  mount();
+  await screen.findByText('E-1');
+  fireEvent.click(equipment('E-1'));
+  const target = equipment('E-2');
+  fireEvent.mouseDown(target, { ctrlKey: true, ...press });
+  expect(fireEvent.contextMenu(target, { ctrlKey: true, ...press })).toBe(false);
+  if (thenClick) fireEvent.click(target, { ctrlKey: true });
+  expect(selected()).toEqual(['E-1', 'E-2']);
+  expect(screen.queryByRole('button', { name: '이 값으로 좁히기' })).toBeNull();
+  // The next press (a Windows Ctrl click) toggles again.
+  fireEvent.mouseDown(target, { ctrlKey: true, button: 0, buttons: 1 });
+  fireEvent.click(target, { ctrlKey: true });
+  expect(selected()).toEqual(['E-1']);
+});
+
+it('keeps the cell menu for a Ctrl + right click', async () => {
+  mount();
+  await screen.findByText('E-1');
+  fireEvent.contextMenu(equipment('E-2'), { ctrlKey: true, button: 2, buttons: 2 });
+  expect(await screen.findByRole('button', { name: '이 값으로 좁히기' })).toBeInTheDocument();
+  expect(selected()).toEqual([]);
 });
 
 it.each(['Shift+F10', 'ContextMenu', 'right click'])('opens the same menu with %s, executes its items and restores focus', async gesture => {

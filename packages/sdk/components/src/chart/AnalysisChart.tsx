@@ -36,7 +36,7 @@ import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMar
 import { releaseFocusLater } from '../state/releaseFocusLater';
 import { fittedSplit, type FittedSplit } from './valueAxisTicks';
 import { itemAt } from '../itemAt';
-import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from './pointGesture';
+import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 
 /** ECharts series mouse event; `event.event` is the native event. */
 type PlotEvent = { componentType?: string; seriesIndex: number; dataIndex: number; event?: { event?: PointerGesture & { preventDefault?: () => void } } };
