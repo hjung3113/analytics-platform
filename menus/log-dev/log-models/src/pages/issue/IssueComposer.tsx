@@ -1,5 +1,5 @@
 import { COMMENT_BODY_MAX } from '@ap/contracts';
-import { RichCommentComposer } from '@ap/components';
+import { RichCommentComposer, useCommentFieldErrorText } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { Loader2 } from 'lucide-react';
@@ -22,17 +22,16 @@ function rememberCommentFocus(node: HTMLDivElement | null, refreshFocus: RefObje
 const commentFieldError = (result: Result) =>
   result.fieldErrors.find(error => error.path[0] === 'body' || error.path[0] === 'bodyRichContent');
 
-function sendError(result: Result) {
-  if (result.outcome === 'unknown') return issueText.unknownSend;
-  if (result.outcome === 'forbidden') return issueText.sendDenied;
-  const field = commentFieldError(result);
-  switch (field?.code) {
-    case undefined: return issueText.sendError;
-    case 'required': return issueText.commentRequired;
-    case 'too_long': return issueText.commentTooLong;
-    case 'secret_detected': return issueText.commentSecret;
-    default: return issueText.commentFormat;
-  }
+/** A refused comment body is worded by the SDK (`useCommentFieldErrorText`); the other answers are this menu's send states. */
+function useSendErrorText() {
+  const { tx } = useI18n();
+  const fieldText = useCommentFieldErrorText();
+  return (result: Result) => {
+    if (result.outcome === 'unknown') return tx(issueText.unknownSend);
+    if (result.outcome === 'forbidden') return tx(issueText.sendDenied);
+    const field = commentFieldError(result);
+    return field ? fieldText(field.code) : tx(issueText.sendError);
+  };
 }
 
 /** Owned by the session-keyed Round host so closing or changing drawers does not abandon a send. */
@@ -40,6 +39,7 @@ export function useIssueComments(api: LifecycleApi) {
   const { toast } = usePlatform();
   const action = api.useAction('validationIssueComment');
   const { tx } = useI18n();
+  const sendError = useSendErrorText();
   const [slots, setSlots] = useState<Record<string, Slot>>({});
   // The Kernel action joins concurrent calls. Reserve this hook for its original issue before awaiting.
   const owner = useRef<string | null>(null);
@@ -63,7 +63,7 @@ export function useIssueComments(api: LifecycleApi) {
       const uncertain = result.outcome === 'unknown' || (retry && result.outcome === 'error');
       const answer: Send = uncertain && replay ? { status: 'uncertain', result, replay } : { status: 'answered', result, via };
       patch(id, current => ({ ...current, send: answer }));
-      return { error: tx(sendError(result)) };
+      return { error: sendError(result) };
     } catch {
       // Kernel rejects delivery when the originating session or host is replaced.
       patch(id, current => ({ ...current, send: retry?.previous }));
@@ -90,6 +90,7 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
   issueId: string; comments: IssueComments; refreshFocus: RefObject<HTMLElement | null>;
 }) {
   const { tx } = useI18n();
+  const sendError = useSendErrorText();
   const root = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
   const slot = comments.slot(issueId);
@@ -153,7 +154,7 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
         return answer;
       }} />
     {showStatus || uncertain ? <div className="flex flex-wrap items-center gap-2">
-      {showStatus ? <p role="status" className="t-caption">{tx(sendError(result))}</p> : null}
+      {showStatus ? <p role="status" className="t-caption">{sendError(result)}</p> : null}
       {uncertain ? <Button variant="outline" size="sm" disabled={pending && !replaying}
         aria-busy={replaying || undefined} aria-disabled={replaying || undefined} className="aria-disabled:opacity-50"
         onClick={async () => {

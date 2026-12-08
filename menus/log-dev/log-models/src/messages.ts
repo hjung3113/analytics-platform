@@ -93,8 +93,4 @@ export const issueText = {
   sendDenied: { ko: '댓글을 작성할 권한이 없습니다.', en: 'You do not have permission to post comments.' },
   commentPosted: { ko: '댓글을 남겼습니다.', en: 'Comment posted.' },
   sendError: { ko: '댓글을 남기지 못했습니다.', en: 'Could not post the comment.' },
-  commentRequired: { ko: '댓글을 입력해 주세요.', en: 'Enter a comment.' },
-  commentTooLong: { ko: '댓글이 글자 수 제한을 넘었습니다.', en: 'The comment exceeds the character limit.' },
-  commentSecret: { ko: '댓글에서 비밀 정보로 보이는 내용을 지워 주세요.', en: 'Remove content that appears to contain a secret.' },
-  commentFormat: { ko: '지원하지 않는 서식 또는 값이 있습니다.', en: 'The comment contains unsupported formatting or values.' },
 } as const;
