@@ -483,6 +483,13 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await waitFor(() => expect(entries()).toHaveLength(6), slow);
   });
 
+  it('keeps Korean words whole in an assessment rationale (break-keep)', async () => {
+    mount();
+    await loaded();
+    const text = await within(region('activity')).findByText('현장 로그에서 확인', {}, slow);
+    expect(text.className).toContain('break-keep');
+  });
+
   it('shows a file the server linked as «첨부 추가» with its name under 전체 (#3808 f)', async () => {
     recOf(ITEM)!.activity.push({ kind: 'attachment', id: 'attachment:f-1', at: tick(), actorId: 'actor-bbbb-2222', attachmentId: 'f-1', fileName: 'rows-0412.csv', sizeBytes: 2048, action: 'attached' });
     mount();
