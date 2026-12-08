@@ -58,12 +58,12 @@ export type EquipmentLoad =
   | { kind: 'loading' }
   | { kind: 'not-found' }
   | { kind: 'unknown-window'; windows: readonly SampleWindowRow[] }
-  | { kind: 'query-failure'; query: Q }
+  | { kind: 'query-failure'; readNotices: readonly ReadNotice[] }
   | { kind: 'error'; message: string; retry(): void }
   | { kind: 'ok'; data: EquipmentData };
 
 type Q = QueryState<unknown>;
-type ReadNotice = readonly [label: keyof typeof STUDIO_MESSAGES, query: Q];
+export type ReadNotice = readonly [label: keyof typeof STUDIO_MESSAGES, query: Q, scope?: string];
 const failed = (q: Q) => q.response !== null && !settled(q);
 const empty = (q: Q) => q.response?.outcome === 'empty';
 
@@ -183,27 +183,32 @@ export function useEquipment(equipmentId: string, windowKey: string | null): Equ
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `scopeData` is rebuilt every render from the seven query answers listed here
   }, [...scopeData, inventoryRaw, draftRaw, templatesRaw, mappingRaw, baselineRaw, pinnedRaw, latest, layoutId]);
 
-  const required: Q[] = [scopeQ, windowsQ, bindingsQ, draftQ, templatesQ, dictGlobalQ, dictMakerQ, dictModelQ, rulesGlobalQ, rulesMakerQ, rulesModelQ, rulesEquipmentQ];
-  if (window !== null) required.push(inventoryQ);
-  if (latest !== null) required.push(mappingQ, baselineQ);
-  const retry = () => { for (const q of required) if (failed(q)) q.refetch(); };
+  const required: ReadNotice[] = [
+    ['onboardingEquipmentScopes', scopeQ], ['onboardingSampleWindows', windowsQ], ['onboardingBindings', bindingsQ], ['onboardingLayoutDraft', draftQ],
+    ['onboardingTypeDictionary', dictGlobalQ, 'global'], ['onboardingTypeDictionary', dictMakerQ, 'maker'], ['onboardingTypeDictionary', dictModelQ, 'model'],
+    ['onboardingAliasRules', rulesGlobalQ, 'global'], ['onboardingAliasRules', rulesMakerQ, 'maker'], ['onboardingAliasRules', rulesModelQ, 'model'], ['onboardingAliasRules', rulesEquipmentQ, 'equipment'],
+  ];
+  if (window !== null) required.push(['onboardingObservedInventory', inventoryQ]);
+  const workspaceInputs: ReadNotice[] = [['onboardingBundledTemplates', templatesQ]];
+  if (latest !== null) workspaceInputs.push(['onboardingMappingVersion', mappingQ], ['onboardingBaselineInventory', baselineQ]);
+  const failures = required.filter(([, q]) => failed(q));
+  const readNotices = workspaceInputs.filter(([label, q]) => failed(q) || (label !== 'onboardingBaselineInventory' && empty(q)));
+  if (failed(pinnedQ)) readNotices.push(['onboardingPinnedRevision', pinnedQ]);
+  const fleetOutcome = fleetQ.response?.outcome;
+  if (fleetOutcome === 'empty' || fleetOutcome === 'too_large' || fleetOutcome === 'forbidden') readNotices.push(['onboardingFleet', fleetQ]);
+  const retry = () => { for (const [, q] of required) if (failed(q)) q.refetch(); };
   if (scopeQ.response?.outcome === 'empty' || bindingsQ.response?.outcome === 'empty') return { kind: 'not-found' };
-  const broken = required.find(failed);
-  if (broken) return { kind: 'query-failure', query: broken };
-  if (required.some((q) => q.response === null) || (known && windows === null)) return { kind: 'loading' };
+  if (failures.length > 0) return { kind: 'query-failure', readNotices: [...failures, ...readNotices] };
+  if ([...required, ...workspaceInputs].some(([, q]) => q.response === null) || (known && windows === null)) return { kind: 'loading' };
   if (windowKey !== null && window === null) return { kind: 'unknown-window', windows: windows ?? [] };
   if (bindingsParsed && !bindingsParsed.ok) return { kind: 'error', message: `bindings: ${problems(bindingsParsed.issues)}`, retry };
   if (!parsed.ok) return { kind: 'error', message: parsed.message, retry };
   const version = (q: typeof rulesModelQ) => dataOf(q)?.version ?? '0';
-  const readNotices: ReadNotice[] = [];
-  if (fleetQ.response && fleetQ.response.outcome !== 'ok') readNotices.push(['onboardingFleet', fleetQ]);
   if (empty(draftQ)) readNotices.push(['onboardingLayoutDraft', draftQ]);
-  if (empty(templatesQ)) readNotices.push(['onboardingBundledTemplates', templatesQ]);
   if (window !== null && empty(inventoryQ)) readNotices.push(['onboardingObservedInventory', inventoryQ]);
   // An absent file at one level is normal: show the notice when no level supplied a dictionary or rules.
   if ([dictGlobalQ, dictMakerQ, dictModelQ].every(empty)) readNotices.push(['onboardingTypeDictionary', dictGlobalQ]);
   if ([rulesGlobalQ, rulesMakerQ, rulesModelQ, rulesEquipmentQ].every(empty)) readNotices.push(['onboardingAliasRules', rulesGlobalQ]);
-  if (latest !== null && empty(mappingQ)) readNotices.push(['onboardingMappingVersion', mappingQ]);
   return {
     kind: 'ok',
     data: {
