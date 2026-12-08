@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import attachmentPreviewRequestArtifact from '../../schemas/attachmentPreviewRequest.json';
 import attachmentPreviewArtifact from '../../schemas/attachmentPreview.json';
 import { matchesJsonSchema } from './json-schema-assertions';
 import { attachmentPreviewRequestSchema, attachmentPreviewSchema } from '../index.ts';
@@ -79,5 +80,35 @@ describe('attachmentPreviewSchema', () => {
     ['bad hash', { sha256: 'AB'.repeat(32) }],
   ])('rejects %s', (_label, override) => {
     expect(attachmentPreviewSchema.safeParse({ ...response, ...override }).success).toBe(false);
+  });
+});
+
+describe('text preview continuation', () => {
+  const resume = 'synthetic-token';
+  const requestWithResume = { ...request, resume };
+  const responseWithResume = { ...response, resume };
+
+  it('accepts an opaque token in the request and in text responses, including null in responses', () => {
+    expect(attachmentPreviewRequestSchema.parse(requestWithResume)).toEqual(requestWithResume);
+    expect(matchesJsonSchema(attachmentPreviewRequestArtifact, requestWithResume)).toBe(true);
+    for (const answer of [responseWithResume, { ...responseWithResume, resume: null }]) {
+      expect(attachmentPreviewSchema.parse(answer)).toEqual(answer);
+      expect(matchesJsonSchema(attachmentPreviewArtifact, answer)).toBe(true);
+    }
+  });
+
+  it('rejects a token longer than 512 characters', () => {
+    const invalid = 'x'.repeat(513);
+    expect(attachmentPreviewRequestSchema.safeParse({ ...request, resume: invalid }).success).toBe(false);
+    expect(attachmentPreviewSchema.safeParse({ ...response, resume: invalid }).success).toBe(false);
+    expect(attachmentPreviewRequestArtifact.properties.resume.maxLength).toBe(512);
+    const textResume = attachmentPreviewArtifact.anyOf.find(branch => branch.properties.format.const === 'text')?.properties.resume;
+    expect(textResume?.anyOf.find(arm => arm.type === 'string')?.maxLength).toBe(512);
+  });
+
+  it('keeps the sheet response free of a text continuation', () => {
+    const sheet = { ...responseWithResume, format: 'sheet', sheet: 'Data', sheets: [{ name: 'Data' }], encoding: null, delimiter: null };
+    expect(attachmentPreviewSchema.safeParse(sheet).success).toBe(false);
+    expect(matchesJsonSchema(attachmentPreviewArtifact, sheet)).toBe(false);
   });
 });

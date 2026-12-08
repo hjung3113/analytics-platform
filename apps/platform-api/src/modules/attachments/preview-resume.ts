@@ -1,0 +1,65 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+
+import { attachmentPreviewRequestSchema, type AttachmentPreviewRequest } from '@ap/contract-schemas';
+import { z } from 'zod/v4';
+
+import type { TextPreviewStart, TextPreviewWindow } from './preview-text.js';
+
+const ephemeralKey = randomBytes(32);
+const DOMAIN = 'attachment-preview-v1.';
+const tokenShape = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const checkpointSchema = z.strictObject({
+  attachmentId: z.string(),
+  sha256: z.string(),
+  size: z.number().int().positive(),
+  delimiter: attachmentPreviewRequestSchema.shape.delimiter.unwrap(),
+  encoding: attachmentPreviewRequestSchema.shape.encoding.unwrap(),
+  row: attachmentPreviewRequestSchema.shape.from,
+  offset: z.number().int().positive(),
+});
+
+interface PreviewFile {
+  attachmentId: string;
+  sha256: string;
+  size: number;
+}
+
+type ResumeRequest = Pick<AttachmentPreviewRequest, 'from' | 'encoding' | 'resume'> & Pick<TextPreviewWindow, 'delimiter'>;
+
+export function createPreviewResumeCodec(signingKey: string | undefined) {
+  const sign = (payload: string) => createHmac('sha256', signingKey ?? ephemeralKey).update(DOMAIN).update(payload).digest();
+
+  return {
+    /** Only sign positions emitted by the streaming parser after it found a record start. */
+    encode(file: PreviewFile, delimiter: TextPreviewWindow['delimiter'], start: TextPreviewStart): string {
+      const payload = Buffer.from(JSON.stringify({ ...file, delimiter, ...start })).toString('base64url');
+      return `${payload}.${sign(payload).toString('base64url')}`;
+    },
+
+    decode(file: PreviewFile, request: ResumeRequest): TextPreviewStart | null {
+      const raw = attachmentPreviewRequestSchema.shape.resume.safeParse(request.resume);
+      if (!raw.success || !raw.data || !tokenShape.test(raw.data)) return null;
+      const [payload, signature] = raw.data.split('.');
+      if (!payload || !signature) return null;
+      const supplied = Buffer.from(signature, 'base64url');
+      const expected = sign(payload);
+      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected) || signature !== supplied.toString('base64url')) return null;
+
+      let data: unknown;
+      try {
+        data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      } catch {
+        // A malformed continuation uses the ordinary from-start read.
+        return null;
+      }
+      const parsed = checkpointSchema.safeParse(data);
+      if (!parsed.success) return null;
+      const { attachmentId, sha256, size, delimiter, row, offset, encoding } = parsed.data;
+      if (attachmentId !== file.attachmentId || sha256 !== file.sha256 || size !== file.size ||
+          delimiter !== request.delimiter || row !== request.from || offset >= file.size ||
+          (request.encoding !== undefined && encoding !== request.encoding)) return null;
+
+      return { row, offset, encoding };
+    },
+  };
+}

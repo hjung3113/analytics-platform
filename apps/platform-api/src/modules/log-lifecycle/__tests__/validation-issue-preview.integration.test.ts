@@ -36,9 +36,9 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
   const storage = memoryStorage();
   const storageReads: string[] = [];
   const read = storage.get.bind(storage);
-  storage.get = async (key) => {
+  storage.get = async (key, range) => {
     storageReads.push(key);
-    return read(key);
+    return read(key, range);
   };
 
   let app: FastifyInstance;
@@ -173,6 +173,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
       rows: [{ row: 1, cells: ['name', 'value'] }, { row: 2, cells: [CELL_TEXT, '1'] }, { row: 3, cells: ['synthetic-b', '2'] }],
       nextFrom: null, truncated: { columns: false, cells: false }, encodingReplaced: false,
     });
+  });
+
+  it('passes the text continuation through menu-query and audits the resumed window', async () => {
+    const { issueId, fileId } = await issueWithFile();
+    const params = { ...window(issueId, fileId), limit: 2 };
+    const first = await preview(params);
+    const data = attachmentPreviewSchema.parse(first.data);
+    expect(data).toMatchObject({ format: 'text', nextFrom: 3, resume: expect.any(String) });
+    if (data.format !== 'text' || !data.resume || data.nextFrom === null) throw new Error('expected a text continuation');
+
+    const resumed = await preview({ ...params, from: data.nextFrom, resume: data.resume });
+    expect(resumed).toMatchObject({ outcome: 'ok', data: { rows: [{ row: 3, cells: ['synthetic-b', '2'] }], nextFrom: null } });
+    expect((await readAudits(fileId)).map(audit => audit.detail.window)).toEqual([{ from: 1, limit: 2 }, { from: 3, limit: 2 }]);
   });
 
   it('writes exactly one body-free attachment_read row per preview, with the window and before any byte is read', async () => {

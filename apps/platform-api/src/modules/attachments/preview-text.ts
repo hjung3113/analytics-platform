@@ -44,14 +44,21 @@ export const PREVIEW_TEXT_WINDOW_MAX_CHARS = 2_000_000;
 export const PREVIEW_TEXT_LOOKAHEAD_CHARS = 65_536;
 
 type TextPreview = Extract<AttachmentPreview, { format: 'text' }>;
-/** The text arm of the preview without the file's identity, which the caller adds (`attachmentId`, `sha256`). */
-export type TextPreviewWindow = Omit<TextPreview, 'attachmentId' | 'sha256'>;
+/** The text arm before the service attaches the file identity and continuation token. */
+export type TextPreviewWindow = Omit<TextPreview, 'attachmentId' | 'sha256' | 'resume'>;
 type PreviewEncoding = TextPreview['encoding'];
 type PreviewDelimiter = TextPreview['delimiter'];
 /** The data-file extensions read as text; `.xlsx` is the sheet reader's (#3807 c2). */
 export type TextPreviewExtension = Exclude<(typeof DATA_FILE_EXTENSIONS)[number], '.xlsx'>;
 export type TextPreviewRefusal = 'preview.timeout' | 'preview.too_large' | 'preview.unsupported';
-export type TextPreviewOutcome = { ok: true; window: TextPreviewWindow } | { ok: false; code: TextPreviewRefusal };
+export type TextPreviewOutcome = { ok: true; window: TextPreviewWindow; nextOffset: number | null } | { ok: false; code: TextPreviewRefusal };
+
+/** The first physical line and source byte of a record, with the file's effective encoding. */
+export interface TextPreviewStart {
+  row: number;
+  offset: number;
+  encoding: PreviewEncoding;
+}
 
 /** The delimiter each text extension is split by when the caller names none. */
 export const TEXT_PREVIEW_DELIMITER_BY_EXTENSION = {
@@ -70,6 +77,8 @@ export interface TextPreviewInput {
   source: Readable;
   extension: TextPreviewExtension;
   window: Pick<AttachmentPreviewRequest, 'from' | 'limit' | 'encoding' | 'delimiter'>;
+  /** A verified checkpoint at the start of `source`. */
+  start?: TextPreviewStart;
   /** Default `PREVIEW_TEXT_BUDGET_MS`; a test passes a short one. */
   budgetMs?: number;
   /** The caller is gone (the client closed the request): reading stops and the call rejects with the signal's reason. */
@@ -145,12 +154,14 @@ export async function previewText(input: TextPreviewInput): Promise<TextPreviewO
   signal?.addEventListener('abort', onAbort, { once: true });
   try {
     signal?.throwIfAborted();
-    const text = await openText(source, input.window.encoding);
+    const positions = sourceLinePositions(input.start);
+    const text = await openText(source, positions, input.window.encoding, input.start);
     const delimiter = input.window.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[input.extension];
     const window = windowCollector(input.window);
-    if (delimiter === 'none') await readLines(text.chunks, window);
-    else await readCsv(text.chunks, SEPARATOR[delimiter], window);
-    return { ok: true, window: { format: 'text', encoding: text.encoding, delimiter, sheet: null, sheets: [], ...window.result() } };
+    const nextOffset = delimiter === 'none'
+      ? await readLines(text.chunks, window, positions)
+      : await readCsv(text.chunks, SEPARATOR[delimiter], window, positions);
+    return { ok: true, nextOffset, window: { format: 'text', encoding: text.encoding, delimiter, sheet: null, sheets: [], ...window.result() } };
   } catch (err) {
     if (expired) return { ok: false, code: 'preview.timeout' };
     if (err instanceof CsvError) return { ok: false, code: err.code === 'CSV_MAX_RECORD_SIZE' ? 'preview.too_large' : 'preview.unsupported' };
@@ -163,12 +174,14 @@ export async function previewText(input: TextPreviewInput): Promise<TextPreviewO
 }
 
 /** Reads the detection prefix, names the encoding and returns the whole source as decoded text chunks. */
-async function openText(source: Readable, requested: PreviewEncoding | undefined): Promise<{ encoding: PreviewEncoding; chunks: AsyncGenerator<string> }> {
+async function openText(
+  source: Readable, positions: SourceLinePositions, requested: PreviewEncoding | undefined, start: TextPreviewStart | undefined,
+): Promise<{ encoding: PreviewEncoding; chunks: AsyncGenerator<string> }> {
   const bytes: AsyncIterator<unknown> = source[Symbol.asyncIterator]();
   const head: Buffer[] = [];
   let headLength = 0;
   let ended = false;
-  while (headLength < PREVIEW_TEXT_DETECT_BYTES) {
+  while (!start && headLength < PREVIEW_TEXT_DETECT_BYTES) {
     const next = await bytes.next();
     if (next.done) {
       ended = true;
@@ -179,21 +192,73 @@ async function openText(source: Readable, requested: PreviewEncoding | undefined
     headLength += chunk.length;
   }
   const first = Buffer.concat(head);
-  const encoding = requested ?? detectEncoding(first.subarray(0, PREVIEW_TEXT_DETECT_BYTES), { complete: ended });
-  const decoder = iconv.getDecoder(ICONV_CODEC[encoding]);
+  const encoding = start?.encoding ?? requested ?? detectEncoding(first.subarray(0, PREVIEW_TEXT_DETECT_BYTES), { complete: ended });
+  const decoder = iconv.getDecoder(ICONV_CODEC[encoding], { stripBOM: start === undefined });
+  const decode = (chunk: Buffer) => {
+    positions.index(chunk);
+    return decoder.write(chunk);
+  };
   async function* chunks(): AsyncGenerator<string> {
-    const decodedHead = decoder.write(first);
+    const decodedHead = decode(first);
     if (decodedHead) yield decodedHead;
     while (!ended) {
       const next = await bytes.next();
       if (next.done) break;
-      const decoded = decoder.write(asBuffer(next.value));
+      const decoded = decode(asBuffer(next.value));
       if (decoded) yield decoded;
     }
+    positions.finish();
     const tail = decoder.end();
     if (tail) yield tail;
   }
   return { encoding, chunks: chunks() };
+}
+
+type SourceLinePositions = ReturnType<typeof sourceLinePositions>;
+
+/**
+ * CR and LF are single ASCII bytes in UTF-8 and CP949, even beside a decoding replacement. Index physical lines
+ * in the original bytes so row offsets survive multibyte characters, a stripped BOM and replacement characters.
+ * Keep only chunks with breaks the reader has yet to consume. Each chunk is scanned lazily using latin1 byte indices.
+ */
+function sourceLinePositions(start: TextPreviewStart | undefined) {
+  let byte = start?.offset ?? 0;
+  let row = start?.row ?? 1;
+  let offset = byte;
+  let pendingCR = false;
+  const indexed: Array<{ base: number; chunk: string; breaks: RegExp; next: RegExpExecArray }> = [];
+  const queue = (chunk: string, base: number) => {
+    const breaks = /\r\n?|\n/g;
+    const next = breaks.exec(chunk);
+    if (next) indexed.push({ base, chunk, breaks, next });
+  };
+  return {
+    firstRow: row,
+    index(chunk: Buffer) {
+      if (chunk.length === 0) return;
+      const prefix = pendingCR ? '\r' : '';
+      const base = byte - prefix.length;
+      byte += chunk.length;
+      pendingCR = chunk.at(-1) === 0x0d;
+      queue(prefix + chunk.toString('latin1', 0, chunk.length - Number(pendingCR)), base);
+    },
+    finish() {
+      if (pendingCR) queue('\r', byte - 1);
+    },
+    atRow(target: number): number | null {
+      while (row < target) {
+        const head = indexed[0];
+        if (!head) return null;
+        const match = head.next;
+        offset = head.base + match.index + match[0].length;
+        row += 1;
+        const next = head.breaks.exec(head.chunk);
+        if (next) head.next = next;
+        else indexed.shift();
+      }
+      return offset;
+    },
+  };
 }
 
 /**
@@ -231,23 +296,27 @@ function recordWithRaw(hooked: unknown): { record: string[]; raw: string } {
 }
 
 /** Thrown from the parser's record hook once the window is complete: it stops the parse at that record. */
-class WindowComplete extends Error {}
+class WindowComplete extends Error {
+  constructor(readonly offset: number | null) {
+    super();
+  }
+}
 
 /**
  * `comma` / `tab`: csv-parse over the decoded text, quoting and quoted line breaks included. The window is filled in the
  * parser's own record hook, in source order: the parser runs ahead of any reader of its output, so a parse error
  * further on must not decide what the records before it were.
  */
-async function readCsv(text: AsyncIterable<string>, separator: string, window: WindowCollector): Promise<void> {
-  let lastLine = 0;
+async function readCsv(text: AsyncIterable<string>, separator: string, window: WindowCollector, positions: SourceLinePositions): Promise<number | null> {
+  let row = positions.firstRow;
   const parser = parse({
     ...CSV_OPTIONS,
     delimiter: separator,
     on_record: (hooked: unknown) => {
       const { record, raw } = recordWithRaw(hooked);
-      const row = lastLine + 1;
-      lastLine += countLineBreaks(raw);
-      if (window.accept({ row, cells: record, replaced: record.some(hasReplacement) })) throw new WindowComplete();
+      const offset = positions.atRow(row);
+      if (window.accept({ row, cells: record, replaced: record.some(hasReplacement) })) throw new WindowComplete(offset);
+      row += countLineBreaks(raw);
       // Nothing reaches the parser's output: the window holds what it keeps.
       return null;
     },
@@ -272,12 +341,13 @@ async function readCsv(text: AsyncIterable<string>, separator: string, window: W
     pipeline(Readable.from(feed(), { highWaterMark: 1 }), parser, () => {});
     await finished(parser);
   } catch (err) {
-    if (err instanceof WindowComplete) return;
+    if (err instanceof WindowComplete) return err.offset;
     // A record that cannot be parsed after rows of the window: those rows stand, and the next window, from the
     // broken record's first line, answers the refusal.
-    if (err instanceof CsvError && window.endBefore(lastLine + 1)) return;
+    if (err instanceof CsvError && window.endBefore(row)) return positions.atRow(row);
     throw err;
   }
+  return null;
 }
 
 /**
@@ -286,17 +356,19 @@ async function readCsv(text: AsyncIterable<string>, separator: string, window: W
  * a final line without a break is a row, a final break adds none. Past a full window a started line is all the window
  * needs: its row, without reading to its end.
  */
-async function readLines(text: AsyncIterable<string>, window: WindowCollector): Promise<void> {
-  let row = 1;
+async function readLines(text: AsyncIterable<string>, window: WindowCollector, positions: SourceLinePositions): Promise<number | null> {
+  let row = positions.firstRow;
   let line = '';
   let lineReplaced = false;
   let afterCarriageReturn = false;
+  let offset: number | null = null;
   const append = (piece: string) => {
     if (hasReplacement(piece)) lineReplaced = true;
     if (line.length <= PREVIEW_TEXT_MAX_CELL_CHARS) line += piece.slice(0, PREVIEW_TEXT_MAX_CELL_CHARS + 1 - line.length);
   };
   // `replaced` covers the whole line, the tail past the cap included. True when the window is complete.
   const take = (): boolean => {
+    offset = positions.atRow(row);
     const complete = window.accept({ row, cells: [line], replaced: lineReplaced });
     row += 1;
     line = '';
@@ -310,7 +382,7 @@ async function readLines(text: AsyncIterable<string>, window: WindowCollector): 
       const ch = chunk[i];
       if (ch !== '\n' && ch !== '\r') continue;
       append(chunk.slice(start, i));
-      if (take()) return;
+      if (take()) return offset;
       if (ch === '\r') {
         if (i + 1 === chunk.length) afterCarriageReturn = true;
         else if (chunk[i + 1] === '\n') i += 1;
@@ -318,9 +390,9 @@ async function readLines(text: AsyncIterable<string>, window: WindowCollector): 
       start = i + 1;
     }
     append(chunk.slice(start));
-    if (window.full && line.length > 0 && take()) return;
+    if (window.full && line.length > 0 && take()) return offset;
   }
-  if (line.length > 0) take();
+  return line.length > 0 && take() ? offset : null;
 }
 
 /** Cuts a cell to the cap without splitting a surrogate pair. */

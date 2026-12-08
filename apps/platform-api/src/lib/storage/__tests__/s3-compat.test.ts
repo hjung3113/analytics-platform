@@ -87,6 +87,16 @@ describe('s3-compat', () => {
     expect(Buffer.concat(chunks).toString()).toBe('downloaded');
   });
 
+  it.each([
+    [{ start: 12 }, 'bytes=12-'],
+    [{ start: 11, end: 12 }, 'bytes=11-12'],
+  ])('get() forwards range %o to S3', async (range, header) => {
+    ctx.mock.on(GetObjectCommand).resolves({ Body: Readable.from([]) as unknown as never });
+    const { stream } = await ctx.backend.get('ws-1/uuid/file.txt', range);
+    stream.destroy();
+    expect(ctx.mock.commandCalls(GetObjectCommand)[0]?.args[0].input.Range).toBe(header);
+  });
+
   it('delete() is idempotent on missing key', async () => {
     ctx.mock
       .on(DeleteObjectCommand)
