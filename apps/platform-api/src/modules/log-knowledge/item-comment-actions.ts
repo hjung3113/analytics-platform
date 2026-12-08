@@ -7,6 +7,7 @@ import { actors } from '../../db/schema/core.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { commentSecretField } from '../../lib/rich-content/comment-secret.js';
 import { uuid } from '../../lib/input/fields.js';
+import { rowReferenceIssueCode, rowReferenceList } from '../../lib/input/row-references.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { MenuActionInvalidError, type FieldError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
@@ -15,23 +16,30 @@ import type { LogKnowledgeDeps } from './deps.js';
 import { ITEM_ACTIVITY_ID } from './item-endpoints.js';
 import { viewerOf } from './repositories/access-visibility.js';
 import { insertItemComment, lockItemForComment, ownsComment } from './repositories/item-comment.js';
+import { insertItemCommentReferences, itemCitationErrors } from './repositories/item-comment-references.js';
 
-const fields = z.object({ id: uuid, correctsCommentId: uuid.nullish(), bodyRichContent: z.unknown() });
+// #3808 f: `references` cite row ranges of the Item's own files beside the body (the validation issue comment's rule);
+// absent stores none. A correction carries its own citations.
+const fields = z.object({ id: uuid, correctsCommentId: uuid.nullish(), bodyRichContent: z.unknown(), references: rowReferenceList.optional() });
 const invalid = (path: string, code: string) => new MenuActionInvalidError([{ path: [path], code }]);
 const audit = createAuditService();
 
 function parseComment(input: Record<string, unknown>) {
   const result = fields.safeParse(input);
   if (!result.success) {
-    throw new MenuActionInvalidError(result.error.issues.map(({ path, message }) => ({ path: path.map(String), code: message })));
+    throw new MenuActionInvalidError(result.error.issues.map((issue) => ({
+      path: issue.path.map(String),
+      // The field kit carries its codes in the message; a citation's type or format error is `malformed`.
+      code: issue.path[0] === 'references' ? rowReferenceIssueCode(issue) : issue.message,
+    })));
   }
-  const { id, correctsCommentId, bodyRichContent: raw } = result.data;
+  const { id, correctsCommentId, bodyRichContent: raw, references = [] } = result.data;
   const document = normalizeCommentDocument(raw);
   if (!document.ok) throw invalid(document.field, document.code);
   // The same secret rule as a validation issue comment on the `comment` surface (LKN-05).
   const secretField = commentSecretField(raw, document);
   if (secretField) throw invalid(secretField, 'secret_detected');
-  return { id, body: document.body, bodyRichContent: document.bodyRichContent, correctsCommentId: correctsCommentId ?? null };
+  return { id, body: document.body, bodyRichContent: document.bodyRichContent, correctsCommentId: correctsCommentId ?? null, references };
 }
 
 function validate(input: Record<string, unknown>): readonly FieldError[] {
@@ -60,7 +68,7 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
     spec: {
       id: 'logKnowledge.itemComment',
       menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
-      inputKeys: ['id', 'bodyRichContent', 'correctsCommentId'],
+      inputKeys: ['id', 'bodyRichContent', 'correctsCommentId', 'references'],
       permission: 'platform:view',
       requiresScope: false,
       concurrency: 'none',
@@ -70,7 +78,7 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
     authorizeAtCommit: authorize,
     validate,
     async handle(tx, actor, input) {
-      const { id, ...comment } = parseComment(input);
+      const { id, references, ...comment } = parseComment(input);
       const viewer = viewerOf(actor);
       const item = await lockItemForComment(tx, viewer, id);
       if (!item) throw invalid('id', 'not_found');
@@ -79,7 +87,10 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
       if (correctsCommentId && !(await ownsComment(tx, viewer, id, correctsCommentId))) {
         throw invalid('correctsCommentId', 'not_found');
       }
+      const citationErrors = await itemCitationErrors(tx, viewer, id, references);
+      if (citationErrors.length > 0) throw new MenuActionInvalidError(citationErrors);
       const commentId = await insertItemComment(tx, viewer, { itemId: id, ...comment });
+      await insertItemCommentReferences(tx, viewer, { id: commentId, itemId: id }, references);
       await audit.record(tx, {
         workspace_id: viewer.workspaceId,
         actor_id: viewer.actorId,

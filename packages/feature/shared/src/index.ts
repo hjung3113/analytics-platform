@@ -33,9 +33,6 @@ export * from './platform-systems.js';
 export {
   VALIDATION_ISSUE_ACTIVITY_CATEGORIES,
   VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY,
-  VALIDATION_ISSUE_ROW_REFERENCE_LIMITS,
-  type RowReference,
-  type RowReferenceRead,
   type ValidationIssueActivityCategory,
   type ValidationIssueActivityEntry,
   type ValidationIssueActivityPage,
@@ -43,6 +40,7 @@ export {
   type ValidationIssueActivityResponse,
 } from './validation-issue-activity.js';
 export * from './validation-issue-limits.js';
+export { ROW_REFERENCE_LIMITS, type RowReference, type RowReferenceRead } from './row-reference.js';
 export {
   KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES,
   KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY,

@@ -8,6 +8,7 @@ import { type SQL, sql } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
 import { visibleItemSql, type Viewer } from './access-visibility.js';
+import { itemCommentReferencesSql } from './item-comment-references.js';
 import { isoInstantSql } from '../../../lib/pg-timestamp.js';
 
 type Kind = KnowledgeItemActivityEntry['kind'];
@@ -28,7 +29,8 @@ const sources: Record<Kind, ActivitySource> = {
     at: sql`c.created_at`,
     id: sql`c.id::text`,
     actor: sql`c.author_actor_id`,
-    payload: sql`jsonb_build_object('body', c.body, 'bodyRichContent', c.body_rich_content, 'correctsCommentId', c.corrects_comment_id)`,
+    payload: sql`jsonb_build_object('body', c.body, 'bodyRichContent', c.body_rich_content, 'correctsCommentId', c.corrects_comment_id,
+      'references', ${itemCommentReferencesSql(sql`c`)})`,
   },
   assessment: {
     rank: 1,

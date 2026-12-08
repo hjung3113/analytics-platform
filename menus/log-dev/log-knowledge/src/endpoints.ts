@@ -9,6 +9,8 @@
  */
 import { COMMENT_BODY_MAX, defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type RichContentDocument, type Text } from '@ap/contracts';
 import { itemStateMessages } from './itemStateMessages';
+import type { RowReference, RowReferenceRead } from './row-reference';
+export type { RowReference, RowReferenceRead } from './row-reference';
 
 /** The one UUID check of this menu's pages and mock: case-insensitive and anchored, so an upper-case id from a pasted link is accepted like the lower-case one (#1393 Q5, #3551). */
 export { isUuid } from '@ap/contracts';
@@ -535,11 +537,12 @@ export const ITEM_ACTIVITY_LIMITS = { pageDefault: 50, pageMax: 100, cursorMax: 
 export const ITEM_COMMENT_BODY_MAX = COMMENT_BODY_MAX;
 export type ItemActivityCategory = (typeof ITEM_ACTIVITY_CATEGORIES)[number];
 export type ItemCommentDoc = RichContentDocument;
-export type ItemCommentInput = { id: string; bodyRichContent: ItemCommentDoc; correctsCommentId?: string | null };
+/** `references` cite row ranges of the Item's own active data files (#3808 f); absent stores none. */
+export type ItemCommentInput = { id: string; bodyRichContent: ItemCommentDoc; correctsCommentId?: string | null; references?: RowReference[] };
 export type ItemCommentResult = { commentId: string };
 type ActivityEntry = { id: string; at: string; actorId: string };
 export type ItemActivityEntry = ActivityEntry & (
-  | { kind: 'comment'; body: string; bodyRichContent: ItemCommentDoc; correctsCommentId: string | null }
+  | { kind: 'comment'; body: string; bodyRichContent: ItemCommentDoc; correctsCommentId: string | null; references: RowReferenceRead[] }
   | { kind: 'assessment'; axis: AssessmentDimension; from: string; to: string; rationale: string }
   | { kind: 'revision'; revisionNo: number }
   | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' }
@@ -655,7 +658,7 @@ export const itemSetArchived = itemWrite<ItemSetArchivedInput, ItemWriteResult>(
 
 export const itemComment = defineAction<ItemCommentInput, ItemCommentResult>({
   id: 'logKnowledge.itemComment', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
-  inputKeys: { id: true, bodyRichContent: true, correctsCommentId: true }, permission: 'platform:view',
+  inputKeys: { id: true, bodyRichContent: true, correctsCommentId: true, references: true }, permission: 'platform:view',
   requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint],
 });
 /** Files per `itemAttachFiles` call, the server's `KNOWLEDGE_ITEM_FILES_PER_ATTACH`. */

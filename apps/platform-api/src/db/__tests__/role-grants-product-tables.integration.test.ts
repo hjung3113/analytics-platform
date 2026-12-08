@@ -104,6 +104,7 @@ const EXPECTED_GRANTS: Record<string, readonly DmlPrivilege[]> = {
   'knowledge.item_assessment_event': ['SELECT', 'INSERT'],
   'knowledge.item_attachment_event': ['SELECT', 'INSERT'],
   'knowledge.item_comment': ['SELECT', 'INSERT'],
+  'knowledge.item_comment_reference': ['SELECT', 'INSERT'],
   'knowledge.item_counter': ['SELECT', 'INSERT'],
   'knowledge.item_event_relation_record': ['SELECT', 'INSERT'],
   'knowledge.item_link': ['SELECT', 'INSERT'],

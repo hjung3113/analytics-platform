@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { type RowReference, type ValidationIssueActivityEntry, type ValidationIssueActivityPage, VALIDATION_ISSUE_ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
+import { type RowReference, type ValidationIssueActivityEntry, type ValidationIssueActivityPage, ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -217,7 +217,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue commen
     expect(await commentCount(issueId)).toBe(0);
   });
 
-  const { perComment, rowSpan } = VALIDATION_ISSUE_ROW_REFERENCE_LIMITS;
+  const { perComment, rowSpan } = ROW_REFERENCE_LIMITS;
   it.each<[string, (issueId: string) => Promise<unknown>, string]>([
     ['another issue’s file', async () => [textRef(await attached(await seedIssue()))], 'references.0.attachmentId:not_found'],
     ['an unlinked upload', async () => [textRef(await upload())], 'references.0.attachmentId:not_found'],

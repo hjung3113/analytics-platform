@@ -1,9 +1,12 @@
+import type { RowReference, RowReferenceRead } from './row-reference.js';
 import type { TipTapDoc } from './vocs/create-request.js';
 
 export interface KnowledgeItemCommentInput {
   id: string;
   bodyRichContent: TipTapDoc;
   correctsCommentId?: string | null;
+  /** Row ranges of the Item's own active data files the comment cites (#3808 f); absent stores none. */
+  references?: RowReference[];
 }
 
 export interface KnowledgeItemCommentResult {
@@ -31,7 +34,7 @@ interface ActivityEntry {
 }
 
 export type KnowledgeItemActivityEntry = ActivityEntry & (
-  | { kind: 'comment'; body: string; bodyRichContent: TipTapDoc; correctsCommentId: string | null }
+  | { kind: 'comment'; body: string; bodyRichContent: TipTapDoc; correctsCommentId: string | null; references: RowReferenceRead[] }
   | { kind: 'assessment'; axis: 'verification' | 'processing'; from: string; to: string; rationale: string }
   | { kind: 'revision'; revisionNo: number }
   | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' }

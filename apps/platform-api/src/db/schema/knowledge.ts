@@ -18,6 +18,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { actors, workspaces } from './core.js';
+import { rowReferenceChecks } from './row-reference-checks.js';
 import { vocAttachments } from './voc.js';
 
 // Log knowledge hub catalog (ADR-0107, #1193): tables 1–6 of design v0.6 §5.2. `code` keeps the
@@ -517,6 +518,8 @@ export const itemComments = knowledgeSchema.table(
   },
   (t) => ({
     targetUq: unique('item_comment_target_uq').on(t.workspaceId, t.itemId, t.authorActorId, t.id),
+    // #3808 f: the key a comment's row citations name, so a citation is bound to its comment's workspace and Item.
+    itemCommentUq: unique('item_comment_item_comment_uq').on(t.workspaceId, t.itemId, t.id),
     itemFk: foreignKey({
       name: 'item_comment_item_fk',
       columns: [t.workspaceId, t.itemId],
@@ -530,6 +533,41 @@ export const itemComments = knowledgeSchema.table(
     bodyCheck: check('item_comment_body_check', sql`char_length(${t.body}) between 1 and 4000`),
     selfCheck: check('item_comment_self_check', sql`${t.correctsCommentId} <> ${t.id}`),
     pageIdx: index('item_comment_page_idx').on(t.workspaceId, t.itemId, t.createdAt, t.id),
+  }),
+);
+
+// #3808 f: a 지식 Item comment's citations of row ranges in the Item's own data files, written with the comment in one
+// transaction and append-only. `ordinal` keeps the order given (1-based). The module judges that each file is an active
+// file of the comment's Item with the stored hash; the table keeps the shape (`rowReferenceChecks`, one definition with
+// the validation issue citations).
+export const itemCommentReferences = knowledgeSchema.table(
+  'item_comment_reference',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    itemId: uuid('item_id').notNull(),
+    commentId: uuid('comment_id').notNull(),
+    ordinal: integer('ordinal').notNull(),
+    attachmentId: uuid('attachment_id')
+      .notNull()
+      .references(() => vocAttachments.id),
+    sha256: text('sha256').notNull(),
+    sheet: text('sheet'),
+    rowFrom: integer('row_from').notNull(),
+    rowTo: integer('row_to').notNull(),
+    delimiter: text('delimiter'),
+  },
+  (t) => ({
+    pk: primaryKey({ name: 'item_comment_reference_pk', columns: [t.commentId, t.ordinal] }),
+    commentFk: foreignKey({
+      name: 'item_comment_reference_comment_fk',
+      columns: [t.workspaceId, t.itemId, t.commentId],
+      foreignColumns: [itemComments.workspaceId, itemComments.itemId, itemComments.id],
+    }).onDelete('restrict'),
+    ...rowReferenceChecks('item_comment_reference', t),
+    // The FK to voc_attachments is checked on every attachment row delete (the unlinked-upload purge); index its column.
+    attachmentIdx: index('item_comment_reference_attachment_idx').on(t.attachmentId),
   }),
 );
 

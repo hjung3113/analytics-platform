@@ -102,7 +102,7 @@ function act$(req: MenuAction): ActionResponse<never> {
   if (req.action === 'logKnowledge.itemComment') {
     if (rec.publication === 'archived') return { ...done(null, null), outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'archived' }] } as ActionResponse<never>;
     const body = String((i.bodyRichContent as ReturnType<typeof doc>).content[0]?.content[0]?.text ?? '');
-    rec.activity.push({ kind: 'comment', id: `comment:c-${rec.activity.length}`, at: tick(), actorId: user.id, body, bodyRichContent: doc(body) as never, correctsCommentId: null });
+    rec.activity.push({ kind: 'comment', id: `comment:c-${rec.activity.length}`, at: tick(), actorId: user.id, body, bodyRichContent: doc(body) as never, correctsCommentId: null, references: [] });
     return done({ commentId: `c-${rec.activity.length}` }, null);
   }
   if (req.expectedVersion !== String(rec.version)) return { ...done(null, String(rec.version)), outcome: 'conflict' } as ActionResponse<never>;
@@ -420,7 +420,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
 
   it('pages older activity in front of the first page, oldest first', async () => {
     const rec = recOf(ITEM)!;
-    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null });
+    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
     mount();
     await loaded();
     await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);
@@ -435,7 +435,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
 
   it('starts again from the first page when the server no longer accepts the cursor', async () => {
     const rec = recOf(ITEM)!;
-    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null });
+    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
     mount();
     await loaded();
     await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);
@@ -453,7 +453,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
 
   it('shows the hidden state, not an endless load, when an older page says the Item can no longer be read', async () => {
     const rec = recOf(ITEM)!;
-    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null });
+    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
     mount();
     await loaded();
     await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);
@@ -466,7 +466,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
 
   it('shows a failed older page as loading again while its retry runs', async () => {
     const rec = recOf(ITEM)!;
-    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null });
+    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
     mount();
     await loaded();
     await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);

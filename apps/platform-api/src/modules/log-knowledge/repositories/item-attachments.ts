@@ -38,6 +38,15 @@ export async function attachItemFiles(tx: Tx, viewer: Viewer, input: { itemId: s
 }
 
 /**
+ * The Item's active files — linked to this Item in the workspace, not archived — by id, with the stored SHA-256: the only
+ * files an `attachment` evidence pointer or a comment's row citation (#3808 f) may name. Read through the Attachments barrel.
+ */
+export async function activeItemFileHashes(tx: Tx, workspaceId: string, itemId: string): Promise<Map<string, string | null>> {
+  const files = await listAttachmentsByParent(tx, { workspaceId, parentKind: 'knowledge_item', parentId: itemId });
+  return new Map(files.map((file) => [file.id, file.sha256]));
+}
+
+/**
  * The publish-time check of every `attachment` pointer (create, revise, draft approval): it must name an active file
  * linked to this Item (`itemId`; `null` for an Item not yet created, so a new Item cannot carry one) whose stored SHA-256
  * equals `contentHash`. A miss is a field error on that entry: `sourceRef` `attachment_not_on_item` or `contentHash`
@@ -52,10 +61,7 @@ export async function attachmentEvidenceErrors(
 ): Promise<FieldError[]> {
   const pointers = evidence.flatMap((pointer, index) => (pointer.sourceKind === 'attachment' ? [{ pointer, index }] : []));
   if (pointers.length === 0) return [];
-  const files = itemId === null
-    ? []
-    : await listAttachmentsByParent(tx, { workspaceId, parentKind: 'knowledge_item', parentId: itemId });
-  const hashOf = new Map(files.map((file) => [file.id, file.sha256]));
+  const hashOf = itemId === null ? new Map<string, string | null>() : await activeItemFileHashes(tx, workspaceId, itemId);
   return pointers.flatMap(({ pointer, index }): FieldError[] => {
     const at = [...prefix, 'evidence', String(index)];
     if (!hashOf.has(pointer.sourceRef)) return [{ path: [...at, 'sourceRef'], code: 'attachment_not_on_item' }];
