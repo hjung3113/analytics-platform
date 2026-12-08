@@ -1,4 +1,4 @@
-import { personLabel, StatusChangeControl, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
+import { personLabel, StatusChangeControl, useCursorWalk, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { isAnswered, isUuid, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, useMenuFetch, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
@@ -7,7 +7,7 @@ import { ISSUE_STATE_TEXT, type Action } from '@ap/feature-screens/operator-scre
 import { endpointNamed, type CursorPage, type IssueActivityPage, type IssueOccurrence, type ValidationIssueDetail, type ValidationIssueRow } from '../../endpoints';
 import { issueText, stateChangeErrorText } from '../../messages';
 import { stateChangeAnswer, stateChangeErrorMessage } from './issueStateAnswer';
-import { useIssuePages, type IssueApi } from './useIssuePages';
+import type { IssueApi } from './issueApi';
 
 /** The menu's state messages carry labels only: every state shows calm, as the detail showed it before it could change. */
 const STATE_TONE = 'neutral' as const;
@@ -110,7 +110,8 @@ function BasisCommentField({ fields, required, api, issue, binding }: { fields: 
   const { tx } = useI18n();
   const params = { issueId: issue.id, categories: ['comment'] };
   const first = api.useRead<IssueActivityPage>('validationIssueActivity', params, true, binding);
-  const pages = useIssuePages({ api, name: 'validationIssueActivity', params, binding, first, prepend: true,
+  const pages = useCursorWalk({ binding, first, newestFirst: true,
+    useNext: cursor => api.useRead<IssueActivityPage>('validationIssueActivity', { ...params, cursor }, cursor !== undefined, binding),
     select: page => ({ rows: page.rows, cursor: page.olderCursor }) });
   const comments = pages.rows.flatMap(entry => entry.kind === 'comment' ? [entry] : []).reverse();
   const label = useActorLabels(comments.map(comment => comment.actorId));

@@ -44,6 +44,8 @@ let nextError: { outcome: 'invalid'; fieldErrors: FieldError[] } | { outcome: 'u
 let holdDetail: Promise<void> | null = null;
 /** The next cursor read answers `cursor_invalid` (expired, or another server instance). */
 let rejectCursor = false;
+/** The next older activity page answers that the Item is no longer readable (`ok` with no data). */
+let hideOlder = false;
 function seed() {
   clock = 0;
   const r1 = revision(1), first = tick();
@@ -113,6 +115,7 @@ const adapter = testAdapter({
       rejectCursor = false;
       return { ...ok(null), outcome: 'error', message: 'cursor_invalid' } as ApiResponse<never>;
     }
+    if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && hideOlder) return ok(null);
     if (req.endpoint === 'logKnowledge.itemActivity') return ok(activityOf(p));
     return ok({ rows: [], total: 0 });
   },
@@ -121,7 +124,7 @@ const adapter = testAdapter({
 });
 
 let restoreGeometry: () => void;
-beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
+beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; hideOlder = false; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); });
 
 function mount(itemId = ITEM, search = '') {
@@ -433,6 +436,19 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(within(region('activity')).queryByRole('alert')).toBeNull();
     fireEvent.click(within(region('activity')).getByRole('button', { name: '이전 활동' }));
     await waitFor(() => expect(entries()).toHaveLength(6), slow);
+  });
+
+  it('shows the hidden state, not an endless load, when an older page says the Item can no longer be read', async () => {
+    const rec = recOf(ITEM)!;
+    for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null });
+    mount();
+    await loaded();
+    await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);
+    hideOlder = true;
+    fireEvent.click(within(region('activity')).getByRole('button', { name: '이전 활동' }));
+    await waitFor(() => expect(region('activity').textContent).toContain('이 Item의 활동을 찾을 수 없거나 읽을 수 없습니다.'), slow);
+    expect(within(region('activity')).queryAllByRole('listitem')).toHaveLength(0);
+    expect(within(region('activity')).queryByRole('button', { name: '이전 활동' })).toBeNull();
   });
 
   it('offers only the 전체, 댓글 and 이력 filters (no 첨부)', async () => {

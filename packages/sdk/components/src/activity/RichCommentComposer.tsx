@@ -21,6 +21,14 @@ export interface RichCommentComposerProps {
   disabledReason?: string;
   toolbar?: ReactNode;
   references?: ReactNode;
+  /** A send answer the caller announces itself (a replay's refusal), shown as a status line under the editor. */
+  sendStatus?: string | undefined;
+  /**
+   * An earlier send got no answer: the caller keeps the draft locked (`disabled`) and the composer offers the same
+   * request again. `retrying` marks this replay in flight; `waiting` disables it while another send is in flight.
+   * `useCommentSends` provides this.
+   */
+  unconfirmed?: { retrying: boolean; waiting?: boolean; onRetry: () => void } | undefined;
 }
 
 const EDITOR_MIN_HEIGHT = 80;
@@ -104,7 +112,7 @@ type Submission =
 /** Controlled rich editor with a local draft. Remount by key when the comment target changes. */
 export function RichCommentComposer({
   surface, label, placeholder, limit, submitLabel, onSubmit, initialDraft = null, onDraftChange,
-  disabled = false, disabledReason, toolbar, references,
+  disabled = false, disabledReason, toolbar, references, sendStatus, unconfirmed,
 }: RichCommentComposerProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const [draft, setDraft] = useState(initialDraft);
@@ -194,6 +202,15 @@ export function RichCommentComposer({
     {submission.status === 'error' && <p role="alert" className="t-caption break-keep text-text-danger-label">
       {submission.message ?? m('commentSubmitError')}
     </p>}
+    {sendStatus || unconfirmed ? <div className="flex flex-wrap items-center gap-2">
+      {sendStatus ? <p role="status" className="t-caption break-keep">{sendStatus}</p> : null}
+      {unconfirmed ? <Button type="button" variant="outline" size="sm" disabled={!!unconfirmed.waiting && !unconfirmed.retrying}
+        aria-busy={unconfirmed.retrying || undefined} aria-disabled={unconfirmed.retrying || undefined} className="aria-disabled:opacity-50"
+        onClick={() => { if (!unconfirmed.retrying) unconfirmed.onRetry(); }}>
+        {unconfirmed.retrying && <Loader2 className="size-4 animate-spin" aria-hidden />}
+        {m('commentRetrySend')}
+      </Button> : null}
+    </div> : null}
     {references && <div className="flex flex-wrap items-center gap-1" inert={readOnly || undefined}>{references}</div>}
     <div className="flex items-center gap-2">
       <span className="t-caption shrink-0 tabular-nums">{m('commentCount', params)}</span>

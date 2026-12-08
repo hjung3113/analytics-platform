@@ -1,9 +1,9 @@
 import { itemBadgeMessages, itemMessages } from '../../messages';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ArrowRight, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, RichCommentComposer, useCommentFieldErrorText, type ActivityStreamEntry } from '@ap/components';
-import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
+import { ActivityStream, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
+import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
   ITEM_COMMENT_BODY_MAX, itemActivityEndpoint, itemComment,
@@ -16,45 +16,27 @@ const CATEGORIES = ['all', 'comment', 'history'] as const;
 type Category = (typeof CATEGORIES)[number];
 const CATEGORY_LABEL: Record<Category, Text> = { all: itemMessages.activityAll, comment: itemMessages.activityComment, history: itemMessages.activityHistory };
 const ICON = { comment: MessageSquare, assessment: History, revision: GitCommitHorizontal } as const;
-/** The server's answer to a cursor it no longer accepts (expired, another instance): the walk starts again from the first page. */
-const CURSOR_INVALID = 'cursor_invalid';
-
-type Walk = { base: unknown; pages: readonly ItemActivityPage[]; request: string | null };
-
 /**
- * The first page (the newest rows, oldest first) plus the older pages the reader asked for. Older pages hang off one first-page answer:
- * a new answer (another filter, the re-read after a write) starts the walk again, so no row between two answers goes missing.
+ * One activity read as the SDK walk reads it. The last answer stays while the read runs again (a re-read after a write keeps
+ * the rows on screen); a new answer starts the walk again from the first page, so no row between two answers goes missing.
  */
+function walkRead(query: QueryState<ItemActivityPage | null>): CursorWalkRead<ItemActivityPage> {
+  const response = query.response;
+  if (!response) return { status: 'loading', data: null, retry: query.refetch };
+  if (response.outcome === 'forbidden') return { status: 'done', data: null, denied: true, retry: query.refetch };
+  if (response.outcome === 'ok') return { status: 'done', data: response.data ?? null, retry: query.refetch };
+  return { status: 'error', data: null, code: response.message, retry: query.refetch };
+}
+
+/** The first page (the newest rows) plus the older pages the reader asked for, oldest first (SDK `useCursorWalk`). */
 function useActivityPages(params: ItemActivityParams) {
   const first = useMenuQuery(itemActivityEndpoint, params);
-  const [stored, setWalk] = useState<Walk>({ base: null, pages: [], request: null });
-  const walk = stored.base === first.response ? stored : { base: first.response, pages: [], request: null };
-  const older = useMenuQuery(itemActivityEndpoint, { ...params, ...(walk.request === null ? {} : { cursor: walk.request }) }, { enabled: walk.request !== null });
-  const answer = walk.request === null || older.status !== 'done' ? null : older.response;
-  const cursorInvalid = answer?.outcome === 'error' && answer.message === CURSOR_INVALID;
-  const next = answer?.outcome === 'ok' && answer.data ? { ...walk, pages: [...walk.pages, answer.data], request: null } : walk;
-  if (next !== stored) setWalk(next);
-  const restartFirst = first.refetch;
-  useEffect(() => {
-    if (!cursorInvalid) return;
-    setWalk({ base: null, pages: [], request: null });
-    restartFirst();
-  }, [cursorInvalid, restartFirst]);
-
-  const response = first.response;
-  const firstPage = response?.outcome === 'ok' ? response.data : null;
-  const cursor = (next.pages.at(-1) ?? firstPage)?.olderCursor;
-  const olderFailed = next.request !== null && answer !== null && answer.outcome !== 'ok' && !cursorInvalid;
-  return {
-    response,
-    retry: first.refetch,
-    rows: firstPage ? [...[...next.pages].reverse().flatMap(page => page.rows), ...firstPage.rows] : [],
-    cursor,
-    loading: next.request !== null && !olderFailed,
-    failed: olderFailed,
-    load: () => { if (cursor && next.request === null) setWalk({ ...next, request: cursor }); },
-    retryOlder: older.refetch,
-  };
+  const pages = useCursorWalk({
+    binding: first.response, first: walkRead(first), newestFirst: true,
+    useNext: cursor => walkRead(useMenuQuery(itemActivityEndpoint, cursor === undefined ? params : { ...params, cursor }, { enabled: cursor !== undefined })),
+    select: page => ({ rows: page.rows, cursor: page.olderCursor }),
+  });
+  return { response: first.response, ...pages };
 }
 
 function EntryContent({ entry }: { entry: ItemActivityEntry }) {
@@ -101,56 +83,18 @@ function useSendErrorText() {
   };
 }
 
-type Retry = () => Promise<ActionResult<ItemCommentResult>>;
-
-/** Retry answers that still leave the first send unconfirmed: the same request may not have reached the server (an `error` or a rejected retry). */
-const STILL_UNCONFIRMED: readonly string[] = ['unknown', 'error'];
-
 /**
- * Comment composer of one Item. An unconfirmed send (`unknown`) locks the draft until the same request is sent again and answered for
- * certain, so the draft never goes out under a new key and a comment is never posted twice (as log-models `IssueComposer`); a definite
- * answer to the first send is announced by the SDK composer's own alert.
+ * Comment composer of one Item. An unconfirmed send (`unknown`) locks the draft until the same request is sent again and
+ * answered for certain, so the draft never goes out under a new key and a comment is never posted twice (SDK `useCommentSends`).
  */
 function ItemComposer({ itemId }: { itemId: string }) {
   const { tx } = useI18n();
   const { toast } = usePlatform();
   const comment = useMenuAction(itemComment);
-  const [uncertain, setUncertain] = useState<{ retry: Retry } | null>(null);
-  const [retryError, setRetryError] = useState<string | null>(null);
-  const sendError = useSendErrorText();
-  // A confirmed retry clears the kept draft by remounting the composer.
-  const [generation, setGeneration] = useState(0);
-  const posted = () => toast(tx(itemMessages.commentPosted));
-  let lockReason: Text | undefined;
-  if (comment.pending) lockReason = itemMessages.commentSending;
-  if (uncertain) lockReason = itemMessages.commentUnknown;
-
-  async function submit(doc: TipTapDoc): Promise<'ok' | { error: string }> {
-    setRetryError(null);
-    const result = await comment.run({ id: itemId, bodyRichContent: doc as ItemCommentDoc });
-    if (result.outcome === 'ok') { posted(); return 'ok'; }
-    if (result.outcome === 'unknown' && result.retry) { setUncertain({ retry: result.retry }); return { error: tx(itemMessages.commentUnknown) }; }
-    return { error: sendError(result) };
-  }
-  async function retry(pending: { retry: Retry }) {
-    // A rejected retry (released screen, changed session generation) is no answer: the first send stays unconfirmed.
-    const result = await pending.retry().catch(() => null);
-    if (result?.outcome === 'ok') { setUncertain(null); setGeneration(n => n + 1); posted(); return; }
-    // Still unconfirmed: the lock reason keeps saying so and the retry stays offered.
-    if (result === null || STILL_UNCONFIRMED.includes(result.outcome)) return;
-    setUncertain(null);
-    setRetryError(sendError(result));
-  }
-
-  return <div className="grid gap-2">
-    <RichCommentComposer key={generation} surface="comment" label={tx(itemMessages.commentEditor)} placeholder={tx(itemMessages.commentPlaceholder)}
-      limit={ITEM_COMMENT_BODY_MAX} submitLabel={tx(itemMessages.postComment)} onSubmit={submit}
-      disabled={lockReason !== undefined} disabledReason={lockReason && tx(lockReason)} />
-    {retryError && <p role="status" className="t-caption">{retryError}</p>}
-    {uncertain && <Button type="button" variant="outline" size="sm" className="justify-self-start" disabled={comment.pending} onClick={() => { void retry(uncertain); }}>
-      {tx(itemMessages.commentRetry)}
-    </Button>}
-  </div>;
+  const sends = useCommentSends<ActionResult<ItemCommentResult>>({ errorText: useSendErrorText(), onPosted: () => toast(tx(itemMessages.commentPosted)) });
+  const { key, props } = sends.composer(itemId, doc => comment.run({ id: itemId, bodyRichContent: doc as ItemCommentDoc }));
+  return <RichCommentComposer key={key} {...props} surface="comment" label={tx(itemMessages.commentEditor)} placeholder={tx(itemMessages.commentPlaceholder)}
+    limit={ITEM_COMMENT_BODY_MAX} submitLabel={tx(itemMessages.postComment)} />;
 }
 
 /**
@@ -163,8 +107,8 @@ export function ItemActivity({ item }: { item: ItemDetail['item'] }) {
   const [category, setCategory] = useState<Category>('all');
   const pages = useActivityPages({ itemId: item.id, ...(category === 'all' ? {} : { categories: [category] }) });
   const { response } = pages;
-  const denied = response?.outcome === 'forbidden';
-  const hidden = response?.outcome === 'ok' && response.data === null;
+  const denied = response?.outcome === 'forbidden' || pages.blocked === 'denied';
+  const hidden = (response?.outcome === 'ok' && response.data === null) || pages.blocked === 'hidden';
   const readable = response?.outcome === 'ok' && response.data !== null;
   let status: 'loading' | 'error' | 'ready' = 'loading';
   if (denied || hidden || readable) status = 'ready';
@@ -189,7 +133,7 @@ export function ItemActivity({ item }: { item: ItemDetail['item'] }) {
   });
   return <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}
     category={category} onCategoryChange={id => { const next = CATEGORIES.find(candidate => candidate === id); if (next) setCategory(next); }}
-    hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderError={pages.failed ? tx(itemMessages.activityOlderError) : undefined}
-    onLoadOlder={pages.failed ? pages.retryOlder : pages.load}
-    status={status} onRetry={pages.retry} emptyText={tx(emptyText)} composer={denied || hidden ? null : composer} />;
+    hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
+    onLoadOlder={pages.error ? pages.retry : pages.load}
+    status={status} onRetry={pages.restart} emptyText={tx(emptyText)} composer={denied || hidden ? null : composer} />;
 }

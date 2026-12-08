@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { IssueActivityEntry, ValidationIssueDetail } from '../../../endpoints';
 import { manifests } from '../../../index';
 import { IssueActivity } from '../IssueActivity';
-import type { IssueApi } from '../useIssuePages';
+import type { IssueApi } from '../issueApi';
 
 const ISSUE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ACTOR = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';

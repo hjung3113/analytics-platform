@@ -1,4 +1,4 @@
-import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
+import { DetailDrawer, LoadingBlock, StateMessage, useCursorWalk } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, useActorLabels, useI18n, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
 import { useRef, useState, type ReactNode } from 'react';
@@ -11,7 +11,7 @@ import { IssueComposer, type IssueComments } from './IssueComposer';
 import { IssueOccurrences } from './IssueOccurrences';
 import { IssueStateControl, type IssueStateIssue } from './IssueState';
 import { roundLabel } from './issueDisplay';
-import { useIssuePages, type IssueApi } from './useIssuePages';
+import type { IssueApi } from './issueApi';
 
 type IssueDetailParts = Parameters<NonNullable<Presentation['issueDetail']>>[0];
 type Props = IssueDetailParts & {
@@ -39,8 +39,10 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   const loaded = detail.status === 'done' && !detail.denied && detail.data?.id === issueId ? detail.data : null;
   const mismatch = loaded !== null && expectedProjectId !== undefined && loaded.projectId !== expectedProjectId;
   const issue = mismatch ? null : loaded;
-  const pages = useIssuePages({
-    api, name: 'validationIssueDetail', params, binding: String(epoch), first: { ...detail, data: issue },
+  const binding = String(epoch);
+  const pages = useCursorWalk({
+    binding, first: { ...detail, data: issue },
+    useNext: cursor => api.useRead<ValidationIssueDetail>('validationIssueDetail', { ...params, cursor }, cursor !== undefined, binding),
     select: data => ({ rows: data.occurrences.rows, cursor: data.occurrences.nextCursor }),
     accept: data => data.id === issueId && data.projectId === issue?.projectId,
   });
