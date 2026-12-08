@@ -41,6 +41,18 @@ export {
   type ValidationIssueActivityResponse,
 } from './validation-issue-activity.js';
 export * from './validation-issue-limits.js';
+export {
+  KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES,
+  KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY,
+  KNOWLEDGE_ITEM_ACTIVITY_LIMITS,
+  type KnowledgeItemActivityCategory,
+  type KnowledgeItemActivityEntry,
+  type KnowledgeItemActivityPage,
+  type KnowledgeItemActivityParams,
+  type KnowledgeItemActivityResponse,
+  type KnowledgeItemCommentInput,
+  type KnowledgeItemCommentResult,
+} from './knowledge-item-activity.js';
 export * from './vf-review.js';
 export * from './findings/index.js';
 export * from './task-requests/index.js';

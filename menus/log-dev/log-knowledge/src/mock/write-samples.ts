@@ -62,6 +62,7 @@ const itemSamples: Record<string, () => Record<string, unknown>> = {
   itemAssess: () => ({ id: ITEM_ASSESSED, dimension: 'verification', newState: verificationOf(ITEM_ASSESSED) === 'verified' ? 'observed' : 'verified', rationale: '적합성 표본 근거' }),
   itemDerive: () => ({ sourceItemId: itemSeedId(1), sourceRevisionNo: 1, ownerModelId: A100, title: unique('D'), ...itemBody }),
   itemSetArchived: () => ({ id: ITEM_PUBLISHED, archived: false }),
+  itemComment: () => ({ id: ITEM_PUBLISHED, bodyRichContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: unique('C') }] }] } }),
 };
 // The import writes (#1195 c): every sample stages its own job, so it succeeds again with a fresh key. Applies use new names each time.
 const importSamples: Record<string, () => Record<string, unknown>> = {

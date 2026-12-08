@@ -132,6 +132,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'knowledge.item.created',
   'knowledge.item.revised',
   'knowledge.item.assessed',
+  'knowledge.item.commented',
   'knowledge.item.derived',
   'knowledge.item.archived',
   'knowledge.item.restored',

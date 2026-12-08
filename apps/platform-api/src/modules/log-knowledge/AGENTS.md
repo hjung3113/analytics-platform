@@ -8,6 +8,7 @@
 - **LKN-01** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · Keys are used exactly as stored: a key containing `/` makes a requirement key ambiguous, and the port answers `ambiguous_key` instead of returning it · a guessed key would attach rules to the wrong requirement · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
 - **LKN-02** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · A spec pin and the requirement keys come from one read: a change committed while the read waits on the model lock appears in both · two separate calls could pair a pin with the keys of another revision · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
 - **LKN-03** · `apps/platform-api/src/modules/log-knowledge/repositories/search-analyze.ts` · A bulk write (import apply pass that saved rows, completed backfill generation, generation switch, retired-generation purge) refreshes the search tables' statistics once after it commits, outside its transaction and time-bounded, and a refresh failure leaves the committed write and its result intact · stale statistics after a bulk load make the planner rescan the workspace for every row, and a failed refresh must never undo or fail an import · check: `apps/platform-api/src/modules/log-knowledge/__tests__/search-analyze.test.ts`
+- **LKN-04** · `apps/platform-api/src/modules/log-knowledge/repositories/item-comment.ts` · Comment writes lock the owner chain and Item for share and rejudge visibility after waiting. Append the comment and its audit without touching the Item version, updated timestamp or search outbox · a comment must leave open revise and assess forms valid · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts`
 
 ## Draft evidence intake
 
@@ -24,6 +25,10 @@
 - A hidden object is not found: same outcome as a missing id (`data: null` / empty page / `not_found` field error). No name, count, version or id of a hidden object in a list, total, count, error text or audit detail of another actor.
 - Lock helpers take a `Viewer` and return null / not found when hidden; their callers pass `viewerOf(actor)`.
 - Managing (`access-actions.ts`, `access-endpoints.ts`, `repositories/access-write.ts`) is judged by `knowledge.access.manage`, not by visibility, and is where access changes enter the search outbox (`setAccessMode`, `insertRule`, `revokeRule`).
+
+## Item activity
+
+- Changes to activity ordering, cursor binding or entry shapes follow the [Item activity API](../../../../../docs/architecture/platform-api/api/log-knowledge.md#item-activity-3808).
 
 ## Search index
 

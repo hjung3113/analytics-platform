@@ -1,0 +1,118 @@
+import { normalizeCommentDocument, randomUuidV4, type FieldError } from '@ap/contracts';
+import {
+  compareFields, defineMockAction, defineMockEndpoint, keysetPage, MockActionInvalid, MockRequestError, signedCursor,
+} from '@ap/mock-server';
+import {
+  isUuid, itemActivityEndpoint, itemComment, ITEM_ACTIVITY_CATEGORIES, ITEM_ACTIVITY_KINDS_BY_CATEGORY,
+  ITEM_ACTIVITY_LIMITS, type AssessmentDimension, type ItemActivityEntry, type ItemActivityParams,
+  type ItemCommentInput,
+} from '../endpoints';
+import { itemById } from './items';
+
+const CURSOR_TTL = 30 * 60 * 1000;
+const ranks = { comment: 0, assessment: 1, revision: 2 } as const;
+const cursors = signedCursor('knowledge-item-activity');
+type Key = { at: number; rank: number; id: string };
+type Cursor = { binding: string; snapshot: number; after: Key; expires: number };
+
+function isCursor(value: unknown): value is Cursor {
+  if (!value || typeof value !== 'object') return false;
+  const cursor = value as Partial<Cursor>;
+  return typeof cursor.binding === 'string' && Number.isFinite(cursor.snapshot) && Number.isFinite(cursor.expires) &&
+    Number.isFinite(cursor.after?.at) && Number.isInteger(cursor.after?.rank) && typeof cursor.after?.id === 'string';
+}
+
+const keyOf = (entry: ItemActivityEntry): Key => ({ at: Date.parse(entry.at), rank: ranks[entry.kind], id: entry.id });
+const newestFirst = compareFields<Key>([
+  { get: (key) => key.at, direction: -1 },
+  { get: (key) => key.rank, direction: -1 },
+  { get: (key) => key.id, direction: -1 },
+]);
+
+function invalidParams({ itemId, categories, cursor, limit = ITEM_ACTIVITY_LIMITS.pageDefault }: ItemActivityParams): string | null {
+  const valid = typeof itemId === 'string' && isUuid(itemId) &&
+    Number.isInteger(limit) && limit >= 1 && limit <= ITEM_ACTIVITY_LIMITS.pageMax &&
+    (cursor === undefined || (typeof cursor === 'string' && cursor.length > 0 && cursor.length <= ITEM_ACTIVITY_LIMITS.cursorMax)) &&
+    (categories === undefined || (Array.isArray(categories) && categories.length > 0 &&
+      new Set(categories).size === categories.length && categories.every((category) => ITEM_ACTIVITY_CATEGORIES.includes(category))));
+  return valid ? null : 'invalid Item activity params';
+}
+
+export const itemActivityMock = defineMockEndpoint(itemActivityEndpoint, {
+  mart: false,
+  validate: ({ params }) => invalidParams(params),
+  handle: ({ params, actor }) => {
+    const { itemId, cursor, categories, limit = ITEM_ACTIVITY_LIMITS.pageDefault } = params;
+    const binding = JSON.stringify([actor, itemId.toLowerCase(), limit, categories ? [...categories].sort() : null]);
+    const prior = cursor ? cursors.decode(cursor, isCursor) : null;
+    if (cursor && (!prior || prior.binding !== binding || prior.expires < Date.now())) throw new MockRequestError('cursor_invalid');
+    const item = itemById(itemId);
+    if (!item) return null;
+    const kinds = (categories ?? ITEM_ACTIVITY_CATEGORIES).flatMap((category) => ITEM_ACTIVITY_KINDS_BY_CATEGORY[category]);
+    const entries: ItemActivityEntry[] = [
+      ...item.comments,
+      ...item.assessments.map((assessment) => ({
+        kind: 'assessment' as const,
+        id: `assessment:${assessment.id}`,
+        at: assessment.observedAt,
+        actorId: assessment.actorId,
+        axis: assessment.dimension as AssessmentDimension,
+        from: assessment.priorState,
+        to: assessment.newState,
+        rationale: assessment.rationale,
+      })),
+      ...item.revisions.map((revision) => ({
+        kind: 'revision' as const,
+        id: `revision:${revision.revisionNo}`,
+        at: revision.publishedAt,
+        actorId: revision.publishedBy,
+        revisionNo: revision.revisionNo,
+      })),
+    ];
+    const snapshot = prior?.snapshot ?? Date.now();
+    const { page, next } = keysetPage(entries.filter(({ kind, at }) => kinds.includes(kind) && Date.parse(at) <= snapshot), {
+      limit, key: keyOf, compare: newestFirst, after: prior?.after ?? null,
+    });
+    const expires = prior?.expires ?? snapshot + CURSOR_TTL;
+    return {
+      rows: page.reverse(),
+      ...(next ? { olderCursor: cursors.encode({ binding, snapshot, after: next, expires }) } : {}),
+    };
+  },
+});
+
+const field = (name: string, code: string): FieldError => ({ path: [name], code });
+function validateComment(input: ItemCommentInput): FieldError[] {
+  const errors: FieldError[] = [];
+  if (typeof input.id !== 'string') errors.push(field('id', 'required'));
+  else if (!isUuid(input.id)) errors.push(field('id', 'malformed'));
+  if (input.correctsCommentId != null) {
+    if (typeof input.correctsCommentId !== 'string') errors.push(field('correctsCommentId', 'required'));
+    else if (!isUuid(input.correctsCommentId)) errors.push(field('correctsCommentId', 'malformed'));
+  }
+  if (errors.length) return errors;
+  const document = normalizeCommentDocument(input.bodyRichContent);
+  return document.ok ? [] : [field(document.field, document.code)];
+}
+
+export const itemCommentMock = defineMockAction(itemComment, {
+  validate: validateComment,
+  handle: ({ input, actor }) => {
+    const item = itemById(input.id);
+    if (!item) throw new MockActionInvalid([field('id', 'not_found')]);
+    if (item.publicationState === 'archived') throw new MockActionInvalid([field('id', 'archived')]);
+    const correctsCommentId = input.correctsCommentId?.toLowerCase() ?? null;
+    if (correctsCommentId && !item.comments.some((comment) => comment.id === `comment:${correctsCommentId}` && comment.actorId === actor)) {
+      throw new MockActionInvalid([field('correctsCommentId', 'not_found')]);
+    }
+    const commentId = randomUuidV4();
+    const document = normalizeCommentDocument(input.bodyRichContent);
+    if (!document.ok) throw new MockActionInvalid([field(document.field, document.code)]);
+    const { body, bodyRichContent } = document;
+    item.comments.push({
+      id: `comment:${commentId}`, kind: 'comment', at: new Date().toISOString(), actorId: actor,
+      body, bodyRichContent, correctsCommentId,
+    });
+    return { data: { commentId }, version: null };
+  },
+});

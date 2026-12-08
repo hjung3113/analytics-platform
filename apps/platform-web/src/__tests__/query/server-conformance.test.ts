@@ -143,6 +143,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   'logKnowledge.search': { q: 'STEP_PROCESS', limit: 10 },
   'logKnowledge.searchSuggest': { q: 'STEP' },
   'logKnowledge.itemDetail': { itemId: '00000005-0000-4000-8000-000000000001' },
+  'logKnowledge.itemActivity': { itemId: '00000005-0000-4000-8000-000000000001' },
   'logKnowledge.modelSpec': { modelId: '00000003-0000-4000-8000-000000000008' },
   'logKnowledge.specCoverage': { modelId: '00000003-0000-4000-8000-000000000008' },
   'logKnowledge.modelSpecRevisions': { modelId: '00000003-0000-4000-8000-000000000008', page: 0, pageSize: 10 },
@@ -382,7 +383,8 @@ const harness: ServerConformanceHarness = {
   },
   withoutPermission: async (permission: Permission, fn) => {
     const previous = getRole();
-    setRole(permission === CATALOG_PERMISSION || permission === ITEM_PUBLISH || permission === IMPROVEMENT_MANAGE || permission === SPEC_PUBLISH || permission === EXPLORER_INVESTIGATE || permission === EXPLORER_HANDOFF || String(permission).startsWith('lifecycle:') ? 'admin' : GRANTED);
+    // `platform:view` too (#3808): `logKnowledge.itemComment` is a log-knowledge write, which `menuAction` above runs as admin.
+    setRole(permission === 'platform:view' || permission === CATALOG_PERMISSION || permission === ITEM_PUBLISH || permission === IMPROVEMENT_MANAGE || permission === SPEC_PUBLISH || permission === EXPLORER_INVESTIGATE || permission === EXPLORER_HANDOFF || String(permission).startsWith('lifecycle:') ? 'admin' : GRANTED);
     // The adapter's world is built from the vocabulary above, not the default USERS, so the granted role's list is the session's own array.
     const permissions = adapter.session().user.permissions as Permission[];
     const kept = [...permissions];

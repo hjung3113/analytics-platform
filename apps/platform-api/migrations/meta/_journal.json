@@ -1086,6 +1086,13 @@
       "when": 1796682404659,
       "tag": "0154_attachment_sha256_issue_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "7",
+      "when": 1796688041708,
+      "tag": "0155_knowledge_item_comment",
+      "breakpoints": true
     }
   ]
 }

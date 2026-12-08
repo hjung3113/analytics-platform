@@ -5,12 +5,13 @@
  * `index.ts`; the write actions (`itemActions.ts`, #1197 s3a) change this same store through the mutators at the end.
  */
 import { all, byId } from './store';
-import type { ItemRelation } from '../endpoints';
+import type { ItemActivityEntry, ItemRelation } from '../endpoints';
 
 export type ItemRec = {
   id: string; itemNo: number; ownerModelId: string | null; ownerSoftwareId: string | null;
   verificationState: string; processingState: string; publicationState: string; rowVersion: number;
   createdBy: string; createdAt: string; updatedAt: string; revisions: RevisionRec[]; assessments: AssessmentRec[];
+  comments: Extract<ItemActivityEntry, { kind: 'comment' }>[];
   /** The module / event targets each revision is about (#1196 f), by revision number; a revise that sends none carries the previous revision's. */
   subjects: Record<number, SubjectRec[]>;
 };
@@ -94,7 +95,7 @@ export function resetItems(): void {
     items.push({
       id: itemUuid(n), itemNo: n, ownerModelId: owner.model, ownerSoftwareId: owner.software,
       verificationState: verification, processingState: processing, publicationState: n === 3 ? 'archived' : 'published',
-      rowVersion: 1, createdBy: ACTORS[0]!, createdAt: day(1), updatedAt, revisions, assessments, subjects: {},
+      rowVersion: 1, createdBy: ACTORS[0]!, createdAt: day(1), updatedAt, revisions, assessments, comments: [], subjects: {},
     });
   }
   seedSubjects(modelId);
@@ -166,7 +167,7 @@ export function insertItem(owner: { modelId: string | null; softwareId: string |
   const rec: ItemRec = {
     id: itemUuid(itemNo), itemNo, ownerModelId: owner.modelId, ownerSoftwareId: owner.softwareId,
     verificationState: 'not_checked', processingState: 'open', publicationState: 'published', rowVersion: 1,
-    createdBy: MOCK_ACTOR_ID, createdAt: at, updatedAt: at, revisions: [revisionOf(1, content, null, evidence)], assessments: [], subjects: { 1: subjects.map(s => ({ ...s })) },
+    createdBy: MOCK_ACTOR_ID, createdAt: at, updatedAt: at, revisions: [revisionOf(1, content, null, evidence)], assessments: [], comments: [], subjects: { 1: subjects.map(s => ({ ...s })) },
   };
   items.push(rec);
   return rec;

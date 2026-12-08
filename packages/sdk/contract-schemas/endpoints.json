@@ -1726,6 +1726,21 @@
     "mergeTimeDomain": false
   },
   {
+    "id": "logKnowledge.itemActivity",
+    "menuId": "log-knowledge-items",
+    "paramKeys": [
+      "itemId",
+      "categories",
+      "cursor",
+      "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
     "id": "logKnowledge.itemDetail",
     "menuId": "log-knowledge-items",
     "paramKeys": [
