@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { File } from 'lucide-react';
 import { commonMessages, itemMessages, modelsMessages } from '../../messages';
-import { formatFileSize, useActorLabels, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
+import { ActorName } from '@ap/components';
+import { formatFileSize, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import type { ItemDetail, ItemEvidence, ItemFile, ItemLinkRow } from '../../endpoints';
 import { OwnerChip } from './ItemBadges';
@@ -84,10 +85,9 @@ export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }
  * and by whom it joined the Item (the screen's one people lookup).
  */
 export function FileList({ files }: { files: readonly ItemFile[] }) {
-  const label = useActorLabels(files.map(f => f.uploadedBy));
   return <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{files.map(f => <li key={f.id} className="grid gap-0.5 text-sm">
     <FileName id={f.id} name={f.fileName} />
-    <span className="tabular text-xs text-text-muted">{formatFileSize(f.sizeBytes)} · {instantText(f.uploadedAt)} · <span title={f.uploadedBy}>{label(f.uploadedBy)}</span></span>
+    <span className="tabular text-xs text-text-muted">{formatFileSize(f.sizeBytes)} · {instantText(f.uploadedAt)} · <ActorName id={f.uploadedBy} /></span>
   </li>)}</ul>;
 }
 
@@ -117,16 +117,15 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
   revisions: ItemDetail['revisions']; latest: number; viewing: number; onSelect: (revisionNo: number) => void;
 }) {
   const { tx } = useI18n();
-  const label = useActorLabels(revisions.map(r => r.publishedBy));
   return <ol className="grid grid-cols-[minmax(0,1fr)] gap-1">{revisions.map(r => {
     const current = r.revisionNo === latest, shown = r.revisionNo === viewing;
     return <li key={r.revisionNo}>
-      <button type="button" aria-current={shown ? 'true' : undefined} onClick={() => onSelect(r.revisionNo)}
+      <button type="button" aria-current={shown ? 'true' : undefined} aria-description={r.publishedBy} onClick={() => onSelect(r.revisionNo)}
         className={cn('grid w-full grid-cols-[2.5rem_minmax(0,1fr)] gap-2 rounded-sm px-1.5 py-1 text-left text-sm hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', shown && 'bg-surface-row-selected')}>
         <span className={cn('t-mono', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>r{r.revisionNo}</span>
         <span className="grid min-w-0">
           <span className={cn('truncate', shown ? 'text-text-primary' : 'text-text-secondary')}>{r.changeNote ?? r.title}{current && <span className="ml-1.5 text-xs text-text-muted">{tx(itemMessages.current)}</span>}</span>
-          <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <span title={r.publishedBy}>{label(r.publishedBy)}</span></span>
+          <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <ActorName id={r.publishedBy} tabStop={false} /></span>
         </span>
       </button>
     </li>;

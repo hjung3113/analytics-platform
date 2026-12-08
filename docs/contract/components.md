@@ -409,6 +409,12 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 취소, Escape, 열린 트리거로 닫으면 포커스가 어디 있든 트리거로 돌아간다. 선택 prop `confirmDiscard`를 주면 이 세 닫기가 입력을 담은 폼(대상을 골랐으면 입력이 있는 것으로 본다)을 닫기 전에 `DirtyConfirmation`으로 묻는다. «버리기»는 위와 같이 닫고 트리거로 포커스를 돌리며, «계속 작성»은 폼·초안·묻기 전 포커스를 그대로 둔다. 입력이 없으면 바로 닫는다. 제출 중의 닫기, 대상 철회와 비활성화로 초안을 버리는 경우는 묻지 않는다(#3808). 같은 prop은 주소를 떠날 때도 묻는다. 대상을 고른 동안 Kernel 가드 `useUnsavedGuard(…, { leaves: 'address' })`를 등록해 쿼리만 바뀌는 이동(서랍 닫기, 다른 행)과 뒤로 가기도 셸의 떠나기 확인을 거치고, 떠나기를 확정하면 고른 대상과 입력을 버린다. 같은 가드라 새로고침과 탭 닫기도 브라우저의 확인을 거친다. 제출 중에는 닫기처럼 떠나기도 묻지 않는다(#3763). 응답으로 닫히거나 오류가 붙을 때는 사용자가 컨트롤 밖으로 옮긴 포커스를 유지한다. 트리거가 사라지면 현재 상태 표시로 돌아간다. 실패 후 폼에 남고 잠긴 입력에서 포커스를 잃었다면 활성 오류 입력이나 다시 제출할 버튼으로 옮긴다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
 
+### ActorName (#3763)
+
+`@ap/components`의 `ActorName`은 사람 id 하나를 이름으로 보인다. 문구는 Kernel `useActorLabels` 규칙 하나다(이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>», [Kernel §4](kernel.md#4-platform-kernel-responsibilities)). `usePeopleNames`를 거치므로 `PeopleNamesScope` 안에서는 화면의 조회 하나에 합쳐진다. 행마다 쓰는 목록은 화면을 범위로 감싼다. `id`가 `null`·`undefined`·빈 문자열이면 «—»를 주변 줄의 글자로 보이고 아무것도 묻지 않는다. 메뉴는 `<span title={id}>{label(id)}</span>`를 직접 만들지 않는다.
+
+전체 id는 모든 사용자에게 닿는다. 포인터는 지금처럼 native `title`로 보고, 이름은 Tab으로 닿으며 키보드 포커스(`:focus-visible`)에서 같은 id를 `@ap/ui` `FocusTooltip`으로 연다. id는 이름의 접근 가능한 설명(`aria-description`)이며 화면의 글자가 되지 않는다(읽기 흐름과 화면 글자에는 이름만 든다). 이름이 버튼·링크 같은 컨트롤 안에 있으면 `tabStop={false}`를 준다: 이름은 탭 정지를 갖지 않고, 컨트롤이 `aria-description={id}`로 사람 id를 설명으로 갖는다. 모양은 기존과 같다(글자 스타일은 감싼 자리를 따르고 `className`으로 더한다).
+
 ### Domain Component
 
 업무 의미가 있는 컴포넌트다.
@@ -932,7 +938,7 @@ Unknown
 > 디자인 시스템 원본은 SDK `@ap/ui`가 소유한다([ADR-0043](../adr/0043-platform-sdk-is-the-app-contract-and-unified-framework.md), [ADR-0046](../adr/0046-design-system-source-moves-to-platform-whole-package.md)). 기능 화면은 SDK 부품을 `@ap/ui`에서 직접 소비하고, `src/ui`는 기능 도메인 표현 부품을 소유한다.
 
 
-**한/영 지원 범위(Decided, 2026-09-24):** UI 문구와 정적 본문만 번역한다. VOC·공지의 사용자 입력 본문, EquipmentID·room_name·분임조 이름 등 마스터 값과 식별자는 번역하지 않는다. 언어 설정은 `PlatformProvider.serverPreferences`를 켠 조립에서 사용자 설정 포트로 서버에 저장한다. 해당 옵션이 없는 조립은 브라우저 localStorage를 사용한다. 저장 포트와 이전 범위는 [Kernel §4](kernel.md)와 ADR-0098을 따른다. 언어 변경이 Context 값이나 URL 식별자를 바꾸지 않는다. CJK 폰트는 FO ADR-0058의 Inter + Pretendard Variable 소비 계약을 따른다.
+**한/영 지원 범위(Decided, 2026-09-24):** UI 문구와 정적 본문만 번역한다. VOC·공지의 사용자 입력 본문, EquipmentID·room_name·분임조 이름 등 마스터 값과 식별자는 번역하지 않는다. 언어 설정은 `PlatformProvider.serverPreferences`를 켠 조립에서 사용자 설정 포트로 서버에 저장한다. 해당 옵션이 없는 조립은 브라우저 localStorage를 사용한다. 저장 포트와 이전 범위는 [Kernel §4](kernel.md#4-platform-kernel-responsibilities)와 ADR-0098을 따른다. 언어 변경이 Context 값이나 URL 식별자를 바꾸지 않는다. CJK 폰트는 FO ADR-0058의 Inter + Pretendard Variable 소비 계약을 따른다.
 
 **문구 표 (Decided, 2026-11-14, #2174):** 화면에 보이는 한·영 문구는 문구 표에 둔다. SDK 화면이 같이 쓰는 말은 Kernel 사전(`useI18n().t`), 한 패키지(SDK 패키지·메뉴·플랫폼 기능)만 쓰는 문구는 그 패키지의 `messages.ts`(키 → `Text` = `{ ko, en }`)에 두고 `useMessages(표)`나 `formatText(문구, lang, 값)`로 읽는다. 값을 끼우는 자리는 `{name}`으로 적는다. 한 파일로 모으지 않는 이유는 Kernel이 메뉴를 알게 되어 의존 방향을 깨기 때문이다. `@ap/ui`는 Kernel을 모르므로 문구를 prop으로 받고 ko/en 표를 내보낸다. 코드 안의 `lang === 'ko' ? '…' : '…'` 삼항은 lint `ap/no-lang-copy-ternary`가 막는다(한 말이 파일마다 다르게 번역되고, 영문 누락을 찾을 수 없으며, 문구를 한곳에서 검수할 수 없다). 문구가 아닌 분기(한국어 조사, 날짜 형식)는 사유를 붙인 `eslint-disable-next-line`으로 남긴다. 시험 파일은 두 언어의 기대 문구를 쓸 수 있다. 규칙은 kernel·shell·components, 모든 메뉴·플랫폼 기능 패키지와 앱(`apps/platform-web`)에 켜져 있다.
 

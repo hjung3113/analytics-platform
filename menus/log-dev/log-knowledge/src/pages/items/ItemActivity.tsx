@@ -2,8 +2,8 @@ import { itemBadgeMessages, itemMessages } from '../../messages';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
-import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
+import { ActivityStream, ActorName, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
+import { useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
   ITEM_COMMENT_BODY_MAX, itemActivityEndpoint, itemComment,
@@ -135,13 +135,11 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
   // One fragment in every state, so a failed read never remounts the composer (its draft and unconfirmed send live in it).
   const composerAndOutcome = <>{composer}{outcome && <OutcomeView response={outcome} onRetry={pages.restart} emptyText={tx(itemMessages.activityEmpty)} compact>{() => null}</OutcomeView>}</>;
 
-  // The screen's one people lookup (`PeopleNamesScope` in `ItemDetail`): one person reads the same in the header, revisions and here.
-  const label = useActorLabels(pages.rows.map(entry => entry.actorId));
   const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
     const Icon = ICON[entry.kind];
     return {
       id: entry.id, at: entry.at, icon: <Icon aria-hidden />, title: tx(entryTitle(entry)),
-      actor: <span title={entry.actorId}>{label(entry.actorId)}</span>, content: <EntryContent entry={entry} />,
+      actor: <ActorName id={entry.actorId} />, content: <EntryContent entry={entry} />,
     };
   });
   return <ActivityStream entries={entries} categories={offered.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}

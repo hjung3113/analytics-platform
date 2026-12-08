@@ -2,8 +2,8 @@ import { catalogMessages, commonMessages, itemMessages } from '../../messages';
 import { SearchX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ApiResponse } from '@ap/contracts';
-import { formatSummaryTime, PeopleNamesScope, PlatformLink, useActorLabels, useI18n, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
-import { DetailDrawer, DetailRegions, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
+import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
+import { ActorName, DetailDrawer, DetailRegions, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
@@ -34,10 +34,9 @@ function NotFound({ revision }: { revision: number | null }) {
 function Header({ detail, viewing }: { detail: ItemDetailData; viewing: number }) {
   const { lang, t, tx } = useI18n();
   const { item, revision } = detail;
-  const label = useActorLabels([item.createdBy]);
   return <header className="grid gap-2">
     <p className="text-xs text-text-muted">
-      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <span title={item.createdBy}>{label(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · {t('updated')} {formatSummaryTime(item.updatedAt, lang)}
+      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <ActorName id={item.createdBy} /> {formatSummaryTime(item.createdAt, lang)} · {t('updated')} {formatSummaryTime(item.updatedAt, lang)}
       {viewing !== item.latestRevisionNo && <> · r{viewing} {tx(itemMessages.released)} {formatSummaryTime(revision.publishedAt, lang)}</>}
     </p>
   </header>;

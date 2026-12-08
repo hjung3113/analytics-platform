@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Inbox, Loader2 } from 'lucide-react';
-import { formatListTime, formatSummaryTime, PeopleNamesScope, PlatformLink, useActorLabels, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useUnsavedGuard, type PageProps } from '@ap/kernel';
-import { OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
+import { formatListTime, formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useUnsavedGuard, type PageProps } from '@ap/kernel';
+import { ActorName, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldList, FieldRow, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { isUuid, conceptMappingsEndpoint, conceptSuggestionsEndpoint, modelProfileEndpoint, modelSpecEndpoint, modelSpecRevisionsEndpoint, softwareVersionsEndpoint, specChangesEndpoint, SPEC_PUBLISH_PERMISSION, type SoftwareRow, type SpecChangeRow } from '../../endpoints';
 import { catalogMessages, commonMessages, modelsMessages, specMessages } from '../../messages';
@@ -55,7 +55,7 @@ function ChangeList({ rows, software, canWrite, navigate, person }: { rows: Spec
     </article>)}
   </section>;
 }
-/** A person of the spec by the Kernel's label (name, «나» or «사용자 <id 앞 8자>») with the id as its title; `—` when there is none. */
+/** A person of the spec (`ActorName`: the Kernel's label with the id reachable, `—` when there is none). */
 type Person = (id: string | null) => ReactNode;
 
 /** Owner-confirmed variant A: one hidden detail route, with the timeline in a tab. One people lookup serves the whole screen (#3852). */
@@ -147,10 +147,7 @@ function SpecPage({ params }: PageProps) {
   const [projection, setProjection] = useState(spec.response), [freshness, setFreshness] = useState(0);
   if (spec.response !== projection) { setProjection(spec.response); setFreshness(value => value + 1); }
   const revisionData = history.response?.outcome === 'ok' ? history.response.data : null;
-  const changeRows = changes.response?.outcome === 'ok' ? changes.response.data?.rows ?? [] : [];
-  const actorIds = [current?.revision.publishedBy, ...(revisionData?.rows ?? []).map(r => r.publishedBy), ...changeRows.map(c => c.createdBy)];
-  const label = useActorLabels(actorIds.filter((id): id is string => id != null));
-  const person: Person = id => id === null ? '—' : <span title={id}>{label(id)}</span>;
+  const person: Person = id => <ActorName id={id} />;
   const openDraft = () => navigate({ drawer: 'draft', change: null, revision: revisionData?.rows.find(r => r.state === 'draft')?.id ?? null });
   const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
   const tabsList = <TabsList aria-label={tx(specMessages.modelSpecificationTabs)}><TabsTrigger value="spec">{tx(modelsMessages.spec)}</TabsTrigger><TabsTrigger value="changes">{tx(specMessages.changes)}</TabsTrigger><TabsTrigger value="concept" aria-label={conceptTabLabel}><span className="inline-block min-w-40 tabular">{conceptTabLabel}</span></TabsTrigger><TabsTrigger value="history">{tx(specMessages.revisionHistory)}</TabsTrigger></TabsList>;
