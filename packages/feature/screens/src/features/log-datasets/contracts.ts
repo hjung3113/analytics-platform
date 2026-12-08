@@ -3,7 +3,9 @@ import type { ReactNode, RefObject, MouseEvent } from 'react';
 export type Params = Record<string, unknown>;
 export type Page<T> = { rows: T[]; total: number };
 export type Person = { id: string; displayName: string };
-export type ReadState<T> = { status: 'loading' | 'done' | 'error'; data: T | null; completedAt?: number | null; denied?: boolean; retry(): void };
+export type ReadState<T> = { status: 'loading' | 'done' | 'error'; data: T | null; completedAt?: number | null; denied?: boolean;
+  /** The host's SDK notice for a refused or failed answer (too large, forbidden, failed): `ReadView` shows it in place of its own error. */
+  notice?: ReactNode; retry(): void };
 export type WriteResult = { outcome: string; data: Params | null; version: string | null; fieldErrors: readonly { path: readonly string[]; code: string }[]; retry?: () => Promise<WriteResult> };
 export type Action = { pending: boolean; run(input: Params, options?: { expectedVersion?: string }): Promise<WriteResult> };
 export type DatasetApi = { useRead<T>(name: string, params: Params, enabled?: boolean): ReadState<T>; useAction(name: string): Action };

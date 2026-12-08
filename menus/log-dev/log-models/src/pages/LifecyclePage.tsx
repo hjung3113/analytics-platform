@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
-import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
+import { EmbeddedPane, AuditTimeline, OutcomeView, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, useActorLabels, useMessages, usePlatform, usePlatformQuery, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
 import { defineEndpoint, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
 import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
@@ -45,7 +45,10 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
   // the answer it accepted, so the gate decides here, as `classifyProtectedCursorRead` does for the cursor lists (#3565).
   const response = gated && (!enabled || !ready || query.status === 'refreshing') ? undefined : query.response;
   const answered = response ? isAnswered(response.outcome) : false;
-  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
+  const retry = gated ? retryOwn : query.refetch;
+  // A refused or failed answer is drawn by the SDK outcome state, so too large, forbidden and failed read differently (#3764).
+  const notice = response && !answered ? <OutcomeView response={response} onRetry={retry} compact>{() => null}</OutcomeView> : undefined;
+  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, retry };
 }
 function useAction(name: string): Action {
   const spec = actions[name];

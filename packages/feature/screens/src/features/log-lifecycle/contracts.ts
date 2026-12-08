@@ -91,6 +91,8 @@ export type ReadState<T> = {
   completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean;
   /** The failed answer's short code (`cursor_invalid`, `client_timeout`, `http_429`, …); absent unless `status` is `error`. */
   code?: string | undefined;
+  /** The host's SDK notice for a refused or failed answer (too large, forbidden, failed): `ReadView` shows it in place of its own error. */
+  notice?: ReactNode;
   retry(): void;
 };
 export type WriteResult = { outcome: string; data: Record<string, unknown> | null; version: string | null; fieldErrors: readonly { path: readonly string[]; code: string }[]; message?: string; retry?: () => Promise<WriteResult> };

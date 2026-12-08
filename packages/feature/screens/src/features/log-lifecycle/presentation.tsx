@@ -20,7 +20,7 @@ export function StageStepper({ stage }: { stage: string }) { const { tx } = useH
 export function ReadView<T>({ query, empty, children }: { query: ReadState<T>; empty?: string; children(data: T): ReactNode }) {
   const { tx } = useHostText();
   if (query.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{tx(sharedText.loading)}</p>;
-  if (query.status === 'error') return <Callout size="compact" tone="red" title={query.denied ? tx(sharedText.denied) : tx(sharedText.loadError)} action={<Button type="button" variant="secondary" size="toolbar" onClick={query.retry}>{tx(sharedText.retry)}</Button>}>{null}</Callout>;
+  if (query.status === 'error') return query.notice ?? <Callout size="compact" tone="red" title={query.denied ? tx(sharedText.denied) : tx(sharedText.loadError)} action={<Button type="button" variant="secondary" size="toolbar" onClick={query.retry}>{tx(sharedText.retry)}</Button>}>{null}</Callout>;
   if (!query.data) return <p role="status" className="text-sm text-text-secondary">{empty ?? tx(sharedText.notFound)}</p>;
   return children(query.data);
 }

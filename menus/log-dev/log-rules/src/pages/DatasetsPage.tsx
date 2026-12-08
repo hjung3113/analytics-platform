@@ -1,6 +1,6 @@
 import { ExternalLink } from 'lucide-react';
 import { useCallback } from 'react';
-import { AuditTimeline, DataTrustIndicator, DetailDrawer, PlatformDataTable, PlatformPage, RowAction } from '@ap/components';
+import { AuditTimeline, DataTrustIndicator, OutcomeView, DetailDrawer, PlatformDataTable, PlatformPage, RowAction } from '@ap/components';
 import { PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform, useTimeNotation, type PageProps } from '@ap/kernel';
 import type { AuditEvent } from '@ap/contracts';
 import { rulesMessages } from '../messages';
@@ -15,7 +15,10 @@ function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> 
   if (!spec) throw new Error(`Unknown dataset read: ${name}`);
   const query = useMenuQuery(spec, params, enabled);
   const response = query.response;
-  return { status: response ? isAnswered(response.outcome) ? 'done' : 'error' : 'loading', data: response?.data as T | null, completedAt: query.completedAt, denied: response?.outcome === 'forbidden', retry: query.refetch };
+  const answered = response ? isAnswered(response.outcome) : false;
+  // A refused or failed answer is drawn by the SDK outcome state, so too large, forbidden and failed read differently (#3764).
+  const notice = response && !answered ? <OutcomeView response={response} onRetry={query.refetch}>{() => null}</OutcomeView> : undefined;
+  return { status: response ? answered ? 'done' : 'error' : 'loading', data: response?.data as T | null, completedAt: query.completedAt, denied: response?.outcome === 'forbidden', notice, retry: query.refetch };
 }
 function useAction(name: string): Action {
   const spec = datasetActions[name];
