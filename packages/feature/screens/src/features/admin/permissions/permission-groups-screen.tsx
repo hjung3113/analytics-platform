@@ -42,7 +42,7 @@ export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts
       {list.isPending ? <p role="status">{COPY.loading}</p> : null}
       {list.isError ? <div role="alert">{COPY.error}<Button onClick={() => void list.refetch()}>{COPY.retry}</Button></div> : null}
       {!list.isPending && !list.isError && !list.data.length ? (
-        <div className="px-5"><ListStateMessage variant="empty" align="start" title={COPY.empty} /></div>
+        <div className="px-5 py-3"><ListStateMessage variant="empty" align="start" title={COPY.empty} /></div>
       ) : null}
       {!list.isError ? list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }} meta={<span>{COPY.count(item.capabilities.length)} · {item.owner.display_name} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />) : null}
     </section>} {...(renderDetail ? {} : { detailPanel: detail })} />;

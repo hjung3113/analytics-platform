@@ -58,14 +58,18 @@ describe('ListStateMessage', () => {
     expect(screen.getByTestId('list-state-message')).toHaveAttribute('data-variant', 'error');
   });
 
-  it('aligns to the start in a small size only when asked; the default stays centred', () => {
+  it('draws the start-aligned list empty result as the same tinted state card as a table (components.md §13, #3764 C-03)', () => {
     const { rerender } = render(<ListStateMessage variant="empty" title="비어 있음" />);
-    const title = () => screen.getByText('비어 있음');
-    expect(title().parentElement).toHaveClass('items-center', 'py-12');
-    expect(title().parentElement).not.toHaveClass('items-start');
+    expect(screen.getByText('비어 있음').parentElement).toHaveClass('items-center', 'py-12');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
-    rerender(<ListStateMessage variant="empty" title="비어 있음" align="start" />);
-    expect(title().parentElement).toHaveClass('items-start', 'text-left', 'py-6');
-    expect(title().parentElement).not.toHaveClass('items-center');
+    rerender(<ListStateMessage variant="empty" title="비어 있음" body="먼저 그룹을 만드세요." align="start" />);
+    const card = screen.getByRole('status');
+    expect(card).toHaveClass('items-start', 'rounded-md', 'bg-surface-sunken', 'p-4');
+    const title = screen.getByText('비어 있음');
+    expect(title).toHaveClass('font-semibold');
+    expect(title.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(card).toContainElement(screen.getByText('먼저 그룹을 만드세요.'));
+    expect(screen.getByTestId('list-state-message')).toContainElement(card);
   });
 });
