@@ -16,6 +16,7 @@ export function TaskBoardCard({
   onSelect,
   managedSystemName,
   assigneeName,
+  unknownActorLabel,
   enabled,
 }: {
   task: TaskDto;
@@ -23,6 +24,7 @@ export function TaskBoardCard({
   onSelect: () => void;
   managedSystemName: string;
   assigneeName?: string | undefined;
+  unknownActorLabel?: string | undefined;
   enabled: boolean;
 }) {
   const draggable = useDraggable({
@@ -48,6 +50,7 @@ export function TaskBoardCard({
         task={task}
         managedSystemName={managedSystemName}
         assigneeName={assigneeName}
+        unknownActorLabel={unknownActorLabel}
       />
       {!enabled && (
         <span id={disabledHintId} className="sr-only">
@@ -63,11 +66,13 @@ export function TaskBoardCardPreview({
   selected,
   managedSystemName,
   assigneeName,
+  unknownActorLabel,
 }: {
   task: TaskDto;
   selected: boolean;
   managedSystemName: string;
   assigneeName?: string | undefined;
+  unknownActorLabel?: string | undefined;
 }) {
   return (
     <div
@@ -78,6 +83,7 @@ export function TaskBoardCardPreview({
         task={task}
         managedSystemName={managedSystemName}
         assigneeName={assigneeName}
+        unknownActorLabel={unknownActorLabel}
       />
     </div>
   );
@@ -87,10 +93,12 @@ function TaskBoardCardContent({
   task,
   managedSystemName,
   assigneeName,
+  unknownActorLabel,
 }: {
   task: TaskDto;
   managedSystemName: string;
   assigneeName?: string | undefined;
+  unknownActorLabel?: string | undefined;
 }) {
   return (
     <>
@@ -119,7 +127,7 @@ function TaskBoardCardContent({
         ) : assigneeName ? (
           <UserAvatar user={{ display_name: assigneeName }} size="sm" />
         ) : task.assignee_actor_id != null ? (
-          <span>{GLOSSARY.unknownUser}</span>
+          <span>{unknownActorLabel ?? GLOSSARY.unknownUser}</span>
         ) : (
           <UnassignedBadge />
         )}

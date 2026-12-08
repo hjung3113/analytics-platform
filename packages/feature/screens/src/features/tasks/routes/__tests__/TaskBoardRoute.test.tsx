@@ -186,8 +186,9 @@ vi.mock('../../../../ui/index', async () => {
     },
   };
 });
+const readActors = vi.hoisted(() => vi.fn<() => { actors: never[]; error?: Error }>(() => ({ actors: [] })));
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({ actors: [] }),
+  useWorkspaceActors: readActors,
 }));
 vi.mock('../../../../lib/api/registry-reads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/registry-reads')>()),
@@ -984,6 +985,24 @@ it('keeps an unresolved assigned actor distinct from unassigned on the board', a
   const card = await screen.findByRole('button', { name: `${task.display_id}: ${task.title}` });
   expect(within(card).getByText(GLOSSARY.unknownUser)).toBeInTheDocument();
   expect(within(card).queryByText('담당자 없음')).not.toBeInTheDocument();
+});
+
+it('shows the rate-limit wait in place of an unresolved assignee on the board', async () => {
+  const actorId = '00000000-0000-4000-8000-000000000051';
+  api.listTasks.mockImplementation(boardList([{ ...task, assignee_actor_id: actorId }]));
+  readActors.mockReturnValue({ actors: [], error: new ApiError(429, {
+    code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 7 },
+  }) });
+  try {
+    renderBoard();
+    const card = await screen.findByRole('button', { name: `${task.display_id}: ${task.title}` });
+    expect(card).toHaveTextContent('요청이 너무 많습니다. 7초 후 다시 시도해 주세요.');
+    fireEvent.click(screen.getByRole('button', { name: '그룹화' }));
+    fireEvent.click(screen.getByRole('radio', { name: '담당자' }));
+    expect(await screen.findByLabelText('요청이 너무 많습니다. 7초 후 다시 시도해 주세요. 열')).toBeInTheDocument();
+  } finally {
+    readActors.mockReturnValue({ actors: [] });
+  }
 });
 
 it('uses the unknown-user group title instead of the unresolved actor UUID', async () => {

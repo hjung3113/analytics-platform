@@ -33,6 +33,7 @@ export interface FindingDetailController {
   linkTaskOpen: boolean;
   setLinkTaskOpen: (open: boolean) => void;
   actorsById: Map<string, string>;
+  actorsError: unknown;
   /** Owner-picker candidates: Admin/Developer actors only, never User-level or the System audit actor. */
   eligibleOwners: Array<{ id: string; name: string }>;
   managedSystemsById: Map<string, string>;
@@ -75,7 +76,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
   const [linkEvidenceOpen, setLinkEvidenceOpen] = React.useState(false);
   const [linkTaskOpen, setLinkTaskOpen] = React.useState(false);
   const scrollRef = React.useRef<HTMLDivElement>(null);
-  const { actors } = useWorkspaceActors();
+  const { actors, error: actorsError } = useWorkspaceActors();
   const actorsById = React.useMemo(
     () => new Map((actors ?? []).map((actor) => [actor.id, actor.display_name])),
     [actors],
@@ -205,6 +206,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     linkTaskOpen,
     setLinkTaskOpen,
     actorsById,
+    actorsError,
     eligibleOwners,
     managedSystemsById,
     analyticsAreasById,

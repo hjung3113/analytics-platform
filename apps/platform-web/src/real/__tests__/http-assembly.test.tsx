@@ -114,6 +114,12 @@ describe('real assembly (#154)', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it.each(['/', '/demo/'])('throttled → Home links to the deployment path %s', async (basePath) => {
+    const outcome = await assemblyFor({ kind: 'throttled', correlationId: 'req-429' }).create({ basePath });
+    render((outcome as { screen: React.ReactNode }).screen);
+    expect(screen.getByRole('link', { name: '홈으로' })).toHaveAttribute('href', basePath);
+  });
+
   it('onSessionLost → the same login redirect', async () => {
     const { create, seen } = assemblyFor(ready);
     await create();

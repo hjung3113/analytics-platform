@@ -705,3 +705,24 @@ describe('HomeTodoPanel', () => {
     });
   });
 });
+
+it('shows the rate-limit wait on Home when a to-do group read returns 429', async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith('/api/features/notifications')) {
+      return json({ code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 7 } }, 429);
+    }
+    return json(url.includes('answerable-surveys') ? empty().surveys : empty().requests);
+  });
+  configureApiClient({ basePath: '/api/features' });
+  const original = globalThis.fetch;
+  globalThis.fetch = fetch;
+  try {
+    mount();
+    const group = await screen.findByTestId('home-todo-vocs');
+    expect(within(group).getByText('요청이 너무 많습니다. 7초 후 다시 시도해 주세요.')).toBeInTheDocument();
+  } finally {
+    globalThis.fetch = original;
+    configureApiClient({ basePath: '' });
+  }
+});

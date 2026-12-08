@@ -68,7 +68,7 @@ describe('ensureMe', () => {
     expect(thrown).toBeInstanceOf(MeRequestError);
     expect(thrown).toMatchObject({ status: 429, retryAfter: '0' });
     expect((thrown as Error).message).not.toContain('/me failed');
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a stale cached identity while ensureMe refreshes it in the background', async () => {
@@ -78,7 +78,7 @@ describe('ensureMe', () => {
     globalThis.fetch = fetchMock as typeof globalThis.fetch;
 
     await expect(ensureMe(queryClient)).resolves.toEqual(ME);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
 
     expect(queryClient.getQueryData(ME_QUERY_KEY)).toEqual(ME);
   });

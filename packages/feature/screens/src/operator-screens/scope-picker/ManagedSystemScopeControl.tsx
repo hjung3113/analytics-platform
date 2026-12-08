@@ -10,6 +10,7 @@ import { useMeBridge } from '../../lib/api/me';
 import { fetchCapabilityScopeViaClient } from '../../lib/api/permission-reads';
 import { fetchManagedSystems } from '../../lib/api/registry-reads';
 import { managedSystemLabels } from '../../lib/format/managed-system-label';
+import { readErrorMessage } from '../../lib/copy/rate-limit';
 import { SCOPE_SELECTOR_COPY } from '../../lib/copy/managed-system-scope';
 import { managedSystemsCatalogBridgeQuery } from '../../lib/cross-system/managedSystemCatalog';
 
@@ -91,7 +92,7 @@ export function ManagedSystemScopeControl({
   if (systemsQuery.isError || (retryRequested && systemsQuery.isPending)) {
     return (
       <div ref={rootRef} role={systemsQuery.isFetching ? 'status' : 'alert'} className="text-xs text-text-muted">
-        <p>{systemsQuery.isFetching ? SCOPE_SELECTOR_COPY.loading : SCOPE_SELECTOR_COPY.loadError}</p>
+        <p>{systemsQuery.isFetching ? SCOPE_SELECTOR_COPY.loading : readErrorMessage(systemsQuery.error, SCOPE_SELECTOR_COPY.loadError)}</p>
         <Button
           variant="secondary"
           size="sm"

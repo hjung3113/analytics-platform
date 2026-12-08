@@ -11,7 +11,7 @@ import type { AssemblyOutcome, CreateAssembly } from '#platform-assembly';
 import { afterImport, runLocalImport, type LocalImportDeps } from './local-import';
 import { createEndpointInvalidation, withNoticeInvalidation } from './endpoint-invalidation';
 import { restoreLoginReturn, saveLoginReturn, supersedeLoginReturn } from './login-return';
-import { loginReturnMessages } from './messages';
+import { loginReturnMessages, throttledMessages } from './messages';
 import { platformAddressMode } from '../address-mode';
 
 /**
@@ -97,7 +97,7 @@ function retryAfterPhrase(retryAfterSeconds?: number): string | undefined {
 }
 
 /** Same static shape as Unavailable for a full rate limit (#1179): the wait the server named, no countdown, no timer. */
-function Throttled({ correlationId, retryAfterSeconds }: { correlationId: string; retryAfterSeconds?: number }) {
+function Throttled({ basePath, correlationId, retryAfterSeconds }: { basePath: string; correlationId: string; retryAfterSeconds?: number }) {
   const wait = retryAfterPhrase(retryAfterSeconds);
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-6">
@@ -112,6 +112,9 @@ function Throttled({ correlationId, retryAfterSeconds }: { correlationId: string
         </AlertDescription>
       </Alert>
       <Button onClick={() => window.location.reload()}>다시 시도</Button>
+      <Button asChild variant="secondary">
+        <a href={basePath}>{throttledMessages.home}</a>
+      </Button>
     </main>
   );
 }
@@ -179,7 +182,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
       return { adapter: withNoticeInvalidation(result.adapter, invalidation), topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, addressMode: platformAddressMode(), addressStates: result.addressStates, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
     }
     if (result.kind === 'login') return { redirect: await loginDestination(where()) };
-    if (result.kind === 'throttled') return { screen: <Throttled correlationId={result.correlationId} retryAfterSeconds={result.retryAfterSeconds} /> };
+    if (result.kind === 'throttled') return { screen: <Throttled basePath={basePath} correlationId={result.correlationId} retryAfterSeconds={result.retryAfterSeconds} /> };
     return { screen: <Unavailable correlationId={result.correlationId} /> };
   };
 }

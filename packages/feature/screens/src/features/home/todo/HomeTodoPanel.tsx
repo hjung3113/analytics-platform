@@ -14,6 +14,7 @@ import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePe
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { permissionRequestStatusLabel } from '../../../lib/copy/enum-labels';
 import { HOME_TODO_COPY as COPY } from '../../../lib/copy/home-todo';
+import { readErrorMessage } from '../../../lib/copy/rate-limit';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
 import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
@@ -49,6 +50,7 @@ type Group = {
   id: string;
   title: string;
   state: 'pending' | 'error' | 'ready';
+  error: unknown;
   rows: Row[];
   moreTo: string | null;
 };
@@ -60,6 +62,7 @@ function useSurveyGroup(): Group {
   return {
     id: 'surveys',
     title: COPY.surveys,
+    error: query.error,
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: items.slice(0, MAX_ROWS).map((survey) => ({
       key: survey.survey_id,
@@ -104,6 +107,7 @@ function useVocGroup(): Group {
   return {
     id: 'vocs',
     title: COPY.vocs,
+    error: query.error,
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: query.data ? vocRows(query.data.items) : [],
     moreTo: query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null,
@@ -142,6 +146,7 @@ function usePermissionGroup(): Group {
   return {
     id: 'permission-requests',
     title: COPY.permissionRequests,
+    error: query.error,
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: query.data ? permissionRows(query.data.requests, Date.now()) : [],
     moreTo: PERMISSION_REQUESTS_ALL,
@@ -153,7 +158,7 @@ function TodoGroup({ group }: { group: Group }): React.ReactElement {
     <div className="min-w-0" data-testid={`home-todo-${group.id}`}>
       <h3 className="mb-2 text-xs font-semibold text-text-muted">{group.title}</h3>
       {group.state === 'error' ? (
-        <p className="text-sm text-text-muted">{COPY.loadError}</p>
+        <p className="text-sm text-text-muted">{readErrorMessage(group.error, COPY.loadError)}</p>
       ) : (
         <ul className="divide-y divide-border-subtle">
           {group.rows.map((row) => (
@@ -272,7 +277,7 @@ export function HomeTodoPanel({
       )}
       {permissionReviewReadFailed && (
         <p className="mb-3 text-sm text-text-muted" data-testid="home-todo-queue-counts-error">
-          {COPY.reviewPermissionRequestsLoadError}
+          {readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError)}
         </p>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">
