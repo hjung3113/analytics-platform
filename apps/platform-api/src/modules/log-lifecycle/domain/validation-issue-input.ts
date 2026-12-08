@@ -3,7 +3,7 @@ import { COMMENT_BODY_MAX, normalizeCommentDocument, richContentPlainText } from
 import { type TipTapDoc, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { sanitizeTipTap } from '../../../lib/rich-content/sanitize.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
-import { looksSecret } from './result-payload.js';
+import { cleanText, looksSecret } from './result-payload.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
 
 // Same normalisation as opinion-input: title is one line; prose keeps LF and TAB.
@@ -15,8 +15,8 @@ function clean(value: string, oneLine: boolean): string {
 }
 function prose(max: number, required: boolean, oneLine = false) {
   return z.string().transform((raw, ctx) => {
-    const value = clean(raw, oneLine);
-    if (looksSecret(raw) || looksSecret(value)) ctx.addIssue({ code: 'custom', message: 'secret_detected' });
+    const { text: value, secret } = cleanText(raw, (s) => clean(s, oneLine));
+    if (secret) ctx.addIssue({ code: 'custom', message: 'secret_detected' });
     if ([...value].length > max) ctx.addIssue({ code: 'custom', message: 'too_long' });
     if (required && value.length === 0) ctx.addIssue({ code: 'custom', message: 'required' });
     return value;
