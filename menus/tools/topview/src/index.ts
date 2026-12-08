@@ -12,7 +12,7 @@ const VIEW_CAPABILITY = {
   id: 'eqv.view',
   requestOnMenuDenial: {
     label: { ko: '설비 시각화 Layout 조회', en: 'View equipment layouts' },
-    roleRequired: { ko: 'User 이상 역할 필요', en: 'User role or higher required' },
+    roleRequired: { ko: 'User 이상', en: 'User or higher' },
   },
 };
 

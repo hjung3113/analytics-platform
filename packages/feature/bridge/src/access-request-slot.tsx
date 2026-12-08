@@ -56,7 +56,7 @@ function ScopePending({ target, children }: { target: Exclude<PermissionRequestT
 function MenuPending({ permission, children }: { permission: string; children: (state: AccessRequestState) => ReactNode }) {
   const { registry, resolveLink, route } = usePlatform();
   const declaration = route?.menu.requiredCapability;
-  if (declaration?.requestOnMenuDenial !== undefined && (permission === 'features:access' || permission === route?.menu.permission)) {
+  if (declaration?.requestOnMenuDenial !== undefined && permission === route?.menu.permission) {
     return <CapabilityPending capability={declaration.id} copy={declaration.requestOnMenuDenial}>{children}</CapabilityPending>;
   }
   const link = permission !== 'features:access' && !NOT_REQUESTABLE_PERMISSIONS.has(permission)
@@ -142,10 +142,9 @@ function CapabilityPending({ capability, copy, children }: {
   const reachable = isReachable(registry, { menuId: STATUS_MENU_ID });
   const link = reachable ? resolveLink(STATUS_MENU_ID) : null;
   const statusHref = link?.allowed ? link.href : null;
-  const missing = {
-    permission: ready && me.isSuccess && !enabled ? copy.roleRequired[lang] : copy.label[lang],
-    ...(selected ? { system: selected.name } : {}),
-  };
+  const missing: AccessRequestState['missing'] = ready && me.isSuccess && !enabled
+    ? { role: copy.roleRequired[lang] }
+    : { permission: copy.label[lang], ...(selected ? { system: selected.name } : {}) };
   if (read !== undefined) {
     return <>{children({ pending: null, statusHref: null, missing, read, readKey, retry })}</>;
   }

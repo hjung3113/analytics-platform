@@ -18,6 +18,7 @@ import { useMeBridge } from '../../../lib/api/me';
 import {
   createPermissionRequest,
   createPermissionRequestBatch,
+  type CreatePermissionRequestBody,
   fetchPermissionRequestOwnerDetail,
   fetchPermissionRequestsMine,
   permissionRequestOwnerDetailKey,
@@ -41,6 +42,7 @@ import {
   requestedScopeTargetLabel,
 } from '../../../lib/copy/permission-scope';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
+import { permissionCheckQueryKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { formatDate } from '../../../lib/format/datetime';
 import { managedSystemLabels } from '../../../lib/format/managed-system-label';
 import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
@@ -182,9 +184,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
 
   const mutation = useMutation({
     retry: false,
-    mutationFn: async (submittedCapabilities: string[]) => {
-      const items = submittedCapabilities.map(capability => ({ requested_capability: capability,
-        ...(takesManagedSystem(capability) && sentManagedSystemId !== undefined ? { requested_managed_system_id: sentManagedSystemId } : {}) }));
+    mutationFn: async (items: Pick<CreatePermissionRequestBody, 'requested_capability' | 'requested_managed_system_id'>[]) => {
       if (!isScope && (items.length > 1 || origin)) return createPermissionRequestBatch({ items, ...requestDetails, ...(origin ? { permission_group_id: origin.id } : {}) }, { idempotencyKey: key });
       return createPermissionRequest(
         scopeKind !== null
@@ -197,13 +197,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
             }
           : {
               ...items[0],
-              requested_capability: submittedCapabilities[0] ?? '',
+              requested_capability: items[0]?.requested_capability ?? '',
               ...requestDetails,
             },
         { idempotencyKey: key },
       );
     },
-    onSuccess: async () => {
+    onSuccess: async (_result, items) => {
       markConsumed();
       notifySuccess(COPY.sent);
       setCapabilities([]);
@@ -220,13 +220,19 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: permissionRequestsMineKey }),
         queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
+        ...items.map(item => queryClient.invalidateQueries({
+          queryKey: permissionCheckQueryKey({
+            capability: item.requested_capability,
+            ...(item.requested_managed_system_id === undefined ? {} : { managedSystemId: item.requested_managed_system_id }),
+          }),
+        })),
       ]);
     },
-    onError: (error, submittedCapabilities) => {
+    onError: (error, items) => {
       // A 401 already retired the bridge session; the host shows the expiry state, not a toast.
       if (error instanceof ApiError && error.status === 401) return;
       const message = mapUnknownError(error).message;
-      const rejected = rejectedPermissionItem(error, submittedCapabilities);
+      const rejected = rejectedPermissionItem(error, items.map(item => item.requested_capability));
       if (rejected !== undefined) {
         setBatchError({ capability: rejected, message });
         return;
@@ -258,7 +264,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       if (scopeMissing === 'site') scopeSiteRef.current?.focus();
       else if (scopeMissing === 'room') scopeRoomRef.current?.focus();
       else if (trimmedReason === '') reasonRef.current?.focus();
-      else mutation.mutate(capabilities);
+      else mutation.mutate([]);
       return;
     }
     const missing = {
@@ -272,7 +278,10 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     if (missing.capability) capabilityRef.current?.focus();
     else if (missing.system) systemRef.current?.focus();
     else if (missing.reason) reasonRef.current?.focus();
-    else mutation.mutate(capabilities);
+    else mutation.mutate(capabilities.map(capability => ({
+      requested_capability: capability,
+      ...(takesManagedSystem(capability) && sentManagedSystemId !== undefined ? { requested_managed_system_id: sentManagedSystemId } : {}),
+    })));
   };
 
   const onCapabilityChange = (next: string[]) => {

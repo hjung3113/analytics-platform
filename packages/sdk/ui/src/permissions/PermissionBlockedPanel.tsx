@@ -39,7 +39,7 @@ export interface PermissionBlockedPanelProps {
    */
   onRequestAccess?: () => void;
   /** Human-readable labels displayed in the card. */
-  missing?: { permission: string; system?: string };
+  missing?: { permission: string; system?: string; role?: never } | { role: string; permission?: never; system?: never };
   requestStatus?: 'none' | 'pending' | 'approved-partial' | 'not-requestable';
   /** The card's request or status button, shown first in the action row. */
   requestAction?: React.ReactNode;
@@ -58,7 +58,7 @@ const STATE_ICON = {
 
 const MESSAGES = {
   ko: {
-    missing: '필요한 권한', partial: '승인됨 · 아직 필요한 것',
+    missing: '필요한 권한', missingRole: '필요한 역할', partial: '승인됨 · 아직 필요한 것',
     request: '이 항목에 접근하려면 권한 요청이 필요합니다.',
     pendingBody: '보낸 권한 요청을 검토하고 있습니다.',
     partialBody: '아직 필요한 권한을 요청하세요.',
@@ -68,7 +68,7 @@ const MESSAGES = {
     evaluated: (relative: string) => `${relative}에 평가됨`,
   },
   en: {
-    missing: 'Required access', partial: 'Approved · Still needed',
+    missing: 'Required access', missingRole: 'Required role', partial: 'Approved · Still needed',
     request: 'Request permission to access this item.',
     pendingBody: 'Your access request is under review.',
     partialBody: 'Request the permissions you still need.',
@@ -172,8 +172,8 @@ export function PermissionBlockedPanel({
       )}
 
       {card && missing && <NestedTextBlock>
-        <p className="text-xs text-text-muted">{copy.missing}</p>
-        <p className="text-sm font-medium text-text-primary">{[missing.permission, missing.system].filter(Boolean).join(' · ')}</p>
+        <p className="text-xs text-text-muted">{missing.role === undefined ? copy.missing : copy.missingRole}</p>
+        <p className="text-sm font-medium text-text-primary">{missing.role ?? [missing.permission, missing.system].filter(Boolean).join(' · ')}</p>
       </NestedTextBlock>}
       {card && requestStatus === 'approved-partial' && <div>
         <StatusBadge tone="success">

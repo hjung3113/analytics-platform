@@ -56,14 +56,14 @@ export const findingAccessRegistry = createRegistry({
       id: 'finding.read',
       requestOnMenuDenial: {
         label: { ko: 'Finding 조회', en: 'Read Findings' },
-        roleRequired: { ko: 'Developer 이상 역할 필요', en: 'Developer role or higher required' },
+        roleRequired: { ko: 'Developer 이상', en: 'Developer or higher' },
       },
     } },
     { ...inbox, id: 'declared-capability', path: '/declared-capability', pageKeys: ['managedSystem'], requiredCapability: {
       id: 'survey.read',
       requestOnMenuDenial: {
         label: { ko: '설문 조회', en: 'Read Surveys' },
-        roleRequired: { ko: '상위 역할 필요', en: 'Higher role required' },
+        roleRequired: { ko: 'User 이상', en: 'User or higher' },
       },
     } },
     { ...inbox, id: 'eqv-topview', path: '/eqv/topview', permission: eqvView },
@@ -71,16 +71,24 @@ export const findingAccessRegistry = createRegistry({
       id: 'eqv.view',
       requestOnMenuDenial: {
         label: { ko: '설비 시각화 Layout 조회', en: 'View equipment layouts' },
-        roleRequired: { ko: 'User 이상 역할 필요', en: 'User role or higher required' },
+        roleRequired: { ko: 'User 이상', en: 'User or higher' },
       },
     } },
     { ...inbox, id: 'catalog-management', path: '/catalog-management', permission: catalogManage, requiredCapability: {
       id: 'knowledge.catalog.manage',
       requestOnMenuDenial: {
         label: { ko: '카탈로그 관리', en: 'Manage the catalog' },
-        roleRequired: { ko: 'Developer 이상 역할 필요', en: 'Developer role or higher required' },
+        roleRequired: { ko: 'Developer 이상', en: 'Developer or higher' },
       },
     } },
+    { ...inbox, id: 'equipment-with-extra-gate', path: '/equipment-extra', permission: eqvView,
+      additionalPermissions: ['features:access'], requiredCapability: {
+        id: 'eqv.view',
+        requestOnMenuDenial: {
+          label: { ko: '설비 시각화 Layout 조회', en: 'View equipment layouts' },
+          roleRequired: { ko: 'User 이상', en: 'User or higher' },
+        },
+      } },
   ],
 });
 

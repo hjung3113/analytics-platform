@@ -62,7 +62,7 @@ export const manifests: MenuEntry[] = [
       id: 'knowledge.catalog.manage',
       requestOnMenuDenial: {
         label: { ko: '카탈로그 관리', en: 'Manage the catalog' },
-        roleRequired: { ko: 'Developer 이상 역할 필요', en: 'Developer role or higher required' },
+        roleRequired: { ko: 'Developer 이상', en: 'Developer or higher' },
       },
     },
     context: contextCapabilities(), features: { ...NO_FEATURES, export: true }, pageKeys: ['tab', 'q', 'filter', 'sort', 'page', 'focus'], repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter'], contextResetKeys: ['page'],
