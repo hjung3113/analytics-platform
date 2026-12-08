@@ -96,7 +96,8 @@ describe('useCommentSends with RichCommentComposer', () => {
     expect(retryButton()).toBeNull();
     // The answer is known now: the unconfirmed alert of the first send does not stay beside it.
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('textbox', { name: 'Comment a' }).getAttribute('contenteditable')).toBe('true');
+    // The editor applies `editable` in a passive effect, after the commit that painted the status line.
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Comment a' }).getAttribute('contenteditable')).toBe('true'));
   });
 
   it('keeps it unconfirmed when the replay promise is rejected', async () => {
