@@ -61,17 +61,25 @@ test('edge: the data-file upload route alone accepts 66m (64 MiB + overhead) and
 
 test('edge: only the data-file upload route waits longer than the client budget DATA_FILE_UPLOAD_TIMEOUT_MS (#3807)', () => {
   const policy = readFileSync(
-    fileURLToPath(new URL('../../../packages/sdk/contracts/src/adapter/data-file-policy.ts', import.meta.url)),
+    fileURLToPath(
+      new URL('../../../packages/sdk/contracts/src/adapter/data-file-policy.ts', import.meta.url),
+    ),
     'utf8',
   );
-  const clientSeconds = Number(policy.match(/export const DATA_FILE_UPLOAD_TIMEOUT_MS = ([\d_]+);/)?.[1].replaceAll('_', '')) / 1000;
+  const clientSeconds =
+    Number(
+      policy.match(/export const DATA_FILE_UPLOAD_TIMEOUT_MS = ([\d_]+);/)?.[1].replaceAll('_', ''),
+    ) / 1000;
   assert.ok(clientSeconds > 0, 'DATA_FILE_UPLOAD_TIMEOUT_MS found');
   const byHeader = Object.fromEntries(locations());
   for (const name of ['proxy_read_timeout', 'proxy_send_timeout']) {
-    const seconds = Number(byHeader['= /api/v1/platform/files/data-file'].match(new RegExp(`${name} (\\d+)s;`))?.[1]);
+    const seconds = Number(
+      byHeader['= /api/v1/platform/files/data-file'].match(new RegExp(`${name} (\\d+)s;`))?.[1],
+    );
     assert.ok(seconds > clientSeconds, name);
     for (const [header, body] of locations()) {
-      if (header !== '= /api/v1/platform/files/data-file') assert.doesNotMatch(body, new RegExp(name), header);
+      if (header !== '= /api/v1/platform/files/data-file')
+        assert.doesNotMatch(body, new RegExp(name), header);
     }
   }
 });
