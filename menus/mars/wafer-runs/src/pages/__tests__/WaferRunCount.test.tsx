@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { AnalysisChartFrameProps } from '@ap/components';
+import * as kernel from '@ap/kernel';
+import { MESSAGES } from '../../messages';
 import WaferRunCountScreen from '../WaferRunCount';
 
 const { captured } = vi.hoisted(() => ({ captured: vi.fn() }));
@@ -34,4 +36,30 @@ it('passes an unmeasured marker and null count to the horizontal chart', () => {
     horizontal: expect.objectContaining({ emptyCategoryLabel: 'Unmeasured' }),
     series: [expect.objectContaining({ points: [['PM1', null]] })],
   }));
+});
+
+it('puts measured, unmeasured and zero-total text on the Module bars without a second table', () => {
+  const query = vi.spyOn(kernel, 'useMenuQuery').mockReturnValue({ response: {
+    outcome: 'ok', data: { found: true, equipmentId: 'FIXTURE01', rows: [
+      { moduleId: 'PM1', runs: 1200, share: 30.5 },
+      { moduleId: 'PM2', runs: null, share: null },
+      { moduleId: 'PM3', runs: 0, share: null },
+    ] },
+  } } as ReturnType<typeof kernel.useMenuQuery>);
+  const language = vi.spyOn(kernel, 'useI18n').mockReturnValue({ lang: 'ko', setLang: vi.fn(), t: vi.fn(), tx: vi.fn(), text: vi.fn() });
+  const messages = vi.spyOn(kernel, 'useMessages').mockReturnValue(key => MESSAGES[key as keyof typeof MESSAGES].ko);
+  try {
+    const html = renderToStaticMarkup(<WaferRunCountScreen />);
+    const horizontal = (captured.mock.lastCall?.[0] as AnalysisChartFrameProps).horizontal;
+    expect(horizontal?.rowLabels?.name).toBe('건수 · 비율');
+    expect(horizontal?.rowLabels?.text('PM1')).toBe('1,200 · 30.5%');
+    expect(horizontal?.rowLabels?.text('PM2')).toBe('미측정');
+    expect(horizontal?.rowLabels?.text('PM3')).toBe('전체 0건');
+    expect(html).toBe('');
+    expect(horizontal?.valueLabels).toBeUndefined();
+  } finally {
+    query.mockRestore();
+    language.mockRestore();
+    messages.mockRestore();
+  }
 });

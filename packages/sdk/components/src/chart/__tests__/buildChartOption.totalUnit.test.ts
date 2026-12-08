@@ -90,3 +90,25 @@ it('reserves right gutter width from the full and partial label strings', () => 
   expect(measured.map(({ font }) => font)).toEqual([`bold ${sizeAndFamily}`, `italic 400 ${sizeAndFamily}`]);
   expect(gridRight(option)).toBe(20 + 88 + 4 + 8);
 });
+
+it('measures drawn row labels with the display font and reserves room for the widest', () => {
+  const byCategory = new Map([['R1', '800 · 8%'], ['R3', '200 · 20%'], ['outside', 'outside the plot']]);
+  const measured: { text: string; font: string }[] = [];
+  setChartTextMeasurer((text, font) => {
+    measured.push({ text, font });
+    return text === '800 · 8%' ? 105 : 78;
+  });
+  const option = build({ stacked: false, valueLabels: undefined, rowLabels: { name: 'Runs and share', byCategory } });
+  const font = `bold ${chartMarkFontSize()}px ${chartFontFamily()}`;
+  expect(measured).toEqual([{ text: '800 · 8%', font }, { text: '200 · 20%', font }]);
+  expect(gridRight(option)).toBeGreaterThanOrEqual(20 + 105 + 4);
+});
+
+it('bounds an oversized bar-end label to a narrow chart', () => {
+  setChartTextMeasurer(() => 1000);
+  const option = build({ stacked: false, valueLabels: undefined, chartWidth: 320,
+    rowLabels: { name: 'Runs and share', byCategory: new Map([['R1', 'Long text']]) },
+  });
+  expect(gridRight(option)).toBeLessThan(320);
+  expect(option.series).toContainEqual(expect.objectContaining({ label: expect.objectContaining({ overflow: 'truncate' }) }));
+});

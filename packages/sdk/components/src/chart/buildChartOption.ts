@@ -19,7 +19,7 @@ import type { ChartSeries } from './AnalysisChartFrame';
 import { chartPointKey, statusBorderColor, statusColor, statusKey, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { escapeHtml } from './chartText';
 import { barStatusBackingSeries } from './chartStatusBacking';
-import { groupedRowText, rowGroupLayout, rowGroupSeries, rowLabel, rowLabelSeries, type ChartRowGroups } from './chartRowGroups';
+import { groupedRowText, MIN_PLOT_WIDTH, rowGroupLayout, rowGroupSeries, rowLabel, rowLabelSeries, type ChartRowGroups } from './chartRowGroups';
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
 import { helperSeriesId } from './helperSeriesId';
 import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
@@ -27,6 +27,7 @@ import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
 import { measureChartText } from './chartTextMeasure';
+import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { valueAxisLabel } from './valueAxis';
@@ -40,6 +41,7 @@ const NOTE_LABEL_GAP = 2;
 const MIN_LANE_LABEL_PX = 40;
 /** Gap between a bar end (or the lane column) and its total label; the partial marker adds its own width. */
 const TOTAL_GAP = 4;
+const ROW_LABEL_ANCHOR_SIZE = 1;
 const PARTIAL_TOTAL_FONT_STYLE = 'italic';
 const PARTIAL_MARKER = 8;
 /** Upper bound of the category-label allowance in a `containLabel` horizontal grid. */
@@ -198,6 +200,7 @@ export type ChartOptionInput = {
   markLines?: { y: number; label: string }[];
   referenceMarks?: readonly ChartReferenceMark[];
   categoryValueMarks?: { label: string; byCategory: ReadonlyMap<string, number> };
+  rowLabels?: ProjectedRowLabels;
   emptyCategoryLabel?: string;
   unit: string;
   lang: Lang;
@@ -386,6 +389,27 @@ export const selectedPointLabelKey = (seriesId: string, index: number) => JSON.s
 export const paintsStatusMarker = (series: Pick<ChartSeries, 'kind'>, horizontal: boolean, status: ChartStatus | undefined) =>
   status !== undefined && (horizontal ? 'bar' : series.kind ?? 'line') === 'bar';
 
+function rowEndLabels(
+  { categories, displayed, stacked, rowLabels }: ChartOptionInput,
+  lanes: LaneLayout | null,
+) {
+  if (!rowLabels?.byCategory.size) return [];
+  const ends = new Map<string, number>();
+  for (const { points } of displayed) {
+    for (const [category, value] of points) {
+      if (!rowLabels.byCategory.has(category) || value === null || !Number.isFinite(value)) continue;
+      const end = ends.get(category) ?? 0;
+      ends.set(category, stacked ? end + Math.max(0, value) : Math.max(end, value));
+    }
+  }
+  return categories.flatMap(category => {
+    const text = rowLabels.byCategory.get(category);
+    if (text === undefined) return [];
+    const end = ends.get(category);
+    return [{ category, end: end === undefined ? 0 : (lanes?.span ?? end), text }];
+  });
+}
+
 export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const { horizontal, xType, categories, palette, lang } = i;
   const markFontSize = chartMarkFontSize();
@@ -462,22 +486,30 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const hasVisibleCategoryMark = categoryMarks && [...categoryMarks.byCategory].some(([x, value]) => Number.isFinite(value) && inWindow(x));
   const valueAxisName = i.percent || hasVisibleCategoryMark || hasValueOn('left') ? i.unit : '';
   const rightAxisName = i.rightAxis && hasValueOn('right') ? i.rightAxis.unit : '';
-  const rawGridRight = GRID_RIGHT + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
+  const rowLabelData = horizontal ? rowEndLabels(i, lanes) : [];
+  const rowLabelFont = rowLabelData.length ? { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 'bold' as const } : undefined;
+  const rowGutter = rowLabelGutter(i.rowLabelWidth, autoRowGutter && !groups ? categories.map(axisLabel) : [], measuredAxisFont);
+  // Without rowPitch the category labels also eat `containLabel` plot width. Their width is estimated (capped).
+  const categoryRoom = i.rowPitch !== undefined ? rowGutter : 52 + Math.min(MAX_CATEGORY_ROOM, Math.max(0, ...categories.map(text => labelWidth(text))));
+  const baseGridRight = GRID_RIGHT + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
+  const anchorRoom = TOTAL_GAP + ROW_LABEL_ANCHOR_SIZE;
+  const fullLabelWidth = rowLabelFont ? Math.ceil(rowLabelData.reduce((max, { text }) => Math.max(max, measureChartText(text, rowLabelFont)), 0)) : 0;
+  // Preserve room for the plot in narrow panels. The tooltip and export retain text that the canvas ellipsizes.
+  const labelWidthBudget = Math.max(0, i.chartWidth - baseGridRight - (groups ? 52 : categoryRoom) - MIN_PLOT_WIDTH - anchorRoom);
+  const labelWidthOnCanvas = Math.min(fullLabelWidth, labelWidthBudget);
+  const rawGridRight = baseGridRight + (labelWidthOnCanvas > 0 ? labelWidthOnCanvas + anchorRoom : 0);
   // Shrink the right totals gutter first when the chart cannot hold it, so `grid.left + grid.right <= chartWidth` holds at any width (#3470).
   const gridRight = groups ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
   // The label columns fit what is left of the chart (#3470); a chart wide enough for both keeps them whole.
   const groupLayout = groups ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight }, { label: axisLabel, font: measuredAxisFont!, active }) : undefined;
   const xValue = (x: string) => (xType === 'time' ? toMs(x) : x);
-  const rowGutter = rowLabelGutter(i.rowLabelWidth, autoRowGutter && !groups ? categories.map(axisLabel) : [], measuredAxisFont);
   // Pixels per axis unit from the plot width and the zoom window, so a label can be cut to its own area (#399 AC-2).
   const plotWidth = Math.max(0, i.chartWidth - (groupLayout ? groupLayout.gutter + 20 : PLOT_MARGIN) - (i.rightAxis ? RIGHT_AXIS_ROOM : 0));
   const zoomed = Math.max((i.zoom[1] - i.zoom[0]) / 100, 0.01);
   const units = xType === 'time' ? i.timeExtent : categories.length;
   const pxPerUnit = units > 0 ? plotWidth / (units * zoomed) : 0;
   // A narrow plot (a 400px drawer) cannot hold five numeric ticks: fewer ticks, and any that still touch are dropped; a wide plot keeps ECharts' defaults instead of printing `1,0002,000`.
-  // Without rowPitch the grid is `containLabel`, so the category labels also eat plot width; their real width is unknown here, so the longest category is estimated (capped) and taken off.
-  const categoryRoom = groupLayout?.gutter ?? (i.rowPitch !== undefined ? rowGutter : 52 + Math.min(MAX_CATEGORY_ROOM, Math.max(0, ...categories.map(text => labelWidth(text)))));
-  const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - categoryRoom - gridRight;
+  const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - (groupLayout?.gutter ?? categoryRoom) - gridRight;
   const valueAxisTicks = fittedValueAxisTicks(gridPlotWidth);
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
   const areas = [
@@ -514,12 +546,30 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       }),
     };
   }
+  // Like totals, row labels use transparent scatter anchors so they follow category zoom.
+  const barEndLabelSeries = rowLabelFont && labelWidthOnCanvas > 0 ? {
+    id: helperSeriesId('__rowLabel', takenSeriesIds), type: 'scatter', silent: true, animation: false, z: 4,
+    symbol: 'circle', symbolSize: ROW_LABEL_ANCHOR_SIZE, itemStyle: { color: 'transparent', opacity: 1 },
+    tooltip: { show: false },
+    label: { show: true, position: 'right', distance: TOTAL_GAP, color: palette.totalText, ...rowLabelFont,
+      ...(labelWidthOnCanvas < fullLabelWidth ? { width: labelWidthOnCanvas, overflow: 'truncate', ellipsis: '…' } : {}),
+    },
+    data: rowLabelData.map(({ category, end, text }) => ({ value: [end, category], label: { formatter: () => text } })),
+  } : undefined;
+  const plotEmptyLabels = emptyLabels && barEndLabelSeries
+    ? new Map([...emptyLabels].filter(([category]) => !i.rowLabels?.byCategory.has(category)))
+    : emptyLabels;
   const categoryMarkSeries = categoryMarks?.byCategory.size ? {
     id: helperSeriesId('__categoryValueMark', takenSeriesIds), type: 'scatter', name: categoryMarks.label, silent: true, animation: false, z: 5,
     symbol: 'diamond', symbolSize: CATEGORY_MARK_SIZE, itemStyle: { color: palette.totalText, borderColor: palette.labelSurface, borderWidth: 1, opacity: 1 },
     data: [...categoryMarks.byCategory].map(([category, value]) => [value, category]),
   } : undefined;
   type TooltipPoint = { seriesId?: string; seriesIndex?: number; name?: string; dataIndex?: number; value?: unknown; marker?: string; axisValueLabel?: string };
+  function tooltipRowLabel(category: string | undefined) {
+    if (!i.rowLabels || category === undefined) return undefined;
+    const text = i.rowLabels.byCategory.get(category);
+    return text === undefined ? undefined : escapeHtml(`${i.rowLabels.name}: ${text}`);
+  }
   function itemTooltip(p: TooltipPoint) {
     const series = i.displayed.find(series => series.id === p.seriesId);
     const point = series?.points[p.dataIndex ?? series.points.findIndex(([x]) => x === p.name)];
@@ -528,7 +578,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     const text = i.itemTooltipText?.(series.id, x, value);
     if (!text) return '';
     // ECharts provides the marker HTML from the rendered item's colour. The data text is escaped.
-    return `${escapeHtml(text.category)} · ${p.marker ?? ''}${escapeHtml(text.detail)}`;
+    const rowLabel = tooltipRowLabel(x);
+    const detail = `${escapeHtml(text.category)} · ${p.marker ?? ''}${escapeHtml(text.detail)}`;
+    return rowLabel === undefined ? detail : `${detail}<br/>${rowLabel}`;
   }
   const hasNotApplicable = i.displayed.some(series => series.notApplicable?.size);
   const tooltipRowName = i.tooltipRowName ?? ((x: string) => {
@@ -595,6 +647,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     // The value mark is not a series line: it stays below the series lines and takes one of the fitted lines.
     const markRow = categoryMarks && mark !== undefined ? escapeHtml(`${categoryMarks.label}: ${i.valueFormat(mark)} ${i.unit}`) : undefined;
     const fixed = markRow === undefined ? [] : [markRow];
+    const rowLabel = tooltipRowLabel(category);
+    if (rowLabel !== undefined) fixed.push(rowLabel);
     // Group and remainder labels carry chart metadata. Other headers use the engine's axis label, including its time precision.
     const axisLabel = items.find(p => p.axisValueLabel !== undefined)?.axisValueLabel;
     let header: string | undefined;
@@ -758,8 +812,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       ...lineStatusSeries(i, statuses, highlightedValues, takenSeriesIds),
       ...(bounds ? boundSeries(bounds, takenSeriesIds) : []),
       ...(totalTexts ? [totalSeries(totalTexts)] : []),
+      ...(barEndLabelSeries ? [barEndLabelSeries] : []),
       ...(categoryMarkSeries ? [categoryMarkSeries] : []),
-      ...(emptyLabels?.size ? [emptyCategorySeries(categories, emptyLabels, theme.axisLabel.color)] : []),
+      ...(plotEmptyLabels?.size ? [emptyCategorySeries(categories, plotEmptyLabels, theme.axisLabel.color)] : []),
       ...(groupLayout ? [rowGroupSeries(groups!.header, groupLayout, theme.axisLabel.color, theme.separator, takenSeriesIds)] : []),
       ...(groupLayout?.rowCut ? [rowLabelSeries(groups!, groupLayout, categories, theme.axisLabel.color, takenSeriesIds, axisLabel)] : []),
       {
