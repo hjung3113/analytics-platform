@@ -46,9 +46,10 @@ const homeTodoMenus = [
 
 export const registry = createRegistry({ spaces: SPACES, groups: GROUPS, menus: MENUS });
 export const eqvView = menuPermission('eqv:view');
+export const catalogManage = menuPermission('knowledge:catalog-manage');
 export const findingAccessRegistry = createRegistry({
   spaces: SPACES, groups: GROUPS,
-  permissions: [eqvView],
+  permissions: [eqvView, catalogManage],
   menus: [
     ...MENUS,
     { ...inbox, id: 'findings', path: '/findings', pageKeys: ['managedSystem'], requiredCapability: {
@@ -66,6 +67,20 @@ export const findingAccessRegistry = createRegistry({
       },
     } },
     { ...inbox, id: 'eqv-topview', path: '/eqv/topview', permission: eqvView },
+    { ...inbox, id: 'equipment-view', path: '/equipment-view', permission: eqvView, pageKeys: ['equipment'], requiredCapability: {
+      id: 'eqv.view',
+      requestOnMenuDenial: {
+        label: { ko: '설비 시각화 Layout 조회', en: 'View equipment layouts' },
+        roleRequired: { ko: 'User 이상 역할 필요', en: 'User role or higher required' },
+      },
+    } },
+    { ...inbox, id: 'catalog-management', path: '/catalog-management', permission: catalogManage, requiredCapability: {
+      id: 'knowledge.catalog.manage',
+      requestOnMenuDenial: {
+        label: { ko: '카탈로그 관리', en: 'Manage the catalog' },
+        roleRequired: { ko: 'Developer 이상 역할 필요', en: 'Developer role or higher required' },
+      },
+    } },
   ],
 });
 

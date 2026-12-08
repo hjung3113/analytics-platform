@@ -12,7 +12,7 @@ import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { accessRequestSlot } from '@ap/feature-bridge/access-request-slot';
 import { RequestAccessButton } from '@ap/feature-screens/global-screens';
 import { permissionCheckQueryOptions, permissionRequestsMineAllKey } from '@ap/feature-screens/global-screens/core';
-import { eqvView, findingAccessRegistry, ID_A, ID_B, json, registry, stubFetch, switchableAdapter } from './feature/test-support';
+import { catalogManage, eqvView, findingAccessRegistry, ID_A, ID_B, json, registry, stubFetch, switchableAdapter } from './feature/test-support';
 
 const MINE = '/api/features/permission-requests/mine';
 const CREATE = '/api/features/permission-requests';
@@ -41,7 +41,7 @@ function ChangeSystem() {
   return <button type="button" onClick={() => navigate(linkTo('findings', { page: { managedSystem: ID_B } }))}>Beta</button>;
 }
 
-function mountMenuPermission(url: string, permission: 'features:access' | 'console:access' | typeof eqvView) {
+function mountMenuPermission(url: string, permission: 'features:access' | 'console:access' | typeof eqvView | typeof catalogManage) {
   window.history.replaceState(null, '', url);
   const { Pending } = accessRequestSlot;
   return render(<I18nProvider><PlatformProvider adapter={switchableAdapter('developer').adapter} registry={findingAccessRegistry}>
@@ -249,6 +249,47 @@ describe('accessRequest slot', () => {
     });
 
     describe('menu permission regression', () => {
+      it.each(['request_access', 'blocked_non_requestable'])('checks workspace-wide entry access with server state %s', async state => {
+        const calls = stubFindingReads(path => path === CHECK ? json({ state, decision: { allow: false } }) : undefined);
+        const origin = '/mars/equipment-view?v=1&equipment=EQ1';
+        mountMenuPermission(origin, eqvView);
+        await waitFor(() => expect(menuPermissionState()).toMatchObject({ pending: false }));
+        const reads = calls.map(call => new URL(call.path, window.location.origin));
+        expect(reads.filter(url => url.pathname === CHECK).map(url => Object.fromEntries(url.searchParams))).toEqual([{ capability: 'eqv.view' }]);
+        expect(reads.some(url => url.pathname === SYSTEMS)).toBe(false);
+        if (state === 'blocked_non_requestable') {
+          expect(menuPermissionState()).toMatchObject({ requestHref: null });
+          expect(screen.queryByRole('link', { name: '요청' })).toBeNull();
+        } else {
+          const link = await screen.findByRole('link', { name: '요청' });
+          const url = new URL(link.getAttribute('href')!, window.location.origin);
+          expect(url.pathname).toBe('/permission-requests');
+          expect(Object.fromEntries(url.searchParams)).toEqual({ v: '1', capability: 'eqv.view', returnTo: origin });
+        }
+      });
+
+      it('shows the role requirement without offering a request for a capability the role cannot hold', async () => {
+        const calls = stubFindingReads(path => path === ME ? json({
+          actor: { id: 'viewer', external_id: 'viewer', email: '', display_name: 'Viewer', role_level: 'user' },
+          workspace_id: 'workspace',
+        }) : undefined);
+        mountMenuPermission('/mars/catalog-management?v=1', catalogManage);
+        await waitFor(() => expect(menuPermissionState()).toMatchObject({
+          missing: { permission: 'Developer 이상 역할 필요' }, requestHref: null,
+        }));
+        expect(calls).toHaveLength(1);
+        expect(screen.queryByRole('link', { name: '요청' })).toBeNull();
+      });
+
+      it('keeps the return address and guesses no capability for an undeclared menu', () => {
+        const origin = '/mars/eqv-topview?v=1';
+        mountMenuPermission(origin, eqvView);
+        const link = screen.getByRole('link', { name: '요청' });
+        const url = new URL(link.getAttribute('href')!, window.location.origin);
+        expect(url.searchParams.get('capability')).toBeNull();
+        expect(url.searchParams.get('returnTo')).toBe(origin);
+      });
+
       it('checks and requests the capability declared by a new menu', async () => {
         const calls = stubFindingReads(() => undefined);
         mountMenuPermission(`/declared-capability?v=1&managedSystem=${ID_A}`, 'features:access');

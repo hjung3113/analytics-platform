@@ -33,3 +33,4 @@ export { fetchPermissionCheckViaClient } from '../lib/api/permission-reads';
 export { permissionCheckQueryOptions } from '../lib/cross-system/usePermissionCheckBridge';
 
 export { meBridgeQueryOptions, meCanOpenGrantedScreen } from '../lib/api/me';
+export { isCapability, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';
