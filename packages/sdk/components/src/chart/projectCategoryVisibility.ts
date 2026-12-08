@@ -124,7 +124,7 @@ function withoutCategoryKeys<T>(values: ReadonlyMap<string, T>, excluded: Readon
 }
 
 function categoryVisibilityResult(
-  { categories, other }: CategoryRows,
+  { categories, displayed, other }: CategoryRows,
   series: ChartSeries[],
   plotRows: PlotRows,
   { startAlign, valueLabels, wantsTotal, emptyCategoryLabel }: ReturnType<typeof resolveCategoryPresentation>,
@@ -133,7 +133,7 @@ function categoryVisibilityResult(
   emptyLabels: ReturnType<typeof emptyCategoryLabels>,
 ) {
   return {
-    table: { categories, series, other, categoryValueMarks: marks?.table, totals: totals?.table, wantsTotal, emptyLabels },
+    table: { categories, series, rawSeries: displayed, other, categoryValueMarks: marks?.table, totals: totals?.table, wantsTotal, emptyLabels },
     plot: { ...plotRows, categoryValueMarks: marks?.plot, totals: totals?.plot, startAlign, valueLabels, emptyCategoryLabel },
   };
 }

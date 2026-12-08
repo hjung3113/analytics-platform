@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { revealFocused, scrollContainerOf } from '../visibleArea';
 
 export function useFrameFocusAnchors() {
@@ -59,22 +59,18 @@ export function useFrameFocusReveal(
   return { stickyNextAnalysisRow, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus };
 }
 
-export function useFrameShowAllFocus(pointChart: RefObject<HTMLDivElement | null>, onShowAll: () => void) {
-  // The all-off notice's button unmounts once a series shows again: focus moves to the plot only if the button still held it.
-  const showAllButton = useRef<HTMLButtonElement | null>(null);
-  const showAllHadFocus = useRef(false);
-  const showAllSeries = () => {
-    showAllHadFocus.current = document.activeElement === showAllButton.current;
-    onShowAll();
-  };
+export function useFramePlotFocus() {
+  const plotTarget = useRef<HTMLDivElement | null>(null);
+  const restoreFocus = useRef(false);
+  // Check at removal, since a controlled visibility update may arrive after focus left the button.
+  const showAllButton = useCallback((button: HTMLButtonElement | null) => {
+    if (button) return () => { restoreFocus.current = button.ownerDocument.activeElement === button; };
+  }, []);
   useLayoutEffect(() => {
-    if (!showAllHadFocus.current) return;
-    if (showAllButton.current?.isConnected) {
-      if (document.activeElement !== showAllButton.current) showAllHadFocus.current = false;
-      return;
-    }
-    showAllHadFocus.current = false;
-    if (document.activeElement === document.body) pointChart.current?.focus({ preventScroll: true });
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    const target = plotTarget.current;
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus({ preventScroll: true });
   });
-  return { showAllButton, showAllSeries };
+  return { plotTarget, showAllButton };
 }
