@@ -4,6 +4,8 @@
 // live Postgres instance with migration 0010 applied. Tests run seedSlice3Vocs
 // by calling runSeed.
 
+import { randomUUID } from 'node:crypto';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 
@@ -45,6 +47,44 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
     expect(first.rows.map((r) => (r as { id: string }).id)).toEqual(
       second.rows.map((r) => (r as { id: string }).id),
     );
+  });
+
+  it('runs again while another record references a seed VOC, and restores the seed values', async () => {
+    await runSeed(handle);
+    const seed = await handle.pool.query(
+      `select v.id, v.primary_managed_system_id ms, v.reporter_facing_status status, v.reporter_id actor
+       from voc.vocs v where v.workspace_id=$1 and v.display_id='VOC-SEED-01'`,
+      [WORKSPACE_ID],
+    );
+    const voc = seed.rows[0] as { id: string; ms: string; status: string; actor: string };
+    const cluster = randomUUID();
+    const migrate = createDb(MIGRATE_URL);
+    try {
+      // A [preview] Cluster (ops preview-fixtures.mjs) holds seed VOCs; its member row does not cascade.
+      await handle.pool.query(
+        `insert into voc_cluster.voc_clusters (id,workspace_id,display_id,title,primary_managed_system_id,created_by)
+         values ($1,$2,core.next_display_id($2,'cluster'),'[preview] seed rerun',$3,$4)`,
+        [cluster, WORKSPACE_ID, voc.ms, voc.actor],
+      );
+      await handle.pool.query(
+        `insert into voc_cluster.voc_cluster_members (cluster_id,voc_id,added_by) values ($1,$2,$3)`,
+        [cluster, voc.id, voc.actor],
+      );
+      await handle.pool.query(`update voc.vocs set title='changed by a preview' where id=$1`, [voc.id]);
+
+      await runSeed(handle);
+
+      const after = await handle.pool.query(
+        `select v.id, v.title, (select count(*)::int from voc_cluster.voc_cluster_members m where m.voc_id=v.id) members
+         from voc.vocs v where v.workspace_id=$1 and v.display_id='VOC-SEED-01'`,
+        [WORKSPACE_ID],
+      );
+      expect(after.rows[0]).toEqual({ id: voc.id, title: `[seed] voc-01 ${voc.status}`, members: 1 });
+    } finally {
+      await migrate.pool.query(`delete from voc_cluster.voc_cluster_members where cluster_id=$1`, [cluster]);
+      await migrate.pool.query(`delete from voc_cluster.voc_clusters where id=$1`, [cluster]);
+      await migrate.pool.end();
+    }
   });
 
   it('covers every reporter_facing_status (8 values)', async () => {

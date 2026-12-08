@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 
 import pg from 'pg';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
 
 import type { DbHandle } from '../db/client.js';
 import { vocPublicUpdates, vocReporterReplies, vocInternalComments, vocs } from '../db/schema/voc.js';
@@ -159,14 +159,20 @@ export interface VocSeedResult {
 
 export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Promise<VocSeedResult> {
   return handle.db.transaction(async (tx) => {
-    // ── Idempotency: delete seed rows by display_id prefix ───────────────
-    // display_id is server-generated ('VOC-SEED-NN'); user input cannot
-    // reproduce this prefix. Filtering by title would risk wiping real VOCs.
-    // ON DELETE cascade clears voc_public_updates, voc_reporter_replies,
-    // voc_internal_comments, voc_attachments, and voc_permission_decisions_seed_fixture.
+    // ── Idempotency: upsert the seed rows on their stable ids ─────────────
+    // Other records may point at a seed VOC without cascading (a [preview] Cluster member, a public-update review
+    // candidate, a Cluster suggestion — rows platform_app may not delete), so the current seed VOCs are updated in
+    // place, never deleted and re-inserted. Only seed VOCs whose label left SEED_ROWS are deleted.
+    // display_id is server-generated ('VOC-SEED-NN'); user input cannot reproduce this prefix. Filtering by title
+    // would risk wiping real VOCs. ON DELETE cascade clears their conversation rows, attachments and fixtures.
+    const seedIds = SEED_ROWS.map((row) => stableUuid(workspaceId, row.label));
     await tx
       .delete(vocs)
-      .where(and(eq(vocs.workspaceId, workspaceId), sql`${vocs.displayId} like 'VOC-SEED-%'`));
+      .where(and(
+        eq(vocs.workspaceId, workspaceId),
+        sql`${vocs.displayId} like 'VOC-SEED-%'`,
+        notInArray(vocs.id, seedIds),
+      ));
 
     // ── Resolve first managed system ──────────────────────────────────────
     const [ms] = await tx
@@ -228,10 +234,8 @@ export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Pro
     for (const row of SEED_ROWS) {
       const vocId = stableUuid(workspaceId, row.label);
 
-      // ── Insert VOC ──────────────────────────────────────────────────────
-      await tx.insert(vocs).values({
-        id: vocId,
-        workspaceId,
+      // ── Upsert VOC ──────────────────────────────────────────────────────
+      const seeded = {
         // Bypass next_voc_display_id() — fixture rows use deterministic slugs
         // so seed is stable across DB resets. Production CREATE route still
         // calls next_voc_display_id().
@@ -247,7 +251,9 @@ export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Pro
         ownerUserId: row.owner === 'user' ? reporter.id : null,
         ownerTeamId: row.owner === 'team' ? seedTeamId : null,
         sourceContext: row.source,
-      });
+      };
+      await tx.insert(vocs).values({ id: vocId, workspaceId, ...seeded })
+        .onConflictDoUpdate({ target: vocs.id, set: seeded });
 
       // ── Insert three conversation rows ──────────────────────────────────
       // public_update (any actor) — use the natural predecessor as statusBefore
@@ -262,7 +268,7 @@ export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Pro
         bodyRichContent: RICH_EMPTY,
         reporterFacingStatusBefore: before,
         reporterFacingStatusAfter: row.status,
-      });
+      }).onConflictDoNothing();
       // reporter_reply (trigger enforces actor = reporter)
       // MUST equal vocs.reporter_id — enforced by trigger
       // voc_reporter_reply_actor_must_be_reporter. Refactors that swap the
@@ -272,14 +278,14 @@ export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Pro
         vocId,
         actorId: reporter.id,
         bodyRichContent: RICH_EMPTY,
-      });
+      }).onConflictDoNothing();
       // internal_comment (any actor)
       await tx.insert(vocInternalComments).values({
         id: stableUuid(workspaceId, `${row.label}:internal-comment-1`),
         vocId,
         actorId: reporter.id,
         bodyRichContent: RICH_EMPTY,
-      });
+      }).onConflictDoNothing();
       convRows += 3;
 
       // ── Insert permission decision fixture (voc-11, voc-12 only) ────────
@@ -295,6 +301,7 @@ export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Pro
           linkedFinding.required_scope = row.decision.required_scope;
         }
         const envelope = { linkedFinding };
+        await tx.execute(sql`DELETE FROM voc.voc_permission_decisions_seed_fixture WHERE voc_id = ${vocId}`);
         await tx.execute(
           sql`
             INSERT INTO voc.voc_permission_decisions_seed_fixture (voc_id, envelope)
