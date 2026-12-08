@@ -109,7 +109,7 @@ it.each(['without', 'with'] as const)('keeps a cross-System creation selected %s
   await act(async () => {
     await featureQueryClient.invalidateQueries({ queryKey: ['permission-check', 'finding.manage', source] });
   });
-  await screen.findByText('Milestone 목록을 볼 권한이 없습니다.');
+  await screen.findByText('마일스톤 목록을 볼 권한이 없습니다.');
   if (cache === 'with') {
     featureQueryClient.setQueryData(['milestones', 'list', arrival, 'all'], { items: [] });
     featureQueryClient.setQueryData(['milestones', 'counts', arrival], { items: [] });

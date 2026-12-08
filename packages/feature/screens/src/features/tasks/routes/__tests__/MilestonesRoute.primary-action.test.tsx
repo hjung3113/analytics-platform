@@ -33,6 +33,7 @@ const seam: HostSeam = {
   useTitle: () => {},
 };
 const CREATE = { name: '마일스톤 생성' };
+const EITHER_CREATE = { name: /^(?:Milestone|마일스톤) 생성$/ };
 const screenOf = () => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MilestonesScreen renderDetail={(parts) => <section data-testid="detail">{parts.title}</section>} />
@@ -48,7 +49,7 @@ describe('MilestonesScreen 마일스톤 생성 placement', () => {
     render(<HeadTargetHost base={seam}>{screenOf()}</HeadTargetHost>);
     const head = within(screen.getByTestId('host-head'));
     const button = await head.findByRole('button', CREATE);
-    expect(within(screen.getByTestId('host-body')).queryByRole('button', CREATE)).toBeNull();
+    expect(within(screen.getByTestId('host-body')).queryByRole('button', EITHER_CREATE)).toBeNull();
     expect(screen.getAllByRole('button', CREATE)).toHaveLength(1);
     fireEvent.click(button);
     expect(await screen.findByTestId('detail')).toBeInTheDocument();
@@ -67,8 +68,8 @@ describe('MilestonesScreen 마일스톤 생성 placement', () => {
     render(<HeadTargetHost base={seam}>{screenOf()}</HeadTargetHost>);
     expect(await screen.findByText(PERMISSION_BLOCKED_REASONS.milestoneList)).toBeInTheDocument();
     const head = within(screen.getByTestId('host-head'));
-    expect(head.queryByRole('button', CREATE)).not.toBeInTheDocument();
-    expect(within(screen.getByTestId('host-body')).queryByRole('button', CREATE)).toBeNull();
+    expect(head.queryByRole('button', EITHER_CREATE)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('host-body')).queryByRole('button', EITHER_CREATE)).toBeNull();
     expect(document.querySelector('[data-list-toolbar]')).not.toBeInTheDocument();
     expect(screen.queryByTestId('milestones-summary')).not.toBeInTheDocument();
   });
@@ -97,8 +98,8 @@ describe('MilestonesScreen 마일스톤 생성 placement', () => {
   });
 
   it.each([
-    ['an allowed empty list', '표시할 Milestone이 없습니다.', null],
-    ['a generic list error', 'Milestone 목록을 불러오지 못했습니다', new ApiError(500, {
+    ['an allowed empty list', '표시할 마일스톤이 없습니다.', null],
+    ['a generic list error', '마일스톤 목록을 불러오지 못했습니다', new ApiError(500, {
       code: 'internal.unexpected', message: 'list unavailable',
     })],
   ] as const)('keeps 마일스톤 생성 in the host head on %s', async (_state, message, error) => {

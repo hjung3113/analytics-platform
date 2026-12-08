@@ -165,7 +165,7 @@ describe('Task list paging and independent selection', () => {
       if (status === 403) {
         const reason = await screen.findByText(PERMISSION_BLOCKED_REASONS.taskList);
         expect(reason.closest('[data-state="denied"]')).toBeInTheDocument();
-        expect(screen.queryByText('전체 Task')).not.toBeInTheDocument();
+        expect(screen.queryByText(/^(?:Tasks|전체 Task)$/)).not.toBeInTheDocument();
         expect(screen.queryByText('80건')).not.toBeInTheDocument();
         expect(screen.queryByText('First Task')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore })).not.toBeInTheDocument();

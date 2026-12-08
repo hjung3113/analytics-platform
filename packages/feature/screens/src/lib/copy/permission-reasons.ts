@@ -1,11 +1,13 @@
+import { MILESTONE_COPY } from './tasks';
+
 export const PERMISSION_BLOCKED_REASONS = {
   taskList: 'Task 목록을 볼 권한이 없습니다.',
   taskDetail: '이 Task를 볼 권한이 없습니다.',
-  milestoneList: 'Milestone 목록을 볼 권한이 없습니다.',
+  milestoneList: MILESTONE_COPY.listDenied,
   vocClusterList:
     '반복 VOC 목록을 볼 권한이 없습니다. 관리자에게 권한을 요청하세요.',
-  milestoneDetail: '이 Milestone을 볼 권한이 없습니다.',
-  milestoneTasks: '이 Milestone의 Task를 볼 권한이 없습니다.',
+  milestoneDetail: MILESTONE_COPY.detailDenied,
+  milestoneTasks: MILESTONE_COPY.childTasksDenied,
   taskRequestQueue:
     'Task 요청 목록을 볼 권한이 없습니다. 관리자에게 권한을 요청하세요.',
   entityLinks: '연결 관계 목록을 볼 권한이 없습니다.',

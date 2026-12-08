@@ -545,7 +545,7 @@ describe('TaskBoardRoute', () => {
         expect(screen.queryByText('Task 보드를 불러오지 못했습니다.')).not.toBeInTheDocument();
         expect(screen.getByText(task.title)).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: '필터' }));
-        expect(screen.queryByRole('checkbox', { name: 'Milestone 없음' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('checkbox', { name: /^(?:Milestone|마일스톤) 없음$/ })).not.toBeInTheDocument();
       } else {
         expect(await screen.findByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeInTheDocument();
         expect(screen.getByRole('heading', { name: 'Task 보드' })).toBeInTheDocument();
@@ -566,20 +566,20 @@ describe('TaskBoardRoute', () => {
       await screen.findByText('TASK-1000');
       fireEvent.click(screen.getByRole('button', { name: '필터' }));
       await waitFor(() => {
-        expect(screen.getByText('Milestone')).toBeInTheDocument();
-        expect(screen.queryByRole('checkbox', { name: 'Milestone 없음' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('checkbox', { name: 'Milestone 있음' })).not.toBeInTheDocument();
+        expect(screen.getByText('마일스톤')).toBeInTheDocument();
+        expect(screen.queryByRole('checkbox', { name: /^(?:Milestone|마일스톤) 없음$/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('checkbox', { name: /^(?:Milestone|마일스톤) 있음$/ })).not.toBeInTheDocument();
       });
 
       await settlePermission(allow);
       if (allow) {
-        expect(await screen.findByRole('checkbox', { name: 'Milestone 있음' })).toBeInTheDocument();
-        expect(screen.getByRole('checkbox', { name: 'Milestone 없음' })).toBeInTheDocument();
+        expect(await screen.findByRole('checkbox', { name: '마일스톤 있음' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: '마일스톤 없음' })).toBeInTheDocument();
         expect(screen.getByText('TASK-1000')).toBeInTheDocument();
       } else {
         expect(await screen.findByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeInTheDocument();
         expect(screen.getByRole('heading', { name: 'Task 보드' })).toBeInTheDocument();
-        expect(screen.queryByRole('checkbox', { name: 'Milestone 없음' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('checkbox', { name: /^(?:Milestone|마일스톤) 없음$/ })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: '그룹화' })).not.toBeInTheDocument();
       }
     },

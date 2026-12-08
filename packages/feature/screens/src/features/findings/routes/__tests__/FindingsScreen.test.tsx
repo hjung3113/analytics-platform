@@ -204,6 +204,13 @@ function expectAllFindingsCardTitle() {
 }
 
 describe('FindingsScreen under a host seam', () => {
+  it('keeps the Finding list heading in mixed case on a successful read', async () => {
+    mount({ managedSystem: MS });
+    await screen.findByText('결제 실패 반복');
+    const heading = screen.getByRole('heading', { name: 'Finding 목록' });
+    expect(heading).not.toHaveClass('uppercase');
+  });
+
   it('selects and navigates nothing on mount (no auto-select), calling renderDetail with no finding', async () => {
     mount({ managedSystem: MS });
     await screen.findByText('결제 실패 반복');

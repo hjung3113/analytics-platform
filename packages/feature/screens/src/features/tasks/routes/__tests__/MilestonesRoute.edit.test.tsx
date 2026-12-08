@@ -1070,7 +1070,7 @@ describe('MilestonesRoute title/status serialization (R3)', () => {
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: ['milestones', 'list'] });
     });
-    await screen.findByText('이 Milestone을 볼 권한이 없습니다.');
+    await screen.findByText('이 마일스톤을 볼 권한이 없습니다.');
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: ['milestones', 'list'] });
     });
@@ -1556,11 +1556,11 @@ describe('MilestonesRoute tab switch draft preservation (R6)', () => {
     await openDirtyDraft(false);
     await userEvent.click(await screen.findByRole('tab', { name: /^계획 중/ }));
     await screen.findByText(status === 403
-      ? 'Milestone 목록을 볼 권한이 없습니다.'
-      : 'Milestone 목록을 불러오지 못했습니다');
+      ? '마일스톤 목록을 볼 권한이 없습니다.'
+      : '마일스톤 목록을 불러오지 못했습니다');
     await act(async () => resolveCounts({ items: [] }));
     await waitFor(() => expect(queryClient.getQueryCache().find({ queryKey: permissionKey })?.isActive()).toBe(true));
-    await screen.findByText('Milestone 목록을 볼 권한이 없습니다.');
+    await screen.findByText('마일스톤 목록을 볼 권한이 없습니다.');
     expect(screen.queryByTestId('milestone-detail-scroll')).not.toBeInTheDocument();
     expect(navigateMock).not.toHaveBeenCalled();
 
@@ -1570,7 +1570,7 @@ describe('MilestonesRoute tab switch draft preservation (R6)', () => {
       await queryClient.refetchQueries({ queryKey: ['milestone', IDS.sso] });
     });
     expect(queryClient.getQueryState(['milestone', IDS.sso])?.error).toBe(detailDenied);
-    await screen.findByText('이 Milestone을 볼 권한이 없습니다.');
+    await screen.findByText('이 마일스톤을 볼 권한이 없습니다.');
     expect(navigateMock).not.toHaveBeenCalled();
 
     const refreshed = { ...SSO_ROW, updated_at: '2026-07-22T08:30:00.000Z' };
@@ -1662,7 +1662,7 @@ describe('MilestonesRoute tab switch draft preservation (R6)', () => {
     // #564: the panel shows domain-safe copy, not the raw server message.
     expect(
       await screen.findByText(
-        'Milestone 목록을 볼 권한이 없습니다.',
+        '마일스톤 목록을 볼 권한이 없습니다.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /SSO Stabilization/ })).not.toBeInTheDocument();
@@ -1674,7 +1674,7 @@ describe('MilestonesRoute tab switch draft preservation (R6)', () => {
       expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '링크 복사' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '더 보기' })).not.toBeInTheDocument();
-      expect(screen.getByText('이 Milestone을 볼 권한이 없습니다.')).toBeInTheDocument();
+      expect(screen.getByText('이 마일스톤을 볼 권한이 없습니다.')).toBeInTheDocument();
       expect(titleMock).toHaveBeenLastCalledWith(null);
       expect(navigateMock).not.toHaveBeenCalled();
     }

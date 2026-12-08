@@ -3,6 +3,8 @@
 // Screens use the menu name 마일스톤 (#1287). Code and APIs use Milestone.
 // Survey, Cluster, Managed System, Analytics Area, Evidence and Triage use the Korean names (ADR-0110 decision 6).
 
+import { MILESTONE_LABEL } from './tasks';
+
 export const GLOSSARY = {
   filter: '필터',
   sort: '정렬',
@@ -47,11 +49,11 @@ export const GLOSSARY = {
   start: '시작일',
   target: '목표일',
   tasksInFlight: '진행 중 Task',
-  milestoneCreate: '마일스톤 생성',
-  milestoneSearch: '마일스톤 검색',
-  milestoneSearchPlaceholder: '마일스톤 검색…',
-  milestoneListLoading: '마일스톤 불러오는 중…',
-  whyThisMilestoneExists: '이 마일스톤의 목적',
+  milestoneCreate: `${MILESTONE_LABEL} 생성`,
+  milestoneSearch: `${MILESTONE_LABEL} 검색`,
+  milestoneSearchPlaceholder: `${MILESTONE_LABEL} 검색…`,
+  milestoneListLoading: `${MILESTONE_LABEL} 불러오는 중…`,
+  whyThisMilestoneExists: `이 ${MILESTONE_LABEL}의 목적`,
   milestoneStatusPlanning: '계획 중',
   milestoneStatusInProgress: '진행 중',
   milestoneStatusReleased: '릴리스됨',

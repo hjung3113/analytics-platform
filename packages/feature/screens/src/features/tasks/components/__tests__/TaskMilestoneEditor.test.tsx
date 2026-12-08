@@ -23,7 +23,7 @@ const MS1_ID = '50000000-0000-4000-8000-000000000001';
 const MS2_ID = '50000000-0000-4000-8000-000000000002';
 const UPDATED_AT = '2026-10-13T00:00:00.000Z';
 const UPDATED_AT_NEXT = '2026-10-13T01:00:00.000Z';
-const NO_MILESTONE_PICK = 'Milestone 없음';
+const NO_MILESTONE_PICK = '마일스톤 없음';
 const MS1_OPTION = /MS-1 출시 준비/;
 const MS2_OPTION = /MS-2 릴리스/;
 
@@ -240,8 +240,8 @@ function TaskDetailProbe() {
 }
 
 async function openEditorAndPick(optionName: string | RegExp) {
-  fireEvent.click(await screen.findByRole('button', { name: 'Milestone 수정' }));
-  fireEvent.click(await screen.findByRole('combobox', { name: 'Milestone 선택' }));
+  fireEvent.click(await screen.findByRole('button', { name: '마일스톤 수정' }));
+  fireEvent.click(await screen.findByRole('combobox', { name: '마일스톤 선택' }));
   fireEvent.click(await screen.findByRole('option', { name: optionName }));
 }
 
@@ -312,7 +312,7 @@ describe('TaskMilestoneEditor', () => {
     // feeds the row value the panel shows after its Task refetch.
     rerenderProps(body.milestone_id, rowLabel);
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Milestone 수정' })).toHaveFocus(),
+      expect(screen.getByRole('button', { name: '마일스톤 수정' })).toHaveFocus(),
     );
     if (rowLabel === null) {
       expect(screen.getByText('—')).toBeInTheDocument();
@@ -394,7 +394,7 @@ describe('TaskMilestoneEditor', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '다른 사용자가 먼저 변경했습니다. 최신 내용을 불러올까요?',
     );
-    expect(screen.getByRole('combobox', { name: 'Milestone 선택' })).toHaveTextContent(
+    expect(screen.getByRole('combobox', { name: '마일스톤 선택' })).toHaveTextContent(
       /MS-2 릴리스/,
     );
     expect(toastSuccess).not.toHaveBeenCalled();
@@ -413,24 +413,24 @@ describe('TaskMilestoneEditor', () => {
 
   it('shows no trigger and keeps the read-only value without canEdit', () => {
     renderHarness({ canEdit: false, valueLabel: MS1_LABEL });
-    expect(screen.queryByRole('button', { name: 'Milestone 수정' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(?:Milestone|마일스톤) 수정$/ })).not.toBeInTheDocument();
     expect(screen.getByText(MS1_LABEL)).toBeInTheDocument();
   });
 
   it('cancels on Escape and returns focus to the trigger', async () => {
     renderHarness({ milestoneId: MS1_ID, valueLabel: MS1_LABEL });
-    fireEvent.click(await screen.findByRole('button', { name: 'Milestone 수정' }));
-    expect(await screen.findByRole('combobox', { name: 'Milestone 선택' })).toHaveFocus();
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Milestone 선택' }), { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: '마일스톤 수정' }));
+    expect(await screen.findByRole('combobox', { name: '마일스톤 선택' })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '마일스톤 선택' }), { key: 'Escape' });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Milestone 수정' })).toHaveFocus(),
+      expect(screen.getByRole('button', { name: '마일스톤 수정' })).toHaveFocus(),
     );
-    expect(screen.queryByRole('combobox', { name: 'Milestone 선택' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /^(?:Milestone|마일스톤) 선택$/ })).not.toBeInTheDocument();
   });
 
   it('gives the trigger an accessible Milestone name while the visible text stays 수정', () => {
     renderHarness({ valueLabel: MS1_LABEL });
-    const trigger = screen.getByRole('button', { name: 'Milestone 수정' });
+    const trigger = screen.getByRole('button', { name: '마일스톤 수정' });
     expect(trigger).toHaveTextContent('수정');
   });
 
@@ -442,8 +442,8 @@ describe('TaskMilestoneEditor', () => {
     renderHarness();
     fireEvent.click(await screen.findByRole('button', { name: /수정/ }));
     // The read error is distinguishable from an empty list…
-    expect(await screen.findByText('Milestone 목록을 불러올 수 없습니다.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('combobox', { name: 'Milestone 선택' }));
+    expect(await screen.findByText('마일스톤 목록을 불러올 수 없습니다.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('combobox', { name: '마일스톤 선택' }));
     const none = await screen.findByRole('option', { name: NO_MILESTONE_PICK });
     expect(screen.queryByRole('option', { name: MS1_OPTION })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: MS2_OPTION })).not.toBeInTheDocument();
@@ -464,7 +464,7 @@ describe('TaskMilestoneEditor', () => {
     await act(async () => {
       await harness.client.refetchQueries({ queryKey: ['milestones', 'task-options', SYSTEM_ID] });
     });
-    expect(await screen.findByText('Milestone 목록을 불러올 수 없습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('마일스톤 목록을 불러올 수 없습니다.')).toBeInTheDocument();
     // The unavailable non-null choice cannot be saved; only an explicit none
     // is allowed through. (Asserted with the listbox closed — while it is
     // open, Radix hides the outside tree from the accessibility tree.)
@@ -479,7 +479,7 @@ describe('TaskMilestoneEditor', () => {
     ).toHaveLength(0);
     // Retained titles no longer render as options; the held pick is
     // identity-free and disabled.
-    fireEvent.click(screen.getByRole('combobox', { name: 'Milestone 선택' }));
+    fireEvent.click(screen.getByRole('combobox', { name: '마일스톤 선택' }));
     expect(await screen.findByRole('option', { name: '확인할 수 없음' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: MS1_OPTION })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: MS2_OPTION })).not.toBeInTheDocument();

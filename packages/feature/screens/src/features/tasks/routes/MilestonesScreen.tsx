@@ -3,6 +3,7 @@ import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { listMilestones } from '../../../lib/api/milestones';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
+import { MILESTONE_COPY } from '../../../lib/copy/tasks';
 import { analyticsAreasCatalogQuery } from '../../../lib/cross-system/analyticsAreasCatalog';
 import { useListDenial, useScopedEmptyListPermission } from '../../../lib/cross-system/useListDenial';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
@@ -435,7 +436,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
               ) : denied ? (
                 <ScopedListDenialCard
                   {...cardProps}
-                  category="Milestone 목록"
+                  category={MILESTONE_COPY.listTitle}
                   reason={PERMISSION_BLOCKED_REASONS.milestoneList}
                   returnRouteIntent="/tasks?view=milestones"
                   capability={capability}
@@ -444,7 +445,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
               ) : scopeCheckFailed || listQuery.error ? (
                 <ListStateMessage
                   variant="error"
-                  title="Milestone 목록을 불러오지 못했습니다"
+                  title={MILESTONE_COPY.listError}
                   body="잠시 후 다시 시도하세요."
                   action={{
                     label: '다시 시도',
@@ -478,7 +479,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                     (filteredEmpty ? (
                       <ListStateMessage
                         variant="filtered"
-                        title="현재 조건에 맞는 Milestone이 없습니다"
+                        title={MILESTONE_COPY.filteredEmpty}
                         body={`선택한 조건: ${filterDescription}`}
                         action={{
                           label: '필터 초기화',
@@ -492,8 +493,8 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                       // Prototype-verbatim copy retains this surface's lowercase spelling.
                       <ListStateMessage
                         variant="empty"
-                        title="표시할 Milestone이 없습니다."
-                        body="생성된 Milestone이 여기에 표시됩니다."
+                        title={MILESTONE_COPY.emptyTitle}
+                        body={MILESTONE_COPY.emptyBody}
                       />
                     ))}
                 </>

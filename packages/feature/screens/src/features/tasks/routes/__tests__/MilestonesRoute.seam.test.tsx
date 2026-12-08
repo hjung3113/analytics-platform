@@ -238,7 +238,7 @@ describe('MilestonesScreen under a host seam (#763 m)', () => {
     expect(screen.queryByPlaceholderText('마일스톤 검색…')).not.toBeInTheDocument();
     expect(screen.queryAllByRole('tab')).toHaveLength(0);
     expect(screen.queryByRole('button', { name: '필터' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '마일스톤 생성' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(?:Milestone|마일스톤) 생성$/ })).not.toBeInTheDocument();
     expect(screen.queryByTestId('milestones-summary')).not.toBeInTheDocument();
   });
 
@@ -247,7 +247,7 @@ describe('MilestonesScreen under a host seam (#763 m)', () => {
       new ApiError(500, { code: 'internal.unexpected', message: 'server failed' }),
     );
     render(<Harness search={BASE} />);
-    expect(await screen.findByText('Milestone 목록을 불러오지 못했습니다')).toBeInTheDocument();
+    expect(await screen.findByText('마일스톤 목록을 불러오지 못했습니다')).toBeInTheDocument();
     expect(document.querySelector('[data-list-toolbar]')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('마일스톤 검색…')).toBeInTheDocument();
     expect(screen.getByTestId('milestones-summary')).toBeInTheDocument();
