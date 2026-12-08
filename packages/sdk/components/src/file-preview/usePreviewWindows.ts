@@ -6,7 +6,7 @@ export type FilePreviewFetch = (request: FilePreviewRequest, signal: AbortSignal
 
 export type PreviewOptions = Pick<FilePreviewRequest, 'sheet' | 'encoding' | 'delimiter'>;
 export type PreviewRow = FilePreviewWindow['rows'][number];
-type PreviewFormat = Omit<FilePreviewWindow, 'rows' | 'nextFrom'>;
+type PreviewFormat = Omit<FilePreviewWindow, 'rows' | 'nextFrom' | 'resume'>;
 
 const WINDOW_ROWS = 100;
 const CACHE_ROWS = 6 * WINDOW_ROWS;
@@ -25,12 +25,13 @@ type PreviewData = {
   columnCount: number;
   count: number;
   nextFrom: number | null;
+  resume: string | undefined;
   emptyWindow: boolean;
   includesSavedEnd: boolean;
 };
 
 type Read = { from: number; options: PreviewOptions; savedEnd?: number };
-type Request = { from: number; options: PreviewOptions; page?: PreviewPage };
+type Request = { from: number; options: PreviewOptions; page?: PreviewPage; resume?: string };
 type Failure = Exclude<FilePreviewErrorCode, 'preview.not_found'> | 'error';
 type State = {
   read: Read;
@@ -84,7 +85,7 @@ function measureColumns(rows: readonly PreviewRow[]) {
 }
 
 function appendWindow(read: Read, request: Request, previous: PreviewData | null, window: FilePreviewWindow): PreviewData {
-  const { rows, nextFrom, ...format } = window;
+  const { rows, nextFrom, resume, ...format } = { resume: undefined, ...window };
   const first = rows[0];
   const last = rows.at(-1);
   const start = previous?.count ?? 0;
@@ -108,6 +109,7 @@ function appendWindow(read: Read, request: Request, previous: PreviewData | null
     columnCount,
     count: start + rows.length,
     nextFrom,
+    resume: nextFrom === null ? undefined : resume ?? undefined,
     emptyWindow: rows.length === 0,
     includesSavedEnd: !!previous?.includesSavedEnd || rows.some(({ row }) => row === read.savedEnd),
   };
@@ -129,12 +131,12 @@ function validWindow(request: Request, previous: PreviewData | null, next: FileP
   return next.nextFrom === null || (Number.isSafeInteger(next.nextFrom) && next.nextFrom > Math.max(from, lastRow));
 }
 
-function continueRead(state: State, from: number, page?: PreviewPage): State {
+function continueRead(state: State, from: number, target: Pick<Request, 'page' | 'resume'>): State {
   if (!state.data) return state;
   const { sheet, encoding, delimiter } = state.data.format;
   // Re-read with the interpretation accepted for this file, including auto-detected text settings.
   const options = sheet === null ? { encoding: encoding ?? undefined, delimiter: delimiter ?? undefined } : { sheet };
-  return { ...state, phase: 'loading', request: { from, options, page } };
+  return { ...state, phase: 'loading', request: { from, options, ...target } };
 }
 
 function reduceWindows(state: State, action: Action): State {
@@ -145,14 +147,16 @@ function reduceWindows(state: State, action: Action): State {
       };
     case 'next':
       return state.phase === 'ready' && state.data.nextFrom !== null
-        ? continueRead(state, state.data.nextFrom)
+        ? continueRead(state, state.data.nextFrom, { resume: state.data.resume })
         : state;
     case 'revisit':
       return state.phase === 'ready' && !state.data.cache.has(action.page.from)
-        ? continueRead(state, action.page.from, action.page)
+        ? continueRead(state, action.page.from, { page: action.page })
         : state;
     case 'retry':
-      return state.phase === 'failed' ? { ...state, phase: 'loading' } : state;
+      return state.phase === 'failed'
+        ? { ...state, phase: 'loading', request: { ...state.request, resume: undefined } }
+        : state;
     case 'settled': {
       if (action.signal.aborted || state.phase !== 'loading' || action.request !== state.request) return state;
       const { result } = action;
@@ -198,7 +202,10 @@ export function usePreviewWindows(attachmentId: string, fetchWindow: FilePreview
     async function load(request: Request) {
       let result: Awaited<ReturnType<FilePreviewFetch>> | 'error';
       try {
-        result = await fetch.current({ ...request.options, attachmentId, from: request.from, limit: WINDOW_ROWS }, signal);
+        const { from, options, resume } = request;
+        result = await fetch.current({
+          ...options, attachmentId, from, limit: WINDOW_ROWS, ...(resume === undefined ? {} : { resume }),
+        }, signal);
         if (typeof result !== 'string' && result.attachmentId !== attachmentId) result = 'error';
       } catch {
         // Transport failures are visible and retry the same source window.

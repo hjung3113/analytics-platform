@@ -12,6 +12,8 @@ export type FilePreviewRequest = {
   sheet?: string;
   encoding?: Encoding;
   delimiter?: Delimiter;
+  /** Opaque token from the previous text window, sent with that window's nextFrom. */
+  resume?: string;
 };
 
 type PreviewRows = {
@@ -24,7 +26,7 @@ type PreviewRows = {
 };
 
 export type FilePreviewWindow = PreviewRows & (
-  | { format: 'text'; encoding: Encoding; delimiter: Delimiter; sheet: null; sheets: { name: string }[] }
+  | { format: 'text'; encoding: Encoding; delimiter: Delimiter; sheet: null; sheets: { name: string }[]; resume?: string | null }
   | { format: 'sheet'; encoding: null; delimiter: null; sheet: string; sheets: { name: string }[] }
 );
 

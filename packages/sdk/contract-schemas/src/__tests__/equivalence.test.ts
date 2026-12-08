@@ -148,6 +148,14 @@ describe('attachment preview contracts', () => {
     expectTypeOf<AttachmentPreviewErrorCode>().toEqualTypeOf<FilePreviewErrorCode>();
   });
 
+  it('allows an optional resume on requests and a nullable resume only on text windows', () => {
+    type TextWindow = Extract<FilePreviewWindow, { format: 'text' }>;
+    type SheetWindow = Extract<FilePreviewWindow, { format: 'sheet' }>;
+    expectTypeOf<Pick<FilePreviewRequest, 'resume'>>().toEqualTypeOf<{ resume?: string }>();
+    expectTypeOf<Pick<TextWindow, 'resume'>>().toEqualTypeOf<{ resume?: string | null }>();
+    expectTypeOf<Extract<'resume', keyof SheetWindow>>().toEqualTypeOf<never>();
+  });
+
   it('keeps the preview SDK vocabulary equal to the schema vocabulary', () => {
     expect(PREVIEW_ENCODINGS).toEqual(attachmentPreviewRequestSchema.shape.encoding.unwrap().options);
     expect(PREVIEW_DELIMITERS).toEqual(ATTACHMENT_PREVIEW_DELIMITERS);

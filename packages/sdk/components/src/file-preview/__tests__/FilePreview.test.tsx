@@ -100,6 +100,83 @@ describe('FilePreview', () => {
     expect(fetchWindow).toHaveBeenCalledTimes(2);
   });
 
+  it('passes each text window token unchanged with its next cursor and parser settings', async () => {
+    const fetchWindow = vi.fn<FetchWindow>()
+      .mockResolvedValueOnce({ ...textWindow([1, 2], 5), resume: 'first.opaque-token' })
+      .mockResolvedValueOnce({ ...textWindow([5], 8), resume: 'second.opaque-token' })
+      .mockResolvedValueOnce(textWindow([8]));
+    mount(fetchWindow);
+    await screen.findByText('Value 2');
+    scrollToEnd();
+    await screen.findByText('Value 5');
+    scrollToEnd();
+    expect(await screen.findByText('Value 8')).toBeVisible();
+    expect(fetchWindow.mock.calls[1]?.[0]).toMatchObject({
+      from: 5, encoding: 'utf-8', delimiter: 'comma', resume: 'first.opaque-token',
+    });
+    expect(fetchWindow.mock.calls[2]?.[0]).toMatchObject({
+      from: 8, encoding: 'utf-8', delimiter: 'comma', resume: 'second.opaque-token',
+    });
+  });
+
+  it.each([
+    { title: 'omits resume', window: textWindow([5], 8) },
+    { title: 'returns null', window: { ...textWindow([5], 8), resume: null } },
+  ])('continues without a token when the server $title', async ({ window }) => {
+    const fetchWindow = vi.fn<FetchWindow>()
+      .mockResolvedValueOnce({ ...textWindow([1, 2], 5), resume: 'earlier.opaque-token' })
+      .mockResolvedValueOnce(window)
+      .mockResolvedValueOnce(textWindow([8]));
+    mount(fetchWindow);
+    await screen.findByText('Value 2');
+    scrollToEnd();
+    await screen.findByText('Value 5');
+    scrollToEnd();
+    expect(await screen.findByText('Value 8')).toBeVisible();
+    const request = fetchWindow.mock.calls[2]?.[0];
+    expect(request).toMatchObject({ from: 8 });
+    expect(request).not.toHaveProperty('resume');
+  });
+
+  it('reloads an evicted window without sending the current continuation token', async () => {
+    const windowSize = 100;
+    const rowsBeforeRevisit = 700;
+    const height = 240;
+    const fetchWindow = vi.fn<FetchWindow>(async ({ from }) => ({
+      ...textWindow(Array.from({ length: windowSize }, (_, index) => from + index), from + windowSize),
+      resume: `opaque-${from}`,
+    }));
+    mount(fetchWindow);
+    await screen.findByText('Value 2');
+    const region = screen.getByRole('region', { name: '파일 행' });
+    for (let loaded = windowSize; loaded < rowsBeforeRevisit; loaded += windowSize) {
+      scrollPreview(region, loaded * 24 - height, loaded);
+      await screen.findByText(`Value ${loaded + 1}`);
+    }
+    scrollPreview(region, 0, rowsBeforeRevisit);
+    expect(await screen.findByText('Value 2')).toBeVisible();
+    const request = fetchWindow.mock.lastCall?.[0];
+    expect(request).toMatchObject({ from: 1 });
+    expect(request).not.toHaveProperty('resume');
+  });
+
+  it('retries a failed continuation without sending its token again', async () => {
+    const fetchWindow = vi.fn<FetchWindow>()
+      .mockResolvedValueOnce({ ...textWindow([1, 2], 5), resume: 'failed.opaque-token' })
+      .mockResolvedValueOnce('preview.timeout')
+      .mockResolvedValueOnce(textWindow([5]));
+    mount(fetchWindow);
+    await screen.findByText('Value 2');
+    scrollToEnd();
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('Value 5')).toBeVisible();
+    expect(fetchWindow.mock.calls[1]?.[0]).toMatchObject({ from: 5, resume: 'failed.opaque-token' });
+    const request = fetchWindow.mock.calls[2]?.[0];
+    expect(request).toMatchObject({ from: 5 });
+    expect(request).not.toHaveProperty('resume');
+  });
+
   it('drops a late next window after a sheet switch', async () => {
     const stale = deferredWindow();
     const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(sheetWindow('Summary', [1], 2))
