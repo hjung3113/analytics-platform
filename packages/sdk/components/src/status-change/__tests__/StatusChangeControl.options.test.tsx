@@ -1,7 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { I18nProvider } from '@ap/kernel';
+import { groupId, spaceId } from '@ap/contracts';
+import { House } from 'lucide-react';
+import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { useLeaveRequest } from '@ap/kernel/host';
+import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { StatusChangeControl, type StatusChangeControlProps, type StatusChangeResult } from '../../index';
 
 afterEach(cleanup);
@@ -198,5 +202,91 @@ describe('StatusChangeControl confirmDiscard', () => {
     expect(screen.getByRole('alertdialog', { name: 'Discard this status change?' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Discard' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Keep editing' })).toBeVisible();
+  });
+});
+
+describe('StatusChangeControl confirmDiscard and the address (rq12 Q48)', () => {
+  const START = '/mars/home?v=1&row=a';
+  const OTHER_ROW = '/mars/home?v=1&row=b';
+  const registry = createRegistry({
+    spaces: [testSpace({ homeMenuId: 'home' })],
+    groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+    menus: [{ id: 'home', group: groupId('overview'), label: { ko: 'home', en: 'home' }, description: { ko: '', en: '' }, path: '/', icon: House,
+      permission: 'platform:view' as const, requiresScope: false, context: noContext, pageType: 'overview' as const, primary: true, pageKeys: ['row'],
+      features: { export: false, savedView: false, annotate: false, compare: false, board: false } }],
+  });
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session });
+  /** Another row of the same screen: only the query changes, as the issue drawer's close or row switch does. */
+  function OtherRow() {
+    const { navigate } = usePlatform();
+    return <button type="button" onClick={() => navigate(OTHER_ROW)}>Other row</button>;
+  }
+  /** The shell's leave question, headless. */
+  function LeaveQuestion() {
+    const request = useLeaveRequest();
+    return request && <div role="dialog" aria-label="Leave question">
+      <button type="button" onClick={request.confirm}>Leave</button>
+      <button type="button" onClick={request.cancel}>Stay</button>
+    </div>;
+  }
+  const address = () => window.location.pathname + window.location.search;
+  function renderInPlatform(overrides: Partial<StatusChangeControlProps> = {}) {
+    window.history.replaceState(null, '', START);
+    onTestFinished(() => window.history.replaceState(null, '', '/'));
+    const props: StatusChangeControlProps = { current: { label: 'Pending review', tone: 'neutral' }, targets, onSubmit: vi.fn().mockResolvedValue('ok'), ...overrides };
+    const user = userEvent.setup();
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <StatusChangeControl {...props} /><OtherRow /><LeaveQuestion />
+    </PlatformProvider></I18nProvider>);
+    return { user };
+  }
+  const leaveQuestion = () => screen.queryByRole('dialog', { name: 'Leave question' });
+
+  it('holds an address change while a target is chosen and asks; staying keeps the reason, leaving discards it', async () => {
+    const { user } = renderInPlatform({ confirmDiscard: true });
+    await openTarget(user, 'Accept');
+    await user.type(reasonField(), 'Half-written reason');
+
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    expect(leaveQuestion()).not.toBeNull();
+    expect(address()).toBe(START);
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(leaveQuestion()).toBeNull();
+    expect(address()).toBe(START);
+    expect(reasonField()).toHaveValue('Half-written reason');
+
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(address()).toBe(OTHER_ROW);
+    // The control that stays mounted dropped the draft, so the next move does not ask again.
+    expect(panel()).toBeNull();
+    await openTarget(user, 'Accept');
+    expect(reasonField()).toHaveValue('');
+  });
+
+  it('counts a chosen target without typed text as input', async () => {
+    const { user } = renderInPlatform({ confirmDiscard: true });
+    await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    expect(leaveQuestion()).not.toBeNull();
+    expect(address()).toBe(START);
+  });
+
+  it('lets the address change without asking while the open panel holds no input', async () => {
+    const { user } = renderInPlatform({ confirmDiscard: true });
+    await user.click(trigger());
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    expect(leaveQuestion()).toBeNull();
+    expect(address()).toBe(OTHER_ROW);
+  });
+
+  it('without the prop, an address change never asks', async () => {
+    const { user } = renderInPlatform();
+    await openTarget(user, 'Accept');
+    await user.type(reasonField(), 'Unguarded reason');
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    expect(leaveQuestion()).toBeNull();
+    expect(address()).toBe(OTHER_ROW);
   });
 });

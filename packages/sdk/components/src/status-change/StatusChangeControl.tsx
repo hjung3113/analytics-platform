@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { useI18n, useMessages } from '@ap/kernel';
+import { useI18n, useMessages, useUnsavedGuard } from '@ap/kernel';
 import {
   Button, DecisionReasonField, DirtyConfirmation, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
   requiredDecisionReasonError, useImeEnterGuard, type Tone,
@@ -56,8 +56,9 @@ export interface StatusChangeControlProps {
   /** Opens the panel at mount when the control can change the status. Read at mount only, like an uncontrolled default. */
   defaultOpen?: boolean;
   /**
-   * 취소, Escape and the open trigger ask before they discard a chosen target and its values. Withdrawing the target or disabling the
-   * control still discards at once.
+   * 취소, Escape and the open trigger ask before they discard a chosen target and its values, and so does leaving the address (the Kernel's
+   * unsaved-edit guard, `leaves: 'address'`); confirming the leave discards them. Withdrawing the target or disabling the control still
+   * discards at once.
    */
   confirmDiscard?: boolean;
 }
@@ -104,6 +105,8 @@ type Action =
   | { type: 'keep' }
   | { type: 'withdraw' }
   | { type: 'unavailable' }
+  /** The person confirmed leaving the address. */
+  | { type: 'left' }
   | { type: 'choose'; targetId: string }
   | { type: 'edit'; selection: Selection; key: string; value: string }
   | { type: 'invalid'; selection: Selection }
@@ -138,10 +141,11 @@ function feedbackFor(outcome: Exclude<Outcome, 'ok'>): Feedback {
 function reduceStatusChange(state: State, action: Action): State {
   const { panel } = state;
   switch (action.type) {
-    // Declarations: they discard the selection at once and leave the request lock alone.
+    // Declarations and a confirmed leave: they discard the selection at once and leave the request lock alone.
     case 'withdraw':
       return panel ? { ...state, panel: CHOOSING } : state;
     case 'unavailable':
+    case 'left':
       return { ...state, panel: null };
     // Every response unlocks the control. Failure feedback belongs to the selection that sent the request.
     case 'settle': {
@@ -236,6 +240,7 @@ export function StatusChangeControl({
   else if (selection && !target) dispatch({ type: 'withdraw' });
   const { values, feedback } = panel ?? CHOOSING;
   const ime = useImeEnterGuard();
+  useUnsavedGuard(confirmDiscard && panel !== null && hasInput(panel), { leaves: 'address', onDiscard: () => dispatch({ type: 'left' }) });
 
   useLayoutEffect(() => {
     const control = controlRef.current;

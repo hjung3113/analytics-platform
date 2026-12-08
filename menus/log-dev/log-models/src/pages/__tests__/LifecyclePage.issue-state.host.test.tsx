@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
+import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type PeopleSearch } from '@ap/contracts';
@@ -34,6 +34,11 @@ const MOVES: Partial<Record<IssueState, ValidationIssueDetail['allowedTransition
 };
 
 function DetailHost() { const slot = useDetailPanelSlotHost(); return <aside ref={slot.ref} />; }
+/** The shell's leave question, headless: shown while the Kernel holds a move for an unsaved edit. */
+function LeaveQuestion() {
+  const request = useLeaveRequest();
+  return request && <div role="alertdialog" aria-label="떠나기 확인"><button type="button" onClick={request.cancel}>머무르기</button></div>;
+}
 let root: Root;
 let container: HTMLDivElement;
 let restoreGeometry: () => void;
@@ -121,7 +126,7 @@ function mount(options: Options = {}) {
   window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${ISSUE}`);
   const savedViews = options.searchPeople ? { ...createFakeSavedViewStore(), searchPeople: options.searchPeople } : undefined;
   act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(savedViews ? { savedViews } : {})}><DetailPanelSlotProvider>
-    <LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost />
+    <LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion />
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return server;
 }
@@ -496,5 +501,51 @@ describe('a typed state change is not dropped silently (rq11b Q45)', () => {
     await waitFor(() => expect(button('버리기')).toBeTruthy());
     click(button('버리기'));
     await waitFor(() => expect(properties().querySelector('form')).toBeNull());
+  });
+});
+
+describe('a typed state change holds the address (rq12 Q48)', () => {
+  const issueRow = (id: string, title: string, displayNo: number) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: OTHER, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo, state: 'reported', assigneeActorId: null });
+  const rows = () => [issueRow(ISSUE, '합성 항목', 12), issueRow(OTHER, '다른 항목', 13)];
+  const issueParam = () => new URLSearchParams(window.location.search).get('issue');
+  const table = () => find('[role="region"][aria-label="사람 등록 항목"]');
+  const leaveQuestion = () => document.querySelector('[role="alertdialog"][aria-label="떠나기 확인"]');
+  const moves = {
+    close: () => click(find('[role="dialog"] button[aria-label="상세 닫기"]')),
+    'other row': () => click(button('다른 항목', table())),
+    back: () => act(async () => { window.history.back(); await new Promise(resolve => setTimeout(resolve, 20)); }),
+  };
+
+  it.each(Object.keys(moves) as (keyof typeof moves)[])('%s asks before the drawer leaves the typed reason, and keeps it', async move => {
+    mount({ rows });
+    await waitFor(() => expect(button('합성 항목', table())).toBeTruthy());
+    if (move === 'back') {
+      // The person opened the item from the table, so Back goes to the Round without it.
+      click(find('[role="dialog"] button[aria-label="상세 닫기"]'));
+      await waitFor(() => expect(issueParam()).toBeNull());
+      click(button('합성 항목', table()));
+      await waitFor(() => expect(issueParam()).toBe(ISSUE));
+    }
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    type(field('결정 사유'), '옮기기 전에 쓴 사유');
+
+    await moves[move]();
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    expect(issueParam()).toBe(ISSUE);
+    click(button('머무르기'));
+    await waitFor(() => expect(leaveQuestion()).toBeNull());
+    expect(issueParam()).toBe(ISSUE);
+    expect(field('결정 사유').value).toBe('옮기기 전에 쓴 사유');
+  });
+
+  it('lets the drawer close without asking once nothing is chosen', async () => {
+    mount({ rows });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    click(find('[role="dialog"] button[aria-label="상세 닫기"]'));
+    await waitFor(() => expect(issueParam()).toBeNull());
+    expect(leaveQuestion()).toBeNull();
   });
 });
