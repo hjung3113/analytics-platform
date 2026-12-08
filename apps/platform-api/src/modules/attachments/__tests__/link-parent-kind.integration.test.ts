@@ -4,20 +4,24 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
-
+import multipart from '@fastify/multipart';
+import Fastify from 'fastify';
+import FormData from 'form-data';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
+import { memoryStorage } from '../../../test-support/memory-storage.js';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 import { cleanupTestActorsByExternalIdPrefix, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { listAttachmentsByParent } from '../repo-read.js';
 import { LinkAttachmentsRejected, linkAttachments } from '../repo.js';
+import type { DataFileIntakeResult } from '../data-file-intake.js';
 import { createAttachmentsService } from '../service.js';
-import { PLATFORM_FILE_MAX_BYTES } from '../upload-part.js';
+import { MULTIPART_CEILING_BYTES, PLATFORM_FILE_MAX_BYTES } from '../upload-part.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
@@ -113,16 +117,9 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
   });
 
   it('uploads a hash and returns it when listing the linked validation issue attachment', async () => {
+    const storage = memoryStorage();
     const service = createAttachmentsService({
-      storage: {
-        async put({ key }) {
-          keys.push(key);
-          return { key };
-        },
-        async get() { throw new Error('unexpected download'); },
-        async delete() {},
-        async exists() { return false; },
-      },
+      storage,
       auditService: createAuditService(),
       idempotencyService: createIdempotencyService(),
       db: handle.db,
@@ -133,16 +130,28 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
     });
     const bytes = Buffer.from('validation issue evidence');
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const { body: { id } } = await service.uploadAttachmentCommand({
-      actor: { actor_id: actor, workspace_id: WORKSPACE_ID },
-      bytes,
-      mimeType: 'text/plain',
-      filename: 'e.txt',
-      idempotencyKey: randomUUID(),
-      requestHash: sha256,
-      sha256,
-      intakeProfile: 'data-file',
-    });
+    // A data-file row has one writer, the data-file intake (ATT-13), so the row is seeded through it over a multipart request.
+    let intake: DataFileIntakeResult | undefined;
+    const app = Fastify();
+    try {
+      await app.register(multipart, { limits: { fileSize: MULTIPART_CEILING_BYTES, files: 1 } });
+      app.post('/data-file', async (req) => {
+        intake = await service.intakeDataFile(req, {
+          actor: { actor_id: actor, workspace_id: WORKSPACE_ID },
+          idempotencyKey: randomUUID(),
+          fingerprint: (file) => file.sha256,
+        });
+        return {};
+      });
+      const form = new FormData();
+      form.append('file', bytes, { filename: 'e.txt' });
+      await app.inject({ method: 'POST', url: '/data-file', headers: form.getHeaders(), payload: form.getBuffer() });
+    } finally {
+      await app.close();
+      keys.push(...storage.store.keys());
+    }
+    if (!intake?.ok) throw new Error(`data-file intake refused the seed: ${JSON.stringify(intake)}`);
+    const { id } = intake.body;
     const stored = await handle.pool.query('select sha256 from voc.voc_attachments where id = $1', [id]);
     expect(stored.rows).toEqual([{ sha256 }]);
 

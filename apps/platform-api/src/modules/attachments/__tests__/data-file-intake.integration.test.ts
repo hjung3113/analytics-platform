@@ -23,7 +23,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
-import { readUploadPart } from '../upload-part.js';
+import { UPLOAD_PARSER_LIMITS, readUploadPart } from '../upload-part.js';
 
 // The buffering intake (`readUploadPart` → `consumeToBuffer`) is spied on: the data-file route must never enter it.
 vi.mock('../upload-part.js', async (importOriginal) => {
@@ -243,6 +243,34 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('POST /api/v1/platform/f
       expect(answer).toMatchObject({ outcome: 'invalid', data: null, fieldErrors: [{ path: ['file'], code: 'too_large' }] });
       await expectNothingStored(filename);
     }, 120_000);
+
+    // ATT-13: refusals that can come after the first part was stored. A second file part and a parser limit reach the
+    // intake only once the part is stored whole (it deletes the object); the cut body fails the part while it streams.
+    const fileField = (boundary: string, name: string, body: string) =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\n${body}\r\n`;
+    it.each([
+      ['a second file part after a valid one as too_many_parts', (b: string) => `${fileField(b, 'second.csv', 'x,y\n')}--${b}--\r\n`, 'too_many_parts'],
+      [
+        `text fields past the parser's limit after a valid file as malformed`,
+        (b: string) => `${Array.from({ length: UPLOAD_PARSER_LIMITS.fields + 1 }, (_, i) => `--${b}\r\nContent-Disposition: form-data; name="f${i}"\r\n\r\nv\r\n`).join('')}--${b}--\r\n`,
+        'malformed',
+      ],
+      ['a body cut after the first part, with no closing boundary, as malformed', (b: string) => `--${b}\r\n`, 'malformed'],
+    ])('refuses %s and deletes the stored first part', async (_label, rest, code) => {
+      const filename = `${tag}-${randomUUID().slice(0, 6)}.csv`;
+      const boundary = `----dfi${randomUUID().replace(/-/g, '')}`;
+      const first = fileField(boundary, filename, 'a,b\n1,2\n');
+      const res = await app.inject({
+        method: 'POST',
+        url: DATA_FILE_URL,
+        headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, ...authHeaders() },
+        payload: Buffer.from(first + rest(boundary)),
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json<Answer>()).toMatchObject({ outcome: 'invalid', data: null, fieldErrors: [{ path: ['file'], code }] });
+      expect(puts.some((p) => p.key.endsWith(`/${filename}`))).toBe(true);
+      await expectNothingStored(filename);
+    });
 
     it('a storage error mid-stream answers `error`, keeps no row and no object, and releases the slot', async () => {
       const filename = `${tag}-storage.csv`;

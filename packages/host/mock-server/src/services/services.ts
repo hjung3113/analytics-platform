@@ -4,7 +4,7 @@
  * so a switch while a call is in flight cannot make it write into the later user's data. No input carries an identity: an unknown
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
-import { DATA_FILE_MIME_TYPES, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
+import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
@@ -331,18 +331,6 @@ function bytesFingerprint(bytes: Uint8Array): string {
   return `${fnv.toString(16)}-${djb.toString(16)}`;
 }
 
-/**
- * The real server's content rule for data-file uploads (attachments `data-file-intake.ts`), judged on the first 64 KiB: a text file
- * holds no NUL byte (so UTF-16 text is refused) and an `.xlsx` starts with the zip signature `PK\x03\x04`.
- */
-const DATA_FILE_SNIFF_BYTES = 65_536;
-const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04];
-function dataFileContentMismatch(extension: NonNullable<ReturnType<typeof dataFileExtension>>, bytes: Uint8Array): boolean {
-  const head = bytes.subarray(0, DATA_FILE_SNIFF_BYTES);
-  if (extension === '.xlsx') return !ZIP_SIGNATURE.every((byte, index) => head[index] === byte);
-  return head.includes(0);
-}
-
 async function uploadSha256(buffer: ArrayBuffer, bytes: Uint8Array): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) return sha256Hex(bytes);
@@ -372,16 +360,20 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (!dataFile && !UPLOAD_MIME_TYPES.has(declaredMimeType)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
   const name = uploadName(String(body['name']));
   if (name === null) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file', 'name'], code: 'invalid_filename' }] });
-  if (file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[dataFile ? 'data-file' : 'default']) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
+  // Data-file follows the real server's order: extension, then the content of the first bytes (judged while they stream, before the
+  // size reaches the cap), then size. The type rule is the contract's (`dataFileContentMismatch`), the one the server runs.
   const extension = dataFile ? dataFileExtension(name) : undefined;
   if (dataFile && !extension) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+  if (extension && dataFileContentMismatch(extension, new Uint8Array(await readBytes(file.slice(0, DATA_FILE_SNIFF_BYTES))))) {
+    return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
+  }
+  if (file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[dataFile ? 'data-file' : 'default']) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
   const mimeType = extension ? DATA_FILE_MIME_TYPES[extension] : declaredMimeType;
 
   // The key is one UUID whatever its letter case (the server stores a `uuid`); the bytes are part of the file's identity.
   const recordKey = `${pinned.userId}\0${key.toLowerCase()}`;
   const buffer = await readBytes(file);
   const bytes = new Uint8Array(buffer);
-  if (extension && dataFileContentMismatch(extension, bytes)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
   const sha256 = dataFile ? await uploadSha256(buffer, bytes) : undefined;
   if (dataFile) signal?.throwIfAborted();
   const fingerprint = canonical({ profile, name, mimeType, size: file.size, bytes: sha256 ?? bytesFingerprint(bytes) });

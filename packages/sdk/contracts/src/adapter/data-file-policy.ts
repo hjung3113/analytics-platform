@@ -1,0 +1,36 @@
+/**
+ * The `data-file` upload type rule (#3807): which names are data files, the MIME recorded for each, and the content check.
+ * The core server runs this module through the `@ap/contract-schemas/data-file-policy` leaf and the mock server through
+ * `@ap/contracts`, so both judge one rule. It imports nothing, so the leaf compiles it alone (ADR-0097).
+ */
+
+export const DATA_FILE_EXTENSIONS = ['.csv', '.tsv', '.txt', '.log', '.xlsx'] as const;
+export function dataFileExtension(name: string): (typeof DATA_FILE_EXTENSIONS)[number] | undefined {
+  const normalized = name.trim().toLowerCase();
+  return DATA_FILE_EXTENSIONS.find(extension => normalized.endsWith(extension));
+}
+/** The MIME type recorded for each data-file extension. The declared type of a data-file upload is not used. */
+export const DATA_FILE_MIME_TYPES = {
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.txt': 'text/plain',
+  '.log': 'text/plain',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+} as const satisfies Record<(typeof DATA_FILE_EXTENSIONS)[number], string>;
+
+/** How many leading bytes the content check reads (64 KiB); a streaming server holds them back until they are judged. */
+export const DATA_FILE_SNIFF_BYTES = 65_536;
+/** The zip local-file header signature `PK\x03\x04` every `.xlsx` starts with. */
+const ZIP_LOCAL_FILE_SIGNATURE = [0x50, 0x4b, 0x03, 0x04] as const;
+const NUL = 0x00;
+
+/**
+ * Whether the leading bytes of a file contradict its extension (`type_mismatch`), judged on the first `DATA_FILE_SNIFF_BYTES`
+ * of `head`: a text file holds no NUL byte (UTF-16 text has one in every ASCII character, so it is refused too) and an
+ * `.xlsx` starts with the zip signature. `head` may be longer than the window or the whole file.
+ */
+export function dataFileContentMismatch(extension: (typeof DATA_FILE_EXTENSIONS)[number], head: Uint8Array): boolean {
+  const sniffed = head.subarray(0, DATA_FILE_SNIFF_BYTES);
+  if (extension === '.xlsx') return !ZIP_LOCAL_FILE_SIGNATURE.every((byte, index) => sniffed[index] === byte);
+  return sniffed.includes(NUL);
+}

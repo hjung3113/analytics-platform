@@ -1,9 +1,6 @@
-import { PEOPLE_LOOKUP_MAX as C_PEOPLE_MAX, UPLOAD_FILE_MAX_BYTES as C_UPLOAD, UPLOAD_FILE_MAX_BYTES_BY_PROFILE as C_UPLOAD_BY_PROFILE, PREFERENCE_KEYS_MAX as C_KEYS, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES as C_REQ, PREFERENCE_VALUE_MAX_BYTES as C_VALUE, DATA_FILE_EXTENSIONS as C_DATA_FILE_EXTENSIONS, DATA_FILE_MIME_TYPES as C_DATA_FILE_MIME_TYPES, dataFileExtension as c_dataFileExtension } from '@ap/contracts';
+import { PEOPLE_LOOKUP_MAX as C_PEOPLE_MAX, UPLOAD_FILE_MAX_BYTES as C_UPLOAD, UPLOAD_FILE_MAX_BYTES_BY_PROFILE as C_UPLOAD_BY_PROFILE, PREFERENCE_KEYS_MAX as C_KEYS, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES as C_REQ, PREFERENCE_VALUE_MAX_BYTES as C_VALUE } from '@ap/contracts';
 import { describe, expect, it } from 'vitest';
 import {
-  DATA_FILE_EXTENSIONS,
-  DATA_FILE_MIME_TYPES,
-  dataFileExtension,
   PEOPLE_LOOKUP_MAX,
   UPLOAD_FILE_MAX_BYTES,
   UPLOAD_FILE_MAX_BYTES_BY_PROFILE,
@@ -51,14 +48,6 @@ describe('port schemas are public and registered as artifacts', () => {
     expect(UPLOAD_FILE_MAX_BYTES).toBe(C_UPLOAD);
     expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual(C_UPLOAD_BY_PROFILE);
     expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual({ default: 33_554_432, 'data-file': 67_108_864 });
-  });
-
-  it('data-file extensions, the extension rule and the recorded MIME types equal the contracts ones', () => {
-    expect(DATA_FILE_EXTENSIONS).toEqual(C_DATA_FILE_EXTENSIONS);
-    expect(DATA_FILE_MIME_TYPES).toEqual(C_DATA_FILE_MIME_TYPES);
-    for (const name of ['a.csv', ' A.TSV ', 'b.Log', 'c.txt', 'd.xlsx', 'e.xls', 'f.csv.exe', 'g', '.log']) {
-      expect(dataFileExtension(name), name).toBe(c_dataFileExtension(name));
-    }
   });
 });
 

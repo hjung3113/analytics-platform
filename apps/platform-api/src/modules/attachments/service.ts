@@ -223,7 +223,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // conflict or a failure before COMMIT deletes the just-written object
   // best-effort; a failure at/after COMMIT keeps it (outcome unknown). Returns what
   // the route assembles (`{ status, body, replayed }`); replay returns the stored
-  // status + envelope with `replayed: true`.
+  // status + envelope with `replayed: true`. The default profile only: a
+  // `data-file` row is written only by `intakeDataFile`, after its content
+  // judgment (ATT-10, ATT-13).
   async function uploadAttachmentCommand(args: {
     actor: UploadAttachmentActor;
     bytes: Buffer;
@@ -231,10 +233,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     filename: string;
     idempotencyKey: string;
     requestHash: string;
-  } & UploadIntakeArgs): Promise<UploadCommandResult> {
+    sha256?: string;
+  }): Promise<UploadCommandResult> {
     const object = newUploadObject(args.actor, args.filename);
     await putObject({ storageKey: object.storageKey, bytes: args.bytes, mimeType: args.mimeType });
-    return recordUpload({ ...args, object, sizeBytes: args.bytes.length });
+    return recordUpload({ ...args, object, sizeBytes: args.bytes.length, intakeProfile: 'default' });
   }
 
   // Step (2) of an upload whose object is already stored (`uploadAttachmentCommand`, `intakeDataFile`).

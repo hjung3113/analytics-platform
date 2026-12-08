@@ -1,0 +1,11 @@
+{
+  // The server imports the data-file type rule (extensions, recorded MIME, content check) through contract-schemas (#3807),
+  // so the server and the mock judge one rule. Like the other policy leaves, it compiles the canonical contracts source
+  // as-is and links no SDK at runtime (ADR-0097). The policy module imports nothing; `service-ports.ts` re-exports it.
+  "extends": "./tsconfig.runtime.json",
+  "compilerOptions": {
+    "rootDir": "../contracts/src",
+    "outDir": "dist/data-file-policy"
+  },
+  "include": ["../contracts/src/globals.d.ts", "../contracts/src/adapter/data-file-policy.ts"]
+}

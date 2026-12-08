@@ -70,6 +70,16 @@ describe('uploadFile profiles', () => {
   });
 
   it.each([
+    ['an .xls', 'unsupported_type', 'capture.xls', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])],
+    ['a .txt that starts with a NUL byte', 'type_mismatch', 'capture.txt', new Uint8Array([0x00, 0x61])],
+  ])('judges the type before the size, like the server: %s over 64 MiB is %s', async (_label, code, name, bytes) => {
+    const file = new Blob([bytes]);
+    Object.defineProperty(file, 'size', { value: 67_108_865 });
+    expect(await upload(file, name, 'data-file')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code }] });
+    expect(storedUploads()).toHaveLength(0);
+  });
+
+  it.each([
     ['a NUL byte in a text file', 'capture.txt', new Uint8Array([0x61, 0x00, 0x62])],
     ['UTF-16 LE text', 'capture.csv', new Uint8Array([0xff, 0xfe, 0x61, 0x00, 0x2c, 0x00])],
     ['an .xlsx that is not a zip', 'capture.xlsx', new TextEncoder().encode('a,b')],

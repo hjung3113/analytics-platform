@@ -20,7 +20,7 @@ export {
 export { createUploadAdmission, type UploadAdmission } from './upload-admission.js';
 export { sanitizeFilename, FilenameSanitizeError } from './filename-sanitize.js';
 export { createAttachmentsService, type AttachmentsService } from './service.js';
-export { DATA_FILE_SNIFF_BYTES, type DataFile, type DataFileIntakeResult } from './data-file-intake.js';
+export type { DataFileIntakeResult } from './data-file-intake.js';
 export {
   LinkAttachmentsRejected,
   linkAttachments,

@@ -3,6 +3,8 @@ export * from './adapter/adapter.js';
 export {
   DATA_FILE_EXTENSIONS,
   DATA_FILE_MIME_TYPES,
+  DATA_FILE_SNIFF_BYTES,
+  dataFileContentMismatch,
   dataFileExtension,
   PEOPLE_LOOKUP_MAX,
   PREFERENCE_KEY_PATTERN,

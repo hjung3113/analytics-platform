@@ -378,5 +378,29 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       return null;
     },
   });
-  return checks;
+  checks.push({
+    id: 'port · uploadFile data-file refuses an .xlsx that is not a zip as type_mismatch',
+    uses: UPLOAD,
+    mode: 'granted',
+    run: async () => {
+      if (typeof adapter.uploadFile !== 'function') return NO_UPLOAD;
+      const r = await adapter.uploadFile({ file: new Blob([new TextEncoder().encode('a,b\n1,2\n')]), name: 'conformance.xlsx', idempotencyKey: crypto.randomUUID(), profile: 'data-file' });
+      if (r.outcome !== 'invalid') return `an .xlsx without the zip signature: expected invalid, got ${describeAction(r)}`;
+      if (r.data !== null) return 'a refused upload carries no data';
+      if (!r.fieldErrors.some(error => error.code === 'type_mismatch')) return 'expected the field error type_mismatch';
+      return null;
+    },
+  });
+  // A server may bound concurrent uploads and answer the next one busy (the platform API holds a few slots), so the upload
+  // checks of this concurrent batch run one after another: the suite's own concurrency must not fail a conforming server.
+  let uploadTurn: Promise<unknown> = Promise.resolve();
+  const oneUploadAtATime = (check: ConformanceCheck): ConformanceCheck => ({
+    ...check,
+    run: deadlineAdapter => {
+      const turn = uploadTurn.then(() => check.run(deadlineAdapter));
+      uploadTurn = turn.catch(() => undefined);
+      return turn;
+    },
+  });
+  return checks.map(check => (check.uses?.includes('uploadFile') ? oneUploadAtATime(check) : check));
 }

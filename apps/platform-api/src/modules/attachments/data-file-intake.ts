@@ -9,13 +9,19 @@
 // releases the upload slot.
 //
 // The type is judged by extension plus content, never by the declared MIME (browsers often send none for `.tsv` and
-// `.log`); the recorded MIME is the contract's one for the extension.
+// `.log`); the recorded MIME is the contract's one for the extension. The rule is the contract's data-file policy, which
+// the mock server runs too (`@ap/contract-schemas/data-file-policy`).
 
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 
-import { DATA_FILE_MIME_TYPES, dataFileExtension } from '@ap/contract-schemas';
+import {
+  DATA_FILE_MIME_TYPES,
+  DATA_FILE_SNIFF_BYTES,
+  dataFileContentMismatch,
+  dataFileExtension,
+} from '@ap/contract-schemas/data-file-policy';
 import type { FastifyRequest } from 'fastify';
 
 import { FilenameSanitizeError, sanitizeFilename } from './filename-sanitize.js';
@@ -34,11 +40,6 @@ import {
   readFilePart,
   requestAborted,
 } from './upload-part.js';
-
-/** The first bytes the content judgment reads; nothing reaches storage before they are judged. */
-export const DATA_FILE_SNIFF_BYTES = 64 * 1024;
-const ZIP_LOCAL_FILE_SIGNATURE = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
-const NUL = 0x00;
 
 type DataFileExtension = NonNullable<ReturnType<typeof dataFileExtension>>;
 
@@ -171,7 +172,7 @@ async function* guardedBody(part: MultipartFile, extension: DataFileExtension, s
   };
   const judged = (chunks: Buffer[]): Buffer => {
     const held = Buffer.concat(chunks);
-    if (contentMismatch(extension, held.subarray(0, DATA_FILE_SNIFF_BYTES))) {
+    if (dataFileContentMismatch(extension, held)) {
       throw refuse({ ok: false, reason: 'type_mismatch', extension });
     }
     return held;
@@ -211,10 +212,4 @@ async function* partChunks(part: MultipartFile, state: GuardState): AsyncGenerat
     state.bodyError = err;
     throw err;
   }
-}
-
-function contentMismatch(extension: DataFileExtension, head: Buffer): boolean {
-  if (extension === '.xlsx') return !head.subarray(0, ZIP_LOCAL_FILE_SIGNATURE.byteLength).equals(ZIP_LOCAL_FILE_SIGNATURE);
-  // A text file holds no NUL byte; UTF-16 text has one in every ASCII character, so it is refused too.
-  return head.includes(NUL);
 }

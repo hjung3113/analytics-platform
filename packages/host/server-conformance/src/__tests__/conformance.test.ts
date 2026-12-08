@@ -1,6 +1,6 @@
 import { optionSamples, referenceSelectionPorts } from './selection-ports.test-support';
 import { describe, expect, it, vi } from 'vitest';
-import { DATA_FILE_MIME_TYPES, PANE_USAGE_VIAS, UPLOAD_FILE_MAX_BYTES, USAGE_VIAS, dataFileExtension, sha256Hex, defineAction, defineEndpoint, emptyGlobal, projectContext, type ActionResponse, type ApiResponse, type Assessment, type AuditEvent, type ChartAnnotation, type EntityAuditPage, type GroupMember, type JsonValue, type Notice, type PreferencesSnapshot, type UploadedFile, type ClientErrorReport, type GlobalContext, type MenuAction, type MenuQuery, type Permission, type PlatformAdapter, type SavedView, type SavedViewListItem, type SavedViewStore, type Session, type Trust, type UsageEvent, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type ViewCapabilities, menuPermission, spaceId } from '@ap/contracts';
+import { DATA_FILE_MIME_TYPES, PANE_USAGE_VIAS, UPLOAD_FILE_MAX_BYTES, USAGE_VIAS, dataFileContentMismatch, dataFileExtension, sha256Hex, defineAction, defineEndpoint, emptyGlobal, projectContext, type ActionResponse, type ApiResponse, type Assessment, type AuditEvent, type ChartAnnotation, type EntityAuditPage, type GroupMember, type JsonValue, type Notice, type PreferencesSnapshot, type UploadedFile, type ClientErrorReport, type GlobalContext, type MenuAction, type MenuQuery, type Permission, type PlatformAdapter, type SavedView, type SavedViewListItem, type SavedViewStore, type Session, type Trust, type UsageEvent, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type ViewCapabilities, menuPermission, spaceId } from '@ap/contracts';
 import { describeServerConformance, planServerConformance, runServerConformance, type ActionCase, type ConformanceResult, type ConformanceCase, type PortSamples, type ServerConformanceHarness } from '../index';
 import { SAVED_VIEW_PORT_METHODS } from '../plan/ports/saved-views';
 import { SHARE_SNAPSHOT_PORT_METHODS } from '../plan/ports/share-snapshots';
@@ -666,7 +666,8 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
         const extension = dataFileExtension(name);
         if (!extension) return noticeAnswer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
         const bytes = new Uint8Array(await input.file.arrayBuffer());
-        if (extension !== '.xlsx' && bytes.includes(0) && !breaks.has('upload-data-file-content')) return noticeAnswer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
+        const contentBreak = extension === '.xlsx' ? 'upload-data-file-xlsx' : 'upload-data-file-content';
+        if (dataFileContentMismatch(extension, bytes) && !breaks.has(contentBreak)) return noticeAnswer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
         const sha256 = breaks.has('upload-data-file-hash') ? sha256Hex(new Uint8Array()) : sha256Hex(bytes);
         return noticeAnswer<UploadedFile>('ok', { data: { id: `F-${++uploadSeq}`, name, size: bytes.byteLength, mimeType: DATA_FILE_MIME_TYPES[extension], sha256 } });
       }
@@ -780,6 +781,33 @@ function actionHarness(breaks: ReadonlySet<string> = new Set(), over: Partial<Se
   const actions: ActionCase[] = [{ spec: actionSpec, input: { text: 'hello' }, currentVersion: async () => String(state.targetVersion ??= 1) }];
   return { adapter: referenceAdapter(state, breaks), cases: [], context: CONTEXT, foreignScopeId: 'XIA', ports: PORTS, actions, ...actors(state), ...over };
 }
+
+// A server may bound concurrent uploads and answer the next one busy (the platform API holds 4 slots): the suite sends one
+// upload at a time, so its own concurrent checks never make a conforming server look broken (#3807).
+it('sends one upload at a time, so a server that admits a single upload passes every upload check', async () => {
+  const base = harness();
+  const upload = base.adapter.uploadFile!;
+  let inFlight = 0;
+  let overlapped = false;
+  const adapter: PlatformAdapter = {
+    ...base.adapter,
+    uploadFile: async input => {
+      inFlight += 1;
+      overlapped ||= inFlight > 1;
+      try {
+        await new Promise(resolve => setTimeout(resolve, 5));
+        if (inFlight === 1) return await upload(input);
+        const busy: ActionResponse<UploadedFile> = { outcome: 'error', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'busy', message: 'Too many uploads in progress; retry shortly' };
+        return busy;
+      } finally {
+        inFlight -= 1;
+      }
+    },
+  };
+  const results = await runServerConformance({ ...base, adapter });
+  expect(overlapped).toBe(false);
+  expect(results.filter(r => r.id.startsWith('port · uploadFile') && r.status !== 'passed')).toEqual([]);
+});
 
 async function failing(breaks: string[]): Promise<string[]> {
   return (await runServerConformance(harness(new Set(breaks)))).filter(r => r.failure !== null).map(r => r.id);
@@ -1225,6 +1253,7 @@ describe('server conformance kit (#145)', () => {
       'port · uploadFile refuses an unsupported or empty type and an unusable name as invalid',
       'port · uploadFile data-file accepts a .tsv with no declared type and answers the SHA-256 of its bytes',
       'port · uploadFile data-file refuses an .xls and a text file with a NUL byte as invalid',
+      'port · uploadFile data-file refuses an .xlsx that is not a zip as type_mismatch',
       'savedViews: no sample',
       'shareSnapshots: no sample',
       'actions: no sample',
@@ -1282,6 +1311,7 @@ describe('server conformance kit (#145)', () => {
     ['upload-type', ['port · uploadFile refuses an unsupported or empty type and an unusable name as invalid']],
     ['upload-data-file-hash', ['port · uploadFile data-file accepts a .tsv with no declared type and answers the SHA-256 of its bytes']],
     ['upload-data-file-content', ['port · uploadFile data-file refuses an .xls and a text file with a NUL byte as invalid']],
+    ['upload-data-file-xlsx', ['port · uploadFile data-file refuses an .xlsx that is not a zip as type_mismatch']],
   ])('catches a server that breaks %s', async (broken, expected) => {
     expect(await failing([broken])).toEqual(expect.arrayContaining(expected));
   });
