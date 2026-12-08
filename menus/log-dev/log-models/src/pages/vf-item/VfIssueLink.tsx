@@ -56,12 +56,11 @@ const freshOffer = (owner: string): OfferState => ({ owner, open: false, title: 
 
 /**
  * What the row does once, the next time it draws after an answer. A field answer focuses its field (LOG-03 analog). An answer
- * that re-reads the item hides the detail's regions while the re-read loads, which unmounts the row and lets its scroll areas
- * fall back to the top: the row drawn by the new answer restores the offsets taken at submit, and after an `ok` the new link
- * takes focus. The `reread` mark is set at submit, because the row the re-read draws may come before or after the write's
- * answer reaches `send` (see `settled`).
+ * that re-reads the item hides the detail's regions while the re-read loads, which unmounts the row (the drawer keeps the
+ * reader's scroll place, `regions.reading`): after an `ok` the link the new answer draws takes focus. The `reread` mark is set
+ * at submit, because the row the re-read draws may come before or after the write's answer reaches `send` (see `settled`).
  */
-type Landing = { kind: 'field'; field: Field } | { kind: 'reread'; tops: readonly number[]; focusLink: boolean };
+type Landing = { kind: 'field'; field: Field } | { kind: 'reread'; focusLink: boolean };
 type Reread = Extract<Landing, { kind: 'reread' }>;
 
 /**
@@ -75,25 +74,11 @@ function settled(mark: Reread, outcome: string): Reread | null {
   return null;
 }
 
-/** The areas around a node that scroll by their style, innermost first, whether or not they overflow right now. */
-function scrollAreas(node: Element): HTMLElement[] {
-  const areas: HTMLElement[] = [];
-  for (let element = node.parentElement; element; element = element.parentElement) {
-    const { overflowY } = getComputedStyle(element);
-    if (overflowY === 'auto' || overflowY === 'scroll') areas.push(element);
-  }
-  return areas;
-}
-
-/** Consumes a `reread` landing: the same areas around the newly drawn row get the offsets back, innermost first. */
-function land(landing: RefObject<Landing | null>, node: Element | null): Reread | null {
+/** Consumes a `reread` landing for the row the re-read drew. */
+function land(landing: RefObject<Landing | null>): Reread | null {
   const mark = landing.current;
-  if (mark?.kind !== 'reread' || !node) return null;
+  if (mark?.kind !== 'reread') return null;
   landing.current = null;
-  scrollAreas(node).forEach((area, index) => {
-    const top = mark.tops[index];
-    if (top !== undefined) area.scrollTop = top;
-  });
   return mark;
 }
 
@@ -120,9 +105,9 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged:
   };
   const busy = state.sending !== null || actions.create.pending || actions.link.pending;
 
-  async function send(which: 'create' | 'link', origin: Element, run: () => Promise<WriteResult>) {
+  async function send(which: 'create' | 'link', run: () => Promise<WriteResult>) {
     // Set before the write: a re-read can draw the row before this call resumes after its `await`, and must find the mark.
-    const mark: Reread = { kind: 'reread', tops: scrollAreas(origin).map(area => area.scrollTop), focusLink: true };
+    const mark: Reread = { kind: 'reread', focusLink: true };
     landing.current = mark;
     update({ sending: which, answer: null });
     try {
@@ -141,17 +126,17 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged:
     }
   }
 
-  function create(item: VfDetail, origin: Element) {
+  function create(item: VfDetail) {
     if (busy) return;
     const text = state.title.trim();
     if (!text) { answer({ message: vfItemText.titleErrors.required, field: 'title' }); return; }
-    void send('create', origin, () => actions.create.run({ requestId: item.requestId, itemId: item.itemId, title: text }, { expectedVersion: VF_ITEM_UNLINKED }));
+    void send('create', () => actions.create.run({ requestId: item.requestId, itemId: item.itemId, title: text }, { expectedVersion: VF_ITEM_UNLINKED }));
   }
 
-  function link(item: VfDetail, origin: Element) {
+  function link(item: VfDetail) {
     if (busy) return;
     const text = state.issueNo.trim();
-    void send('link', origin, async () => {
+    void send('link', async () => {
       let issueId = text;
       if (!isUuid(text)) {
         const found = await findIssueNo(item.projectId, text);
@@ -181,9 +166,8 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
   const { open, title, issueNo, answer, sending } = state;
   const titleInput = useRef<HTMLInputElement>(null);
   const issueInput = useRef<HTMLInputElement>(null);
-  const root = useRef<HTMLDivElement>(null);
-  // The offer drawn again after an `unknown` answer's re-read keeps the reader's place.
-  useLayoutEffect(() => { land(landing, root.current); }, [landing]);
+  // The offer drawn again after an `unknown` answer's re-read consumes the mark, so a later unrelated re-read does not land on it.
+  useLayoutEffect(() => { land(landing); }, [landing]);
   useLayoutEffect(() => {
     const mark = landing.current;
     if (mark?.kind !== 'field') return;
@@ -191,13 +175,13 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
     (mark.field === 'title' ? titleInput : issueInput).current?.focus();
   }, [landing, answer]);
 
-  function submit(event: FormEvent<HTMLFormElement>, run: (item: VfDetail, origin: Element) => void) {
+  function submit(event: FormEvent<HTMLFormElement>, run: (item: VfDetail) => void) {
     event.preventDefault();
-    run(item, event.currentTarget);
+    run(item);
   }
 
   const message = answer ? tx(answer.message) : undefined;
-  return <div ref={root} className="grid min-w-0 gap-2">
+  return <div className="grid min-w-0 gap-2">
     <Button type="button" size="sm" variant="outline" className="justify-self-start" aria-expanded={open} aria-controls={`${id}-forms`}
       onClick={() => update({ open: !open })}>{tx(vfItemText.discuss)}</Button>
     {open ? <div id={`${id}-forms`} className="grid min-w-0 gap-3">
@@ -223,8 +207,8 @@ function LinkedIssue({ issueId, label, offer, onOpenIssue }: { issueId: string; 
   const button = useRef<HTMLButtonElement>(null);
   const { landing, state } = offer;
   useLayoutEffect(() => {
-    // Focus scrolls only as far as the link needs, from the restored offsets.
-    if (land(landing, button.current)?.focusLink) button.current?.focus();
+    // The drawer has put the reader's place back before this runs, so focus scrolls only as far as the link needs.
+    if (land(landing)?.focusLink) button.current?.focus();
   }, [landing]);
   const opener = <Button ref={button} type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left"
     onClick={() => onOpenIssue(issueId)}>{label}</Button>;

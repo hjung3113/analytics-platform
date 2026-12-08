@@ -183,6 +183,8 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
           </div>
           : <VfDetailState query={query} />}
       </div>,
+      // A re-read after an answer shows loading in place of the item: the drawer keeps the reader's place and puts it back after.
+      reading: query.status === 'loading',
     };
   }
 
