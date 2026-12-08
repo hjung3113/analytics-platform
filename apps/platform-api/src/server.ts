@@ -95,6 +95,7 @@ import {
   createVfFollowupWorkerService,
   logLifecycleContribution,
   roundAttachmentParent,
+  issueAttachmentParent,
   workerRoutes,
   lifecycleEvidenceRead,
   lifecycleRoundRead,
@@ -742,6 +743,8 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
 
   // One Round attachment parent reader, shared by the Entity Links end check and the attachment download path (ADR-0123).
   const roundAttachmentParentReader = roundAttachmentParent({ db: dbHandle.db, checkService });
+  // The issue attachment parent reader (ADR-0182): the download path's judge for parent kind `validation_issue`; it also audits each read.
+  const issueAttachmentParentReader = issueAttachmentParent({ db: dbHandle.db, checkService });
   // ── Entity Links module — Slice 4.1 issue #112 ────────────────────────────
   const entityLinksService = createEntityLinksService({
     reconcileFindingExecution,
@@ -1379,7 +1382,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     vocReadService,
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
-    parents: [roundAttachmentParentReader],
+    parents: [roundAttachmentParentReader, issueAttachmentParentReader],
     log: { warn: (msg, meta) => app.log.warn(meta ?? {}, msg) },
   });
   // One admission for both upload routes: they buffer into the same memory budget (ATTACHMENT_UPLOAD_CONCURRENCY).

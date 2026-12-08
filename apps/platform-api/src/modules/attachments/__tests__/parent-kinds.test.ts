@@ -161,3 +161,66 @@ describe('download entitlement by parent kind', () => {
     expect(() => build({}, [{ kind: 'voc', assertCanRead: async () => {} }])).toThrow(/registered twice/);
   });
 });
+
+// #3807 b (ADR-0182): a reader may audit each read. The download asks it after the entitlement allowed the read and
+// before the bytes are fetched; a failed audit fails the download; a kind without the hook downloads as before.
+describe('download read audit hook', () => {
+  function build(row: Partial<AttachmentLinkRow>, parents: AttachmentParentReader[], calls: string[] = []) {
+    const get = vi.fn(async () => {
+      calls.push('storage.get');
+      return { stream: Readable.from(['abc']), mimeType: 'text/plain', size: 3 };
+    });
+    const stored = { id: ATT, name: 'a.log', size_bytes: 3, mime_type: 'text/plain', storage_key: `${WS}/${ATT}/a.log`, ...link(row) };
+    const service = createAttachmentsService({
+      storage: { put: vi.fn(), get, delete: vi.fn(), exists: vi.fn() },
+      auditService: {} as never,
+      db: { execute: vi.fn(async () => ({ rows: [stored] })) } as never,
+      idempotencyService: {} as never,
+      vocReadService: { getVocDetail: vi.fn(), canReadConversationEntry: vi.fn() } as never,
+      parents,
+    });
+    const actor = { actor_id: 'someone-else', workspace_id: WS, role_level: 'user' } as const;
+    return { get, actor, download: () => service.downloadAttachment({ actor, id: ATT }) };
+  }
+  const issueReader = (calls?: string[], recordRead = vi.fn(async () => { calls?.push('recordRead'); })) => ({
+    kind: 'validation_issue',
+    assertCanRead: vi.fn(async () => { calls?.push('assertCanRead'); }),
+    recordRead,
+  }) satisfies AttachmentParentReader;
+  const issueRow = { parent_kind: 'validation_issue', parent_id: PARENT };
+
+  it('records one download read after the entitlement and before the bytes are fetched', async () => {
+    const calls: string[] = [];
+    const reader = issueReader(calls);
+    const t = build(issueRow, [reader], calls);
+    await expect(t.download()).resolves.toMatchObject({ filename: 'a.log' });
+    expect(calls).toEqual(['assertCanRead', 'recordRead', 'storage.get']);
+    expect(reader.recordRead).toHaveBeenCalledWith({ actor: t.actor, attachmentId: ATT, row: expect.objectContaining(issueRow), via: 'download' });
+  });
+
+  it('fails the download without fetching the bytes when the audit write fails', async () => {
+    const reader = issueReader(undefined, vi.fn(async () => { throw new Error('audit insert failed'); }));
+    const t = build(issueRow, [reader]);
+    await expect(t.download()).rejects.toThrow('audit insert failed');
+    expect(t.get).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when the entitlement denies the read', async () => {
+    const reader = issueReader();
+    reader.assertCanRead.mockRejectedValueOnce(new HttpError('permission.denied', 'no'));
+    const t = build(issueRow, [reader]);
+    await expect(t.download()).rejects.toMatchObject({ code: 'permission.denied' });
+    expect(reader.recordRead).not.toHaveBeenCalled();
+    expect(t.get).not.toHaveBeenCalled();
+  });
+
+  it('never asks the issue reader to record a read of another kind', async () => {
+    const issue = issueReader();
+    const round: AttachmentParentReader = { kind: 'validation_round', assertCanRead: vi.fn(async () => {}) };
+    const t = build({ parent_kind: 'validation_round', parent_id: PARENT }, [round, issue]);
+    await expect(t.download()).resolves.toMatchObject({ filename: 'a.log' });
+    expect(round.assertCanRead).toHaveBeenCalledTimes(1);
+    expect(issue.assertCanRead).not.toHaveBeenCalled();
+    expect(issue.recordRead).not.toHaveBeenCalled();
+  });
+});

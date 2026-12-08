@@ -130,7 +130,7 @@
 | [0116](0116-platform-api-tokens-personal-and-service.md) | 개인·서비스 API 토큰으로 기존 업무 API 호출, 고위험 동작은 세션 전용 | Decided(2026-11-07) |
 | [0117](0117-validation-request-queue-claim-lease-heartbeat.md) | 검증 요청 큐: pull 모델 claim·lease·heartbeat·멱등 결과, 서버가 실행 시간대 판단(개정 2: 규칙 결과 의견 축, 개정 3: claim이 실행 프로파일로 요청을 고름) | Decided(2026-11-07, 개정 2026-11-11·2026-12-02) |
 | [0118](0118-dynamic-hierarchy-navigation-sdk-piece.md) | 동적 계층 탐색: 메뉴 navTree + SDK HierarchyNav, 기본 drill·선택 tree, 본문 보류 | Decided(2026-11-07) |
-| [0119](0119-log-explorer-source-read-port-and-evidence-refs.md) | 로그 탐색: 서버 `SourceReadPort`로 원본을 요청 때 읽고 플랫폼에는 근거 위치 참조·조사 상태만 저장, 토큰 호출·내보내기 허용(scope 분리·예산·감사), 근거 위치 넘기기는 참조 전달 | Decided(2026-11-07) |
+| [0119](0119-log-explorer-source-read-port-and-evidence-refs.md) | 로그 탐색: 서버 `SourceReadPort`로 원본을 요청 때 읽고 플랫폼에는 근거 위치 참조·조사 상태만 저장, 토큰 호출·내보내기 허용(scope 분리·예산·감사), 근거 위치 넘기기는 참조 전달 | Decided(2026-11-07) — 결정 1·3은 사람 등록 항목에 사람이 올린 파일에 한해 0182가 개정(2026-12-08) |
 | [0120](0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md) | 테스트 Dataset·Baseline은 Round와 별도 ID, 회귀 실행은 검증 요청 큐를 요청 주체 확장으로 재사용(ADR-0117 개정 포함), Baseline 자동 갱신 금지 | Decided(2026-11-07) |
 | [0121](0121-ordered-interval-track-sdk-piece.md) | 시퀀스 보기는 도메인을 모르는 SDK 범용 조각 `OrderedIntervalTrack`(순서 축 기본, 열린 구간 표시) | Decided(2026-11-07) |
 | [0122](0122-rule-catalog-is-a-token-submitted-read-only-snapshot.md) | 규칙 카탈로그는 Validator가 토큰으로 보고한 읽기 전용 스냅샷(정의 본문 저장 금지), 연결은 선언/수동 구분, 명세 커버리지는 읽을 때 계산 | Decided(2026-11-08) |
@@ -194,6 +194,7 @@
 | [0179](0179-share-snapshot-port.md) | 4,000자를 넘는 현재 조건 링크를 공유 스냅샷 포트로 발급하고 메뉴 접근은 Kernel이 확인 | Decided(2026-11-29, 소유자 결정, #1869) |
 | [0180](0180-address-bar-state-id.md) | 메뉴 주소창에 적용 조건의 상태 ID를 표시 | Decided(2026-11-30, 소유자 결정, #3366) |
 | [0181](0181-verification-item-decisions.md) | 플랫폼은 VF 검토 항목 결정의 정본을 보관하고, 작업자는 검토 묶음 적용과 재병합을 수행한다 | Decided(2026-12-03, 소유자 결정 ①–⑦, #3406) |
+| [0182](0182-person-attached-log-evidence-files.md) | 사람이 올린 로그 근거 파일은 항목의 읽기 권한을 따르고 열람마다 기록한다(0119 결정 1·3을 사람 등록 항목에 한해 개정) | Decided(2026-12-08, 소유자 결정, #3807) |
 
 새 ADR을 쓰면 이 표에 한 줄을 더한다.
 

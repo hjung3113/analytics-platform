@@ -63,7 +63,7 @@ occurrence/근거 연결은 같은 workspace·개발 건의 읽을 수 있는 Ro
 | Round 전체 토론 | `roundDiscussion`, `roundDiscussionComment` |
 | 항목별 토론/이력 | `validationIssueThread`, `validationIssueComment`, `validationIssueHistory` |
 
-`ProgressNotesSection`은 댓글 작성/진행 메모·상태 사건 표시의 재사용 후보이며 현재 Finding/Task용 데이터 hook·권한을 그대로 호출하지 않는다. 어댑터로 토론 대상·읽기/쓰기 함수를 주입할 수 있는지 확인한다. domain-free 조각은 소비자 수와 관계없이 SDK에 두고, Issue 상태·저장·권한은 log-lifecycle에 둔다. rich editor는 H5, 첨부 upload는 H6 답 이후 연결한다. DetailDrawer·PlatformDataTable·EntityLink·Audit은 기존 부품/서비스를 재사용하고 새 전역 인증/포럼을 만들지 않는다.
+`ProgressNotesSection`은 댓글 작성/진행 메모·상태 사건 표시의 재사용 후보이며 현재 Finding/Task용 데이터 hook·권한을 그대로 호출하지 않는다. 어댑터로 토론 대상·읽기/쓰기 함수를 주입할 수 있는지 확인한다. domain-free 조각은 소비자 수와 관계없이 SDK에 두고, Issue 상태·저장·권한은 log-lifecycle에 둔다. rich editor는 H5, 첨부 upload는 H6([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))를 따른다. DetailDrawer·PlatformDataTable·EntityLink·Audit은 기존 부품/서비스를 재사용하고 새 전역 인증/포럼을 만들지 않는다.
 
 **Finding을 저장 모델로 재사용하지 않는다.** Finding은 VOC·설문 등의 근거를 종합해 업무 실행으로 넘기는 객체이고 Primary Managed System이 필수다([GLOSSARY](../../../../GLOSSARY.md)). 사람 등록 항목은 개발 건/Round가 소유하며 Source ACL로 근거를 읽으므로 소유권·Scope가 맞지 않는다. Finding 댓글 UX는 재사용해도 그 권한·테이블에 Issue를 저장하지 않는다. Task도 Managed System의 실행 업무이므로 검증 상태를 Task 상태로 바꾸지 않는다.
 
@@ -95,6 +95,6 @@ Task/VOC/Finding/지식 초안으로의 전달은 H8 답 뒤 사용자가 명시
 | H3 Decided (자문, 소유자 위임, 2026-11-13; #1917 구현. 심각도 열은 미생성) | 단순 open/resolved/reopened 또는 조사·수정요청·재검증 포함 다단계? 담당·심각도 필수/값은? | 상태 9개·담당·추가 전용 전이 구현. 심각도 값·필수 여부는 결정 전. 자동 PASS 해결은 금지 |
 | H4 Decided (소유자 2026-11-12, 추천안) | 열린 Round만 작성, 닫힌 Round도 토론/항목 등록 허용? | 과거 결과 검토를 위해 닫힌 Round도 사람 기록 허용 추천. 샘플/규칙 결과는 불변 |
 | H5 Decided (소유자 2026-11-12 방향; 수치 팀장 2026-11-13: 제목 200·본문 8000·댓글 4000자, 페이지 50/최대 100, occurrence당 근거 20; 코드 상수 `domain/validation-issue-limits.ts`) | append-only 정정, 본인 시간제 수정, 관리자 삭제 중 정책은? plain text/rich content, 답글/멘션·본문/페이지 상한은? | 텍스트·추가 전용 정정·명시 대상의 평면 댓글과 페이지부터. provenance와 구현 범위를 줄임. 삭제·멘션·rich는 필요 확인 후 |
-| H6 Decided (소유자 2026-11-12, 추천안; 미구현) | 첨부 없음, 기존 수동 Round 첨부 참조, Issue/댓글 전용 첨부 중 어디까지? | 최초에는 안전한 기존 참조만. #1815 결과 아티팩트와 사람 첨부의 권한·보관을 혼합하지 않음 |
+| H6 Decided (소유자 2026-11-12 추천안 → 2026-12-07 #3752 개정, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md); #3807 b 구현: 올리기·열람 감사, 미리보기·행 인용·삭제는 #3807 c1·c2·d·h) | 첨부 없음, 기존 수동 Round 첨부 참조, Issue/댓글 전용 첨부 중 어디까지? | 항목 전용 첨부. 사람이 가진 로그 파일을 항목에 올린다(`validationIssueAttachFiles`, 댓글 권리 `lifecycle.issue.contribute`, 해시 있는 업로드 1–10개, 활동에 `attached` 항목). 항목을 볼 수 있는 사람은 모두 내려받고 열람마다 본문 없는 `attachment_read` 감사를 남긴다. 삭제는 관리자만 사유와 tombstone, 떼어내기 없음. Source 근거 위치와 #1815 결과 아티팩트의 권한·보관은 그대로(Source 권한) |
 | H7 Decided (소유자 2026-11-12, 추천안; 미구현) | 사람 prose와 AI 의견을 별도 영역/연결 타임라인 중 어떻게 보여줄까? Source 권한 없는 thread 독자는 사람 글만 볼까, 전체 숨길까? | 축을 분리하고 명시 참조로 연결. Source 유래 본문은 보호 읽기만 허용해 철회 후 유출 방지 |
 | H8 Decided (소유자 2026-11-12, 추천안; 미구현) | 어느 시점에 Task Request/VOC/Finding/지식 초안으로 넘기는가? | 사용자가 처리 목적·대상·권한을 확인한 명시 동작. Issue 상태에서 자동 변환하면 소유권과 업무 의미가 바뀜 |

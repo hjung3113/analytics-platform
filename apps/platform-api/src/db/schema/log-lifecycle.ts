@@ -20,6 +20,7 @@ import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFollow
 import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
 import { actors, workspaces } from './core.js';
+import { vocAttachments } from './voc.js';
 
 // Log lifecycle (#1444 node c, design docs/design/features/log-lifecycle/README.md §3, ADR-0117): the development
 // project of one model, its append-only history and its validation rounds. `model_id` / `software_id` are plain uuids
@@ -773,6 +774,25 @@ export const validationIssueEvents = logLifecycleSchema.table('validation_issue_
     bodyCheck: check('validation_issue_event_body_check', sql`char_length(${t.body}) <= 8000 and (${t.field} <> 'title' or char_length(${t.body}) between 1 and 200) and (${t.field} <> 'body' or char_length(${t.body}) >= 1)`),
     selfCheck: check('validation_issue_event_self_check', sql`${t.correctsEventId} is null or ${t.correctsEventId} <> ${t.id}`),
     pageIdx: index('validation_issue_event_page_idx').on(t.workspaceId, t.issueId, t.createdAt, t.id),
+  }));
+
+// #3807 b (ADR-0182): the attach / delete record of a person-attached log evidence file of an issue. One `attached`
+// and at most one `deleted` event per file; a delete carries a reason (node h), an attach never does. Append-only.
+export const validationIssueAttachmentEvents = logLifecycleSchema.table('validation_issue_attachment_event', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
+    issueId: uuid('issue_id').notNull(),
+    attachmentId: uuid('attachment_id').notNull().references(() => vocAttachments.id),
+    action: text('action').notNull(),
+    reason: text('reason'),
+    actorId: uuid('actor_id').notNull().references(() => actors.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  }, (t) => ({
+    actionUq: unique('validation_issue_attachment_event_action_uq').on(t.attachmentId, t.action),
+    validation_issue_attachment_event_issue_fk: foreignKey({ name: 'validation_issue_attachment_event_issue_fk', columns: [t.workspaceId, t.issueId], foreignColumns: [validationIssues.workspaceId, validationIssues.id] }).onDelete('restrict'),
+    actionCheck: check('validation_issue_attachment_event_action_check', sql`${t.action} in ('attached','deleted')`),
+    reasonCheck: check('validation_issue_attachment_event_reason_check', sql`(${t.action} = 'deleted') = (${t.reason} is not null) and (${t.reason} is null or char_length(${t.reason}) between 1 and 500)`),
+    pageIdx: index('validation_issue_attachment_event_page_idx').on(t.workspaceId, t.issueId, t.createdAt, t.id),
   }));
 
 // Same list and order as ISSUE_STATES in modules/log-lifecycle/domain/validation-issue-states.ts (drift test).

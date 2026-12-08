@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import { VALIDATION_ISSUE_FILES_PER_ATTACH } from '../../validation-issue-limits.js';
 
 const ID = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
 
@@ -108,5 +109,21 @@ describe('VF follow-up audit detail schemas', () => {
     const common = { kind: 'remerge', state: 'succeeded', attemptNo: 1, late: false, unchanged: true };
     expect(schema.safeParse({ ...common, kind: 'apply' }).success).toBe(false);
     expect(schema.safeParse({ ...common, state: 'failed' }).success).toBe(false);
+  });
+});
+
+// #3807 b: the issue file attach audit names the linked uploads by id only, at most one call's worth.
+describe('lifecycle.validation_issue.files_attached', () => {
+  const schema = AUDIT_EVENT_DETAIL_SCHEMAS['lifecycle.validation_issue.files_attached'];
+  const ids = (n: number) => Array.from({ length: n }, () => ID);
+
+  it('accepts 1 to VALIDATION_ISSUE_FILES_PER_ATTACH ids and nothing else', () => {
+    expect(schema.safeParse({ attachmentIds: ids(1) }).success).toBe(true);
+    expect(schema.safeParse({ attachmentIds: ids(VALIDATION_ISSUE_FILES_PER_ATTACH) }).success).toBe(true);
+    expect(schema.safeParse({ attachmentIds: [] }).success).toBe(false);
+    expect(schema.safeParse({ attachmentIds: ids(VALIDATION_ISSUE_FILES_PER_ATTACH + 1) }).success).toBe(false);
+    for (const field of ['fileName', 'filename', 'name', 'body']) {
+      expect(schema.safeParse({ attachmentIds: ids(1), [field]: 'synthetic.log' }).success).toBe(false);
+    }
   });
 });
