@@ -79,7 +79,7 @@ Page
 
 이 Slot 외의 위치에 페이지가 직접 전역 UI를 삽입하지 않는다. 상세 내용은 등록 경계로 넘기고, 셸이 main 옆의 전체 높이 오른쪽 aside 배치를 소유한다(§13).
 
-상세 내부의 폭별 배치는 셸이 아니라 `DetailDrawer`가 소유한다(Decided, #1530, [§13 영역 선언](components.md#detaildrawer--docked-shell-slot-decided-adr-0013), [ADR-0126 개정](../adr/0126-detail-panel-content-region-expansion.md#개정--폭별-배치)). 메뉴는 본문·속성·대화만 선언한다. 전환 기준은 뷰포트가 아닌 실제 패널 폭이며, 기본 도킹 폭과 크게 보기의 본문 경계 측정은 그대로다. 열·스크롤·접근 이름·Tab 순서·생략 상태의 원본은 §13이다.
+상세 내부의 폭별 배치는 셸이 아니라 `DetailDrawer`가 소유한다(Decided, #1530, [§13 영역 선언](components.md#detaildrawer--docked-shell-slot-decided-adr-0013), [ADR-0126 개정](../adr/0126-detail-panel-content-region-expansion.md#개정--폭별-배치)). 메뉴는 본문·속성·대화만 선언한다. 전환 기준은 뷰포트가 아닌 실제 패널 폭이며, 기본 도킹 폭과 크게 보기의 본문 경계 측정은 그대로다. 열·스크롤·접근 이름·Tab 순서·생략 상태의 원본은 §13이다. 자기 경로를 가진 상세 페이지는 같은 영역 선언을 `PlatformPage` 본문에 `DetailRegions`(페이지 형태)로 둔다. 전환 기준은 그 부품 자신의 폭이고, 본문·대화는 페이지와 함께 스크롤되며 속성 열은 sticky 페이지 머리 아래에 붙는다([§13 페이지 형태](components.md#detaildrawer--docked-shell-slot-decided-adr-0013)).
 
 
 **VOC 등록 드로어(Decided, 2026-10-22, [ADR-0070](../adr/0070-global-features-platform-menu-and-voc-drawer.md)):** 셸이 소유하는 오른쪽 자리이고 페이지 슬롯이 아니다.
