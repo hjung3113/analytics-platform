@@ -19,6 +19,7 @@ interface FilePreviewGridProps {
   dialog: HTMLDivElement | null;
   selection: RowSelection | null;
   onPick?: (row: number, options: { extend: boolean; from?: number }) => void;
+  rowDescriptionId?: string;
   revealRow?: number;
   hasNext: boolean;
   phase: 'ready' | 'loading' | 'failed' | 'unavailable';
@@ -93,6 +94,7 @@ function isVisibleInGrid(button: HTMLButtonElement, bounds: ReturnType<typeof vi
 
 function moveBetweenValues(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const row = event.currentTarget.closest('tr');
   if (!row) return;
   const stops = Array.from(row.querySelectorAll<HTMLButtonElement>(`${ROW_BUTTON}, ${VALUE_TRIGGER}`));
@@ -113,7 +115,7 @@ type PreviewCellProps = {
 function ClippedValue({ value, fullValueLabel, dialog, viewport, selectable, children }: PreviewCellProps & { children: ReactNode }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const restoreFocusIn = useRef<HTMLDivElement | null>(null);
+  const scrollClose = useRef<{ grid: HTMLDivElement; focusBeforeClose: Element | null } | null>(null);
 
   useLayoutEffect(() => {
     const grid = viewport.current;
@@ -121,7 +123,7 @@ function ClippedValue({ value, fullValueLabel, dialog, viewport, selectable, chi
     if (!open || !grid || !trigger) return;
     const closeIfHidden = (event: Event) => {
       if (event.target !== grid || isVisibleInGrid(trigger, visibleGridBounds(grid))) return;
-      restoreFocusIn.current = grid;
+      scrollClose.current = { grid, focusBeforeClose: grid.ownerDocument.activeElement };
       setOpen(false);
     };
     // Capture the scroll before the virtualizer can remove the anchor row.
@@ -130,11 +132,18 @@ function ClippedValue({ value, fullValueLabel, dialog, viewport, selectable, chi
   }, [open, viewport]);
 
   function returnAfterScroll(event: Event) {
-    const grid = restoreFocusIn.current;
-    if (!grid) return;
-    restoreFocusIn.current = null;
+    const intent = scrollClose.current;
+    if (!intent) return;
+    scrollClose.current = null;
     event.preventDefault();
+    const { grid, focusBeforeClose } = intent;
     if (!grid.isConnected) return;
+    const { activeElement, body } = grid.ownerDocument;
+    const popover = event.currentTarget instanceof Node ? event.currentTarget : null;
+    const focusLost = !activeElement || activeElement === body || popover?.contains(activeElement);
+    // Radix's outer focus trap can focus the dialog when the focused popover is removed.
+    const resetToDialog = activeElement === dialog && popover?.contains(focusBeforeClose);
+    if (!focusLost && !resetToDialog) return;
     const bounds = visibleGridBounds(grid);
     const stop = grid.querySelector<HTMLButtonElement>(`${ROW_BUTTON}[tabindex="0"]`);
     const target = stop && isVisibleInGrid(stop, bounds) ? stop
@@ -167,7 +176,7 @@ const PreviewCell = memo(function PreviewCell({ value, ...popover }: PreviewCell
   </td>;
 });
 
-export function FilePreviewGrid({ rows, dialog, selection, onPick, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
+export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptionId, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
   const fullValueLabel = m('fullValue');
   const viewport = useRef<HTMLDivElement>(null);
@@ -330,6 +339,7 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, revealRow, ha
       <th scope="row" className="sticky left-0 z-1 border-r border-border-subtle bg-inherit p-0 text-right align-top font-normal">
         {onPick ? <button
           type="button" data-source-row={row} aria-label={m('row', { row })} aria-pressed={selected}
+          aria-describedby={rowDescriptionId}
           tabIndex={index === tabStop ? 0 : -1}
           onFocus={() => {
             setTabRow(index);

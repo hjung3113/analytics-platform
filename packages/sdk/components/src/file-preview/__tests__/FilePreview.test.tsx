@@ -572,6 +572,101 @@ describe('FilePreview review regressions', () => {
     }
   });
 
+  it.each(['initial range', 'changed range'])('describes clipped-value shortcuts on the focused row (%s)', async range => {
+    const user = userEvent.setup();
+    mount(async () => textWindow([1, 2, 3]), {
+      initialRange: { sheet: null, delimiter: 'comma', rowFrom: 1, rowTo: 2 },
+      rowPicking: { maxRows: 10, onCite: vi.fn() },
+    });
+    const first = await screen.findByRole('button', { name: '1행', pressed: true });
+    if (range === 'changed range') {
+      await user.click(rowButton(3));
+      expect(first).toHaveAttribute('aria-pressed', 'false');
+    } else {
+      act(() => first.focus());
+    }
+    const focused = range === 'changed range' ? rowButton(3) : first;
+    expect(focused).toHaveFocus();
+    expect(focused).toHaveAccessibleDescription(/오른쪽 화살표 키.*왼쪽 화살표 키/);
+    expect(screen.getByText(/오른쪽 화살표 키.*왼쪽 화살표 키/)).toBeVisible();
+  });
+
+  it('leaves Alt+Right available when the focused row has a clipped value', async () => {
+    const long = '0123456789'.repeat(200);
+    const result = textWindow([1, 2]);
+    result.rows[1]!.cells = [long];
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    mount(async () => result, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
+    await screen.findByRole('button', { name: long });
+    const row = rowButton(2);
+    act(() => row.focus());
+    const arrow = new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true });
+    const preventDefault = vi.spyOn(arrow, 'preventDefault');
+    fireEvent(row, arrow);
+    expect.soft(row).toHaveFocus();
+    expect(preventDefault).not.toHaveBeenCalled();
+  });
+
+  it.each(['sticky header', 'row-number gutter'])('closes a full value hidden only by the %s', async edge => {
+    const long = '0123456789'.repeat(200);
+    const result = textWindow([1, 2, 3]);
+    result.rows[1]!.cells = [long];
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    mount(async () => result);
+    const trigger = await screen.findByRole('button', { name: long });
+    const region = screen.getByRole('region', { name: '파일 행' });
+    Object.defineProperty(region, 'clientWidth', { configurable: true, value: 500 });
+    vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 240));
+    const header = screen.getByRole('rowheader', { name: '1' }).closest('thead')!;
+    const gutter = screen.getByRole('rowheader', { name: '2' });
+    expect(trigger.closest('tbody')).toBeInTheDocument();
+    vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 24));
+    vi.spyOn(gutter, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 124, 48, 24));
+    vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(48 - region.scrollLeft, 124 - region.scrollTop, 24, 24),
+    );
+    fireEvent.click(trigger);
+    const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
+
+    // The anchor stays inside the raw scroll client and overlaps only the tested sticky edge.
+    if (edge === 'row-number gutter') region.scrollLeft = 24;
+    scrollPreview(region, edge === 'sticky header' ? 24 : 0, result.rows.length);
+    expect(trigger).toBeInTheDocument();
+    expect(fullValue).not.toBeInTheDocument();
+  });
+
+  it('keeps focus on the delimiter reached before deferred scroll-close autofocus', async () => {
+    const long = '0123456789'.repeat(200);
+    const result = textWindow([1, 2, 3]);
+    result.rows[1]!.cells = [long];
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    mount(async () => result, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
+    const trigger = await screen.findByRole('button', { name: long });
+    const region = screen.getByRole('region', { name: '파일 행' });
+    const delimiter = screen.getByRole('combobox', { name: '구분자' });
+    Object.defineProperty(region, 'clientWidth', { configurable: true, value: 500 });
+    vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 240));
+    vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(48, 124 - region.scrollTop, 400, 24),
+    );
+    fireEvent.click(trigger);
+    const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
+    expect(fullValue).toHaveFocus();
+    scrollPreview(region, 48, result.rows.length);
+    expect(fullValue).not.toBeInTheDocument();
+    act(() => delimiter.focus());
+    expect(delimiter).toHaveFocus();
+    // Radix schedules close autofocus after unmount with a zero-delay timer.
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+    expect(delimiter).toHaveFocus();
+  });
+
   it.each([false, true])('closes a full value scrolled into overscan (selectable: %s)', async selectable => {
     const user = userEvent.setup();
     const long = '0123456789'.repeat(200);

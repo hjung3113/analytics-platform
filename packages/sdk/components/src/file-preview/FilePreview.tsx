@@ -6,7 +6,7 @@ import {
   Tabs, TabsContent, TabsList, TabsTrigger,
 } from '@ap/ui';
 import { FileText, Quote } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { FilePreviewGrid } from './FilePreviewGrid';
 import { FILE_PREVIEW_MESSAGES } from './messages';
 import {
@@ -36,6 +36,7 @@ type PreviewBodyProps = Omit<FilePreviewProps, 'open' | 'onOpenChange'> & { dial
 
 function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, dialog }: PreviewBodyProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
+  const clippedHintId = useId();
   const reference = readInitialRange(initialRange);
   const options: PreviewOptions = {};
   if (reference?.sheet != null) options.sheet = reference.sheet;
@@ -115,8 +116,11 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
   const rowCount = data && read.from === 1 && data.nextFrom === null
     ? <span className="t-caption ml-auto shrink-0 tabular-nums">{m('rowCount', { count: data.count })}</span>
     : null;
-  const grid = data && data.count > 0 ? <FilePreviewGrid
+  const hasRows = !!data && data.count > 0;
+  const showClippedHint = !!rowPicking && hasRows;
+  const grid = hasRows ? <FilePreviewGrid
     rows={data} dialog={dialog} selection={selection} onPick={rowPicking ? pick : undefined}
+    rowDescriptionId={showClippedHint ? clippedHintId : undefined}
     revealRow={initialSelection ? reference?.rowFrom : undefined} hasNext={hasNext}
     phase={state.phase} onNext={next} onRevisit={revisit}
   /> : null;
@@ -195,11 +199,14 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
       <Button type="button" variant="outline" size="toolbar" onClick={() => change({})}>{m('fromStart')}</Button>
     </div>}
     {(rowPicking || rangeLabel) && <DialogFooter className="shrink-0 sm:items-center">
-      <span aria-live="polite" className="t-caption grow break-keep tabular-nums">
-        {rangeLabel && m('selection', { range: rangeLabel, count })}
-        {!rangeLabel && !denied && m('pick')}
-        {overLimit && <> {m('rangeLimit', { max: rowPicking.maxRows })}</>}
-      </span>
+      <div className="min-w-0 grow break-keep">
+        <span aria-live="polite" className="t-caption tabular-nums">
+          {rangeLabel && m('selection', { range: rangeLabel, count })}
+          {!rangeLabel && !denied && m('pick')}
+          {overLimit && <> {m('rangeLimit', { max: rowPicking.maxRows })}</>}
+        </span>
+        {showClippedHint && <p id={clippedHintId} className="t-caption text-text-muted">{m('clippedHint')}</p>}
+      </div>
       {rowPicking && <Button type="button" size="sm" disabled={!canCite} onClick={cite}>
         <Quote className="size-4" aria-hidden />{m('cite')}
       </Button>}
