@@ -25,6 +25,8 @@ const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
   validationIssueLinkOccurrence: () => { const t = stageLifecycleFixture(); return { issueId: stageValidationIssue(t).issueId, roundId: t.roundId }; },
   validationIssueLinkEvidence: () => ({ occurrenceId: stageValidationIssue(stageLifecycleFixture()).occurrenceId, refs: [{ fileRef: 's3://synthetic/sample-01.log', line: 1, fileSha256: 'a'.repeat(64) }] }),
   roundDiscussionComment: () => ({ roundId: stageLifecycleFixture().roundId, body: '적합성 Round 의견' }),
+  // A fresh issue is at stateVersion "0", the version the harness reads from its own fresh sample.
+  validationIssueChangeState: () => ({ issueId: stageValidationIssue(stageLifecycleFixture()).issueId, toState: 'investigating', assigneeActorId: 'admin' }),
 };
 
 export const logModelsWriteSamples: Readonly<Record<string, () => Record<string, unknown>>> = Object.fromEntries(

@@ -46,7 +46,7 @@ export function useIssueComments(api: LifecycleApi) {
   const patch = (id: string, update: (slot: Slot) => Slot) =>
     setSlots(all => ({ ...all, [id]: update(all[id] ?? EMPTY) }));
 
-  async function send(id: string, run: () => Promise<Result>, retry?: { previous: Uncertain; beforeSuccess(): void }) {
+  async function send(id: string, run: () => Promise<Result>, retry?: { previous: Uncertain }) {
     if (owner.current !== null) return { error: tx(issueText.sending) };
     owner.current = id;
     patch(id, current => ({ ...current, send: { status: 'pending', previous: retry?.previous } }));
@@ -54,7 +54,6 @@ export function useIssueComments(api: LifecycleApi) {
     try {
       const result = await run();
       if (result.outcome === 'ok') {
-        retry?.beforeSuccess();
         patch(id, current => ({ draft: null, reset: current.reset + Number(!!retry), send: { status: 'answered', result, via } }));
         toast(tx(issueText.commentPosted));
         return 'ok' as const;
@@ -80,7 +79,7 @@ export function useIssueComments(api: LifecycleApi) {
       ...current, draft, send: draft && current.send?.status === 'answered' ? undefined : current.send,
     })),
     submit: (id: string, doc: TipTapDoc) => send(id, () => action.run({ issueId: id, bodyRichContent: doc })),
-    retry: (id: string, previous: Uncertain, beforeSuccess: () => void) => send(id, previous.replay, { previous, beforeSuccess }),
+    retry: (id: string, previous: Uncertain) => send(id, previous.replay, { previous }),
   };
 }
 
@@ -104,14 +103,6 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
   // status line is only for an unconfirmed send and for retry answers, so no answer is read twice.
   const sdkAnnounced = send?.status === 'answered' && send.via === 'submit';
   const showStatus = result && result.outcome !== 'ok' && !sdkAnnounced;
-  // A write can recreate the protected activity region while the drawer itself stays open.
-  useLayoutEffect(() => {
-    const node = root.current;
-    return () => {
-      if (sending.current) rememberCommentFocus(node, refreshFocus);
-    };
-  }, [refreshFocus]);
-
   useLayoutEffect(() => {
     const drawer = refreshFocus.current;
     const node = root.current;
@@ -148,6 +139,9 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
         comments.edit(issueId, doc);
       }}
       onSubmit={async doc => {
+        // A write recreates the protected activity region while the drawer stays open. Record the intent now: the send turns
+        // the editor read-only first, so by the time the region goes, the browser has already moved focus out of it.
+        rememberCommentFocus(root.current, refreshFocus);
         sending.current = true;
         const answer = await comments.submit(issueId, doc);
         if (answer !== 'ok') sending.current = false;
@@ -159,8 +153,10 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
         aria-busy={replaying || undefined} aria-disabled={replaying || undefined} className="aria-disabled:opacity-50"
         onClick={async () => {
           if (pending || sending.current) return;
+          // As for a send: record the intent before the replay can disable or remove what holds focus.
+          rememberCommentFocus(root.current, refreshFocus);
           sending.current = true;
-          const answer = await comments.retry(issueId, uncertain, () => rememberCommentFocus(root.current, refreshFocus));
+          const answer = await comments.retry(issueId, uncertain);
           if (answer !== 'ok') sending.current = false;
         }}>
         {replaying ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}

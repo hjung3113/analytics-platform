@@ -24,18 +24,6 @@ export const lifecycleMessages = {
   } as Record<string, { readonly ko: string; readonly en: string }>,
 } as const;
 
-export const issueStateText = {
-  reported: { ko: '등록', en: 'Reported' },
-  investigating: { ko: '조사 중', en: 'Investigating' },
-  fix_requested: { ko: '수정 요청', en: 'Fix requested' },
-  vendor_inquiry: { ko: '공급사 문의', en: 'Vendor inquiry' },
-  on_hold: { ko: '보류', en: 'On hold' },
-  fix_verified: { ko: '수정 확인', en: 'Fix verified' },
-  by_design: { ko: '설계대로', en: 'By design' },
-  waived: { ko: '예외 승인', en: 'Waived' },
-  dismissed: { ko: '기각', en: 'Dismissed' },
-} as const;
-
 export const issueText = {
   detail: { ko: '사람 등록 항목 상세', en: 'Human-reported item detail' },
   subtitle: { ko: '사람 등록 항목', en: 'Human-reported item' },
@@ -69,6 +57,7 @@ export const issueText = {
   comment: { ko: '댓글', en: 'Comment' },
   history: { ko: '이력', en: 'History' },
   attachment: { ko: '첨부', en: 'Attachment' },
+  attachmentDeleted: { ko: '첨부 삭제', en: 'Attachment deleted' },
   transition: { ko: '상태 변경', en: 'State change' },
   correction: { ko: '정정', en: 'Correction' },
   occurrence: { ko: '발생 연결', en: 'Occurrence linked' },
@@ -93,4 +82,58 @@ export const issueText = {
   sendDenied: { ko: '댓글을 작성할 권한이 없습니다.', en: 'You do not have permission to post comments.' },
   commentPosted: { ko: '댓글을 남겼습니다.', en: 'Comment posted.' },
   sendError: { ko: '댓글을 남기지 못했습니다.', en: 'Could not post the comment.' },
+  stateConflict: { ko: '다른 곳에서 이 항목이 바뀌어 최신 상태를 다시 읽었습니다. 확인한 뒤 다시 보내 주세요.', en: 'This item was changed elsewhere and has been read again. Check it and send again.' },
+  stateChangeDenied: { ko: '이 상태로 바꿀 권한이 없습니다.', en: 'You do not have permission to move the item to this state.' },
+  currentAssignee: (name: string) => ({ ko: `${name} (현재 담당)`, en: `${name} (current assignee)` }),
+  basisComment: { ko: '근거 댓글', en: 'Basis comment' },
+  basisCommentsLoading: { ko: '댓글을 불러오는 중입니다.', en: 'Loading comments.' },
+  basisCommentsError: { ko: '댓글을 읽지 못했습니다.', en: 'Could not load comments.' },
+  noBasisComments: { ko: '이 항목에 댓글이 없습니다. 근거가 되는 댓글을 먼저 남겨 주세요.', en: 'This item has no comments. Post the basis comment first.' },
+  olderComments: { ko: '이전 댓글 더 보기', en: 'Load older comments' },
+  verifiedOccurrence: { ko: '수정을 확인한 발생', en: 'Occurrence that verifies the fix' },
+  noOccurrenceChoices: { ko: '고를 수 있는 발생이 없습니다.', en: 'No occurrences to choose from.' },
+  duplicateOf: { ko: '중복 항목', en: 'Duplicate of' },
+  duplicateHint: { ko: 'VI 번호(예: VI-12) 또는 항목 ID', en: 'VI number (e.g. VI-12) or item ID' },
+} as const;
+
+/**
+ * Field and target refusals of `validationIssueChangeState`: every code the server's changeState input parse
+ * (`validation-issue-input.ts`) and judgement (`validation-issue-service.ts`) returns, by field. A code not listed here
+ * shows as the control's generic error.
+ */
+export const stateChangeErrorText = {
+  toState: {
+    illegal_transition: { ko: '지금 상태에서는 이 상태로 바꿀 수 없습니다. 최신 상태를 확인해 주세요.', en: 'The item cannot move to this state from its current state. Check the latest state.' },
+    malformed: { ko: '지원하지 않는 상태입니다.', en: 'This state is not supported.' },
+  },
+  reason: {
+    required: { ko: '사유를 입력해 주세요.', en: 'Enter a reason.' },
+    too_long: { ko: '사유가 글자 수 제한을 넘었습니다.', en: 'The reason exceeds the character limit.' },
+    secret_detected: { ko: '사유에서 비밀 정보로 보이는 내용을 지워 주세요.', en: 'Remove content that appears to contain a secret from the reason.' },
+    malformed: { ko: '사유 형식이 올바르지 않습니다.', en: 'The reason is not valid text.' },
+  },
+  assigneeActorId: {
+    required: { ko: '담당을 골라 주세요.', en: 'Choose an assignee.' },
+    not_found: { ko: '워크스페이스에서 찾을 수 없는 사용자입니다.', en: 'This user was not found in the workspace.' },
+    malformed: { ko: '담당 값이 올바르지 않습니다.', en: 'The assignee is not valid.' },
+  },
+  basisCommentId: {
+    required: { ko: '근거 댓글을 골라 주세요.', en: 'Choose the basis comment.' },
+    not_found: { ko: '이 항목의 댓글에서 찾을 수 없습니다.', en: 'This comment was not found on this item.' },
+    malformed: { ko: '근거 댓글 값이 올바르지 않습니다.', en: 'The basis comment is not valid.' },
+  },
+  occurrenceId: {
+    required: { ko: '수정을 확인한 발생을 골라 주세요.', en: 'Choose the occurrence that verifies the fix.' },
+    not_allowed: { ko: '이 변경에는 발생을 넣을 수 없습니다.', en: 'This change takes no occurrence.' },
+    not_found: { ko: '이 항목의 발생에서 찾을 수 없거나 볼 수 없습니다.', en: 'This occurrence was not found on this item or cannot be read.' },
+    round_too_early: { ko: '수정 요청 뒤에 만든 Round의 발생만 고를 수 있습니다.', en: 'Choose an occurrence from a Round created after the fix was requested.' },
+    malformed: { ko: '발생 값이 올바르지 않습니다.', en: 'The occurrence is not valid.' },
+  },
+  duplicateOfIssueId: {
+    not_allowed: { ko: '이 변경에는 중복 항목을 넣을 수 없습니다.', en: 'This change takes no duplicate item.' },
+    not_found: { ko: '찾을 수 없거나 볼 수 없는 항목입니다.', en: 'This item was not found or cannot be read.' },
+    self: { ko: '이 항목 자신은 중복 대상이 될 수 없습니다.', en: 'An item cannot be a duplicate of itself.' },
+    other_project: { ko: '같은 개발 건의 항목만 고를 수 있습니다.', en: 'Choose an item of the same development project.' },
+    malformed: { ko: 'VI 번호(예: VI-12) 또는 항목 ID를 입력해 주세요.', en: 'Enter a VI number (e.g. VI-12) or an item ID.' },
+  },
 } as const;

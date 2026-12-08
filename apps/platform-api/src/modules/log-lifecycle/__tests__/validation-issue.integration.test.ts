@@ -164,7 +164,7 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     const issue = await create();
     const original = await run('commentIssue', { issueId: issue.id, body: 'Original' });
     const corrected = await run('commentIssue', { issueId: issue.id, body: 'Correction', correctsCommentId: original.id });
-    const comments = await reader.comments(other, { kind: 'issue', id: issue.id });
+    const comments = await reader.activity(other, issue.id, {}, ['comment']);
     expect(comments?.rows).toEqual(expect.arrayContaining([expect.objectContaining({ id: original.id, body: 'Original' }), expect.objectContaining({ id: corrected.id, body: 'Correction', correctsCommentId: original.id })]));
     const second = await create();
     await expect(run('commentIssue', { issueId: second.id, body: 'Wrong target', correctsCommentId: original.id })).rejects.toMatchObject({ code: 'validation.failed' });
@@ -172,7 +172,7 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     const discussion = await run('commentRound', { roundId, body: 'Round original' });
     await run('commentRound', { roundId, body: 'Round correction', correctsCommentId: discussion.id });
     await expect(app.db.insert(roundComments).values({ workspaceId: WORKSPACE, roundId: secondRoundId, authorActorId: caller.actor_id, body: 'Wrong round', correctsCommentId: discussion.id })).rejects.toMatchObject({ code: '23503' });
-    expect((await reader.comments(other, { kind: 'issue', id: issue.id }))?.rows).toHaveLength(2);
+    expect((await reader.activity(other, issue.id, {}, ['comment']))?.rows).toHaveLength(2);
   });
   it('projects field corrections while keeping originals and field-bound provenance', async () => {
     const issue = await create('Original title');
@@ -222,10 +222,11 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     const commentIds = Array.from({ length: 3 }, () => randomUUID());
     const equalCommentTime = await dbClockSecondAgo();
     await app.db.insert(validationIssueComments).values(commentIds.map((id, i) => ({ id, workspaceId: WORKSPACE, issueId, body: `Equal comment ${i}`, authorActorId: caller.actor_id, createdAt: equalCommentTime })));
-    const c1 = defined(await reader.comments(caller, { kind: 'issue', id: issueId }, { limit: 2 }));
-    const c2 = defined(await reader.comments(caller, { kind: 'issue', id: issueId }, { limit: 2, cursor: defined(c1.nextCursor) }));
-    expect([...c1.rows, ...c2.rows].map(r => r.id)).toEqual(commentIds.sort());
-    await expect(reader.comments(caller, { kind: 'issue', id: defined(ids[1]) }, { limit: 2, cursor: c1.nextCursor })).rejects.toThrow('cursor_invalid');
+    // The activity read walks newest first: the first page holds the two newest, the older page the rest.
+    const c1 = defined(await reader.activity(caller, issueId, { limit: 2 }, ['comment']));
+    const c2 = defined(await reader.activity(caller, issueId, { limit: 2, cursor: defined(c1.olderCursor) }, ['comment']));
+    expect([...c2.rows, ...c1.rows].map(r => r.id)).toEqual(commentIds.sort());
+    await expect(reader.activity(caller, defined(ids[1]), { limit: 2, cursor: c1.olderCursor }, ['comment'])).rejects.toThrow('cursor_invalid');
   });
   it('treats a hidden project/round as missing and excludes its activity and counts after revocation', async () => {
     const project = await seedProject();
@@ -238,10 +239,10 @@ describe.skipIf(!runIntegration)('human validation issue storage (#1808 N1; migr
     expect((await reader.list(other, { projectId: project })).rows).toEqual([]);
     expect((await reader.list(other, { roundId: round })).rows).toEqual([]);
     expect(await reader.detail(other, issue.id)).toBeNull();
-    expect(await reader.comments(other, { kind: 'issue', id: issue.id })).toBeNull();
+    expect(await reader.activity(other, issue.id, {}, ['comment'])).toBeNull();
     expect(await reader.occurrences(other, issue.id)).toBeNull();
-    expect(await reader.history(other, issue.id)).toBeNull();
-    expect(await reader.comments(other, { kind: 'round', id: round })).toBeNull();
+    expect(await reader.activity(other, issue.id, {}, ['history'])).toBeNull();
+    expect(await reader.roundComments(other, round)).toBeNull();
     await expect(run('commentIssue', { issueId: issue.id, body: 'Refused after revocation' })).rejects.toMatchObject({ code: 'not_found.record' });
   });
   it('rolls rows and audits back together, emits body-free audits, and leaves machine rows unchanged', async () => {

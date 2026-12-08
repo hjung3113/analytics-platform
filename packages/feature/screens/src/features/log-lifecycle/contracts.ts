@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from 'react';
+import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
 import type { VfReference } from './VfReview.types';
 import type { HostText } from '../../lib/host/host-text';
 
@@ -54,9 +55,24 @@ export type OpinionListRow = OpinionSummary & { itemKey: string };
 export type OpinionEvidence = { fileRef: string; line: number; fileSha256: string };
 /** `logLifecycle.opinions` with `itemKey` or `ruleResultId`: the item's history, the only read that carries the note body. */
 export type Opinion = { id: string; itemKey: string; grade: OpinionValue; mark: OpinionValue | null; at: string; ruleResultId: string | null; note: string | null; evidence: OpinionEvidence[]; inputRevision: string | null; producer: string | null; author: { id: string; displayName: string } };
-/** Human validation records (#1808 N2): cursor pages (default 50, max 100), no total; ids only, no display names or status. */
+/** Human validation records (#1808 N2): cursor pages (default 50, max 100), no total; ids only, no display names; list rows carry the current state and assignee id (#1808 H3). */
 export type CursorPage<T> = { rows: T[]; nextCursor?: string };
-export type ValidationIssueRow = { id: string; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number };
+/** A human validation issue's state (#1808 H3): the server's state list, which the audit event schema also uses. */
+export type ValidationIssueState = (typeof VALIDATION_ISSUE_STATES)[number];
+/** The one label table of the nine states, shared by the Round's issue table and the menu's item detail. */
+export const ISSUE_STATE_TEXT: Readonly<Record<ValidationIssueState, HostText>> = {
+  reported: { ko: '등록', en: 'Reported' },
+  investigating: { ko: '조사 중', en: 'Investigating' },
+  fix_requested: { ko: '수정 요청', en: 'Fix requested' },
+  vendor_inquiry: { ko: '공급사 문의', en: 'Vendor inquiry' },
+  on_hold: { ko: '보류', en: 'On hold' },
+  fix_verified: { ko: '수정 확인', en: 'Fix verified' },
+  by_design: { ko: '설계대로', en: 'By design' },
+  waived: { ko: '예외 승인', en: 'Waived' },
+  dismissed: { ko: '기각', en: 'Dismissed' },
+};
+/** `displayNo` is shown as `VI-<n>`; `state` and `assigneeActorId` come from the issue's last transition (null before the first). */
+export type ValidationIssueRow = { id: string; displayNo: number; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number; state: ValidationIssueState; assigneeActorId: string | null };
 /** Reference-only evidence: locations and the supplied hash, never Source text. */
 export type IssueOccurrence = { id: string; roundId: string; attemptId: string | null; ruleResultId: string | null; linkerActorId: string; createdAt: string; evidence: OpinionEvidence[] };
 export type ValidationIssueDetail = { id: string; projectId: string; firstRoundId: string; title: string; body: string; expected: string | null; actual: string | null; repro: string | null; reporterActorId: string; createdAt: string; occurrences: CursorPage<IssueOccurrence> };

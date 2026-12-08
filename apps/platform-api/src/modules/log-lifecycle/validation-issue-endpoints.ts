@@ -13,10 +13,8 @@ import {
   type TransitionCapability,
   type ViewerTransitionRights,
 } from './domain/validation-issue-states.js';
-import { viewerOf } from '../log-knowledge/index.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
 import { actorIsHuman } from './repositories/gate.js';
-import { discussionVisible } from './repositories/validation-issue-read.js';
 import { createValidationIssueReader } from './validation-issue-read.js';
 
 /** Evaluates transition rights at most once per request (<= 2 capability checks and at most 1 actor lookup). */
@@ -65,13 +63,11 @@ export function validationIssueEndpoints(deps: LogLifecycleDeps): MenuEndpointDe
           if (!f.success) throw new Error('validated issue filters');
           return { outcome: 'ok', data: await reader.list(actor, { projectId: f.data.projectId, roundId: f.data.roundId, states: f.data.states }, options) };
         }
-        if ('roundId' in q && name === 'roundDiscussion') return { outcome: 'ok', data: await reader.comments(actor, { kind: 'round', id: q.roundId as string }, options) };
+        if ('roundId' in q && name === 'roundDiscussion') return { outcome: 'ok', data: await reader.roundComments(actor, q.roundId as string, options) };
         if (!('issueId' in q)) throw new Error('validated issue target');
-        if (name === 'validationIssueThread') return { outcome: 'ok', data: await reader.comments(actor, { kind: 'issue', id: q.issueId }, options) };
         if (name === 'validationIssueActivity') {
           return { outcome: 'ok', data: await reader.activity(actor, q.issueId, options, 'categories' in q ? q.categories : undefined) };
         }
-        if (name === 'validationIssueHistory') return { outcome: 'ok', data: await reader.history(actor, q.issueId, options, 'of' in q ? q.of : undefined) };
         const detail = await reader.detail(actor, q.issueId);
         if (!detail) return { outcome: 'ok', data: null };
         const occurrences = await reader.occurrences(actor, q.issueId, options);
@@ -79,12 +75,15 @@ export function validationIssueEndpoints(deps: LogLifecycleDeps): MenuEndpointDe
         if (!occurrences) return { outcome: 'ok', data: null };
         const current = currentIssueState(detail.state);
         const rights = await viewerTransitionRights(deps, actor, current);
-        // Rejudge object visibility after rights lookups so a revocation during the wait returns no cached detail/occurrences.
-        if (!(await discussionVisible(deps.db, viewerOf(actor), { kind: 'issue', id: q.issueId }))) {
-          return { outcome: 'ok', data: null };
-        }
+        // The last statement rejudges the issue, each occurrence's Round and the last transition's citations, so a revocation
+        // during the reads or the rights wait returns no cached original and no data of a Round hidden meanwhile. A Round hidden
+        // here leaves its rows out of this page; the cursor still continues after the last row read.
+        const rejudged = await reader.rejudgeDetail(actor, q.issueId, { occurrenceIds: occurrences.rows.map(row => row.id), lastTransitionId: detail.lastTransition?.id ?? null });
+        if (!rejudged) return { outcome: 'ok', data: null };
+        const stillVisible = new Set(rejudged.occurrenceIds);
+        const lastTransition = detail.lastTransition && { ...detail.lastTransition, occurrenceId: rejudged.occurrenceId, duplicateOfIssueId: rejudged.duplicateOfIssueId };
         const allowedTransitions = allowedTransitionsFor(current, detail.lastTransition?.seq ?? 0, rights);
-        return { outcome: 'ok', data: { ...detail, occurrences, allowedTransitions } };
+        return { outcome: 'ok', data: { ...detail, lastTransition, occurrences: { ...occurrences, rows: occurrences.rows.filter(row => stillVisible.has(row.id)) }, allowedTransitions } };
       } catch (e) {
         if (e instanceof HttpError && e.code === 'validation.failed') return { outcome: 'error', data: null, message: 'cursor_invalid' };
         throw e;

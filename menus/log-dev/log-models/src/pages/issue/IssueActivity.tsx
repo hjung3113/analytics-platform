@@ -4,7 +4,8 @@ import { RichContentRenderer } from '@ap/ui';
 import { ClipboardList, File, GitBranch, History, MessageSquare, Pencil } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type ValidationIssueDetail } from '../../endpoints';
-import { issueStateText, issueText } from '../../messages';
+import { ISSUE_STATE_TEXT } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { issueText } from '../../messages';
 import { issueActor, issueInstant } from './issueDisplay';
 import { useIssuePages, type IssueApi } from './useIssuePages';
 
@@ -12,6 +13,9 @@ const CATEGORIES = ['all', ...ACTIVITY_CATEGORIES] as const;
 export type IssueFilter = { category: 'all' | ActivityCategory; change: number };
 const icon = { comment: MessageSquare, transition: History, correction: Pencil, occurrence: GitBranch, attachment: File };
 const proseFields = ['title', 'body', 'expected', 'actual', 'repro'] as const;
+
+/** An attachment entry names its action: the file name alone cannot say whether it was attached or deleted. */
+const entryTitle = (entry: IssueActivityEntry) => entry.kind === 'attachment' && entry.action === 'deleted' ? issueText.attachmentDeleted : issueText[entry.kind];
 
 function PlainText({ text }: { text: string }) {
   return <p className="whitespace-pre-wrap break-words">{text}</p>;
@@ -24,7 +28,7 @@ function ActivityContent({ entry, roundLabels }: { entry: IssueActivityEntry; ro
       ? <RichContentRenderer doc={entry.bodyRichContent} mode="internal" surface="comment" />
       : <PlainText text={entry.body} />;
     case 'transition': return <>
-      <p>{tx(issueStateText[entry.from])} → {tx(issueStateText[entry.to])}</p>
+      <p>{tx(ISSUE_STATE_TEXT[entry.from])} → {tx(ISSUE_STATE_TEXT[entry.to])}</p>
       {entry.reason ? <PlainText text={entry.reason} /> : null}
     </>;
     case 'correction': {
@@ -54,7 +58,7 @@ export function IssueActivity({ api, issue, actorId, roundLabels, epoch, compose
     const Icon = icon[entry.kind];
     return {
       id: `${entry.kind}:${entry.id}`, at: issueInstant(entry.at), icon: <Icon aria-hidden />,
-      actor: issueActor(entry.actorId, actorId, lang), title: tx(issueText[entry.kind]),
+      actor: issueActor(entry.actorId, actorId, lang), title: tx(entryTitle(entry)),
       content: <ActivityContent entry={entry} roundLabels={roundLabels} />,
     };
   });

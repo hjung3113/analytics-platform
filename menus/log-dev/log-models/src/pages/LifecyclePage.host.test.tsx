@@ -1220,6 +1220,32 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     expect(text('댓글을 남겼습니다.', element('[aria-label="toasts"]'))).toBe(true);
   });
 
+  it('UX-1 keeps keyboard focus in the composer after a Ctrl+Enter send re-reads protected activity', async () => {
+    const t = mountIssues();
+    t.server.issues.push(issueDetail(B, '합성 항목', '합성 본문'));
+    await waitFor(() => expect(text('합성 항목')).toBe(true));
+    click(button('합성 항목'));
+    await waitFor(() => expect(commentBox()).toBeTruthy());
+    const original = commentBox();
+    pasteComment('단축키 댓글');
+    act(() => original.focus());
+    // jsdom has no focus fixup. A browser blurs the editor when the send turns it read-only, before the activity is re-read.
+    const fixup = new MutationObserver(() => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.getAttribute('contenteditable') === 'false') active.blur();
+    });
+    fixup.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['contenteditable'] });
+    try {
+      act(() => { original.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); });
+      await waitFor(() => {
+        expect(commentBox()).not.toBe(original);
+        expect(commentBox().textContent).toBe('');
+        expect(document.activeElement).toBe(commentBox());
+      });
+    } finally { fixup.disconnect(); }
+    expect(t.server.actions.filter(a => a.action === 'logLifecycle.validationIssueComment').map(a => a.input)).toEqual([{ issueId: B, bodyRichContent: plainDoc('단축키 댓글') }]);
+  });
+
   it('never lets one issue’s retry join another issue’s in-flight comment, and retries with its own idempotency key', async () => {
     const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     try {

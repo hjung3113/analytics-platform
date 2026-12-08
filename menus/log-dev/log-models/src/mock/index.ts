@@ -2,7 +2,7 @@ import { type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts
 import { defineMockAction, defineMockEndpoint, MockActionInvalid, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, models, projects, requests, rounds, rules, resetLifecycle as resetFixtures } from './fixtures';
-import { ISSUE_ACTIONS, ISSUE_READS, handleIssueAction, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
+import { ISSUE_ACTIONS, ISSUE_READS, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { readHierarchy, validateHierarchy } from './hierarchy';
@@ -128,8 +128,16 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = Object.entries(endpo
   const idKey = { projectDetail: 'projectId', projectEvents: 'projectId', rounds: 'projectId', roundDetail: 'roundId', roundEvidence: 'roundId', requestDetail: 'requestId', ruleResults: 'attemptId', opinions: 'attemptId', diagnostics: 'attemptId', diagnosticItem: 'attemptId', excerpt: 'ruleResultId', evidenceStates: 'ruleResultId' }[name];
   return idKey && (typeof params[idKey] !== 'string' || !isUuid(params[idKey] as string)) ? `${idKey} must be UUID` : null;
 }, handle: ({ params, actor }) => read(name, params, actor) }));
+/** The current version each version-concurrent action compares `expectedVersion` with; the rest use the project's. */
+const versionOf: Record<string, (input: Record<string, unknown>) => string | null> = {
+  validationIssueChangeState: input => issueStateVersion(input),
+  gateDecide: input => findProject(roundOf(input.roundId)?.projectId)?.version ?? null,
+  requestCancel: input => requestOf(input.id)?.version ?? null,
+  roundClose: input => roundOf(input.id)?.version ?? null,
+};
 export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(actions).map(([name, spec]) => defineMockAction(spec, {
-  version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : name === 'gateDecide' ? findProject(roundOf(input.roundId)?.projectId)?.version ?? null : name === 'requestCancel' ? requestOf(input.id)?.version ?? null : name === 'roundClose' ? roundOf(input.id)?.version ?? null : findProject(input.id)?.version ?? null,
+  ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
+  version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
   validate: input => isVfIssueCommand(name) ? validateVfIssueCommand(name, input) : ISSUE_ACTIONS.has(name) ? validateIssueAction(name, input) : ['projectSetStage', 'projectReopen', 'requestCancel', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [],
   handle: ({ input, actor, idempotencyKey }) => {
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);

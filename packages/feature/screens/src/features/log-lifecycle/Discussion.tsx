@@ -8,6 +8,7 @@ import { formText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
 import { useHostText } from '../../lib/host/host-text';
+import { wireInstant } from './wireInstant';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
@@ -206,7 +207,7 @@ export function IssueTablePage({ api, roundId, cursor, onRefresh, pageControls, 
 }
 function CommentItem({ comment, actorId }: { comment: DiscussionComment; actorId: string }) {
   const { lang, tx } = useHostText();
-  return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId, lang)} · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? tx(discussionText.correctsComment) : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
+  return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId, lang)} · <FeatureTimestamp at={wireInstant(comment.createdAt)} notation="feed" />{comment.correctsCommentId ? tx(discussionText.correctsComment) : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
 }
 
 /** Round-wide conversation: its own target and list, never issue comments and never their counts. */

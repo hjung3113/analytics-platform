@@ -103,8 +103,6 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.hierarchy': { op: 'children', parentId: null, limit: 50 },
   'logLifecycle.validationIssues': {},
   'logLifecycle.validationIssueDetail': { issueId: '14470000-0000-4000-8000-000000000501' },
-  'logLifecycle.validationIssueThread': { issueId: '14470000-0000-4000-8000-000000000501' },
-  'logLifecycle.validationIssueHistory': { issueId: '14470000-0000-4000-8000-000000000501' },
   'logLifecycle.validationIssueActivity': { issueId: '14470000-0000-4000-8000-000000000501' },
   'logLifecycle.roundDiscussion': { roundId: '14470000-0000-4000-8000-000000000501' },
   'logLifecycle.diagnostics': { attemptId: '14470000-0000-4000-8000-000000000401', page: 0, pageSize: 25 },

@@ -1,5 +1,5 @@
 import type { TipTapDoc } from '@ap/ui';
-import type { ValidationIssueDetail as LegacyIssueDetail } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
 
@@ -9,6 +9,8 @@ export const GATE_DECIDE = menuPermission('lifecycle:gate-decide');
 /** Human validation records (#1808): explicit session-only grants; neither widens Round management or Source rights. */
 export const ISSUE_CONTRIBUTE = menuPermission('lifecycle:issue-contribute');
 export const ISSUE_LINK = menuPermission('lifecycle:issue-link');
+/** State and assignee changes (#1808 H3): session-only explicit grant; `waived` also needs `GATE_DECIDE` (the server's `transitionPolicy`). */
+export const ISSUE_TRIAGE = menuPermission('lifecycle:issue-triage');
 export const ITEM_DECIDE = menuPermission('lifecycle:item-decide');
 export const FOLLOWUP_REQUEST = menuPermission('lifecycle:followup-request');
 export const isVfItemId = (value: string) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}(?![\s\S])/u.test(value);
@@ -23,7 +25,7 @@ export function isDiagnosticSelection(value: string) {
 type Params = Record<string, unknown>;
 const keys = (names: string[]) => Object.fromEntries(names.map(n => [n, true as const]));
 const reads = {
-  validationIssues: ['projectId', 'roundId', 'states', 'cursor', 'limit'], validationIssueDetail: ['issueId', 'cursor', 'limit'], validationIssueActivity: ['issueId', 'categories', 'cursor', 'limit'], validationIssueThread: ['issueId', 'cursor', 'limit'], validationIssueHistory: ['issueId', 'of', 'cursor', 'limit'], roundDiscussion: ['roundId', 'cursor', 'limit'],
+  validationIssues: ['projectId', 'roundId', 'states', 'cursor', 'limit'], validationIssueDetail: ['issueId', 'cursor', 'limit'], validationIssueActivity: ['issueId', 'categories', 'cursor', 'limit'], roundDiscussion: ['roundId', 'cursor', 'limit'],
   hierarchy: ['op', 'parentId', 'nodeId', 'query', 'cursor', 'limit'],
   models: ['q', 'page', 'pageSize', 'sorting', 'filters', 'includeClosedProjects'], projectDetail: ['projectId'], projectEvents: ['projectId', 'page', 'pageSize'], rounds: ['projectId'], roundDetail: ['roundId'], roundEvidence: ['roundId'],
   diagnostics: ['attemptId', 'ruleResultId', 'page', 'pageSize'], diagnosticItem: ['attemptId', 'producer', 'itemKey', 'tableKey', 'rowOffset'],
@@ -41,7 +43,7 @@ const actionInputs: Record<string, string[]> = {
   projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
 };
 export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(Object.entries(actionInputs).map(([name, input]) => [name, defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: name.startsWith('request') ? 'log-validation-requests' : 'log-models', permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE, requiresScope: false, inputKeys: keys(input), concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version', invalidates: Object.values(endpoints).filter(e => e.id !== 'logLifecycle.excerpt' && e.menuId === (name.startsWith('request') ? 'log-validation-requests' : 'log-models')) })]));
-/** Human validation record writes (#1808 N2): concurrency `none`, invalidating only the five discussion reads. */
+/** Human validation record writes (#1808 N2): concurrency `none`, invalidating only the four discussion reads. */
 const issueInputs: Record<string, string[]> = {
   validationIssueRegister: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'], validationIssueComment: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId'], validationIssueCorrect: ['issueId', 'field', 'body', 'correctsEventId'],
   validationIssueLinkOccurrence: ['issueId', 'roundId', 'attemptId', 'ruleResultId'], validationIssueLinkEvidence: ['occurrenceId', 'refs'], roundDiscussionComment: ['roundId', 'body', 'correctsCommentId'],
@@ -52,8 +54,13 @@ export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
   if (spec === undefined) throw new Error(`log-models has no read endpoint ${name}`);
   return spec;
 }
-const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'validationIssueThread', 'validationIssueHistory', 'roundDiscussion'].map(endpointNamed);
+const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'].map(endpointNamed);
 for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
+/** The state change: `version` concurrency on the issue's `stateVersion` (last transition seq, "0" before the first). */
+actions.validationIssueChangeState = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.validationIssueChangeState', menuId: 'log-models', permission: ISSUE_TRIAGE, requiresScope: false,
+  inputKeys: keys(['issueId', 'toState', 'reason', 'assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId']), concurrency: 'version', invalidates: issueReads,
+});
 export const VF_BINDING_KEYS = ['verdictRevision', 'snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const;
 const vfInputs = {
   itemDecide: ['requestId', 'itemId', ...VF_BINDING_KEYS, 'expectedVersion', 'choice', 'reason'],
@@ -101,8 +108,7 @@ export type { TipTapDoc };
 /** Wire contract mirrored from the server-owned validation-issue activity declaration. */
 export const ACTIVITY_CATEGORIES = ['comment', 'history', 'attachment'] as const;
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
-export type IssueState = 'reported' | 'investigating' | 'fix_requested' | 'vendor_inquiry' | 'on_hold'
-  | 'fix_verified' | 'by_design' | 'waived' | 'dismissed';
+export type IssueState = ValidationIssueState;
 
 type TransitionFields = {
   reason: string | null;

@@ -2266,35 +2266,6 @@
     "mergeTimeDomain": false
   },
   {
-    "id": "logLifecycle.validationIssueHistory",
-    "menuId": "log-models",
-    "paramKeys": [
-      "issueId",
-      "of",
-      "cursor",
-      "limit"
-    ],
-    "permission": "platform:view",
-    "requiresScope": false,
-    "context": {},
-    "kinds": [],
-    "mergeTimeDomain": false
-  },
-  {
-    "id": "logLifecycle.validationIssueThread",
-    "menuId": "log-models",
-    "paramKeys": [
-      "issueId",
-      "cursor",
-      "limit"
-    ],
-    "permission": "platform:view",
-    "requiresScope": false,
-    "context": {},
-    "kinds": [],
-    "mergeTimeDomain": false
-  },
-  {
     "id": "logLifecycle.validationIssues",
     "menuId": "log-models",
     "paramKeys": [
