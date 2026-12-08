@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyGlobal } from '@ap/contracts';
-import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, ATTEMPT_ID, PROJECT_ID, ROUND_ID, REQUEST_ID, fixtureId, resetLifecycle, setIssueMockTextExtractor } from './index';
+import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, ATTEMPT_ID, PROJECT_ID, ROUND_ID, REQUEST_ID, fixtureId, resetLifecycle } from './index';
 import type { RoleId } from '@ap/mock-server';
 import type { CursorPage, DiscussionComment, IssueActivityPage, RequestDetail, RoundDetail, ValidationIssueDetail, ValidationIssueRow } from '../endpoints';
 
@@ -125,21 +125,27 @@ describe('merged issue activity', () => {
   });
 
   it('stores the rich comment and exposes derived plain text to legacy thread callers', () => {
-    const extract = vi.fn(() => 'Synthetic bold comment');
-    setIssueMockTextExtractor(extract);
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Synthetic bold comment', marks: [{ type: 'bold' }] }] }] };
     const input = { issueId, bodyRichContent: doc };
     expect(action('validationIssueComment').validate?.({ ...input, body: 'ambiguous' }))
       .toEqual([{ path: ['bodyRichContent'], code: 'mutually_exclusive' }]);
     expect(action('validationIssueComment').validate?.(input)).toEqual([]);
     write('validationIssueComment', input);
-    expect(extract).toHaveBeenCalledWith(doc);
     const activity = read('validationIssueActivity', { issueId, categories: ['comment'] }) as IssueActivityPage;
     expect(activity.rows.at(-1)).toMatchObject({ kind: 'comment', body: 'Synthetic bold comment', bodyRichContent: doc });
     const thread = read('validationIssueThread', { issueId }) as CursorPage<DiscussionComment>;
     expect(thread.rows.at(-1)).toMatchObject({ body: 'Synthetic bold comment' });
     expect(thread.rows.at(-1)).not.toHaveProperty('bodyRichContent');
     expect(JSON.stringify(read('roundDiscussion', { roundId: ROUND_ID }))).not.toContain('Synthetic bold comment');
+  });
+
+  it('C3 rejects a rich comment the server refuses (a mention on the comment surface) and stores nothing', () => {
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Synthetic note ' }, { type: 'mention', attrs: { id: fixtureId(41), label: 'Synthetic actor' } }] }] };
+    const input = { issueId, bodyRichContent: doc };
+    const before = (read('validationIssueActivity', { issueId, categories: ['comment'] }) as IssueActivityPage).rows.length;
+    expect(action('validationIssueComment').validate?.(input)).toEqual([{ path: ['bodyRichContent'], code: 'disallowed_node' }]);
+    expect(() => write('validationIssueComment', input)).toThrow();
+    expect((read('validationIssueActivity', { issueId, categories: ['comment'] }) as IssueActivityPage).rows).toHaveLength(before);
   });
 
   function registerCaseFixture() {

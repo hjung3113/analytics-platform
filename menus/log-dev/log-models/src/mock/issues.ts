@@ -2,7 +2,7 @@
  * Synthetic human validation records (#1808): the server's wire shapes (cursor pages without totals, ids only,
  * reference-only evidence) for the mock app. Nothing here touches rule results, verdicts, opinions or the Gate.
  */
-import { COMMENT_BODY_MAX, type FieldError } from '@ap/contracts';
+import { COMMENT_BODY_MAX, normalizeCommentDocument, type FieldError } from '@ap/contracts';
 import { MockActionInvalid, MockRequestError } from '@ap/mock-server';
 import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, RuleResult, ValidationIssueRow } from '../endpoints';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type TipTapDoc, type ValidationIssueDetail } from '../endpoints';
@@ -13,12 +13,6 @@ type Issue = Omit<ValidationIssueDetail, 'occurrences'>;
 /** Stored evidence keeps its insert time so a page can apply the snapshot cutoff, as the server does; it is stripped on output. */
 type StoredOccurrence = Omit<IssueOccurrence, 'evidence'> & { issueId: string; evidence: (IssueOccurrence['evidence'][number] & { createdAt: string })[] };
 type Comment = DiscussionComment & { target: string; bodyRichContent?: TipTapDoc };
-let richText: ((doc: TipTapDoc) => string) | undefined;
-export function setIssueMockTextExtractor(extract: (doc: TipTapDoc) => string) { richText = extract; }
-function extractText(doc: TipTapDoc): string {
-  if (!richText) throw new Error('Issue mock needs a rich text extractor');
-  return richText(doc);
-}
 const issueDefaults = (displayNo: number): Pick<Issue, 'displayNo' | 'state' | 'assigneeActorId' | 'stateVersion' | 'lastTransition' | 'allowedTransitions'> =>
   ({ displayNo, state: 'reported', assigneeActorId: null, stateVersion: '0', lastTransition: null, allowedTransitions: [] });
 /** COPY of `VALIDATION_ISSUE_LIMITS` (`@ap/feature-shared`; `evidence` = `evidencePerOccurrence`): menus may not import feature packages. Pinned by `packages/feature/shared/src/__tests__/validation-issue-limits.test.ts`. */
@@ -153,9 +147,9 @@ export function validateIssueAction(name: string, input: Params): FieldError[] {
   if (name === 'validationIssueRegister') return [...prose(input, 'title', LIMIT.title, true), ...prose(input, 'body', LIMIT.body, true), ...['expected', 'actual', 'repro'].flatMap(k => prose(input, k, LIMIT.body, false))];
   if (name === 'validationIssueComment' && Object.hasOwn(input, 'bodyRichContent')) {
     if (Object.hasOwn(input, 'body')) return [field('bodyRichContent', 'mutually_exclusive')];
-    const doc = input.bodyRichContent as TipTapDoc | null;
-    if (doc?.type !== 'doc' || !Array.isArray(doc.content)) return [field('bodyRichContent', 'disallowed_node')];
-    return prose({ body: extractText(doc) }, 'body', COMMENT_BODY_MAX, true);
+    // The server's own check (`@ap/contracts`): surface `comment` nodes and marks, safe text, plain-text length.
+    const result = normalizeCommentDocument(input.bodyRichContent);
+    return result.ok ? [] : [field(result.field, result.code)];
   }
   if (name === 'validationIssueComment' || name === 'roundDiscussionComment') return prose(input, 'body', COMMENT_BODY_MAX, true);
   if (name === 'validationIssueCorrect') return [...(['title', 'body', 'expected', 'actual', 'repro'].includes(String(input.field)) ? [] : [field('field', 'malformed')]), ...prose(input, 'body', input.field === 'title' ? LIMIT.title : LIMIT.body, input.field === 'title' || input.field === 'body')];
@@ -198,9 +192,10 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
   if (name === 'validationIssueComment') {
     const errors = validateIssueAction(name, input);
     if (errors.length) throw new MockActionInvalid(errors);
-    const doc = input.bodyRichContent as TipTapDoc | undefined;
+    const rich = Object.hasOwn(input, 'bodyRichContent') ? normalizeCommentDocument(input.bodyRichContent) : undefined;
+    if (rich && !rich.ok) throw new MockActionInvalid([field(rich.field, rich.code)]);
     const c: Comment = { id: crypto.randomUUID(), target: `issue:${issue.id}`, authorActorId: actor,
-      body: doc ? extractText(doc) : text('body') ?? '', ...(doc ? { bodyRichContent: structuredClone(doc) } : {}),
+      body: rich ? rich.body : text('body') ?? '', ...(rich ? { bodyRichContent: rich.bodyRichContent as TipTapDoc } : {}),
       correctsCommentId: (input.correctsCommentId as string | undefined) ?? null, createdAt: now() };
     store.comments.push(c);
     return { data: { id: c.id, issueId: issue.id }, version: null };
