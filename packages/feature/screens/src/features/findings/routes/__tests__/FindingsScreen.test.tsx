@@ -200,7 +200,7 @@ afterEach(() => {
 // Every list denial card names the screen as the role card does (#2752).
 function expectAllFindingsCardTitle() {
   expect(screen.getByRole('heading', { name: '전체 Finding' })).toBeInTheDocument();
-  expect(screen.queryByRole('heading', { name: 'Findings' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Finding' })).toBeNull();
 }
 
 describe('FindingsScreen under a host seam', () => {
@@ -484,7 +484,7 @@ describe('FindingsScreen under a host seam', () => {
     mount({ managedSystem: MS }, options);
     await screen.findByText('결제 실패 반복');
     expect(screen.queryByRole('link', { name: '권한 요청' })).toBeNull();
-    expect(shell.props.at(-1)?.toolbar).toMatchObject({ title: 'Findings' });
+    expect(shell.props.at(-1)?.toolbar).toMatchObject({ title: 'Finding' });
   });
 
   it.each(['next page', 'first-page refetch'] as const)(
@@ -503,7 +503,7 @@ describe('FindingsScreen under a host seam', () => {
       const refetch = () => client.refetchQueries({ queryKey: ['findings', 'pages'] });
       await screen.findByText('결제 실패 반복');
       const loadMore = screen.getByRole('button', { name: '더 불러오기' });
-      expect(shell.props.at(-1)?.toolbar).toMatchObject({ title: 'Findings' });
+      expect(shell.props.at(-1)?.toolbar).toMatchObject({ title: 'Finding' });
 
       deny = true;
       if (deniedRead === 'next page') {
@@ -522,7 +522,7 @@ describe('FindingsScreen under a host seam', () => {
       deny = false;
       await act(refetch);
       expect(await screen.findByText('결제 실패 반복')).toBeInTheDocument();
-      expect(shell.props.at(-1)?.toolbar).toMatchObject({ title: 'Findings' });
+      expect(shell.props.at(-1)?.toolbar).toMatchObject({ title: 'Finding' });
       expect(screen.getByRole('button', { name: '더 불러오기' })).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: '전체 Finding' })).not.toBeInTheDocument();
     },
@@ -546,7 +546,7 @@ describe('FindingsScreen under a host seam', () => {
     await userEvent.click(await screen.findByRole('button', { name: '더 불러오기' }));
     const retry = await screen.findByRole('button', { name: '다시 시도' }, { timeout: 5000 });
     expect(screen.getByText('결제 실패 반복')).toBeInTheDocument();
-    expect(shell.props.at(-1)?.toolbar).toMatchObject({ title: 'Findings' });
+    expect(shell.props.at(-1)?.toolbar).toMatchObject({ title: 'Finding' });
     expect(screen.queryByTestId('finding-list-error')).not.toBeInTheDocument();
 
     fail = false;

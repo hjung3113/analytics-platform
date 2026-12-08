@@ -2,6 +2,7 @@
 // States: loading skeleton → not-found → permission-blocked → error → full detail.
 // `FindingDetailPanel` frames the same parts; the platform bridge draws them in its own drawer.
 
+import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
 import type { DetailParts, DetailPartsOptions } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
@@ -24,7 +25,7 @@ export type FindingDetailParts = DetailParts & { view: FindingDetailView };
 
 export interface UseFindingDetailPartsArgs extends DetailPartsOptions {
   findingId: string;
-  /** What the not-found body's `Findings 목록으로` button does: the host decides where "back" is. */
+  /** What the not-found body's `Finding 목록으로` button does: the host decides where "back" is. */
   onClose: () => void;
 }
 
@@ -67,7 +68,7 @@ function FindingNotFound({ onClose }: { onClose: () => void }): React.ReactEleme
       body="해당 Finding은 삭제되었거나 접근 권한이 없습니다."
       action={
         <Button variant="outline" size="sm" onClick={onClose}>
-          Findings 목록으로
+          {GLOSSARY.backToFindingList}
         </Button>
       }
       padding="wide"

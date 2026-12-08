@@ -376,7 +376,7 @@ function FindingsListShell({
               onCommit={commit}
             />
           ),
-          title: 'Findings',
+          title: GLOSSARY.finding,
           subtitle: 'VOC 근거에서 실행 후보로 승격된 Finding을 검토합니다.',
         },
       } : {})}
@@ -534,8 +534,8 @@ function FindingsListBody({
       {!isReadDenied ? (
         <div className="border-b border-border-subtle px-5 py-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-              Finding 목록
+            <h3 className="text-xs font-semibold text-text-muted">
+              {GLOSSARY.findingList}
             </h3>
             {isSuccess && !isPending && !isError && total !== undefined ? (
               <span className="text-xs text-text-muted">{formatCount(total)}</span>

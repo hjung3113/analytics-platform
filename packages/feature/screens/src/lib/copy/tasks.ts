@@ -8,7 +8,7 @@ export const MILESTONE_CREATE_COPY = {
   systemUnavailable: '선택한 시스템을 사용할 수 없습니다. 다시 선택해 주세요.',
   startDateRequired: '시작일을 선택해 주세요.',
   targetDateRequired: '목표일을 선택해 주세요.',
-  submitting: 'Milestone을 만드는 중입니다.',
+  submitting: '마일스톤을 만드는 중입니다.',
 } as const;
 
 export const RESPONSIBILITY_COPY = {

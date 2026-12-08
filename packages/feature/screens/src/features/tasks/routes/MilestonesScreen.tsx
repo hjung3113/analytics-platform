@@ -353,7 +353,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
         }}
       >
         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-        Milestone 생성
+        {GLOSSARY.milestoneCreate}
       </Button>
     </HostPrimaryAction>
   );
@@ -389,11 +389,11 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                       aria-hidden="true"
                     />
                     <Input
-                      aria-label="Milestone 검색"
+                      aria-label={GLOSSARY.milestoneSearch}
                       inputSize="toolbar"
                       value={search}
                       onChange={(event) => setSearch(event.target.value)}
-                      placeholder="Milestone 검색…"
+                      placeholder={GLOSSARY.milestoneSearchPlaceholder}
                       className={
                         // eslint-disable-next-line shadcn/no-restyle -- 32px left padding reserves the overlaid search icon and truncates long queries
                         'w-full truncate pl-8'
@@ -431,7 +431,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
 
             <div className="min-h-0 flex-1 overflow-y-auto">
               {listQuery.isLoading || (primaryEmpty && scopedPermission.state === 'checking') ? (
-                <div className="p-4 text-sm text-text-muted">Milestones 불러오는 중…</div>
+                <div className="p-4 text-sm text-text-muted">{GLOSSARY.milestoneListLoading}</div>
               ) : denied ? (
                 <ScopedListDenialCard
                   {...cardProps}

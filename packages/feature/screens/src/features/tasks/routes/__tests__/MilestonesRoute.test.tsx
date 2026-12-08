@@ -196,7 +196,7 @@ describe('MilestonesRoute list (#514 B2c)', () => {
     vi.mocked(listMilestones).mockClear();
     navigateMock.mockClear();
 
-    const search = screen.getByRole('textbox', { name: 'Milestone 검색' });
+    const search = screen.getByRole('textbox', { name: '마일스톤 검색' });
     expect(search).toHaveAttribute('data-size', 'toolbar');
     await userEvent.type(search, 'SSO');
 
@@ -406,7 +406,7 @@ describe('MilestonesRoute list (#514 B2c)', () => {
     const summary = screen.getByTestId('milestones-summary');
     expect(within(summary).getByText('진행 중 Task')).toBeInTheDocument();
     expect(within(summary).queryByText('Evidence 연결')).not.toBeInTheDocument();
-    expect(within(summary).queryByText('Milestones')).not.toBeInTheDocument();
+    expect(within(summary).queryByText('마일스톤')).not.toBeInTheDocument();
     expect(within(summary).queryByText('릴리스됨')).not.toBeInTheDocument();
     expect(within(summary).queryByTestId('milestone-summary-total')).not.toBeInTheDocument();
     expect(within(summary).queryByTestId('milestone-summary-released')).not.toBeInTheDocument();
@@ -764,11 +764,11 @@ describe('MilestonesRoute list states (#609)', () => {
       );
 
       if (state === 'filtered' || state === 'counts-failed') {
-        await user.type(screen.getByRole('textbox', { name: 'Milestone 검색' }), 'SSO');
+        await user.type(screen.getByRole('textbox', { name: '마일스톤 검색' }), 'SSO');
         expect(screen.getByText('선택한 조건: 릴리스됨 · 검색: SSO')).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: '필터 초기화' }));
         await screen.findByText('MLS-1021');
-        expect(screen.getByRole('textbox', { name: 'Milestone 검색' })).toHaveValue('');
+        expect(screen.getByRole('textbox', { name: '마일스톤 검색' })).toHaveValue('');
         expect(
           vi
             .mocked(listMilestones)

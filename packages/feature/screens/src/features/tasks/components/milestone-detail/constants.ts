@@ -5,7 +5,7 @@ import type { PanelSection } from '@ap/ui';
 // FO ADR-0057 A2 amendment localizes Korean navigation; Timeline stays Slice C.
 export const SECTIONS: PanelSection[] = [
   { id: 'overview', label: '요약' },
-  { id: 'tasks', label: 'Tasks' },
+  { id: 'tasks', label: GLOSSARY.task },
   { id: 'evidence', label: '근거' },
   { id: 'activity', label: '이력' },
 ];

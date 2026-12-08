@@ -243,7 +243,7 @@ describe('useFindingDetailParts', () => {
     const { seam } = makeSeam(true);
     renderIn(seam, <Harness findingId={FINDING_ID} onClose={onClose} />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Findings 목록으로' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Finding 목록으로' }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -368,7 +368,7 @@ describe('useFindingDetailParts', () => {
     const { seam, calls } = makeSeam(true);
     renderIn(seam, <FindingDetailPanel findingId={FINDING_ID} />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Findings 목록으로' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Finding 목록으로' }));
 
     expect(calls.navigate).toHaveBeenCalledWith('/findings');
   });

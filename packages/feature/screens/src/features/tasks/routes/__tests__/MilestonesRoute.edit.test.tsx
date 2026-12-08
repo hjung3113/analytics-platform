@@ -258,7 +258,7 @@ async function fillCreateForm(managedSystemId: string): Promise<void> {
   fireEvent.change(screen.getByLabelText('제목'), {
     target: { value: 'Launch review hardening' },
   });
-  fireEvent.change(screen.getByLabelText('이 Milestone의 목적'), {
+  fireEvent.change(screen.getByLabelText('이 마일스톤의 목적'), {
     target: { value: '출시 리뷰 전 필수 정리 항목입니다.' },
   });
   fireEvent.change(screen.getByLabelText('시작일'), { target: { value: '2026-08-01' } });
@@ -291,7 +291,7 @@ describe('MilestonesRoute create (#514 B2e)', () => {
     renderWithClient(<MilestonesRoute />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
     await fillCreateForm(IDS.msPowerBi);
     fireEvent.click(screen.getByRole('button', { name: '생성' }));
@@ -318,7 +318,7 @@ describe('MilestonesRoute create (#514 B2e)', () => {
     renderWithClient(<MilestonesRoute />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '크게 보기' }));
     expect(screen.getByRole('button', { name: '원래 크기로' })).toHaveAttribute(
@@ -343,7 +343,7 @@ describe('MilestonesRoute create (#514 B2e)', () => {
     renderWithClient(<MilestonesRoute managedSystem={IDS.msPowerBi} />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
     await fillCreateForm(IDS.msPowerBi);
     fireEvent.click(screen.getByRole('button', { name: '생성' }));
@@ -441,7 +441,7 @@ describe('MilestonesRoute fixup (#514 B2e)', () => {
     renderWithClient(<MilestonesRoute managedSystem={IDS.msPowerBi} />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
 
     // Selecting an existing row while create is open hands the slot over.
@@ -463,7 +463,7 @@ describe('MilestonesRoute fixup (#514 B2e)', () => {
     // Dirty create form: decline keeps the panel and draft, confirm discards.
     renderWithClient(<MilestonesRoute />);
     await screen.findByText('MLS-1021');
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('제목'), { target: { value: 'Draft to discard' } });
 
@@ -672,7 +672,7 @@ describe('MilestonesRoute status (#514 B2e-status)', () => {
 describe('MilestonesRoute create retry (Astra finding 3)', () => {
   function openCreateForm(): Promise<void> {
     return (async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+      fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
       await screen.findByTestId('milestone-create-panel');
       await fillCreateForm(IDS.msPowerBi);
     })();
@@ -747,7 +747,7 @@ describe('MilestonesRoute create options (Astra finding 4)', () => {
     renderWithClient(<MilestonesRoute />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
 
     expect(await readOptionNames('시스템')).toEqual(['선택…', 'Power BI', 'ERP']);
@@ -767,7 +767,7 @@ describe('MilestonesRoute create options (Astra finding 4)', () => {
     renderWithClient(<MilestonesRoute />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
 
     const areaSelect = screen.getByRole('combobox', { name: '분석 영역' });
@@ -797,7 +797,7 @@ describe('MilestonesRoute create owner options (Opus P3-2)', () => {
     // lookup resolves her avatar initial even though she is not selectable.
     expect(screen.getByText('박')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
 
     expect(await readOptionNames('담당자')).toEqual(['—', '김지원']);
@@ -814,7 +814,7 @@ describe('MilestonesRoute create cancel sync (Opus P3-3)', () => {
     const { view, queryClient } = renderWithClient(<MilestonesRoute />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('제목'), { target: { value: 'Draft to keep' } });
 
@@ -853,14 +853,14 @@ describe('MilestonesRoute create archived deep-link default (F4 followup)', () =
     renderWithClient(<MilestonesRoute managedSystem={IDS_F4.msArchived} />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
 
     // Every other field is filled; the hidden archived default stays untouched.
     fireEvent.change(screen.getByLabelText('제목'), {
       target: { value: 'Launch review hardening' },
     });
-    fireEvent.change(screen.getByLabelText('이 Milestone의 목적'), {
+    fireEvent.change(screen.getByLabelText('이 마일스톤의 목적'), {
       target: { value: '출시 리뷰 전 필수 정리 항목입니다.' },
     });
     fireEvent.change(screen.getByLabelText('시작일'), { target: { value: '2026-08-01' } });
@@ -885,13 +885,13 @@ describe('MilestonesRoute create archived deep-link default (F4 followup)', () =
     renderWithClient(<MilestonesRoute managedSystem={IDS.msPowerBi} />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('제목'), {
       target: { value: 'Launch review hardening' },
     });
-    fireEvent.change(screen.getByLabelText('이 Milestone의 목적'), {
+    fireEvent.change(screen.getByLabelText('이 마일스톤의 목적'), {
       target: { value: '출시 리뷰 전 필수 정리 항목입니다.' },
     });
     fireEvent.change(screen.getByLabelText('시작일'), { target: { value: '2026-08-01' } });
@@ -1241,14 +1241,14 @@ describe('MilestonesRoute title-dirty guard (R3)', () => {
     mockTwoRecords();
     await openDirtyTitleEditor();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByText('변경사항이 저장되지 않았습니다')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
     expect(screen.getByRole('heading', { name: 'SSO Stabilization' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '제목' })).toHaveValue('SSO draft');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     fireEvent.click(await screen.findByRole('button', { name: '이동' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
     // The detail editor is replaced by a fresh create form: the discarded
@@ -1323,7 +1323,7 @@ describe('MilestonesRoute title-dirty guard (R3)', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '제목' }), {
       target: { value: 'B draft' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByText('변경사항이 저장되지 않았습니다')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
     expect(screen.getByRole('textbox', { name: '제목' })).toHaveValue('B draft');
@@ -1395,7 +1395,7 @@ describe('MilestonesRoute create session (R5)', () => {
     renderWithClient(<MilestonesRoute />);
     await screen.findByText('MLS-1021');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
     await fillCreateForm(IDS.msPowerBi);
     fireEvent.click(screen.getByRole('button', { name: '생성' }));
@@ -1403,7 +1403,7 @@ describe('MilestonesRoute create session (R5)', () => {
 
     for (const label of [
       '제목',
-      '이 Milestone의 목적',
+      '이 마일스톤의 목적',
       '시스템',
       '분석 영역',
       '담당자',
@@ -1431,7 +1431,7 @@ describe('MilestonesRoute create session (R5)', () => {
     await screen.findByText('MLS-1021');
 
     // Session A: fill and submit; the response stays pending.
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
     await fillCreateForm(IDS.msPowerBi);
     fireEvent.click(screen.getByRole('button', { name: '생성' }));
@@ -1442,7 +1442,7 @@ describe('MilestonesRoute create session (R5)', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('milestone-create-panel')).not.toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
 
     // A completes: flush the resolution through React and require ACTUAL
@@ -1514,7 +1514,7 @@ describe('MilestonesRoute tab switch draft preservation (R6)', () => {
 
   async function openDirtyDraft(viaCreate: boolean): Promise<void> {
     if (viaCreate) {
-      fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+      fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
       await screen.findByTestId('milestone-create-panel');
       fireEvent.change(screen.getByLabelText('제목'), {
         target: { value: 'Draft while switching' },
@@ -1612,7 +1612,7 @@ describe('MilestonesRoute tab switch draft preservation (R6)', () => {
       await user.click(screen.getByRole('tab', { name: /^계획 중/ }));
 
       // During the tab refetch the shell and the draft are intact.
-      expect(await screen.findByText('Milestones 불러오는 중…')).toBeInTheDocument();
+      expect(await screen.findByText('마일스톤 불러오는 중…')).toBeInTheDocument();
       expectDraftIntact(viaCreate);
 
       resolveTab({ items: [PLANNING_ROW] });
@@ -1627,7 +1627,7 @@ describe('MilestonesRoute tab switch draft preservation (R6)', () => {
     renderWithClient(<MilestonesRoute selectedParam={IDS.sso} />);
     const heading = await screen.findByRole('heading', { name: SSO_ROW.title });
     await userEvent.click(await screen.findByRole('tab', { name: /^계획 중/ }));
-    await screen.findByText('Milestones 불러오는 중…');
+    await screen.findByText('마일스톤 불러오는 중…');
     rejectTab(new ApiError(403, { code: 'permission.denied', message: 'finding.manage required' }));
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({
       to: '/tasks', search: { view: 'milestones' },
@@ -1652,7 +1652,7 @@ describe('MilestonesRoute tab switch draft preservation (R6)', () => {
     await openDirtyDraft(viaCreate);
 
     await user.click(screen.getByRole('tab', { name: /^계획 중/ }));
-    await screen.findByText('Milestones 불러오는 중…');
+    await screen.findByText('마일스톤 불러오는 중…');
     expectDraftIntact(viaCreate);
 
     rejectTab(new ApiError(403, { code: 'permission.denied', message: 'finding.manage required' }));

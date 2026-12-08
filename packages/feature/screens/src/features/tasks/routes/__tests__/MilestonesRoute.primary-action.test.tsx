@@ -1,4 +1,4 @@
-// #1291 B2 — Milestone 생성 is drawn in the host head when the host offers one and still opens the create block from there.
+// #1291 B2 — 마일스톤 생성 is drawn in the host head when the host offers one and still opens the create block from there.
 import { listMilestones } from '../../../../lib/api/milestones';
 import { ApiError } from '../../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
@@ -32,14 +32,14 @@ const seam: HostSeam = {
   useSearch: () => ({ view: 'milestones' }),
   useTitle: () => {},
 };
-const CREATE = { name: 'Milestone 생성' };
+const CREATE = { name: '마일스톤 생성' };
 const screenOf = () => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MilestonesScreen renderDetail={(parts) => <section data-testid="detail">{parts.title}</section>} />
   </QueryClientProvider>
 );
 
-describe('MilestonesScreen Milestone 생성 placement', () => {
+describe('MilestonesScreen 마일스톤 생성 placement', () => {
   beforeEach(() => {
     vi.mocked(listMilestones).mockReset().mockResolvedValue({ items: [] });
   });
@@ -60,7 +60,7 @@ describe('MilestonesScreen Milestone 생성 placement', () => {
     expect(screen.getAllByRole('button', CREATE)).toHaveLength(1);
   });
 
-  it('hides Milestone 생성 and the list toolbar on 403', async () => {
+  it('hides 마일스톤 생성 and the list toolbar on 403', async () => {
     vi.mocked(listMilestones).mockRejectedValue(
       new ApiError(403, { code: 'permission.denied', message: 'finding.manage required' }),
     );
@@ -73,7 +73,7 @@ describe('MilestonesScreen Milestone 생성 placement', () => {
     expect(screen.queryByTestId('milestones-summary')).not.toBeInTheDocument();
   });
 
-  it('moves focus from Milestone 생성 to the denial card when a deferred 403 settles', async () => {
+  it('moves focus from 마일스톤 생성 to the denial card when a deferred 403 settles', async () => {
     const rejectors: Array<(error: unknown) => void> = [];
     vi.mocked(listMilestones).mockImplementation(
       () =>
@@ -84,7 +84,7 @@ describe('MilestonesScreen Milestone 생성 placement', () => {
     render(<HeadTargetHost base={seam}>{screenOf()}</HeadTargetHost>);
     const head = within(screen.getByTestId('host-head'));
     const button = await head.findByRole('button', CREATE);
-    expect(screen.getByText('Milestones 불러오는 중…')).toBeInTheDocument();
+    expect(screen.getByText('마일스톤 불러오는 중…')).toBeInTheDocument();
     button.focus();
     expect(button).toHaveFocus();
 
@@ -101,7 +101,7 @@ describe('MilestonesScreen Milestone 생성 placement', () => {
     ['a generic list error', 'Milestone 목록을 불러오지 못했습니다', new ApiError(500, {
       code: 'internal.unexpected', message: 'list unavailable',
     })],
-  ] as const)('keeps Milestone 생성 in the host head on %s', async (_state, message, error) => {
+  ] as const)('keeps 마일스톤 생성 in the host head on %s', async (_state, message, error) => {
     if (error) vi.mocked(listMilestones).mockRejectedValue(error);
     render(<HeadTargetHost base={seam}>{screenOf()}</HeadTargetHost>);
     await screen.findByText(message);

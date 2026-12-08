@@ -166,7 +166,7 @@ describe('MilestonesScreen under a host seam (#763 m)', () => {
     const user = userEvent.setup();
     render(<Harness search={BASE} />);
     await screen.findByText('MLS-1021');
-    await user.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+    await user.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     await waitFor(() => expect(parts?.kind).toBe('create'));
     await user.type(await screen.findByRole('textbox', { name: '제목' }), 'Draft');
     fireEvent.click(screen.getByText('MLS-1021').closest('[role="button"]') as HTMLElement);
@@ -235,10 +235,10 @@ describe('MilestonesScreen under a host seam (#763 m)', () => {
     const reason = await screen.findByText(PERMISSION_BLOCKED_REASONS.milestoneList);
     expect(reason.closest('[data-state="denied"]')).toBeInTheDocument();
     expect(document.querySelector('[data-list-toolbar]')).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Milestone 검색…')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('마일스톤 검색…')).not.toBeInTheDocument();
     expect(screen.queryAllByRole('tab')).toHaveLength(0);
     expect(screen.queryByRole('button', { name: '필터' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Milestone 생성' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '마일스톤 생성' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('milestones-summary')).not.toBeInTheDocument();
   });
 
@@ -249,7 +249,7 @@ describe('MilestonesScreen under a host seam (#763 m)', () => {
     render(<Harness search={BASE} />);
     expect(await screen.findByText('Milestone 목록을 불러오지 못했습니다')).toBeInTheDocument();
     expect(document.querySelector('[data-list-toolbar]')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Milestone 검색…')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('마일스톤 검색…')).toBeInTheDocument();
     expect(screen.getByTestId('milestones-summary')).toBeInTheDocument();
   });
 });
