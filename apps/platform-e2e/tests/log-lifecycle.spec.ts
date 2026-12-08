@@ -177,10 +177,12 @@ test.describe('detail drawer keeps the reader’s place through a re-read (#3809
     expect(before).toBeGreaterThan(0);
     await properties.locator('form').getByRole('button', { name: '기각' }).click();
     await expect(drawer.locator('[data-detail-region="activity"]')).toContainText('합성 재현 안 됨');
-    const after = await body.evaluate(element => ({ top: element.scrollTop, max: element.scrollHeight - element.clientHeight }));
     // Back at the place, clamped to the room the new content has (without the option the loading's clamp leaves it at 0).
-    expect(Math.abs(after.top - Math.min(before, after.max))).toBeLessThanOrEqual(1);
-    expect(after.top).toBeGreaterThan(0);
+    // Polled: the keeper writes on the frame after the content lands, so one read right after the text can be a frame early.
+    await expect.poll(() => body.evaluate((element, place) => {
+      const max = element.scrollHeight - element.clientHeight;
+      return element.scrollTop > 0 && Math.abs(element.scrollTop - Math.min(place, max)) <= 1;
+    }, before)).toBe(true);
     await evidence(page, testInfo, 'issue-reread-keeps-place');
   });
 });
