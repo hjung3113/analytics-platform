@@ -218,12 +218,12 @@ export const CAPABILITY_META: Readonly<Record<Capability, CapabilityMeta>> = {
  * request carries no system; `optional`: one system or the whole workspace; `required`: exactly one system. The server's
  * supported-scope policy and the permission request screen both read this one declaration, so a new capability cannot
  * be added without stating its scope (a hand copy on the screen once missed three and every such request was refused).
- * `scope.read` and `saved_view.approve` are never requested with a system (the policy returns no candidate for them).
+ * `scope.read` (a Site·공정 target, ADR-0154) and `saved_view.approve` (a direct space grant) never name a Managed System,
+ * so they are not in the table: `managedSystemScopeOf` answers `null` for them and the policy offers no candidate.
  */
 export type ManagedSystemScope = 'none' | 'optional' | 'required';
-export const CAPABILITY_MANAGED_SYSTEM_SCOPE: Readonly<Record<Capability, ManagedSystemScope>> = {
-  'scope.read': 'none',
-  'saved_view.approve': 'none',
+export type ManagedSystemScopedCapability = Exclude<Capability, 'scope.read' | 'saved_view.approve'>;
+export const CAPABILITY_MANAGED_SYSTEM_SCOPE: Readonly<Record<ManagedSystemScopedCapability, ManagedSystemScope>> = {
   'workspace.read': 'none',
   'workspace.admin': 'none',
   'voc.triage': 'required',
@@ -268,6 +268,20 @@ export const CAPABILITY_MANAGED_SYSTEM_SCOPE: Readonly<Record<Capability, Manage
   'eqv.mapping.publish': 'none',
   'eqv.window.import': 'none',
 };
+
+/** The Managed System scope of a platform capability, or `null` for the two that are never requested or granted with one. */
+export function managedSystemScopeOf(capability: Capability): ManagedSystemScope | null {
+  return capability === 'scope.read' || capability === 'saved_view.approve' ? null : CAPABILITY_MANAGED_SYSTEM_SCOPE[capability];
+}
+
+/**
+ * Whether a person may ask for the capability through an ordinary permission request (#3837). The server refuses the
+ * rest and the request screen does not offer them: `workspace.admin` comes only through the approval path, `scope.read`
+ * through a Site·공정 target request (ADR-0154) and `saved_view.approve` only as a direct space grant.
+ */
+export function isOrdinarilyRequestable(capability: Capability): boolean {
+  return capability !== 'workspace.admin' && capability !== 'scope.read' && capability !== 'saved_view.approve';
+}
 
 export function isCapability(value: string): value is Capability {
   return (CAPABILITIES as readonly string[]).includes(value);

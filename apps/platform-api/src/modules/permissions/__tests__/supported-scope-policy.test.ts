@@ -1,8 +1,8 @@
-import type { Capability } from '@ap/feature-shared';
+import { type Capability, isOrdinarilyRequestable } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
 
 import type { Tx } from '../../../db/tx.js';
-import { isOrdinarilyRequestable, validateSupportedScope } from '../supported-scope-policy.js';
+import { validateSupportedScope } from '../supported-scope-policy.js';
 
 describe('isOrdinarilyRequestable', () => {
   it.each([

@@ -249,9 +249,11 @@ retains history, frees open uniqueness, and writes no grant/deny/domain action.
 
 Which Managed System a request, approval or direct grant of a platform capability names is declared once, in
 `@ap/feature-shared` `CAPABILITY_MANAGED_SYSTEM_SCOPE` (`none`: workspace-wide only, no system; `optional`: one system
-or the whole workspace; `required`: exactly one system). The supported-scope policy (`supportedScopeCandidates`) and the
-permission request screen both read it, so the screen never asks for a system the server would refuse (#3837). Declared
-capabilities stay workspace-wide (ADR-0157 decision 5).
+or the whole workspace; `required`: exactly one system). `scope.read` and `saved_view.approve` never name a system and
+are not in it. Which platform capabilities an ordinary request may name is declared beside it (`isOrdinarilyRequestable`:
+all but `workspace.admin`, `scope.read` and `saved_view.approve`). The supported-scope policy (`supportedScopeCandidates`,
+`validateSupportedScope`) and the permission request screen read both, so the screen never offers a capability or asks for
+a system the server would refuse (#3837). Declared capabilities stay workspace-wide (ADR-0157 decision 5).
 
 Permission requests may originate from blocked linked objects, blocked
 `next_actions`, or explicit Admin request flows. Requests created from blocked

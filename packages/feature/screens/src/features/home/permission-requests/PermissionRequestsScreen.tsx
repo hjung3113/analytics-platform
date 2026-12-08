@@ -46,7 +46,6 @@ import { managedSystemLabels } from '../../../lib/format/managed-system-label';
 import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
 import {
   CAPABILITIES,
-  CAPABILITY_MANAGED_SYSTEM_SCOPE,
   type MinePermissionRequestRow,
   OPEN_PERMISSION_REQUEST_STATUSES,
   PERMISSION_BATCH_MAX_ITEMS,
@@ -54,6 +53,9 @@ import {
   ROLE_LEVEL_VALUES,
   type RoleLevel,
   isCapability,
+  isOrdinarilyRequestable,
+  isTokenOnlyCapability,
+  managedSystemScopeOf,
 } from '@ap/feature-shared';
 import {
   Button,
@@ -71,13 +73,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
-// `workspace.admin` is never ordinarily requestable (supported-scope policy); `validation.catalog.report` is token-only
-// (a human session can never use it, so it is not offered); the server decides the rest.
-const REQUESTABLE_CAPABILITIES = CAPABILITIES.filter(
-  (c) => c !== 'scope.read' && c !== 'workspace.admin' && c !== 'validation.catalog.report',
-);
-// Which capabilities take a Managed System comes from the one declaration the server's supported-scope policy reads (#3837).
-const managedSystemScope = (capability: string) => (isCapability(capability) ? CAPABILITY_MANAGED_SYSTEM_SCOPE[capability] : 'none');
+// What may be requested and which capabilities take a Managed System come from the declarations the server's
+// supported-scope policy reads (#3837). A token-only capability is not offered: a human session can never use it.
+const REQUESTABLE_CAPABILITIES = CAPABILITIES.filter((c) => isOrdinarilyRequestable(c) && !isTokenOnlyCapability(c));
+const managedSystemScope = (capability: string) => (isCapability(capability) ? (managedSystemScopeOf(capability) ?? 'none') : 'none');
 const WORKSPACE_WIDE = '__workspace__';
 const REASON_MAX = 2000;
 const SKELETON_KEYS = ['skeleton-0', 'skeleton-1', 'skeleton-2'];

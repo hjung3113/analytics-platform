@@ -17,9 +17,10 @@ import {
   TOKEN_ONLY_SCOPES,
   isCapability,
   isDeclaredCapabilityId,
+  isOrdinarilyRequestable,
 } from '@ap/feature-shared';
 
-import { NOT_FOR_USER_ROLE, isOrdinarilyRequestable } from './supported-scope-policy.js';
+import { NOT_FOR_USER_ROLE } from './supported-scope-policy.js';
 
 /** A declared capability after the bundle defaults are applied (ADR-0157 decision 2). */
 export interface DeclaredCapability {

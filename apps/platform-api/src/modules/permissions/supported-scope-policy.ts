@@ -1,16 +1,11 @@
 import { managedScope, validateSiteScope, type GrantScope } from './site-scope-policy.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 // Permission owns the write policy; source object fields are provenance only.
-import { CAPABILITY_MANAGED_SYSTEM_SCOPE, type Capability, type CapabilityName, type PermissionScopeCandidate, isCapability } from '@ap/feature-shared';
+import { type Capability, type CapabilityName, type PermissionScopeCandidate, isCapability, managedSystemScopeOf } from '@ap/feature-shared';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY, UnknownCapabilityError } from './capability-registry.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { allManagedSystemIds } from '../managed-systems/read-projections.js';
-
-/** `workspace.admin` is granted only through the approval path, never requested ordinarily. */
-export function isOrdinarilyRequestable(capability: Capability): boolean {
-  return capability !== 'workspace.admin' && capability !== 'scope.read' && capability !== 'saved_view.approve';
-}
 
 /** ADR-0107: a User cannot receive these (request, approval, direct grant); Admin-only restrictions are judged below. */
 export const NOT_FOR_USER_ROLE: ReadonlySet<Capability> = new Set([
@@ -52,8 +47,8 @@ export async function supportedScopeCandidates(
   // whose `required` branch (one candidate per Managed System) is the open answer a declared name must never reach.
   if (capabilities.isDeclared(capability)) return [{ managed_system_id: null }];
   if (!isCapability(capability)) throw new UnknownCapabilityError(capability);
-  if (capability === 'scope.read' || capability === 'saved_view.approve') return [];
-  const scope = CAPABILITY_MANAGED_SYSTEM_SCOPE[capability];
+  const scope = managedSystemScopeOf(capability);
+  if (scope === null) return [];
   if (scope === 'none') return [{ managed_system_id: null }];
   const ids = await allManagedSystemIds(tx, workspaceId);
   return [
