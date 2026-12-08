@@ -2,7 +2,7 @@ import { itemBadgeMessages, itemMessages } from '../../messages';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowRight, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, RichCommentComposer, type ActivityStreamEntry } from '@ap/components';
+import { ActivityStream, RichCommentComposer, useCommentFieldErrorText, type ActivityStreamEntry } from '@ap/components';
 import { useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
@@ -82,7 +82,7 @@ function entryTitle(entry: ItemActivityEntry): Text {
 }
 
 /** Why a comment was refused, for everything but the body itself (`bodyFieldError`). */
-function sendError(result: ActionResult<ItemCommentResult>): Text {
+function itemError(result: ActionResult<ItemCommentResult>): Text {
   if (result.outcome === 'forbidden') return itemMessages.commentDenied;
   switch (result.fieldErrors.find(error => error.path[0] === 'id')?.code) {
     case 'archived': return itemMessages.commentArchived;
@@ -91,9 +91,15 @@ function sendError(result: ActionResult<ItemCommentResult>): Text {
   }
 }
 
-/** A refused comment body (`body` or `bodyRichContent`). Its wording per code belongs to the SDK, not to this menu. */
-const bodyFieldError = (result: ActionResult<ItemCommentResult>) =>
-  result.fieldErrors.find(error => error.path[0] === 'body' || error.path[0] === 'bodyRichContent');
+/** A refused comment body (`body` or `bodyRichContent`) is worded by the SDK (`useCommentFieldErrorText`); the other answers are this menu's. */
+function useSendErrorText() {
+  const { tx } = useI18n();
+  const fieldText = useCommentFieldErrorText();
+  return (result: ActionResult<ItemCommentResult>) => {
+    const body = result.fieldErrors.find(error => error.path[0] === 'body' || error.path[0] === 'bodyRichContent');
+    return body && result.outcome !== 'forbidden' ? fieldText(body.code) : tx(itemError(result));
+  };
+}
 
 type Retry = () => Promise<ActionResult<ItemCommentResult>>;
 
@@ -106,7 +112,8 @@ function ItemComposer({ itemId }: { itemId: string }) {
   const { toast } = usePlatform();
   const comment = useMenuAction(itemComment);
   const [uncertain, setUncertain] = useState<{ retry: Retry } | null>(null);
-  const [retryError, setRetryError] = useState<Text | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const sendError = useSendErrorText();
   // A confirmed retry clears the kept draft by remounting the composer.
   const [generation, setGeneration] = useState(0);
   const posted = () => toast(tx(itemMessages.commentPosted));
@@ -119,24 +126,21 @@ function ItemComposer({ itemId }: { itemId: string }) {
     const result = await comment.run({ id: itemId, bodyRichContent: doc as ItemCommentDoc });
     if (result.outcome === 'ok') { posted(); return 'ok'; }
     if (result.outcome === 'unknown' && result.retry) { setUncertain({ retry: result.retry }); return { error: tx(itemMessages.commentUnknown) }; }
-    // The one spot for body field errors: the SDK's `useCommentFieldErrorText()` (#3838) words `bodyError.code` here once it lands.
-    const bodyError = bodyFieldError(result);
-    if (bodyError) return { error: tx(itemMessages.commentError) };
-    return { error: tx(sendError(result)) };
+    return { error: sendError(result) };
   }
   async function retry(pending: { retry: Retry }) {
     const result = await pending.retry().catch(() => null);
     if (result?.outcome === 'ok') { setUncertain(null); setGeneration(n => n + 1); posted(); return; }
     if (result?.outcome === 'unknown') return;
     setUncertain(null);
-    setRetryError(result ? sendError(result) : itemMessages.commentError);
+    setRetryError(result ? sendError(result) : tx(itemMessages.commentError));
   }
 
   return <div className="grid gap-2">
     <RichCommentComposer key={generation} surface="comment" label={tx(itemMessages.commentEditor)} placeholder={tx(itemMessages.commentPlaceholder)}
       limit={ITEM_COMMENT_BODY_MAX} submitLabel={tx(itemMessages.postComment)} onSubmit={submit}
       disabled={lockReason !== undefined} disabledReason={lockReason && tx(lockReason)} />
-    {retryError && <p role="status" className="t-caption">{tx(retryError)}</p>}
+    {retryError && <p role="status" className="t-caption">{retryError}</p>}
     {uncertain && <Button type="button" variant="outline" size="sm" className="justify-self-start" disabled={comment.pending} onClick={() => { void retry(uncertain); }}>
       {tx(itemMessages.commentRetry)}
     </Button>}

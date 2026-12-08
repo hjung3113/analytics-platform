@@ -292,6 +292,18 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(entries()[0]!.textContent).toContain('같은 현상을 또 봤습니다');
   });
 
+  it.each([
+    ['bodyRichContent', 'secret_detected', '댓글에서 비밀 정보로 보이는 내용을 지워 주세요.'],
+    ['body', 'too_long', '댓글이 글자 수 제한을 넘었습니다.'],
+    ['bodyRichContent', 'unsupported_node', '지원하지 않는 서식 또는 값이 있습니다.'],
+  ])('a refused comment body (%s %s) is worded by the SDK field text', async (field, code, text) => {
+    mount();
+    await loaded();
+    nextError = { outcome: 'invalid', fieldErrors: [{ path: [field], code }] };
+    await comment('토큰 붙여넣음');
+    expect(await within(region('activity')).findByText(text, undefined, slow)).toBeTruthy();
+  });
+
   it('pages older activity in front of the first page, oldest first', async () => {
     const rec = recOf(ITEM)!;
     for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null });
