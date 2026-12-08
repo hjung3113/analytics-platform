@@ -24,6 +24,7 @@ const actionInput: Record<string, Record<string, unknown>> = {
   'logLifecycle.validationIssueLinkEvidence': { occurrenceId: ID, refs: [{ fileRef: 'synthetic.log', line: 1, fileSha256: 'b'.repeat(64) }] },
   'logLifecycle.roundDiscussionComment': { roundId: ID, body: 'Synthetic discussion' },
   'logLifecycle.validationIssueAttachFiles': { issueId: ID, attachmentIds: [ID] },
+  'logLifecycle.validationIssueDeleteFile': { issueId: ID, attachmentId: ID, reason: 'Synthetic reason' },
   'logLifecycle.validationIssueChangeState': { issueId: ID, toState: 'waived', reason: 'Synthetic reason', assigneeActorId: ID, basisCommentId: ID },
 };
 const readParams: Record<string, Record<string, unknown>> = {

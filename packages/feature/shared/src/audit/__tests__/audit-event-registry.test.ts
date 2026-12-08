@@ -188,6 +188,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'lifecycle.validation_issue.occurrence_linked',
   'lifecycle.validation_issue.evidence_linked',
   'lifecycle.validation_issue.files_attached',
+  'lifecycle.validation_issue.file_deleted',
   'lifecycle.validation_issue.commented',
   'lifecycle.validation_issue.field_corrected',
   'lifecycle.validation_issue.state_changed',

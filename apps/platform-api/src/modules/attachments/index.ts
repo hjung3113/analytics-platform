@@ -28,6 +28,7 @@ export {
 export type { DataFileIntakeResult } from './data-file-intake.js';
 export {
   LinkAttachmentsRejected,
+  eraseLinkedAttachment,
   linkAttachments,
   linkRejectedFields,
   toAttachmentRefForAudit,
