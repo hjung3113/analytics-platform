@@ -343,7 +343,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
       expect(all.rows.map(row => [row.kind, row.id])).toEqual([['transition', transitionId], ...events.map(e => ['attachment', e.id]), ['comment', commentId]]);
 
       const only = await activity({ issueId, categories: ['attachment'] });
-      expect(only.rows).toEqual(events.map(e => ({ kind: 'attachment', id: e.id, at: expect.any(String), actorId: writer.id, attachmentId: e.attachment_id, fileName: FILE_NAME, sizeBytes: BYTES.length, action: 'attached' })));
+      expect(only.rows).toEqual(events.map(e => ({ kind: 'attachment', id: e.id, at: expect.any(String), actorId: writer.id, attachmentId: e.attachment_id, fileName: FILE_NAME, sizeBytes: BYTES.length, action: 'attached', reason: null })));
       expect(JSON.stringify(only)).not.toContain(WORKSPACE); // no storage key
       expect(JSON.stringify(only)).not.toContain(H('c')); // no hash
 
@@ -355,6 +355,32 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
         cursor = page.olderCursor;
       } while (cursor);
       expect(walked).toEqual([commentId, ...events.map(e => e.id).reverse(), transitionId]);
+    });
+
+    // #3807 decision (before node h): names can hold PII (ATT-04) and admin delete exists for wrongly uploaded or
+    // sensitive files, so a file with a `deleted` event is named on none of its entries. No code writes `deleted` yet
+    // (node h does): the fixture role inserts it, which the append-only trigger allows.
+    it('names no file once its deletion is recorded, on both of its entries, and carries the deletion reason', async () => {
+      const issueId = await newIssue();
+      const gone = await upload(writer);
+      const kept = await upload(writer);
+      const goneName = 'synthetic-wrong-upload.log';
+      const reason = 'Synthetic: uploaded to the wrong issue';
+      await sql('update voc.voc_attachments set name = $2 where id = $1', [gone, goneName]);
+      expect((await attach(issueId, [gone, kept])).answer?.outcome).toBe('ok');
+      await sql("insert into log_lifecycle.validation_issue_attachment_event (workspace_id, issue_id, attachment_id, action, reason, actor_id) values ($1,$2,$3,'deleted',$4,$5)", [WORKSPACE, issueId, gone, reason, admin.id]);
+      await sql('update voc.voc_attachments set archived_at = now() where id = $1', [gone]);
+
+      const { rows } = await activity({ issueId, categories: ['attachment'] });
+      const entry = { kind: 'attachment', id: expect.any(String), at: expect.any(String), sizeBytes: BYTES.length };
+      expect(rows.filter(row => row.kind === 'attachment' && row.attachmentId === gone)).toEqual([
+        { ...entry, actorId: writer.id, attachmentId: gone, action: 'attached', fileName: null, reason: null },
+        { ...entry, actorId: admin.id, attachmentId: gone, action: 'deleted', fileName: null, reason },
+      ]);
+      expect(rows.filter(row => row.kind === 'attachment' && row.attachmentId === kept)).toEqual([
+        { ...entry, actorId: writer.id, attachmentId: kept, action: 'attached', fileName: FILE_NAME, reason: null },
+      ]);
+      expect(JSON.stringify(rows)).not.toContain(goneName);
     });
 
     it('hides the attach entries with the issue when the issue becomes invisible', async () => {

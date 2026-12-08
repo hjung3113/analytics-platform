@@ -151,7 +151,8 @@ export type IssueActivityEntry = { id: string; at: string; actorId: string } & (
   | ({ kind: 'transition'; from: IssueState; to: IssueState } & TransitionFields)
   | { kind: 'correction'; field: string; body: string; correctsEventId: string | null }
   | { kind: 'occurrence'; roundId: string; attemptId: string | null; ruleResultId: string | null; evidenceCount: number }
-  | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' | 'deleted' }
+  /** `fileName` is null on every entry of a file whose deletion is recorded; `reason` is set on the `deleted` entry only. */
+  | { kind: 'attachment'; attachmentId: string; fileName: string | null; sizeBytes: number; action: 'attached' | 'deleted'; reason: string | null }
 );
 
 export type IssueActivityPage = { rows: IssueActivityEntry[]; olderCursor?: string };

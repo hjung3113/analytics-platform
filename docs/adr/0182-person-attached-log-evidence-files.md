@@ -25,6 +25,6 @@
 
 ## 결과
 
-- 첨부 모듈: `AttachmentParentReader.recordRead`(선택)를 내려받기 경로가 권한 판정 뒤, 바이트를 읽기 전에 부른다. 규칙은 [첨부 모듈 AGENTS](../../apps/platform-api/src/modules/attachments/AGENTS.md)(ATT-12)가 소유한다.
+- 첨부 모듈: 바이트를 돌려주는 모든 읽기(내려받기, 이후 미리보기)는 읽기 관문 `admitRead` 하나를 지나고, 그 관문이 권한 판정 뒤, 바이트를 읽기 전에 `AttachmentParentReader.recordRead`(선택)를 부른다. 규칙은 [첨부 모듈 AGENTS](../../apps/platform-api/src/modules/attachments/AGENTS.md)(ATT-12)가 소유한다.
 - log-lifecycle: `issueAttachmentParent` reader, 동작 `logLifecycle.validationIssueAttachFiles`, 사건 표 `log_lifecycle.validation_issue_attachment_event`(마이그레이션 0156), 활동 읽기의 `attachment` 항목. 필드·오류·감사는 [log-lifecycle API](../architecture/platform-api/api/log-lifecycle.md#merged-validation-issue-activity-3763b), 저장은 [설계](../design/features/log-lifecycle/README.md) §3과 마이그레이션이 소유한다.
 - [사람 등록 항목 설계](../design/features/log-lifecycle/validation-issues-discussion.md) H6을 이 결정으로 바꾼다. 미리보기(#3807 c1·c2), 행 인용(#3807 d), 삭제(#3807 h), 화면(#3807 e1·e2·f·g)은 같은 이슈의 이후 노드다.

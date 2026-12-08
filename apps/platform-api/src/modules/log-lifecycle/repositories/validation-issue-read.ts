@@ -185,11 +185,16 @@ export async function readIssueActivity(
           where e.workspace_id = t.workspace_id and e.occurrence_id = t.id and e.created_at <= ${snapshot}::timestamptz))`,
     },
     // #3807 b (ADR-0182): the issue's attach / delete events with the file's name and size from its attachment row (the
-    // FK keeps it), never its storage key or hash. The issue's own ACL (`visibleIssue`) covers them.
+    // FK keeps it), never its storage key or hash. The issue's own ACL (`visibleIssue`) covers them. A file with a
+    // `deleted` event is named on none of its entries, whatever the snapshot: names can hold PII (ATT-04) and the admin
+    // delete exists for wrongly uploaded or sensitive files. The `deleted` entry carries its reason.
     attachment: {
       table: sql`log_lifecycle.validation_issue_attachment_event`,
-      payload: sql`jsonb_build_object('actorId', t.actor_id, 'attachmentId', t.attachment_id, 'action', t.action)
-        || (select jsonb_build_object('fileName', a.name, 'sizeBytes', a.size_bytes) from voc.voc_attachments a where a.id = t.attachment_id)`,
+      payload: sql`jsonb_build_object('actorId', t.actor_id, 'attachmentId', t.attachment_id, 'action', t.action, 'reason', t.reason)
+        || (select jsonb_build_object('fileName', case when exists (select 1 from log_lifecycle.validation_issue_attachment_event d
+              where d.workspace_id = t.workspace_id and d.attachment_id = t.attachment_id and d.action = 'deleted') then null else a.name end,
+            'sizeBytes', a.size_bytes)
+          from voc.voc_attachments a where a.id = t.attachment_id)`,
     },
   };
   const selected = kinds.flatMap(kind => {
