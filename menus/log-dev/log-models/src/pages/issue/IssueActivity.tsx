@@ -48,10 +48,6 @@ function attachmentText(entry: AttachmentEntry, tx: ReturnType<typeof useI18n>['
   return entry.fileName ?? tx(issueText.deletedFile);
 }
 
-function entryTitle(entry: IssueActivityEntry) {
-  return entry.kind === 'attachment' && entry.action === 'deleted' ? issueText.attachmentDeleted : issueText[entry.kind];
-}
-
 export function IssueActivity({ api, issue, actorId, roundLabels, epoch, composer, filter, setFilter }: {
   api: IssueApi; issue: ValidationIssueDetail; actorId: string; roundLabels: ReadonlyMap<string, string>;
   epoch: number; composer: ReactNode; filter: IssueFilter; setFilter(filter: IssueFilter): void;
