@@ -126,7 +126,7 @@ describe('unified search in English mode (#3761)', () => {
     const failing = testAdapter({ session: () => viewer, menuQuery: async (req: MenuQuery) => (req.endpoint === 'logKnowledge.search' ? { ...ok(null), outcome: 'error' } : ok({ rows: [], total: 0 })) });
     window.history.replaceState(null, '', '/log/knowledge/search?q=STEP_PROCESS');
     const { container } = render(treeWith({ registry: searchRegistry, adapter: failing, ui: <KnowledgeSearch /> }));
-    expect(await screen.findByText('Search failed')).toBeTruthy();
+    expect(await screen.findByText('Unable to load data')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(hangulIn(document.body)).toEqual([]);
     expect(hangulIn(container)).toEqual([]);

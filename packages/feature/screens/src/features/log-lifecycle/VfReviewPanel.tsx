@@ -79,7 +79,9 @@ export function useVfAccess(scope: string, tabOpen: boolean) {
   const { epoch } = access;
   const withdraw = useCallback((reason: VfBlock, notice?: ReactNode) => dispatch({ type: 'withdraw', withdrawal: { reason, notice }, epoch }), [epoch]);
   const retry = useCallback(() => dispatch({ type: 'retry' }), []);
-  return { epoch, withdrawn: access.scope === scope ? access.withdrawn : null, withdraw, retry };
+  const withdrawal = access.scope === scope ? access.withdrawn : null;
+  // `withdrawnNotice` is the host's SDK notice of the refused read, when the host gave one.
+  return { epoch, withdrawn: withdrawal?.reason ?? null, withdrawnNotice: withdrawal?.notice, withdraw, retry };
 }
 
 /** Reports one read instance's answer before paint; a new instance reports nothing (loading) before its first paint. */
