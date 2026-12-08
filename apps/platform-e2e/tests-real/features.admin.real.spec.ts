@@ -103,15 +103,24 @@ test.describe('마일스톤 목록 검색칸 (#3764)', () => {
     const milestone = await created.json() as { id: string };
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    const list = waitForFoRead(page, '/milestones');
-    await page.goto('/flow/milestones');
-    await expectSuccessfulFoReads([list]);
+    // Scoped to this test's own system, so the seeded row is the only one and repeat runs do not see each other's rows.
+    const scoped = { managed_system_id: system.id };
+    const row = page.getByRole('main').getByRole('button', { name: /검색칸 폭 검증 마일스톤/ });
     const search = page.getByRole('textbox', { name: '마일스톤 검색' });
+
+    const list = waitForFoRead(page, '/milestones', scoped);
+    await page.goto(`/flow/milestones?managedSystem=${system.id}`);
+    await expectSuccessfulFoReads([list]);
+    await expect(row).toBeVisible();
     await expect(search).toHaveAttribute('placeholder', '마일스톤 검색…');
     await expectPlaceholderFits(search);
 
     // The detail slot narrows the list column; the search yields width first, so this is the tighter case.
-    await page.goto(`/flow/milestones?focus=${milestone.id}`);
+    const reopened = waitForFoRead(page, '/milestones', scoped);
+    const detail = waitForFoRead(page, `/milestones/${milestone.id}`);
+    await page.goto(`/flow/milestones?managedSystem=${system.id}&focus=${milestone.id}`);
+    await expectSuccessfulFoReads([reopened, detail]);
+    await expect(row).toBeVisible();
     await expect(page.getByRole('dialog', { name: '검색칸 폭 검증 마일스톤' })).toBeVisible();
     await expectPlaceholderFits(search);
     await evidence(page, testInfo, 'real-milestones-search-detail-open');
@@ -139,7 +148,9 @@ test.describe('VOC 처리함 상세 폭별 배치 (06 §13, #1530)', () => {
 
     for (const width of [1440, 1280]) {
       await page.setViewportSize({ width, height: 900 });
+      const detailRead = waitForFoRead(page, `/vocs/${voc.id}`);
       await page.goto(`/flow/inbox?focus=${voc.id}&managedSystem=${system.id}`);
+      await expectSuccessfulFoReads([detailRead]);
       const dialog = page.getByRole('dialog', { name: /폭별 배치 검증 VOC/ });
       await expect(dialog).toBeVisible();
       const expandSidebar = page.getByRole('button', { name: '사이드바 펼치기', exact: true });
