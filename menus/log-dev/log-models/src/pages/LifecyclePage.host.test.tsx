@@ -886,7 +886,8 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       }));
       await waitFor(() => expect(dialog().textContent).toContain('댓글이 글자 수 제한을 넘었습니다.'));
       expect(commentBox().querySelector('strong')?.textContent).toBe('합성 서식');
-      expect(commentBox().getAttribute('contenteditable')).toBe('true');
+      // The editor applies `editable` in a passive effect, after the commit that painted the rejection.
+      await waitFor(() => expect(commentBox().getAttribute('contenteditable')).toBe('true'));
       expect(t.sent[0]!.request.input).toMatchObject({ issueId: B, bodyRichContent: {
         content: [{ content: [{ text: '합성 서식', marks: [{ type: 'bold' }] }] }],
       } });
