@@ -379,9 +379,9 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     expect([...activity().querySelectorAll('button')].map(b => b.textContent?.trim())).not.toContain('댓글 남기기');
   });
 
-  it('shows the 최근 활동 time of a row whose instant comes as PostgreSQL text, as the server sends it', async () => {
+  it('shows the 최근 활동 time of a row whose instant comes with microseconds, as the server sends it', async () => {
     mount({ rows: () => [
-      { id: ISSUE, projectId: ID, firstRoundId: ID, title: '서버 시각 항목', reporterActorId: OTHER, createdAt: '2026-11-07 00:40:00.123456+00', lastActivityAt: '2026-11-07 00:45:12.345678+00', commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo: 9, state: 'reported', assigneeActorId: null },
+      { id: ISSUE, projectId: ID, firstRoundId: ID, title: '서버 시각 항목', reporterActorId: OTHER, createdAt: '2026-11-07T00:40:00.123456+00:00', lastActivityAt: '2026-11-07T00:45:12.345678+00:00', commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo: 9, state: 'reported', assigneeActorId: null },
     ] });
     const table = () => find('[role="region"][aria-label="사람 등록 항목"]');
     await waitFor(() => expect(table().textContent).toContain('서버 시각 항목'));

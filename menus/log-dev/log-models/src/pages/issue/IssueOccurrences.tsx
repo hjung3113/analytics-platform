@@ -3,7 +3,7 @@ import { Button, StatusBadge } from '@ap/ui';
 import type { IssueOccurrence, Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { ValidationIssueDetail } from '../../endpoints';
 import { issueText } from '../../messages';
-import { issueActor, issueInstant } from './issueDisplay';
+import { issueActor } from './issueDisplay';
 
 type Parts = Parameters<NonNullable<Presentation['issueDetail']>>[0];
 
@@ -42,14 +42,13 @@ export function IssueOccurrences({ issue, rows, roundLabels, source, hostRoundId
     <p className="t-caption">{tx(issueText.occurrencesDescription)}</p>
     {chips.length ? <div className="flex flex-wrap gap-2">{chips}</div> : null}
     {rows.length ? <ul className="grid gap-2">{rows.map(row => {
-      const at = issueInstant(row.createdAt);
-      const notation = formatFeedTime(at, lang);
+      const notation = formatFeedTime(row.createdAt, lang);
       return <li key={row.id} className="grid gap-1">
         <div className="t-caption flex flex-wrap items-center gap-2">
           <span>{roundLabels.get(row.roundId) ?? tx(issueText.roundUnavailable)}</span>
           <span>{tx(row.ruleResultId ? issueText.ruleLinked : issueText.noRule)}</span>
           <span>{issueActor(row.linkerActorId, actorId, lang)}</span>
-          {notation.title ? <time dateTime={at} title={notation.title}>{notation.text}</time> : null}
+          {notation.title ? <time dateTime={row.createdAt} title={notation.title}>{notation.text}</time> : null}
         </div>
         <EvidenceLocations occurrence={row} source={source} hostRoundId={hostRoundId ?? source?.roundId} />
       </li>;

@@ -6,7 +6,7 @@ import { type ReactNode } from 'react';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type ValidationIssueDetail } from '../../endpoints';
 import { ISSUE_STATE_TEXT } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { issueText } from '../../messages';
-import { issueActor, issueInstant } from './issueDisplay';
+import { issueActor } from './issueDisplay';
 import { useIssuePages, type IssueApi } from './useIssuePages';
 
 const CATEGORIES = ['all', ...ACTIVITY_CATEGORIES] as const;
@@ -57,14 +57,14 @@ export function IssueActivity({ api, issue, actorId, roundLabels, epoch, compose
   const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
     const Icon = icon[entry.kind];
     return {
-      id: `${entry.kind}:${entry.id}`, at: issueInstant(entry.at), icon: <Icon aria-hidden />,
+      id: `${entry.kind}:${entry.id}`, at: entry.at, icon: <Icon aria-hidden />,
       actor: issueActor(entry.actorId, actorId, lang), title: tx(entryTitle(entry)),
       content: <ActivityContent entry={entry} roundLabels={roundLabels} />,
     };
   });
   if (readable && !pages.cursor && (category === 'all' || category === 'history')) {
     entries.unshift({
-      id: `registered:${issue.id}`, at: issueInstant(issue.createdAt), icon: <ClipboardList aria-hidden />,
+      id: `registered:${issue.id}`, at: issue.createdAt, icon: <ClipboardList aria-hidden />,
       actor: issueActor(issue.reporterActorId, actorId, lang), title: tx(issueText.registered), content: null,
     });
   }

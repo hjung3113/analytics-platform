@@ -1,3 +1,4 @@
+import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 // WHY: input.createdAt is the raw postgres text cast (microsecond precision),
@@ -29,3 +30,10 @@ export function encodeCommentCursor(input: { createdAt: string; id: string }): s
 
 /** A Postgres `timestamptz::text` value (microseconds kept), accepted only when it parses as a time. */
 export const pgTimestampText = z.string().refine((value) => Number.isFinite(Date.parse(value)));
+
+/**
+ * A `timestamptz` expression as the ISO 8601 text a response sends (`2026-12-01T00:05:00.123456Z`): UTC whatever the
+ * session time zone, microseconds kept so a keyset cursor built from it lands on the exact row (a JS `Date` would cut
+ * them to milliseconds).
+ */
+export const isoInstantSql = (instant: SQL): SQL<string> => sql<string>`to_char(${instant} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;

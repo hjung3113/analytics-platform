@@ -25,7 +25,7 @@ const cursorSchema = z.object({
   after: z.object({ at: pgTimestampText, id, kind: z.custom<ActivityPageKey['kind']>((kind) => ACTIVITY_KINDS.includes(kind)).optional() }).strict(),
   expires: z.number(),
 }).strict();
-/** Instance-scoped authenticated cursors; exact PG timestamps retain microseconds. */
+/** Instance-scoped authenticated cursors. The snapshot (PostgreSQL text) and the row instant (ISO 8601, as sent) both keep microseconds. */
 export function createValidationIssueReader(deps: { db: Db }) {
   const cursors = createSealedCursor(cursorSchema);
   const decode = (binding: Buffer, cursor: string) => {
