@@ -1,4 +1,5 @@
 import { I18nProvider } from '@ap/kernel';
+import { StrictMode, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,8 +33,12 @@ function deferredWindow() {
   return { promise, resolve };
 }
 
-function mount(fetchWindow: FetchWindow, props?: Partial<FilePreviewProps>) {
-  return render(<FilePreview file={file} open onOpenChange={vi.fn()} fetchWindow={fetchWindow} {...props} />, { wrapper: I18nProvider });
+function mount(fetchWindow: FetchWindow, props?: Partial<FilePreviewProps>, { strict = false } = {}) {
+  // The real host renders in Strict Mode, which replays refs and effects (packages/host/app-host/src/start.tsx).
+  const wrapper = strict
+    ? ({ children }: { children: ReactNode }) => <StrictMode><I18nProvider>{children}</I18nProvider></StrictMode>
+    : I18nProvider;
+  return render(<FilePreview file={file} open onOpenChange={vi.fn()} fetchWindow={fetchWindow} {...props} />, { wrapper });
 }
 
 function rowButton(row: number) {
@@ -554,14 +559,16 @@ describe('FilePreview review regressions', () => {
     { cell: 'taller than the grid', selectable: false, top: -357, height: 1768, anchorHeight: 0 },
     { cell: 'taller than the grid', selectable: true, top: -357, height: 1768, anchorHeight: 0 },
     { cell: 'inside the grid', selectable: false, top: 300, height: 24, anchorHeight: 24 },
-  ])('anchors the full value of a cell $cell to its visible part (selectable: $selectable)', async ({ selectable, top, height, anchorHeight }) => {
+    { cell: 'inside the grid', selectable: false, top: 300, height: 24, anchorHeight: 24, strict: true },
+    { cell: 'taller than the grid', selectable: true, top: -357, height: 1768, anchorHeight: 0, strict: true },
+  ])('anchors the full value of a cell $cell to its visible part (selectable: $selectable, strict: $strict)', async ({ selectable, top, height, anchorHeight, strict }) => {
     const lines = Array.from({ length: 100 }, (_, index) => `line ${index}`).join('\n') + '\n' + 'x'.repeat(180);
     const result = textWindow([1, 2]);
     result.rows[1]!.cells = [lines];
     using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
       return this.textContent === lines ? 2000 : 0;
     });
-    mount(async () => result, selectable ? { rowPicking: { maxRows: 10, onCite: vi.fn() } } : undefined);
+    mount(async () => result, selectable ? { rowPicking: { maxRows: 10, onCite: vi.fn() } } : undefined, { strict });
     const trigger = await screen.findByRole('button', { name: lines });
     const region = screen.getByRole('region', { name: '파일 행' });
     const dialog = screen.getByRole('dialog', { name: file.name });
@@ -577,6 +584,8 @@ describe('FilePreview review regressions', () => {
     await waitFor(() => expect(popper.style.getPropertyValue('--radix-popper-anchor-height')).not.toBe(''));
     // A tall cell anchors at the top edge of its visible part (JSDOM has no viewport, so placement itself is a desktop check).
     expect(parseFloat(popper.style.getPropertyValue('--radix-popper-anchor-height'))).toBe(anchorHeight);
+    // The live cell's width: a detached first trigger left behind by a Strict Mode ref replay would measure 0.
+    expect(parseFloat(popper.style.getPropertyValue('--radix-popper-anchor-width'))).toBe(400);
     await userEvent.keyboard('{Escape}');
     expect(trigger).toHaveFocus();
   });

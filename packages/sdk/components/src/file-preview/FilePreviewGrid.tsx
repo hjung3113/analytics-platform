@@ -98,11 +98,15 @@ function ClippedValue({ value, fullValueLabel, dialog, selectable }: PreviewCell
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Read on every placement update, so a resized viewport keeps the anchor inside the visible grid.
   const anchor = useRef(visiblePartAnchor(() => triggerRef.current));
+  // Handed to Radix only while open. Radix republishes a virtual anchor only when its identity changes, and a Strict
+  // Mode ref replay re-publishes the first trigger button (later replaced) after the virtual anchor registered: the
+  // popover would then measure that detached button as 0 × 0. Opening changes null → anchor, so Radix takes it then.
+  const anchorWhileOpen = useMemo(() => ({ current: open ? anchor.current : null }), [open]);
 
   // Modal: while a full value is open the grid behind it cannot scroll or take pointer input, so the anchor never
   // scrolls away under the popover. Escape or an outside click closes it and focus returns to the visible cell.
   return <Popover modal open={open} onOpenChange={setOpen}>
-    <PopoverAnchor virtualRef={anchor} />
+    <PopoverAnchor virtualRef={anchorWhileOpen} />
     <PopoverTrigger asChild>
       <button ref={triggerRef} type="button" data-preview-value="" tabIndex={selectable ? -1 : undefined}
         onKeyDown={selectable ? moveBetweenValues : undefined}
