@@ -53,6 +53,10 @@ UI Primitive layer (06 §13) and the design-system CSS. It knows no platform con
 - `useDetailPanelSlot({ localExpansion: true })` selects in-memory presentation for an owning surface such as a board pane. Both registration forms receive the same fullscreen context.
 - Shared `useDetailPanelEscape(onClose)`: a popup gets the first claim, then it collapses, then it calls the existing close path; the window listener must respect that claim. Escape focus return suppresses a newly opened tooltip so the next Escape can close.
 
+## Invariants
+
+- **UI-01** · `packages/sdk/ui/src/styles/compat.css` · On every rich surface, in both the editor and the renderer, a long unbroken token (in paragraphs, links and code blocks) wraps inside the content box; the editor rule stays outside every CSS layer · a token that keeps its min-content width widens a detail drawer, and Tiptap's injected unlayered `.ProseMirror` style beats a layered rule · check: `packages/sdk/ui/src/rich-content/__tests__/long-token-wrap.test.tsx`
+
 ## Verification
 
 Check token and style changes on screen with `pnpm dev`.
