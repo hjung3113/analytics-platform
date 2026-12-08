@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { COMMENT_BODY_MAX, normalizeCommentDocument, richContentPlainText, type RichContentDocument } from '@ap/contract-schemas/rich-content';
+import { COMMENT_BODY_MAX, normalizeCommentDocument, richContentPlainText } from '@ap/contract-schemas/rich-content';
 import { type TipTapDoc, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import { sanitizeTipTap } from '../../../lib/rich-content/sanitize.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
 import { looksSecret } from './result-payload.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
@@ -63,8 +64,11 @@ const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent:
       return z.NEVER;
     }
     // A secret split across formatted text nodes shows only in the joined plain text. Check the text before and after
-    // the normalizer drops control characters: `Bearer\r<token>` matches only before (LLC-15).
-    const rawText = richContentPlainText(bodyRichContent as RichContentDocument);
+    // the normalizer drops control characters: `Bearer\r<token>` matches only before (LLC-15). The text before comes
+    // from the sanitized document, never the raw input: the sanitizer drops shapes (a nested non-array `content`) that an
+    // unbounded walk of the raw value would follow.
+    const sanitized = sanitizeTipTap({ surface: 'comment', doc: bodyRichContent });
+    const rawText = sanitized.ok ? richContentPlainText(sanitized.doc) : '';
     if (looksSecret(rawText) || looksSecret(normalized.body)) {
       ctx.addIssue({ code: 'custom', path: ['body'], message: 'secret_detected' });
       return z.NEVER;

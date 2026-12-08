@@ -71,6 +71,20 @@ describe('validation issue comment intake', () => {
     ]);
   });
 
+  it('ignores a deeply nested non-array content object the sanitizer drops, without a crash', () => {
+    // `{"content":…}` is 12 bytes a level: 80,000 levels stay under the 1 MiB request body limit.
+    let nested: Record<string, unknown> = { type: 'text', text: 'x' };
+    for (let i = 0; i < 80_000; i += 1) nested = { content: nested };
+    expect(JSON.stringify(nested).length).toBeLessThan(1024 * 1024);
+    const doc = { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Kept' }] },
+      { type: 'paragraph', content: nested },
+    ] };
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, bodyRichContent: doc })).toMatchObject({
+      success: true, data: { body: 'Kept' },
+    });
+  });
+
   it('accepts paired surrogates within the rich comment limit', () => {
     const body = '😀'.repeat(COMMENT_BODY_MAX);
     const doc = rich(body);
