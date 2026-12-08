@@ -199,6 +199,10 @@
     ul { @apply pl-6 list-disc; }
     ol { @apply pl-6 list-decimal; }
   }
+  /* A rendered code block keeps its line breaks but wraps a long line inside the box, as the editor's does. */
+  .rich-content pre {
+    white-space: pre-wrap;
+  }
   :is(.rich-editor[data-surface="voc-description"] .ProseMirror, .rich-content[data-rich-extended]) {
     @apply text-sm leading-relaxed break-keep;
     p { @apply my-2; }
@@ -308,8 +312,8 @@
   padding-block-start: calc(var(--spacing) * 10);
 }
 
-/* Engine DOM: a long path, URL or hash wraps inside the editor. prosemirror-view's own unlayered `.ProseMirror`
- * rule (`word-wrap: break-word`) beats any layered utility, and `anywhere` also lowers the min-content width so the
+/* Engine DOM: a long path, URL or hash wraps inside the editor. Tiptap's injected unlayered `.ProseMirror` style
+ * (`word-wrap: break-word`) beats any layered utility, and `anywhere` also lowers the min-content width so the
  * token cannot widen a narrow parent such as a detail drawer. */
 .rich-editor .ProseMirror {
   overflow-wrap: anywhere;

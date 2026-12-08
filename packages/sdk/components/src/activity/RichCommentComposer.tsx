@@ -92,7 +92,8 @@ const FIELD_ERROR_MESSAGES: Record<string, keyof typeof COMPONENTS_MESSAGES> = {
  */
 export function useCommentFieldErrorText(): (code: string) => string {
   const m = useMessages(COMPONENTS_MESSAGES);
-  return useCallback((code: string) => m(FIELD_ERROR_MESSAGES[code] ?? 'commentFieldInvalid'), [m]);
+  // Own keys only: an inherited name such as `constructor` is an unknown code too.
+  return useCallback((code: string) => m((Object.hasOwn(FIELD_ERROR_MESSAGES, code) ? FIELD_ERROR_MESSAGES[code] : undefined) ?? 'commentFieldInvalid'), [m]);
 }
 
 type Submission =
