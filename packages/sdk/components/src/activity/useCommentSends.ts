@@ -105,9 +105,8 @@ export function useCommentSends<R extends CommentSendResult>({ errorText, onPost
       const previous = sendState?.status === 'sending' ? sendState.previous : undefined;
       const unconfirmed = sendState?.status === 'unconfirmed' ? sendState : previous;
       const replayAnswer = sendState?.status === 'answered' && sendState.via === 'retry' && sendState.result.outcome !== 'ok' ? sendState.result : undefined;
-      let disabledReason: string | undefined;
-      if (unconfirmed) disabledReason = m('commentUnconfirmed');
-      else if (busy) disabledReason = m('commentSending');
+      // While unconfirmed the composer itself says why (`unconfirmed`); otherwise another send in flight locks it.
+      const disabledReason = !unconfirmed && busy ? m('commentSending') : undefined;
       return {
         key: `${key}:${current.reset}`,
         props: {

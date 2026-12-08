@@ -45,6 +45,10 @@ describe('useCommentSends with RichCommentComposer', () => {
     await act(async () => { t.pending[0]!.resolve(answer('unknown', replay)); });
     expect(editor.getAttribute('contenteditable')).toBe('false');
     expect(screen.getByRole('button', { name: 'Send a' })).toBeDisabled();
+    // One place says why: the alert above the replay button, not again beside the character count.
+    expect(screen.getAllByText('저장 여부를 확인할 수 없습니다. 같은 요청을 다시 보내 확인해 주세요.')).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('저장 여부를 확인할 수 없습니다.');
+    expect(screen.getByRole('button', { name: 'Send a' })).toHaveAccessibleDescription('저장 여부를 확인할 수 없습니다. 같은 요청을 다시 보내 확인해 주세요.');
     replay.mockResolvedValueOnce(answer('error'));
     fireEvent.click(retryButton()!);
     await waitFor(() => expect(replay).toHaveBeenCalledTimes(1));
@@ -67,6 +71,8 @@ describe('useCommentSends with RichCommentComposer', () => {
     fireEvent.click(retryButton()!);
     expect(await screen.findByRole('status')).toHaveTextContent('refused forbidden');
     expect(retryButton()).toBeNull();
+    // The answer is known now: the unconfirmed alert of the first send does not stay beside it.
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Comment a' }).getAttribute('contenteditable')).toBe('true');
   });
 

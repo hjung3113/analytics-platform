@@ -134,6 +134,14 @@ export function RichCommentComposer({
     return release;
   }, [adoptToolbar, toolbarHost]);
   const reasonId = useId();
+  const unconfirmedId = useId();
+  // When an unconfirmed send gets its definite answer, the first send's error (its unknown answer) is stale.
+  const isUnconfirmed = Boolean(unconfirmed);
+  const wasUnconfirmed = useRef(isUnconfirmed);
+  useEffect(() => {
+    if (wasUnconfirmed.current && !isUnconfirmed) setSubmission(current => current.status === 'error' ? { status: 'idle' } : current);
+    wasUnconfirmed.current = isUnconfirmed;
+  }, [isUnconfirmed]);
   const submitting = submission.status === 'submitting';
   const readOnly = disabled || submitting;
   const count = draft ? [...richContentPlainText(draft)].length : 0;
@@ -142,7 +150,9 @@ export function RichCommentComposer({
   const overLimit = count > limit;
   const blocked = disabled || blank || overLimit;
   let reason: string | undefined;
-  if (disabled) reason = disabledReason ?? m('commentDisabled');
+  // An unconfirmed send says why in one place, the alert above the replay button.
+  if (unconfirmed) reason = undefined;
+  else if (disabled) reason = disabledReason ?? m('commentDisabled');
   else if (overLimit) reason = m('commentOverLimit', params);
   else if (blank) reason = m('commentBlank');
 
@@ -199,7 +209,8 @@ export function RichCommentComposer({
         </CommentToolbar>} />
       {toolbarHost && toolbarHost === adoptedToolbarHost && createPortal(toolbar, toolbarHost)}
     </div>
-    {submission.status === 'error' && <p role="alert" className="t-caption break-keep text-text-danger-label">
+    {unconfirmed ? <p id={unconfirmedId} role="alert" className="t-caption break-keep text-text-danger-label">{m('commentUnconfirmed')}</p>
+      : submission.status === 'error' && <p role="alert" className="t-caption break-keep text-text-danger-label">
       {submission.message ?? m('commentSubmitError')}
     </p>}
     {sendStatus || unconfirmed ? <div className="flex flex-wrap items-center gap-2">
@@ -217,7 +228,7 @@ export function RichCommentComposer({
       {reason && <span id={reasonId} className="t-caption break-keep">{reason}</span>}
       <Button type="button" size="sm" disabled={!submitting && blocked}
         aria-busy={submitting || undefined} aria-disabled={submitting || undefined}
-        className="ml-auto shrink-0 aria-disabled:opacity-50" aria-describedby={reason ? reasonId : undefined}
+        className="ml-auto shrink-0 aria-disabled:opacity-50" aria-describedby={unconfirmed ? unconfirmedId : reason ? reasonId : undefined}
         aria-keyshortcuts="Control+Enter Meta+Enter" onClick={() => { void submit(); }}>
         {submitting && <Loader2 className="size-4 animate-spin" aria-hidden />}
         {submitLabel}
