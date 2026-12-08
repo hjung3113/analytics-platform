@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { StateMessage } from '@ap/components';
+import { LoadingBlock, StateMessage } from '@ap/components';
 import { I18nProvider, pathFor, PlatformProvider, routeParamNames, useMenuQuery, usePlatform, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries } from '@ap/kernel/testing';
 import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setRole } from '@ap/mock-server';
@@ -148,6 +148,11 @@ function DetailHost() {
   return <aside ref={ref} aria-label="상세 패널" />;
 }
 
+/** The SDK loading state (`LoadingBlock`): a screen showing it has not finished its first answer. */
+const SDK_LOADING = '[role="status"][aria-busy="true"]';
+const LOADING_WAIT_MS = 3000;
+const LOADING_POLL_MS = 10;
+
 async function mount(menu: MenuEntry, { search, params }: Address, {
   crashes, endpointOutcomes, answered,
 }: { crashes?: string[]; endpointOutcomes?: Overrides; answered?: Set<string> } = {}) {
@@ -189,7 +194,11 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
     </PlatformProvider>
   </I18nProvider>, crashes ? { onCaughtError: error => crashes.push(`React error boundary: ${String(error)}`) } : undefined);
   await act(async () => { await vi.dynamicImportSettled(); });
+  // Work that is not a read (a hash check, a timer, a chunk a render starts) can keep an SDK loading state on screen after
+  // every read has answered: keep settling while one shows. The deadline keeps a screen that never leaves it from hanging.
+  const loadingDeadline = Date.now() + LOADING_WAIT_MS;
   let flushedThrough: number;
+  let loading: boolean;
   do {
     flushedThrough = requestsStarted;
     await act(async () => {
@@ -197,11 +206,14 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
       await vi.dynamicImportSettled();
     });
     await settleQueries();
+    await act(async () => { await vi.dynamicImportSettled(); });
     // Dockview positions open overlay content on the next animation frame.
     if (document.querySelector('.dv-render-overlay[style*="visibility: hidden"] [data-dock-visible="true"]')) {
       await act(async () => { await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); }); });
     }
-  } while (pending.size > 0 || flushedThrough !== requestsStarted);
+    loading = document.querySelector(SDK_LOADING) !== null && Date.now() < loadingDeadline;
+    if (loading) await act(async () => { await new Promise<void>(resolve => { setTimeout(resolve, LOADING_POLL_MS); }); });
+  } while (pending.size > 0 || flushedThrough !== requestsStarted || loading);
   return received;
 }
 
@@ -441,6 +453,30 @@ it.each([
   const firstFinding = findings.length;
   await exerciseOutcomes(menu, address!, control, endpoint.id);
   expect(findings.slice(firstFinding).filter(finding => finding.result === 'hard failure').map(finding => finding.outcome)).toEqual(expected);
+});
+
+it.each([
+  { label: 'work that is not a read', lazyBody: false },
+  { label: 'a lazy body the answer starts', lazyBody: true },
+])('reads the screen only after $label settles behind an SDK loading state', async ({ lazyBody }) => {
+  const endpoint = MOCK_ENDPOINTS.find(({ spec }) => spec.id === 'logExplorer.investigations')!.spec;
+  // Outlasts the request loop's own settling, as a hash check or a chunk load does on a slow runner.
+  const later = <T,>(value: T) => new Promise<T>(resolve => { setTimeout(() => resolve(value), 60); });
+  const LazyBody = lazy(() => later({ default: () => <p>Replay body</p> }));
+  function Probe() {
+    const { response } = useMenuQuery(endpoint, { page: 0, pageSize: 5 });
+    const [ready, setReady] = useState(false);
+    useEffect(() => { if (response && !lazyBody) void later(true).then(setReady); }, [response]);
+    if (!response) return <LoadingBlock />;
+    if (lazyBody) return <Suspense fallback={<LoadingBlock />}><LazyBody /></Suspense>;
+    return ready ? <p>Replay body</p> : <LoadingBlock />;
+  }
+  const home = registry.menuById('home');
+  if (!home.component) throw new Error('The outcome fixture requires the Home screen route');
+  const menu = { ...home, component: lazy(async () => ({ default: Probe })) };
+  const [address] = addresses(menu);
+  await mount(menu, address!);
+  expect(screenState().text).toContain('Replay body');
 });
 
 const markedRetry = <button type="button" data-outcome-retry>Refresh</button>;
