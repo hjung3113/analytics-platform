@@ -133,7 +133,7 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../architecture/f
 
 `Badge variant="secondary"`의 바탕·테두리·hover는 [DESIGN의 배지 규칙](../../DESIGN.md#status--badges)을 따른다. `SeverityIndicator`에 `severity={null}`을 주면 막대 폭에 맞춰 가운데에 줄표(—)를 표시한다. 기본 접근 이름은 「심각도 미지정」이며 `label`로 지정할 수 있다. `decorative`를 주면 보조 기술에서 숨긴다.
 
-`StatusBadgeFrame`(`@ap/ui`, #3764)은 소비자가 고른 `tone`으로 글자색과 12% 배경색을 정한다. `dot`을 주면 같은 tone의 장식용 점을 라벨 앞에 표시하며, `indicator`를 주면 그 표시를 우선한다. `muted`는 배경과 점에 muted 색을 쓰고 라벨에는 `text-text-secondary`를 써서 선택 행에서도 읽을 수 있게 한다.
+`StatusBadgeFrame`(`@ap/ui`, #3764)은 소비자가 고른 `tone`으로 글자색과 12% 배경색을 정한다. `dot`을 주면 같은 tone의 장식용 점을 라벨 앞에 표시하며, `indicator`를 주면 그 표시를 우선한다. 호출자가 `tintClassName`을 주면 점이 있어도 그 배경을 쓰고, `token`을 주지 않으면 `data-token`도 붙이지 않는다. `muted`는 배경과 점에 muted 색을 쓰고 라벨에는 `text-text-secondary`를 써서 선택 행에서도 읽을 수 있게 한다.
 
 **Dialog 닫은 뒤 포커스 (#1169):** `DialogContent`·`DialogContentBare`·`AlertDialogContent`는 열릴 때 `document.activeElement`를 기억하고, 닫을 때 Radix 기본 처리 뒤에도 포커스가 `body`에 있으면(`DialogTrigger`가 없어 Radix가 null 트리거에 포커스를 보낸 경우) 그 요소가 연결돼 있을 때 되돌린다. Escape·닫기 버튼 모두 같다. 트리거가 있는 대화상자는 Radix가 트리거로 보내므로 달라지지 않는다. 소비자의 `onCloseAutoFocus`가 `preventDefault`하면 소비자가 이긴다(다른 요소로 보내거나 되돌리지 않을 때). 오버레이 scope가 숨겨져 `useScopedAutofocus`가 이벤트를 막은 경로는 소비자 호출도 복원도 하지 않는다. 화면은 이 동작을 손으로 되풀이하지 않고, 열기 요소와 다른 대상(행 트리거·목록 제목 등)으로 보낼 때만 `onCloseAutoFocus`를 쓴다.
 

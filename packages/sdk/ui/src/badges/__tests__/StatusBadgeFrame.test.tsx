@@ -41,6 +41,22 @@ describe('StatusBadgeFrame token and tint', () => {
   });
 });
 
+describe('StatusBadgeFrame defaults without opt-in', () => {
+  it('sets no data-token on a task badge without a token or dot', () => {
+    const { getByText } = render(<StatusBadgeFrame appearance="task" tone="success">x</StatusBadgeFrame>);
+    expect(getByText('x').hasAttribute('data-token')).toBe(false);
+  });
+
+  it('keeps the caller tint class next to a built-in dot', () => {
+    const { getByText } = render(<StatusBadgeFrame appearance="compact" tone="success" tintClassName="bg-surface-card" dot>x</StatusBadgeFrame>);
+    const frame = getByText('x');
+    expect(frame).toHaveClass('bg-surface-card');
+    expect(frame.style.getPropertyValue('--status-badge-tint')).toBe('');
+    expect(frame.hasAttribute('data-token')).toBe(false);
+    expect(frame.firstChild instanceof HTMLElement && frame.firstChild.classList.contains('bg-accent-success')).toBe(true);
+  });
+});
+
 describe('StatusBadgeFrame leading dot', () => {
   it.each([
     { tone: 'internal-todo', token: '--status-internal-todo', dotClass: 'bg-status-internal-todo' },

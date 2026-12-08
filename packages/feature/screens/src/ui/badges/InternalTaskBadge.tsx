@@ -1,4 +1,4 @@
-import { StatusBadgeFrame, type StatusBadgeTone } from '@ap/ui';
+import { StatusBadgeFrame } from '@ap/ui';
 
 export type InternalTaskStatusEnum =
   | 'backlog'
@@ -25,21 +25,30 @@ const LABELS: Record<InternalTaskStatusEnum, string> = {
   reopened: '다시 열림',
 };
 
-const STATUS_STYLE: Record<
+const STATUS_CLASS: Record<
   InternalTaskStatusEnum,
-  StatusBadgeTone | { textClassName: string; tintClassName: string }
+  { textClassName: string; tintClassName: string }
 > = {
   backlog: {
     textClassName: 'text-status-internal-backlog-label',
     tintClassName: 'bg-status-internal-backlog/12',
   },
-  todo: 'internal-todo',
-  doing: 'internal-doing',
+  todo: {
+    textClassName: 'text-status-internal-todo-label',
+    tintClassName: 'bg-status-internal-todo/12',
+  },
+  doing: {
+    textClassName: 'text-status-internal-doing-label',
+    tintClassName: 'bg-status-internal-doing/12',
+  },
   review: {
     textClassName: 'text-status-internal-review-label',
     tintClassName: 'bg-status-internal-review/12',
   },
-  done: 'internal-done',
+  done: {
+    textClassName: 'text-status-internal-done-label',
+    tintClassName: 'bg-status-internal-done/12',
+  },
   released: {
     textClassName: 'text-status-internal-released-label',
     tintClassName: 'bg-status-internal-released/12',
@@ -52,16 +61,16 @@ const STATUS_STYLE: Record<
 
 /** Squared Task badge: the base hue supplies the 12% tint and its `-label` pair supplies text. */
 export function InternalTaskBadge({ status, className }: InternalTaskBadgeProps) {
-  const statusStyle = STATUS_STYLE[status];
-  const frameStyle = typeof statusStyle === 'string'
-    ? { tone: statusStyle }
-    : { ...statusStyle, token: `--status-internal-${status}` };
+  const token = `--status-internal-${status}`;
+  const { textClassName, tintClassName } = STATUS_CLASS[status];
 
   return (
     <StatusBadgeFrame
       appearance="task"
       {...(className !== undefined ? { className } : {})}
-      {...frameStyle}
+      token={token}
+      textClassName={textClassName}
+      tintClassName={tintClassName}
     >
       {LABELS[status]}
     </StatusBadgeFrame>

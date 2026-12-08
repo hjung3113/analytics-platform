@@ -109,9 +109,9 @@ export function StatusBadgeFrame({
 }: StatusBadgeFrameProps) {
   const toneStyle = tone !== undefined ? TONE_STYLE[tone] : undefined;
   const dotTone = dot && indicator === undefined ? toneStyle : undefined;
-  const tintToken = token ?? dotTone?.token;
-  // Task badges also expose their tone token when the tint comes from a utility class.
-  const dataToken = tintToken ?? (appearance === 'task' ? toneStyle?.token : undefined);
+  // The dot's tone token tints the badge only when the caller supplies neither a token nor its own tint class.
+  const tintToken = token ?? (tintClassName === undefined ? dotTone?.token : undefined);
+  const dataToken = tintToken;
   const usesTokenTint = tone !== undefined && tintToken !== undefined;
   const tintStyle = usesTokenTint
     ? ({
