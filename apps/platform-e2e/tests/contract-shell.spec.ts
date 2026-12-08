@@ -1260,12 +1260,14 @@ test.describe('권한/역할 (06 §9.1, §17 — console access directory, read-
     const table = page.getByRole('main').getByRole('table', { name: '권한/역할 목록' });
     await expect(table).toBeVisible({ timeout: 10_000 });
     await expect(table.getByRole('row')).toHaveCount(4);
-    // Mock principals' names now equal their Korean titles (#1997): pick each row by its role id cell, then require that exact text in
-    // two of its cells (name and title), so neither a title-only match nor a name on another principal's row passes.
-    for (const [role, name] of [['admin', '플랫폼 관리자'], ['engineer', '공정 엔지니어'], ['viewer', '현업 문의자']] as const) {
+    // A mock principal's name is a person's name from the one mock people list, and its title is the role label (3763i Q38):
+    // pick each row by its role id cell, then require the name and the title each in exactly one of its cells, so neither a
+    // title-only match nor a name on another principal's row passes.
+    for (const [role, name, title] of [['admin', '오세진', '플랫폼 관리자'], ['engineer', '한지우', '공정 엔지니어'], ['viewer', '문하늘', '현업 문의자']] as const) {
       const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: role, exact: true }) });
       await expect(row).toHaveCount(1);
-      await expect(row.getByRole('cell', { name, exact: true })).toHaveCount(2);
+      await expect(row.getByRole('cell', { name, exact: true })).toHaveCount(1);
+      await expect(row.getByRole('cell', { name: title, exact: true })).toHaveCount(1);
     }
 
     const engineerRow = table.getByRole('row').filter({ hasText: '공정 엔지니어' });

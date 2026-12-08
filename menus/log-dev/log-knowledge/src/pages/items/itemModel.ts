@@ -63,9 +63,6 @@ export const revisionOf = (raw: string | null): number | null => (raw !== null &
 /** A server instant for the viewer: kernel list notation (06 kernel §6.3) in the viewer's zone, never a slice of the ISO text. */
 export const instantText = (iso: string, timeZone?: string): string => formatListTime(iso, { timeZone });
 
-/** Actors arrive as ids only (no cross-module name read exists yet): a short id is shown, the full id is the title. */
-export const shortActor = (id: string): string => id.slice(0, 8);
-
 export type { ItemTypeCode, ProcessingState, PublicationState, VerificationState };
 
 /** Korean label of an evidence source kind; an unknown kind shows as sent. */

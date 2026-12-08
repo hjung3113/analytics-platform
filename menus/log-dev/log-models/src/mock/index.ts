@@ -1,13 +1,13 @@
 import { type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
-import { defineMockAction, defineMockEndpoint, MockActionInvalid, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
+import { defineMockAction, defineMockEndpoint, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
-import { ATTEMPT_ID, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, models, projects, requests, rounds, rules, resetLifecycle as resetFixtures } from './fixtures';
+import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, models, projects, requests, rounds, rules, resetLifecycle as resetFixtures } from './fixtures';
 import { ISSUE_ACTIONS, ISSUE_READS, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
-export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, stageLifecycleFixture } from './fixtures';
+export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
 export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); }
 
@@ -22,7 +22,7 @@ function refreshProject(p: Project, actor = 'synthetic') {
   p.gateTarget = p.stage === 'registered' ? 'kickoff' : p.stage === 'kickoff' ? 'alpha' : p.stage === 'alpha' ? 'beta' : p.stage === 'beta' ? 'completed' : null;
   p.reopenTo = p.stage === 'cancelled' ? 'alpha' : p.stage === 'completed' ? 'beta' : null;
   const m = models.find(m => m.id === p.modelId); if (m) { m.project = p.nextStages.length ? { projectId: p.id, stage: p.stage, latestRound: p.openRound ? { ...p.openRound, status: 'open' } : null } : null; m.updatedAt = new Date().toISOString(); }
-  events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: { id: actor, displayName: actor }, at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null });
+  events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null });
 }
 const field = (path: string, code: string): FieldError => ({ path: path.split('.'), code });
 function availability(r: RoundDetail, actor: string) {
@@ -145,7 +145,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules]);
     if (name === 'projectCreate') {
       const model = models.find(m => m.id === input.modelId); if (!model || (model.project && !['completed','cancelled'].includes(model.project.stage))) throw new MockActionInvalid([field('modelId', model ? 'open_project_exists' : 'not_found')]);
-      const p: Project = { ...structuredClone(projects[0]!), id: crypto.randomUUID(), modelId: model.id, model: { code: model.code, name: model.name, vendorName: model.vendorName }, softwareId: typeof input.softwareId === 'string' ? input.softwareId : null, stage: 'registered', owner: { id: String(input.ownerActorId), displayName: actor }, targetDate: typeof input.targetDate === 'string' ? input.targetDate : null, openRound: null, version: '0', gate: { latest: null } };
+      const p: Project = { ...structuredClone(projects[0]!), id: crypto.randomUUID(), modelId: model.id, model: { code: model.code, name: model.name, vendorName: model.vendorName }, softwareId: typeof input.softwareId === 'string' ? input.softwareId : null, stage: 'registered', owner: personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId)), targetDate: typeof input.targetDate === 'string' ? input.targetDate : null, openRound: null, version: '0', gate: { latest: null } };
       projects.push(p); refreshProject(p, actor); return { data: { projectId: p.id, version: p.version }, version: p.version };
     }
     if (name === 'roundOpen') {
@@ -155,7 +155,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     }
     if (name === 'requestCreate') {
       const r = roundOf(input.roundId), p = findProject(r?.projectId); if (!r || !p || r.status !== 'open') throw new MockActionInvalid([field('roundId', 'round_closed')]);
-      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: p.modelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: { id: actor, displayName: actor }, version: '1', createdAt: new Date().toISOString(), endedAt: null };
+      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: p.modelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: new Date().toISOString(), endedAt: null };
       requests.unshift(q); const model = models.find(m => m.id === p.modelId); if (model) { model.pendingRequests++; model.validation = 'queued'; } return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
     if (name === 'requestCancel') {
@@ -167,11 +167,11 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       const r = roundOf(input.roundId), p = findProject(r?.projectId); if (!r || !p) throw new MockActionInvalid([field('roundId', 'not_found')]);
       const d = String(input.decision) as 'approved' | 'rejected' | 'exception'; const available = availability(r, actor); if (!available.decisions[d]?.allowed) throw new MockActionInvalid([field('decision', available.decisions[d]?.reasons[0] ?? 'malformed')]);
       if (d === 'exception' && (!input.exception || !String((input.exception as { scope?: string }).scope ?? '').trim())) throw new MockActionInvalid([field('exception.scope', 'required')]);
-      const entry = { id: crypto.randomUUID(), decision: d, targetStage: String(input.targetStage), reason: String(input.reason), selfApproved: true, decidedBy: { id: actor, displayName: actor }, at: new Date().toISOString(), exception: (input.exception ?? null) as RoundDetail['gateDecisions'][number]['exception'], basis: available.basis, basisSummary: { attemptCount: 1, decisiveVerdict: 'incomplete', evidenceLinkCount: 0 } };
+      const entry = { id: crypto.randomUUID(), decision: d, targetStage: String(input.targetStage), reason: String(input.reason), selfApproved: true, decidedBy: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), exception: (input.exception ?? null) as RoundDetail['gateDecisions'][number]['exception'], basis: available.basis, basisSummary: { attemptCount: 1, decisiveVerdict: 'incomplete', evidenceLinkCount: 0 } };
       r.gateDecisions.push(entry); p.gate.latest = entry; if (d !== 'rejected') p.stage = String(input.targetStage); refreshProject(p, actor); const model = models.find(m => m.id === p.modelId); if (model) model.gateDecision = d; return { data: { gateDecisionId: entry.id, stage: p.stage }, version: p.version };
     }
     const p = findProject(input.id); if (!p) throw new MockActionInvalid([field('id', 'not_found')]);
-    if (name === 'projectUpdate') { if (input.ownerActorId) p.owner = { id: String(input.ownerActorId), displayName: String(input.ownerActorId) }; if ('softwareId' in input) p.softwareId = input.softwareId as string | null; if ('targetDate' in input) p.targetDate = input.targetDate as string | null; }
+    if (name === 'projectUpdate') { if (input.ownerActorId) p.owner = personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId)); if ('softwareId' in input) p.softwareId = input.softwareId as string | null; if ('targetDate' in input) p.targetDate = input.targetDate as string | null; }
     if (name === 'projectSetStage') { if (!p.nextStages.includes(String(input.toStage))) throw new MockActionInvalid([field('toStage', 'illegal_transition')]); p.stage = String(input.toStage); }
     if (name === 'projectReopen') p.stage = p.reopenTo ?? p.stage;
     refreshProject(p, actor); return { data: { projectId: p.id, version: p.version }, version: p.version };

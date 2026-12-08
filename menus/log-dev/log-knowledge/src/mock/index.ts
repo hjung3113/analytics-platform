@@ -278,7 +278,7 @@ export const logKnowledgeActionsMock: readonly AnyMockAction[] = [
 ];
 
 export { resetCatalog } from './store';
-export { resetItems } from './items';
+export { logKnowledgePeople, resetItems } from './items';
 export { resetImports } from './imports';
 export { resetTopView } from './topview';
 

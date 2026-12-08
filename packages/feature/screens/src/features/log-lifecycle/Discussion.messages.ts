@@ -1,7 +1,6 @@
 import { countedNoun, type HostText } from '../../lib/host/host-text';
 
 export const discussionText = {
-  actorSelf: { ko: '나', en: 'Me' }, actorOther: (shortId: string): HostText => ({ ko: `사용자 ${shortId}`, en: `User ${shortId}` }),
   charCount: (n: number, limit: number, over: boolean): HostText => ({ ko: `${n} / ${limit}자${over ? ' · 상한을 넘어 저장할 수 없습니다.' : ''}`, en: `${n} / ${limit} ${countedNoun(limit, 'char')}${over ? ' · Exceeds limit and cannot be saved.' : ''}` }),
   editAndResend: { ko: '초안 고쳐 새로 보내기', en: 'Edit draft and send new request' }, commentPosted: { ko: '댓글을 남겼습니다.', en: 'Comment posted.' }, postComment: { ko: '댓글 남기기', en: 'Post comment' },
   nextPageError: { ko: '다음 페이지를 읽지 못했습니다. 목록이 바뀌었거나 이어 읽기 시간이 지났을 수 있습니다.', en: 'Could not load the next page. The list may have changed or the cursor may have expired.' },

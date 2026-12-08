@@ -6,7 +6,7 @@ import { COMMENT_BODY_MAX, normalizeCommentDocument, type FieldError } from '@ap
 import { MockActionInvalid, MockRequestError } from '@ap/mock-server';
 import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, RuleResult, ValidationIssueRow } from '../endpoints';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type TipTapDoc, type ValidationIssueDetail } from '../endpoints';
-import { fixtureId, RECURRING_ROUND_ID, ATTEMPT_ID, PROJECT_ID, ROUND_ID } from './fixtures';
+import { DEVELOPER, fixtureId, RECURRING_ROUND_ID, ATTEMPT_ID, PROJECT_ID, ROUND_ID } from './fixtures';
 import { TRANSITION_FIELDS, allowedTransitionsFor, isMockIssueState, judgeTransition, transitionPolicy, type TransitionCapability, type TransitionField, type TransitionRights } from './issue-states';
 
 type Params = Record<string, unknown>;
@@ -24,14 +24,14 @@ const at = new Date('2026-11-07T00:40:00Z').toISOString();
 const ISSUE_ID = fixtureId(1808501);
 const store = { issues: [] as Issue[], occurrences: [] as StoredOccurrence[], comments: [] as Comment[], events: [] as (IssueHistoryEvent & { issueId: string })[], transitions: [] as Transition[], attachments: [] as AttachmentEvent[] };
 function seed() {
-  store.issues = [{ displayNo: 1, id: ISSUE_ID, projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: '종료 이벤트 순서 확인 필요', body: '합성 설명: 샘플 1의 종료 이벤트가 시작보다 먼저 보입니다.', expected: null, actual: null, repro: null, reporterActorId: fixtureId(41), createdAt: at }];
-  store.occurrences = [{ id: fixtureId(1808601), issueId: ISSUE_ID, roundId: ROUND_ID, attemptId: ATTEMPT_ID, ruleResultId: fixtureId(501), linkerActorId: fixtureId(41), createdAt: at, evidence: [{ fileRef: 's3://synthetic/sample-01.log', line: 184, fileSha256: 'a'.repeat(64), createdAt: at }] }, { id: fixtureId(1808602), issueId: ISSUE_ID, roundId: RECURRING_ROUND_ID, attemptId: null, ruleResultId: null, linkerActorId: fixtureId(41), createdAt: '2026-11-07T00:45:00.000Z', evidence: [] }];
-  store.comments = [{ id: fixtureId(1808701), target: `issue:${ISSUE_ID}`, authorActorId: fixtureId(41), body: '합성 댓글: 다음 Round에서 다시 확인합니다.', correctsCommentId: null, createdAt: at }, { id: fixtureId(1808702), target: `round:${ROUND_ID}`, authorActorId: fixtureId(41), body: '합성 Round 의견: 샘플 구성은 확인했습니다.', correctsCommentId: null, createdAt: at }];
-  store.events = [{ id: fixtureId(1808801), issueId: ISSUE_ID, kind: 'field_corrected', field: 'body', body: store.issues[0]!.body, correctsEventId: null, actorId: fixtureId(41), createdAt: '2026-11-07T00:42:00.000Z' }];
+  store.issues = [{ displayNo: 1, id: ISSUE_ID, projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: '종료 이벤트 순서 확인 필요', body: '합성 설명: 샘플 1의 종료 이벤트가 시작보다 먼저 보입니다.', expected: null, actual: null, repro: null, reporterActorId: DEVELOPER.id, createdAt: at }];
+  store.occurrences = [{ id: fixtureId(1808601), issueId: ISSUE_ID, roundId: ROUND_ID, attemptId: ATTEMPT_ID, ruleResultId: fixtureId(501), linkerActorId: DEVELOPER.id, createdAt: at, evidence: [{ fileRef: 's3://synthetic/sample-01.log', line: 184, fileSha256: 'a'.repeat(64), createdAt: at }] }, { id: fixtureId(1808602), issueId: ISSUE_ID, roundId: RECURRING_ROUND_ID, attemptId: null, ruleResultId: null, linkerActorId: DEVELOPER.id, createdAt: '2026-11-07T00:45:00.000Z', evidence: [] }];
+  store.comments = [{ id: fixtureId(1808701), target: `issue:${ISSUE_ID}`, authorActorId: DEVELOPER.id, body: '합성 댓글: 다음 Round에서 다시 확인합니다.', correctsCommentId: null, createdAt: at }, { id: fixtureId(1808702), target: `round:${ROUND_ID}`, authorActorId: DEVELOPER.id, body: '합성 Round 의견: 샘플 구성은 확인했습니다.', correctsCommentId: null, createdAt: at }];
+  store.events = [{ id: fixtureId(1808801), issueId: ISSUE_ID, kind: 'field_corrected', field: 'body', body: store.issues[0]!.body, correctsEventId: null, actorId: DEVELOPER.id, createdAt: '2026-11-07T00:42:00.000Z' }];
   store.transitions = [];
   // One file still attached and one attached then deleted, so the activity shows both attachment entries; the deleted
   // one is named on none of its entries (as the server) and its `deleted` entry carries the reason.
-  const attached = { issueId: ISSUE_ID, actorId: fixtureId(41), sizeBytes: 2048, reason: null };
+  const attached = { issueId: ISSUE_ID, actorId: DEVELOPER.id, sizeBytes: 2048, reason: null };
   store.attachments = [
     { ...attached, id: fixtureId(1808901), attachmentId: fixtureId(1808911), fileName: 'synthetic-sample-01.log', action: 'attached', createdAt: '2026-11-07T00:43:00.000Z' },
     { ...attached, id: fixtureId(1808902), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', action: 'attached', createdAt: '2026-11-07T00:43:30.000Z' },

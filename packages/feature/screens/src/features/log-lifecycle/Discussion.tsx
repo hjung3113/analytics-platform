@@ -15,7 +15,13 @@ import { useHostText } from '../../lib/host/host-text';
  * evidence is shown as locations only: Source text stays behind the audited excerpt read.
  */
 const length = (value: string) => [...value].length;
-export const actorLabel = (id: string, me: string, lang: 'ko' | 'en' = 'ko') => id === me ? discussionText.actorSelf[lang] : discussionText.actorOther(id.slice(0, 8))[lang];
+const idAsLabel = (id: string) => id;
+const withoutLabels = (_ids: readonly string[]) => idAsLabel;
+/** One person's label through the host's rule (`LifecycleApi.useActorLabels`); a host without it shows the id. */
+export function ActorName({ api, id }: { api: LifecycleApi; id: string }) {
+  const useActorLabels = api.useActorLabels ?? withoutLabels;
+  return useActorLabels([id])(id);
+}
 
 type Draft = Record<string, string>;
 type EvidencePointer = { fileRef: string; line: number; fileSha256: string };
@@ -204,16 +210,16 @@ export function IssueTablePage({ api, roundId, cursor, onRefresh, pageControls, 
     <div className="border-t border-border-subtle p-3">{outcome}</div>
   </Card>;
 }
-function CommentItem({ comment, actorId }: { comment: DiscussionComment; actorId: string }) {
-  const { lang, tx } = useHostText();
-  return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId, lang)} · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? tx(discussionText.correctsComment) : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
+function CommentItem({ api, comment }: { api: LifecycleApi; comment: DiscussionComment }) {
+  const { tx } = useHostText();
+  return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary"><ActorName api={api} id={comment.authorActorId} /> · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? tx(discussionText.correctsComment) : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
 }
 
 /** Round-wide conversation: its own target and list, never issue comments and never their counts. */
-export function RoundDiscussion({ api, round, actorId, canContribute, controller }: { api: LifecycleApi; round: RoundDetail; actorId: string; canContribute: boolean; controller: DiscussionController }) {
+export function RoundDiscussion({ api, round, canContribute, controller }: { api: LifecycleApi; round: RoundDetail; canContribute: boolean; controller: DiscussionController }) {
   const { tx } = useHostText();
   return <Section title={tx(discussionText.roundDiscussionTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
-    <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem comment={c} actorId={actorId} />} />
+    <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem api={api} comment={c} />} />
     {canContribute ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} /> : null}
   </Section>;
 }

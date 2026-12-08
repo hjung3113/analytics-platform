@@ -3,6 +3,7 @@
  * real Site names, grants or equipment. Master values (IDs, team names) are never translated.
  */
 import { KERNEL_PERMISSIONS, menuPermission, type Permission, type PublishedMetric } from '@ap/contracts';
+import { MOCK_PEOPLE, personName } from './services/people';
 
 export type Site = { id: string; label: string; rooms: string[] };
 export const SITES: Site[] = [
@@ -28,18 +29,21 @@ const VIEWER_GRANTS: readonly string[] = ['platform:view', 'metrics:view', 'noti
  */
 export function createUsers(vocabulary: readonly Permission[]): Record<RoleId, User> {
   const all = [...vocabulary];
+  // A role's person name is the one people list's (3763i Q38), so the session, lookup and search name one person alike;
+  // the role label stays the title.
+  const name = (role: RoleId) => personName(MOCK_PEOPLE, role);
   return {
     engineer: {
-      role: 'engineer', name: '공정 엔지니어', title: { ko: '공정 엔지니어', en: 'Process engineer' },
+      role: 'engineer', name: name('engineer'), title: { ko: '공정 엔지니어', en: 'Process engineer' },
       permissions: all.filter(p => !ENGINEER_EXCLUDED.includes(p)),
       grants: { MEM: ['PHOTO', 'ETCH', 'CVD'], FDRY: ['PHOTO'] },
     },
     admin: {
-      role: 'admin', name: '플랫폼 관리자', title: { ko: '플랫폼 관리자', en: 'Platform admin' },
+      role: 'admin', name: name('admin'), title: { ko: '플랫폼 관리자', en: 'Platform admin' },
       permissions: all, grants: Object.fromEntries(SITES.map(s => [s.id, s.rooms])),
     },
     viewer: {
-      role: 'viewer', name: '현업 문의자', title: { ko: '현업 문의자', en: 'Field requester' },
+      role: 'viewer', name: name('viewer'), title: { ko: '현업 문의자', en: 'Field requester' },
       permissions: all.filter(p => VIEWER_GRANTS.includes(p)),
       grants: { MEM: ['PHOTO'] },
     },

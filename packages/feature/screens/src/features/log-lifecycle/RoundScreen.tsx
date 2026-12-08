@@ -3,7 +3,7 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
 import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem } from '@ap/ui';
 import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionEvidence, type OpinionScale, type Page, type Project, type ReadState, type RequestRow, type RoundDetail, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
-import { actorLabel, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, type DiscussionController } from './Discussion';
+import { ActorName, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
 import { useGateController, GatePanel } from './GatePanel';
 import { LifecycleForm } from './forms';
@@ -246,11 +246,11 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
             if (node && issueOpenerId.current === d.id) issueReturnFocusRef.current = node;
           }} onClick={event => defectHandlers.current(d.id, event.currentTarget)}>{d.title}</Button> },
           { id: 'state', header: roundText.colIssueState[lang], size: DEFECT_COL_SIZE[lang].state, sortable: false, cell: d => issueStateText(d.state)[lang] },
-          { id: 'assignee', header: roundText.colAssignee[lang], size: DEFECT_COL_SIZE[lang].assignee, sortable: false, cell: d => d.assigneeActorId ? actorLabel(d.assigneeActorId, props.actorId, lang) : roundText.noAssignee[lang] },
+          { id: 'assignee', header: roundText.colAssignee[lang], size: DEFECT_COL_SIZE[lang].assignee, sortable: false, cell: d => d.assigneeActorId ? <ActorName api={api} id={d.assigneeActorId} /> : roundText.noAssignee[lang] },
           { id: 'comments', header: roundText.colComments[lang], size: DEFECT_COL_SIZE[lang].comments, sortable: false, cell: d => sharedText.itemCount(d.commentCount)[lang] },
           { id: 'occurrences', header: roundText.colOccurrences[lang], size: DEFECT_COL_SIZE[lang].occurrences, sortable: false, cell: d => d.occurrenceCount ? roundText.occurrenceSummary(d.occurrenceCount, d.roundCount)[lang] : roundText.noLinks[lang] },
           { id: 'activity', header: roundText.colLastActivity[lang], size: 140, sortable: false, cell: d => <FeatureTimestamp at={d.lastActivityAt} notation="list" /> },
-        ], [lang, props.actorId]);
+        ], [api, lang]);
   const resultsVisible = view === 'verify';
   const canShowGate = props.canGate === true;
   const overlay = registering || closing || issueComposing;
@@ -298,7 +298,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
         {requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Diagnostics {...props} round={r} attempt={attempt} ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}
         {!requestId ? <Diagnostics {...props} round={r} attempt={undefined} ruleLabels={{}} /> : null}
       </>}</TabsContent>
-      <TabsContent value="discussion"><RoundDiscussion api={api} round={r} actorId={props.actorId} canContribute={canContribute} controller={discussion} /></TabsContent>
+      <TabsContent value="discussion"><RoundDiscussion api={api} round={r} canContribute={canContribute} controller={discussion} /></TabsContent>
       <TabsContent value="source" className="min-h-0 min-w-0 flex-1 flex-col data-[state=active]:flex">{ui.sourceView ? ui.sourceView({ roundId: r.id, sampleSet: r.sampleSet }) : <p className="text-sm text-text-secondary">{tx(roundText.sourceUnavailableMsg)}</p>}</TabsContent>
       <TabsContent value="history"><div className="grid min-w-0 gap-4">
         <div className="flex flex-wrap items-center gap-2"><p className="text-xs">Round {r.seq} · {tx(r.status === 'open' ? roundText.statusOpen : roundText.statusClosed)}</p>{canRound && r.status === 'open' ? <><Button variant="secondary" size="toolbar" onClick={() => setClosing(true)}>{tx(roundText.roundClose)}</Button><Button variant="primary" size="toolbar" onClick={() => setRegistering(true)}>{tx(requestsText.register)}</Button></> : null}</div>

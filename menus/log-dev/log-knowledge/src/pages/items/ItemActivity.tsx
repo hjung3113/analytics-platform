@@ -3,13 +3,13 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowRight, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
 import { ActivityStream, RichCommentComposer, useCommentFieldErrorText, type ActivityStreamEntry } from '@ap/components';
-import { useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
+import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
   ITEM_COMMENT_BODY_MAX, itemActivityEndpoint, itemComment,
   type ItemActivityEntry, type ItemActivityPage, type ItemActivityParams, type ItemCommentDoc, type ItemCommentResult, type ItemDetail,
 } from '../../endpoints';
-import { shortActor, stateLabel } from './itemModel';
+import { stateLabel } from './itemModel';
 
 /** The filters this screen offers. `attachment` is a server category, but files arrive in a later PR: no 첨부 filter until then. */
 const CATEGORIES = ['all', 'comment', 'history'] as const;
@@ -178,11 +178,13 @@ export function ItemActivity({ item }: { item: ItemDetail['item'] }) {
   else if (!can(itemComment.permission)) composer = <p className="t-caption">{tx(itemMessages.commentNoRight)}</p>;
   else composer = <ItemComposer key={item.id} itemId={item.id} />;
 
+  // The screen's one people lookup (`PeopleNamesScope` in `ItemDetail`): one person reads the same in the header, revisions and here.
+  const label = useActorLabels(pages.rows.map(entry => entry.actorId));
   const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
     const Icon = ICON[entry.kind];
     return {
       id: entry.id, at: entry.at, icon: <Icon aria-hidden />, title: tx(entryTitle(entry)),
-      actor: <span title={entry.actorId}>{shortActor(entry.actorId)}</span>, content: <EntryContent entry={entry} />,
+      actor: <span title={entry.actorId}>{label(entry.actorId)}</span>, content: <EntryContent entry={entry} />,
     };
   });
   return <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}

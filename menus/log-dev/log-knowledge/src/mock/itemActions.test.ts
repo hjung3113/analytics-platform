@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { KERNEL_PERMISSIONS, groupId, type FieldError, type MenuMeta } from '@ap/contracts';
-import { createMockAdapter, setRole, type AnyMockAction } from '@ap/mock-server';
+import { createMockAdapter, MOCK_PEOPLE, personName, setRole, type AnyMockAction } from '@ap/mock-server';
 import { SPEC_PUBLISH_PERMISSION, CATALOG_MANAGE_PERMISSION, EVIDENCE_SOURCE_KINDS, ITEM_PUBLISH_PERMISSION, itemActionSpecs, itemActivityEndpoint, itemDetailEndpoint, itemsEndpoint } from '../endpoints';
-import { logKnowledgeActionsMock, logKnowledgeMock, resetCatalog, resetItems } from './index';
+import { logKnowledgeActionsMock, logKnowledgeMock, logKnowledgePeople, resetCatalog, resetItems } from './index';
 import { allItems, allLinks, itemById, latestRevision } from './items';
 import { all } from './store';
 import { itemCommentDocuments } from './__tests__/item-comment-documents';
@@ -333,5 +333,29 @@ describe('registration with the mock adapter', () => {
     // The same stale version on a live item is a conflict: only the state-dependent refusals move ahead of it.
     expect((await send(a, 'itemRevise', { id: itemId(2), ...body }, '9')).outcome).toBe('conflict');
     setRole('engineer');
+  });
+});
+
+describe('one person, one id and one name (3763i R2-1)', () => {
+  it('stamps the acting user on a create, a revision and an assessment, the same id the comment carries', () => {
+    setRole('engineer');
+    const asEngineer = (id: string, input: Row) => action(id).handle({ input, actor: 'engineer', scopeId: null }) as { data: Row; version: string };
+    const made = asEngineer('itemCreate', { ownerModelId: A100(), ...content });
+    const id = made.data.id as string;
+    asEngineer('itemRevise', { id, ...content, changeNote: '보완' });
+    asEngineer('itemAssess', { id, dimension: 'verification', newState: 'observed', rationale: '확인' });
+    asEngineer('itemComment', { id, bodyRichContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '합성 댓글' }] }] } });
+    const rec = itemById(id)!;
+    expect(rec.comments.map(c => c.actorId)).toEqual(['engineer']);
+    expect(rec.createdBy).toBe('engineer');
+    expect(rec.revisions.map(r => r.publishedBy)).toEqual(['engineer', 'engineer']);
+    expect(rec.assessments.map(a => a.actorId)).toEqual(['engineer']);
+  });
+
+  it('names every seeded creator, publisher and assessor from the one mock people list', () => {
+    const people = [...MOCK_PEOPLE, ...logKnowledgePeople];
+    const ids = new Set(allItems().flatMap(rec => [rec.createdBy, ...rec.revisions.map(r => r.publishedBy), ...rec.assessments.map(a => a.actorId)]));
+    expect(ids.size).toBeGreaterThan(0);
+    for (const id of ids) expect(personName(people, id), id).not.toBe(id);
   });
 });

@@ -1,7 +1,8 @@
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { groupId, PEOPLE_LOOKUP_MAX, type GroupMember, type PlatformAdapter } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, usePeopleNames } from '../../index';
+import { createRegistry, I18nProvider, PeopleNamesScope, PlatformProvider, useActorLabels, usePeopleNames } from '../../index';
 import { testAdapter, testMenu, testSession, testSpace } from '../../testing';
 
 const space = testSpace();
@@ -113,4 +114,118 @@ it.each(['change notice', 'user change without a notice'] as const)('hides the p
 
   expect(names).toEqual(new Map());
   expect(lookupPeople).toHaveBeenCalledTimes(2);
+});
+
+describe('PeopleNamesScope', () => {
+  const seen = new Map<string, ReadonlyMap<string, string>>();
+  function Named({ name, ids }: { name: string; ids: readonly string[] }) {
+    seen.set(name, usePeopleNames(ids));
+    return null;
+  }
+  const wrap = (adapter: PlatformAdapter, body: ReactNode) =>
+    <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{body}</PlatformProvider></I18nProvider>;
+  afterEach(() => seen.clear());
+
+  it('asks once for the union of its callers\' ids and gives every caller the same names', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope>
+      <Named name="one" ids={['b', 'a']} />
+      <Named name="two" ids={['c', 'a']} />
+    </PeopleNamesScope>));
+    await flush();
+
+    expect(lookupPeople).toHaveBeenCalledTimes(1);
+    expect(lookupPeople.mock.calls[0]?.[0]).toEqual(['a', 'b', 'c']);
+    expect(seen.get('one')).toBe(seen.get('two'));
+    expect(seen.get('two')?.get('b')).toBe('Name b');
+  });
+
+  it('joins an inner scope to the outer one', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope>
+      <Named name="outer" ids={['a']} />
+      <PeopleNamesScope><Named name="inner" ids={['b']} /></PeopleNamesScope>
+    </PeopleNamesScope>));
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b']]);
+    expect(seen.get('inner')).toBe(seen.get('outer'));
+  });
+
+  it('asks only for ids it has not asked yet: a shrunk set asks nothing and keeps the names, a grown set asks for the new id', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    const adapter = testAdapter({ lookupPeople });
+    const ui = (extra: readonly string[]) => wrap(adapter, <PeopleNamesScope>
+      <Named name="stay" ids={['a']} />
+      {extra.length ? <Named name="extra" ids={extra} /> : null}
+    </PeopleNamesScope>);
+    const view = render(ui(['b']));
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b']]);
+
+    view.rerender(ui([]));
+    await flush();
+    expect(lookupPeople).toHaveBeenCalledTimes(1);
+    expect(seen.get('stay')?.get('a')).toBe('Name a');
+
+    view.rerender(ui(['b', 'c']));
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b'], ['c']]);
+    expect(seen.get('stay')?.get('b')).toBe('Name b');
+    expect(seen.get('stay')?.get('c')).toBe('Name c');
+  });
+
+  it('asks again for every id after a session change', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    let notify = () => {};
+    const adapter = testAdapter({ lookupPeople, subscribe: listener => { notify = listener; return () => {}; } });
+    render(wrap(adapter, <PeopleNamesScope><Named name="one" ids={['a']} /></PeopleNamesScope>));
+    await flush();
+    act(() => notify());
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a'], ['a']]);
+    expect(seen.get('one')?.get('a')).toBe('Name a');
+  });
+
+  it('asks once when a caller mounts in a later commit of the same render cascade (a portal host, a ref)', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    function Later() {
+      const [shown, setShown] = useState(false);
+      useLayoutEffect(() => setShown(true), []);
+      return shown ? <Named name="later" ids={['z']} /> : null;
+    }
+    render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope><Named name="first" ids={['a']} /><Later /></PeopleNamesScope>));
+    await flush();
+
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'z']]);
+    expect(seen.get('first')?.get('z')).toBe('Name z');
+  });
+
+  it('asks nothing while no caller holds an id', async () => {
+    const lookupPeople = vi.fn(async () => []);
+    render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope><Named name="none" ids={[]} /></PeopleNamesScope>));
+    await flush();
+    expect(lookupPeople).not.toHaveBeenCalled();
+  });
+});
+
+describe('useActorLabels', () => {
+  let label: (id: string) => string = () => '';
+  function Labels({ ids }: { ids: readonly string[] }) {
+    label = useActorLabels(ids);
+    return null;
+  }
+  it.each([
+    ['ko', ['김개발', '나', '사용자 abcdef12']],
+    ['en', ['김개발', 'Me', 'User abcdef12']],
+  ] as const)('names a known person, the viewer as «나» and anyone else by a short id (%s)', async (lang, expected) => {
+    localStorage.setItem('platform:lang', lang);
+    try {
+      const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.flatMap(id => id === 'known' ? [person(id, '김개발')] : []));
+      const session = testSession([], { user: { id: 'me' } });
+      const adapter = testAdapter({ lookupPeople, session: () => session });
+      render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Labels ids={['known', 'me', 'abcdef12-3456']} /></PlatformProvider></I18nProvider>);
+      await flush();
+      expect(['known', 'me', 'abcdef12-3456'].map(id => label(id))).toEqual(expected);
+    } finally { localStorage.removeItem('platform:lang'); }
+  });
 });
