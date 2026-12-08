@@ -246,13 +246,12 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-// The freshness line is the `summary` notation (#2587). The test Home adapter pins the standalone host, which has no Kernel notation,
-// so /home shows the feature fallback for `summary` (KST); the integration routes read the tagged default host.
 it.each([
-  ['/home', 'home-refresh', '서버 계산 시각 · 7월 20일 오후 5:00'],
-  ['/integration', 'integration-dashboard-refresh', `서버 계산 시각 · summary:${time}`],
-  ['/integration/coverage', 'coverage-refresh', `서버 계산 시각 · summary:${time}`],
-])('retains last successful server time after failed refresh on %s', async (url, refresh, computed) => {
+  ['/home', 'home-refresh'],
+  ['/integration', 'integration-dashboard-refresh'],
+  ['/integration/coverage', 'coverage-refresh'],
+])('retains last successful server time after failed refresh on %s', async (url, refresh) => {
+  const computed = `서버 계산 시각 · summary:${time}`;
   onTestFinished(await registerTaggedTimeHost());
   const api = install();
   await mount(url);

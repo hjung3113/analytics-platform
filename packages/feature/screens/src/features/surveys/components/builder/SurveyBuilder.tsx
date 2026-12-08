@@ -1,6 +1,6 @@
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { SURVEY_QUESTION_KIND_LABELS, SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
-import { useFeatureTime } from '../../../../components/FeatureTimestamp';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
 import { Button, DirtyConfirmation, Input, Textarea, WorkbenchShell } from '@ap/ui';
 import { ArrowLeft, Check, Megaphone } from 'lucide-react';
@@ -113,12 +113,18 @@ export function SurveyBuilder({
   });
   const titleIsBlank = editable && title.trim().length === 0;
   const titleErrorId = 'survey-title-error';
-  const { summary } = useFeatureTime();
   const [showValidationErrors, setShowValidationErrors] = useState(false);
   const confirmLaunchAfterValidation = () => {
     setShowValidationErrors(true);
     confirmLaunch();
   };
+  const savedStatus = savedAt ? (
+    <>
+      저장 시각 <FeatureTimestamp at={savedAt.toISOString()} notation="summary" />
+    </>
+  ) : (
+    '동기화됨'
+  );
 
   const builderPage = (
     <main className="flex h-full flex-col bg-surface-canvas" data-testid="survey-builder">
@@ -175,11 +181,7 @@ export function SurveyBuilder({
         {editable && (
           <>
             <span className="text-xs text-text-muted">
-              {dirty
-                ? '저장되지 않은 변경 사항'
-                : savedAt
-                  ? `저장 시각 ${summary(savedAt.toISOString())}`
-                  : '동기화됨'}
+              {dirty ? '저장되지 않은 변경 사항' : savedStatus}
             </span>
             <Button
               variant="secondary"

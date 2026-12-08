@@ -126,6 +126,11 @@ describe('VocClusterDetailPanel identity', () => {
 
     expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('이서준');
     expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent('박지우');
+    const confirmation = within(screen.getByTestId('cluster-detail-confirmed-at')).getByText(
+      `summary:${clusterState.data.confirmed_at}`,
+      { selector: 'time' },
+    );
+    expect(confirmation).toHaveAttribute('datetime', clusterState.data.confirmed_at);
     expect(screen.queryByText('20000000')).not.toBeInTheDocument();
     expect(screen.queryByText('30000000')).not.toBeInTheDocument();
   });

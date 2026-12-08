@@ -1382,7 +1382,12 @@ describe('설문 screens', () => {
     expect(apiRequest).not.toHaveBeenCalled();
   });
 
-  it('AC-2 saves one changed question once and marks the draft saved', async () => {
+  it('AC-2 saves one changed question once and marks the draft saved', async ({ onTestFinished }) => {
+    const savedAt = '2026-07-22T09:30:00.000Z';
+    vi.setSystemTime(new Date(savedAt));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.change(screen.getByDisplayValue('도움이 되었나요?'), {
       target: { value: '저장된 질문 프롬프트' },
@@ -1396,7 +1401,9 @@ describe('설문 screens', () => {
     expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[0]?.[2].body).toMatchObject({
       prompt: '저장된 질문 프롬프트',
     });
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    const stamp = await screen.findByText(`summary:${savedAt}`, { selector: 'time' });
+    expect(stamp).toHaveAttribute('datetime', savedAt);
+    expect(stamp.parentElement).toHaveTextContent(`저장 시각 summary:${savedAt}`);
     expect(screen.getByRole('button', { name: '초안 저장' })).toBeDisabled();
   });
 
@@ -1444,7 +1451,7 @@ describe('설문 screens', () => {
     expect(calls('PATCH', `/surveys/${SURVEY_ID}`)[1]?.[2].body).toEqual({
       title: '저장 중 바꾼 제목',
     });
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
     await act(async () => {
       void router.navigate({ to: '/away' as never });
@@ -1549,7 +1556,7 @@ describe('설문 screens', () => {
     expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[1]?.[2].body).toMatchObject({
       prompt: '첫 질문 저장 중 수정 값',
     });
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
   });
 
   it('adds a choice option with a unique key and saves a valid question input', async () => {
@@ -1712,7 +1719,7 @@ describe('설문 screens', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     // Wait for the finished save (not just the PATCH) so the flag reset has run.
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
     expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: '새 질문 추가' }));
@@ -1947,7 +1954,7 @@ describe('설문 screens', () => {
 
     await waitFor(() => {
       const saveComplete =
-        screen.queryByText(/^저장 시각 /) !== null ||
+        screen.queryByText('저장 시각') !== null ||
         screen.queryByText('저장하지 못했습니다.') !== null;
       expect(saveComplete).toBe(true);
     });
@@ -1977,7 +1984,7 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('combobox', { name: '분기 부모 질문' }));
     fireEvent.click(await screen.findByRole('option', { name: `Q1 · ${parent.prompt}` }));
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
     const childPath = `/surveys/${survey.id}/questions/${SERVER_CREATED_QUESTION_ID}`;
     fireEvent.click(
@@ -2050,7 +2057,7 @@ describe('설문 screens', () => {
     expect(screen.getByRole('combobox', { name: '분기 부모 질문' })).toHaveTextContent('분기 없음');
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
     const childPatches = calls('PATCH', `/surveys/${survey.id}/questions/${childId}`);
@@ -2180,7 +2187,7 @@ describe('설문 screens', () => {
     fireEvent.change(screen.getByLabelText('최대 점수'), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
     expect(calls('PATCH', `/surveys/${survey.id}/questions/${ratingId}`)).toHaveLength(1);
     expect(
       parseBackendQuestionInput(
@@ -2405,7 +2412,7 @@ describe('설문 screens', () => {
 
         fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       }
-      await screen.findByText(/^저장 시각 /);
+      await screen.findByText('저장 시각');
 
       expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
       const downstreamPatches = calls('PATCH', downstreamPath);
@@ -2507,10 +2514,10 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => {
       expect(
-        screen.queryByText(/^저장 시각 /) || screen.queryByText('저장하지 못했습니다.'),
+        screen.queryByText('저장 시각') || screen.queryByText('저장하지 못했습니다.'),
       ).toBeTruthy();
     });
-    await screen.findByText(/^저장 시각 /);
+    await screen.findByText('저장 시각');
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
 
     const childYPath = `/surveys/${survey.id}/questions/${childYId}`;
@@ -2567,7 +2574,7 @@ describe('설문 screens', () => {
       expect(calls('POST', `/surveys/${survey.id}/questions`)).toHaveLength(1);
 
       fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-      await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
       expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
       const childPatches = calls(
@@ -2638,7 +2645,7 @@ describe('설문 screens', () => {
       question_ids: [QUESTION_ID_3, QUESTION_ID_1, QUESTION_ID_2],
     });
     expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', '2');
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
   });
 
   it('names question delete actions by dense question position', () => {
@@ -2680,7 +2687,7 @@ describe('설문 screens', () => {
     expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/reorder`)).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
     expect(calls('DELETE', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`)).toHaveLength(1);
   });
@@ -2857,7 +2864,7 @@ describe('설문 screens', () => {
         `/surveys/${SURVEY_ID}/questions/${QUESTION_CREATED_ID}`,
       ),
     );
-    await waitFor(() => expect(screen.getByText(/^저장 시각 /)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
   });
 
   it('patches the current question state after an edit during its pending create', async () => {

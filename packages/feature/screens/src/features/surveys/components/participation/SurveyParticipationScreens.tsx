@@ -264,7 +264,7 @@ function SurveyResponseHistoryRegion({
               {response.survey_title}
             </span>
             <span className="mt-1 block text-xs text-text-muted">
-              제출 <FeatureTimestamp at={response.submitted_at} notation="list" />
+              제출 <FeatureTimestamp at={response.submitted_at} notation="feed" />
             </span>
           </li>
         ))}
