@@ -75,7 +75,7 @@ export function ImportWizard({ onExit }: { onExit: (changed: boolean) => void })
 }
 
 function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed: boolean) => void }) {
-  const { lang, t, tx, text: hostText } = useI18n();
+  const { lang, t, tx, text: kernelText } = useI18n();
   const headers = importHeaders(lang);
   const { toast } = usePlatform();
   const paste = useMenuAction(importPaste as Spec<ImportPasteInput, ImportPasteResult>);
@@ -252,7 +252,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   /** 이어서 하기: reloads the saved job; only one that has not started applying can be picked up. */
   const resumeJob = async () => {
     if (!resume) return;
-    setError(null); setWorking(hostText('loading'));
+    setError(null); setWorking(kernelText('loading'));
     try {
       const loaded = await read(resume.jobId);
       if (!loaded) return;

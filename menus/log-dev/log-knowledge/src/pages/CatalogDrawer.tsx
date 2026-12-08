@@ -1,10 +1,10 @@
-import { cloneElement, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult, isAnswered } from '@ap/contracts';
 import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  Button, Callout, Combobox, type DirtyConfirmationProps, FieldLabel, Input, MultiCombobox, StatusBadge, useImeEnterGuard, useValidatedSubmit,
+  Button, Callout, Combobox, FieldLabel, Input, MultiCombobox, StatusBadge, useImeEnterGuard, useValidatedSubmit,
 } from '@ap/ui';
 import {
   modelCreate, modelSetActive, modelUpdate, modelsEndpoint, processCreate, processSetActive, processUpdate, processesEndpoint, softwareCreate, softwareSetActive, softwareUpdate,
@@ -13,7 +13,7 @@ import {
 import { ACTIVE_ONLY, failureText, fieldErrorText, impactText, mapFieldErrors, type Banner, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, commonMessages as k, PARENT_LABEL_TEXT, TAB_LABEL_TEXT } from '../messages';
 import { toOption, useOptionPicker, type NamedCatalogRow, type Option } from './useCatalogOptions';
-import { useCloseGuard, type GuardedLeave } from './items/ItemFormParts';
+import { closeGuardCopy, useCloseGuard, type GuardedLeave } from './items/ItemFormParts';
 import { withFieldsSummary } from './fieldRejection';
 
 type Write = ActionSpec<Record<string, unknown>, CatalogSummary>;
@@ -292,12 +292,10 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
   useEffect(() => { if (released) closeNow(); }, [released]);
   useEffect(() => { setReleased(false); }, [focus]);
   const release = () => setReleased(true);
-  const guard = useCloseGuard(release);
+  const guard = useCloseGuard(release, closeGuardCopy(t, tx));
   const requestClose = () => guard.leave({
     run: release, title: tx(c.closeTitle), message: tx(c.closeMessage), confirmLabel: t('close'),
   });
-  // The shared item guard owns the discard lifecycle. Catalog supplies its cancel label for all three leave paths.
-  const closeDialog = cloneElement<DirtyConfirmationProps>(guard.dialog, { cancelLabel: tx(c.keepEditing) });
   useEffect(() => { leaveRef.current = guard.leave; return () => { leaveRef.current = null; }; }, [leaveRef, guard.leave]);
   // The SW 버전 tab unmounts the 정보 form, so switching away from it asks like closing (#1542).
   const changeTab = (next: string) => {
@@ -318,6 +316,6 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
     : [{ id: 'info', label: tx(k.info), content: body }];
   return <><DetailDrawer key={focus} id={row?.code} title={focus === NO_ROW ? tx(c.add(tx(TAB_LABEL_TEXT[kind]))) : row?.name ?? tx(TAB_LABEL_TEXT[kind])}
     subtitle={tx(c.subtitle)} copyPage={focus === NO_ROW ? null : undefined} onClose={requestClose} tab={tabs.some(t => t.id === tab) ? tab : 'info'} onTabChange={changeTab} tabs={tabs} />
-    {closeDialog}
+    {guard.dialog}
   </>;
 }

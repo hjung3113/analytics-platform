@@ -22,7 +22,6 @@ export const EXPLORER_MESSAGES = {
   recentSourceError: { ko: '선택한 Source를 불러오지 못했습니다. 직접 입력해 주세요.', en: 'The selected Source could not be loaded. Enter its details directly.' },
 
   // Shared & embedded Round source
-  loadingEllipsis: { ko: '불러오는 중…', en: 'Loading…' },
   apply: { ko: '적용', en: 'Apply' },
   reset: { ko: '초기화', en: 'Reset' },
   roundSampleTitle: { ko: 'Round 샘플', en: 'Round samples' },

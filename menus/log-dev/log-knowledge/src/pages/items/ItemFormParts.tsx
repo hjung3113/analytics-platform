@@ -88,7 +88,7 @@ export function OwnerPicker({ uid, form, onChange, error }: { uid: string; form:
 }
 
 export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; rows: EvidenceRow[]; onChange: (rows: EvidenceRow[]) => void; errors: Record<string, string> }) {
-  const { t, lang, tx } = useI18n();
+  const { lang, tx } = useI18n();
   const patch = (i: number, change: Partial<EvidenceRow>) => onChange(rows.map((row, at) => (at === i ? { ...row, ...change } : row)));
   const text = (i: number, field: keyof EvidenceRow, label: string, required = false) => {
     const key = evidenceKey(i, field), id = `${uid}-ev-${i}-${field}`;
@@ -133,7 +133,7 @@ export function useSyncedVersion(live: string) {
 /** Another way out of a drawer than closing it (a tab that unmounts the form, a view that replaces the drawer), with its own question. */
 export type GuardedLeave = { run: () => void; title: string; message: string; confirmLabel: string };
 
-/** Copy Item drawers pass in while callers outside the Item screens keep the Korean defaults. */
+/** The guard's copy in the user's language; the Item drawers and the catalog drawer pass it to `useCloseGuard`. */
 export const closeGuardCopy = (t: (key: Key) => string, tx: (text: Text) => string) => ({
   title: tx(catalogMessages.closeTitle),
   message: tx(catalogMessages.closeMessage),
@@ -146,16 +146,9 @@ export const closeGuardCopy = (t: (key: Key) => string, tx: (text: Text) => stri
  * (after a save); `leave` asks the same way before another exit that drops the form (#1542). The form reports whether it differs from its
  * start through `markDirty`; `dialog` is rendered once beside the drawer.
  */
-export function useCloseGuard(onClose: () => void, copy?: {
+export function useCloseGuard(onClose: () => void, copy: {
   title: string; message: string; confirmLabel: string; cancelLabel: string;
 }) {
-  const { text } = useI18n();
-  copy ??= {
-    title: catalogMessages.closeTitle.ko,
-    message: catalogMessages.closeMessage.ko,
-    confirmLabel: text('close').ko,
-    cancelLabel: catalogMessages.keepEditing.ko,
-  };
   const dirty = useRef(false);
   const [isDirty, setDirty] = useState(false);
   const [releasedAction, setReleasedAction] = useState<(() => void) | null>(null);
