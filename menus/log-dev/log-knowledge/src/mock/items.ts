@@ -12,6 +12,8 @@ export type ItemRec = {
   verificationState: string; processingState: string; publicationState: string; rowVersion: number;
   createdBy: string; createdAt: string; updatedAt: string; revisions: RevisionRec[]; assessments: AssessmentRec[];
   comments: Extract<ItemActivityEntry, { kind: 'comment' }>[];
+  /** Files linked by `itemAttachFiles` (#3808 f), as their activity entries. */
+  attachments: Extract<ItemActivityEntry, { kind: 'attachment' }>[];
   /** The module / event targets each revision is about (#1196 f), by revision number; a revise that sends none carries the previous revision's. */
   subjects: Record<number, SubjectRec[]>;
 };
@@ -103,7 +105,7 @@ export function resetItems(): void {
     items.push({
       id: itemUuid(n), itemNo: n, ownerModelId: owner.model, ownerSoftwareId: owner.software,
       verificationState: verification, processingState: processing, publicationState: n === 3 ? 'archived' : 'published',
-      rowVersion: 1, createdBy: ACTORS[0]!, createdAt: day(1), updatedAt, revisions, assessments, comments: [], subjects: {},
+      rowVersion: 1, createdBy: ACTORS[0]!, createdAt: day(1), updatedAt, revisions, assessments, comments: [], attachments: [], subjects: {},
     });
   }
   seedSubjects(modelId);
@@ -172,7 +174,7 @@ export function insertItem(actor: string, owner: { modelId: string | null; softw
   const rec: ItemRec = {
     id: itemUuid(itemNo), itemNo, ownerModelId: owner.modelId, ownerSoftwareId: owner.softwareId,
     verificationState: 'not_checked', processingState: 'open', publicationState: 'published', rowVersion: 1,
-    createdBy: actor, createdAt: at, updatedAt: at, revisions: [revisionOf(actor, 1, content, null, evidence)], assessments: [], comments: [], subjects: { 1: subjects.map(s => ({ ...s })) },
+    createdBy: actor, createdAt: at, updatedAt: at, revisions: [revisionOf(actor, 1, content, null, evidence)], assessments: [], comments: [], attachments: [], subjects: { 1: subjects.map(s => ({ ...s })) },
   };
   items.push(rec);
   return rec;

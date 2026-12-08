@@ -23,7 +23,7 @@ import { specWritesMock } from './specWrites';
 export { resetSpecs } from './specStore';
 export { resetConcepts } from './conceptStore';
 import { modelReadsMock } from './models';
-import { itemActivityMock, itemCommentMock } from './itemActivity';
+import { itemActivityMock, itemAttachFilesMock, itemCommentMock } from './itemActivity';
 import { itemActionsMock } from './itemActions';
 import { itemReadsMock, subjectItemsMock } from './itemReads';
 import { conceptReadsMock } from './conceptReads';
@@ -273,6 +273,7 @@ export const logKnowledgeActionsMock: readonly AnyMockAction[] = [
   ...conceptActionsMock,
   ...itemActionsMock,
   itemCommentMock,
+  itemAttachFilesMock,
   ...importActionsMock,
   ...topViewActionsMock,
 ];

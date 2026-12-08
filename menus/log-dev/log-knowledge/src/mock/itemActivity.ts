@@ -3,14 +3,14 @@ import {
   compareFields, defineMockAction, defineMockEndpoint, keysetPage, MockActionInvalid, MockRequestError, signedCursor,
 } from '@ap/mock-server';
 import {
-  isUuid, itemActivityEndpoint, itemComment, ITEM_ACTIVITY_CATEGORIES, ITEM_ACTIVITY_KINDS_BY_CATEGORY,
+  isUuid, itemActivityEndpoint, itemAttachFiles, itemComment, ITEM_ACTIVITY_CATEGORIES, ITEM_FILES_PER_ATTACH, ITEM_ACTIVITY_KINDS_BY_CATEGORY,
   ITEM_ACTIVITY_LIMITS, type AssessmentDimension, type ItemActivityEntry, type ItemActivityParams,
-  type ItemCommentInput,
+  type ItemAttachFilesInput, type ItemCommentInput,
 } from '../endpoints';
-import { itemById } from './items';
+import { allItems, itemById } from './items';
 
 const CURSOR_TTL = 30 * 60 * 1000;
-const ranks = { comment: 0, assessment: 1, revision: 2 } as const;
+const ranks = { comment: 0, assessment: 1, revision: 2, attachment: 3 } as const;
 const cursors = signedCursor('knowledge-item-activity');
 type Key = { at: number; rank: number; id: string };
 type Cursor = { binding: string; snapshot: number; after: Key; expires: number };
@@ -51,6 +51,7 @@ export const itemActivityMock = defineMockEndpoint(itemActivityEndpoint, {
     const kinds = (categories ?? ITEM_ACTIVITY_CATEGORIES).flatMap((category) => ITEM_ACTIVITY_KINDS_BY_CATEGORY[category]);
     const entries: ItemActivityEntry[] = [
       ...item.comments,
+      ...item.attachments,
       ...item.assessments.map((assessment) => ({
         kind: 'assessment' as const,
         id: `assessment:${assessment.id}`,
@@ -114,5 +115,42 @@ export const itemCommentMock = defineMockAction(itemComment, {
       body, bodyRichContent, correctsCommentId,
     });
     return { data: { commentId }, version: null };
+  },
+});
+
+function validateAttach(input: ItemAttachFilesInput): FieldError[] {
+  const errors: FieldError[] = [];
+  if (typeof input.id !== 'string') errors.push(field('id', 'required'));
+  else if (!isUuid(input.id)) errors.push(field('id', 'malformed'));
+  const ids = input.attachmentIds;
+  if (!Array.isArray(ids) || ids.length === 0) errors.push(field('attachmentIds', 'required'));
+  else if (ids.length > ITEM_FILES_PER_ATTACH) errors.push(field('attachmentIds', 'too_long'));
+  else {
+    // The upload port's ids are opaque (the mock store's are not uuids): a non-empty string, compared as given.
+    ids.forEach((id, i) => { if (typeof id !== 'string' || id === '') errors.push({ path: ['attachmentIds', String(i)], code: 'malformed' }); });
+    if (!errors.length && new Set(ids).size !== ids.length) errors.push(field('attachmentIds', 'duplicate'));
+  }
+  return errors;
+}
+
+/** The server's link rules the mock can see: the caller's own data-file upload (it carries `sha256`), not linked to any Item yet. */
+export const itemAttachFilesMock = defineMockAction(itemAttachFiles, {
+  validate: validateAttach,
+  handle: ({ input, actor, readUpload }) => {
+    const item = itemById(input.id);
+    if (!item) throw new MockActionInvalid([field('id', 'not_found')]);
+    if (item.publicationState === 'archived') throw new MockActionInvalid([field('id', 'archived')]);
+    const linked = new Set(allItems().flatMap((other) => other.attachments.map((entry) => entry.attachmentId)));
+    const files = input.attachmentIds.map((id) => readUpload?.(id) ?? null);
+    const refused = files.flatMap((file, i) => (!file?.sha256 || linked.has(file.id) ? [{ path: ['attachmentIds', String(i)], code: 'invalid' }] : []));
+    if (refused.length) throw new MockActionInvalid(refused);
+    const at = new Date().toISOString();
+    for (const file of files) {
+      item.attachments.push({
+        id: `attachment:${file!.id}`, kind: 'attachment', at, actorId: actor,
+        attachmentId: file!.id, fileName: file!.name, sizeBytes: file!.size, action: 'attached',
+      });
+    }
+    return { data: { id: item.id, count: files.length }, version: null };
   },
 });

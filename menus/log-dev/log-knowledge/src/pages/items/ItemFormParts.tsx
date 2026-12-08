@@ -108,7 +108,7 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
       <Field id={`${uid}-ev-${i}-sourceKind`} label={tx(itemMessages.sourceKind)} error={errors[evidenceKey(i, 'sourceKind')]}>
         <Select value={row.sourceKind} onValueChange={next => patch(i, { sourceKind: next as EvidenceSourceKind })}>
           <SelectTrigger appearance="field" id={`${uid}-ev-${i}-sourceKind`} aria-invalid={errors[evidenceKey(i, 'sourceKind')] !== undefined} aria-describedby={errors[evidenceKey(i, 'sourceKind')] ? `${uid}-ev-${i}-sourceKind-error` : undefined}><SelectValue placeholder={tx(itemMessages.chooseKind)} /></SelectTrigger>
-          <SelectContent>{EVIDENCE_SOURCE_KINDS.map(kind => <SelectItem key={kind} value={kind}>{evidenceKindLabel(kind, lang)}</SelectItem>)}</SelectContent>
+          <SelectContent>{EVIDENCE_SOURCE_KINDS.filter(kind => kind !== 'attachment' || row.sourceKind === kind).map(kind => <SelectItem key={kind} value={kind}>{evidenceKindLabel(kind, lang)}</SelectItem>)}</SelectContent>
         </Select>
       </Field>
       <div className="grid grid-cols-2 gap-2">{text(i, 'sourceOwner', tx(itemMessages.sourceOwner), true)}{text(i, 'sourceRef', tx(itemMessages.reference), true)}</div>

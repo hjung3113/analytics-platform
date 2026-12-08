@@ -61,18 +61,21 @@ export interface ItemActionDeps {
 
 const invalid = (path: string, code: string) => new MenuActionInvalidError([{ path: [path], code }]);
 
-export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
-  const authorize = async (actor: PlatformActor, tx: Tx) =>
-    applyAdminModuleBypass(
-      actor.role_level,
+/** The gate of every Item write that needs `ITEM_PERMISSION` (these five and `itemAttachFiles`): the workspace capability, Admin through the module bypass. */
+export const authorizeItemPublish = (deps: ItemActionDeps) => async (actor: PlatformActor, tx: Tx) =>
+  applyAdminModuleBypass(
+    actor.role_level,
+    ITEM_PERMISSION,
+    await deps.checkService.checkCapability(
+      actor,
       ITEM_PERMISSION,
-      await deps.checkService.checkCapability(
-        actor,
-        ITEM_PERMISSION,
-        { workspace_id: actor.workspace_id },
-        { tx },
-      ),
-    ).allow;
+      { workspace_id: actor.workspace_id },
+      { tx },
+    ),
+  ).allow;
+
+export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
+  const authorize = authorizeItemPublish(deps);
 
   const record = (
     tx: Tx,

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { COMMENT_BODY_MAX, normalizeCommentDocument } from '@ap/contract-schemas/rich-content';
 import { type TipTapDoc, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { commentSecretField } from '../../../lib/rich-content/comment-secret.js';
-import { attachmentIdList } from './attachment-ids.js';
+import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
 import { cleanText, looksSecret } from '../../../lib/secret-text.js';
 import { ISSUE_STATES } from './validation-issue-states.js';

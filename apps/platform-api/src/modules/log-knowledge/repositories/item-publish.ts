@@ -2,7 +2,8 @@
 // (`review-actions.ts`, #1198 b): one function per kind writes the item rows, the subjects and the item's own audit row,
 // so both paths leave identical rows. The caller owns the transaction, the authorization, the locking of an item to
 // revise and the archived / version checks (their error paths differ). Every field error carries `prefix` first
-// (`[]` for a direct write, `['proposal']` for an approval, whose input is the stored proposal).
+// (`[]` for a direct write, `['proposal']` for an approval, whose input is the stored proposal). Both check every
+// `attachment` evidence pointer against the Item's own files here (#3808 f), so no path publishes one unchecked.
 
 import { createAuditService } from '../../core/audit/audit-service.js';
 import type { Tx } from '../../../db/tx.js';
@@ -14,6 +15,7 @@ import type { ItemSubjectValue } from '../domain/item-subject-input.js';
 import { carryRelations, insertRelations, judgeRelations, relationOwnerOf } from './item-relation.js';
 import { carrySubjects, insertSubjects, judgeSubjects, ownerModelOf, softwareModelId } from './item-subject.js';
 import { type Viewer, viewerOf } from './access-visibility.js';
+import { attachmentEvidenceErrors } from './item-attachments.js';
 import { type ItemRow, type RevisionContent, appendRevision, checkOwner, insertItem } from './item-write.js';
 
 export type ItemAuditType = 'created' | 'revised' | 'assessed' | 'derived' | 'archived' | 'restored';
@@ -66,7 +68,7 @@ export interface CreateCoreInput {
   relations?: readonly ItemRelationValue[] | undefined;
 }
 
-/** Owner check, subject judgement, item + revision 1 + subjects, `knowledge.item.created`. */
+/** Owner check, subject judgement, item + revision 1 + subjects, `knowledge.item.created`. A new Item has no files, so an `attachment` pointer is refused. */
 export async function publishCreate(
   tx: Tx,
   actor: Actor,
@@ -74,7 +76,10 @@ export async function publishCreate(
   prefix: readonly string[] = [],
 ): Promise<ItemRow> {
   const ws = actor.workspace_id;
-  const errors = await ownerErrors(tx, viewerOf(actor), input, prefix);
+  const errors = [
+    ...(await ownerErrors(tx, viewerOf(actor), input, prefix)),
+    ...(await attachmentEvidenceErrors(tx, ws, null, input.evidence, prefix)),
+  ];
   if (errors.length > 0) throw new MenuActionInvalidError(errors);
   // #1196 f: the subjects name the owner's model (a SW-owned item: its SW version's model) and a target of its spec.
   const subjectModelId = input.ownerModelId ?? (await softwareModelId(tx, ws, input.ownerSoftwareId ?? ''));
@@ -105,7 +110,11 @@ export interface ReviseCoreInput {
   changeNote: string;
 }
 
-/** `before` is the locked, not archived item. Subject judgement, revision `latest + 1`, subjects, `knowledge.item.revised`. */
+/**
+ * `before` is the locked, not archived item. Its `attachment` pointers (new ones and ones carried from an older Revision
+ * alike) must name its own active files with their hashes; then subject judgement, revision `latest + 1`, subjects,
+ * `knowledge.item.revised`.
+ */
 export async function publishRevise(
   tx: Tx,
   actor: Actor,
@@ -114,6 +123,8 @@ export async function publishRevise(
   prefix: readonly string[] = [],
 ): Promise<ItemRow> {
   const ws = actor.workspace_id;
+  const evidenceErrors = await attachmentEvidenceErrors(tx, ws, before.id, input.evidence, prefix);
+  if (evidenceErrors.length > 0) throw new MenuActionInvalidError(evidenceErrors);
   const judged =
     input.subjects === undefined
       ? null

@@ -76,6 +76,13 @@ describe('attachmentReadDetailSchema', () => {
     expect(attachmentReadDetailSchema.safeParse(detail).success).toBe(false);
   });
 
+  // #3808 f: a 지식 Item file is audited the same way, under its own kind.
+  it('parses a knowledge_item read without a filename', () => {
+    const item = { ...read, parent_kind: 'knowledge_item' };
+    expect(attachmentReadDetailSchema.parse(item)).toEqual(item);
+    expect(attachmentReadDetailSchema.safeParse({ ...item, filename: 'rows.tsv' }).success).toBe(false);
+  });
+
   it('is registered as attachment_read', () => {
     expect(AUDIT_EVENT_TYPES).toContain('attachment_read');
     expect(AUDIT_EVENT_DETAIL_SCHEMAS.attachment_read).toBe(attachmentReadDetailSchema);

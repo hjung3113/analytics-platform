@@ -261,7 +261,7 @@ describe('log knowledge item writes vs the server', () => {
   });
 
   it('declares the same six writes on the same menu in the same order', () => {
-    expect(serverItemActions).toHaveLength(6);
+    expect(serverItemActions).toHaveLength(7);
     expect(itemActionSpecs.map((s) => s.id)).toEqual(serverItemActions.map((a) => a.spec.id));
     itemActionSpecs.forEach((menu, i) => {
       const spec = serverItemActions[i]?.spec;
@@ -279,6 +279,7 @@ describe('log knowledge item writes vs the server', () => {
     const activityId = 'logKnowledge.itemActivity';
     const narrowerInvalidations: Record<string, readonly string[]> = {
       'logKnowledge.itemComment': [activityId],
+      'logKnowledge.itemAttachFiles': [activityId],
       'logKnowledge.itemSetArchived': itemReadIds.filter((id) => id !== activityId),
     };
     for (const menu of itemActionSpecs) {

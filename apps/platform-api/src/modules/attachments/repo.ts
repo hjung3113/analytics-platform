@@ -91,7 +91,8 @@ export type LinkAttachmentsParent =
   | { kind: 'internal_comment'; commentId: string }
   // The owning module authorizes the caller to write the non-VOC parent in its workspace.
   | { kind: 'validation_round'; roundId: string }
-  | { kind: 'validation_issue'; issueId: string };
+  | { kind: 'validation_issue'; issueId: string }
+  | { kind: 'knowledge_item'; itemId: string };
 
 export interface LinkAttachmentsInput {
   attachmentIds: string[];
@@ -120,7 +121,7 @@ export interface LinkedAttachmentRow {
  *   - voc_id, comment_id and parent_id all NULL (unlinked)
  *   - uploaded_by_actor_id === uploaderActorId (owned by caller)
  *   - archived_at IS NULL (active row)
- *   - issue attachment was stored by the data-file intake, or the other parent's size cap holds
+ *   - issue / Item attachment was stored by the data-file intake, or the other parent's size cap holds
  *
  * Returns the linked rows (one per requested id, in the SAME ORDER as the
  * input). Throws `LinkAttachmentsRejected` with the offending index when any
@@ -136,6 +137,9 @@ export class LinkAttachmentsRejected extends Error {
     this.name = 'LinkAttachmentsRejected';
   }
 }
+
+/** The parent kinds that take only `data-file` intake rows (person-attached evidence, ADR-0182; 지식 Item files, #3808 f). */
+const DATA_FILE_PARENT_KINDS: ReadonlySet<AttachmentParentKind> = new Set(['validation_issue', 'knowledge_item']);
 
 export async function linkAttachments(
   tx: Tx,
@@ -161,14 +165,18 @@ export async function linkAttachments(
   } else if (input.parent.kind === 'validation_issue') {
     parentKindSet = 'validation_issue';
     parentIdSet = input.parent.issueId;
+  } else if (input.parent.kind === 'knowledge_item') {
+    parentKindSet = 'knowledge_item';
+    parentIdSet = input.parent.itemId;
   } else {
     commentIdSet = input.parent.commentId;
     commentKindSet = input.parent.kind;
   }
 
-  // Only a file that passed the data-file intake's type and content judgment may become issue evidence (ATT-10). The
-  // intake pins its profile on the row; a hash alone proves nothing (the default route can compute one too).
-  const parentPredicate = parentKindSet === 'validation_issue'
+  // Only a file that passed the data-file intake's type and content judgment may become issue or 지식 Item evidence
+  // (ATT-10). The intake pins its profile on the row; a hash alone proves nothing (the default route can compute one too).
+  const takesDataFiles = DATA_FILE_PARENT_KINDS.has(parentKindSet);
+  const parentPredicate = takesDataFiles
     ? sql`intake_profile = 'data-file'`
     : sql`size_bytes <= ${PLATFORM_FILE_MAX_BYTES}`;
 
@@ -234,7 +242,7 @@ export async function linkAttachments(
         throw new LinkAttachmentsRejected(i, id, 'wrong_actor');
       }
       if (!r.parent_eligible) {
-        const reason = parentKindSet === 'validation_issue' ? 'wrong_intake' : 'too_large_for_parent';
+        const reason = takesDataFiles ? 'wrong_intake' : 'too_large_for_parent';
         throw new LinkAttachmentsRejected(i, id, reason);
       }
       // Defensive: predicates not exhausted (shouldn't reach here).

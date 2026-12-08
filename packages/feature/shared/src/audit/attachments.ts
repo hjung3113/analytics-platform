@@ -31,13 +31,14 @@ export type AttachmentUploadedDetail = z.infer<typeof attachmentUploadedDetailSc
 /**
  * `attachment_read` (#3807 b, ADR-0182): one row per download or preview of a file whose parent kind audits its reads.
  * Ids and the way of reading only, never the filename or a byte of the file (same privacy invariant as above).
- * `parent_kind` lists only the kinds whose attachment reader records reads (log-lifecycle `issueAttachmentParent`).
+ * `parent_kind` lists only the kinds whose attachment reader records reads (log-lifecycle `issueAttachmentParent`,
+ * log-knowledge `knowledgeItemAttachmentParent`, #3808 f).
  */
 export const ATTACHMENT_READ_VIAS = ['download', 'preview'] as const;
 export const attachmentReadDetailSchema = z
   .object({
     attachment_id: uuid(),
-    parent_kind: z.enum(['validation_issue']),
+    parent_kind: z.enum(['validation_issue', 'knowledge_item']),
     parent_id: uuid(),
     via: z.enum(ATTACHMENT_READ_VIAS),
   })

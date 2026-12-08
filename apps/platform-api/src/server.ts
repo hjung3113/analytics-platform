@@ -85,6 +85,7 @@ import {
   LOG_KNOWLEDGE_ROUTE_PREFIX,
   importRoutes as logKnowledgeImportRoutes,
   knowledgeLookup,
+  knowledgeItemAttachmentParent,
   logKnowledgeContribution,
   draftEvidenceIntake,
 } from './modules/log-knowledge/index.js';
@@ -746,6 +747,8 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   const roundAttachmentParentReader = roundAttachmentParent({ db: dbHandle.db, checkService });
   // The issue attachment parent reader (ADR-0182): the download path's judge for parent kind `validation_issue`; it also audits each read.
   const issueAttachmentParentReader = issueAttachmentParent({ db: dbHandle.db, checkService });
+  // The 지식 Item file reader (#3808 f): the download path's judge for parent kind `knowledge_item`; it also audits each read.
+  const knowledgeItemAttachmentParentReader = knowledgeItemAttachmentParent({ db: dbHandle.db, checkService });
   // ── Entity Links module — Slice 4.1 issue #112 ────────────────────────────
   const entityLinksService = createEntityLinksService({
     reconcileFindingExecution,
@@ -1383,7 +1386,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     vocReadService,
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
-    parents: [roundAttachmentParentReader, issueAttachmentParentReader],
+    parents: [roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader],
     log: { warn: (msg, meta) => app.log.warn(meta ?? {}, msg) },
   });
   // One admission for both upload routes: they buffer into the same memory budget (ATTACHMENT_UPLOAD_CONCURRENCY).

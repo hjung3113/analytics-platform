@@ -114,7 +114,7 @@ Five more `menu-action` writes (#1197 w, [ADR-0109](../../../adr/0109-log-knowle
 - **Revise** appends revision `latest + 1`; evidence belongs to that revision (omitted = none) and the earlier revisions and their evidence are untouched. `latest_revision_no` moves with it.
 - **Assess** inserts one `item_assessment_event` (`prior_state` = the current projection, `based_on_revision_no` = latest) and sets the dimension's projection in the same transaction.
 - **SetArchived** is non-destructive. To the value the item already has: nothing changes, no bump, no audit, `ok` with the current version. An archived item refuses revise and assess.
-- `EvidencePointer`: `sourceKind` (`log_file` \| `spec` \| `image` \| `validation_run` \| `other`), `sourceOwner`, `sourceRef` (non-blank, ≤ 1000), `sourceVersion?`, `contentHash?`, `locator?` (≤ 1000), `note?` (≤ 500); optional texts that are blank are stored as null. The 1000 cap is the API's (no DB CHECK). No body text is audited.
+- `EvidencePointer`: `sourceKind` (`log_file` \| `spec` \| `image` \| `validation_run` \| `other` \| `attachment`), `sourceOwner`, `sourceRef` (non-blank, ≤ 1000), `sourceVersion?`, `contentHash?`, `locator?` (≤ 1000), `note?` (≤ 500); optional texts that are blank are stored as null. The 1000 cap is the API's (no DB CHECK). No body text is audited. An `attachment` pointer names one of the Item's own files ([Item files](#item-files-3808-f)).
 
 **`invalid` field errors** (value checks at step 6; the database-judged ones are thrown as `MenuActionInvalidError`, never a 500):
 
@@ -128,6 +128,9 @@ Five more `menu-action` writes (#1197 w, [ADR-0109](../../../adr/0109-log-knowle
 | `not_found` | owner unknown or of another workspace; derive source item or revision unknown | `ownerModelId` / `ownerSoftwareId`; `sourceItemId` / `sourceRevisionNo` |
 | `inactive` | the owner model, the owner SW, or the SW's model is inactive | `ownerModelId` / `ownerSoftwareId` |
 | `archived` | revise or assess on an archived item | `id` |
+| `invalid` | an `attachment` pointer with `sourceOwner` ≠ `platform`, a `sourceVersion`, or a `locator` that is not a row span | `evidence.<i>.sourceOwner` / `.sourceVersion` / `.locator` |
+| `attachment_not_on_item` | an `attachment` pointer whose file is not an active file of this Item (always on create) | `evidence.<i>.sourceRef` |
+| `hash_mismatch` | an `attachment` pointer whose `contentHash` is not the file's stored SHA-256 | `evidence.<i>.contentHash` |
 | `unchanged` | `newState` equals the current state of the dimension | `newState` |
 
 **Audit** (same transaction, non-sensitive): `knowledge.item.created`, `.revised`, `.assessed`, `.derived`, `.archived`, `.restored`; `subject_type` `knowledge_item`; detail `{ itemNo, title, revisionNo?, dimension?, priorState?, newState?, sourceItemId?, sourceRevisionNo? }`. Platform actions: created/derived → `create`, revised/assessed/restored → `update`, archived → `retire`. Migration 0083 adds `knowledge_item` and `knowledge.item.publish` to the audit projection's allowlists.
@@ -154,6 +157,20 @@ The write takes an Item share lock and preserves the Item's version and update t
 The same transaction records `knowledge.item.commented` on `knowledge_item`, mapped to the platform audit action `update`.
 The detail contains only `{ commentId, correctsCommentId }`. For an original comment, `correctsCommentId` is `null`.
 
+### Item files (#3808 f)
+
+Files attach to the Item, not to a Revision ([ADR-0109 개정](../../../adr/0109-log-knowledge-item-ownership-revisions-assessments.md#개정-2026-12-08-3808)). A file is an attachment with parent kind `knowledge_item` ([attachments.md](attachments.md)), uploaded with the `data-file` profile (64 MiB, hashed) and linked by this action:
+
+| Action | `input` | Concurrency | `data` |
+| --- | --- | --- | --- |
+| `logKnowledge.itemAttachFiles` | `id`, `attachmentIds` (1–10 distinct uuids) | `none` | `{ id, count }`, `version: null` |
+
+- **Right:** `knowledge:item-publish` with the gate of the other Item writes (capability `knowledge.item.publish`, Admin bypass); the Item must be visible to the actor (`itemId: not_found` otherwise, also for another workspace's or an unknown Item) and not archived (`itemId: archived`).
+- **One transaction:** the Item and its owner chain are share-locked and visibility is judged again after the wait (as a comment); each id is linked through the Attachments `linkAttachments` (only the caller's own unlinked, active `data-file` uploads); one `attached` row per file goes to `knowledge.item_attachment_event`; `knowledge.item.files_attached` is audited with `{ attachmentIds }` only (no file name). Any refused id answers `attachmentIds.<i>: invalid` and nothing links. `attachmentIds` errors: `required`, `too_many`, `duplicate`. Ids are stored and audited lowercase.
+- **Concurrency `none`:** the Item's `row_version`, `updated_at` and search outbox are untouched, so an attach never conflicts with an open revise or assess form. Invalidates `logKnowledge.itemActivity`.
+- **Reading a file** (`GET /attachments/:id/download`): `platform:view` and the Item's read right in the actor's workspace (`itemDetail`'s visibility; an archived Item's files stay readable); every download writes one body-free `attachment_read` audit row.
+- **Evidence pointer kind `attachment`:** `sourceOwner` `platform`, `sourceRef` the attachment id, `contentHash` its stored SHA-256 (required), no `sourceVersion`, `locator` absent or a row span `[<sheet>!]<from>[-<to>]` (sheet 1–128 code points without `!`; `1 ≤ from ≤ to`; at most 1000 rows). Id and hash are stored lowercase. Every publish (create, revise, draft approval) checks in its transaction that the pointer names an active file linked to the same Item with that hash, so a new Item cannot carry one, derive takes no evidence, and a pointer carried into a new Revision is checked again. `itemDetail` returns an `attachment` pointer as stored plus `fileName` and `deleted` (`true` when the file is no longer active); other kinds are unchanged.
+
 ## Item reads
 
 Five more menu-query endpoints (`modules/log-knowledge/item-endpoints.ts`), same transport, `platform:view`, `requiresScope: false`, no Context key; the workspace is the session actor's. Two owning menus: `log-knowledge-models` (explore, model profile) and `log-knowledge-items` (item list, detail, activity). The detail screens `log-knowledge-model` / `log-knowledge-item` are navHidden children that read their parent's endpoints (the engine allows `invalidates` only within an action's own menu). The menu package mirrors these reads in `menus/log-dev/log-knowledge/src/endpoints.ts`; `catalog-menu-drift.test.ts` compares the menu declarations with the server declarations.
@@ -176,11 +193,11 @@ The dispatch outcome set has no `not_found`: an unknown or other-workspace id an
 returns `null` for a missing or hidden Item. A visible archived Item still has an activity stream.
 
 Parameters are `itemId` (UUID), `categories?` (a nonempty list of distinct categories), `cursor?`, and `limit?`
-(integer 1–100, default 50). Omitting categories selects all. `comment` selects comments and `history` selects assessments
-and published Revisions. `attachment` is reserved and currently yields no entries. Archive and restore do not produce activity entries.
+(integer 1–100, default 50). Omitting categories selects all. `comment` selects comments, `history` selects assessments
+and published Revisions, and `attachment` selects file attach events ([Item files](#item-files-3808-f)). Archive and restore do not produce activity entries.
 
 Results have `{ rows, olderCursor? }`. The first page selects the newest entries. Pages return rows in ascending
-`(at, kind rank, id)` order, with comment, assessment, and revision in that rank order. Pass `olderCursor` as `cursor` for
+`(at, kind rank, id)` order, with comment, assessment, revision and attachment in that rank order. Pass `olderCursor` as `cursor` for
 the preceding page. The first page sets a time boundary that excludes entries with later timestamps from the cursor walk.
 Each page reads a fresh database snapshot and checks current Item visibility. An entry with a timestamp at or before
 the boundary that commits after the first page can appear on a later page if its ordering key is older than that page's cursor key.
@@ -196,6 +213,7 @@ All entries carry `kind`, `id`, `at` (UTC with microsecond precision), and `acto
 | `comment` | `comment:<uuid>` | `body`, `bodyRichContent`, `correctsCommentId` (nullable) |
 | `assessment` | `assessment:<uuid>` | `axis` (`verification` or `processing`), `from`, `to`, `rationale` |
 | `revision` | `revision:<n>` | `revisionNo` |
+| `attachment` | `attachment:<uuid>` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached`) — never the storage key or the hash |
 
 ### Model Top View pointer (#1656)
 

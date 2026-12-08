@@ -4,11 +4,12 @@
 // archived item, an unchanged state) is the handler's. Limits are the CHECKs of migration 0082. Lengths count
 // code points, like the DB. Codes: `required` (missing, wrong type or blank), `too_long`, `malformed` (not a uuid,
 // an unknown enum value, a control character, a non-integer), `required_one` (owner: exactly one; content:
-// observation or expected), `invalid_state` (the state does not belong to the dimension).
+// observation or expected), `invalid_state` (the state does not belong to the dimension), `invalid` (an `attachment`
+// evidence pointer's owner, version or row span breaks its rule; #3808 f).
 
 import { z } from 'zod';
 
-import { REQUIRED, bounded, requiredText, uuid } from '../../../lib/input/fields.js';
+import { REQUIRED, bounded, isUuid, requiredText, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { parseRelations } from './item-relation-input.js';
 import { parseSubjects } from './item-subject-input.js';
@@ -17,7 +18,7 @@ export const ITEM_TYPE_CODES = ['anomaly', 'needs_check', 'behavior_note', 'guid
 export const VERIFICATION_STATES = ['not_checked', 'observed', 'verified', 'disputed'] as const;
 export const PROCESSING_STATES = ['open', 'under_investigation', 'resolved'] as const;
 export const ASSESSMENT_DIMENSIONS = ['verification', 'processing'] as const;
-export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other'] as const;
+export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other', 'attachment'] as const;
 
 export const TITLE_MAX = 200;
 export const BODY_MAX = 20000;
@@ -57,8 +58,60 @@ export const evidencePointerSchema = z.object({
 });
 export type EvidencePointer = z.infer<typeof evidencePointerSchema>;
 
+/** `sourceOwner` of an `attachment` pointer: the file is the platform's own (an Item file), not an outside system's. */
+export const ATTACHMENT_POINTER_OWNER = 'platform';
+/** The row span bounds of an `attachment` pointer's locator: the `RowReference` bounds of #3807 (Decision 6). */
+export const ROW_SPAN_MAX_ROWS = 1000;
+export const ROW_SPAN_SHEET_MAX = 128;
+const SHA256_HEX = /^[0-9a-f]{64}$/i;
+const ROW_SPAN = /^(?:([^!]+)!)?([1-9]\d*)(?:-([1-9]\d*))?$/u;
+
+export interface RowSpan {
+  sheet: string | null;
+  from: number;
+  to: number;
+}
+
+/**
+ * The locator of an `attachment` pointer: `[<sheet>!]<from>[-<to>]` — an optional sheet name (1–128 code points, no
+ * `!`), then source rows `1 ≤ from ≤ to` spanning at most `ROW_SPAN_MAX_ROWS` rows. `null` when it breaks any of these.
+ */
+export function parseRowSpan(locator: string): RowSpan | null {
+  const match = ROW_SPAN.exec(locator);
+  if (!match) return null;
+  const [, sheet, fromText, toText] = match;
+  if (sheet !== undefined && [...sheet].length > ROW_SPAN_SHEET_MAX) return null;
+  const from = Number(fromText);
+  const to = toText === undefined ? from : Number(toText);
+  if (!Number.isSafeInteger(to) || to < from || to - from + 1 > ROW_SPAN_MAX_ROWS) return null;
+  return { sheet: sheet ?? null, from, to };
+}
+
+/**
+ * The value rules of an `attachment` pointer (#3808 f, ADR-0109 개정): it names one file of the Item itself — owner
+ * `platform`, `sourceRef` the attachment id, `contentHash` its SHA-256, no version, an optional row span. Whether the file
+ * is the Item's, active and of that hash only the publish transaction can judge (`repositories/item-publish.ts`).
+ */
+function attachmentPointerRules(pointer: EvidencePointer, ctx: z.RefinementCtx) {
+  if (pointer.sourceKind !== 'attachment') return;
+  const refuse = (field: keyof EvidencePointer, message: string) => ctx.addIssue({ code: 'custom', path: [field], message });
+  if (pointer.sourceOwner !== ATTACHMENT_POINTER_OWNER) refuse('sourceOwner', 'invalid');
+  if (!isUuid(pointer.sourceRef)) refuse('sourceRef', 'malformed');
+  if (pointer.contentHash === null) refuse('contentHash', 'required');
+  else if (!SHA256_HEX.test(pointer.contentHash)) refuse('contentHash', 'malformed');
+  if (pointer.sourceVersion !== null) refuse('sourceVersion', 'invalid');
+  if (pointer.locator !== null && parseRowSpan(pointer.locator) === null) refuse('locator', 'invalid');
+}
+
+/** One evidence pointer with its kind's rules; an `attachment` pointer's id and hash are stored lowercase, as the file row stores them. */
+export const evidencePointer = evidencePointerSchema
+  .superRefine(attachmentPointerRules)
+  .transform((pointer): EvidencePointer => pointer.sourceKind === 'attachment'
+    ? { ...pointer, sourceRef: pointer.sourceRef.toLowerCase(), contentHash: pointer.contentHash?.toLowerCase() ?? null }
+    : pointer);
+
 export const evidenceList = z
-  .array(evidencePointerSchema, REQUIRED)
+  .array(evidencePointer, REQUIRED)
   .max(EVIDENCE_MAX, { message: 'too_long' })
   .nullish()
   .transform((v) => v ?? []);
@@ -165,7 +218,7 @@ export function fieldErrors(error: z.ZodError): FieldError[] {
     if (seen.has(key)) continue;
     seen.add(key);
     // Type errors without our message (e.g. a wrong object shape) are `required`.
-    const known = ['required', 'too_long', 'malformed', 'required_one', 'invalid_state', 'duplicate', 'self_relation'];
+    const known = ['required', 'too_long', 'malformed', 'required_one', 'invalid_state', 'duplicate', 'self_relation', 'invalid'];
     out.push({ path, code: known.includes(issue.message) ? issue.message : 'required' });
   }
   return out;
