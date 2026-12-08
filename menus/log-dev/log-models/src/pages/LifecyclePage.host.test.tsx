@@ -1634,6 +1634,12 @@ it('names a refused VF summary in the summary button\'s place, in the language t
   await waitFor(() => expect(summary()?.textContent).toBe('로그 검증 · 권한 없음'));
   act(() => switchLanguage('en'));
   await waitFor(() => expect(summary()?.textContent).toBe('Log validation · no access'));
+  // Pressed from the keyboard, it opens the VF tab and hands focus to that tab's trigger (the button itself leaves).
+  act(() => { summary()!.focus(); summary()!.click(); });
+  const vfTab = () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(node => node.textContent?.startsWith('Log validation items'));
+  await waitFor(() => expect(vfTab()?.getAttribute('aria-selected')).toBe('true'));
+  expect(document.activeElement).toBe(vfTab());
+  await waitFor(() => expect(document.body.textContent).toContain('You do not have access to this scope'));
 });
 
 it('keeps the VF page and offers a retry when the next page times out', async () => {
