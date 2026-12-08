@@ -60,6 +60,7 @@ import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
 import { useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
+import { addsToSelection, isCtrlPrimaryClick, type PointerGesture } from './pointGesture';
 import { compareRangeTimes, useFrameOutputSuspended, useFrameSelectionOutput } from './useFrameSelectionOutput';
 
 export type ChartSeries = {
@@ -149,7 +150,7 @@ export type ChartPoint = { x: string; seriesId: string; value: number | null };
 export type ChartPointAction = { id: string; label: string; onSelect: (point: ChartPoint) => void; disabled?: boolean;
   /** The action may change page keys while staying on the chart: close returns focus to the opener (06 §16). */
   keepsFocus?: boolean };
-type PointEvent = { seriesId?: string; value?: unknown; name?: string; dataIndex?: number; event?: { event?: { preventDefault?: () => void; metaKey?: boolean; shiftKey?: boolean; clientX?: number; clientY?: number } } };
+type PointEvent = { seriesId?: string; value?: unknown; name?: string; dataIndex?: number; event?: { event?: PointerGesture & { preventDefault?: () => void; clientX?: number; clientY?: number } } };
 
 /** A range action that can also appear in the analysis selection chip menu. */
 export type ChartSelectionAction = {
@@ -944,6 +945,22 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     return point;
   }, [displayed, xType, pointKeys, isPointSelectable]);
 
+  const pointClick = useCallback((params: PointEvent) => {
+    if (brushMode || priorResult) return;
+    const point = eventPoint(params);
+    if (!point) return;
+    if (zoomOnly) return;
+    const modifiers = { add: addsToSelection(params.event?.event) };
+    // Local selection resolves the clicked series before the controlled row echoes it. Set output writes
+    // after the row replacement, so that replacement cannot erase the new selection's undo step (#2734).
+    if (!setOutput) choosePoint(point, modifiers);
+    if (horizontal && onActiveCategoryChange) {
+      setPointerRequest(point.x);
+      onActiveCategoryChange(point.x, 'pointer');
+    }
+    if (setOutput) choosePoint(point, modifiers);
+  }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, choosePoint, horizontal, onActiveCategoryChange]);
+
   const onEvents = useMemo(() => ({
     brushEnd: (params: { areas?: { coordRange?: [number, number] }[] }, instance: ECharts) => {
       const brushed = params.areas?.[0]?.coordRange;
@@ -968,21 +985,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       const dz = (instance.getOption() as { dataZoom?: { start: number; end: number }[] }).dataZoom?.[0];
       if (dz) rangeActions.setZoom([dz.start, dz.end]);
     },
-    click: (params: PointEvent) => {
-      if (brushMode || priorResult) return;
-      const point = eventPoint(params);
-      if (!point) return;
-      if (zoomOnly) return;
-      const modifiers = { add: !!(params.event?.event?.metaKey || params.event?.event?.shiftKey) };
-      // Local selection resolves the clicked series before the controlled row echoes it. Set output writes
-      // after the row replacement, so that replacement cannot erase the new selection's undo step (#2734).
-      if (!setOutput) choosePoint(point, modifiers);
-      if (horizontal && onActiveCategoryChange) {
-        setPointerRequest(point.x);
-        onActiveCategoryChange(point.x, 'pointer');
-      }
-      if (setOutput) choosePoint(point, modifiers);
-    },
+    click: pointClick,
     dblclick: (params: PointEvent) => {
       if (zoomOnly || brushMode || !canDrill) return;
       const point = eventPoint(params);
@@ -992,10 +995,15 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       }
     },
     contextmenu: (params: PointEvent) => {
+      const event = params.event?.event;
+      if (isCtrlPrimaryClick(event)) {
+        event?.preventDefault?.();
+        pointClick(params);
+        return;
+      }
       if (brushMode || !hasPointActions) return;
       const point = eventPoint(params);
       if (point) {
-        const event = params.event?.event;
         event?.preventDefault?.();
         setSelectedPointKey(chartPointKey(point));
         if (actionsFor(point).length > 0) {
@@ -1008,7 +1016,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [xType, horizontal, onActiveCategoryChange, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, choosePoint, setOutput, outputSuspended, priorResult]);
+  }), [xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, pointClick, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));

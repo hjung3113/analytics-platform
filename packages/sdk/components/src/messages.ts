@@ -361,7 +361,7 @@ export const COMPONENTS_MESSAGES = {
     en: 'Zoom, series visibility and compare apply only to this chart. Analysis selections linked to the menu are saved in the URL. To change global filters, choose “Use as filter” in Next Analysis. Annotations survive Reset.',
   },
   chartHintSelect: { ko: '클릭으로 선택', en: 'Click to select' },
-  chartHintAdd: { ko: '⌘/Shift+클릭으로 추가', en: '⌘/Shift+click to add' },
+  chartHintAdd: { ko: 'Ctrl(⌘)/Shift+클릭으로 추가', en: 'Ctrl(⌘)/Shift+click to add' },
   chartHintDrill: { ko: '더블클릭/Enter로 안쪽 단계', en: 'Double-click/Enter to drill in' },
   chartHintEnableDrag: { ko: '구간 선택을 켠 뒤 끌기', en: 'Turn on range selection, then drag' },
   chartBrushHint: { ko: '끌어서 구간 선택', en: 'Drag to select a range' },

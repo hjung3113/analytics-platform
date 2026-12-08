@@ -36,6 +36,10 @@ import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMar
 import { releaseFocusLater } from '../state/releaseFocusLater';
 import { fittedSplit, type FittedSplit } from './valueAxisTicks';
 import { itemAt } from '../itemAt';
+import { addsToSelection, isCtrlPrimaryClick, type PointerGesture } from './pointGesture';
+
+/** ECharts series mouse event; `event.event` is the native event. */
+type PlotEvent = { componentType?: string; seriesIndex: number; dataIndex: number; event?: { event?: PointerGesture & { preventDefault?: () => void } } };
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
@@ -597,6 +601,19 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const rendered = !(spec.kind === 'topNBar' && spec.hideWhenEmpty && empty);
   useDockChartHead(titleId, { mounted: rendered, acceptsHead: false });
   if (!rendered) return null;
+  const plotClick = (params: PlotEvent) => {
+    if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
+    activateCell('click', params);
+    const key = plotKey(params.seriesIndex, params.dataIndex);
+    if (!key || !keySet.has(key)) return;
+    if (!topN) {
+      toggle(key, 'plot');
+      return;
+    }
+    if (brushMode) return;
+    const add = !singleSelect && addsToSelection(params.event?.event);
+    setSelected(previous => add ? [...(previous ?? active).filter(item => item !== key), key] : [key]);
+  };
   const toolbarButtonSize = compactChrome ? 'icon-xs' : 'toolbar';
   const categoryToolbar = !topN && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
@@ -643,18 +660,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
         <EChart key={spec.kind} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
-          click: params => {
-            if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
-            activateCell('click', params);
-            const key = plotKey(params.seriesIndex, params.dataIndex);
-            if (!key || !keySet.has(key)) return;
-            if (!topN) {
-              toggle(key, 'plot');
-              return;
-            }
-            if (brushMode) return;
-            const add = !singleSelect && (params.event?.event?.metaKey || params.event?.event?.shiftKey);
-            setSelected(previous => add ? [...(previous ?? active).filter(item => item !== key), key] : [key]);
+          click: plotClick,
+          contextmenu: (params: PlotEvent) => {
+            const event = params.event?.event;
+            if (!isCtrlPrimaryClick(event)) return;
+            event?.preventDefault?.();
+            plotClick(params);
           },
           ...(canDrill || cellDrill ? { dblclick: (params: { componentType?: string; seriesIndex: number; dataIndex: number }) => {
             if (brushMode || params.componentType !== 'series') return;
