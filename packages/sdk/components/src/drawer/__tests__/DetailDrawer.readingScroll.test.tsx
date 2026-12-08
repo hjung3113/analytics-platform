@@ -252,3 +252,93 @@ it.each([
   expect(main().scrollTop).toBe(600);
   expect(properties().scrollTop).toBe(300);
 });
+
+/**
+ * Layout for the focus cases: the body scroll shows 400 px from the viewport top; the properties column (two columns) shows 300 px from
+ * 50. A control sits at `y` in the content of its scroll area, so its rect follows that area's offset.
+ */
+function stubLayout(control: HTMLElement, { area, y }: { area: () => HTMLElement; y: number }) {
+  const box = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 100, width: 100, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+  Object.defineProperty(main(), 'clientHeight', { configurable: true, value: 400 });
+  main().getBoundingClientRect = () => box(0, 400);
+  Object.defineProperty(properties(), 'clientHeight', { configurable: true, value: 300 });
+  properties().getBoundingClientRect = () => box(50, 300);
+  control.getBoundingClientRect = () => box(area().getBoundingClientRect().top + y - area().scrollTop, 30);
+}
+const shown = (control: HTMLElement, area: HTMLElement) => {
+  const rect = control.getBoundingClientRect();
+  const view = area.getBoundingClientRect();
+  return rect.bottom > view.top && rect.top < view.top + area.clientHeight;
+};
+
+it.each([
+  ['a Tab from the panel head', true],
+  ['a focus move with no input event (assistive technology)', false],
+] as const)('keeps a control that takes focus during a late answer visible, adjusting the place only as far as needed: %s', (_, tab) => {
+  const { rerender } = render(<Fixture regions={withActivity(false)} />);
+  layout({ main: 900 });
+  scroll(main(), 600);
+  rerender(<Fixture regions={standIn(true)} />);
+  layout({ main: 0 });
+  scroll(main());
+  layout({ main: 200 });
+  rerender(<Fixture regions={withActivity(true)} />);
+  const control = screen.getByRole('button', { name: '상태 변경' });
+  stubLayout(control, { area: main, y: 100 });
+  // The press lands outside the body scroll (the panel head), so it does not end the follow; focus enters the body.
+  if (tab) act(() => { screen.getByRole('button', { name: '상세 닫기' }).dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); });
+  act(() => { control.focus(); });
+  frames(2);
+  // The activity answers: the reader's place (600) would put the focused control out of view.
+  layout({ main: 900 });
+  rerender(<Fixture regions={withActivity(false)} />);
+  frames(1);
+  expect(shown(control, main())).toBe(true);
+  expect(main().scrollTop).toBe(100);
+  frames(3);
+  expect(main().scrollTop).toBe(100);
+});
+
+it('leaves the place as it is when the focused control stays partly in view there', () => {
+  const { rerender } = render(<Fixture regions={withActivity(false)} />);
+  layout({ main: 900 });
+  scroll(main(), 600);
+  rerender(<Fixture regions={standIn(true)} />);
+  layout({ main: 0 });
+  scroll(main());
+  layout({ main: 200 });
+  rerender(<Fixture regions={withActivity(true)} />);
+  const control = screen.getByRole('button', { name: '상태 변경' });
+  // At 585 in the content, the reader's place (600) cuts the control's top 15 px but keeps the rest in view: no adjustment.
+  stubLayout(control, { area: main, y: 585 });
+  act(() => { control.focus(); });
+  frames(2);
+  layout({ main: 900 });
+  rerender(<Fixture regions={withActivity(false)} />);
+  frames(2);
+  expect(main().scrollTop).toBe(600);
+  expect(shown(control, main())).toBe(true);
+});
+
+it('keeps the body following at two columns while the focus in the properties column stays visible there', () => {
+  const { rerender } = render(<Fixture regions={withActivity(false)} />);
+  layout({ main: 900, properties: 500 });
+  scroll(properties(), 300);
+  scroll(main(), 600);
+  rerender(<Fixture regions={standIn(true)} />);
+  layout({ main: 0 });
+  scroll(main());
+  layout({ main: 200 });
+  rerender(<Fixture regions={withActivity(true)} />);
+  properties().style.overflowY = 'auto';
+  const control = screen.getByRole('button', { name: '상태 변경' });
+  // In the properties content at 50: the properties place (300) would hide it, so that area keeps it in view instead.
+  stubLayout(control, { area: properties, y: 50 });
+  act(() => { control.focus(); });
+  frames(2);
+  layout({ main: 900 });
+  rerender(<Fixture regions={withActivity(false)} />);
+  frames(2);
+  expect(main().scrollTop).toBe(600);
+  expect(shown(control, properties())).toBe(true);
+});

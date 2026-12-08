@@ -214,6 +214,43 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     expect(tableReads(queries)).toBeGreaterThan(before);
   });
 
+  it('lands focus on the new link in the narrow drawer and keeps it in view when the reader\'s place would scroll it away', async () => {
+    // jsdom has no layout. The body scroll shows 400 px and has a room of 900 once the item shows; the new link sits at 100 in its content.
+    const offsets = new Map<Element, number>();
+    const isMain = (element: Element) => element.hasAttribute('data-detail-main-scroll');
+    const visibleItem = (element: Element) => [...element.querySelectorAll('[data-detail-regions]')].some(grid => !grid.hasAttribute('hidden') && grid.textContent?.includes('로그 검증 근거'));
+    const roomOf = (element: Element) => (isMain(element) && visibleItem(element) ? 900 : 0);
+    const box = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 100, width: 100, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const mainScroll = () => document.querySelector<HTMLElement>('[data-detail-main-scroll]')!;
+    const linkName = 'VI-4 합성 연결 후보 항목';
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) { const top = Math.min(offsets.get(this) ?? 0, roomOf(this)); offsets.set(this, top); return top; });
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, value: number) { offsets.set(this, Math.max(0, Math.min(value, roomOf(this)))); });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return isMain(this) ? 400 : 0; });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (isMain(this)) return box(0, 400);
+      if (this.tagName === 'BUTTON' && this.textContent === linkName) return box(100 - mainScroll().scrollTop, 30);
+      return box(0, 0);
+    });
+    let linked = false;
+    mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', linked ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null })),
+      () => { linked = true; return answer('ok'); },
+      () => ({ rows: [issueRow] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), 'VI-4');
+    // The reader is further down the body when they link.
+    act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+    act(() => { button('연결').focus(); button('연결').click(); });
+
+    await waitFor(() => expect(document.activeElement?.textContent).toBe(linkName));
+    await waitFor(() => {
+      const rect = button(linkName).getBoundingClientRect();
+      expect(rect.bottom > 0 && rect.top < 400).toBe(true);
+    });
+    expect(mainScroll().scrollTop).toBe(100);
+  });
+
   it('after a link answered conflict (someone linked first), the Round re-reads its issue table (recheck R2-2)', async () => {
     let linkedElsewhere = false;
     const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,

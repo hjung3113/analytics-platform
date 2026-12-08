@@ -140,6 +140,16 @@ type Phase = { kind: 'tracking' } | { kind: 'holding' } | { kind: 'restoring'; f
 type MainOf = (regionsRoot: HTMLElement) => HTMLElement | null;
 const propertiesOf = (regionsRoot: HTMLElement) => regionsRoot.querySelector<HTMLElement>(':scope > [data-detail-regions] > [data-detail-region="properties"]');
 const areaOf = (regionsRoot: HTMLElement, area: Area, mainOf: MainOf) => (area === 'main' ? mainOf(regionsRoot) : propertiesOf(regionsRoot));
+/** At two columns the properties column scrolls on its own; at one column it is part of the main scroll. */
+const scrollsOnItsOwn = (element: HTMLElement) => /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
+/** The element with focus inside `area`'s own scroll (not inside a properties column that scrolls on its own within the main scroll). */
+function focusedIn(area: Area, element: HTMLElement, regionsRoot: HTMLElement): HTMLElement | null {
+  const active = element.ownerDocument.activeElement;
+  if (!(active instanceof HTMLElement) || active === element || !element.contains(active)) return null;
+  const properties = propertiesOf(regionsRoot);
+  const inOwnProperties = !!properties && properties.contains(active) && scrollsOnItsOwn(properties);
+  return (area === 'properties') === inOwnProperties ? active : null;
+}
 
 /** The parts of the regions that read on their own and are still loading (`useDetailPartLoading`). */
 type LoadingParts = Set<symbol>;
@@ -182,7 +192,8 @@ function useLoadingParts(): LoadingParts {
  * new content has, and written again each frame while content is still growing: while a part still loads (`useDetailPartLoading`), then
  * for up to `FOLLOW_MS`. An area stops following on user input in it. Focus that the content moves itself (a control that returns focus
  * after its own write) does not stop it: that is the content answering, not the reader moving away, and the place returns the reader to
- * where the control was.
+ * where the control was. But a place that would hide the focused element of that area entirely gives way: the area goes to the nearest
+ * offset that shows it and stops there. At two columns a focus in the properties column is kept in view there, and the main scroll goes on.
  */
 function ReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: {
   /** The element whose grids hold the regions: the drawer's scroll root, or the page form's container. */
@@ -250,15 +261,17 @@ function ReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: {
     const arriving = () => parts.size > 0;
     // Said once per restore: the wait for arriving content ran out and an area is still short of the reader's place.
     let gaveUp = false;
-    const ended = (area: Area, { reached, waitedOut }: FollowEnd) => {
+    const ended = (area: Area, { reached, waitedOut, gaveWay }: FollowEnd) => {
       end(area);
-      if (waitedOut && !reached && !gaveUp) {
+      if (waitedOut && !reached && !gaveWay && !gaveUp) {
         gaveUp = true;
         notice.current();
       }
     };
     for (const [area, { element, offset }] of targets) {
-      following.set(area, followScrollOffset(element, offset, { until: { ms: FOLLOW_MS }, waitWhile: arriving, onEnd: result => ended(area, result) }));
+      following.set(area, followScrollOffset(element, offset, {
+        until: { ms: FOLLOW_MS }, waitWhile: arriving, keepInView: () => focusedIn(area, element, root), onEnd: result => ended(area, result),
+      }));
     }
     if (following.size === 0) stop();
   }, [reading, regionsRoot, mainOf, parts]);

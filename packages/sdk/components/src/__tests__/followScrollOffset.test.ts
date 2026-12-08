@@ -158,7 +158,7 @@ it.each([100, 1000])('ends the wait on the clock, 30 s after the follow started,
     // From the deadline the 1 s budget counts clipped frames (at most 50 ms each): 21 frames end it.
     for (let i = 0; i < 21; i += 1, at += gap) frame(at);
     expect(onEnd).toHaveBeenCalledTimes(1);
-    expect(onEnd).toHaveBeenCalledWith({ reached: false, waitedOut: true });
+    expect(onEnd).toHaveBeenCalledWith({ reached: false, waitedOut: true, gaveWay: false });
     grow(900);
     frame(at);
     expect(element.scrollTop).toBe(200);

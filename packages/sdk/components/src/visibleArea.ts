@@ -107,6 +107,42 @@ export function revealInScrollContainer(element: HTMLElement, workspaceRoot: HTM
   else if (rectBottom > bottom) container.scrollTop += Math.min(rectBottom - bottom, rectTop - top);
 }
 
+/**
+ * The visible band of `container` (the document when `null`): below the sticky page chrome when it is the page's scroll container, above
+ * `bottomInset`. Viewport coordinates.
+ */
+function visibleBand(container: HTMLElement | null, chrome: number, bottomInset = 0): { top: number; bottom: number } {
+  const scrollportTop = container ? container.getBoundingClientRect().top + container.clientTop : 0;
+  return { top: scrollportTop + chrome, bottom: scrollportTop + (container?.clientHeight ?? window.innerHeight) - bottomInset };
+}
+
+/** The scroll change that shows `rect` within `band` with the least movement (`nearest`); 0 when it shows already or spans the band. */
+function nearestRevealDelta(rect: Pick<DOMRect, 'top' | 'bottom'>, band: { top: number; bottom: number }): number {
+  if (band.top >= band.bottom) return 0;
+  const above = rect.top - band.top;
+  const below = rect.bottom - band.bottom;
+  if (above < 0 && below < 0) return Math.max(above, below);
+  if (below > 0 && above > 0) return Math.min(above, below);
+  return 0;
+}
+
+/**
+ * The offset to write to `container` instead of `offset` so that `focused` is not entirely hidden: `offset` itself when it leaves some of
+ * `focused` in view, else the nearest offset that shows it (the `revealFocused` calculation, applied to the offset about to be written).
+ * `offset` when `focused` has no layout box.
+ */
+function offsetKeepingInView(container: HTMLElement, offset: number, focused: HTMLElement): number {
+  const rect = focused.getBoundingClientRect();
+  if (rect.height === 0 && rect.width === 0) return offset;
+  const page = focused.closest<HTMLElement>('[data-platform-page]');
+  const chrome = page && scrollContainerOf(page) === container && !stickyChromeOf(page).some(row => row.contains(focused)) ? stickyChromeHeight(page) : 0;
+  const band = visibleBand(container, chrome);
+  const shift = offset - container.scrollTop;
+  const at = { top: rect.top - shift, bottom: rect.bottom - shift };
+  if (at.bottom > band.top && at.top < band.bottom) return offset;
+  return offset + nearestRevealDelta(at, band);
+}
+
 /** Reveals a focused element vertically and within horizontal scrollers, starting with the nearest containers. Reads layout. */
 export function revealFocused(element: HTMLElement, options?: {
   bottomInset?: (container: HTMLElement) => number;
@@ -119,18 +155,10 @@ export function revealFocused(element: HTMLElement, options?: {
   const chrome = stickyChromeOf(page).some(row => row.contains(element)) ? 0 : stickyChromeHeight(page);
   for (let container = scrollContainerOf(element); ; container = scrollContainerOf(container)) {
     const scroller = container ?? document.scrollingElement ?? document.documentElement;
-    const scrollportTop = container ? container.getBoundingClientRect().top + container.clientTop : 0;
-    const top = scrollportTop + (container === pageContainer ? chrome : 0);
-    const bottom = scrollportTop + (container?.clientHeight ?? window.innerHeight)
-      - (scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
+    const band = visibleBand(container, container === pageContainer ? chrome : 0, scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
     // Read again at each ancestor because the inner scroll may have moved the field.
-    const rect = getRect();
-    if (top < bottom) {
-      const above = rect.top - top;
-      const below = rect.bottom - bottom;
-      if (above < 0 && below < 0) scroller.scrollTop += Math.max(above, below);
-      else if (below > 0 && above > 0) scroller.scrollTop += Math.min(above, below);
-    }
+    const delta = nearestRevealDelta(getRect(), band);
+    if (delta !== 0) scroller.scrollTop += delta;
     if (!container) break;
   }
   revealHorizontally(element, getRect);
@@ -176,8 +204,11 @@ const MAX_FRAME_MS = 50;
  */
 const MAX_WAIT_MS = 30_000;
 
-/** How a follow ended by itself: whether the element reached the offset, and whether the wait for arriving content ran out first. */
-export type FollowEnd = { reached: boolean; waitedOut: boolean };
+/**
+ * How a follow ended by itself: whether the element reached the offset, whether the wait for arriving content ran out first, and whether
+ * it gave way to the focused element (`keepInView`).
+ */
+export type FollowEnd = { reached: boolean; waitedOut: boolean; gaveWay: boolean };
 
 /**
  * Puts `element` at `offset` and keeps it there while its content is still growing. The browser clamps `scrollTop` to the scroll room that
@@ -189,11 +220,13 @@ export type FollowEnd = { reached: boolean; waitedOut: boolean };
  * still writes, so content that arrived during a stall gets its write. While `waitWhile` says content is still arriving, frames keep writing
  * but do not count toward the limit, until `MAX_WAIT_MS` after the start (the first frame after that deadline ends the wait, also after a
  * stall). `takeOverFrom: 'frame'` listens for user input only from the first frame, so the press that started the follow (still bubbling
- * to the element) does not end it. `onEnd` runs once when the follow ends by itself, for any of those reasons; never after the returned
- * stop.
+ * to the element) does not end it. `keepInView` names the element that has focus in this scroll area: when writing the offset would hide
+ * it entirely, the follow writes the nearest offset that shows it instead and ends there. `onEnd` runs once when the follow ends by
+ * itself, for any of those reasons; never after the returned stop.
  */
-export function followScrollOffset(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', waitWhile, onEnd }: {
-  until: FollowLimit; takeOverFrom?: 'start' | 'frame'; waitWhile?: () => boolean; onEnd?: (end: FollowEnd) => void;
+export function followScrollOffset(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', waitWhile, keepInView, onEnd }: {
+  until: FollowLimit; takeOverFrom?: 'start' | 'frame'; waitWhile?: () => boolean; keepInView?: () => HTMLElement | null;
+  onEnd?: (end: FollowEnd) => void;
 }): () => void {
   let frame = 0;
   let done = false;
@@ -202,6 +235,7 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   let elapsed = 0;
   let previous: number | null = null;
   let waitedOut = false;
+  let gaveWay = false;
   const waitDeadline = performance.now() + MAX_WAIT_MS;
   const stop = () => {
     done = true;
@@ -212,7 +246,7 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   function end() {
     if (done) return;
     stop();
-    onEnd?.({ reached: Math.abs(element.scrollTop - offset) <= 1, waitedOut });
+    onEnd?.({ reached: Math.abs(element.scrollTop - offset) <= 1, waitedOut, gaveWay });
   }
   const listen = () => {
     listening = true;
@@ -230,16 +264,28 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
     elapsed += frameMs;
     return elapsed > until.ms;
   };
+  /** The offset to write now: `offset`, or the nearest one that keeps the focused element in view. */
+  const target = () => {
+    const focused = keepInView?.();
+    return focused ? offsetKeepingInView(element, offset, focused) : offset;
+  };
   const step = (now: number) => {
     frame = 0;
     if (!element.isConnected) return end();
     if (!listening) listen();
+    const next = target();
+    if (next !== offset) {
+      // The focus needs the place to give way: show it, and leave the area there.
+      element.scrollTop = next;
+      gaveWay = true;
+      return end();
+    }
     if (Math.abs(element.scrollTop - offset) <= 1) return end();
     element.scrollTop = offset;
     if (over(now)) return end();
     frame = requestAnimationFrame(step);
   };
-  element.scrollTop = offset;
+  element.scrollTop = target();
   if (takeOverFrom === 'start') listen();
   frame = requestAnimationFrame(step);
   return stop;
