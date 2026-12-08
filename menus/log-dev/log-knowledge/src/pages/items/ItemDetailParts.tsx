@@ -1,9 +1,9 @@
 import { commonMessages, itemMessages, modelsMessages } from '../../messages';
-import { useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
+import { useActorLabels, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import type { ItemDetail, ItemEvidence, ItemLinkRow } from '../../endpoints';
 import { OwnerChip } from './ItemBadges';
-import { evidenceKindLabel, instantText, itemNoLabel, shortActor } from './itemModel';
+import { evidenceKindLabel, instantText, itemNoLabel } from './itemModel';
 
 export function Section({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
   return <section aria-label={title} className="grid min-w-0 gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
@@ -79,6 +79,7 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
   revisions: ItemDetail['revisions']; latest: number; viewing: number; onSelect: (revisionNo: number) => void;
 }) {
   const { tx } = useI18n();
+  const label = useActorLabels(revisions.map(r => r.publishedBy));
   return <ol className="grid grid-cols-[minmax(0,1fr)] gap-1">{revisions.map(r => {
     const current = r.revisionNo === latest, shown = r.revisionNo === viewing;
     return <li key={r.revisionNo}>
@@ -87,7 +88,7 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
         <span className={cn('t-mono', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>r{r.revisionNo}</span>
         <span className="grid min-w-0">
           <span className={cn('truncate', shown ? 'text-text-primary' : 'text-text-secondary')}>{r.changeNote ?? r.title}{current && <span className="ml-1.5 text-xs text-text-muted">{tx(itemMessages.current)}</span>}</span>
-          <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <span title={r.publishedBy}>{shortActor(r.publishedBy)}</span></span>
+          <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <span title={r.publishedBy}>{label(r.publishedBy)}</span></span>
         </span>
       </button>
     </li>;

@@ -1,5 +1,6 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { PlatformAdapter } from '@ap/contracts';
+import { useI18n } from '../i18n';
 import { usePlatform } from '../platform/hooks';
 import { lookupPeopleNames } from './lookupPeopleNames';
 
@@ -117,4 +118,20 @@ export function PeopleNamesScope({ children }: { children: ReactNode }) {
   const names = useScopeNames(outer ? NO_IDS : key);
   if (outer) return children;
   return createElement(ScopeDeclare.Provider, { value: declare }, createElement(ScopeNames.Provider, { value: names }, children));
+}
+
+/** How many leading characters of an unnamed person's id the fallback label shows (the full id stays available to callers). */
+const SHORT_ID_LENGTH = 8;
+
+/**
+ * A person's label for each of the given ids: the looked-up name (`usePeopleNames`, so inside a `PeopleNamesScope` it joins the
+ * scope's one lookup), else «나» for the session user, else «사용자 <first 8 characters of the id>». Every screen that names
+ * people uses this one rule, so one person reads the same on every screen.
+ */
+export function useActorLabels(ids: readonly string[]): (id: string) => string {
+  const names = usePeopleNames(ids);
+  const { user } = usePlatform();
+  const { t } = useI18n();
+  const me = user.id;
+  return useCallback((id: string) => names.get(id) ?? (id === me ? t('personSelf') : t('personUnnamed', { id: id.slice(0, SHORT_ID_LENGTH) })), [names, me, t]);
 }

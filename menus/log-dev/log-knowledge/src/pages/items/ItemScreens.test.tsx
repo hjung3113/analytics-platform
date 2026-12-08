@@ -403,3 +403,36 @@ describe('기술 Item 상세 keeps the previous revision while another loads (#1
     expect(screen.queryByRole('heading', { name: '챔버 압력 로그 지연' })).toBeNull();
   });
 });
+
+describe('기술 Item detail names people (3763i Q44)', () => {
+  it('names the creator, revision publishers and activity actors from one people lookup, «나» for the viewer and «사용자 xxxxxxxx» otherwise', async () => {
+    const asked: { ids: readonly string[]; signal: AbortSignal | undefined }[] = [];
+    const named = testAdapter({
+      menuQuery: async (req: MenuQuery) => {
+        const p = req.params as { itemId?: string; revisionNo?: number };
+        if (req.endpoint === 'logKnowledge.itemActivity') {
+          // The newest assessment was the viewer's own.
+          const page = activityOf(p.itemId);
+          return ok(page ? { rows: page.rows.map(row => row.id === 'assessment:a-13' ? { ...row, actorId: 'admin' } : row) } : null);
+        }
+        const found = ROWS.find(r => r.id === p.itemId);
+        return ok(found ? detailOf(found.itemNo, p.revisionNo) : null);
+      },
+      lookupPeople: async (ids, signal) => {
+        asked.push({ ids, signal });
+        return ids.flatMap(id => id === 'actor-aaaa-1111' ? [{ userId: id, displayName: '김개발', affiliation: '' }] : []);
+      },
+      session: () => session,
+    });
+    window.history.replaceState(null, '', `/log/knowledge/items/${idOf(1)}?v=1`);
+    mountWith({ registry, adapter: named, ui: <ItemDetail params={{ itemId: idOf(1) }} /> });
+    await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
+    await waitFor(() => expect(screen.getAllByTitle('actor-aaaa-1111', { exact: true })[0]?.textContent).toBe('김개발'));
+    const titled = (id: string) => screen.getAllByTitle(id, { exact: true }).map(el => el.textContent);
+    expect(new Set(titled('actor-aaaa-1111'))).toEqual(new Set(['김개발']));
+    expect(titled('admin')).toEqual(['나']);
+    expect(new Set(titled('actor-bbbb-2222'))).toEqual(new Set(['사용자 actor-bb']));
+    // One lookup for the screen: the detail and the later activity page each ask only what is new, so every id is asked once.
+    expect(asked.flatMap(call => call.ids).sort()).toEqual(['actor-aaaa-1111', 'actor-bbbb-2222', 'admin']);
+  });
+});

@@ -2,7 +2,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { groupId, PEOPLE_LOOKUP_MAX, type GroupMember, type PlatformAdapter } from '@ap/contracts';
-import { createRegistry, I18nProvider, PeopleNamesScope, PlatformProvider, usePeopleNames } from '../../index';
+import { createRegistry, I18nProvider, PeopleNamesScope, PlatformProvider, useActorLabels, usePeopleNames } from '../../index';
 import { testAdapter, testMenu, testSession, testSpace } from '../../testing';
 
 const space = testSpace();
@@ -205,5 +205,27 @@ describe('PeopleNamesScope', () => {
     render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope><Named name="none" ids={[]} /></PeopleNamesScope>));
     await flush();
     expect(lookupPeople).not.toHaveBeenCalled();
+  });
+});
+
+describe('useActorLabels', () => {
+  let label: (id: string) => string = () => '';
+  function Labels({ ids }: { ids: readonly string[] }) {
+    label = useActorLabels(ids);
+    return null;
+  }
+  it.each([
+    ['ko', ['김개발', '나', '사용자 abcdef12']],
+    ['en', ['김개발', 'Me', 'User abcdef12']],
+  ] as const)('names a known person, the viewer as «나» and anyone else by a short id (%s)', async (lang, expected) => {
+    localStorage.setItem('platform:lang', lang);
+    try {
+      const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.flatMap(id => id === 'known' ? [person(id, '김개발')] : []));
+      const session = testSession([], { user: { id: 'me' } });
+      const adapter = testAdapter({ lookupPeople, session: () => session });
+      render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Labels ids={['known', 'me', 'abcdef12-3456']} /></PlatformProvider></I18nProvider>);
+      await flush();
+      expect(['known', 'me', 'abcdef12-3456'].map(id => label(id))).toEqual(expected);
+    } finally { localStorage.removeItem('platform:lang'); }
   });
 });

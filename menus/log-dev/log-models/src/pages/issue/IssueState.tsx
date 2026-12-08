@@ -1,9 +1,9 @@
 import { personLabel, StatusChangeControl, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { isAnswered, isUuid, type PeopleSearch } from '@ap/contracts';
-import { useI18n, useMenuFetch, usePeopleNames, usePlatform } from '@ap/kernel';
+import { useActorLabels, useI18n, useMenuFetch, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { actorLabel, ISSUE_STATE_TEXT, type Action } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { ISSUE_STATE_TEXT, type Action } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { endpointNamed, type CursorPage, type IssueActivityPage, type IssueOccurrence, type ValidationIssueDetail, type ValidationIssueRow } from '../../endpoints';
 import { issueText, stateChangeErrorText } from '../../messages';
 import { stateChangeAnswer, stateChangeErrorMessage } from './issueStateAnswer';
@@ -58,14 +58,15 @@ type AssigneeProps = { fields: StatusChangeFields; required: boolean } & Pick<Fi
  */
 function AssigneeField({ fields, required, issue, actorId }: AssigneeProps) {
   const { searchPeople } = usePlatform();
-  const { lang, tx } = useI18n();
+  const { t, tx } = useI18n();
   const current = issue.assigneeActorId;
   const names = usePeopleNames(current ? [current] : []);
-  const self = tx(issueText.self);
+  const label = useActorLabels(current ? [current] : []);
+  const self = t('personSelf');
   // The viewer as the current assignee reads «나 · <name>», so the choice matches the 담당 row's name.
   const selfName = current === actorId ? names.get(actorId) : undefined;
   const choices: ComboboxOption[] = [{ value: actorId, label: current === actorId ? tx(issueText.currentAssignee(selfName ? `${self} · ${selfName}` : self)) : self }];
-  if (current && current !== actorId) choices.push({ value: current, label: tx(issueText.currentAssignee(actorLabel(current, actorId, lang, names))) });
+  if (current && current !== actorId) choices.push({ value: current, label: tx(issueText.currentAssignee(label(current))) });
   // The search hook needs a search to call, so the searching field is its own component (mounted only when there is one).
   if (searchPeople) return <AssigneeSearch fields={fields} required={required} choices={choices} search={searchPeople} />;
   return <ChoiceField label={tx(issueText.assignee)} required={required} error={fields.errors.assigneeActorId} value={fields.values.assigneeActorId ?? ''}
@@ -112,7 +113,7 @@ function BasisCommentField({ fields, required, api, issue, actorId, binding }: {
   const pages = useIssuePages({ api, name: 'validationIssueActivity', params, binding, first, prepend: true,
     select: page => ({ rows: page.rows, cursor: page.olderCursor }) });
   const comments = pages.rows.flatMap(entry => entry.kind === 'comment' ? [entry] : []).reverse();
-  const names = usePeopleNames(comments.map(comment => comment.actorId));
+  const label = useActorLabels(comments.map(comment => comment.actorId));
   const unreadable = first.denied || pages.blocked !== undefined || (first.status === 'done' && first.data === null);
   let status: ReactNode = null;
   if (first.status === 'loading') status = <p className="t-caption">{tx(issueText.basisCommentsLoading)}</p>;
@@ -122,7 +123,7 @@ function BasisCommentField({ fields, required, api, issue, actorId, binding }: {
   </div>;
   else if (comments.length === 0) status = <p className="t-caption">{tx(issueText.noBasisComments)}</p>;
   return <ChoiceField label={tx(issueText.basisComment)} required={required} error={fields.errors.basisCommentId} value={fields.values.basisCommentId ?? ''}
-    choices={comments.map(comment => ({ id: comment.id, label: <span className="line-clamp-2">{actorLabel(comment.actorId, actorId, lang, names)} · {comment.body}</span> }))}
+    choices={comments.map(comment => ({ id: comment.id, label: <span className="line-clamp-2">{label(comment.actorId)} · {comment.body}</span> }))}
     disabled={fields.disabled} onChange={value => fields.setValue('basisCommentId', value)}>
     {status}
     {pages.error ? <p className="t-caption">{tx(issueText.activityOlderError)}</p> : null}

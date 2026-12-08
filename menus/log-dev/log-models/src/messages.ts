@@ -50,7 +50,6 @@ export const issueText = {
   reporter: { ko: '등록자', en: 'Reporter' },
   recurrence: { ko: '재발', en: 'Recurrence' },
   recurrenceCount: (count: number) => ({ ko: `${count}개 Round 재발`, en: `Recurred in ${count} Round${count === 1 ? '' : 's'}` }),
-  self: { ko: '나', en: 'Me' },
   unassigned: { ko: '미지정', en: 'Unassigned' },
   all: { ko: '전체', en: 'All' },
   comment: { ko: '댓글', en: 'Comment' },

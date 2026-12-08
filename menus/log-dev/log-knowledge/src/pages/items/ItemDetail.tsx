@@ -2,7 +2,7 @@ import { catalogMessages, commonMessages, itemMessages } from '../../messages';
 import { SearchX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ApiResponse } from '@ap/contracts';
-import { formatSummaryTime, PlatformLink, useI18n, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
+import { formatSummaryTime, PeopleNamesScope, PlatformLink, useActorLabels, useI18n, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
 import { DetailDrawer, DetailRegions, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
@@ -12,7 +12,7 @@ import { EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from '.
 import { ItemActivity } from './ItemActivity';
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
 import { SubjectChips } from './ItemSubjects';
-import { isRevisionParam, itemNoLabel, revisionOf, shortActor } from './itemModel';
+import { isRevisionParam, itemNoLabel, revisionOf } from './itemModel';
 
 /** `assess` is the former assessment drawer's linkable value (#3808): it opens the 검증 상태 control and leaves the address. */
 const DRAWERS = ['revise', 'assess', 'derive'] as const;
@@ -34,9 +34,10 @@ function NotFound({ revision }: { revision: number | null }) {
 function Header({ detail, viewing }: { detail: ItemDetailData; viewing: number }) {
   const { lang, t, tx } = useI18n();
   const { item, revision } = detail;
+  const label = useActorLabels([item.createdBy]);
   return <header className="grid gap-2">
     <p className="text-xs text-text-muted">
-      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <span title={item.createdBy}>{shortActor(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · {t('updated')} {formatSummaryTime(item.updatedAt, lang)}
+      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <span title={item.createdBy}>{label(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · {t('updated')} {formatSummaryTime(item.updatedAt, lang)}
       {viewing !== item.latestRevisionNo && <> · r{viewing} {tx(itemMessages.released)} {formatSummaryTime(revision.publishedAt, lang)}</>}
     </p>
   </header>;
@@ -140,7 +141,8 @@ export default function ItemDetail({ params }: PageProps) {
   if (changed) setIdentity({ adapter, revision, userId: user?.id, epoch });
   // Keyed by generation and Item, not by `rev`: the Kernel's kept previous result (#1365, ADR-0114) is for revision picks only; another Item
   // or another identity generation always starts fresh.
-  return <ItemDetailScreen key={`${epoch}:${params.itemId}`} params={params} />;
+  // One people lookup for the screen (header creator, revision publishers, assessment actors): one person reads the same everywhere.
+  return <PeopleNamesScope><ItemDetailScreen key={`${epoch}:${params.itemId}`} params={params} /></PeopleNamesScope>;
 }
 
 function ItemDetailScreen({ params }: PageProps) {

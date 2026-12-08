@@ -98,10 +98,10 @@ export type Action = { pending: boolean; run(input: Params, options?: { expected
 export type LifecycleApi = {
   useRead<T>(name: string, params: Params, enabled?: boolean): ReadState<T>; useAction(name: string): Action;
   /**
-   * Display names of people by id (the host's people lookup). The host gives it inside one lookup scope per screen, so
-   * callers ask per row without a request per row. Absent, or an id without a name, the screens show their fallback text.
+   * People's labels by id: the host's one rule (`@ap/kernel` `useActorLabels`: name, else «나», else «사용자 xxxxxxxx»). The host
+   * gives it inside one lookup scope per screen, so callers ask per row without a request per row. Absent, the screens show the id.
    */
-  usePeopleNames?(ids: readonly string[]): ReadonlyMap<string, string>;
+  useActorLabels?(ids: readonly string[]): (id: string) => string;
 };
 export type Column<T> = { id: string; header: string; size?: number; align?: 'right'; cell: (row: T) => ReactNode; sortable: false; exportValue?: (row: T) => string | number | boolean | null };
 export type TableParts<T extends { id: string }> = { title: string; hideTitle?: boolean; compact?: boolean; compactDescription?: ReactNode; embedded?: boolean; rows: T[]; columns: Column<T>[]; rowAction?: (row: T) => ReactNode; activeRowId?: string | undefined; pageControls?: ReactNode; emptyAction?: ReactNode; pagination?: ReactNode; summary?: ReactNode; preferenceKey: string; fill?: boolean; /** The read behind `rows` is in flight: the table shows its loading state instead of an empty result. */ loading?: boolean; /** Identity of the list read (filters, sort, page, subject): a change drops the previous read's rows. */ filterKey?: string };
