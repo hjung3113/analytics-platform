@@ -5,14 +5,15 @@ import { compareBreakdownCells } from './breakdownSort';
 import { formatMetricVersion, formatNumber, periodHours } from '@ap/contracts';
 /**
  * 생산성 분석 — 개요 (wireframe 11, Overview archetype §12.1).
- * Header → Global Context (kernel) → page-owned granularity → KPI row → main trend →
- * occupancy breakdown → attention list → Data Trust (header slot).
+ * Header (Data Trust) → Global Context (kernel) → page-owned granularity → KPI row →
+ * main trend and occupancy breakdown → attention rankings.
  *
  * Every widget runs its own useMenuQuery so a partial failure stays local (§19).
  * Synthetic values come from the declared endpoints (../endpoints), computed by the
  * mock server half. Definitions are Candidates per wireframe 11 §6.
  */
 import { AlertTriangle, ArrowRight, ArrowUpRight, ChevronRight, RotateCw } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { type PageProps, PlatformLink, useDrill, useI18n, usePlatform, useMenuQuery } from '@ap/kernel';
 import { AnalysisChartFrame, type ChartSeries, DataTrustIndicator, DrillLayout, PageKeyWarning, PlatformPage, QueryView, SegmentedRadio, StatCard, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, InfoTip, StatusBadge, Table, TableCaption, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@ap/ui';
@@ -25,7 +26,7 @@ import { pctHint, ProductivityDrillBody } from './productivity-drill';
 
 const GRANS: readonly Granularity[] = ['hour', 'day', 'week'];
 const KPI_KEYS = ['occupancy', 'dwell', 'cycleTime', 'throughput'] as const;
-/** The trend bucket field of each KPI, for its card's mini trend and the main chart; every bucket carries all four (#2743). */
+/** Every trend bucket carries the main chart's field for each KPI (#2743). */
 const KPI_TREND_FIELD = { occupancy: 'occupancyPct', dwell: 'dwellPerJobH', cycleTime: 'p50', throughput: 'jobs' } as const;
 /** Occupancy moves within ±2pp between ordinary periods (the reference period moved 1.54pp), so the card calls that no change (#2743 variant A). */
 const OCCUPANCY_NO_CHANGE_PP = 2;
@@ -33,6 +34,41 @@ const AXES = ['room', 'stgroup'] as const;
 const SORT_KEYS = ['key', 'occ', 'obs', 'pct', 'jobs'] as const;
 /** Page-input changes on the same period and Scope keep the old result as refreshing (#1365, ADR-0114). */
 const KEEP_PREVIOUS = { keepPrevious: true } as const;
+const TREND_PLOT_MIN = 356;
+const BREAKDOWN_PLOT_MIN = 176;
+
+function ProductivityChartRow({ trendLabel, trend, breakdown }: {
+  trendLabel: string;
+  trend: (plotHeight: number) => ReactNode;
+  breakdown: (plotHeight: number) => ReactNode;
+}) {
+  const trendColumn = useRef<HTMLElement>(null);
+  const breakdownColumn = useRef<HTMLDivElement>(null);
+  const [plotAdjustment, setPlotAdjustment] = useState(0);
+
+  useLayoutEffect(() => {
+    const left = trendColumn.current;
+    const right = breakdownColumn.current;
+    if (!left || !right || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      // In page flow, QueryView sizes to its content. Give the shorter panel's plot the difference
+      // and account for the adjustment already applied so the plot can also shrink when rows go away.
+      setPlotAdjustment(left.offsetTop === right.offsetTop ? plotAdjustment + right.offsetHeight - left.offsetHeight : 0);
+    });
+    observer.observe(left);
+    observer.observe(right);
+    return () => observer.disconnect();
+  }, [plotAdjustment]);
+
+  return <div className="grid items-start gap-3 @4xl:grid-cols-2">
+    <section ref={trendColumn} className="min-w-0" aria-label={trendLabel}>
+      {trend(TREND_PLOT_MIN + Math.max(0, plotAdjustment))}
+    </section>
+    <div ref={breakdownColumn} className="min-w-0">
+      {breakdown(BREAKDOWN_PLOT_MIN + Math.max(0, -plotAdjustment))}
+    </div>
+  </div>;
+}
 
 function resolveChoice<T extends string>(raw: string | null, allowed: readonly T[], fallback: T): { ok: true; value: T } | { ok: false } {
   if (raw === null || raw === '') return { ok: true, value: fallback };
@@ -86,8 +122,6 @@ export default function ProductivityOverview(_: PageProps) {
   const kpiQ = useMenuQuery(kpisEndpoint, {}, { enabled: summary });
   // keepPrevious ON (#1365, ADR-0114): a KPI card or grain change reads the same period/Scope again, so the old chart stays (refreshing) until the new series arrives.
   const trendQ = useMenuQuery(trendEndpoint, { kpi: selectedKpi, granularity: gran }, { enabled: summary, ...KEEP_PREVIOUS });
-  // The KPI cards' mini trends reuse the trend response the chart already loads: no extra read (#2743).
-  const cardTrend = trendQ.response?.outcome === 'ok' ? trendQ.response.data?.current ?? null : null;
   // keepPrevious ON: the group-axis tab only regroups the same period; the tab itself already shows the new axis while the old rows refresh.
   const breakdownQ = useMenuQuery(breakdownEndpoint, { axis }, { enabled: canQuery && (drill.depth === 0 || axis === 'room'), ...KEEP_PREVIOUS });
   const attentionQ = useMenuQuery(attentionEndpoint, {}, { enabled: summary });
@@ -117,11 +151,7 @@ export default function ProductivityOverview(_: PageProps) {
 
   function kpiCard(kpi: KpiKey, data: { current: KpiSet; previous: KpiSet | null }) {
     const c = data.current; const p = data.previous;
-    // Variant A (#2743): the delta pill and the 80×28 mini trend; the basis line stays one line, so the version is the short «v3» form.
-    const shared = {
-      onClick: () => selectKpi(kpi), active: selectedKpi === kpi,
-      trend: cardTrend?.map(bucket => bucket.known ? bucket[KPI_TREND_FIELD[kpi]] : null) ?? [],
-    };
+    const shared = { onClick: () => selectKpi(kpi), active: selectedKpi === kpi };
     if (kpi === 'occupancy') {
       const o = c.occupancy; const po = p?.occupancy ?? null;
       return <StatCard key={kpi} {...shared} label={m('productivityOverviewPhysicalOccupancy')} value={o ? n1(o.pct) : '—'} unit="%"
@@ -178,7 +208,7 @@ export default function ProductivityOverview(_: PageProps) {
     },
   };
   const meta = trendMeta[shownKpi];
-  // Cycle time draws P95 as its second series; every other series reads the card's own field.
+  // Cycle time draws P95 as its second series; every other series reads its KPI's primary field.
   const trendValue = (b: TrendBucket, i: number): number | null => shownKpi === 'cycleTime' && i === 1 ? b.p95 : b[KPI_TREND_FIELD[shownKpi]];
   const fmtTrend = (v: number) => formatNumber(v, lang, { decimals: meta.decimals });
 
@@ -270,16 +300,15 @@ export default function ProductivityOverview(_: PageProps) {
     </div>}
   >
     {pageInvalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
-      : <DrillLayout siblings={drillSiblings} notFound={notFound}>{drill.depth === 0 ? <div className="@container space-y-4">
+      : <DrillLayout siblings={drillSiblings} notFound={notFound}>{drill.depth === 0 ? <div className="@container space-y-3 break-keep">
       {/* Primary KPI / Summary */}
       <QueryView query={kpiQ} panel={{ kind: 'kpi', height: 152, title: m('productivityOverviewMetricSummary'), columns: kpiColumns, titleNote: kpiTitleNote, selection }}>
         {data => KPI_KEYS.map(k => kpiCard(k, data))}
       </QueryView>
 
-      {/* Main Trend */}
-      <section aria-label={m('productivityOverviewMainTrend')}>
-        <QueryView query={trendQ} panel={{
-          kind: 'chart', height: 486, title: meta.title, selection,
+      <ProductivityChartRow trendLabel={m('productivityOverviewMainTrend')}
+        trend={plotHeight => <QueryView query={trendQ} panel={{
+          kind: 'chart', height: plotHeight, title: meta.title, selection,
           emptyNote: unknownTrendTotal && <p role="status">{m('productivityOverviewUnconfirmedTrendTotal')}</p>,
           footerTrust: (data, response) => {
             const trust = response.trust;
@@ -310,16 +339,13 @@ export default function ProductivityOverview(_: PageProps) {
               compareSeries={compareSeries}
               imageCopy imagePrint unit={meta.unit}
               valueFormat={fmtTrend}
-              height={280}
+              chrome="standard"
+              height={plotHeight}
             />;
           }}
-        </QueryView>
-      </section>
-
-      <div className="grid grid-cols-1 gap-4 @xl:grid-cols-2">
-        {/* Breakdown: occupancy composition per room_name / StGroup */}
-        <QueryView query={breakdownQ} panel={{
-          kind: 'chart-table', height: 564, title: m('productivityOverviewOccupancyComposition'), selection,
+        </QueryView>}
+        breakdown={plotHeight => <QueryView query={breakdownQ} panel={{
+          kind: 'chart-table', height: plotHeight, title: m('productivityOverviewOccupancyComposition'), selection,
           controls: <SegmentedRadio
             label={m('productivityOverviewGroupBy')}
             value={axis}
@@ -348,14 +374,15 @@ export default function ProductivityOverview(_: PageProps) {
                   title={shownAxis === 'room' ? (m('productivityOverviewOccupancyCompositionByProcess')) : (m('productivityOverviewOccupancyCompositionByStgroup'))}
                   description={m('productivityOverviewOccupiedVsObservableHoursGrayUnoccupiedHours')}
                   metricVersion={METRIC_VERSIONS.occupancy}
-                  xType="category" stacked unit="h" height={240} canApplyRange={false}
+                  xType="category" stacked unit="h" canApplyRange={false}
+                  chrome="standard" height={plotHeight}
                   valueFormat={v => n1(v)}
                   series={[
                     { id: 'occupied', name: m('productivityOverviewOccupiedHours'), color: 'chart-blue', kind: 'bar', unit: 'h', points: rows.map(r => [r.key, r.occupiedHours] as [string, number | null]) },
                     { id: 'remainder', name: m('productivityOverviewNotOccupiedObservable'), color: 'chart-remainder', kind: 'bar', unit: 'h', points: rows.map(r => [r.key, r.observableHours - r.occupiedHours] as [string, number | null]) },
                   ]}
                 />
-                <div className="mt-2 overflow-auto border-t border-border-subtle">
+                <div className="-mx-4 mt-2 overflow-x-auto border-t border-border-subtle">
                   <Table density="compact">
                     <TableCaption srOnly>{m('productivityTableCaption')}</TableCaption>
                     <TableHeader><TableRow>
@@ -390,42 +417,50 @@ export default function ProductivityOverview(_: PageProps) {
                 </div>
               </>;
             }}
-        </QueryView>
+        </QueryView>}
+      />
 
-        {/* Attention List: ranking only, no threshold verdicts (wireframe 11 §1) */}
-        <QueryView query={attentionQ} panel={{ kind: 'table', height: 564, title: m('productivityOverviewAttention'),
-          subtitle: m('productivityOverviewTopEquipmentByNonProcessDwellAnd'), selection }}>
-              {(rows: AttentionRow[], _response, { stale }) => <>
-                <ul className="divide-y divide-border-subtle">
-                  {rows.map(r => <li key={`${r.kind}-${r.equipmentId}`} className="flex items-center gap-x-3 py-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-x-2">
-                        <StatusBadge tone="neutral">{r.kind === 'dwell' ? (m('productivityOverviewTopDwell')) : (m('productivityOverviewSlowestP95'))}</StatusBadge>
-                        <span className="t-mono truncate" title={r.equipmentId}>{r.equipmentId}</span>
-                      </div>
-                      <div className="mt-1 flex items-baseline gap-x-2">
-                        <span className="tabular shrink-0 whitespace-nowrap text-sm font-medium">
-                          {r.kind === 'dwell' ? `${n2(r.dwellPerJobH ?? 0)} ${m('productivityOverviewHJob3')}` : `P95 ${n1(r.p95Min ?? 0)} ${m('productivityOverviewMin3')}`}
-                          <span className="ml-1 text-tiny font-normal text-text-muted">n={ni(r.jobs)}</span>
-                        </span>
-                        <span className="min-w-0 truncate text-xs text-text-secondary" title={`${r.room} · ${r.stgroup}`}>{r.room} · {r.stgroup}</span>
-                      </div>
+      {/* Attention List: ranking only, no threshold verdicts (wireframe 11 §1) */}
+      <QueryView query={attentionQ} panel={{ kind: 'table', height: 0, title: m('productivityOverviewAttention'),
+        subtitle: m('productivityOverviewTopEquipmentByNonProcessDwellAnd'), selection }}>
+        {(rows: AttentionRow[], _response, { stale }) => {
+          const rankings = [
+            { kind: 'dwell', label: m('productivityOverviewTopDwell') },
+            { kind: 'p95', label: m('productivityOverviewSlowestP95') },
+          ] as const;
+          return <>
+            <div className="grid gap-x-6 gap-y-3 @4xl:grid-cols-2">
+              {rankings.map(({ kind, label }) => <ul key={kind} aria-label={label} className="divide-y divide-border-subtle">
+                {rows.filter(row => row.kind === kind).map(r => <li key={r.equipmentId} className="flex items-center gap-x-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-x-2">
+                      <StatusBadge tone="neutral">{label}</StatusBadge>
+                      <span className="t-mono truncate" title={r.equipmentId}>{r.equipmentId}</span>
                     </div>
-                    {/* Row actions stay on the equipment's line as one-line buttons (#2651). */}
-                    {!stale && <span className="flex shrink-0 items-center gap-1">
-                      <RowAction compact={false} icon={ArrowUpRight} label={m('productivityOverviewCycleTimeName')} text={m('productivityOverviewCycleTime')}
-                        link={<PlatformLink href={linkTo('cycle-time', { global: { selection: [r.equipmentId] } })}
-                          title={m('productivityOverviewChangesTheEquipmentSelectionToThisEquipment')} />} />
-                      <ObjectLinks kind="equipment" id={r.equipmentId} returnTo />
-                    </span>}
-                  </li>)}
-                </ul>
-                <p className="t-caption mt-2 text-text-muted">
-                  {m('productivityOverviewTheCycleTimeLinkChangesTheEquipment')}
-                </p>
-              </>}
-        </QueryView>
-      </div>
+                    <div className="mt-1 flex items-baseline gap-x-2">
+                      <span className="tabular shrink-0 whitespace-nowrap text-sm font-medium">
+                        {kind === 'dwell' ? `${n2(r.dwellPerJobH ?? 0)} ${m('productivityOverviewHJob3')}` : `P95 ${n1(r.p95Min ?? 0)} ${m('productivityOverviewMin3')}`}
+                        <span className="ml-1 text-tiny font-normal text-text-muted">n={ni(r.jobs)}</span>
+                      </span>
+                      <span className="min-w-0 truncate text-xs text-text-secondary" title={`${r.room} · ${r.stgroup}`}>{r.room} · {r.stgroup}</span>
+                    </div>
+                  </div>
+                  {/* Row actions stay on the equipment's line as one-line buttons (#2651). */}
+                  {!stale && <span className="flex shrink-0 items-center gap-1">
+                    <RowAction compact={false} icon={ArrowUpRight} label={m('productivityOverviewCycleTimeName')} text={m('productivityOverviewCycleTime')}
+                      link={<PlatformLink href={linkTo('cycle-time', { global: { selection: [r.equipmentId] } })}
+                        title={m('productivityOverviewChangesTheEquipmentSelectionToThisEquipment')} />} />
+                    <ObjectLinks kind="equipment" id={r.equipmentId} returnTo />
+                  </span>}
+                </li>)}
+              </ul>)}
+            </div>
+            <p className="t-caption mt-2 text-text-muted">
+              {m('productivityOverviewTheCycleTimeLinkChangesTheEquipment')}
+            </p>
+          </>;
+        }}
+      </QueryView>
     </div> : <ProductivityDrillBody
       ko={(lang === 'ko')} room={room ?? ''} stgroup={stgroup} equipment={equipment}
       stgroupQuery={stgroupQ} equipmentQuery={equipmentQ}
