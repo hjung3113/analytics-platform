@@ -1,4 +1,4 @@
-import { randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED, type PlatformAdapter, type UploadedFile, type UploadFileProfile } from '@ap/contracts';
+import { randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type PlatformAdapter, type UploadedFile, type UploadFileProfile } from '@ap/contracts';
 import { formatFileSize, useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { Button, cn, ProgressMeter } from '@ap/ui';
@@ -23,12 +23,24 @@ export type FileAttachButtonProps = {
 };
 
 type UploadFailureReason = 'relogin' | 'upload';
+type RefusalReason = 'size' | 'type' | 'content' | 'name';
 type PickedFile = { id: string; file: File };
 type UploadRow = PickedFile & (
   | { state: 'uploading'; percent?: number }
   | { state: 'failed'; reason: UploadFailureReason }
-  | { state: 'refused'; reason: 'size' | 'type' }
+  | { state: 'refused'; reason: RefusalReason }
 );
+
+/** Server refusals of the file itself: sending the same file again cannot succeed, so the row offers no retry. */
+const FILE_REFUSALS: Readonly<Record<string, RefusalReason>> = {
+  too_large: 'size', unsupported_type: 'type', type_mismatch: 'content', invalid_filename: 'name',
+};
+
+function fileRefusal(response: ActionResponse<UploadedFile>): RefusalReason | undefined {
+  if (response.outcome !== 'invalid') return undefined;
+  for (const { path, code } of response.fieldErrors) if (path[0] === 'file' && Object.hasOwn(FILE_REFUSALS, code)) return FILE_REFUSALS[code];
+  return undefined;
+}
 
 export function FileAttachButton(props: FileAttachButtonProps) {
   const { adapter, isCurrentGeneration } = useHostPlatform();
@@ -62,6 +74,11 @@ function FileUploadSession({
   }, []);
 
   const rowId = (id: string) => `${baseId}-${id}`;
+  const refusalMessage = (reason: RefusalReason) => {
+    if (reason === 'size') return m('fileAttachTooLarge', { limit: formatFileSize(maxBytes) });
+    if (reason === 'type') return m('fileAttachWrongType', { extensions: accept.join(', ') });
+    return m(reason === 'content' ? 'fileAttachWrongContent' : 'fileAttachBadName');
+  };
   const restorePickerFocus = (id: string) => {
     const focused = list.current?.ownerDocument.activeElement;
     if (focused?.closest('li')?.id === rowId(id)) opener.current?.focus();
@@ -90,6 +107,7 @@ function FileUploadSession({
 
     let stored: UploadedFile | null = null;
     let failureReason: UploadFailureReason = 'upload';
+    let refusal: RefusalReason | undefined;
     try {
       const response = await adapter.uploadFile({
         file, name: file.name, profile, idempotencyKey: id,
@@ -102,6 +120,7 @@ function FileUploadSession({
       }, controller.signal);
       if (response.outcome === 'ok') stored = response.data;
       else if (response.message === UPLOAD_RELOGIN_REQUIRED) failureReason = 'relogin';
+      else refusal = fileRefusal(response);
     } catch {
       // Some adapters reject on cancellation or transport failure. A live failure gets the same retry as a server error.
       // A lost sign-in gets no retry: signing in again may reload the page, so the row cannot promise the same file.
@@ -109,7 +128,7 @@ function FileUploadSession({
     if (!isCurrent()) return;
     if (stored === null) {
       requests.current.delete(id);
-      putRow({ id, file, state: 'failed', reason: failureReason });
+      putRow(refusal ? { id, file, state: 'refused', reason: refusal } : { id, file, state: 'failed', reason: failureReason });
       return;
     }
     dismiss(id);
@@ -154,9 +173,7 @@ function FileUploadSession({
       const progressLabel = m('fileAttachProgress', { name: file.name });
       let error: string | undefined;
       if (state === 'failed') error = m(row.reason === 'relogin' ? 'fileAttachRelogin' : 'fileAttachFailed');
-      if (state === 'refused') error = row.reason === 'size'
-        ? m('fileAttachTooLarge', { limit: formatFileSize(maxBytes) })
-        : m('fileAttachWrongType', { extensions: accept.join(', ') });
+      if (state === 'refused') error = refusalMessage(row.reason);
       return <li key={id} id={rowId(id)} className={cn('grid gap-1 rounded-md border px-2.5 py-2',
         uploading ? 'border-border-subtle bg-surface-card' : 'border-text-danger-label bg-accent-danger-soft')}>
         <div className="flex min-w-0 items-center gap-2 text-sm">

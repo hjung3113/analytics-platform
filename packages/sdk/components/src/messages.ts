@@ -9,6 +9,8 @@ export const COMPONENTS_MESSAGES = {
   fileAttachUnavailable: { ko: '이 환경에서는 파일을 올릴 수 없습니다.', en: 'File uploads are unavailable here.' },
   fileAttachTooLarge: { ko: '{limit}를 넘는 파일은 올릴 수 없습니다.', en: 'Files over {limit} cannot be uploaded.' },
   fileAttachWrongType: { ko: '올릴 수 있는 파일 형식은 {extensions}입니다.', en: 'Accepted file types: {extensions}.' },
+  fileAttachWrongContent: { ko: '파일 내용이 파일 형식과 맞지 않습니다. 고친 파일을 다시 골라 올리세요.', en: 'The file content does not match its type. Fix the file, then pick it again.' },
+  fileAttachBadName: { ko: '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.', en: 'This file name cannot be used. Rename the file, then pick it again.' },
   fileAttachRelogin: { ko: '다시 로그인한 뒤 파일을 다시 골라 올리세요.', en: 'Sign in again, then pick the file again to upload it.' },
   fileAttachFailed: { ko: '파일을 올리지 못했습니다.', en: 'Could not upload the file.' },
   fileAttachProgress: { ko: '{name} 올리는 중', en: 'Uploading {name}' },

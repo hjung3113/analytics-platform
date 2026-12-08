@@ -167,6 +167,34 @@ describe('FileAttachButton', () => {
     expect(second?.file).toBe(file);
   });
 
+  it.each([
+    ['type_mismatch', ['file'], '파일 내용이 파일 형식과 맞지 않습니다. 고친 파일을 다시 골라 올리세요.'],
+    ['invalid_filename', ['file', 'name'], '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.'],
+    ['too_large', ['file'], '를 넘는 파일은 올릴 수 없습니다.'],
+    ['unsupported_type', ['file'], '올릴 수 있는 파일 형식은 .csv, .batch.json입니다.'],
+  ] as const)('shows how to replace a file the server refuses (%s), without a same-file retry', async (code, path, guidance) => {
+    const uploadFile = vi.fn<(input: UploadFileInput) => Promise<ActionResponse<UploadedFile>>>()
+      .mockResolvedValueOnce({ ...reply, outcome: 'invalid', data: null, message: 'refused', fieldErrors: [{ path: [...path], code }] });
+    renderWithPorts(attachment(), { uploadFile });
+    const file = makeFile();
+    pick(file);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(guidance);
+    expect(screen.getByText(file.name)).toBeVisible();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(screen.getByRole('button', { name: '목록에서 지우기' })).toBeVisible();
+  });
+
+  it('keeps a same-file retry for a refusal of the request rather than the file', async () => {
+    const uploadFile = vi.fn<(input: UploadFileInput) => Promise<ActionResponse<UploadedFile>>>()
+      .mockResolvedValueOnce({ ...reply, outcome: 'invalid', data: null, message: 'Malformed request', fieldErrors: [{ path: ['file'], code: 'malformed' }] });
+    renderWithPorts(attachment(), { uploadFile });
+    pick(makeFile());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('파일을 올리지 못했습니다.');
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
+  });
+
   it('asks the user to sign in and pick the file again, without offering a same-file retry', async () => {
     const uploadFile = vi.fn<(input: UploadFileInput) => Promise<ActionResponse<UploadedFile>>>()
       .mockResolvedValueOnce({ ...failure, outcome: 'unknown', message: 'upload_relogin_required' });
