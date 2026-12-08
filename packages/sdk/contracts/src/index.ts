@@ -78,13 +78,13 @@ export * from './values/number.js';
 export { sha256Hex } from './values/sha256.js';
 export { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, isEquipmentId } from './values/equipment-id.js';
 
-export { PORT_INPUT_PATTERNS, AUDIT_TYPE_TOKEN, MENU_ID_PATTERN, FILTER_TEXT_PATTERN, invalidFilterText } from './adapter/input-patterns';
+export { PORT_INPUT_PATTERNS, AUDIT_TYPE_TOKEN, MENU_ID_PATTERN, FILTER_TEXT_PATTERN, invalidFilterText } from './adapter/input-patterns.js';
 
 export { pageConditionKeys, isRepeatedPageCondition } from './menu/page-conditions.js';
 export type { EndpointId, PageConditionCategory, PageConditions, PageConditionOption, PageConditionOptionSource, PageConditionOptionsResponse, PageConditionGroupedOptionsResponse, PageConditionTreeSource } from './menu/page-conditions.js';
 
-export type { AnalysisSelection, AnalysisSelectionShape, AnalysisSelectionUse, PanelBinding, PanelContextKey, PanelDeclaration, PanelInputBinding, PanelInputs, PanelOutputBinding } from './menu/panels';
-export { EQUIPMENT_SELECTION_DIMENSION } from './menu/panels';
+export type { AnalysisSelection, AnalysisSelectionShape, AnalysisSelectionUse, PanelBinding, PanelContextKey, PanelDeclaration, PanelInputBinding, PanelInputs, PanelOutputBinding } from './menu/panels.js';
+export { EQUIPMENT_SELECTION_DIMENSION } from './menu/panels.js';
 export { CHART_PANEL_DECIMALS, CHART_PANEL_KINDS, CHART_PANEL_OUTPUT_KEY, assignMappingSlot, chartFieldMeta, chartPanelProblem, chartPanelTitle, createChartPanel, mappingSlotProblem, nextChartPanelId, readChartPanel, readChartPanelDraft, sameChartConfig } from './menu/chart-fields.js';
 export type { ChartBreakdownDeclaration, ChartMeasureDeclaration, ChartPanelDecimals, ChartPanelDraft, ChartPermissionCheck, ChartPanelKind, ChartPanelProblem, ChartPanelProblemCode, MappingChip, MappingSlot, MenuChartFields, ReadChartPanel } from './menu/chart-fields.js';
 export { MIN_GROUP_WIDTH, MAX_GROUP_LABEL_LENGTH, MAX_VIEW_TABLES, MAX_TABLE_KEY_LENGTH, MAX_GROUP_BASIS_LENGTH, MAX_COLUMN_GROUPS, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS, isStoredColumnGroupItem, isStoredColumnGroups, isTableViewStates } from './links/table-view-state.js';
@@ -92,3 +92,6 @@ export type { StoredColumnGroupItem, StoredColumnGroups, TableViewState } from '
 
 export { COMMENT_BODY_MAX, normalizeCommentDocument, type CommentDocumentResult } from './rich-content/comment-document.js';
 export type { RichContentDocument } from './rich-content/sanitize.js';
+
+export { PREVIEW_DELIMITERS, PREVIEW_ENCODINGS, PREVIEW_ERROR_CODES, type FilePreviewErrorCode, type FilePreviewRequest, type FilePreviewWindow } from './attachment-preview.js';
+export { ROW_REFERENCE_LIMITS, type RowReference, type RowReferenceRead } from './row-reference.js';

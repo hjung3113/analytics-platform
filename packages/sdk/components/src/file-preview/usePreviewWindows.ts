@@ -1,71 +1,102 @@
+import type { FilePreviewErrorCode, FilePreviewRequest, FilePreviewWindow } from '@ap/contracts';
 import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 
-export const PREVIEW_ENCODINGS = ['utf-8', 'cp949', 'utf-8-bom'] as const;
-export const PREVIEW_DELIMITERS = ['comma', 'tab', 'none'] as const;
-type Encoding = (typeof PREVIEW_ENCODINGS)[number];
-type Delimiter = (typeof PREVIEW_DELIMITERS)[number];
-export type PreviewOptions = { sheet?: string; encoding?: Encoding; delimiter?: Delimiter };
+export type FilePreviewFetch = (request: FilePreviewRequest, signal: AbortSignal) =>
+  Promise<FilePreviewWindow | FilePreviewErrorCode | 'forbidden'>;
 
-// Structural wire types for the caller port. The SDK cannot depend on the server's schema package.
-export type FilePreviewRequest = PreviewOptions & { attachmentId: string; from: number; limit: number };
-type PreviewFields = {
-  attachmentId: string;
-  sha256: string;
-  encodingReplaced: boolean;
-  rows: { row: number; cells: string[] }[];
-  nextFrom: number | null;
-  truncated: { columns: boolean; cells: boolean };
-};
-type PreviewFormat =
-  | { format: 'text'; encoding: Encoding; delimiter: Delimiter; sheet: null; sheets: { name: string }[] }
-  | { format: 'sheet'; encoding: null; delimiter: null; sheet: string; sheets: { name: string }[] };
-export type FilePreviewWindow = PreviewFields & PreviewFormat;
-export type FilePreviewErrorCode = 'preview.too_large' | 'preview.timeout' | 'preview.unsupported' | 'preview.not_found';
-export type FilePreviewFetch = (request: FilePreviewRequest, signal: AbortSignal) => Promise<FilePreviewWindow | FilePreviewErrorCode>;
+export type PreviewOptions = Pick<FilePreviewRequest, 'sheet' | 'encoding' | 'delimiter'>;
+export type PreviewRow = FilePreviewWindow['rows'][number];
+type PreviewFormat = Omit<FilePreviewWindow, 'rows' | 'nextFrom'>;
 
 const WINDOW_ROWS = 100;
-export function isPreviewDelimiter(value: unknown): value is Delimiter {
-  return PREVIEW_DELIMITERS.some(delimiter => delimiter === value);
-}
+const CACHE_ROWS = 6 * WINDOW_ROWS;
 
-type Request = { from: number; options: PreviewOptions };
-type Failure = FilePreviewErrorCode | 'error';
+export type PreviewPage = { from: number; start: number; count: number; first: number; last: number };
+type PreviewData = {
+  format: PreviewFormat;
+  pages: PreviewPage[];
+  cache: ReadonlyMap<number, PreviewRow[]>;
+  pinned: PreviewRow | undefined;
+  count: number;
+  nextFrom: number | null;
+  emptyWindow: boolean;
+  includesSavedEnd: boolean;
+};
+
+type Read = { from: number; options: PreviewOptions; savedEnd?: number };
+type Request = { from: number; options: PreviewOptions; page?: PreviewPage };
+type Failure = Exclude<FilePreviewErrorCode, 'preview.not_found'> | 'error';
 type State = {
-  request: Request;
-  options: PreviewOptions;
-  format: PreviewFormat | null;
-  window: FilePreviewWindow | null;
-} & ({ phase: 'loading' | 'ready' } | { phase: 'failed'; error: Failure });
+  read: Read;
+  data: PreviewData | null;
+  displayFormat: PreviewFormat | null;
+} & (
+  | { phase: 'loading'; request: Request }
+  | { phase: 'ready'; data: PreviewData }
+  | { phase: 'failed'; request: Request; error: Failure }
+  | { phase: 'unavailable' }
+);
 
 type Action =
   | { type: 'change'; options: PreviewOptions }
   | { type: 'next' }
+  | { type: 'revisit'; page: PreviewPage }
   | { type: 'retry' }
-  | { type: 'settled'; request: Request; signal: AbortSignal; result: FilePreviewWindow | Failure };
+  | { type: 'settled'; request: Request; signal: AbortSignal; result: FilePreviewWindow | FilePreviewErrorCode | 'forbidden' | 'error' };
 
-function initialState(request: Request): State {
-  return { request, options: request.options, format: null, window: null, phase: 'loading' };
+function initialState(read: Read): State {
+  return { read, request: read, displayFormat: null, data: null, phase: 'loading' };
 }
 
-function mergeWindows(previous: FilePreviewWindow | null, next: FilePreviewWindow): FilePreviewWindow {
-  if (!previous) return next;
+function cacheRows(previous: PreviewData | null, from: number, rows: PreviewRow[]) {
+  const cache = new Map(previous?.cache);
+  if (!rows.length) return cache;
+  cache.set(from, rows);
+  let count = 0;
+  for (const page of cache.values()) count += page.length;
+  for (const [cursor, page] of cache) {
+    if (count <= CACHE_ROWS) break;
+    cache.delete(cursor);
+    count -= page.length;
+  }
+  return cache;
+}
+
+function appendWindow(read: Read, request: Request, previous: PreviewData | null, window: FilePreviewWindow): PreviewData {
+  const { rows, nextFrom, ...format } = window;
+  const first = rows[0];
+  const last = rows.at(-1);
+  const start = previous?.count ?? 0;
+  const previousFormat = previous?.format;
   return {
-    ...next,
-    rows: [...previous.rows, ...next.rows],
-    encodingReplaced: previous.encodingReplaced || next.encodingReplaced,
-    truncated: {
-      columns: previous.truncated.columns || next.truncated.columns,
-      cells: previous.truncated.cells || next.truncated.cells,
+    format: {
+      ...format,
+      encodingReplaced: format.encodingReplaced || !!previousFormat?.encodingReplaced,
+      truncated: {
+        columns: format.truncated.columns || !!previousFormat?.truncated.columns,
+        cells: format.truncated.cells || !!previousFormat?.truncated.cells,
+      },
     },
+    pages: first && last
+      ? [...(previous?.pages ?? []), { from: request.from, start, count: rows.length, first: first.row, last: last.row }]
+      : previous?.pages ?? [],
+    cache: cacheRows(previous, request.from, rows),
+    pinned: previous?.pinned ?? (first?.row === 1 ? first : undefined),
+    count: start + rows.length,
+    nextFrom,
+    emptyWindow: rows.length === 0,
+    includesSavedEnd: !!previous?.includesSavedEnd || rows.some(({ row }) => row === read.savedEnd),
   };
 }
 
-function validWindow(request: Request, previous: FilePreviewWindow | null, next: FilePreviewWindow): boolean {
-  const { from, options } = request;
+function validWindow(request: Request, previous: PreviewData | null, next: FilePreviewWindow): boolean {
+  const { from, options, page } = request;
   if (options.sheet !== undefined && next.sheet !== options.sheet) return false;
   if (options.delimiter !== undefined && next.delimiter !== options.delimiter) return false;
   if (options.encoding !== undefined && next.encoding !== options.encoding) return false;
-  if (previous && (next.sha256 !== previous.sha256 || next.format !== previous.format)) return false;
+  if (previous && (next.sha256 !== previous.format.sha256 || next.format !== previous.format.format)) return false;
+  if (next.rows.length > WINDOW_ROWS) return false;
+  if (page && (next.rows.length !== page.count || next.rows[0]?.row !== page.first || next.rows.at(-1)?.row !== page.last)) return false;
   let lastRow = from - 1;
   for (const { row } of next.rows) {
     if (!Number.isSafeInteger(row) || row <= lastRow) return false;
@@ -74,35 +105,63 @@ function validWindow(request: Request, previous: FilePreviewWindow | null, next:
   return next.nextFrom === null || (Number.isSafeInteger(next.nextFrom) && next.nextFrom > Math.max(from, lastRow));
 }
 
+function continueRead(state: State, from: number, page?: PreviewPage): State {
+  if (!state.data) return state;
+  const { sheet, encoding, delimiter } = state.data.format;
+  // Re-read with the interpretation accepted for this file, including auto-detected text settings.
+  const options = sheet === null ? { encoding: encoding ?? undefined, delimiter: delimiter ?? undefined } : { sheet };
+  return { ...state, phase: 'loading', request: { from, options, page } };
+}
+
 function reduceWindows(state: State, action: Action): State {
   switch (action.type) {
     case 'change':
-      return { ...initialState({ from: 1, options: action.options }), format: state.format };
-    case 'next': {
-      if (state.phase !== 'ready' || !state.window || state.window.nextFrom === null) return state;
-      const { sheet, encoding, delimiter, nextFrom } = state.window;
-      // Continue with the exact sheet or text interpretation used for the rows above.
-      const options = sheet === null ? { encoding, delimiter } : { sheet };
-      return { ...state, request: { from: nextFrom, options }, phase: 'loading' };
-    }
+      return state.phase === 'unavailable' ? state : {
+        ...initialState({ from: 1, options: action.options }), displayFormat: state.displayFormat,
+      };
+    case 'next':
+      return state.phase === 'ready' && state.data.nextFrom !== null
+        ? continueRead(state, state.data.nextFrom)
+        : state;
+    case 'revisit':
+      return state.phase === 'ready' && !state.data.cache.has(action.page.from)
+        ? continueRead(state, action.page.from, action.page)
+        : state;
     case 'retry':
       return state.phase === 'failed' ? { ...state, phase: 'loading' } : state;
     case 'settled': {
-      if (action.signal.aborted || action.request !== state.request) return state;
+      if (action.signal.aborted || state.phase !== 'loading' || action.request !== state.request) return state;
       const { result } = action;
+      if (result === 'preview.not_found' || result === 'forbidden') {
+        return { read: { from: 1, options: {} }, phase: 'unavailable', data: null, displayFormat: null };
+      }
       if (typeof result === 'string') return { ...state, phase: 'failed', error: result };
-      if (!validWindow(state.request, state.window, result)) return { ...state, phase: 'failed', error: 'error' };
-      const { rows: _rows, ...format } = result;
-      return {
-        ...state, phase: 'ready', window: mergeWindows(state.window, result),
-        format,
-      };
+      if (!validWindow(state.request, state.data, result)) return { ...state, phase: 'failed', error: 'error' };
+      const data = state.request.page && state.data
+        ? { ...state.data, cache: cacheRows(state.data, state.request.from, result.rows) }
+        : appendWindow(state.read, state.request, state.data, result);
+      return { read: state.read, phase: 'ready', data, displayFormat: data.format };
     }
   }
 }
 
-export function usePreviewWindows(attachmentId: string, fetchWindow: FilePreviewFetch, initialRequest: Request) {
-  const [state, dispatch] = useReducer(reduceWindows, initialRequest, initialState);
+/** One cursor per accepted window preserves scroll positions without retaining its cells. */
+export function pageAt(pages: readonly PreviewPage[], index: number): PreviewPage | undefined {
+  let low = 0;
+  let high = pages.length - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const page = pages[middle];
+    if (!page) return undefined;
+    if (index < page.start) high = middle - 1;
+    else if (index >= page.start + page.count) low = middle + 1;
+    else return page;
+  }
+  return undefined;
+}
+
+export function usePreviewWindows(attachmentId: string, fetchWindow: FilePreviewFetch, initialRead: Read) {
+  const [state, dispatch] = useReducer(reduceWindows, initialRead, initialState);
   const pending = state.phase === 'loading' ? state.request : null;
   // A new callback can close over current caller data without reloading the same window.
   const fetch = useRef(fetchWindow);
@@ -113,7 +172,7 @@ export function usePreviewWindows(attachmentId: string, fetchWindow: FilePreview
     const controller = new AbortController();
     const { signal } = controller;
     async function load(request: Request) {
-      let result: FilePreviewWindow | Failure;
+      let result: Awaited<ReturnType<FilePreviewFetch>> | 'error';
       try {
         result = await fetch.current({ ...request.options, attachmentId, from: request.from, limit: WINDOW_ROWS }, signal);
         if (typeof result !== 'string' && result.attachmentId !== attachmentId) result = 'error';

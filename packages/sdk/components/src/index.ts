@@ -25,7 +25,8 @@ export { FileAttachButton, type FileAttachButtonProps } from './file-attach/File
 export { FileLink, type FileLinkProps } from './file-attach/FileLink';
 export { FilePreview, type FilePreviewProps } from './file-preview/FilePreview';
 export { RowReferenceChip, type RowReferenceChipProps } from './file-preview/RowReferenceChip';
-export type { FilePreviewErrorCode, FilePreviewFetch, FilePreviewRequest, FilePreviewWindow } from './file-preview/usePreviewWindows';
+export type { FilePreviewErrorCode, FilePreviewRequest, FilePreviewWindow } from '@ap/contracts';
+export type { FilePreviewFetch } from './file-preview/usePreviewWindows';
 export type { FilePreviewInitialRange, FilePreviewRange } from './file-preview/rowRange';
 export { useCommentSends, type CommentSend, type CommentSendComposerProps, type CommentSendResult, type CommentSends, type CommentSendsOptions } from './activity/useCommentSends';
 export { copyText, useCopyLink } from './state/copyText';

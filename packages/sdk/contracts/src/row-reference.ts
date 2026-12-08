@@ -24,8 +24,6 @@ export interface RowReferenceRead extends RowReference {
 
 /**
  * Bounds of a comment's row citations: at most `perComment` citations, each spanning at most `rowSpan` rows. Single
- * source for the server input rule and the SQL CHECKs of every citing table; the menus that cite
- * (`menus/log-dev/log-models`, `menus/log-dev/log-knowledge`) keep marked copies in `src/mock/row-references.ts` (menus
- * may not import feature packages) that the platform-api menu drift tests pin to these values.
+ * for server input checks; the platform-api tests pin the SQL CHECKs and both menus’ mock rules to these values.
  */
 export const ROW_REFERENCE_LIMITS = { perComment: 10, rowSpan: 1000 } as const;

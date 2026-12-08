@@ -7,7 +7,8 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { type RowReference, type ValidationIssueActivityEntry, type ValidationIssueActivityPage, ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
+import { type RowReference, ROW_REFERENCE_LIMITS } from '@ap/contracts';
+import type { ValidationIssueActivityEntry, ValidationIssueActivityPage } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 

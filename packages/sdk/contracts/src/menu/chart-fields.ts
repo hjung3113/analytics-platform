@@ -47,8 +47,8 @@ export type ChartPanelKind = (typeof CHART_PANEL_KINDS)[number];
  */
 export type ChartPanelDraft = {
   kind: ChartPanelKind;
-  measure?: string;
-  breakdown?: string;
+  measure?: string | undefined;
+  breakdown?: string | undefined;
   stack?: 'none' | 'stack';
   areaFill?: boolean;
   orientation?: 'vertical' | 'horizontal';

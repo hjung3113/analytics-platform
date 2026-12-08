@@ -8,7 +8,7 @@
 // evidence pointer's owner, version or row span breaks its rule; #3808 f).
 
 import { ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
-import { ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
+import { ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
 import { z } from 'zod';
 
 import { REQUIRED, bounded, isUuid, requiredText, uuid } from '../../../lib/input/fields.js';

@@ -4,7 +4,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { KERNEL_PERMISSIONS, groupId, type MenuMeta } from '@ap/contracts';
 import { createMockAdapter, setRole } from '@ap/mock-server';
-import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, SPEC_PUBLISH_PERMISSION, type ItemActivityPage, type RowReference } from '../../endpoints';
+import type { RowReference } from '@ap/contracts';
+import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, SPEC_PUBLISH_PERMISSION, type ItemActivityPage } from '../../endpoints';
 import { logKnowledgeActionsMock, logKnowledgeMock, resetCatalog, resetItems } from '../index';
 import { allItems, type ItemRec } from '../items';
 

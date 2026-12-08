@@ -1,8 +1,8 @@
 import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
-import { type RowReference, type RowReferenceRead, ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
+import { type RowReference, type RowReferenceRead, ROW_REFERENCE_LIMITS } from '@ap/contracts';
 import { describe, expect, it } from 'vitest';
 
-import type { RowReference as MenuRowReference, RowReferenceRead as MenuRowReferenceRead } from '../../../../../../menus/log-dev/log-models/src/row-reference.js';
+import type { RowReference as MenuRowReference, RowReferenceRead as MenuRowReferenceRead } from '@ap/contracts';
 import { ROW_REFERENCE_RULES, rowReferenceShapeErrors } from '../../../../../../menus/log-dev/log-models/src/mock/row-references.js';
 import { parseValidationIssueInput } from '../domain/validation-issue-input.js';
 

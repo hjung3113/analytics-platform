@@ -164,7 +164,7 @@ describe('FilePreview', () => {
     fireEvent.click(rowButton(7), { shiftKey: true });
     expect(rowButton(4)).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: '인용' }));
-    expect(onCite).toHaveBeenCalledExactlyOnceWith({ sheet: null, rowFrom: 3, rowTo: 7, delimiter: 'comma' });
+    expect(onCite).toHaveBeenCalledExactlyOnceWith({ sheet: null, rowFrom: 3, rowTo: 7, delimiter: 'comma' }, { attachmentId: file.id, sha256 });
   });
 
   it('starts Shift+Arrow from the focused row and extends the range across the next window', async () => {
@@ -178,7 +178,7 @@ describe('FilePreview', () => {
     await waitFor(() => expect(rowButton(3)).toHaveFocus());
     expect(rowButton(4)).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(screen.getByRole('button', { name: '인용' }));
-    expect(onCite).toHaveBeenCalledExactlyOnceWith({ sheet: 'Summary', rowFrom: 2, rowTo: 3, delimiter: null });
+    expect(onCite).toHaveBeenCalledExactlyOnceWith({ sheet: 'Summary', rowFrom: 2, rowTo: 3, delimiter: null }, { attachmentId: file.id, sha256 });
     fireEvent.keyDown(rowButton(3), { key: 'ArrowUp', shiftKey: true });
     expect(rowButton(2)).toHaveFocus();
     expect(rowButton(3)).toHaveAttribute('aria-pressed', 'false');
@@ -213,4 +213,175 @@ describe('FilePreview', () => {
     expect(screen.getByRole('table', { name: '파일 행' })).toBeVisible();
     expect(screen.getByRole('combobox', { name: '인코딩' })).toBeVisible();
   });
+});
+
+describe('FilePreview review regressions', () => {
+  it('clears protected rows and citation after the next window reports that the file is unavailable', async () => {
+    const onCite = vi.fn();
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(sheetWindow('Summary', [1, 2], 3))
+      .mockResolvedValueOnce('preview.not_found');
+    mount(fetchWindow, { rowPicking: { maxRows: 10, onCite } });
+    await screen.findByText('Summary 2');
+    fireEvent.click(rowButton(2));
+    act(() => rowButton(2).focus());
+    fireEvent.keyDown(rowButton(2), { key: 'ArrowDown', shiftKey: true });
+    expect(await screen.findByRole('alert')).toHaveTextContent('파일을 열 수 없습니다.');
+    expect(screen.queryByText(/Summary|Raw data|rows\.csv|2–2행/)).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByRole('dialog', { name: '파일 미리보기' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: '인용' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(onCite).not.toHaveBeenCalled();
+  });
+
+  it('clears the previous sheet names when a switched sheet reports a definitive refusal', async () => {
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(sheetWindow('Summary', [1]))
+      .mockResolvedValueOnce('forbidden');
+    mount(fetchWindow);
+    await screen.findByText('Summary 1');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Raw data' }), { button: 0 });
+    expect(await screen.findByRole('alert')).toHaveTextContent('파일을 열 수 없습니다.');
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByText(/Summary|Raw data|rows\.csv/)).toBeNull();
+  });
+
+  it.each([
+    { control: '인코딩', option: 'CP949', override: { encoding: 'cp949' } },
+    { control: '구분자', option: '탭', override: { delimiter: 'tab' } },
+  ] as const)('drops a late page after changing $control', async ({ control, option, override }) => {
+    const stale = deferredWindow();
+    const fresh = { ...textWindow([1]), ...override, sha256: 'b'.repeat(64), rows: [{ row: 1, cells: ['Fresh'] }] };
+    const onCite = vi.fn();
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(textWindow([1], 2))
+      .mockReturnValueOnce(stale.promise).mockResolvedValueOnce(fresh);
+    mount(fetchWindow, { rowPicking: { maxRows: 10, onCite } });
+    await screen.findByText('Value 1');
+    scrollToEnd();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: control }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: option }));
+    await screen.findByText('Fresh');
+    expect(fetchWindow.mock.calls[1]?.[1].aborted).toBe(true);
+    await act(() => stale.resolve(textWindow([2])));
+    expect(screen.queryByText('Value 2')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(rowButton(1));
+    fireEvent.click(screen.getByRole('button', { name: '인용' }));
+    expect(onCite).toHaveBeenCalledExactlyOnceWith(
+      { sheet: null, delimiter: fresh.delimiter, rowFrom: 1, rowTo: 1 },
+      { attachmentId: file.id, sha256: fresh.sha256 },
+    );
+  });
+
+  it.each([{ name: 'BROKEN.CSV' }, { name: 'data.download', formatHint: 'text' as const }])(
+    'changes decoding after the first read of $name fails', async ({ name, formatHint }) => {
+      const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce('preview.unsupported')
+        .mockResolvedValueOnce({ ...textWindow([1]), delimiter: 'none' });
+      mount(fetchWindow, { file: { ...file, name }, formatHint });
+      await screen.findByRole('alert');
+      fireEvent.keyDown(screen.getByRole('combobox', { name: '구분자' }), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('option', { name: '없음' }));
+      expect(await screen.findByText('Value 1')).toBeVisible();
+      expect(fetchWindow.mock.calls[1]?.[0]).toMatchObject({ from: 1, delimiter: 'none' });
+    },
+  );
+
+  it.each([
+    { label: 'unknown sheet', sheet: 'Removed', delimiter: null, response: sheetWindow('Summary', [700]) },
+    { label: 'unknown delimiter', sheet: null, delimiter: 'pipe', response: textWindow([1]) },
+    { label: 'range past EOF', sheet: null, delimiter: 'tab', response: { ...textWindow([]), delimiter: 'tab' as const } },
+  ])('opens from the start without the saved override for $label', async ({ sheet, delimiter, response }) => {
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(response).mockResolvedValueOnce(textWindow([1]));
+    mount(fetchWindow, {
+      initialRange: { sheet, delimiter, rowFrom: 700, rowTo: 701 },
+      rowPicking: { maxRows: 10, onCite: vi.fn() },
+    });
+    const start = await screen.findByRole('button', { name: '처음부터 열기' });
+    fireEvent.click(start);
+    await screen.findByText('Value 1');
+    expect(fetchWindow.mock.lastCall?.[0]).toEqual({ attachmentId: file.id, from: 1, limit: expect.any(Number) });
+    expect(screen.queryByText(/700–701행/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '처음부터 열기' })).toBeNull();
+    expect(screen.getByRole('button', { name: '인용' })).toBeDisabled();
+  });
+
+  it('follows an empty non-terminal window once and shows empty only at EOF', async () => {
+    const next = deferredWindow();
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(textWindow([], 101)).mockReturnValueOnce(next.promise);
+    mount(fetchWindow);
+    await waitFor(() => expect(fetchWindow).toHaveBeenCalledTimes(2));
+    expect(fetchWindow.mock.calls[1]?.[0].from).toBe(101);
+    expect(screen.queryByText('표시할 행이 없습니다.')).toBeNull();
+    await act(() => next.resolve(textWindow([101])));
+    expect(screen.getByText('Value 101')).toBeVisible();
+    expect(fetchWindow).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps row one selectable in the scroll area and shows the row count at EOF', async () => {
+    const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(textWindow([1, 4], 5)).mockResolvedValueOnce(textWindow([9]));
+    mount(fetchWindow, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
+    await screen.findByText('Value 4');
+    const first = rowButton(1);
+    expect(first.closest('thead')).toHaveClass('sticky');
+    expect(screen.queryByText('2행')).toBeNull();
+    fireEvent.click(first);
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+    scrollToEnd();
+    await screen.findByText('Value 9');
+    expect(screen.getByText('3행')).toBeVisible();
+    expect(screen.getByRole('region', { name: '파일 행' })).not.toContainElement(screen.getByText('3행'));
+  });
+
+  it('allows citation at exactly the inclusive source row span limit', async () => {
+    const onCite = vi.fn();
+    mount(async () => textWindow([3, 7]), { rowPicking: { maxRows: 5, onCite } });
+    await screen.findByText('Value 7');
+    fireEvent.click(rowButton(3));
+    fireEvent.click(rowButton(7), { shiftKey: true });
+    const cite = screen.getByRole('button', { name: '인용' });
+    expect(cite).toBeEnabled();
+    fireEvent.click(cite);
+    expect(onCite).toHaveBeenCalledOnce();
+  });
+
+  it('bounds mounted rows, cites across evicted windows, and re-reads a window for keyboard navigation', async () => {
+    const size = 100;
+    const windows = 12;
+    const onCite = vi.fn();
+    const fetchWindow = vi.fn<FetchWindow>(async ({ from }) => textWindow(
+      Array.from({ length: size }, (_, index) => from + index),
+      from + size <= size * windows ? from + size : null,
+    ));
+    mount(fetchWindow, { file: { ...file, sizeBytes: 64 * 1024 * 1024 }, rowPicking: { maxRows: 2000, onCite } });
+    await screen.findByText('Value 2');
+    fireEvent.click(rowButton(2));
+    const region = screen.getByRole('region', { name: '파일 행' });
+    function scrollTo(offset: number, loaded: number) {
+      Object.defineProperties(region, {
+        scrollHeight: { configurable: true, value: loaded * 24 },
+        clientHeight: { configurable: true, value: 240 },
+        scrollTop: { configurable: true, writable: true, value: offset },
+      });
+      fireEvent.scroll(region);
+    }
+    for (let page = 1; page < windows; page++) {
+      scrollTo(page * size * 24 - 240, page * size);
+      await waitFor(() => expect(fetchWindow.mock.calls[page]?.[0].from).toBe(page * size + 1));
+      await screen.findByText(`Value ${page * size + 1}`);
+    }
+    fireEvent.click(rowButton(1101), { shiftKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '인용' }));
+    expect(onCite.mock.calls[0]?.[0]).toEqual({ sheet: null, delimiter: 'comma', rowFrom: 2, rowTo: 1101 });
+    const mountedRows = region.querySelectorAll('tr[data-source-row]').length;
+    expect(mountedRows).toBeLessThan(80);
+    scrollTo(0, size * windows);
+    expect(await screen.findByText('Value 2')).toBeVisible();
+    expect(fetchWindow.mock.calls.filter(([request]) => request.from === 1)).toHaveLength(2);
+    scrollTo(1100 * 24, size * windows);
+    await screen.findByText('Value 1101');
+    act(() => rowButton(1101).focus());
+    fireEvent.keyDown(rowButton(1101), { key: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(rowButton(1102)).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: '인용' }));
+    expect(onCite.mock.lastCall?.[0]).toMatchObject({ rowFrom: 2, rowTo: 1102 });
+  }, 30_000);
 });

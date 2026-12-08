@@ -4,7 +4,8 @@
  */
 import { COMMENT_BODY_MAX, normalizeCommentDocument, type FieldError } from '@ap/contracts';
 import { MockActionInvalid, MockRequestError } from '@ap/mock-server';
-import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, RowReference, RowReferenceRead, RuleResult, ValidationIssueRow } from '../endpoints';
+import type { RowReference, RowReferenceRead } from '@ap/contracts';
+import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, RuleResult, ValidationIssueRow } from '../endpoints';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type TipTapDoc, type ValidationIssueDetail } from '../endpoints';
 import { DEVELOPER, fixtureId, RECURRING_ROUND_ID, ATTEMPT_ID, PROJECT_ID, ROUND_ID } from './fixtures';
 import { TRANSITION_FIELDS, allowedTransitionsFor, isMockIssueState, judgeTransition, transitionPolicy, type TransitionCapability, type TransitionField, type TransitionRights } from './issue-states';
