@@ -73,32 +73,6 @@ function spacer(key: number, height: number) {
   return <tr key={`space-${key}`} aria-hidden="true" style={{ height }} />;
 }
 
-function visibleGridBounds(grid: HTMLDivElement) {
-  const { left, top } = grid.getBoundingClientRect();
-  const x = left + grid.clientLeft;
-  const y = top + grid.clientTop;
-  return {
-    left: x, top: y, right: x + grid.clientWidth, bottom: y + grid.clientHeight,
-    bodyTop: Math.max(y, grid.querySelector('thead')?.getBoundingClientRect().bottom ?? y),
-  };
-}
-
-function isVisibleInGrid(button: HTMLButtonElement, bounds: ReturnType<typeof visibleGridBounds>) {
-  const row = button.closest('tr');
-  const top = row?.closest('thead') ? bounds.top : bounds.bodyTop;
-  const gutter = button.matches(VALUE_TRIGGER) ? row?.cells[0]?.getBoundingClientRect().right : undefined;
-  const left = Math.max(bounds.left, gutter ?? bounds.left);
-  const rect = button.getBoundingClientRect();
-  return rect.bottom > top && rect.top < bounds.bottom && rect.right > left && rect.left < bounds.right;
-}
-
-/** The grid's focus destination when a value popover closes by scrolling: the visible Tab stop, another visible row, or the grid. */
-function visibleGridStop(grid: HTMLDivElement, bounds: ReturnType<typeof visibleGridBounds>): HTMLElement {
-  const stop = grid.querySelector<HTMLButtonElement>(`${ROW_BUTTON}[tabindex="0"]`);
-  if (stop && isVisibleInGrid(stop, bounds)) return stop;
-  return Array.from(grid.querySelectorAll<HTMLButtonElement>(ROW_BUTTON)).find(button => isVisibleInGrid(button, bounds)) ?? grid;
-}
-
 function moveBetweenValues(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -115,42 +89,23 @@ type PreviewCellProps = {
   value: string;
   fullValueLabel: string;
   dialog: HTMLDivElement | null;
-  viewport: RefObject<HTMLDivElement | null>;
   selectable: boolean;
 };
 
-function ClippedValue({ value, fullValueLabel, dialog, viewport, selectable, children }: PreviewCellProps & { children: ReactNode }) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
+function ClippedValue({ value, fullValueLabel, dialog, selectable, children }: PreviewCellProps & { children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const contentRef = useRef<HTMLDivElement>(null);
 
-  useLayoutEffect(() => {
-    const grid = viewport.current;
-    const trigger = triggerRef.current;
-    if (!open || !grid || !trigger) return;
-    const closeIfHidden = (event: Event) => {
-      if (event.target !== grid) return;
-      const bounds = visibleGridBounds(grid);
-      if (isVisibleInGrid(trigger, bounds)) return;
-      // Move focus out of the popover before it unmounts: no focus trap then falls back to the dialog, Radix does not
-      // return focus to the hidden anchor (focus moved outside), and a later move the user makes is never overridden.
-      if (contentRef.current?.contains(grid.ownerDocument.activeElement)) visibleGridStop(grid, bounds).focus({ preventScroll: true });
-      setOpen(false);
-    };
-    // Capture the scroll before the virtualizer can remove the anchor row.
-    grid.addEventListener('scroll', closeIfHidden, { capture: true, passive: true });
-    return () => grid.removeEventListener('scroll', closeIfHidden, { capture: true });
-  }, [open, viewport]);
-
-  return <Popover open={open} onOpenChange={setOpen}>
+  // Modal: while a full value is open the grid behind it cannot scroll or take pointer input, so the anchor never
+  // scrolls away under the popover. Escape or an outside click closes it and focus returns to the visible cell.
+  return <Popover modal open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <button ref={triggerRef} type="button" data-preview-value="" tabIndex={selectable ? -1 : undefined}
+      <button type="button" data-preview-value="" tabIndex={selectable ? -1 : undefined}
         onKeyDown={selectable ? moveBetweenValues : undefined}
         className="block w-full cursor-pointer text-left hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">
         {children}
       </button>
     </PopoverTrigger>
-    <PopoverContent ref={contentRef} aria-label={fullValueLabel} align="start" collisionBoundary={dialog} sticky="always" tabIndex={0}
+    <PopoverContent aria-label={fullValueLabel} align="start" collisionBoundary={dialog} sticky="always" tabIndex={0}
       className="max-h-(--radix-popover-content-available-height) w-96 max-w-(--radix-popover-content-available-width) overflow-auto">
       <div className="t-mono whitespace-pre-wrap wrap-anywhere">{value}</div>
     </PopoverContent>
@@ -345,8 +300,7 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptio
             selected ? 'font-semibold text-accent-primary' : 'text-text-muted')}
         >{row}</button> : <span className="t-mono block min-h-6 px-2 py-1 text-text-muted">{row}</span>}
       </th>
-      {cells.map((value, column) => <PreviewCell key={column} value={value} fullValueLabel={fullValueLabel} dialog={dialog}
-        viewport={viewport} selectable={!!onPick} />)}
+      {cells.map((value, column) => <PreviewCell key={column} value={value} fullValueLabel={fullValueLabel} dialog={dialog} selectable={!!onPick} />)}
     </tr>;
   }
 

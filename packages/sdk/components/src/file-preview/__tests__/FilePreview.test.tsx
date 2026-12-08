@@ -609,99 +609,36 @@ describe('FilePreview review regressions', () => {
     expect(preventDefault).not.toHaveBeenCalled();
   });
 
-  it.each(['sticky header', 'row-number gutter'])('closes a full value hidden only by the %s', async edge => {
-    const long = '0123456789'.repeat(200);
-    const result = textWindow([1, 2, 3]);
-    result.rows[1]!.cells = [long];
-    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.textContent === long ? 2000 : 0;
-    });
-    mount(async () => result);
-    const trigger = await screen.findByRole('button', { name: long });
-    const region = screen.getByRole('region', { name: '파일 행' });
-    Object.defineProperty(region, 'clientWidth', { configurable: true, value: 500 });
-    vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 240));
-    const header = screen.getByRole('rowheader', { name: '1' }).closest('thead')!;
-    const gutter = screen.getByRole('rowheader', { name: '2' });
-    expect(trigger.closest('tbody')).toBeInTheDocument();
-    vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 24));
-    vi.spyOn(gutter, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 124, 48, 24));
-    vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(
-      () => new DOMRect(48 - region.scrollLeft, 124 - region.scrollTop, 24, 24),
-    );
-    fireEvent.click(trigger);
-    const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
-
-    // The anchor stays inside the raw scroll client and overlaps only the tested sticky edge.
-    if (edge === 'row-number gutter') region.scrollLeft = 24;
-    scrollPreview(region, edge === 'sticky header' ? 24 : 0, result.rows.length);
-    expect(trigger).toBeInTheDocument();
-    expect(fullValue).not.toBeInTheDocument();
-  });
-
-  it.each(['delimiter', 'preview dialog'] as const)('keeps focus on the %s reached before deferred scroll-close autofocus', async destination => {
-    const long = '0123456789'.repeat(200);
-    const result = textWindow([1, 2, 3]);
-    result.rows[1]!.cells = [long];
-    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.textContent === long ? 2000 : 0;
-    });
-    mount(async () => result, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
-    const trigger = await screen.findByRole('button', { name: long });
-    const region = screen.getByRole('region', { name: '파일 행' });
-    const target = destination === 'delimiter' ? screen.getByRole('combobox', { name: '구분자' }) : screen.getByRole('dialog');
-    Object.defineProperty(region, 'clientWidth', { configurable: true, value: 500 });
-    vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 240));
-    vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(
-      () => new DOMRect(48, 124 - region.scrollTop, 400, 24),
-    );
-    fireEvent.click(trigger);
-    const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
-    expect(fullValue).toHaveFocus();
-    scrollPreview(region, 48, result.rows.length);
-    expect(fullValue).not.toBeInTheDocument();
-    act(() => target.focus());
-    expect(target).toHaveFocus();
-    // Radix schedules close autofocus after unmount with a zero-delay timer.
-    await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
-    expect(target).toHaveFocus();
-  });
-
-  it.each([false, true])('closes a full value scrolled into overscan (selectable: %s)', async selectable => {
+  it.each([false, true])('holds the grid still while a full value is open (selectable: %s)', async selectable => {
     const user = userEvent.setup();
     const long = '0123456789'.repeat(200);
     const result = textWindow(Array.from({ length: 30 }, (_, index) => index + 1));
     result.rows[1]!.cells = [long];
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
       return this.textContent === long ? 2000 : 0;
     });
-    try {
-      mount(async () => result, selectable ? { rowPicking: { maxRows: 10, onCite: vi.fn() } } : undefined);
-      const trigger = await screen.findByRole('button', { name: long });
-      const region = screen.getByRole('region', { name: '파일 행' });
-      scrollPreview(region, 0, result.rows.length);
-      Object.defineProperty(region, 'clientWidth', { configurable: true, value: 500 });
-      vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 240));
-      const header = screen.getByRole('row', { name: '1 Value 1' }).closest('thead')!;
-      vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 24));
-      const focusTarget = selectable ? rowButton(1) : region;
-      if (selectable) vi.spyOn(focusTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 48, 24));
-      vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(() => new DOMRect(48, 124 - region.scrollTop, 400, 24));
-      await user.click(trigger);
-      const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
-      expect(fullValue).toHaveFocus();
-      scrollPreview(region, 12, result.rows.length);
-      expect(fullValue).toBeInTheDocument();
-      // JSDOM does not scroll on wheel. Dispatch the scroll with the wheel's resulting offset.
-      fireEvent.wheel(region, { deltaY: 156 });
-      scrollPreview(region, 168, result.rows.length);
-      expect(trigger).toBeInTheDocument();
-      await waitFor(() => expect(fullValue).not.toBeInTheDocument());
-      await waitFor(() => expect(focusTarget).toHaveFocus());
-      expect(region.scrollTop).toBe(168);
-    } finally {
-      scrollWidth.mockRestore();
-    }
+    mount(async () => result, selectable ? { rowPicking: { maxRows: 10, onCite: vi.fn() } } : undefined);
+    const trigger = await screen.findByRole('button', { name: long });
+    const region = screen.getByRole('region', { name: '파일 행' });
+    // JSDOM has no layout: make the grid scrollable so the dialog's own scroll lock lets a wheel over it through.
+    region.style.overflowY = 'auto';
+    Object.defineProperty(region, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(region, 'clientHeight', { configurable: true, value: 240 });
+    expect(fireEvent.wheel(region, { deltaY: 156 })).toBe(true);
+    await user.click(trigger);
+    const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
+    expect(fullValue).toHaveFocus();
+
+    // The anchor cannot scroll away under the popover: a wheel over the grid is cancelled and the grid is inert.
+    expect(fireEvent.wheel(region, { deltaY: 156 })).toBe(false);
+    expect(fireEvent.wheel(fullValue, { deltaY: 40 })).toBe(true);
+    expect(region.closest('[aria-hidden="true"]')).not.toBeNull();
+
+    await user.keyboard('{Escape}');
+    expect(fullValue).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(region.closest('[aria-hidden="true"]')).toBeNull();
+    expect(fireEvent.wheel(region, { deltaY: 156 })).toBe(true);
   });
 
   it.each([false, true])('keeps each row number fixed at the left across windows (selectable: %s)', async selectable => {
