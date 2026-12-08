@@ -6,7 +6,7 @@ import { homeMock } from '@ap/menu-home/mock';
 import { metricsMock } from '@ap/menu-metrics/mock';
 import { clasMock } from '@ap/menu-clas/mock';
 import { hwTimeMock } from '@ap/menu-hw-time/mock';
-import { logKnowledgeMock, logKnowledgePeople } from '@ap/menu-log-knowledge/mock';
+import { logKnowledgeMock } from '@ap/menu-log-knowledge/mock';
 import { systemsMock } from '@ap/menu-systems/mock';
 import { improvementItemsMock } from '@ap/menu-improvement-items/mock';
 import { logAnalysisMock } from '@ap/menu-log-analysis/mock';
@@ -23,12 +23,15 @@ import { configurationMock } from '@ap/menu-configuration/mock';
 import { logAnalysisActionsMock, logAnalysisWriteSamples } from '@ap/menu-log-analysis/mock';
 import { logKnowledgeActionsMock, logKnowledgeWriteSamples } from '@ap/menu-log-knowledge/mock';
 import { improvementItemsActionsMock, improvementItemsWriteSamples } from '@ap/menu-improvement-items/mock';
-import { logModelsActionsMock, logModelsPeople, logModelsWriteSamples } from '@ap/menu-log-models/mock';
+import { logModelsActionsMock, logModelsWriteSamples } from '@ap/menu-log-models/mock';
 import { logRulesActionsMock, logRulesWriteSamples } from '@ap/menu-log-rules/mock';
 import { topviewStudioActionsMock, topviewStudioWriteSamples } from '@ap/menu-topview-studio/mock';
 // </gen:menu-mock-action-imports>
 // Audit seeds of menu-owned destinations (ADR-0048) — hand-wired, outside the generator's import region.
 import { metricsAuditEvents } from '@ap/menu-metrics/mock';
+// Fixture people of menu mocks for the one mock people list (MNU-01) — hand-wired, outside the generator's import regions.
+import { logKnowledgePeople } from '@ap/menu-log-knowledge/mock';
+import { logModelsPeople } from '@ap/menu-log-models/mock';
 export { stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
 export { setConformanceUpload } from '@ap/menu-topview-studio/mock';
 import { setTopviewMockSource } from '@ap/menu-topview/mock';
