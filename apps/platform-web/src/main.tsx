@@ -25,7 +25,7 @@ import { managedSystemFor, useComposeDefaultStatus } from './feature-systems';
 import { createLocalQueryHistoryStore } from './query-history-store';
 import { makeAppSlots } from './slots';
 import { undeclaredMenusSlot } from './undeclared-menus-slot';
-import { declarations, SPACE_ID_MIGRATIONS } from './menus';
+import { SPACE_ID_MIGRATIONS, startupDeclarations } from './menus';
 import { SpaceSystemsSession } from './space-systems-session';
 
 // The build picks the assembly (#153, ADR-0009): mock + DevTools in dev/--mode mock, the real adapter in production.
@@ -43,7 +43,7 @@ if (!container) throw new Error('index.html has no #root element to mount the ap
 
 void startAppHost({
   container,
-  declarations: createAssembly.configureDeclarations?.(declarations) ?? declarations,
+  declarations: startupDeclarations(createAssembly),
   createAssembly,
   pendingScreen: createAssembly.pendingScreen,
   basePath: import.meta.env.BASE_URL,

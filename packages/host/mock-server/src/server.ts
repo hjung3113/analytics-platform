@@ -180,6 +180,14 @@ export type ServeOptions<T> = {
   isEmpty?: (data: T) => boolean;
   /** @internal Menu-owned Data Trust verdict, after successful non-empty computation. */
   provisionalOf?: (data: T) => boolean;
+  /** @internal Menu-owned metadata for the returned result. */
+  responseMetadata?: (data: T) => MockResponseMetadata;
+};
+
+export type MockResponseMetadata = {
+  trust: Trust | null;
+  /** First evidence for a declared kind wins. Missing evidence yields an unknown assessment. */
+  assessments?: readonly Assessment[];
 };
 
 export type TimeDomainMergeResult =
@@ -231,6 +239,7 @@ export function evaluateTimeDomainMerge(
 }
 
 const OBSERVED = '2026-09-26T08:58:00+09:00';
+const unknownAssessment = (kind: AssessmentKind): Assessment => ({ kind, state: 'unknown', reason: 'source_unavailable' });
 
 /** A paged result (`PageResult`): an object with a `rows` array and a numeric `total`. */
 function isPageResult(value: unknown): value is { rows: unknown[]; total: number } {
@@ -254,11 +263,11 @@ function finish<T>(args: {
 }): ApiResponse<T> {
   const kinds = args.kinds ?? ['collection', 'processing_delay', 'coverage'];
   const assessments: Assessment[] = kinds.map(kind => {
-    if (args.scenario === 'unknown_status' || kind === 'collection') return { kind, state: 'unknown', reason: 'source_unavailable' };
+    if (args.scenario === 'unknown_status' || kind === 'collection') return unknownAssessment(kind);
     if (kind === 'processing_delay') return { kind, state: 'clear', statusSource: 'mart-watermark', observedAt: OBSERVED };
     if (kind === 'coverage') return { kind, state: 'clear', statusSource: 'coverage-service', observedAt: OBSERVED, detail: '98.7%' };
     if (kind === 'time_domain' && args.verifiedDomain) return { kind, state: 'clear', statusSource: 'time-domain-registry', observedAt: OBSERVED, detail: args.verifiedDomain };
-    return { kind, state: 'unknown', reason: 'source_unavailable' };
+    return unknownAssessment(kind);
   });
   return {
     correlationId: args.correlationId,
@@ -375,6 +384,22 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   }
   const empty = (mart && s === 'empty')
     || (s !== 'malformed' && o.isEmpty?.(data) === true);
+  if (mart && o.responseMetadata) {
+    const envelope = { correlationId, data, outcome: empty ? 'empty' : 'ok' } as const;
+    const kinds = [...new Set(o.kinds)];
+    if (s === 'malformed') return { ...envelope, trust: null, assessments: kinds.map(unknownAssessment) };
+    const { trust, assessments: evidence } = o.responseMetadata(data);
+    if (s === 'unknown_status') return {
+      ...envelope,
+      trust: trust && { ...trust, coverage: null },
+      assessments: kinds.map(unknownAssessment),
+    };
+    return {
+      ...envelope,
+      trust,
+      assessments: kinds.map(kind => evidence?.find(item => item.kind === kind) ?? unknownAssessment(kind)),
+    };
+  }
   const metricVersion = o.metricVersionOf ? o.metricVersionOf() : o.metricVersion;
   return finish({
     correlationId,

@@ -787,8 +787,8 @@ export const app = [
   testEntryOverride(APP_RESTRICTION, [...ABOVE_COMPONENTS_TEST_ENTRIES, FEATURE_BRIDGE_TESTING_SUBPATH]),
   appOverride(['src/menus.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'menu-home/launcher'] }),
   appOverride(['src/main.tsx'], APP_MAIN_RESTRICTION),
-  // The build script that emits the menu declaration snapshot (ADR-0156) is the one app file that imports the contracts build entry.
-  appOverride(['scripts/menu-declaration-snapshot.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'contracts/build'] }),
+  // The snapshot build script (ADR-0156) uses the contracts build entry. Its Node test mocks the SDK callback order.
+  appOverride(['scripts/menu-declaration-snapshot.ts', 'src/__tests__/assembly/menu-declaration-snapshot.test.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'contracts/build'] }),
   testEntryOverride(APP_CONFORMANCE_RESTRICTION, [TEST_ENTRY_SUBPATH], [APP_CONFORMANCE_FILE]),
   appOverride([APP_PUBLISHED_METRICS_FILE], APP_PUBLISHED_METRICS_RESTRICTION),
   appOverride([APP_SAVED_VIEW_ASSEMBLY_FILE], { ...APP_PUBLISHED_METRICS_RESTRICTION, allowSubpaths: [...APP_PUBLISHED_METRICS_RESTRICTION.allowSubpaths, ...ABOVE_COMPONENTS_TEST_ENTRIES] }),

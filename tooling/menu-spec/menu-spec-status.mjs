@@ -1,10 +1,10 @@
 // Menu spec status (#3768): reads one menu spec (`menus/<system>/<group>/docs/<menu>.md`, format owned by
 // docs/design/menu-dev-flow.md §4, skeleton docs/templates/menu-spec.md) and prints one line: the next stage, the empty stage
-// sections and the malformed ones, then one indented line per format error. Node builtins only, no network.
+// sections and the malformed ones, then one indented line per format error. Parsing is local.
 //
-//   node tooling/scripts/menu-spec-status.mjs <spec.md> [...]     (pnpm menu:status <spec.md>)
-//   node tooling/scripts/menu-spec-status.mjs --all               every spec under menus/*/*/docs/ (CI)
-//   node tooling/scripts/menu-spec-status.mjs --self-test
+//   node tooling/menu-spec/menu-spec-status.mjs <spec.md> [...]     (pnpm menu:status <spec.md>)
+//   node tooling/menu-spec/menu-spec-status.mjs --all               every spec under menus/*/*/docs/ (CI)
+//   node tooling/menu-spec/menu-spec-status.mjs --self-test
 //
 // Exit status: 0 = every spec is well-formed (empty stage sections are warnings: they only decide the next stage),
 // 1 = at least one format error, 2 = usage error, an unreadable file, or `--all` finding no spec.
@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse, postprocess, preprocess } from 'micromark';
 
 /** Stage sections in order, with the decision-ID prefixes each may hold. `P` is the panel-build stage (own skill), before 4. */
 export const STAGES = [
@@ -30,14 +31,18 @@ const APPENDIX = { token: '부록', title: '게시 후 URL 항목', prefixes: ['
 /** The three layers of stages 2 and 3 (§3 of the design doc); each decision there sits under one. */
 export const LAYERS = ['계약 고정', '기본값', '메뉴 고유'];
 export const VISUAL_MODES = ['artifact', 'file'];
+/** A list-wide `확인:` source line (MSP-01): it confirms a `### 기본값` list in sections 2 and 3, nowhere else. */
+const CONFIRM_LINE = /^(?:- )?확인:\s*(.*)$/;
+const CONFIRM_PLACE = '«확인:» belongs under «### 기본값» in sections 2 and 3';
 const SOURCE_KINDS = ['소유자', '제안', '계약'];
 
 /** The trailing `(YYYY-MM-DD[, #issue])` group of an owner source; what it holds never counts as the quote or the record. */
 const TRAILING_DATE = /\s*\(\d{4}-\d{2}-\d{2}\b[^)]*\)\s*$/;
 /** Where an owner decision is recorded when its words were not kept: a link, an ADR or an issue, leading the value. */
 const RECORD = /^(\[[^\]]+\]\(|ADR-\d{4}|#\d+)/;
-/** A spec is a menus/<system>/<group>/docs/*.md file with this header line; those folders hold other design docs too. */
-const SPEC_HEADER = /^메뉴:\s*`[^`]*`\s*$/m;
+// Discovery accepts a malformed value so the parser can report it.
+const MENU_LINE = /^메뉴:\s*(.*)$/;
+const SECTION_HEADING = /^## (.*)$/;
 /** Why a source value is malformed, or null. */
 function sourceError(kind, value) {
   if (!value.trim()) return `${kind}: is empty`;
@@ -50,25 +55,52 @@ function sourceError(kind, value) {
   return null;
 }
 
-/** Drop HTML comments and fenced blocks, keeping line numbers (the template's guidance lives in comments). */
+/** Read spec lines without raw HTML or code syntax, preserving source lines and inline values. */
 function visibleLines(text) {
-  const lines = text.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, '')).split(/\r?\n/);
-  let fenced = false;
-  return lines.map((line) => {
-    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; return ''; }
-    return fenced ? '' : line;
-  });
+  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const events = postprocess(parse().document().write(preprocess()(source, undefined, true)));
+  const parts = [];
+  let offset = 0;
+  for (const [event, token] of events) {
+    if (event !== 'enter' || token.start.offset < offset) continue;
+    const { type, start, end } = token;
+    const inline = type === 'codeText';
+    const html = type === 'htmlFlow' || type === 'htmlText';
+    if (!inline && !html && type !== 'codeFenced' && type !== 'codeIndented') continue;
+
+    const literal = source.slice(start.offset, end.offset);
+    let visible;
+    if (html) {
+      visible = literal.replace(/[^\n]/g, '');
+    } else if (inline) {
+      // Opening backticks keep the span ordinary text and allow inline field values.
+      visible = literal.replace(/\n([ \t]*)[^\n]*/g, '\n$1…');
+    } else {
+      // Code lines retain indentation and remain ordinary content for decision boundaries.
+      visible = literal.replace(/[^ \t\n][^\n]*/g, '…');
+    }
+    parts.push(source.slice(offset, start.offset), visible);
+    offset = end.offset;
+  }
+  parts.push(source.slice(offset));
+  return parts.join('').split('\n');
+}
+
+/** The visible header ends at the first level-two heading, including an unrecognized one. */
+function headerLines(lines) {
+  const end = lines.findIndex((line) => SECTION_HEADING.test(line));
+  return end === -1 ? lines : lines.slice(0, end);
 }
 
 /** Parse and check one spec. Returns { errors: [{ line, stage, message }], sections: Map<token, {filled}>, next, proposals }. */
 export function checkSpec(text) {
   const lines = visibleLines(text);
+  const header = headerLines(lines);
   const errors = [];
   const fail = (line, stage, message) => errors.push({ line, stage, message });
   const sections = new Map();
   const decisions = new Map(); // id -> decision
   const supersedes = [];
-  let header = true;
   let menu = null;
   let visual = null;
   let section = null;
@@ -94,10 +126,9 @@ export function checkSpec(text) {
 
   lines.forEach((raw, index) => {
     const line = index + 1;
-    const heading2 = /^## (.*)$/.exec(raw);
+    const heading2 = SECTION_HEADING.exec(raw);
     if (heading2) {
       closeDecision();
-      header = false;
       layer = null;
       layerSource = null;
       const token = /^(\S+?)\.\s/.exec(heading2[1])?.[1];
@@ -113,33 +144,21 @@ export function checkSpec(text) {
       lastToken = def.token;
       return;
     }
-    const confirm = /^(?:- )?확인:\s*(.*)$/.exec(raw);
-    if (confirm) {
-      closeDecision();
-      const stage = section?.def.token ?? lastToken ?? '1';
-      if (!section?.def.layered || layer !== '기본값') {
-        fail(line, stage, '«확인:» belongs under «### 기본값» in sections 2 and 3');
-        return;
-      }
-      const parsed = /^(소유자|제안):\s*(.*)$/.exec(confirm[1]);
-      if (!parsed) {
-        fail(line, stage, '«확인:» needs «소유자: «…» (YYYY-MM-DD)» or «제안: …»');
-        return;
-      }
-      const problem = sourceError(parsed[1], parsed[2]);
-      if (problem) fail(line, stage, problem);
-      layerSource = { kind: parsed[1], value: parsed[2] };
-      return;
-    }
-    if (header) {
-      const menuLine = /^메뉴:\s*(.*)$/.exec(raw);
+    if (index < header.length) {
+      const menuLine = MENU_LINE.exec(raw);
       if (menuLine) menu = { line, value: menuLine[1].trim() };
       const visualLine = /^시각 출력:\s*(.*)$/.exec(raw);
       if (visualLine) visual = { line, value: visualLine[1].trim() };
+      if (CONFIRM_LINE.test(raw)) fail(line, '1', CONFIRM_PLACE);
       return;
     }
     if (!section) return;
     const stage = section.def.token;
+    if (stage === 'P' && /^- 열린 결정:\s*\S/.test(raw)) {
+      closeDecision();
+      section.hasOpenDecision = true;
+      return;
+    }
     const heading3 = /^### (.*)$/.exec(raw);
     if (heading3) {
       closeDecision();
@@ -158,6 +177,17 @@ export function checkSpec(text) {
       else if (section.def.layered && !section.layers.has(layer)) fail(line, stage, `«해당 없음» in section ${stage} sits under one layer heading (### ${LAYERS.join(' / ')})`);
       else if (section.def.layered) section.layers.get(layer).filled = true;
       else section.filled = true;
+      return;
+    }
+    const confirm = CONFIRM_LINE.exec(raw);
+    if (confirm) {
+      closeDecision();
+      if (!section.def.layered || layer !== '기본값') { fail(line, stage, CONFIRM_PLACE); return; }
+      const parsed = /^(소유자|제안):\s*(.*)$/.exec(confirm[1]);
+      if (!parsed) { fail(line, stage, '«확인:» needs «소유자: «…» (YYYY-MM-DD)» or «제안: …»'); return; }
+      const problem = sourceError(parsed[1], parsed[2]);
+      if (problem) fail(line, stage, problem);
+      layerSource = { kind: parsed[1], value: parsed[2] };
       return;
     }
     const result = /^- 결과:\s*(.*)$/.exec(raw);
@@ -230,7 +260,10 @@ export function checkSpec(text) {
 
   const erred = new Set(errors.map((error) => error.stage).filter(Boolean));
   const empty = STAGES.filter((stage) => sections.has(stage.token) && !sections.get(stage.token).filled).map((stage) => stage.token);
-  const next = STAGES.find((stage) => !sections.get(stage.token)?.filled || erred.has(stage.token)) ?? null;
+  const next = STAGES.find((stage) => {
+    const section = sections.get(stage.token);
+    return !section?.filled || section.hasOpenDecision || erred.has(stage.token);
+  }) ?? null;
   return { errors, empty, malformed: [...STAGES, APPENDIX].map((s) => s.token).filter((token) => erred.has(token)), next, proposals };
 }
 
@@ -241,7 +274,7 @@ export function summaryLine(path, result) {
   return `${path}: ${next} · ${empty} · ${malformed} · 제안 ${result.proposals}`;
 }
 
-/** Absolute paths of every spec under `<root>/menus/<system>/<group>/docs/`, found by the `메뉴:` header line, sorted. */
+/** Absolute paths of every spec under `<root>/menus/<system>/<group>/docs/` with a visible `메뉴:` header, sorted. */
 export function findSpecs(root) {
   const dirs = (path) => { try { return readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return []; } };
   const found = [];
@@ -252,7 +285,7 @@ export function findSpecs(root) {
       try { entries = readdirSync(docs, { withFileTypes: true }); } catch { continue; }
       for (const entry of entries) {
         const path = join(docs, entry.name);
-        if (entry.isFile() && entry.name.endsWith('.md') && SPEC_HEADER.test(readFileSync(path, 'utf8'))) found.push(path);
+        if (entry.isFile() && entry.name.endsWith('.md') && headerLines(visibleLines(readFileSync(path, 'utf8'))).some((line) => MENU_LINE.test(line))) found.push(path);
       }
     }
   }
@@ -277,11 +310,11 @@ function main(args) {
   if (args.length === 1 && args[0] === '--self-test') return selfTest();
   if (args.length === 1 && args[0] === '--all') {
     const specs = findSpecs(process.cwd());
-    if (specs.length === 0) { console.error('--all: no spec (a menus/*/*/docs/*.md file with a «메뉴: `<id>`» line) under the current directory'); return 2; }
+    if (specs.length === 0) { console.error('--all: no spec (a menus/*/*/docs/*.md file with a «메뉴:» line) under the current directory'); return 2; }
     return run(specs.map((path) => relative(process.cwd(), path)));
   }
   if (args.length === 0 || args.some((arg) => arg.startsWith('-'))) {
-    console.error('usage: node tooling/scripts/menu-spec-status.mjs <spec.md> [...] | --all | --self-test');
+    console.error('usage: node tooling/menu-spec/menu-spec-status.mjs <spec.md> [...] | --all | --self-test');
     return 2;
   }
   return run(args);
@@ -309,9 +342,11 @@ function selfTest() {
   const cases = [
     // [name, text, expected errors (count or 'any'), expected next token or null]
     ['complete spec', spec(), 0, null],
-    ['complete spec with CRLF', spec().replaceAll('\n', '\r\n'), 0, null],
     ['template with every section empty: warnings only, next is 1', spec(Object.fromEntries(STAGES.map((s) => [s.token, s.token === '2' || s.token === '3' ? emptyLayers : '<!-- 안내 -->']))), 0, '1'],
     ['empty stage 3 makes it next', spec({ 3: emptyLayers }), 0, '3'],
+    ['no panel shortage advances to stage 4', spec({ P: '해당 없음: 기존 SDK 부품으로 구성', 4: '' }), 0, '4'],
+    ['open panel shortage keeps stage P even with an approved workaround for another panel', spec({ P: `${filled.P}\n- 열린 결정: 새 옵션 범위를 누가 정할까? 소유자`, 4: '' }), 0, 'P'],
+    ['unanswered visual output routes to stage 1', spec().replace('시각 출력: artifact', '시각 출력: <artifact | file>'), 1, '1'],
     ['missing section', spec().replace(/\n## 6\. 조립\n\n- 결과: PR #1\n/, ''), 1, '6'],
     ['section out of order', ordered(['1', '3', '2', 'P', '4', '5', '6', '7']), 1, '2'],
     ['each section behind the furthest one is out of order', ordered(['1', '4', '2', '3', 'P', '5', '6', '7']), 3, '2'],
@@ -365,6 +400,10 @@ function selfTest() {
     ['결과 line outside stages 5–7', spec({ 4: '- 결과: PR #1' }), 1, '4'],
     ['empty 결과 line', spec({ 6: '- 결과: ' }), 1, '6'],
     ['decision examples in a fence or comment are ignored', spec({ 1: `${filled[1]}\n\`\`\`\n- **Z1** 예시\n\`\`\`\n<!-- - **Z2** 예시 -->` }), 0, null],
+    ['an indented code block does not add a decision field', spec({ 1: `${filled[1]}\n\n        - 이유:` }), 0, null],
+    ['a multiline inline code span does not add a header field', spec().replace('시각 출력: artifact', '시각 출력: artifact\n\n설명: `예시\n시각 출력: invalid\n`'), 0, null],
+    ['raw HTML block cannot supply a stage heading during direct validation', spec().replace('\n## 1.', '\n<div>\n<!--\n## 4. Fake stage\n-->\n</div>\n\n## 1.'), 0, null],
+    ['inline raw HTML tags are discarded during direct validation', spec().replace('시각 출력: artifact', '시각 출력: <i>artifact</i>'), 0, null],
   ];
   const failures = [];
   for (const [name, text, wantErrors, wantNext] of cases) {
@@ -374,6 +413,21 @@ function selfTest() {
     if ((result.next?.token ?? null) !== wantNext) failures.push(`${name}: expected next ${wantNext}, got ${result.next?.token ?? null}`);
   }
   const checks = [];
+  const detachedFields = '  - 이유: `detached`\n  - 제안: detached';
+  const boundaryCases = [
+    ['inline-code-only paragraph closes the preceding decision and inline code remains a field value', '`메모`'],
+    ['fenced code closes the preceding decision without supplying a field', '```\n- 이유: example\n```'],
+  ];
+  for (const [name, code] of boundaryCases) {
+    const result = checkSpec(spec({ 1: `- **Q1** 질문\n\n${code}\n\n${detachedFields}\n- **Q2** 질문\n  - 이유: \`accepted\`\n  - 제안: x` }));
+    const messages = result.errors.map((error) => error.message);
+    checks.push([name, messages.join('\n') === 'Q1: needs one source line (소유자: / 제안: / 계약:)\nQ1: needs an 이유: line' && result.next?.token === '1',
+      `got ${JSON.stringify(result.errors)}`]);
+  }
+  const literalCommentOpener = spec().replace('메뉴:', '설명: `<!--` 예시\n\n메뉴:');
+  const direct = checkSpec(literalCommentOpener);
+  checks.push(['inline code with a literal comment opener preserves direct validation',
+    direct.errors.length === 0 && direct.next === null, `got ${JSON.stringify(direct.errors)}`]);
   const proposalCount = checkSpec(spec()).proposals;
   checks.push(['proposal count', proposalCount === 2, `expected 2, got ${proposalCount}`]);
   const line = summaryLine('x.md', checkSpec(spec({ 3: emptyLayers, 5: '' })));
@@ -402,8 +456,42 @@ function selfTest() {
     const specs = findSpecs(dir).map((path) => relative(dir, path));
     checks.push(['--all finds specs by their 메뉴 line only', specs.join() === join('menus', 'sys', 'grp', 'docs', 'x-menu.md'), `got ${specs.join()}`]);
     checks.push(['cli --all with a good spec', cli(['--all']) === 0, 'expected exit 0']);
+    writeFileSync(join(docs, 'examples.md'), '# 메모\n\n<!--\n메뉴: malformed comment\n-->\n\n```md\n메뉴: malformed fence\n```\n\n## 예시\n\n메뉴: outside header\n');
+    const withExamples = findSpecs(dir);
+    checks.push(['--all ignores examples outside the visible header', withExamples.length === 1 && cli(['--all']) === 0, `found ${withExamples.map((path) => relative(dir, path)).join(', ')}`]);
     writeFileSync(join(docs, 'y-menu.md'), spec({ 1: '- **Q1** 질문' }));
     checks.push(['cli --all with a bad spec', cli(['--all']) === 1, 'expected exit 1']);
+    // A spec whose 메뉴 line lost its backticks must still be found and fail, not drop out of CI.
+    writeFileSync(join(docs, 'y-menu.md'), spec().replace(/^메뉴: `x-menu`$/m, '메뉴: y-menu'));
+    checks.push(['cli --all with a broken 메뉴 line', cli(['--all']) === 1, 'expected exit 1']);
+    writeFileSync(join(docs, 'y-menu.md'), spec().replace(/^메뉴: `x-menu`$/m, '메뉴: y-menu').replace(/\n/g, '\r\n'));
+    const crlf = spawnSync(process.execPath, [self, '--all'], { cwd: dir, encoding: 'utf8' });
+    const badSpec = join('menus', 'sys', 'grp', 'docs', 'y-menu.md');
+    const headerError = checkSpec(spec().replace(/^메뉴: `x-menu`$/m, '메뉴: y-menu')).errors[0];
+    checks.push(['cli --all reports a broken CRLF header alongside a valid LF spec',
+      crlf.status === 1 && crlf.stdout.includes(`${badSpec}:${headerError.line}: ${headerError.message}`), `exit ${crlf.status}\n${crlf.stdout}`]);
+
+    writeFileSync(join(docs, 'y-menu.md'), spec());
+    writeFileSync(join(docs, 'mixed-fences.md'), [
+      '# 메모', '', '~~~~markdown', '```', '메뉴: backtick example', '```', '~~~', '메뉴: short close', '~~~~',
+      '', '````markdown', '~~~', '메뉴: tilde example', '~~~', '```` trailing text', '메뉴: text after fence',
+      '```` <!-- literal comment -->', '메뉴: comment after fence', '`````', '',
+    ].join('\n'));
+    const mixedFences = findSpecs(dir);
+    checks.push(['cli --all ignores malformed examples inside mixed fences',
+      mixedFences.length === 2 && cli(['--all']) === 0, `found ${mixedFences.map((path) => relative(dir, path)).join(', ')}`]);
+    const firstSpec = join('menus', 'sys', 'grp', 'docs', 'x-menu.md');
+    writeFileSync(join(dir, firstSpec), literalCommentOpener);
+    const inlineCode = spawnSync(process.execPath, [self, '--all'], { cwd: dir, encoding: 'utf8' });
+    checks.push(['cli --all checks both valid specs when inline code contains a literal comment opener',
+      inlineCode.status === 0 && inlineCode.stdout.includes(`${firstSpec}: `) && inlineCode.stdout.includes(`${badSpec}: `),
+      `exit ${inlineCode.status}\n${inlineCode.stdout}`]);
+
+    writeFileSync(join(docs, 'raw-html.md'), '# 메모\n\n<div>\n<!--\n메뉴: fake\n-->\n</div>\n');
+    const rawHtml = spawnSync(process.execPath, [self, '--all'], { cwd: dir, encoding: 'utf8' });
+    checks.push(['cli --all skips raw HTML notes alongside two valid specs',
+      rawHtml.status === 0 && rawHtml.stdout.includes(`${firstSpec}: `) && rawHtml.stdout.includes(`${badSpec}: `) && !rawHtml.stdout.includes('raw-html.md'),
+      `exit ${rawHtml.status}\n${rawHtml.stdout}`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

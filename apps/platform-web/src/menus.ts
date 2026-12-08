@@ -11,6 +11,7 @@ import type { CreateRegistryInput } from '@ap/app-host';
 import { carrySetId, groupId, menuPermission, spaceId, type CarrySetDef, type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef, type MenuEntry, type RetiredMenu } from '@ap/kernel';
 import { createHomeComponent, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '@ap/menu-home/launcher';
+import type { CreateAssembly } from '#platform-assembly';
 // <gen:menu-imports>
 import { manifests as home } from '@ap/menu-home';
 import { manifests as myActivity } from '@ap/menu-my-activity';
@@ -44,6 +45,7 @@ import { manifests as improvementItems } from '@ap/menu-improvement-items';
 import { manifests as logAnalysis } from '@ap/menu-log-analysis';
 import { manifests as topviewStudio } from '@ap/menu-topview-studio';
 import { manifests as topview } from '@ap/menu-topview';
+import { manifests as waferRuns } from '@ap/menu-wafer-runs';
 // </gen:menu-imports>
 
 /** The menu permissions this app's menus use, on top of the kernel's (ADR-0072). Each menu package spells its own with `menuPermission`; `createRegistry` fails on one missing here. */
@@ -82,6 +84,7 @@ export const GROUPS: GroupDef[] = [
   { id: groupId('systems'), label: { ko: '시스템', en: 'Systems' }, icon: Server, space: spaceId('operations') },
   { id: groupId('topview'), label: { ko: '설비', en: 'Equipment' }, icon: MapIcon, space: spaceId('tools') },
   { id: groupId('topviewStudio'), label: { ko: 'Top View 작성', en: 'Top View authoring' }, icon: PenTool, space: spaceId('tools') },
+  { id: groupId('waferRuns'), label: { ko: 'Wafer 실행', en: 'Wafer runs' }, icon: BarChart3, space: spaceId('mars') },
   // </gen:menu-groups>
 ];
 
@@ -155,6 +158,7 @@ export const MENUS: MenuEntry[] = [
   ...logAnalysis,
   ...topviewStudio,
   ...topview,
+  ...waferRuns,
   // </gen:menu-spreads>
 ];
 
@@ -191,8 +195,25 @@ const APP_RESERVED_ROOTS = ['home', 'survey', 'voc', 'notifications', 'notices',
  */
 const RETIRED_MENUS: readonly RetiredMenu[] = (['steps', 'compare', 'overview', 'table'] as const).map(view => ({ id: `hw-time-${view}`, successor: 'hw-time', paths: [`/hw-time/${view}`] }));
 
-/** The whole `createRegistry` input (spaces, groups, menus, permissions, carrySets, platformHomeMenuId, reservedRoots, retiredMenus): the Host (`startAppHost` in `main.tsx`) builds the mounted app's Registry from it. */
+/** Full declarations for mock fixtures and direct Registry tests. */
 export const declarations: CreateRegistryInput = { spaces: SPACES, groups: GROUPS, menus: placeGlobalGroups(configureHome(MENUS)), permissions: PERMISSIONS, carrySets: CARRY_SETS, platformHomeMenuId: 'home', reservedRoots: APP_RESERVED_ROOTS, retiredMenus: RETIRED_MENUS };
 
-/** Built once here for tests and any direct reader; the running app mounts the Registry the Host builds from the same `declarations` (one extra build, unchanged behaviour). */
+const MOCK_ONLY_GROUPS = new Set<GroupDef['id']>(waferRuns.map(menu => menu.group));
+
+/** Menus only the mock assembly serves: the real server has no data for them. */
+export const mockOnlyMenuIds: ReadonlySet<string> = new Set(declarations.menus.filter(menu => MOCK_ONLY_GROUPS.has(menu.group)).map(menu => menu.id));
+
+/** Default Host declarations and the input to the real-server declaration snapshot. */
+export const realDeclarations: CreateRegistryInput = {
+  ...declarations,
+  groups: GROUPS.filter(group => !MOCK_ONLY_GROUPS.has(group.id)),
+  menus: declarations.menus.filter(menu => !mockOnlyMenuIds.has(menu.id)),
+};
+
+export function startupDeclarations(assembly: Pick<CreateAssembly, 'configureDeclarations' | 'includesMockOnlyMenus'>): CreateRegistryInput {
+  const base = assembly.includesMockOnlyMenus ? declarations : realDeclarations;
+  return assembly.configureDeclarations?.(base) ?? base;
+}
+
+/** Full Registry for tests and mock consumers that build outside the Host. */
 export const registry = createRegistry(declarations);

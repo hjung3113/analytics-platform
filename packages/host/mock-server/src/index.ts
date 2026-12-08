@@ -12,7 +12,7 @@ export {
 
 export {
   MENU_ID_PATTERN, USAGE_MASK_K, aggregateUsage, aggregateUsageNext, seedUsageNext, getEntity, getRole, getScenario, resetUsage, resolveEquipment, setRole, storedUsage,
-  setScenario, subscribeServer, type Scenario, type StoredUsageEvent,
+  setScenario, subscribeServer, type MockResponseMetadata, type Scenario, type StoredUsageEvent,
 } from './server';
 
 export { DEFAULT_RANGE_TO, EQUIPMENT, PUBLISHED_METRICS, USERS, type Equipment, type RoleId } from './world';
