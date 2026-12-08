@@ -1,7 +1,7 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
+import { createSealedCursor, SEALED_CURSOR_TTL_MS } from '../../lib/cursor/sealed-cursor.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import {
@@ -18,37 +18,29 @@ type Caller = { workspace_id: string; actor_id: string };
 const id = z.string().uuid();
 const pageSchema = z.object({ cursor: z.string().min(1).max(4096).optional(), limit: z.number().int().min(1).max(L.pageMax).default(L.pageDefault) }).strict();
 type CursorKey = IssuePageKey & Partial<Pick<ActivityPageKey, 'kind'>>;
-interface Cursor { snapshot: string; after: CursorKey; expires: number }
+const timestamp = z.string().refine((value) => Number.isFinite(Date.parse(value)));
+const ACTIVITY_KINDS: readonly unknown[] = Object.values(VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY).flat();
+const cursorSchema = z.object({
+  snapshot: timestamp,
+  after: z.object({ at: timestamp, id, kind: z.custom<ActivityPageKey['kind']>((kind) => ACTIVITY_KINDS.includes(kind)).optional() }).strict(),
+  expires: z.number(),
+}).strict();
 /** Instance-scoped authenticated cursors; exact PG timestamps retain microseconds. */
 export function createValidationIssueReader(deps: { db: Db }) {
-  const key = randomBytes(32);
-  function encode(binding: Buffer, value: Cursor): string {
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', key, nonce);
-    cipher.setAAD(binding);
-    const body = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
-    return Buffer.concat([nonce, cipher.getAuthTag(), body]).toString('base64url');
-  }
-  function decode(binding: Buffer, cursor: string): Cursor {
-    try {
-      const bytes = Buffer.from(cursor, 'base64url');
-      if (bytes.toString('base64url') !== cursor || bytes.length < 29) throw new Error('cursor');
-      const cipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-      cipher.setAAD(binding);
-      cipher.setAuthTag(bytes.subarray(12, 28));
-      const v = JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString()) as Cursor;
-      if (!v.after || !id.safeParse(v.after.id).success || !Number.isFinite(Date.parse(v.after.at)) || !Number.isFinite(Date.parse(v.snapshot)) || !Number.isFinite(v.expires) || v.expires < Date.now()) throw new Error('cursor');
-      return v;
-    } catch { throw new HttpError('validation.failed', 'cursor_invalid'); }
-  }
+  const cursors = createSealedCursor(cursorSchema);
+  const decode = (binding: Buffer, cursor: string) => {
+    const value = cursors.decode(binding, cursor);
+    if (!value) throw new HttpError('validation.failed', 'cursor_invalid');
+    return value;
+  };
   async function pageWindow(caller: Caller, scope: unknown, options: unknown) {
     const q = pageSchema.parse(options);
     const binding = Buffer.from(JSON.stringify([caller.workspace_id, caller.actor_id, scope, q.limit]));
     const prior = q.cursor ? decode(binding, q.cursor) : null;
     const now = prior ? null : await deps.db.execute(sql`select clock_timestamp()::text as snapshot`);
     const snapshot = prior?.snapshot ?? String(now?.rows[0]?.snapshot);
-    const expires = prior?.expires ?? Date.now() + 30 * 60 * 1000;
-    return { snapshot, after: prior?.after ?? null, limit: q.limit, encodeAfter: (after: CursorKey) => encode(binding, { snapshot, after, expires }) };
+    const expires = prior?.expires ?? Date.now() + SEALED_CURSOR_TTL_MS;
+    return { snapshot, after: prior?.after ?? null, limit: q.limit, encodeAfter: (after: CursorKey) => cursors.encode(binding, { snapshot, after, expires }) };
   }
   async function page<T extends { id: string }>(caller: Caller, scope: unknown, options: unknown, read: (snapshot: string, after: IssuePageKey | null, limit: number) => Promise<T[]>, at: (row: T) => string, onSnapshot?: (snapshot: string) => Promise<void>) {
     const { snapshot, after, limit, encodeAfter } = await pageWindow(caller, scope, options);

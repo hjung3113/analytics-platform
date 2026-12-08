@@ -3,9 +3,8 @@
 // (`platform:view`, `requiresScope: false`, the workspace is the session actor's, never a param). The dispatch
 // outcome set has no `not_found`, so an unknown or other-workspace id answers `ok` with `data: null`.
 
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
-import { KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_LIMITS } from '@ap/feature-shared';
+import { KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
@@ -16,6 +15,7 @@ import {
 } from './catalog-menu.js';
 import { CATALOG_FILTER_SPECS } from './domain/catalog-filters.js';
 import { ITEM_FILTER_SPECS } from './domain/item-filters.js';
+import { createSealedCursor, SEALED_CURSOR_TTL_MS } from '../../lib/cursor/sealed-cursor.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import type { Viewer } from './repositories/access-visibility.js';
@@ -93,10 +93,6 @@ const itemDetailJudge: Judge = (params) => {
 export const ITEM_ACTIVITY_ID = 'logKnowledge.itemActivity';
 
 const ACTIVITY_PARAM_KEYS = ['itemId', 'categories', 'cursor', 'limit'] as const;
-const ACTIVITY_CURSOR_TTL = 30 * 60 * 1000;
-const ACTIVITY_NONCE_BYTES = 12;
-const ACTIVITY_TAG_BYTES = 16;
-const ACTIVITY_CIPHER = 'aes-256-gcm';
 const activityParams = z.object({
   itemId: z.string().regex(UUID).transform((id) => id.toLowerCase()),
   categories: z.array(z.enum(KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES)).min(1)
@@ -106,49 +102,36 @@ const activityParams = z.object({
   limit: z.number().int().min(1).max(KNOWLEDGE_ITEM_ACTIVITY_LIMITS.pageMax).default(KNOWLEDGE_ITEM_ACTIVITY_LIMITS.pageDefault),
 }).strict();
 
-interface ActivityCursor {
-  after: ItemActivityPosition;
-  expires: number;
-}
+const timestamp = z.string().refine((value) => Number.isFinite(Date.parse(value)));
+const ACTIVITY_KINDS: readonly unknown[] = Object.values(KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY).flat();
+const activityCursorSchema = z.object({
+  after: z.object({
+    at: timestamp,
+    kind: z.custom<ItemActivityPosition['kind']>((kind) => ACTIVITY_KINDS.includes(kind)),
+    id: z.string().min(1),
+    snapshot: timestamp,
+  }).strict(),
+  expires: z.number(),
+}).strict();
 
 export function itemActivityEndpoint(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
-  const key = randomBytes(32);
-  function encode(binding: Buffer, cursor: ActivityCursor): string {
-    const nonce = randomBytes(ACTIVITY_NONCE_BYTES);
-    const cipher = createCipheriv(ACTIVITY_CIPHER, key, nonce).setAAD(binding);
-    const data = Buffer.concat([cipher.update(JSON.stringify(cursor)), cipher.final()]);
-    return Buffer.concat([nonce, cipher.getAuthTag(), data]).toString('base64url');
-  }
-
-  function decode(binding: Buffer, cursor: string): ActivityCursor | null {
-    try {
-      const bytes = Buffer.from(cursor, 'base64url');
-      const bodyOffset = ACTIVITY_NONCE_BYTES + ACTIVITY_TAG_BYTES;
-      if (bytes.length <= bodyOffset || bytes.toString('base64url') !== cursor) return null;
-      const cipher = createDecipheriv(ACTIVITY_CIPHER, key, bytes.subarray(0, ACTIVITY_NONCE_BYTES));
-      cipher.setAAD(binding).setAuthTag(bytes.subarray(ACTIVITY_NONCE_BYTES, bodyOffset));
-      // Authentication proves the payload was encoded by this instance for this exact query.
-      const value = JSON.parse(Buffer.concat([cipher.update(bytes.subarray(bodyOffset)), cipher.final()]).toString()) as ActivityCursor;
-      return value.expires >= Date.now() ? value : null;
-    } catch {
-      return null;
-    }
-  }
+  // Authentication proves the payload was encoded by this instance for this exact query; the schema checks its shape.
+  const cursors = createSealedCursor(activityCursorSchema);
 
   const invalidParams = { ok: false, message: 'invalid Item activity params' } as const;
   const judge: Judge = (params) => activityParams.safeParse(params).success ? { ok: true } : invalidParams;
   return declareRead(deps, ITEM_ACTIVITY_ID, LOG_KNOWLEDGE_ITEMS_MENU_ID, ACTIVITY_PARAM_KEYS, judge, async (viewer, params) => {
     const { itemId, categories, cursor, limit } = activityParams.parse(params);
     const binding = Buffer.from(JSON.stringify([viewer.workspaceId, viewer.actorId, itemId, limit, categories ?? null]));
-    const prior = cursor ? decode(binding, cursor) : null;
+    const prior = cursor ? cursors.decode(binding, cursor) : null;
     if (cursor && !prior) return { outcome: 'error', data: null, message: 'cursor_invalid' };
     const result = await readItemActivity(deps.db, viewer, { itemId, categories, limit, before: prior?.after ?? null });
     if (!result) return { outcome: 'ok', data: null };
     const { page, olderAfter } = result;
-    const expires = prior?.expires ?? Date.now() + ACTIVITY_CURSOR_TTL;
+    const expires = prior?.expires ?? Date.now() + SEALED_CURSOR_TTL_MS;
     return {
       outcome: 'ok',
-      data: olderAfter ? { ...page, olderCursor: encode(binding, { after: olderAfter, expires }) } : page,
+      data: olderAfter ? { ...page, olderCursor: cursors.encode(binding, { after: olderAfter, expires }) } : page,
     };
   });
 }
