@@ -8,9 +8,6 @@ const schemas = {
   // #1808 H3: `states` narrows the rows (not the per-state counts); each state at most once.
   validationIssues: z.object({ projectId: id.optional(), roundId: id.optional(), states: z.array(z.enum(ISSUE_STATES)).min(1).max(ISSUE_STATES.length).refine(v => new Set(v).size === v.length, 'duplicate').optional(), ...page }).strict(),
   validationIssueDetail: z.object({ issueId: id, ...page }).strict(),
-  validationIssueThread: z.object({ issueId: id, ...page }).strict(),
-  // `of: 'transitions'` pages the state transitions by seq; the default stays the field corrections.
-  validationIssueHistory: z.object({ issueId: id, of: z.enum(['corrections', 'transitions']).optional(), ...page }).strict(),
   validationIssueActivity: z.object({
     issueId: id,
     categories: z.array(z.enum(VALIDATION_ISSUE_ACTIVITY_CATEGORIES)).nonempty()

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACTORS, createMockAddressStateServer, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
-import { stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
+import { setConformanceDataFiles, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
 import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
@@ -104,8 +104,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.hierarchy': { op: 'children', parentId: null, limit: 50 },
   'logLifecycle.validationIssues': {},
   'logLifecycle.validationIssueDetail': { issueId: '14470000-0000-4000-8000-000000000501' },
-  'logLifecycle.validationIssueThread': { issueId: '14470000-0000-4000-8000-000000000501' },
-  'logLifecycle.validationIssueHistory': { issueId: '14470000-0000-4000-8000-000000000501' },
+  'logLifecycle.validationIssueActivity': { issueId: '14470000-0000-4000-8000-000000000501' },
   'logLifecycle.roundDiscussion': { roundId: '14470000-0000-4000-8000-000000000501' },
   'logLifecycle.diagnostics': { attemptId: '14470000-0000-4000-8000-000000000401', page: 0, pageSize: 25 },
   'logLifecycle.diagnosticItem': { attemptId: '14470000-0000-4000-8000-000000000401', producer: 'synthetic', itemKey: 'diagnostic:item' },
@@ -144,6 +143,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   'logKnowledge.search': { q: 'STEP_PROCESS', limit: 10 },
   'logKnowledge.searchSuggest': { q: 'STEP' },
   'logKnowledge.itemDetail': { itemId: '00000005-0000-4000-8000-000000000001' },
+  'logKnowledge.itemActivity': { itemId: '00000005-0000-4000-8000-000000000001' },
   'logKnowledge.modelSpec': { modelId: '00000003-0000-4000-8000-000000000008' },
   'logKnowledge.specCoverage': { modelId: '00000003-0000-4000-8000-000000000008' },
   'logKnowledge.modelSpecRevisions': { modelId: '00000003-0000-4000-8000-000000000008', page: 0, pageSize: 10 },
@@ -263,6 +263,11 @@ const onboardingBatchDir = join(process.cwd(), '../../packages/eqv/assets/observ
 const onboardingBatch = readFileSync(join(onboardingBatchDir, readdirSync(onboardingBatchDir)[0]!), 'utf8');
 const onboardingUploadId = (await asRole(GRANTED, () => adapter.uploadFile!({ file: new Blob([onboardingBatch], { type: 'application/json' }), name: 'conformance.batch.json', idempotencyKey: crypto.randomUUID() }))).data!.id;
 setConformanceUpload(onboardingUploadId);
+// `itemAttachFiles` (#3808 f) links the admin's own data-file uploads, one fresh file per sample: a linked file is refused.
+const conformanceDataFiles = await asRole('admin', () => Promise.all(Array.from({ length: 40 }, (_, n) => adapter.uploadFile!({
+  file: new Blob([`run,step\n${n},PM\n`]), name: `conformance-${n}.csv`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
+}))));
+setConformanceDataFiles(conformanceDataFiles.map(upload => upload.data!.id));
 
 // The SavedViewStore conformance sample (#1131): the browser-local store judged by the same checks as the real
 // server's. Both actors come from the mock directory of @ap/mock-server so the group share between them is real;
@@ -383,7 +388,8 @@ const harness: ServerConformanceHarness = {
   },
   withoutPermission: async (permission: Permission, fn) => {
     const previous = getRole();
-    setRole(permission === CATALOG_PERMISSION || permission === ITEM_PUBLISH || permission === IMPROVEMENT_MANAGE || permission === SPEC_PUBLISH || permission === EXPLORER_INVESTIGATE || permission === EXPLORER_HANDOFF || String(permission).startsWith('lifecycle:') ? 'admin' : GRANTED);
+    // `platform:view` too (#3808): `logKnowledge.itemComment` is a log-knowledge write, which `menuAction` above runs as admin.
+    setRole(permission === 'platform:view' || permission === CATALOG_PERMISSION || permission === ITEM_PUBLISH || permission === IMPROVEMENT_MANAGE || permission === SPEC_PUBLISH || permission === EXPLORER_INVESTIGATE || permission === EXPLORER_HANDOFF || String(permission).startsWith('lifecycle:') ? 'admin' : GRANTED);
     // The adapter's world is built from the vocabulary above, not the default USERS, so the granted role's list is the session's own array.
     const permissions = adapter.session().user.permissions as Permission[];
     const kept = [...permissions];

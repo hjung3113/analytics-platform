@@ -19,6 +19,8 @@ declare class TextEncoder {
 declare class URL {
   constructor(url: string, base?: string);
   readonly origin: string;
+  readonly username: string;
+  readonly password: string;
   readonly protocol: string;
   readonly hostname: string;
   readonly pathname: string;

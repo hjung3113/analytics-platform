@@ -3,13 +3,14 @@ import { SearchInput, StatusBadge } from '@ap/ui';
 import type { Dataset, Page, ScreenProps } from './contracts';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { Choice, Pager, ReadView, TAG_LABEL, pageSummary } from './presentation';
-import { datasetMessages as m, useDatasetI18n } from './messages';
+import { datasetMessages as m } from './messages';
+import { useHostText } from '../../lib/host/host-text';
 /** Initial column widths per language; the English cell «Normal · Regression» and header «Latest Revision» are longer than Korean. */
 const COL_SIZE = { tags: { ko: 150, en: 190 }, revision: { ko: 110, en: 140 } } as const;
 
 export function DatasetsScreen(props: ScreenProps) {
   const format = useFeatureTime();
-  const { lang, tx } = useDatasetI18n();
+  const { lang, tx } = useHostText();
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState('active');

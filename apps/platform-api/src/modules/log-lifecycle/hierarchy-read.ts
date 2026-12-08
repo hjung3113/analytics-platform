@@ -1,5 +1,6 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { createSealedCursor, SEALED_CURSOR_TTL_MS } from '../../lib/cursor/sealed-cursor.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import type { EndpointResult } from '../menu-dispatch/types.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -8,9 +9,11 @@ import { viewerOf } from '../log-knowledge/index.js';
 import { hierarchyNodes } from './repositories/hierarchy-read.js';
 import { escapeLikePattern } from '../../lib/sql-like.js';
 
+const hierarchyCursorSchema = z.object({ after: z.string(), expires: z.number() }).strict();
+
 /** Opaque authenticated keyset cursor, scoped to this server instance, session actor, workspace and operation. */
 export function hierarchyReader(deps: LogLifecycleDeps) {
-  const key = randomBytes(32);
+  const cursors = createSealedCursor(hierarchyCursorSchema);
   return async (actor: PlatformActor, q: HierarchyQuery): Promise<EndpointResult> => {
     const deleted = (): EndpointResult => ({ outcome: 'ok', data: { failure: 'deleted' } });
     if (q.op === 'ancestors') {
@@ -23,17 +26,9 @@ export function hierarchyReader(deps: LogLifecycleDeps) {
     const binding = Buffer.from(JSON.stringify([actor.workspace_id, actor.actor_id, q.op, q.op === 'children' ? q.parentId : q.query, q.limit]));
     let after = '';
     if (q.cursor !== undefined) {
-      try {
-        const bytes = Buffer.from(q.cursor, 'base64url');
-        if (bytes.toString('base64url') !== q.cursor || bytes.length < 29) throw new Error('cursor');
-        const cipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-        cipher.setAAD(binding); cipher.setAuthTag(bytes.subarray(12, 28));
-        const decoded = JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString('utf8')) as { after?: unknown; expires?: unknown };
-        if (typeof decoded.after !== 'string' || typeof decoded.expires !== 'number' || decoded.expires < Date.now()) throw new Error('cursor');
-        after = decoded.after;
-      } catch {
-        return { outcome: 'error', data: null, message: 'cursor_invalid' };
-      }
+      const decoded = cursors.decode(binding, q.cursor);
+      if (!decoded) return { outcome: 'error', data: null, message: 'cursor_invalid' };
+      after = decoded.after;
     }
     if (q.op === 'children' && q.parentId !== null) {
       const parents = await hierarchyNodes(deps.db, viewerOf(actor), sql`n.id = ${q.parentId}`, 1);
@@ -46,11 +41,7 @@ export function hierarchyReader(deps: LogLifecycleDeps) {
     const nodes = rows.slice(0, q.limit);
     let nextCursor: string | undefined;
     if (rows.length > q.limit) {
-      const nonce = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', key, nonce);
-      cipher.setAAD(binding);
-      const body = Buffer.concat([cipher.update(JSON.stringify({ after: nodes.at(-1)?.id, expires: Date.now() + 30 * 60 * 1000 })), cipher.final()]);
-      nextCursor = Buffer.concat([nonce, cipher.getAuthTag(), body]).toString('base64url');
+      nextCursor = cursors.encode(binding, { after: nodes.at(-1)?.id ?? '', expires: Date.now() + SEALED_CURSOR_TTL_MS });
     }
     return { outcome: 'ok', data: { nodes, ...(nextCursor ? { nextCursor } : {}) } };
   };

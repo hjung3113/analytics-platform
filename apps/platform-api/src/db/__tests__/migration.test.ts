@@ -484,3 +484,17 @@ describe('migration journal', () => {
     ).toEqual([]);
   });
 });
+
+it('limits the knowledge Item comment table to append-only runtime grants', () => {
+  const sql = readFileSync(join(MIGRATIONS_DIR, '0155_knowledge_item_comment.sql'), 'utf8');
+  const runtimeGrants = sql.match(/GRANT [^;]+ ON knowledge\.item_comment TO platform_app;/gi);
+  expect(runtimeGrants).toEqual(['GRANT SELECT, INSERT ON knowledge.item_comment TO platform_app;']);
+});
+
+it('0159 limits the knowledge Item attachment event table to append-only runtime grants and adds both check arms', () => {
+  const sql = readFileSync(join(MIGRATIONS_DIR, '0159_knowledge_item_attachments.sql'), 'utf8');
+  const runtimeGrants = sql.match(/GRANT [^;]+ ON knowledge\.item_attachment_event TO platform_app;/gi);
+  expect(runtimeGrants).toEqual(['GRANT SELECT, INSERT ON knowledge.item_attachment_event TO platform_app;']);
+  expect(sql).toContain(`"voc"."voc_attachments"."parent_kind" = 'knowledge_item'`);
+  expect(sql).toContain(`'other','attachment')`);
+});

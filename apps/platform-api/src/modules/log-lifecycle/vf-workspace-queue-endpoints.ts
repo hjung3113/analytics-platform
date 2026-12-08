@@ -14,8 +14,10 @@ import {
   readWorkspaceVfQueue,
   type WorkspaceVfDecisionRow, type WorkspaceVfItemClassification, type WorkspaceVfTip,
 } from './repositories/vf-review-read.js';
+import { vfItemIssueLinkStates, type VfItemIssueLinkRead } from './repositories/vf-item-issue-links.js';
 import { VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
-import { createVfReviewCursorCodec, VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
+import { createSealedCursor } from '../../lib/cursor/sealed-cursor.js';
+import { VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
@@ -51,7 +53,7 @@ export class VfQueueInvariantError extends Error {
 }
 
 type Cursor = z.infer<typeof timedCursorSchema>;
-type CursorCodec = ReturnType<typeof createVfReviewCursorCodec<Cursor>>;
+type CursorCodec = ReturnType<typeof createSealedCursor<Cursor>>;
 type RowKey = Omit<Cursor['after'], 'time'>;
 type TimedRow<Row extends RowKey> = { row: Row; time: number };
 
@@ -115,7 +117,7 @@ function queueEndpoint<Shape extends z.ZodRawShape>(
 }
 
 function vfDefectsEndpoint(deps: LogLifecycleDeps) {
-  const cursors = createVfReviewCursorCodec(timedCursorSchema);
+  const cursors = createSealedCursor(timedCursorSchema);
   return queueEndpoint(deps, 'logLifecycle.vfDefects', 'log-defects', defectsSchema, async (tx, viewer, params) => {
     const { modelId, period, order, limit, cursor, reconfirmCursor } = params;
     const scope = [viewer.workspaceId, viewer.actorId, modelId ?? null, period, order, limit];
@@ -148,10 +150,12 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     const lastApplies = pageRequestIds.length > 0
       ? await queue.lastApplies(pageRequestIds)
       : [];
+    // #3809 d/e: each row's link state and visible issue; one statement for both lists, none (all `none`) without links.
+    const linkOf = await vfItemIssueLinkStates(tx, viewer, [...snapshot.confirmed, ...snapshot.reconfirm].flatMap(row => row.hasIssueLink ? [row.item] : []));
     const frozen = new Map(lastApplies.map(apply =>
       [apply.requestId, new Map(apply.frozenDecisions?.map(decision => [decision.itemId, decision]))]));
 
-    type DefectRow = ReturnType<typeof rowFields> & { reason: string; applyState: ReturnType<typeof deriveVfReviewItem>['applyState']; validationIssueId: null };
+    type DefectRow = ReturnType<typeof rowFields> & { reason: string; applyState: ReturnType<typeof deriveVfReviewItem>['applyState'] } & VfItemIssueLinkRead;
     type Summary = ReturnType<typeof decisionSummary>;
     const confirmed: TimedRow<DefectRow & { confirmation: Summary }>[] = [];
     for (const { item, decision, displayName } of snapshot.confirmed) {
@@ -165,7 +169,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
         time: decision.recordedAt.getTime(),
         row: {
           ...rowFields(tip, item), reason: decision.reason, applyState: derived.applyState,
-          validationIssueId: null, confirmation: decisionSummary(decision, displayName),
+          ...linkOf(item), confirmation: decisionSummary(decision, displayName),
         },
       });
     }
@@ -182,7 +186,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
         time: decision.recordedAt.getTime(),
         row: {
           ...rowFields(tip, item), reason: decision.reason, applyState: derived.applyState,
-          validationIssueId: null, previousDecision: decisionSummary(reconfirm.decision, displayName),
+          ...linkOf(item), previousDecision: decisionSummary(reconfirm.decision, displayName),
           roundClosed: reconfirm.roundClosed,
         },
       });
@@ -206,7 +210,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
 }
 
 function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
-  const cursors = createVfReviewCursorCodec(timedCursorSchema);
+  const cursors = createSealedCursor(timedCursorSchema);
   return queueEndpoint(deps, 'logLifecycle.vfMyQueue', 'log-my-queue', myQueueSchema, async (tx, viewer, params) => {
     const { cursor, order, limit } = params;
     const binding = ['vfMyQueue', viewer.workspaceId, viewer.actorId, order, limit];
@@ -230,6 +234,8 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
       roundCounts.set(tip.roundId, (roundCounts.get(tip.roundId) ?? 0) + pendingCount);
     }
 
+    // #3809 d/e: each row's link state and visible issue; one statement for the page, none (all `none`) without links.
+    const linkOf = await vfItemIssueLinkStates(tx, viewer, pageEntries.flatMap(row => row.hasIssueLink ? [row.item] : []));
     const rows = [];
     for (const { item, waitingSince, decision } of pageEntries) {
       const tip = tips.get(item.requestId);
@@ -245,6 +251,7 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
           waitingSince: waitingSince.toISOString(),
           waitingReason,
           roundPendingCount: roundCounts.get(tip.roundId),
+          ...linkOf(item),
         },
       });
     }

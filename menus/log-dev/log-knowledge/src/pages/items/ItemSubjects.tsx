@@ -26,19 +26,18 @@ export function SubjectChips({ subjects }: { subjects: readonly ItemSubject[] | 
   const { linkTo, location } = usePlatform();
   const { tx } = useI18n();
   const chips = subjectChips(subjects);
-  return <section aria-label={tx(itemMessages.target)} className="grid gap-2"><h3 className="text-sm font-semibold">{tx(itemMessages.target)}</h3>
-    {chips.length === 0 ? <p className="text-sm text-text-muted">{tx(itemMessages.noTargets)}</p> : <ul className="grid gap-2">{chips.map(c => {
+  // The detail body's «대상» section labels this list, so it carries no heading of its own.
+  return chips.length === 0 ? <p className="text-sm text-text-muted">{tx(itemMessages.noTargets)}</p> : <ul className="grid gap-2">{chips.map(c => {
       const href = c.link ? linkTo(c.link.menuId, { params: c.link.params, page: c.link.page }) : null;
       // Raw module keys can contain #. A document link through the injected browser boundary (base path) preserves them when the SPA guard refuses them.
       return <li key={c.key} className="flex flex-wrap items-center gap-2 text-sm">
       {href ? isAppRelativePath(href) ? <PlatformLink href={href}>{c.modelName} · {c.label}</PlatformLink> : <a href={location.href(href)}>{c.modelName} · {c.label}</a> : <span>{c.modelName} · {c.label}</span>}
       <span className="text-xs text-text-secondary">{tx(c.relation)}</span><StatusBadge tone={c.tone}>{tx(c.state)}</StatusBadge>
-    </li>; })}</ul>}
-  </section>;
+    </li>; })}</ul>;
 }
 export function SubjectPicker({ modelId, picks, onChange, disabled = false, subjects }: { modelId: string; picks: SubjectPick[]; onChange: (picks: SubjectPick[]) => void; disabled?: boolean; subjects?: readonly ItemSubject[] }) {
   const { can } = usePlatform(), uid = useId();
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const allowed = can(ITEM_PUBLISH_PERMISSION), query = useSubjectPickerSpec(modelId, allowed);
   const [search, setSearch] = useState('');
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
@@ -82,7 +81,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
       : !modelId ? <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.selectOwnerFirst)}</p>
       : !response ? <p role="status">{tx(itemMessages.loadingTargets)}</p>
       : response.outcome === 'forbidden' ? <p role="status">{tx(itemMessages.specPermission)}</p>
-      : malformed || !isAnswered(response.outcome) ? <div role="alert"><p>{tx(itemMessages.targetLoadFailed)}</p><Button type="button" size="sm" variant="secondary" onClick={query.refetch}>{tx(commonMessages.retry)}</Button></div>
+      : malformed || !isAnswered(response.outcome) ? <div role="alert"><p>{tx(itemMessages.targetLoadFailed)}</p><Button type="button" size="sm" variant="secondary" onClick={query.refetch}>{t('retry')}</Button></div>
       : !spec ? <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.noReleasedSpec)}</p>
       : <><label htmlFor={`${uid}-search`} className="text-sm">{tx(itemMessages.searchTargets)}</label><Input id={`${uid}-search`} value={search} onChange={e => setSearch(e.target.value)} disabled={disabled} />
         <div className="max-h-64 overflow-auto">{tree.length ? branch(tree) : <p role="status" className="text-sm text-text-muted">{tx(itemMessages.noSearchResults)}</p>}</div></>}

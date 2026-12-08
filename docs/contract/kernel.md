@@ -47,10 +47,16 @@ Platform Kernel이 소유해야 하는 UI 책임:
 탭 안 상태(공간 마지막 화면·활용 세션, `sessionStorage`)와 보드 레이아웃·데이터·필터·이력은 서버 설정이 아니다.
 사람 정확 조회 `lookupPeople`(`GroupMember[]`)과 공지 관리 포트 `listNotices`·`saveNotice`·`deleteNotice`도 같은 포트에 있다(사람 조회 화면 연결은 #1105. 공지는 #1106에서 실서버가 구현했고 앱 조립이 `saveNotice`·`deleteNotice` 뒤 `home.notices`만 `refreshEpochs.bump`로 목표 갱신한다 — Kernel은 메뉴 이름을 모르고 `adapter.subscribe`의 전체 무효화는 쓰지 않는다.
 공지 화면은 #1290의 `@ap/menu-notice-voc`가 이 포트로 그린다).
-**범용 파일 올리기(Decided 2026-11-11, #1741·[ADR-0140](../adr/0140-generic-file-upload-port.md))**: 같은 포트에 선택 메서드 `uploadFile?({ file: Blob, name, idempotencyKey })`가 있다(없는 어댑터는 지금과 같다).
-답은 `ActionResponse<UploadedFile>`(`{ id, name, size, mimeType }`)이고 상한 `UPLOAD_FILE_MAX_BYTES`(32 MiB)는 화면의 사전 점검용이다 — 크기·형식(닫힌 MIME 집합, `file.type`을 반드시 지정)·이름·권한은 서버가 판정하며, 판정된 실패는 던지지 않고 `invalid`/`error`로 답한다.
+메뉴의 사람 이름과 사람 찾기(#3763): `@ap/kernel`의 `lookupPeopleNames(adapter, ids, signal)`가 `lookupPeople`을 `PEOPLE_LOOKUP_MAX`개씩 나눠 묻고, 실패한 묶음은 버리되 성공한 묶음의 이름은 남기며 빈 이름은 뺀다. 셸과 메뉴가 같은 구현을 쓴다. 훅 `usePeopleNames(ids)`는 같은 id 집합(순서·중복 무관)을 한 번만 묻고, 답이 오는 대로 채워지는 `ReadonlyMap<string, string>`을 돌려준다. id·세션이 바뀌거나 언마운트되면 진행 중인 요청을 중단하고 늦은 답은 버린다. 실패하면 가진 이름만(비어 있을 수 있음) 돌려주므로, 이름이 없는 id는 호출자가 자기 표시(id 등)로 대신한다. 화면 하나가 이름을 한 번에 묻게 하려면 `PeopleNamesScope`로 감싼다. 그 아래의 `usePeopleNames` 호출은 스스로 묻지 않고 자기 id를 범위의 조회 하나에 더하며, 범위의 같은 맵을 받는다(행마다 불러도 요청은 범위마다 하나). 범위는 세션(어댑터·revision·사용자)마다 아직 묻지 않은 id만 묻는다. 줄어든 집합은 묻지 않고, 늘어난 집합은 새 id만 묻는다. 요청은 id를 바꾼 렌더 연쇄가 끝난 뒤(마이크로태스크) 나가서, 포털이나 같은 연쇄의 다음 커밋이 붙인 호출도 같은 요청에 든다. 범위 안의 범위는 바깥 범위에 합쳐진다. 사람을 보이는 화면은 `useActorLabels(ids)`가 돌려주는 `(id) => 문구` 하나를 쓴다: 이름이 있으면 이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>»(문구는 Kernel 사전 `personSelf`·`personUnnamed`). 메뉴와 셸(저장된 뷰 관리·내 메뉴)은 대체 문구를 따로 두지 않는다. 셸의 저장된 뷰 표면(목록·뷰 관리)은 세션 사용자를 «나» 대신 세션 이름으로 보인다. 이 훅은 `usePeopleNames`를 거치므로 범위 안에서는 범위의 조회 하나에 합쳐진다. `usePlatform().searchPeople`은 호스트에 저장된 뷰 저장소가 있으면 그 `searchPeople`(`PeopleSearch`, 저장소마다 한 식별자)이고 없으면 `undefined`다. 없으면 메뉴는 이미 아는 사람만 고르게 한다. 새 시각 부품은 없다: 메뉴가 `@ap/ui` 콤보박스와 `@ap/components`의 `usePeopleSearch`·`personLabel`을 조립한다.
+**범용 파일 올리기(Decided 2026-11-11, #1741·[ADR-0140](../adr/0140-generic-file-upload-port.md), 프로필 #3807)**: 같은 포트에 선택 메서드 `uploadFile?({ file: Blob, name, idempotencyKey, profile? })`가 있다.
+기본값 `default`는 32 MiB까지 허용하고 닫힌 MIME 집합에 속하는 `file.type`을 요구한다. `data-file`은 64 MiB까지 허용하며, 선언한 MIME이 비어 있어도 서버가 확장자(`.csv`, `.tsv`, `.txt`, `.log`, `.xlsx`, 대소문자 무관)와 내용으로 형식을 판정한다.
+사전 점검에는 `UPLOAD_FILE_MAX_BYTES_BY_PROFILE`을 쓴다. `UPLOAD_FILE_MAX_BYTES`는 기본 프로필의 상한이다. 크기·형식·이름·권한의 최종 판정은 서버가 하며, 판정된 실패는 `invalid`/`error`로 답한다.
+답은 `ActionResponse<UploadedFile>`(`{ id, name, size, mimeType, sha256? }`)이다. `data-file` 성공 응답에는 저장한 바이트의 SHA-256(소문자 16진수 64자리)이 포함된다.
 올린 파일은 연결되지 않은 첨부라 올린 사용자만 내려받고 24시간 뒤 지워지므로, id를 받은 쪽이 그 안에 서버에서 읽거나 연결한다.
 목록·삭제·연결·이어 올리기는 없다.
+
+**첨부 미리보기(#3807)**는 `@ap/contract-schemas`의 `attachmentPreviewRequestSchema`와 `attachmentPreviewSchema`를 공유한다. 첨부 ID와 시작 행을 받아 최대 500행, 행당 200열, 셀당 2,000자를 답한다. 응답에는 파일 SHA-256, 형식·인코딩·구분자·시트 정보, 다음 창의 시작 행과 잘림 여부가 들어간다. 텍스트 형식은 인코딩(`utf-8`·`utf-8-bom`·`cp949`)과 구분자를 싣고 시트는 `null`이다. 시트 형식은 시트 이름(128자 이하)을 싣고 인코딩·구분자는 `null`이다. 응답의 인코딩은 요청에 그대로 다시 보낼 수 있다.
+행 번호는 헤더를 포함해 원본의 1부터 센다. 각 행의 `row`는 그 레코드가 시작하는 물리적 줄이어서, 여러 줄에 걸친 CSV 레코드는 첫 줄 번호를 싣는다. `nextFrom`은 다음 창을 요청할 때 `from`에 넣을 값을 서버가 정해 답한 것이고, 남은 행이 없으면 `null`이다. 거절 코드는 `ATTACHMENT_PREVIEW_ERROR_CODES`로 제공한다.
 
 
 ### Kernel이 소유하지 않는 것

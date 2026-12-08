@@ -23,14 +23,14 @@ const actionInput: Record<string, Record<string, unknown>> = {
   'logLifecycle.validationIssueLinkOccurrence': { issueId: ID, roundId: ID },
   'logLifecycle.validationIssueLinkEvidence': { occurrenceId: ID, refs: [{ fileRef: 'synthetic.log', line: 1, fileSha256: 'b'.repeat(64) }] },
   'logLifecycle.roundDiscussionComment': { roundId: ID, body: 'Synthetic discussion' },
+  'logLifecycle.validationIssueAttachFiles': { issueId: ID, attachmentIds: [ID] },
+  'logLifecycle.validationIssueDeleteFile': { issueId: ID, attachmentId: ID, reason: 'Synthetic reason' },
   'logLifecycle.validationIssueChangeState': { issueId: ID, toState: 'waived', reason: 'Synthetic reason', assigneeActorId: ID, basisCommentId: ID },
 };
 const readParams: Record<string, Record<string, unknown>> = {
   'logLifecycle.validationIssues': { projectId: ID },
   'logLifecycle.validationIssueDetail': { issueId: ID },
-  'logLifecycle.validationIssueThread': { issueId: ID },
   'logLifecycle.validationIssueActivity': { issueId: ID },
-  'logLifecycle.validationIssueHistory': { issueId: ID },
   'logLifecycle.roundDiscussion': { roundId: ID },
 };
 

@@ -21,8 +21,6 @@ export const AXIS_LABEL: Record<Axis, string> = {
   verification: itemBadgeMessages.axis.verification.ko,
   processing: itemBadgeMessages.axis.processing.ko,
 };
-/** `dimension` of an assessment event → axis (publication changes are not assessments, but an unknown dimension reads as its raw id). */
-export const AXIS_OF_DIMENSION: Record<string, Axis> = { verification: 'verification', processing: 'processing', publication: 'publication' };
 
 export function stateLabel(axis: Axis, value: string, lang: Lang = 'ko'): string {
   const table: Record<string, Text> = itemStateMessages[axis];
@@ -65,11 +63,8 @@ export const revisionOf = (raw: string | null): number | null => (raw !== null &
 /** A server instant for the viewer: kernel list notation (06 kernel §6.3) in the viewer's zone, never a slice of the ISO text. */
 export const instantText = (iso: string, timeZone?: string): string => formatListTime(iso, { timeZone });
 
-/** Actors arrive as ids only (no cross-module name read exists yet): a short id is shown, the full id is the title. */
-export const shortActor = (id: string): string => id.slice(0, 8);
-
 export type { ItemTypeCode, ProcessingState, PublicationState, VerificationState };
 
 /** Korean label of an evidence source kind; an unknown kind shows as sent. */
-export const EVIDENCE_KIND_LABEL: Record<EvidenceSourceKind, Text> = { log_file: itemMessages.logFile, spec: modelsMessages.spec, image: itemMessages.image, validation_run: itemMessages.validationRun, other: itemMessages.other };
+export const EVIDENCE_KIND_LABEL: Record<EvidenceSourceKind, Text> = { log_file: itemMessages.logFile, spec: modelsMessages.spec, image: itemMessages.image, validation_run: itemMessages.validationRun, other: itemMessages.other, attachment: itemMessages.attachmentEvidence };
 export const evidenceKindLabel = (kind: string, lang: Lang = 'ko'): string => (EVIDENCE_KIND_LABEL as Record<string, Text>)[kind]?.[lang] ?? kind;

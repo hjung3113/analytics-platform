@@ -88,6 +88,23 @@ describe('ActivityStream', () => {
     expect(onLoadOlder).toHaveBeenCalledOnce();
   });
 
+  it('keeps loaded entries and retries with the same control after an older-page failure', () => {
+    const onLoadOlder = vi.fn();
+    const props = { ...options, entries: [recent], hasOlder: true, onLoadOlder };
+    const { rerender } = render(<ActivityStream {...props} loadingOlder />, { wrapper: I18nProvider });
+    const older = screen.getByRole('button', { name: '이전 활동' });
+    older.focus();
+    rerender(<ActivityStream {...props} olderError="Could not load earlier entries" />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load earlier entries');
+    expect(older).toHaveFocus();
+    expect(screen.getByRole('list')).toHaveTextContent('Recent body');
+    fireEvent.click(older);
+    expect(onLoadOlder).toHaveBeenCalledOnce();
+    rerender(<ActivityStream {...props} loadingOlder />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it.each([
     { status: 'loading', role: 'status', copy: '불러오는 중', retry: false },
     { status: 'error', role: 'alert', copy: '활동을 불러오지 못했습니다.', retry: true },
@@ -257,6 +274,19 @@ describe('ActivityStream', () => {
     expect(scroller.scrollTop).toBe(anchoredScrollTop);
     expect(anchorTop()).toBe(previousTop);
     expect(older).toHaveFocus();
+  });
+
+  it('draws no filter for a single category and keeps it for two or more (#3809)', () => {
+    const single = [{ id: 'history', label: 'History' }];
+    const { rerender } = render(<ActivityStream {...options} categories={single} category="history" entries={[earlier]} />, { wrapper: I18nProvider });
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getByRole('heading', { name: '활동' })).toBeVisible();
+    expect(screen.getByText('Earlier body')).toBeVisible();
+
+    rerender(<ActivityStream {...options} categories={[...single, { id: 'comments', label: 'Comments' }]} category="history" entries={[earlier]} />);
+    const filter = screen.getByRole('radiogroup', { name: '활동 필터' });
+    expect(within(filter).getAllByRole('radio').map(radio => radio.textContent)).toEqual(['History', 'Comments']);
   });
 
   it('shows feed time with the full local instant on the same element', () => {

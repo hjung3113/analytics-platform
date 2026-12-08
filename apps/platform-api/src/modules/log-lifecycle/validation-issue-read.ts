@@ -1,7 +1,8 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
+import { createSealedCursor, SEALED_CURSOR_TTL_MS } from '../../lib/cursor/sealed-cursor.js';
+import { pgTimestampText } from '../../lib/pg-timestamp.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import {
@@ -12,43 +13,34 @@ import {
   type ValidationIssueActivityResponse,
 } from '@ap/feature-shared';
 import { CLOSED_ISSUE_STATES, ISSUE_STATES, OPEN_ISSUE_STATES } from './domain/validation-issue-states.js';
-import { discussionVisible, readDiscussion, readIssueActivity, readIssueDetail, readIssueHistory, readIssueList, readIssueOccurrences, readIssueStateCounts, readIssueTransitions, type ActivityPageKey, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
+import { discussionVisible, readIssueActivity, readIssueDetail, readIssueList, readIssueOccurrences, readIssueStateCounts, readRoundDiscussion, rejudgeIssueDetail, type ActivityPageKey, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
 
 type Caller = { workspace_id: string; actor_id: string };
 const id = z.string().uuid();
 const pageSchema = z.object({ cursor: z.string().min(1).max(4096).optional(), limit: z.number().int().min(1).max(L.pageMax).default(L.pageDefault) }).strict();
 type CursorKey = IssuePageKey & Partial<Pick<ActivityPageKey, 'kind'>>;
-interface Cursor { snapshot: string; after: CursorKey; expires: number }
-/** Instance-scoped authenticated cursors; exact PG timestamps retain microseconds. */
+const ACTIVITY_KINDS: readonly unknown[] = Object.values(VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY).flat();
+const cursorSchema = z.object({
+  snapshot: pgTimestampText,
+  after: z.object({ at: pgTimestampText, id, kind: z.custom<ActivityPageKey['kind']>((kind) => ACTIVITY_KINDS.includes(kind)).optional() }).strict(),
+  expires: z.number(),
+}).strict();
+/** Instance-scoped authenticated cursors. The snapshot (PostgreSQL text) and the row instant (ISO 8601, as sent) both keep microseconds. */
 export function createValidationIssueReader(deps: { db: Db }) {
-  const key = randomBytes(32);
-  function encode(binding: Buffer, value: Cursor): string {
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', key, nonce);
-    cipher.setAAD(binding);
-    const body = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
-    return Buffer.concat([nonce, cipher.getAuthTag(), body]).toString('base64url');
-  }
-  function decode(binding: Buffer, cursor: string): Cursor {
-    try {
-      const bytes = Buffer.from(cursor, 'base64url');
-      if (bytes.toString('base64url') !== cursor || bytes.length < 29) throw new Error('cursor');
-      const cipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-      cipher.setAAD(binding);
-      cipher.setAuthTag(bytes.subarray(12, 28));
-      const v = JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString()) as Cursor;
-      if (!v.after || !id.safeParse(v.after.id).success || !Number.isFinite(Date.parse(v.after.at)) || !Number.isFinite(Date.parse(v.snapshot)) || !Number.isFinite(v.expires) || v.expires < Date.now()) throw new Error('cursor');
-      return v;
-    } catch { throw new HttpError('validation.failed', 'cursor_invalid'); }
-  }
+  const cursors = createSealedCursor(cursorSchema);
+  const decode = (binding: Buffer, cursor: string) => {
+    const value = cursors.decode(binding, cursor);
+    if (!value) throw new HttpError('validation.failed', 'cursor_invalid');
+    return value;
+  };
   async function pageWindow(caller: Caller, scope: unknown, options: unknown) {
     const q = pageSchema.parse(options);
     const binding = Buffer.from(JSON.stringify([caller.workspace_id, caller.actor_id, scope, q.limit]));
     const prior = q.cursor ? decode(binding, q.cursor) : null;
     const now = prior ? null : await deps.db.execute(sql`select clock_timestamp()::text as snapshot`);
     const snapshot = prior?.snapshot ?? String(now?.rows[0]?.snapshot);
-    const expires = prior?.expires ?? Date.now() + 30 * 60 * 1000;
-    return { snapshot, after: prior?.after ?? null, limit: q.limit, encodeAfter: (after: CursorKey) => encode(binding, { snapshot, after, expires }) };
+    const expires = prior?.expires ?? Date.now() + SEALED_CURSOR_TTL_MS;
+    return { snapshot, after: prior?.after ?? null, limit: q.limit, encodeAfter: (after: CursorKey) => cursors.encode(binding, { snapshot, after, expires }) };
   }
   async function page<T extends { id: string }>(caller: Caller, scope: unknown, options: unknown, read: (snapshot: string, after: IssuePageKey | null, limit: number) => Promise<T[]>, at: (row: T) => string, onSnapshot?: (snapshot: string) => Promise<void>) {
     const { snapshot, after, limit, encodeAfter } = await pageWindow(caller, scope, options);
@@ -73,21 +65,11 @@ export function createValidationIssueReader(deps: { db: Db }) {
       });
     return { ...listed, counts };
   }
-  async function comments(caller: Caller, target: DiscussionTarget, options: unknown = {}) {
-    const t = z.object({ kind: z.enum(['issue', 'round']), id }).strict().parse(target);
-    if (!await discussionVisible(deps.db, viewerOf(caller), t)) return null;
-    return page(caller, ['comments', t.kind, t.id], options,
-      (snapshot, after, limit) => readDiscussion(deps.db, viewerOf(caller), t, snapshot, after, limit), row => row.createdAt);
-  }
-  async function history(caller: Caller, issueId: string, options: unknown = {}, of: 'corrections' | 'transitions' = 'corrections') {
-    id.parse(issueId);
-    if (!await discussionVisible(deps.db, viewerOf(caller), { kind: 'issue', id: issueId })) return null;
-    if (of === 'transitions') {
-      return page(caller, ['history', issueId, 'transitions'], options,
-        (snapshot, after, limit) => readIssueTransitions(deps.db, viewerOf(caller), issueId, snapshot, after, limit), row => row.createdAt);
-    }
-    return page(caller, ['history', issueId], options,
-      (snapshot, after, limit) => readIssueHistory(deps.db, viewerOf(caller), issueId, snapshot, after, limit), row => row.createdAt);
+  async function roundComments(caller: Caller, roundId: string, options: unknown = {}) {
+    id.parse(roundId);
+    if (!await discussionVisible(deps.db, viewerOf(caller), { kind: 'round', id: roundId })) return null;
+    return page(caller, ['comments', 'round', roundId], options,
+      (snapshot, after, limit) => readRoundDiscussion(deps.db, viewerOf(caller), roundId, snapshot, after, limit), row => row.createdAt);
   }
   async function occurrences(caller: Caller, issueId: string, options: unknown = {}) {
     id.parse(issueId);
@@ -108,10 +90,14 @@ export function createValidationIssueReader(deps: { db: Db }) {
       if (!after.kind || !kinds.includes(after.kind)) throw new HttpError('validation.failed', 'cursor_invalid');
       before = { ...after, kind: after.kind };
     }
-    const result = await readIssueActivity(deps.db, viewer, issueId, kinds, snapshot, before, limit);
+    const result = await readIssueActivity(deps.db, { viewer, issueId, kinds, page: { snapshot, before, limit } });
     if (!result) return null;
     const { rows, olderAfter } = result;
     return { rows: rows.reverse(), ...(olderAfter ? { olderCursor: encodeAfter(olderAfter) } : {}) };
   }
-  return { list, comments, history, occurrences, activity, detail: (caller: Caller, issueId: string) => readIssueDetail(deps.db, viewerOf(caller), id.parse(issueId)) };
+  return {
+    list, roundComments, occurrences, activity,
+    detail: (caller: Caller, issueId: string) => readIssueDetail(deps.db, viewerOf(caller), id.parse(issueId)),
+    rejudgeDetail: (caller: Caller, issueId: string, read: Parameters<typeof rejudgeIssueDetail>[3]) => rejudgeIssueDetail(deps.db, viewerOf(caller), id.parse(issueId), read),
+  };
 }

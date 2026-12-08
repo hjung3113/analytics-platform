@@ -1,19 +1,7 @@
-// PLAN-22 C9 fix — UI-local copy of the shared rich-content allowlist.
-//
-// ADR-0016 forbids `@ap/ui` from importing `@ap/feature-shared`. The shared
-// allowlist (`packages/feature/shared/src/rich-content/allowlist.ts`) is therefore
-// duplicated here verbatim so the FE render-time defence-in-depth sanitizer
-// can run without crossing the boundary.
-//
-// Parity with `@ap/feature-shared` is enforced by:
-//   - `apps/platform-api/src/lib/rich-content/__tests__/drift-vs-shared.test.ts`
-//     (backend ↔ shared)
-//   - `packages/sdk/ui/src/rich-content/__tests__/allowlist-drift.test.ts`
-//     (UI ↔ inline fixture mirroring shared)
-//
-// If you change values in either side, update both and rerun both drift tests.
-// Do NOT add an import of @ap/feature-shared to this package — the boundary script
-// (`scripts/check-boundaries.mjs`) walks `*.ts` and `*.test.ts` and will fail.
+// Render-time copy of the feature allowlists and the SDK comment allowlist.
+// The assembly parity test at
+// `apps/platform-web/src/__tests__/assembly/rich-content-allowlist-parity.test.ts`
+// compares the surfaces, attribute rules and extension capabilities.
 
 // ── Surface enum ─────────────────────────────────────────────────────────────
 

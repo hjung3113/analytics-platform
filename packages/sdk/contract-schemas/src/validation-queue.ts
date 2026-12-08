@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { sha256Schema } from './values.ts';
 
 // Validation request queue, worker REST, `v0` (ADR-0117, #1445). PROVISIONAL: shapes, limits and error codes may change
 // without compatibility until a first real worker pins them. Token-only: `Authorization: Bearer ap_…` with the scope
@@ -20,7 +21,6 @@ export const VALIDATION_QUEUE_VERSION = 'v0';
 export const VALIDATION_QUEUE_ERROR_CODES = ['queue.lease_lost', 'conflict.stale_write', 'permission.denied', 'validation.failed'] as const;
 
 const uuid = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/);
-const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const instant = z.iso.datetime({ offset: true });
 const attemptNo = z.number().int().min(1).max(1000);
 
@@ -31,7 +31,7 @@ export const verdictSchema = z.enum(['pass', 'fail', 'incomplete']);
 export const evidenceInputSchema = z.strictObject({
   fileRef: z.string().min(1).max(1024),
   line: z.number().int().min(1),
-  fileSha256: sha256,
+  fileSha256: sha256Schema,
   excerpt: z.string().max(2000).nullable().optional(),
 });
 
@@ -47,7 +47,7 @@ export const ruleResultInputSchema = z.strictObject({
 export const validationResultInputSchema = z.strictObject({
   attemptNo,
   /** The digest of the sample manifest the worker actually used; a mismatch makes the verdict `incomplete`. */
-  inputManifestDigest: sha256,
+  inputManifestDigest: sha256Schema,
   executorVersion: z.string().max(200).nullable().optional(),
   executorDigest: z.string().max(200).nullable().optional(),
   ruleSetRevision: z.string().max(200).nullable().optional(),
@@ -61,7 +61,7 @@ export const validationResultResponseSchema = z.strictObject({
   attemptNo,
   state: z.literal('succeeded'),
   verdict: verdictSchema,
-  resultDigest: sha256,
+  resultDigest: sha256Schema,
   ruleCount: z.number().int().min(0),
 });
 
@@ -97,7 +97,7 @@ export const validationHeartbeatResponseSchema = z.strictObject({ leaseExpiresAt
 export const validationFailInputSchema = z.strictObject({ attemptNo, reason: z.string().max(500).nullable().optional() });
 export const validationFailResponseSchema = z.strictObject({ requestId: uuid, attemptNo, state: z.literal('failed') });
 
-const sampleFileSchema = z.strictObject({ fileRef: z.string(), order: z.number().int().min(1), sha256 });
+const sampleFileSchema = z.strictObject({ fileRef: z.string(), order: z.number().int().min(1), sha256: sha256Schema });
 // The request subject (ADR-0117 amendment, #1479): a Round request carries `roundId` (and `suiteRunItemId: null`), a regression suite run
 // item request carries `suiteRunItemId` (and `roundId: null`); exactly one is set. `sampleSet` / `sampleManifestDigest` are those of
 // whichever subject the request has. A Round request's response is as before plus `suiteRunItemId: null`; the four worker routes are unchanged.
@@ -110,11 +110,11 @@ export const validationClaimResponseSchema = z.strictObject({
       priority: z.number().int().min(0).max(2),
       immediate: z.boolean(),
       engineProfileRef: z.string().nullable(),
-      requestDigest: sha256,
+      requestDigest: sha256Schema,
       attemptNo,
       maxAttempts: z.number().int().min(1).max(10),
       sampleSet: z.strictObject({ files: z.array(sampleFileSchema), sourceOwner: z.string() }),
-      sampleManifestDigest: sha256,
+      sampleManifestDigest: sha256Schema,
       specPin: z.unknown().nullable(),
     })
     .refine((r) => (r.roundId === null) !== (r.suiteRunItemId === null), { message: 'exactly one of roundId and suiteRunItemId' }),

@@ -4,6 +4,7 @@
 // `too_long`, `malformed`; plus `reason: required` when a cancel has no reason.
 
 import { z } from 'zod';
+import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 
 import { clearableText, requiredText, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
@@ -55,11 +56,7 @@ export const LIFECYCLE_INPUT_SCHEMAS = {
   roundClose: z.object({ id: uuid }),
   roundEvidenceAttach: z.object({
     roundId: uuid,
-    attachmentIds: z
-      .array(uuid, NON_TEXT)
-      .min(1, { message: 'required' })
-      .max(EVIDENCE_ATTACH_MAX, { message: 'too_many' })
-      .refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length, { message: 'duplicate' }),
+    attachmentIds: attachmentIdList(uuid, EVIDENCE_ATTACH_MAX, NON_TEXT),
   }),
 } as const;
 

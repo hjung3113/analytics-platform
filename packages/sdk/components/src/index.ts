@@ -20,11 +20,13 @@ export type { NextAnalysisRows, NextAnalysisSourceRows } from './chart/NextAnaly
 export { heatmapMinCanvasHeight, rowPitchChartHeight } from './chart/analysisChartGeometry';
 export { AuditTimeline, type AuditTimelineProps, type AuditFieldDisplay } from './drawer/AuditTimeline';
 export { ActivityStream, type ActivityStreamEntry, type ActivityStreamProps } from './activity/ActivityStream';
-export { RichCommentComposer, type RichCommentComposerProps } from './activity/RichCommentComposer';
+export { RichCommentComposer, useCommentFieldErrorText, type RichCommentComposerProps } from './activity/RichCommentComposer';
+export { useCommentSends, type CommentSend, type CommentSendComposerProps, type CommentSendResult, type CommentSends, type CommentSendsOptions } from './activity/useCommentSends';
 export { copyText, useCopyLink } from './state/copyText';
 export * from './state/DataTrustIndicator';
 export type { ChartTrust } from './state/trustFormat';
 export * from './drawer/DetailDrawer';
+export { DetailRegions } from './drawer/DetailRegions';
 export { PanelSettingsDrawer, type PanelSettingsDrawerProps, type PanelSettingsMapping, type PanelSettingsSection } from './workspace/PanelSettingsDrawer';
 // Explicit: strokeToken·baseTextStyle stay package-internal (chart plumbing and tests only).
 /** @deprecated use '@ap/components/host'; removed next SDK minor */
@@ -58,6 +60,8 @@ export { RecoverButton } from './state/RecoverButton';
 export { AccessRequestEntry, scopeRequestTarget, useScopeAccessRequest } from './state/AccessRequestEntry';
 export { useAccessRequestRead, useAccessRequestState } from './state/useAccessRequestState';
 export { focusPageFallback } from './state/pageFocus';
+export { useCursorWalk, type CursorWalk, type CursorWalkOptions, type CursorWalkPage, type CursorWalkRead } from './state/useCursorWalk';
+export { useInPlaceDetail, type InPlaceDetail, type InPlaceDetailControl, type InPlaceDetailOptions, type InPlaceDetailRows } from './state/useInPlaceDetail';
 export { checkWorkbook, toWorkbookXlsx, WorkbookError, WORKBOOK_LIMITS, type WorkbookCell, type WorkbookErrorCode, type WorkbookSheet } from './table/workbook';
 export { useWorkbookExport, WorkbookRefusal, type WorkbookExport, type WorkbookExportOptions, type WorkbookExportResult } from './table/useWorkbookExport';
 export * from './archetypes/PlatformPage';

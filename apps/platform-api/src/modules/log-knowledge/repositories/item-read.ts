@@ -22,10 +22,16 @@ import type { Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { type Viewer, ref, visibleItemSql, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
 import { escapeLike, type ListQuery, type Page } from './catalog-read.js';
+import { type EvidenceFile, evidenceFiles } from './item-attachments.js';
 import { type ItemRelationRow, itemRelations } from './item-relation.js';
 import { type ResolvedSubject, resolvedSubjects } from './item-subject.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'title', 'updatedAt'] as const;
+/**
+ * An `attachment` pointer whose file is not a file of this Item: the publish check never stores one, so this only shows a
+ * row changed outside the app, as a file that is gone rather than a missing field.
+ */
+const FILE_NOT_ON_ITEM: EvidenceFile = { fileName: null, deleted: true };
 export const SOFTWARE_LIST_CAP = 500;
 
 export interface ItemOwner {
@@ -182,7 +188,8 @@ export interface ItemDetail {
     changeNote: string | null;
     publishedBy: string;
     publishedAt: string;
-    evidence: {
+    /** An `attachment` pointer (#3808 f) also carries its file's `fileName` and `deleted`; other kinds as stored. */
+    evidence: ({
       ordinal: number;
       sourceKind: string;
       sourceOwner: string;
@@ -191,7 +198,7 @@ export interface ItemDetail {
       contentHash: string | null;
       locator: string | null;
       note: string | null;
-    }[];
+    } & Partial<EvidenceFile>)[];
   };
   revisions: { revisionNo: number; title: string; publishedBy: string; publishedAt: string; changeNote: string | null }[];
   assessments: {
@@ -248,6 +255,7 @@ export async function getItemDetail(
       ),
     )
     .orderBy(asc(itemRevisionEvidence.ordinal));
+  const files = await evidenceFiles(tx, workspaceId, itemId, evidence.flatMap((e) => (e.sourceKind === 'attachment' ? [e.sourceRef] : [])));
   const revisions = await tx
     .select({
       revisionNo: r.revisionNo,
@@ -308,6 +316,7 @@ export async function getItemDetail(
         contentHash: e.contentHash,
         locator: e.locator,
         note: e.note,
+        ...(e.sourceKind === 'attachment' ? files.get(e.sourceRef) ?? FILE_NOT_ON_ITEM : {}),
       })),
     },
     revisions: revisions.map((x) => ({

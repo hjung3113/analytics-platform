@@ -1,8 +1,9 @@
-import { PEOPLE_LOOKUP_MAX as C_PEOPLE_MAX, UPLOAD_FILE_MAX_BYTES as C_UPLOAD, PREFERENCE_KEYS_MAX as C_KEYS, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES as C_REQ, PREFERENCE_VALUE_MAX_BYTES as C_VALUE } from '@ap/contracts';
+import { PEOPLE_LOOKUP_MAX as C_PEOPLE_MAX, UPLOAD_FILE_MAX_BYTES as C_UPLOAD, UPLOAD_FILE_MAX_BYTES_BY_PROFILE as C_UPLOAD_BY_PROFILE, PREFERENCE_KEYS_MAX as C_KEYS, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES as C_REQ, PREFERENCE_VALUE_MAX_BYTES as C_VALUE } from '@ap/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   PEOPLE_LOOKUP_MAX,
   UPLOAD_FILE_MAX_BYTES,
+  UPLOAD_FILE_MAX_BYTES_BY_PROFILE,
   uploadedFileSchema,
   PREFERENCE_KEYS_MAX,
   PREFERENCE_REQUEST_MAX_BYTES,
@@ -45,6 +46,8 @@ describe('port schemas are public and registered as artifacts', () => {
     expect([PREFERENCE_KEYS_MAX, PREFERENCE_VALUE_MAX_BYTES, PREFERENCE_REQUEST_MAX_BYTES, PEOPLE_LOOKUP_MAX]).toEqual([C_KEYS, C_VALUE, C_REQ, C_PEOPLE_MAX]);
     expect(PREFERENCE_KEY_SOURCE).toBe(PREFERENCE_KEY_PATTERN.source);
     expect(UPLOAD_FILE_MAX_BYTES).toBe(C_UPLOAD);
+    expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual(C_UPLOAD_BY_PROFILE);
+    expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual({ default: 33_554_432, 'data-file': 67_108_864 });
   });
 });
 
@@ -53,9 +56,16 @@ describe('uploadedFileSchema', () => {
   it('accepts the stored-file shape and refuses a stray key, a missing key and a size over the limit', () => {
     expect(uploadedFileSchema.safeParse(file).success).toBe(true);
     expect(uploadedFileSchema.safeParse({ ...file, size: UPLOAD_FILE_MAX_BYTES }).success).toBe(true);
-    expect(uploadedFileSchema.safeParse({ ...file, size: UPLOAD_FILE_MAX_BYTES + 1 }).success).toBe(false);
+    expect(uploadedFileSchema.safeParse({ ...file, size: 67_108_865 }).success).toBe(false);
     expect(uploadedFileSchema.safeParse({ ...file, storageKey: 'x' }).success).toBe(false);
     for (const key of Object.keys(file)) expect(uploadedFileSchema.safeParse({ ...file, [key]: undefined }).success, key).toBe(false);
+  });
+
+  it('accepts a 64 MiB upload with an optional lowercase SHA-256', () => {
+    const evidence = { ...file, size: 67_108_864 };
+    expect(uploadedFileSchema.safeParse(evidence).success).toBe(true);
+    expect(uploadedFileSchema.safeParse({ ...evidence, sha256: 'ab'.repeat(32) }).success).toBe(true);
+    expect(uploadedFileSchema.safeParse({ ...evidence, sha256: 'AB'.repeat(32) }).success).toBe(false);
   });
 });
 

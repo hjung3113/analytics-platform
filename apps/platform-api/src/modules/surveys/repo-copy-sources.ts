@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
+import { isoInstantSql } from '../../lib/pg-timestamp.js';
 
 const cursorSchema = z
   .object({
@@ -58,7 +59,7 @@ export async function listCopySources(tx: Tx, workspaceId: string, query: CopySo
     created_at: string;
   }>(sql`
     select s.id as survey_id,s.display_id,s.title,s.type,s.status,
-      d.question_count, to_char(s.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at
+      d.question_count, ${isoInstantSql(sql`s.created_at`)} as created_at
     from survey.surveys s
     cross join lateral (
       select count(*)::int as question_count,

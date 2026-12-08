@@ -13,6 +13,7 @@ export {
 export { canonicalJson, sessionVersionOf } from './session-version.js';
 export { seoulWallClock, seoulWallClockMinute } from './seoul-clock.js';
 export {
+  DATA_FILE_BODY_TIMEOUT_MS,
   platformFilesRoutes,
   PLATFORM_FILE_MAX_BYTES,
   type PlatformFilesRoutesOptions,

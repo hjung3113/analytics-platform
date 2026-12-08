@@ -1,6 +1,6 @@
-import type { LifecycleText } from './contracts';
-import { formText, sharedText } from './messages';
+import { sharedText } from './messages';
 import type { VfOverview } from './VfReview.types';
+import type { HostText } from '../../lib/host/host-text';
 
 const noSnapshot = { ko: '이 시도의 로그 검증 항목이 없습니다.', en: 'No log validation items for this attempt.' };
 const apply = { ko: '검토 묶음 적용', en: 'Apply review set' };
@@ -53,7 +53,7 @@ export const vfText = {
   reasonOneLine: { ko: '사유 (한 줄)', en: 'Reason (one line)' },
   reasonRequired,
   reasonMalformed: { ko: '사유는 한 줄 일반 텍스트로 입력해 주세요.', en: 'Enter the reason as single-line plain text.' },
-  reasonTooLong: (max: number): LifecycleText => ({
+  reasonTooLong: (max: number): HostText => ({
     ko: `사유는 ${max}자 이하로 입력해 주세요.`,
     en: `Use ${max} characters or fewer.`,
   }),
@@ -69,7 +69,7 @@ export const vfText = {
   scanFailed: { ko: '다음 결정 필요 항목을 찾지 못했습니다.', en: 'Could not find the next item needing a decision.' },
   scanRetry: { ko: '다음 항목 다시 찾기', en: 'Find next item again' },
   none: { ko: '없음', en: 'None' },
-  conflictSuperseded: (actor: string, choice: string): LifecycleText => ({
+  conflictSuperseded: (actor: string, choice: string): HostText => ({
     ko: `${actor}가 먼저 ‘${choice}’로 결정했습니다.`,
     en: `${actor} already recorded ‘${choice}’.`,
   }),
@@ -89,11 +89,11 @@ export const vfText = {
     ko: '같은 요청 식별자가 다른 결정에 이미 사용되었습니다. 최신 상태를 확인한 뒤 다시 기록해 주세요.',
     en: 'This request identifier was already used for another decision. Check the latest state and try again.',
   },
-  conflictLatest: (choice: string, actor: string, reason: string | null): LifecycleText => ({
+  conflictLatest: (choice: string, actor: string, reason: string | null): HostText => ({
     ko: reason ? `최신 결정 ${choice} · ${actor} · ${reason}` : `최신 결정 ${choice} · ${actor}`,
     en: reason ? `Latest decision: ${choice} · ${actor} · ${reason}` : `Latest decision: ${choice} · ${actor}`,
   }),
-  conflictDraft: (choice: string, reason: string): LifecycleText => ({
+  conflictDraft: (choice: string, reason: string): HostText => ({
     ko: `내가 고른 결정 ${choice} · 사유 ${reason}`,
     en: `Your selection: ${choice} · Reason: ${reason}`,
   }),
@@ -106,31 +106,27 @@ export const vfText = {
     en: 'Once recording permission is restored, you can re-check the result with the same request.',
   },
   drawerTitle: { ko: '로그 검증 항목 상세', en: 'Item detail' },
-  drawerSubtitle: (round: number, attempt?: number): LifecycleText => ({
+  drawerSubtitle: (round: number, attempt?: number): HostText => ({
     ko: attempt === undefined ? `Round ${round}` : `Round ${round} · 시도 #${attempt}`,
     en: attempt === undefined ? `Round ${round}` : `Round ${round} · attempt #${attempt}`,
   }),
   evidence: { ko: '로그 검증 근거', en: 'Log validation evidence' },
   evidenceRef: { ko: '산출물 위치', en: 'Evidence location' },
-  candidateReason: { ko: '후보 사유', en: 'Candidate reason' },
   ruleResult: { ko: '연결 규칙 결과', en: 'Linked rule result' },
-  openRule: (label: string): LifecycleText => ({ ko: `${label} 열기`, en: `Open ${label}` }),
+  openRule: (label: string): HostText => ({ ko: `${label} 열기`, en: `Open ${label}` }),
   holdReason: { ko: '보류 사유', en: 'Hold reason' },
   holdNext: {
     ko: '지금은 결정할 수 없습니다. 로그 검증 재병합 뒤 다시 판단할 수 있습니다.',
     en: 'Cannot decide now. You can review again after log validation remerge.',
   },
-  reason: formText.reason,
   previousDecision: { ko: '이전 결정', en: 'Previous decision' },
   previousMark: { ko: '(이전)', en: ' (prev)' },
   retry: sharedText.retry,
-  decisionHistory: { ko: '결정 이력', en: 'Decision history' },
-  moreHistory: { ko: '이전 결정 이력이 더 있습니다.', en: 'More earlier decisions exist.' },
   queueStatus: { ko: '대기 사유', en: 'Waiting reason' },
   previous: sharedText.previous,
   next: sharedText.next,
-  page: (n: number): LifecycleText => ({ ko: `${n}페이지`, en: `Page ${n}` }),
-  summary: ({ counts, updateNeeded }: VfOverview): LifecycleText => ({
+  page: (n: number): HostText => ({ ko: `${n}페이지`, en: `Page ${n}` }),
+  summary: ({ counts, updateNeeded }: VfOverview): HostText => ({
     ko: [
       `로그 검증 ${filters.pending.ko} ${counts.pending}`, `${filters.stale.ko} ${counts.stale}`, ...(updateNeeded ? [applyUpdate.ko] : []),
     ].join(' · '),
@@ -138,7 +134,7 @@ export const vfText = {
       'Log validation', `${filters.pending.en} ${counts.pending}`, `${filters.stale.en} ${counts.stale}`, ...(updateNeeded ? [applyUpdate.en] : []),
     ].join(' · '),
   }),
-  gateSummary: ({ counts, updateNeeded }: VfOverview): LifecycleText => ({
+  gateSummary: ({ counts, updateNeeded }: VfOverview): HostText => ({
     ko: [
       title.ko, `${filters.pending.ko} ${counts.pending}`, `${filters.hold.ko} ${counts.hold}`, ...(updateNeeded ? [applyUpdate.ko] : []), 'Gate 결정과 별개',
     ].join(' · '),
@@ -184,9 +180,9 @@ export const vfText = {
   },
   appliedStale: { ko: '적용 뒤 결정 변경 · 다시 적용 필요', en: 'Decisions changed after apply · Re-apply needed' },
   appliedCurrent: { ko: '적용 결과 최신', en: 'Applied results current' },
-  included: (n: number): LifecycleText => ({ ko: `포함 결정 ${n}건`, en: `${n} included ${n === 1 ? 'decision' : 'decisions'}` }),
-  excluded: (n: number): LifecycleText => ({ ko: `제외 항목 ${n}건`, en: `${n} excluded ${n === 1 ? 'item' : 'items'}` }),
-  missingExcludedCount: (n: number): LifecycleText => ({ ko: `빠진 항목 ${n}건`, en: `${n} missing ${n === 1 ? 'item' : 'items'}` }),
+  included: (n: number): HostText => ({ ko: `포함 결정 ${n}건`, en: `${n} included ${n === 1 ? 'decision' : 'decisions'}` }),
+  excluded: (n: number): HostText => ({ ko: `제외 항목 ${n}건`, en: `${n} excluded ${n === 1 ? 'item' : 'items'}` }),
+  missingExcludedCount: (n: number): HostText => ({ ko: `빠진 항목 ${n}건`, en: `${n} missing ${n === 1 ? 'item' : 'items'}` }),
   missingLoading: { ko: '빠진 항목을 불러오는 중…', en: 'Loading missing items…' },
   missingFailed: { ko: '빠진 항목을 불러오지 못했습니다.', en: 'Could not load missing items.' },
   applyConfirm: { ko: '아래 결정을 보고서에 반영하도록 요청합니다.', en: 'Request to apply the decisions below to the report.' },
@@ -206,7 +202,7 @@ export const vfText = {
   submittingRequest: { ko: '요청 중…', en: 'Creating…' },
   cancellingRequest: { ko: '취소 중…', en: 'Cancelling…' },
   cancelTitle: { ko: '로그 검증 후속 처리 요청 취소', en: 'Cancel log validation follow-up request' },
-  cancelDescription: (kind: string, state: string): LifecycleText => ({
+  cancelDescription: (kind: string, state: string): HostText => ({
     ko: `${kind} (${state}) 요청을 취소합니다. 취소 사유를 입력해 주세요.`,
     en: `Cancel the ${kind} (${state}) request. ${cancelReasonRequired.en}`,
   }),
@@ -222,10 +218,10 @@ export const vfText = {
     ko: '후속 처리 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.',
     en: 'Once follow-up permission is restored, you can re-check the result with the same request.',
   },
-  failureCode: (code: string): LifecycleText => ({ ko: `작업자 오류 코드: ${code}`, en: `Worker error code: ${code}` }),
+  failureCode: (code: string): HostText => ({ ko: `작업자 오류 코드: ${code}`, en: `Worker error code: ${code}` }),
   report: { ko: '보고서 열기', en: 'Open report' },
   reportUnavailable: { ko: '보고서 이용 불가', en: 'Report unavailable' },
-  reportRefUnavailable: (locator: string): LifecycleText => ({
+  reportRefUnavailable: (locator: string): HostText => ({
     ko: `${locator} · 보고서 이용 불가`,
     en: `${locator} · Report unavailable`,
   }),

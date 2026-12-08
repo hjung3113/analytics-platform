@@ -114,7 +114,7 @@ Five more `menu-action` writes (#1197 w, [ADR-0109](../../../adr/0109-log-knowle
 - **Revise** appends revision `latest + 1`; evidence belongs to that revision (omitted = none) and the earlier revisions and their evidence are untouched. `latest_revision_no` moves with it.
 - **Assess** inserts one `item_assessment_event` (`prior_state` = the current projection, `based_on_revision_no` = latest) and sets the dimension's projection in the same transaction.
 - **SetArchived** is non-destructive. To the value the item already has: nothing changes, no bump, no audit, `ok` with the current version. An archived item refuses revise and assess.
-- `EvidencePointer`: `sourceKind` (`log_file` \| `spec` \| `image` \| `validation_run` \| `other`), `sourceOwner`, `sourceRef` (non-blank, ≤ 1000), `sourceVersion?`, `contentHash?`, `locator?` (≤ 1000), `note?` (≤ 500); optional texts that are blank are stored as null. The 1000 cap is the API's (no DB CHECK). No body text is audited.
+- `EvidencePointer`: `sourceKind` (`log_file` \| `spec` \| `image` \| `validation_run` \| `other` \| `attachment`), `sourceOwner`, `sourceRef` (non-blank, ≤ 1000), `sourceVersion?`, `contentHash?`, `locator?` (≤ 1000), `note?` (≤ 500); optional texts that are blank are stored as null. The 1000 cap is the API's (no DB CHECK). No body text is audited. An `attachment` pointer names one of the Item's own files ([Item files](#item-files-3808-f)).
 
 **`invalid` field errors** (value checks at step 6; the database-judged ones are thrown as `MenuActionInvalidError`, never a 500):
 
@@ -128,15 +128,52 @@ Five more `menu-action` writes (#1197 w, [ADR-0109](../../../adr/0109-log-knowle
 | `not_found` | owner unknown or of another workspace; derive source item or revision unknown | `ownerModelId` / `ownerSoftwareId`; `sourceItemId` / `sourceRevisionNo` |
 | `inactive` | the owner model, the owner SW, or the SW's model is inactive | `ownerModelId` / `ownerSoftwareId` |
 | `archived` | revise or assess on an archived item | `id` |
+| `invalid` | an `attachment` pointer with `sourceOwner` ≠ `platform`, a `sourceVersion`, or a `locator` that is not a row span | `evidence.<i>.sourceOwner` / `.sourceVersion` / `.locator` |
+| `attachment_not_on_item` | an `attachment` pointer whose file is not an active file of this Item (always on create) | `evidence.<i>.sourceRef` |
+| `hash_mismatch` | an `attachment` pointer whose `contentHash` is not the file's stored SHA-256 | `evidence.<i>.contentHash` |
 | `unchanged` | `newState` equals the current state of the dimension | `newState` |
 
 **Audit** (same transaction, non-sensitive): `knowledge.item.created`, `.revised`, `.assessed`, `.derived`, `.archived`, `.restored`; `subject_type` `knowledge_item`; detail `{ itemNo, title, revisionNo?, dimension?, priorState?, newState?, sourceItemId?, sourceRevisionNo? }`. Platform actions: created/derived → `create`, revised/assessed/restored → `update`, archived → `retire`. Migration 0083 adds `knowledge_item` and `knowledge.item.publish` to the audit projection's allowlists.
 
-**`invalidates`**: `logKnowledge.items`, `logKnowledge.itemDetail`. **Accepted limit:** the model-side counts (`exploreModels.modelItemCount`, the `modelProfile` counts) belong to menu `log-knowledge-models`, and the engine invalidates only within an action's own menu, so those reads show a stale count until they refresh on their own (backlog, not implemented).
+**`invalidates`**: `logKnowledge.items` and `logKnowledge.itemDetail` for all five publish actions. Create, revise, assess and derive also invalidate `logKnowledge.itemActivity`. **Accepted limit:** the model-side counts (`exploreModels.modelItemCount`, the `modelProfile` counts) belong to menu `log-knowledge-models`, and the engine invalidates only within an action's own menu, so those reads show a stale count until they refresh on their own (backlog, not implemented).
+
+### Item comments (#3808)
+
+`logKnowledge.itemComment` is a `menu-action` on `log-knowledge-items` with `requiresScope: false` and `concurrency: none`.
+It accepts `{ id, bodyRichContent, correctsCommentId? }` and returns `data: { commentId }, version: null`.
+A human session needs `platform:view` and the same Item visibility as `itemDetail`. Token callers are `forbidden`.
+On a fresh write, a missing or hidden Item returns `outcome: invalid` with `fieldErrors: [{ path: ['id'], code: 'not_found' }]`.
+An archived Item returns `outcome: invalid` with `id: archived`.
+Visibility is checked again on replay. A replay whose Item became hidden returns `not_found` without the previous response.
+
+The `comment` rich-content surface validates the document. Its plain-text projection is stored verbatim and must contain
+1–4,000 Unicode code points. The server's secret rule (`lib/rich-content/comment-secret.ts`, the same as
+`validationIssueComment`) refuses a match in the plain text before or after control characters are dropped
+(`body: secret_detected`) or in any string of the stored document (`bodyRichContent: secret_detected`). A correction appends a row whose optional `correctsCommentId` points to the same actor's comment
+on the same Item. A missing or ineligible target produces `correctsCommentId: not_found`.
+
+`knowledge.item_comment` uses `clock_timestamp()` for creation time and gives the runtime role SELECT and INSERT.
+The write takes an Item share lock and preserves the Item's version and update time. It leaves the search outbox alone and invalidates `logKnowledge.itemActivity`.
+The same transaction records `knowledge.item.commented` on `knowledge_item`, mapped to the platform audit action `update`.
+The detail contains only `{ commentId, correctsCommentId }`. For an original comment, `correctsCommentId` is `null`.
+
+### Item files (#3808 f)
+
+Files attach to the Item, not to a Revision ([ADR-0109 개정](../../../adr/0109-log-knowledge-item-ownership-revisions-assessments.md#개정-2026-12-08-3808)). A file is an attachment with parent kind `knowledge_item` ([attachments.md](attachments.md)), uploaded with the `data-file` profile (64 MiB, hashed) and linked by this action:
+
+| Action | `input` | Concurrency | `data` |
+| --- | --- | --- | --- |
+| `logKnowledge.itemAttachFiles` | `id`, `attachmentIds` (1–10 distinct uuids) | `none` | `{ id, count }`, `version: null` |
+
+- **Right:** `knowledge:item-publish` with the gate of the other Item writes (capability `knowledge.item.publish`, Admin bypass); the Item must be visible to the actor (`id: not_found` otherwise, also for another workspace's or an unknown Item) and not archived (`id: archived`).
+- **One transaction:** the Item and its owner chain are share-locked and visibility is judged again after the wait (as a comment); each id is linked through the Attachments `linkAttachments` (only the caller's own unlinked, active `data-file` uploads); one `attached` row per file goes to `knowledge.item_attachment_event`; `knowledge.item.files_attached` is audited with `{ attachmentIds }` only (no file name). Any refused id answers `attachmentIds.<i>: invalid` and nothing links. `attachmentIds` errors: `required`, `too_many`, `duplicate`. Ids are stored and audited lowercase.
+- **Concurrency `none`:** the Item's `row_version`, `updated_at` and search outbox are untouched, so an attach never conflicts with an open revise or assess form. Invalidates `logKnowledge.itemActivity`.
+- **Reading a file** (`GET /attachments/:id/download`): `platform:view` and the Item's read right in the actor's workspace (`itemDetail`'s visibility; an archived Item's files stay readable); every download writes one body-free `attachment_read` audit row.
+- **Evidence pointer kind `attachment`:** `sourceOwner` `platform`, `sourceRef` the attachment id, `contentHash` its stored SHA-256 (required), no `sourceVersion`, `locator` absent or a row span `[<sheet>!]<from>[-<to>]` (sheet 1–128 code points without `!`; `1 ≤ from ≤ to`; at most 1000 rows). Id and hash are stored lowercase. Every publish (create, revise, draft approval) checks in its transaction that the pointer names an active file linked to the same Item with that hash, so a new Item cannot carry one, derive takes no evidence, and a pointer carried into a new Revision is checked again. `itemDetail` returns an `attachment` pointer as stored plus `fileName` and `deleted` (`true` when the file is no longer active); other kinds are unchanged.
 
 ## Item reads
 
-Four more menu-query endpoints (`modules/log-knowledge/item-endpoints.ts`), same transport, `platform:view`, `requiresScope: false`, no Context key; the workspace is the session actor's. Two owning menus: `log-knowledge-models` (explore, model profile) and `log-knowledge-items` (item list, item detail). The detail screens `log-knowledge-model` / `log-knowledge-item` are navHidden children that read their parent's endpoints (the engine allows `invalidates` only within an action's own menu). The menu package mirrors all four reads in `menus/log-dev/log-knowledge/src/endpoints.ts`; `catalog-menu-drift.test.ts` compares the menu declarations with the server declarations.
+Five more menu-query endpoints (`modules/log-knowledge/item-endpoints.ts`), same transport, `platform:view`, `requiresScope: false`, no Context key; the workspace is the session actor's. Two owning menus: `log-knowledge-models` (explore, model profile) and `log-knowledge-items` (item list, detail, activity). The detail screens `log-knowledge-model` / `log-knowledge-item` are navHidden children that read their parent's endpoints (the engine allows `invalidates` only within an action's own menu). The menu package mirrors these reads in `menus/log-dev/log-knowledge/src/endpoints.ts`; `catalog-menu-drift.test.ts` compares the menu declarations with the server declarations.
 
 The dispatch outcome set has no `not_found`: an unknown or other-workspace id answers **`ok` with `data: null`**. Actors (`createdBy`, `publishedBy`, `actorId`) are returned as ids; no approved cross-module name read exists for this module yet.
 
@@ -146,8 +183,37 @@ The dispatch outcome set has no `not_found`: an unknown or other-workspace id an
 | `logKnowledge.modelProfile` | `log-knowledge-models` | `modelId` (uuid) | `{ model, softwareVersions, truncated, modelItems }` or `null` |
 | `logKnowledge.items` | `log-knowledge-items` | the common params | `{ rows: ItemRow[], total }` |
 | `logKnowledge.itemDetail` | `log-knowledge-items` | `itemId` (uuid), optional `revisionNo` (integer ≥ 1) | `ItemDetail` or `null` (also `null` for a `revisionNo` the item does not have) |
+| `logKnowledge.itemActivity` | `log-knowledge-items` | `itemId`, `categories?`, `cursor?`, `limit?` | `{ rows, olderCursor? }` or `null` |
 
 `modelProfile` data: `model: { id, code, name, active, vendor: { id, code, name, active }, processes: { id, code, name }[], createdAt, updatedAt }`; `softwareVersions: { id, versionLabel, name, active, itemCount, updatedAt }[]` (every version, active or not, newest `createdAt` first, cut at 500 with `truncated: true`); `modelItems: { total }` (published items owned directly by the model). `itemCount` counts the version's published items.
+
+### Item activity (#3808)
+
+`logKnowledge.itemActivity` is a `menu-query` on `log-knowledge-items`. It uses the `itemDetail` read right and
+returns `null` for a missing or hidden Item. A visible archived Item still has an activity stream.
+
+Parameters are `itemId` (UUID), `categories?` (a nonempty list of distinct categories), `cursor?`, and `limit?`
+(integer 1–100, default 50). Omitting categories selects all. `comment` selects comments, `history` selects assessments
+and published Revisions, and `attachment` selects file attach events ([Item files](#item-files-3808-f)). Archive and restore do not produce activity entries.
+
+Results have `{ rows, olderCursor? }`. The first page selects the newest entries. Pages return rows in ascending
+`(at, kind rank, id)` order, with comment, assessment, revision and attachment in that rank order. Pass `olderCursor` as `cursor` for
+the preceding page. The first page sets a time boundary that excludes entries with later timestamps from the cursor walk.
+Each page reads a fresh database snapshot and checks current Item visibility. An entry with a timestamp at or before
+the boundary that commits after the first page can appear on a later page if its ordering key is older than that page's cursor key.
+
+Cursors bind the workspace, actor, Item, limit and sorted category filter. They expire after 30 minutes and are valid
+only on the issuing server instance during its lifetime. After a restart or on another instance, the server rejects the
+cursor with `outcome: error` and `message: cursor_invalid`. On `cursor_invalid`, the client starts again from the first page.
+
+All entries carry `kind`, `id`, `at` (UTC with microsecond precision), and `actorId`.
+
+| Kind | ID | Additional fields |
+| --- | --- | --- |
+| `comment` | `comment:<uuid>` | `body`, `bodyRichContent`, `correctsCommentId` (nullable) |
+| `assessment` | `assessment:<uuid>` | `axis` (`verification` or `processing`), `from`, `to`, `rationale` |
+| `revision` | `revision:<n>` | `revisionNo` |
+| `attachment` | `attachment:<uuid>` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached`) — never the storage key or the hash |
 
 ### Model Top View pointer (#1656)
 
@@ -184,7 +250,7 @@ Both invalidate `logKnowledge.modelTopView`. Refusals are `invalid` with field e
 
 `notIn` on `ownerModelId` / `ownerSoftwareId` excludes items without that owner column. Enum filters accept only the listed values (anything else is an `error` outcome).
 
-`ItemDetail`: `item` (an `ItemRow` plus `version`, `createdBy`, `createdAt`); `revision` (the requested revision, default latest: `revisionNo, title, typeCode, observation, expected, analysisOpinion, improvement, changeNote, publishedBy, publishedAt, evidence: { ordinal, sourceKind, sourceOwner, sourceRef, sourceVersion, contentHash, locator, note }[]`); `revisions` (all, newest first: `revisionNo, title, publishedBy, publishedAt, changeNote`); `assessments` (all, newest first: `id, dimension, priorState, newState, rationale, actorId, basedOnRevisionNo, observedAt`); `links: { kind, direction: 'outgoing' | 'incoming', itemId, itemNo, title, owner, sourceRevisionNo }[]`. For `derived_from`, `outgoing` means this item was derived from `itemId` at `sourceRevisionNo` of that original; `incoming` means `itemId` was derived from this item. `related` has no revision (`null`).
+`ItemDetail`: `item` (an `ItemRow` plus `version`, `createdBy`, `createdAt`); `revision` (the requested revision, default latest: `revisionNo, title, typeCode, observation, expected, analysisOpinion, improvement, changeNote, publishedBy, publishedAt, evidence: { ordinal, sourceKind, sourceOwner, sourceRef, sourceVersion, contentHash, locator, note }[]`; an `attachment` pointer also has `fileName` and `deleted`: the file's name and `false` while it is an active file of this Item, `true` once archived, and `fileName: null` with `deleted: true` for a pointer that names no file of this Item, which the publish check never stores, so only a row changed outside the app shows it); `revisions` (all, newest first: `revisionNo, title, publishedBy, publishedAt, changeNote`); `assessments` (all, newest first: `id, dimension, priorState, newState, rationale, actorId, basedOnRevisionNo, observedAt`); `links: { kind, direction: 'outgoing' | 'incoming', itemId, itemNo, title, owner, sourceRevisionNo }[]`. For `derived_from`, `outgoing` means this item was derived from `itemId` at `sourceRevisionNo` of that original; `incoming` means `itemId` was derived from this item. `related` has no revision (`null`).
 
 ## Knowledge drafts (#1198 a, migration 0101)
 
@@ -505,7 +571,7 @@ relation							Spindle	Start	precedes	Spindle Motor	Stop	§4.2
 
 Steps ①–③ of design v0.6 §6.2 (④–⑤ follow in the next section). Nothing in ①–③ writes vendor, process, model, software, `model_process`, `external_identity_map` or `core.audit_log`; the runtime role holds SELECT/INSERT/UPDATE (no DELETE) on `catalog_import_job`, `catalog_import_row` and `catalog_import_resolution`.
 
-**Upload** `POST /api/v1/log-knowledge/imports` — multipart with one `file` part and an `entityType` field (`vendor|process|model|software`); headers: session cookie, `x-csrf-token`, `Idempotency-Key` (UUIDv4). Order: session (401/403) → CSRF (403 `csrf.invalid`) → key → `knowledge.catalog.import` (Admin bypass; 403 `permission.denied`; judged before an idempotent replay and again in the transaction) → file. `201 {jobId, rowCount, status:'uploaded'}`. The request hash covers `entityType`, file name, size and sha256; the same key with another request is `409 conflict.idempotency_key_reuse`. The file bytes are not stored. File refusals answer `{code, message}` and create no job: `413 file_too_large` (> 5 MB); `400` `too_many_rows` (> 5,000 data rows), `too_many_columns` (> 50), `invalid_headers` (blank or duplicate header), `unsupported_type` (type is decided by content — zip signature = XLSX, otherwise text — and the extension must agree), `encoding` (CSV must be UTF-8, BOM stripped), `sheet_count` (XLSX needs exactly one sheet), `empty`, `unreadable` (ragged CSV, corrupt XLSX), `invalid_entity_type`; `503 busy` when two parses are already running.
+**Upload** `POST /api/v1/log-knowledge/imports` — multipart with one `file` part and an `entityType` field (`vendor|process|model|software`); headers: session cookie, `x-csrf-token`, `Idempotency-Key` (UUIDv4). Order: session (401/403) → CSRF (403 `csrf.invalid`) → key → `knowledge.catalog.import` (Admin bypass; 403 `permission.denied`; judged before an idempotent replay and again in the transaction) → file. `201 {jobId, rowCount, status:'uploaded'}`. The request hash covers `entityType`, file name, size and sha256; the same key with another request is `409 conflict.idempotency_key_reuse`. The file bytes are not stored. File refusals answer `{code, message}` and create no job: `413 file_too_large` (> 5 MB); `400` `too_many_rows` (> 5,000 data rows), `too_many_columns` (> 50), `invalid_headers` (blank or duplicate header), `unsupported_type` (type is decided by content — zip signature = XLSX, otherwise text — and the extension must agree), `encoding` (CSV must be UTF-8, BOM stripped), `sheet_count` (XLSX needs exactly one sheet), `empty`, `unreadable` (ragged CSV, corrupt XLSX, or a multipart body cut off without its closing boundary, #3851), `invalid_entity_type`; `503 busy` when two parses are already running.
 
 Cells are kept as strings in `raw_json` (`{<header>: <string>}`, dates as ISO). A formula, merged or non-plain cell (XLSX) is stored as `''` and recorded in the immutable `parse_errors` (`formula|merged|unsupported_cell`); formulas are never evaluated.
 

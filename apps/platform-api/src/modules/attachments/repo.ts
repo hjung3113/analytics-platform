@@ -20,6 +20,7 @@ import { sql } from 'drizzle-orm';
 
 import type { Tx } from '../../db/tx.js';
 import type { AttachmentParentKind } from './parent-kinds.js';
+import { PLATFORM_FILE_MAX_BYTES, type UploadIntakeProfile } from './upload-part.js';
 
 export interface InsertAttachmentInput {
   id: string;
@@ -29,6 +30,8 @@ export interface InsertAttachmentInput {
   mimeType: string;
   storageKey: string;
   uploadedByActorId: string;
+  sha256: string | null;
+  intakeProfile: UploadIntakeProfile;
 }
 
 export interface InsertedAttachmentRow {
@@ -58,10 +61,10 @@ export async function insertAttachment(
   }>(sql`
     insert into voc.voc_attachments
       (id, voc_id, comment_id, comment_kind, name, size_bytes, mime_type,
-       storage_key, uploaded_by_actor_id, linked_at)
+       storage_key, uploaded_by_actor_id, linked_at, sha256, intake_profile)
     values
       (${input.id}, null, null, null, ${input.name}, ${input.sizeBytes},
-       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null)
+       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256}, ${input.intakeProfile})
     returning id, name, size_bytes, mime_type, uploaded_by_actor_id, created_at
   `);
   const row = rows.rows[0];
@@ -86,9 +89,10 @@ export type LinkAttachmentsParent =
   | { kind: 'public_update'; commentId: string }
   | { kind: 'reporter_reply'; commentId: string }
   | { kind: 'internal_comment'; commentId: string }
-  // #1451: a non-VOC parent. `parentKind` is one of the closed `ATTACHMENT_PARENT_KINDS` other than 'voc'; the id is the
-  // parent's, and the owning module has already authorised the caller for it (its write right, workspace-scoped).
-  | { kind: 'validation_round'; roundId: string };
+  // The owning module authorizes the caller to write the non-VOC parent in its workspace.
+  | { kind: 'validation_round'; roundId: string }
+  | { kind: 'validation_issue'; issueId: string }
+  | { kind: 'knowledge_item'; itemId: string };
 
 export interface LinkAttachmentsInput {
   attachmentIds: string[];
@@ -109,7 +113,7 @@ export interface LinkedAttachmentRow {
 
 /**
  * Atomically link a batch of pre-uploaded, unlinked, actor-owned attachment
- * rows to a parent VOC or comment. Same transaction as the parent INSERT so
+ * rows to a parent. Same transaction as the parent write so
  * any link failure rolls the parent back (atomic-linking contract).
  *
  * Guard predicate per row (all must hold; otherwise → 422):
@@ -117,6 +121,7 @@ export interface LinkedAttachmentRow {
  *   - voc_id, comment_id and parent_id all NULL (unlinked)
  *   - uploaded_by_actor_id === uploaderActorId (owned by caller)
  *   - archived_at IS NULL (active row)
+ *   - issue / Item attachment was stored by the data-file intake, or the other parent's size cap holds
  *
  * Returns the linked rows (one per requested id, in the SAME ORDER as the
  * input). Throws `LinkAttachmentsRejected` with the offending index when any
@@ -126,12 +131,15 @@ export class LinkAttachmentsRejected extends Error {
   constructor(
     public readonly index: number,
     public readonly attachmentId: string,
-    public readonly reason: 'not_found' | 'already_linked' | 'wrong_actor' | 'archived',
+    public readonly reason: 'not_found' | 'already_linked' | 'wrong_actor' | 'archived' | 'wrong_intake' | 'too_large_for_parent',
   ) {
     super(`attachment_ids[${index}] rejected: ${reason}`);
     this.name = 'LinkAttachmentsRejected';
   }
 }
+
+/** The parent kinds that take only `data-file` intake rows (person-attached evidence, ADR-0182; 지식 Item files, #3808 f). */
+const DATA_FILE_PARENT_KINDS: ReadonlySet<AttachmentParentKind> = new Set(['validation_issue', 'knowledge_item']);
 
 export async function linkAttachments(
   tx: Tx,
@@ -154,10 +162,23 @@ export async function linkAttachments(
   } else if (input.parent.kind === 'validation_round') {
     parentKindSet = 'validation_round';
     parentIdSet = input.parent.roundId;
+  } else if (input.parent.kind === 'validation_issue') {
+    parentKindSet = 'validation_issue';
+    parentIdSet = input.parent.issueId;
+  } else if (input.parent.kind === 'knowledge_item') {
+    parentKindSet = 'knowledge_item';
+    parentIdSet = input.parent.itemId;
   } else {
     commentIdSet = input.parent.commentId;
     commentKindSet = input.parent.kind;
   }
+
+  // Only a file that passed the data-file intake's type and content judgment may become issue or 지식 Item evidence
+  // (ATT-10). The intake pins its profile on the row; a hash alone proves nothing (the default route can compute one too).
+  const takesDataFiles = DATA_FILE_PARENT_KINDS.has(parentKindSet);
+  const parentPredicate = takesDataFiles
+    ? sql`intake_profile = 'data-file'`
+    : sql`size_bytes <= ${PLATFORM_FILE_MAX_BYTES}`;
 
   // Per-id UPDATE with a guarded WHERE — predicate failure → row count 0 →
   // caller-supplied reason discrimination via a follow-up SELECT.
@@ -186,6 +207,7 @@ export async function linkAttachments(
          and parent_id is null
          and uploaded_by_actor_id = ${input.uploaderActorId}
          and archived_at is null
+         and ${parentPredicate}
        returning id, name, size_bytes, mime_type, uploaded_by_actor_id,
                  storage_key, created_at, linked_at
     `);
@@ -198,8 +220,10 @@ export async function linkAttachments(
         parent_id: string | null;
         uploaded_by_actor_id: string;
         archived_at: Date | null;
+        parent_eligible: boolean;
       }>(sql`
-        select voc_id, comment_id, parent_id, uploaded_by_actor_id, archived_at
+        select voc_id, comment_id, parent_id, uploaded_by_actor_id, archived_at,
+               (${parentPredicate}) as parent_eligible
           from voc.voc_attachments
          where id = ${id}
          limit 1
@@ -217,6 +241,10 @@ export async function linkAttachments(
       if (r.uploaded_by_actor_id !== input.uploaderActorId) {
         throw new LinkAttachmentsRejected(i, id, 'wrong_actor');
       }
+      if (!r.parent_eligible) {
+        const reason = takesDataFiles ? 'wrong_intake' : 'too_large_for_parent';
+        throw new LinkAttachmentsRejected(i, id, reason);
+      }
       // Defensive: predicates not exhausted (shouldn't reach here).
       throw new LinkAttachmentsRejected(i, id, 'not_found');
     }
@@ -233,6 +261,39 @@ export async function linkAttachments(
     });
   }
   return linked;
+}
+
+// ── eraseLinkedAttachment (#3807 h) ─────────────────────────────────────────
+
+export interface EraseLinkedAttachmentInput {
+  attachmentId: string;
+  /** A non-VOC parent (as `listAttachmentsByParent` names it); its owning module has judged that the caller may delete its files. */
+  parentKind: Exclude<AttachmentParentKind, 'voc'>;
+  parentId: string;
+  actorId: string;
+}
+
+/**
+ * Archives one active attachment of the parent and asks the purge job to erase its bytes (`erase_requested_at`), on the
+ * caller's transaction: download and preview refuse an archived row at once (ATT-11), and the object goes later, never
+ * inside the request. The row itself stays, because the parent's records (a deletion tombstone, citations) reference it.
+ * Returns the archived row's stored name for the caller's own checks, or `null` when the id is not an active
+ * attachment of that parent (unknown, another parent's, unlinked, already archived), and then changes nothing.
+ */
+export async function eraseLinkedAttachment(
+  tx: Tx,
+  input: EraseLinkedAttachmentInput,
+): Promise<{ id: string; name: string } | null> {
+  const { rows } = await tx.execute<{ id: string; name: string }>(sql`
+    update voc.voc_attachments
+       set archived_at = now(), archived_by_actor_id = ${input.actorId}, erase_requested_at = now()
+     where id = ${input.attachmentId}
+       and parent_kind = ${input.parentKind}
+       and parent_id = ${input.parentId}
+       and archived_at is null
+     returning id, name
+  `);
+  return rows[0] ?? null;
 }
 
 /**

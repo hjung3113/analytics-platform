@@ -197,7 +197,7 @@ export async function runApply(
       const drained = await runPass(ctx, job);
       if (drained) {
         const applied = await ctx.db.transaction((tx) => finish(tx, ctx, jobId));
-        if (applied) await analyzeSearchTables(ctx.db, 'import_apply', ctx.log);
+        if (applied) await analyzeSearchTables(ctx.db, { source: 'import_apply', log: ctx.log });
       }
       return progressResult(ctx.db, viewerOf(ctx.actor), jobId);
     },

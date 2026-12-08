@@ -7,7 +7,8 @@ import { STAGES, STAGE_TEXT, STATE_TEXT, type Model, type Page, type ScreenProps
 import { Choice, Disclosure, GateBadge, Pager, ReadView, StageBadge, StateBadge } from './presentation';
 import { CatalogChoice } from './CatalogChoice';
 import { LifecycleForm } from './forms';
-import { modelsText, sharedText, useLifecycleI18n } from './messages';
+import { modelsText, sharedText } from './messages';
+import { useHostText } from '../../lib/host/host-text';
 
 const MODEL_COL_SIZE = {
   ko: { validation: 110, gate: 90 },
@@ -15,7 +16,7 @@ const MODEL_COL_SIZE = {
 } as const;
 
 export function ModelsScreen({ title, ...props }: ScreenProps & { /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const ime = useImeEnterGuard();
   const { api, ui, canProject, actorId } = props;
   const navigate = useLifecycleNavigate();

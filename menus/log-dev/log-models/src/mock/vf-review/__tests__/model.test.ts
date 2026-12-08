@@ -1,7 +1,8 @@
 import { beforeEach, expect, it } from 'vitest';
 import { contextCapabilities, emptyGlobal, NO_FEATURES } from '@ap/contracts';
-import { ITEM_DECIDE } from '../../../endpoints';
-import { ATTEMPT_ID, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, REQUEST_ID, ROUND_ID, requests, rounds } from '../../fixtures';
+import { ISSUE_CONTRIBUTE, ISSUE_LINK, ITEM_DECIDE, VF_ITEM_UNLINKED } from '../../../endpoints';
+import { ATTEMPT_ID, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, REQUEST_ID, ROUND_ID, requests, rounds, stageLifecycleFixture } from '../../fixtures';
+import { stageValidationIssue } from '../../issues';
 import { logLifecycleMock, logModelsActionsMock, resetLifecycle } from '../../index';
 import { logModelsWriteSamples } from '../../write-samples';
 
@@ -105,4 +106,103 @@ it('keys follow-up creation on the Workspace command ID, refusing another Actor\
   expect(() => create('admin', { ...first, kind: 'apply', decisionSetDigest: '0'.repeat(64) })).toThrow(expect.objectContaining({ fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }] }));
   const staged = requests.find(request => request.id === other.requestId)!;
   expect(query({ roundId: staged.roundId, requestId: staged.id, attemptId: staged.attempts[0]?.id }).followups.open).toBeNull();
+});
+
+// #3809 d: the VF item ↔ 사람 등록 항목 link through the mock write engine, as the server answers it.
+async function issueLinkAdapter() {
+  const { createMockAdapter } = await import('@ap/mock-server');
+  const label = { ko: 'Round', en: 'Round' };
+  return createMockAdapter({
+    endpoints: logLifecycleMock.filter(entry => entry.spec.id === 'logLifecycle.vfReviewItems'),
+    actions: [action('vfItemCreateIssue'), action('vfItemLinkIssue')], permissions: [ISSUE_CONTRIBUTE, ISSUE_LINK], latency: 0,
+    registry: { menus: [{
+      id: 'log-model-round', path: '/test/round', label, description: label, pageType: 'management',
+      permission: 'platform:view', requiresScope: false, context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
+    }] },
+  });
+}
+const linkCall = (name: string, input: Record<string, unknown>, expectedVersion = VF_ITEM_UNLINKED) =>
+  ({ action: `logLifecycle.${name}`, input, context: {}, idempotencyKey: crypto.randomUUID(), expectedVersion });
+const linkedIssueOf = (input: Record<string, unknown>, itemId = input.itemId) => {
+  const request = requests.find(row => row.id === input.requestId)!;
+  const review = query({ roundId: request.roundId, requestId: request.id, attemptId: request.attempts[0]!.id, itemId });
+  return [review.rows.find((row: { itemId: string }) => row.itemId === itemId)?.validationIssueId, review.selected?.validationIssueId];
+};
+
+it('creates an issue in the request Round and links it once; a second create or link conflicts with that issue id', async () => {
+  const adapter = await issueLinkAdapter();
+  const { getRole, setRole } = await import('@ap/mock-server');
+  const previous = getRole();
+  setRole('admin');
+  try {
+    const input = sample('vfItemCreateIssue');
+    expect(linkedIssueOf(input)).toEqual([null, null]);
+    const created = await adapter.menuAction!(linkCall('vfItemCreateIssue', input));
+    expect(created).toMatchObject({ outcome: 'ok', data: { issueId: expect.any(String) } });
+    const issueId = (created.data as { issueId: string }).issueId;
+    expect(created.version).toBe(issueId);
+    expect(linkedIssueOf(input)).toEqual([issueId, issueId]);
+    const request = requests.find(row => row.id === input.requestId)!;
+    const detail = logLifecycleMock.find(entry => entry.spec.id === 'logLifecycle.validationIssueDetail')!
+      .handle({ params: { issueId }, actor: 'admin', context: emptyGlobal, equipment: [] });
+    // A missing body takes the title, as on the server.
+    expect(detail).toMatchObject({ projectId: request.projectId, firstRoundId: request.roundId, title: input.title, body: input.title });
+
+    const other = stageValidationIssue({ projectId: request.projectId, roundId: request.roundId }).issueId;
+    for (const again of [linkCall('vfItemCreateIssue', input), linkCall('vfItemLinkIssue', { requestId: input.requestId, itemId: input.itemId, issueId: other })]) {
+      expect(await adapter.menuAction!(again)).toMatchObject({ outcome: 'conflict', version: issueId, data: null });
+    }
+    // A re-send with the version the conflict returned is refused like the server and never re-points the link.
+    for (const again of [linkCall('vfItemCreateIssue', input, issueId), linkCall('vfItemLinkIssue', { requestId: input.requestId, itemId: input.itemId, issueId: other }, issueId)]) {
+      expect(await adapter.menuAction!(again)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['expectedVersion'], code: 'already_linked' }] });
+    }
+    expect(linkedIssueOf(input)).toEqual([issueId, issueId]);
+  } finally { setRole(previous); }
+});
+
+it('links an issue of the same project only, and answers an unknown item or another project as not found', async () => {
+  const adapter = await issueLinkAdapter();
+  const { getRole, setRole } = await import('@ap/mock-server');
+  const previous = getRole();
+  setRole('admin');
+  try {
+    const input = sample('vfItemLinkIssue');
+    const foreign = stageValidationIssue(stageLifecycleFixture()).issueId;
+    expect(await adapter.menuAction!(linkCall('vfItemLinkIssue', { ...input, issueId: foreign }))).toMatchObject({ outcome: 'not_found' });
+    expect(await adapter.menuAction!(linkCall('vfItemLinkIssue', { ...input, itemId: 'VF-999' }))).toMatchObject({ outcome: 'not_found' });
+    expect(await adapter.menuAction!(linkCall('vfItemCreateIssue', { requestId: input.requestId, itemId: 'VF-999', title: 'x' }))).toMatchObject({ outcome: 'not_found' });
+    expect(linkedIssueOf(input)).toEqual([null, null]);
+    expect(await adapter.menuAction!(linkCall('vfItemLinkIssue', input))).toMatchObject({ outcome: 'ok', data: { issueId: input.issueId }, version: input.issueId });
+    expect(linkedIssueOf(input)).toEqual([input.issueId, input.issueId]);
+  } finally { setRole(previous); }
+});
+
+it('validates the link commands with the register text rules', () => {
+  const create = sample('vfItemCreateIssue');
+  expect(action('vfItemCreateIssue').validate!({ ...create, title: '  ' })).toEqual([{ path: ['title'], code: 'required' }]);
+  expect(action('vfItemCreateIssue').validate!({ ...create, body: '' })).toEqual([{ path: ['body'], code: 'required' }]);
+  // #3809 e: `body: null` is malformed on the server (`body` is an optional string), never read as an absent body.
+  expect(action('vfItemCreateIssue').validate!({ ...create, body: null })).toEqual([{ path: ['body'], code: 'malformed' }]);
+  expect(action('vfItemCreateIssue').validate!({ ...create, itemId: 'bad id' })).toEqual([{ path: ['itemId'], code: 'malformed' }]);
+  expect(action('vfItemLinkIssue').validate!({ ...sample('vfItemLinkIssue'), issueId: 'not-a-uuid' })).toEqual([{ path: ['issueId'], code: 'malformed' }]);
+});
+
+// #3809 e: the seeded VF-003 is linked to an issue the mock viewer cannot see, as the server reports it.
+it('reports the link state: none, visible, and a seeded hidden link whose id never shows', async () => {
+  const review = query({ itemId: 'VF-003' });
+  const states = Object.fromEntries(review.rows.map((row: { itemId: string; issueLink: string; validationIssueId: string | null }) => [row.itemId, [row.issueLink, row.validationIssueId]]));
+  expect(states).toMatchObject({ 'VF-001': ['none', null], 'VF-002': ['none', null], 'VF-003': ['hidden', null] });
+  expect(review.selected).toMatchObject({ itemId: 'VF-003', issueLink: 'hidden', validationIssueId: null });
+  const adapter = await issueLinkAdapter();
+  const { getRole, setRole } = await import('@ap/mock-server');
+  const previous = getRole();
+  setRole('admin');
+  try {
+    // Create or link on a hidden link conflicts with the server's hidden version, and the read keeps saying `hidden`.
+    const input = { requestId: REQUEST_ID, itemId: 'VF-003', title: 'x' };
+    expect(await adapter.menuAction!(linkCall('vfItemCreateIssue', input))).toMatchObject({ outcome: 'conflict', version: 'linked', data: null });
+    const created = await adapter.menuAction!(linkCall('vfItemCreateIssue', { ...input, itemId: 'VF-002' }));
+    expect(created).toMatchObject({ outcome: 'ok' });
+    expect(query({ itemId: 'VF-002' }).selected).toMatchObject({ issueLink: 'visible', validationIssueId: (created.data as { issueId: string }).issueId });
+  } finally { setRole(previous); }
 });

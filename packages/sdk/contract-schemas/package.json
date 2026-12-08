@@ -24,11 +24,19 @@
       "types": "./dist/saved-view-policy/links/app-relative-path.d.ts",
       "default": "./dist/saved-view-policy/links/app-relative-path.js"
     },
+    "./rich-content": {
+      "types": "./dist/rich-content/rich-content/server.d.ts",
+      "default": "./dist/rich-content/rich-content/server.js"
+    },
+    "./data-file-policy": {
+      "types": "./dist/data-file-policy/adapter/data-file-policy.d.ts",
+      "default": "./dist/data-file-policy/adapter/data-file-policy.js"
+    },
     "./source": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
-    "build": "rm -rf dist && tsc -p tsconfig.runtime.json && tsc -p tsconfig.share-snapshot-policy.json && tsc -p tsconfig.saved-view-policy.json",
+    "build": "rm -rf dist && tsc -p tsconfig.runtime.json && tsc -p tsconfig.share-snapshot-policy.json && tsc -p tsconfig.saved-view-policy.json && tsc -p tsconfig.rich-content.json && tsc -p tsconfig.data-file-policy.json",
     "typecheck": "ap-tsc --noEmit",
     "gen:schemas": "node scripts/gen-schemas.mjs",
     "gen:endpoints": "UPDATE_ENDPOINTS=1 vitest run --config vitest.endpoints.config.mjs",

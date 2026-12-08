@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseValidationIssueInput } from '../domain/validation-issue-input.js';
-import { VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import { COMMENT_BODY_MAX } from '@ap/contract-schemas/rich-content';
+import { VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const issue = { projectId: ID, firstRoundId: ID, title: 'Synthetic observation', body: 'Expected sequence absent' };
@@ -23,8 +24,15 @@ describe('validation issue comment intake', () => {
 
   it('derives normalized prose from a rich comment', () => {
     const doc = rich(' A\u0007B ', 'https://example.test/reference');
+    // #3808 Q22: the stored document drops the same control characters as its plain text.
     expect(parseValidationIssueInput('commentIssue', { issueId: ID, bodyRichContent: doc })).toEqual({
-      success: true, data: { issueId: ID, body: 'AB', bodyRichContent: doc, correctsCommentId: null },
+      success: true, data: { issueId: ID, body: 'AB', bodyRichContent: rich(' AB ', 'https://example.test/reference'), correctsCommentId: null },
+    });
+  });
+
+  it('drops the escapes of an ANSI-coloured log line from a rich comment', () => {
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, bodyRichContent: rich('\u001b[31mFAIL\u001b[0m step 3') })).toEqual({
+      success: true, data: { issueId: ID, body: '[31mFAIL[0m step 3', bodyRichContent: rich('[31mFAIL[0m step 3'), correctsCommentId: null },
     });
   });
 
@@ -32,8 +40,10 @@ describe('validation issue comment intake', () => {
     ['both bodies', { body: '', bodyRichContent: null }, 'bodyRichContent', 'mutually_exclusive'],
     ['neither body', {}, 'body', 'required'],
     ['blank rich prose', { bodyRichContent: rich(' \u0007 ') }, 'body', 'required'],
-    ['oversized rich prose', { bodyRichContent: rich('😀'.repeat(L.comment + 1)) }, 'body', 'too_long'],
+    ['oversized rich prose', { bodyRichContent: rich('😀'.repeat(COMMENT_BODY_MAX + 1)) }, 'body', 'too_long'],
     ['secret in rich prose', { bodyRichContent: rich('Bearer abcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
+    ['secret joined by a carriage return the normalizer drops', { bodyRichContent: rich('Bearer\rabcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
+    ['secret joined by a vertical tab the normalizer drops', { bodyRichContent: rich('Bearer\u000babcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
     ['secret in a link href', { bodyRichContent: rich('Reference', 'https://example.test/?api_key=synthetic123456') }, 'bodyRichContent', 'secret_detected'],
     ['secret in a code block language', { bodyRichContent: {
       type: 'doc', content: [{
@@ -61,8 +71,22 @@ describe('validation issue comment intake', () => {
     ]);
   });
 
+  it('ignores a deeply nested non-array content object the sanitizer drops, without a crash', () => {
+    // `{"content":…}` is 12 bytes a level: 80,000 levels stay under the 1 MiB request body limit.
+    let nested: Record<string, unknown> = { type: 'text', text: 'x' };
+    for (let i = 0; i < 80_000; i += 1) nested = { content: nested };
+    expect(JSON.stringify(nested).length).toBeLessThan(1024 * 1024);
+    const doc = { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Kept' }] },
+      { type: 'paragraph', content: nested },
+    ] };
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, bodyRichContent: doc })).toMatchObject({
+      success: true, data: { body: 'Kept' },
+    });
+  });
+
   it('accepts paired surrogates within the rich comment limit', () => {
-    const body = '😀'.repeat(L.comment);
+    const body = '😀'.repeat(COMMENT_BODY_MAX);
     const doc = rich(body);
     expect(parseValidationIssueInput('commentIssue', { issueId: ID, bodyRichContent: doc })).toEqual({
       success: true, data: { issueId: ID, body, bodyRichContent: doc, correctsCommentId: null },
@@ -91,13 +115,20 @@ describe('validation issue intake', () => {
   it.each(['title', 'body', 'expected', 'actual', 'repro'])('rejects secrets in %s', (field) => {
     expect(parseValidationIssueInput('create', { ...issue, [field]: 'Bearer abcdefghijklmnopqrstuvwxyz123456' }).success).toBe(false);
   });
+  // #3827: dropping the carriage return splits the pattern, so only the text as sent matches.
+  it.each(['title', 'body', 'expected', 'actual', 'repro'])('rejects a secret in %s that only matches before control characters are dropped', (field) => {
+    expect(parseValidationIssueInput('create', { ...issue, [field]: 'Bearer\rabcdefghijklmnopqrstuvwxyz123456' }).success).toBe(false);
+  });
+  it('rejects a plain comment secret that only matches before control characters are dropped', () => {
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, body: 'Bearer\rabcdefghijklmnopqrstuvwxyz123456' })).toMatchObject({ success: false });
+  });
   it('rejects unknown state fields and empty required prose', () => {
     expect(parseValidationIssueInput('create', { ...issue, status: 'resolved' }).success).toBe(false);
     expect(parseValidationIssueInput('create', { ...issue, body: '\u0000 ' }).success).toBe(false);
   });
   it('bounds comments and requires an attempt for a rule result', () => {
-    expect(parseValidationIssueInput('commentIssue', { issueId: ID, body: 'x'.repeat(L.comment) }).success).toBe(true);
-    expect(parseValidationIssueInput('commentRound', { roundId: ID, body: 'x'.repeat(L.comment + 1) }).success).toBe(false);
+    expect(parseValidationIssueInput('commentIssue', { issueId: ID, body: 'x'.repeat(COMMENT_BODY_MAX) }).success).toBe(true);
+    expect(parseValidationIssueInput('commentRound', { roundId: ID, body: 'x'.repeat(COMMENT_BODY_MAX + 1) }).success).toBe(false);
     expect(parseValidationIssueInput('linkOccurrence', { issueId: ID, roundId: ID, ruleResultId: ID }).success).toBe(false);
   });
   it('reuses evidence intake, lowercases hashes and caps pointers', () => {
@@ -117,7 +148,9 @@ describe('validation issue intake', () => {
     const sql = readFileSync(new URL('../../../../migrations/0128_validation_issues.sql', import.meta.url), 'utf8');
     expect(sql).toContain(`between 1 and ${L.title}`);
     expect(sql).toContain(`between 1 and ${L.body}`);
-    expect(sql).toContain(`between 1 and ${L.comment}`);
+    expect(sql).toContain(`between 1 and ${COMMENT_BODY_MAX}`);
+    const states = readFileSync(new URL('../../../../migrations/0130_validation_issue_states.sql', import.meta.url), 'utf8');
+    expect(states).toContain(`char_length("log_lifecycle"."validation_issue_transition"."reason") between 1 and ${L.reason}`);
     for (const field of ['expected', 'actual', 'repro']) {
       expect(sql).toContain(`"${field}"), 0) <= ${L.body}`);
     }
@@ -125,5 +158,29 @@ describe('validation issue intake', () => {
     expect(sql.indexOf('ADD CONSTRAINT "validation_round_ownership_uq"')).toBeLessThan(sql.indexOf('ADD CONSTRAINT "validation_issue_first_round_fk"'));
     expect(sql.indexOf('ADD CONSTRAINT "execution_request_ownership_uq"')).toBeLessThan(sql.indexOf('ADD CONSTRAINT "validation_issue_occurrence_request_fk"'));
     expect(L).toMatchObject({ evidencePerOccurrence: 20, pageDefault: 50, pageMax: 100 });
+  });
+});
+
+// #3807 b: the issue file attach input refuses with the field codes of `roundEvidenceAttach`.
+describe('validation issue file attach intake', () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  const codes = (input: unknown) => {
+    const p = parseValidationIssueInput('attachFiles', input);
+    return p.success ? [] : p.error.issues.map(e => `${e.path.join('.')}:${e.code === 'custom' ? e.message : 'malformed'}`);
+  };
+
+  it('accepts 1 to VALIDATION_ISSUE_FILES_PER_ATTACH distinct ids', () => {
+    expect(codes({ issueId: ID, attachmentIds: ids(1) })).toEqual([]);
+    expect(codes({ issueId: ID, attachmentIds: ids(VALIDATION_ISSUE_FILES_PER_ATTACH) })).toEqual([]);
+  });
+
+  it.each([
+    ['no id', { issueId: ID, attachmentIds: [] }, 'attachmentIds:required'],
+    ['one id too many', { issueId: ID, attachmentIds: ids(VALIDATION_ISSUE_FILES_PER_ATTACH + 1) }, 'attachmentIds:too_many'],
+    ['the same id twice in two spellings', { issueId: ID, attachmentIds: [ID, ID.toUpperCase()] }, 'attachmentIds:duplicate'],
+    ['a malformed id', { issueId: ID, attachmentIds: ['nope'] }, 'attachmentIds.0:malformed'],
+    ['an unknown key', { issueId: ID, attachmentIds: ids(1), fileName: 'synthetic.log' }, ':malformed'],
+  ])('refuses %s', (_label, input, code) => {
+    expect(codes(input)).toEqual([code]);
   });
 });

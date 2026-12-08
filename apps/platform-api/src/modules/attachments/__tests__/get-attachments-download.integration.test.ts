@@ -297,6 +297,28 @@ describe.skipIf(!runIntegration)('GET /attachments/:id/download — PLAN-22 C4a'
     expect(res.json().code).toBe('not_found.record');
   });
 
+  it('404 for an archived attachment with the same body as a missing attachment', async () => {
+    const cookie = await loginAs(app, 'mock-user-1');
+    const id = randomUUID();
+    const key = `${WORKSPACE_ID}/${id}/archived.png`;
+    const bytes = Buffer.from('archived bytes');
+    storage.store.set(key, { bytes, mimeType: 'image/png' });
+    await seedAttachment(dbHandle, {
+      id,
+      storageKey: key,
+      name: 'archived.png',
+      mimeType: 'image/png',
+      sizeBytes: bytes.byteLength,
+      uploadedByActorId: actorId,
+    });
+    await dbHandle.pool.query('update voc.voc_attachments set archived_at = now() where id = $1', [id]);
+
+    const archived = await downloadAttachment({ cookie, id });
+    const missing = await downloadAttachment({ cookie, id: randomUUID() });
+    expect(archived.statusCode).toBe(404);
+    expect(archived.body).toBe(missing.body);
+  });
+
   it('403 linked attachment when caller cannot view parent VOC', async () => {
     // Seed a VOC owned by a managed system the caller has no read scope on.
     // The mock-user-1 actor lacks voc.read on the seeded out-of-scope MS.

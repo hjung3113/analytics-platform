@@ -39,9 +39,7 @@ export type AnalyzeLog = Pick<JobLog, 'warn'>;
  */
 export async function analyzeSearchTables(
   db: Db,
-  source: AnalyzeSource,
-  log?: AnalyzeLog,
-  shouldAnalyze?: (tx: Tx) => Promise<boolean>,
+  { source, log, shouldAnalyze }: { source: AnalyzeSource; log?: AnalyzeLog | undefined; shouldAnalyze?: ((tx: Tx) => Promise<boolean>) | undefined },
 ): Promise<boolean> {
   try {
     return await db.transaction(async (tx) => {

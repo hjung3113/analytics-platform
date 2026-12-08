@@ -2,6 +2,10 @@
 
 Configuration packages shared by workspace packages. Hold no runtime code.
 
+## Invariants
+
+- **MSP-01** · `tooling/menu-spec/menu-spec-status.mjs` · Interpret a list-wide `확인:` source only under `### 기본값` in sections 2 and 3. Report it as a format error at its path and line everywhere else · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
+
 ## Rules
 
 - A config change spreads to every package: run the root checks after it.

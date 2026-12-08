@@ -7,7 +7,7 @@
  * Reads speak the table filter model (ADR-0105): every filter travels in `filters`, each field's wire meaning is its
  * `ColumnFilterSpec` below. With no `active` condition a read answers every row; the screen pins `active in [true]`.
  */
-import { defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type Text } from '@ap/contracts';
+import { COMMENT_BODY_MAX, defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type RichContentDocument, type Text } from '@ap/contracts';
 import { itemStateMessages } from './itemStateMessages';
 
 /** The one UUID check of this menu's pages and mock: case-insensitive and anchored, so an upper-case id from a pasted link is accepted like the lower-case one (#1393 Q5, #3551). */
@@ -521,7 +521,31 @@ export const itemDetailEndpoint = defineEndpoint<ItemDetailParams, ItemDetail | 
   id: 'logKnowledge.itemDetail', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, paramKeys: { itemId: true, revisionNo: true }, permission: 'platform:view',
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
 });
-export const itemEndpointSpecs = [itemsEndpoint, itemDetailEndpoint] as const;
+export const ITEM_ACTIVITY_CATEGORIES = ['comment', 'history', 'attachment'] as const;
+export const ITEM_ACTIVITY_LIMITS = { pageDefault: 50, pageMax: 100, cursorMax: 4096 } as const;
+export const ITEM_COMMENT_BODY_MAX = COMMENT_BODY_MAX;
+export type ItemActivityCategory = (typeof ITEM_ACTIVITY_CATEGORIES)[number];
+export type ItemCommentDoc = RichContentDocument;
+export type ItemCommentInput = { id: string; bodyRichContent: ItemCommentDoc; correctsCommentId?: string | null };
+export type ItemCommentResult = { commentId: string };
+type ActivityEntry = { id: string; at: string; actorId: string };
+export type ItemActivityEntry = ActivityEntry & (
+  | { kind: 'comment'; body: string; bodyRichContent: ItemCommentDoc; correctsCommentId: string | null }
+  | { kind: 'assessment'; axis: AssessmentDimension; from: string; to: string; rationale: string }
+  | { kind: 'revision'; revisionNo: number }
+  | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' }
+);
+export const ITEM_ACTIVITY_KINDS_BY_CATEGORY: Readonly<Record<ItemActivityCategory, readonly ItemActivityEntry['kind'][]>> = {
+  comment: ['comment'], history: ['assessment', 'revision'], attachment: ['attachment'],
+};
+export type ItemActivityParams = { itemId: string; categories?: ItemActivityCategory[]; cursor?: string; limit?: number };
+export type ItemActivityPage = { rows: ItemActivityEntry[]; olderCursor?: string };
+export const itemActivityEndpoint = defineEndpoint<ItemActivityParams, ItemActivityPage | null>({
+  id: 'logKnowledge.itemActivity', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
+  paramKeys: { itemId: true, categories: true, cursor: true, limit: true }, permission: 'platform:view',
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+});
+export const itemEndpointSpecs = [itemsEndpoint, itemDetailEndpoint, itemActivityEndpoint] as const;
 
 // ---- Knowledge search (#1509 S-f; wire schema: sdk/contract-schemas/knowledge-search.ts) --------------------------
 export const LOG_KNOWLEDGE_SEARCH_MENU_ID = 'log-knowledge-search';
@@ -574,7 +598,8 @@ export const searchEndpointSpecs = [searchEndpoint, searchSuggestEndpoint] as co
 /** Permission of the five item writes (design v0.6 §2.1): Admin, or a Developer with the workspace grant. Not any menu's entry permission, so the app lists it in its vocabulary. */
 export const ITEM_PUBLISH_PERMISSION: Permission = menuPermission('knowledge:item-publish');
 
-export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other'] as const;
+/** `attachment` (#3808 f) points at one of the Item's own files and optional rows; the server checks it on publish, so the hand-typed pointer form does not offer it. */
+export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other', 'attachment'] as const;
 export const ASSESSMENT_DIMENSIONS = ['verification', 'processing'] as const;
 export type EvidenceSourceKind = (typeof EVIDENCE_SOURCE_KINDS)[number];
 export type AssessmentDimension = (typeof ASSESSMENT_DIMENSIONS)[number];
@@ -608,7 +633,8 @@ const itemWriteReads = [itemsEndpoint, itemDetailEndpoint];
 const itemWrite = <I, O>(name: string, inputKeys: Record<keyof I & string, true>, concurrency: 'none' | 'version') =>
   defineAction<I, O>({
     id: `logKnowledge.${name}`, menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, inputKeys, permission: ITEM_PUBLISH_PERMISSION,
-    requiresScope: false, concurrency, invalidates: itemWriteReads,
+    requiresScope: false, concurrency,
+    invalidates: name === 'itemSetArchived' ? itemWriteReads : [...itemWriteReads, itemActivityEndpoint],
   });
 const contentKeys = { typeCode: true, title: true, observation: true, expected: true, analysisOpinion: true, improvement: true } as const;
 
@@ -618,8 +644,22 @@ export const itemAssess = itemWrite<ItemAssessInput, ItemWriteResult>('itemAsses
 export const itemDerive = itemWrite<ItemDeriveInput, ItemWriteResult>('itemDerive', { sourceItemId: true, sourceRevisionNo: true, ownerModelId: true, ownerSoftwareId: true, ...contentKeys }, 'none');
 export const itemSetArchived = itemWrite<ItemSetArchivedInput, ItemWriteResult>('itemSetArchived', { id: true, archived: true }, 'version');
 
-/** The five item writes in the server's order. */
-export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, itemSetArchived] as const;
+export const itemComment = defineAction<ItemCommentInput, ItemCommentResult>({
+  id: 'logKnowledge.itemComment', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
+  inputKeys: { id: true, bodyRichContent: true, correctsCommentId: true }, permission: 'platform:view',
+  requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint],
+});
+/** Files per `itemAttachFiles` call, the server's `KNOWLEDGE_ITEM_FILES_PER_ATTACH`. */
+export const ITEM_FILES_PER_ATTACH = 10;
+export type ItemAttachFilesInput = { id: string; attachmentIds: string[] };
+export type ItemAttachFilesResult = { id: string; count: number };
+/** Links the caller's data-file uploads to the Item (#3808 f): publish right, no version (an attach never conflicts with an open form). */
+export const itemAttachFiles = defineAction<ItemAttachFilesInput, ItemAttachFilesResult>({
+  id: 'logKnowledge.itemAttachFiles', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
+  inputKeys: { id: true, attachmentIds: true }, permission: ITEM_PUBLISH_PERMISSION,
+  requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint],
+});
+export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, itemSetArchived, itemComment, itemAttachFiles] as const;
 
 // ---- catalog import staging (#1195 a/b, design v0.6 §6.2) -----------------------------------------------------
 // Specs only (no screen, no mock). A menu reaches the server only through `useMenuFetch` and menu actions, so the

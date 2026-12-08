@@ -24,6 +24,11 @@ declare module 'fastify' {
     public?: boolean;
     /** #1972: the handler authenticates the caller itself (no marked guard hook can run first without a behaviour change). */
     authInHandler?: boolean;
+    /**
+     * #3807: this route's request-body budget in ms, replacing the server's `HTTP_REQUEST_TIMEOUT_MS` (lib/request-body-timeout.ts).
+     * At most the server's `requestTimeout`, the backstop for every route: a route above it fails to register.
+     */
+    requestBodyTimeoutMs?: number;
   }
   interface FastifyRequest {
     session?: {

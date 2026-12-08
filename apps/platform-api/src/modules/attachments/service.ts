@@ -27,24 +27,31 @@ import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 
 import { sql } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import type { JobLog } from '../../lib/job-log.js';
-import type { StorageBackend } from '../../lib/storage/index.js';
+import type { StorageBackend, StorageGetResult } from '../../lib/storage/index.js';
 import { StorageUnavailableError } from '../../lib/storage/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { runIdempotentCommand } from '../core/idempotency/idempotent-command.js';
 import type { VocAttachmentReader, VocPublicAttachmentReader } from '../voc/index.js';
 import {
+  type AttachmentActor,
   type AttachmentLinkRow,
+  type AttachmentParentKind,
   type AttachmentParentReader,
-  attachmentParentKindOf,
-  createAttachmentParentRegistry,
+  createAttachmentReadGate,
 } from './parent-kinds.js';
+import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
+import { isTextPreviewExtension, previewText } from './preview-text.js';
 import { insertAttachment } from './repo.js';
+import type { UploadIntakeProfile } from './upload-part.js';
+import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
+import { dataFileExtension } from '@ap/contract-schemas/data-file-policy';
 import type { RoleLevel } from '@ap/feature-shared';
 
 export interface UploadAttachmentActor {
@@ -78,6 +85,35 @@ export interface AttachmentsServiceDeps {
   log?: Pick<JobLog, 'warn'>;
 }
 
+/** Where one upload's object lives: a fresh attachment id and the key under it (ATT-04 keeps the key out of the audit). */
+export interface UploadObject {
+  attachmentId: string;
+  storageKey: string;
+}
+
+/** The profile whose type and content judgment an upload passed; `data-file` always carries its hash (DB CHECK). */
+export type UploadIntakeArgs =
+  | { intakeProfile?: Exclude<UploadIntakeProfile, 'data-file'>; sha256?: string }
+  | { intakeProfile: Extract<UploadIntakeProfile, 'data-file'>; sha256: string };
+
+/** Step (2) of an upload whose object is already stored: what the row and the idempotency record are built from. */
+export interface RecordUploadInput {
+  actor: UploadAttachmentActor;
+  object: UploadObject;
+  sizeBytes: number;
+  mimeType: string;
+  filename: string;
+  idempotencyKey: string;
+  requestHash: string;
+}
+
+/** What an upload command answers: the route assembles its body from it; a replay answers the stored envelope. */
+export interface UploadCommandResult {
+  status: number;
+  body: AttachmentEnvelope;
+  replayed: boolean;
+}
+
 export interface DownloadAttachmentActor {
   actor_id: string;
   workspace_id: string;
@@ -96,13 +132,25 @@ export interface DownloadAttachmentResult {
   filename: string;
 }
 
+export interface PreviewAttachmentInput {
+  actor: AttachmentActor;
+  request: AttachmentPreviewRequest;
+  /** The parent the file is previewed as part of: a file linked elsewhere, unlinked, archived or of another workspace is not found. */
+  parent: { kind: AttachmentParentKind; id: string };
+  /** The client left: reading stops (`previewText`). */
+  signal?: AbortSignal;
+}
+
+/** A preview, or the contract's refusal code. A reader the parent's rule denies is thrown as on download (`permission.denied`). */
+export type PreviewAttachmentResult = { ok: true; preview: AttachmentPreview } | { ok: false; code: AttachmentPreviewErrorCode };
+
 export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // #1266 b4: object-store I/O never runs inside a DB transaction (a slow put
   // would hold a connection and trip the idle-in-transaction budget). The
   // command puts the object first, then the transaction only touches the DB.
   async function putObject(args: {
     storageKey: string;
-    bytes: Buffer;
+    bytes: Buffer | Readable;
     mimeType: string;
   }): Promise<void> {
     try {
@@ -133,19 +181,23 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     actor: UploadAttachmentActor;
     attachmentId: string;
     storageKey: string;
-    bytes: Buffer;
+    sizeBytes: number;
     mimeType: string;
     filename: string;
+    sha256: string | null;
+    intakeProfile: UploadIntakeProfile;
   }): Promise<AttachmentEnvelope> {
-    const { tx, actor, attachmentId, storageKey, bytes, mimeType, filename } = input;
+    const { tx, actor, attachmentId, storageKey, sizeBytes, mimeType, filename, sha256, intakeProfile } = input;
     const row = await insertAttachment(tx, {
       id: attachmentId,
       workspaceId: actor.workspace_id,
       name: filename,
-      sizeBytes: bytes.length,
+      sizeBytes,
       mimeType,
       storageKey,
       uploadedByActorId: actor.actor_id,
+      sha256,
+      intakeProfile,
     });
 
     // Audit (same tx, FO ADR-0008). Detail schema rejects `filename`.
@@ -176,6 +228,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     };
   }
 
+  function newUploadObject(actor: UploadAttachmentActor, filename: string): UploadObject {
+    const attachmentId = randomUUID();
+    return { attachmentId, storageKey: `${actor.workspace_id}/${attachmentId}/${filename}` };
+  }
+
   // ── uploadAttachmentCommand (#393, #1266 b4) ────────────────────────────
   //
   // Order: (1) put the object (no transaction open), (2) transaction: advisory
@@ -183,7 +240,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // conflict or a failure before COMMIT deletes the just-written object
   // best-effort; a failure at/after COMMIT keeps it (outcome unknown). Returns what
   // the route assembles (`{ status, body, replayed }`); replay returns the stored
-  // status + envelope with `replayed: true`.
+  // status + envelope with `replayed: true`. The default profile only: a
+  // `data-file` row is written only by `intakeDataFile`, after its content
+  // judgment (ATT-10, ATT-13).
   async function uploadAttachmentCommand(args: {
     actor: UploadAttachmentActor;
     bytes: Buffer;
@@ -191,13 +250,16 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     filename: string;
     idempotencyKey: string;
     requestHash: string;
-  }): Promise<{ status: number; body: AttachmentEnvelope; replayed: boolean }> {
-    const { actor, bytes, mimeType, filename, idempotencyKey, requestHash } = args;
-    const attachmentId = randomUUID();
-    const storageKey = `${actor.workspace_id}/${attachmentId}/${filename}`;
+    sha256?: string;
+  }): Promise<UploadCommandResult> {
+    const object = newUploadObject(args.actor, args.filename);
+    await putObject({ storageKey: object.storageKey, bytes: args.bytes, mimeType: args.mimeType });
+    return recordUpload({ ...args, object, sizeBytes: args.bytes.length, intakeProfile: 'default' });
+  }
 
-    await putObject({ storageKey, bytes, mimeType });
-
+  // Step (2) of an upload whose object is already stored (`uploadAttachmentCommand`, `intakeDataFile`).
+  async function recordUpload(args: RecordUploadInput & UploadIntakeArgs): Promise<UploadCommandResult> {
+    const { actor, object: { attachmentId, storageKey }, sizeBytes, mimeType, filename, idempotencyKey, requestHash } = args;
     let inserted = false;
     const commitPhase = { reached: false };
     try {
@@ -215,9 +277,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
             actor,
             attachmentId,
             storageKey,
-            bytes,
+            sizeBytes,
             mimeType,
             filename,
+            sha256: args.sha256 ?? null,
+            intakeProfile: args.intakeProfile ?? 'default',
           });
           inserted = true;
           return envelope;
@@ -238,6 +302,21 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
           attachment_id: attachmentId,
         });
       }
+      throw err;
+    }
+  }
+
+  // The object of a stored row: `StorageUnavailableError` → `storage.unavailable` (502); `null` when the bytes are gone
+  // (a stale row: NoSuchKey / NotFound), which each read answers as its own not-found.
+  async function getStoredObject(storageKey: string): Promise<StorageGetResult | null> {
+    try {
+      return await deps.storage.get(storageKey);
+    } catch (err) {
+      if (err instanceof StorageUnavailableError) {
+        throw new HttpError('storage.unavailable', err.message);
+      }
+      const name = (err as { name?: string } | null | undefined)?.name;
+      if (name === 'NoSuchKey' || name === 'NotFound') return null;
       throw err;
     }
   }
@@ -323,22 +402,10 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     },
   };
 
-  const parentReaders = createAttachmentParentRegistry([vocParent, ...(deps.parents ?? [])]);
-
-  // Entitlement by parent kind. Unlinked: the uploader only. Linked: the reader registered for the row's kind;
-  // none registered = denied (default-deny).
-  async function assertCanRead(actor: DownloadAttachmentActor, row: DownloadRow): Promise<void> {
-    const kind = attachmentParentKindOf(row);
-    if (kind === null) {
-      if (row.uploaded_by_actor_id !== actor.actor_id) {
-        throw new HttpError('permission.denied', 'attachment not accessible to caller');
-      }
-      return;
-    }
-    const reader = parentReaders.get(kind);
-    if (!reader) throw new HttpError('permission.denied', 'attachment not accessible to caller');
-    await reader.assertCanRead({ actor, row });
-  }
+  // The one read gate (rq7 Q29): entitlement by parent kind, then the kind's read audit. Every byte-returning read of
+  // a stored attachment goes through it (`readUnlinkedUpload` reads only the caller's own unlinked upload, which has no
+  // parent to judge or audit).
+  const admitRead = createAttachmentReadGate([vocParent, ...(deps.parents ?? [])]);
 
   // ── downloadAttachment — PLAN-22 C4a ────────────────────────────────────
   //
@@ -355,7 +422,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   //   * Unlinked (voc_id IS NULL AND comment_id IS NULL): permit only the
   //     original uploader.
   //   * Parent kind (#1451): a linked row is judged by the reader registered for its `parent_kind` (`voc`: built here;
-  //     `validation_round`: injected by log-lifecycle); a kind with no reader is denied.
+  //     `validation_round`, `validation_issue`: injected by log-lifecycle; `knowledge_item`: by log-knowledge); a kind with no reader is denied. `admitRead`
+  //     also asks a reader with `recordRead` (`validation_issue`, ADR-0182; `knowledge_item`, #3808) to audit the read before the bytes are fetched.
   //   * Public arm (ADR-0110 decision 3): when the rules above deny, a VOC-body or `public_update`
   //     attachment of a VOC that passes the public read rule is permitted; reporter-reply and
   //     internal-comment attachments stay denied.
@@ -364,7 +432,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   ): Promise<DownloadAttachmentResult> {
     const { actor, id } = input;
 
-    // 1. Fetch attachment metadata.
+    // 1. Fetch active attachment metadata.
     const rows = await deps.db.execute<{
       id: string;
       voc_id: string | null;
@@ -382,6 +450,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
              mime_type, storage_key, uploaded_by_actor_id
         from voc.voc_attachments
        where id = ${id}
+         and archived_at is null
        limit 1
     `);
     const row = rows.rows[0];
@@ -395,24 +464,14 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     }
 
     // 3. Entitlement by parent kind (#1451). `voc` keeps the operator/reporter rule first, then the public-read
-    //    arm; any other kind is judged by its registered reader only; an unregistered kind is denied.
-    await assertCanRead(actor, row);
+    //    arm; any other kind is judged by its registered reader only; an unregistered kind is denied. A kind that
+    //    audits its reads records this one before any byte leaves (ADR-0182); a failed audit row fails the read.
+    await admitRead(actor, row, 'download');
 
     // 4. Stream from storage. Surface StorageUnavailableError as 502;
     //    NoSuchKey (stale row whose bytes are missing) as 404.
-    let got;
-    try {
-      got = await deps.storage.get(row.storage_key);
-    } catch (err) {
-      if (err instanceof StorageUnavailableError) {
-        throw new HttpError('storage.unavailable', err.message);
-      }
-      const name = (err as { name?: string } | null | undefined)?.name;
-      if (name === 'NoSuchKey' || name === 'NotFound') {
-        throw new HttpError('not_found.record', 'attachment not found');
-      }
-      throw err;
-    }
+    const got = await getStoredObject(row.storage_key);
+    if (!got) throw new HttpError('not_found.record', 'attachment not found');
 
     return {
       stream: got.stream,
@@ -424,6 +483,55 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
           : row.size_bytes,
       filename: row.name,
     };
+  }
+
+  // ── previewAttachment (#3807 c1) ────────────────────────────────────────
+  //
+  // One window of a stored data file, read on the server (`preview-text.ts`). Same row rules as download (active row,
+  // storage-key workspace gate) plus the parent: the row must be linked to `parent`, so a caller previews a file only as
+  // part of the parent it has named; anything else is `preview.not_found`, before any judgment. Then the one read gate
+  // judges and audits the read with its window (`admitRead`, ATT-12) before the bytes are fetched; a refused read throws
+  // as on download, a failed audit fails the preview. Only then the file kind: `.xlsx` is `preview.unsupported` until the
+  // sheet reader (#3807 c2), as is a row without the hash the answer names.
+  async function previewAttachment(input: PreviewAttachmentInput): Promise<PreviewAttachmentResult> {
+    const { actor, request, parent } = input;
+    const rows = await deps.db.execute<{
+      id: string;
+      voc_id: string | null;
+      comment_id: string | null;
+      comment_kind: string | null;
+      parent_kind: string | null;
+      parent_id: string | null;
+      name: string;
+      storage_key: string;
+      sha256: string | null;
+      uploaded_by_actor_id: string;
+    }>(sql`
+      select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, uploaded_by_actor_id
+        from voc.voc_attachments
+       where id = ${request.attachmentId}
+         and parent_kind = ${parent.kind}
+         and parent_id = ${parent.id}
+         and archived_at is null
+       limit 1
+    `);
+    const row = rows.rows[0];
+    if (!row || !row.storage_key.startsWith(`${actor.workspace_id}/`)) return { ok: false, code: 'preview.not_found' };
+
+    await admitRead(actor, row, 'preview', { from: request.from, limit: request.limit });
+
+    const extension = dataFileExtension(row.name);
+    if (!row.sha256 || !extension || !isTextPreviewExtension(extension)) return { ok: false, code: 'preview.unsupported' };
+    const got = await getStoredObject(row.storage_key);
+    if (!got) return { ok: false, code: 'preview.not_found' };
+    const read = await previewText({
+      source: got.stream,
+      extension,
+      window: request,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    if (!read.ok) return read;
+    return { ok: true, preview: { attachmentId: row.id, sha256: row.sha256, ...read.window } };
   }
 
   // ── readUnlinkedUpload (#1658, ADR-0140 §6) ─────────────────────────────
@@ -452,17 +560,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     `);
     const row = rows.rows[0];
     if (!row || !row.storage_key.startsWith(`${input.workspaceId}/`) || Number(row.size_bytes) > input.maxBytes) return null;
-    let got;
-    try {
-      got = await deps.storage.get(row.storage_key);
-    } catch (err) {
-      if (err instanceof StorageUnavailableError) {
-        throw new HttpError('storage.unavailable', err.message);
-      }
-      const name = (err as { name?: string } | null | undefined)?.name;
-      if (name === 'NoSuchKey' || name === 'NotFound') return null;
-      throw err;
-    }
+    const got = await getStoredObject(row.storage_key);
+    if (!got) return null;
     const chunks: Buffer[] = [];
     let total = 0;
     for await (const chunk of got.stream) {
@@ -477,7 +576,15 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     return Buffer.concat(chunks);
   }
 
-  return { uploadAttachmentCommand, downloadAttachment, readUnlinkedUpload };
+  return {
+    uploadAttachmentCommand,
+    /** The streamed `data-file` upload (#3807): the same put-then-record steps over a Readable (`data-file-intake.ts`). */
+    intakeDataFile: (req: FastifyRequest, args: DataFileIntakeArgs) =>
+      intakeDataFile({ newUploadObject, putObject, discardObject, recordUpload }, req, args),
+    downloadAttachment,
+    previewAttachment,
+    readUnlinkedUpload,
+  };
 }
 
 export type AttachmentsService = ReturnType<typeof createAttachmentsService>;

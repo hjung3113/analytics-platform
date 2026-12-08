@@ -27,13 +27,25 @@ closed set shared by both routes and includes `application/json`.
 workspace and streams the authorized attachment with its MIME type, size, and
 filename headers.
 
-Every linked attachment has a parent kind (`voc`, `validation_round`; #1451). The download rule below for
+Every linked attachment has a parent kind (`voc`, `validation_round`, `validation_issue`, `knowledge_item`). The download rule below for
 VOC-level and comment attachments is the `voc` kind and is unchanged. A `validation_round` attachment (manual
 Evidence of a log-lifecycle Round) is readable by an Actor who holds `platform:view` when its Round exists in the
 Actor's workspace, and by nobody else; VOC rights never grant it and it never grants VOC access. A linked attachment
 whose kind has no registered reader is denied (403 `permission.denied`). Linking a round attachment is the
 `logLifecycle.roundEvidenceAttach` action ([log-lifecycle.md](log-lifecycle.md)), not an attachments endpoint; only
 unlinked, non-archived uploads of the caller can be linked, and a linked row never moves to another parent.
+Links to VOCs, comments and validation rounds accept files up to 32 MiB. Links to validation issues and 지식 Items accept only files stored by the data-file upload intake (`intake_profile = 'data-file'`, which always carries a SHA-256 hash); any other file is refused, hashed or not.
+A `validation_issue` attachment (person-attached log evidence, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))
+is readable by an Actor who holds `platform:view` and may read the issue in the Actor's workspace (the issue detail's
+visibility rule), and by nobody else; linking it is the `logLifecycle.validationIssueAttachFiles` action. Every download
+of such a file first writes one `attachment_read` audit row (attachment id, parent kind, issue id, `via: download`;
+never the filename); if that row cannot be written the download fails. A `knowledge_item` attachment (a 지식 Item file,
+#3808) follows the same rule with the Item's read right (`platform:view` and the Item detail's visibility rule in the
+Actor's workspace; an archived Item's files stay readable) and the Item id as parent id; linking it is the
+`logKnowledge.itemAttachFiles` action ([log-knowledge.md](log-knowledge.md#item-files-3808-f)). Other kinds write no read audit.
+A preview of a validation issue's file is the `logLifecycle.issueAttachmentPreview` read
+([log-lifecycle.md](log-lifecycle.md#file-preview-3807-c1)), not an attachments endpoint; it writes the same row with
+`via: preview` and the requested row window.
 
 VOC-level attachments require full parent VOC detail access. Comment attachments
 are authorized by VOC's `canReadConversationEntry` read seam, using the exact
@@ -41,7 +53,7 @@ conversation visibility rule: Public Updates for conversation readers, Internal
 Comments for deny-aware triage readers, and Reporter Replies for triage readers
 or the VOC Reporter's own replies. Attachments does not query conversation tables
 for authorization. Unlinked uploads are downloadable only by their uploader.
-Unknown or cross-workspace attachments return 404; an attachment in the workspace
+Unknown, cross-workspace or archived attachments return 404; an active attachment in the workspace
 whose parent entry is inaccessible or missing returns 403 `permission.denied`.
 
 The hourly `core.attachments_purge` job reclaims unlinked uploads (no VOC, comment or other parent link) older than 24
@@ -54,3 +66,10 @@ the parent, attachment row, and bytes. Storage-delete failures leave the claim i
 place for the next run to retry. A successful storage deletion is followed by a
 row deletion guarded by both the claim and the absence of a parent link. Fresh
 uploads are never claimed.
+
+The same job erases the bytes of deleted files (#3807 h): a row whose owning module
+requested the erase (`erase_requested_at`, set with `archived_at` by
+`eraseLinkedAttachment` in that module's transaction, today the admin file delete of
+a validation issue) loses its object, and the job marks it `bytes_erased_at`. The row
+stays, because the owner's deletion record and citations reference it. A storage
+failure leaves the request for the next run; nothing without a request is erased.

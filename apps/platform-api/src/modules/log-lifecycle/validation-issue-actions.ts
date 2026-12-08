@@ -5,7 +5,7 @@ import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
-import { holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
+import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { parseValidationIssueInput, type ValidationIssueAction } from './domain/validation-issue-input.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
@@ -20,15 +20,17 @@ export const VALIDATION_ISSUE_PERMISSIONS = [
   { permission: 'lifecycle:issue-link', capability: 'lifecycle.issue.link' },
   { permission: 'lifecycle:issue-triage', capability: 'lifecycle.issue.triage' },
 ] as const;
-const INVALIDATES = ['logLifecycle.validationIssues', 'logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueThread', 'logLifecycle.validationIssueHistory', 'logLifecycle.roundDiscussion'];
+const INVALIDATES = ['logLifecycle.validationIssues', 'logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity', 'logLifecycle.roundDiscussion'];
 const operations = {
   validationIssueRegister: 'create', validationIssueComment: 'commentIssue', validationIssueCorrect: 'correctField',
   validationIssueLinkOccurrence: 'linkOccurrence', validationIssueLinkEvidence: 'linkEvidence', roundDiscussionComment: 'commentRound',
+  validationIssueAttachFiles: 'attachFiles', validationIssueDeleteFile: 'deleteFile',
 } as const satisfies Record<string, ValidationIssueAction>;
 const inputKeys: Record<ValidationIssueAction, string[]> = {
   create: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'],
-  commentIssue: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId'], correctField: ['issueId', 'field', 'body', 'correctsEventId'],
+  commentIssue: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId', 'references'], correctField: ['issueId', 'field', 'body', 'correctsEventId'],
   linkOccurrence: ['issueId', 'roundId', 'attemptId', 'ruleResultId'], linkEvidence: ['occurrenceId', 'refs'], commentRound: ['roundId', 'body', 'correctsCommentId'],
+  attachFiles: ['issueId', 'attachmentIds'], deleteFile: ['issueId', 'attachmentId', 'reason'],
   changeState: ['issueId', 'toState', 'reason', 'assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId'],
 };
 /** Safe target lookup before the capability refusal, including replay: hidden ids are missing for every human. */
@@ -65,8 +67,10 @@ async function ownCorrection(tx: Tx, actor: PlatformActor, op: ValidationIssueAc
   }
 }
 
-const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
-function fieldErrors(e: unknown): never {
+/** A storage miss (`not_found.record`): the target is hidden or absent. */
+export const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
+/** Rethrows the storage service's `validation.failed` as the menu action's field errors; anything else as is. */
+export function fieldErrors(e: unknown): never {
   if (e instanceof HttpError && e.code === 'validation.failed' && e.detail && 'fields' in e.detail) {
     throw new MenuActionInvalidError(e.detail.fields.map(f => ({ path: f.path.map(String), code: f.code })));
   }
@@ -123,14 +127,25 @@ function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof cr
   };
 }
 
+/**
+ * The right an issue write takes: the link right for links, the comment right for the other records, and for the file
+ * delete (#3807 h) the admin judgment of the other admin-only lifecycle actions, `console:access` (workspace.admin,
+ * `request-actions.ts`): the uploader's comment right does not delete.
+ */
+function writeGate(deps: LogLifecycleDeps, op: ValidationIssueAction): { permission: string; holds(actor: PlatformActor, tx: Tx): Promise<boolean> } {
+  if (op === 'deleteFile') return { permission: 'console:access', holds: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx }) };
+  const linking = op === 'linkOccurrence' || op === 'linkEvidence';
+  const capability: Capability = linking ? 'lifecycle.issue.link' : 'lifecycle.issue.contribute';
+  return { permission: linking ? 'lifecycle:issue-link' : 'lifecycle:issue-contribute', holds: (actor, tx) => holdsMenuPermission(deps.checkService, actor, capability, { tx }) };
+}
+
 export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
   const service = createValidationIssueService(deps);
   return Object.entries(operations).map(([name, op]): MenuActionDeclaration => {
-    const linking = op === 'linkOccurrence' || op === 'linkEvidence';
-    const capability: Capability = linking ? 'lifecycle.issue.link' : 'lifecycle.issue.contribute';
-    const allowed = (actor: PlatformActor, tx: Tx) => currentAuthContext().kind === 'session' && holdsMenuPermission(deps.checkService, actor, capability, { tx });
+    const gate = writeGate(deps, op);
+    const allowed = (actor: PlatformActor, tx: Tx) => currentAuthContext().kind === 'session' && gate.holds(actor, tx);
     return {
-      spec: { id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: inputKeys[op], permission: linking ? 'lifecycle:issue-link' : 'lifecycle:issue-contribute', requiresScope: false, concurrency: 'none', invalidates: INVALIDATES },
+      spec: { id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: inputKeys[op], permission: gate.permission, requiresScope: false, concurrency: 'none', invalidates: INVALIDATES },
       async authorize(actor, tx, input) {
         if (currentAuthContext().kind !== 'session') return false;
         await visibleTarget(tx, actor, op, input);

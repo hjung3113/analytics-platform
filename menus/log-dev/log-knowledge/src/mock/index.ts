@@ -23,6 +23,7 @@ import { specWritesMock } from './specWrites';
 export { resetSpecs } from './specStore';
 export { resetConcepts } from './conceptStore';
 import { modelReadsMock } from './models';
+import { itemActivityMock, itemAttachFilesMock, itemCommentMock } from './itemActivity';
 import { itemActionsMock } from './itemActions';
 import { itemReadsMock, subjectItemsMock } from './itemReads';
 import { conceptReadsMock } from './conceptReads';
@@ -147,6 +148,7 @@ export const logKnowledgeMock: readonly AnyMockEndpoint[] = [
   ...conceptReadsMock,
   ...subjectItemsMock,
   ...itemReadsMock,
+  itemActivityMock,
   ...importReadsMock,
   ...topViewReadsMock,
 ];
@@ -270,14 +272,16 @@ export const logKnowledgeActionsMock: readonly AnyMockAction[] = [
   ...specWritesMock,
   ...conceptActionsMock,
   ...itemActionsMock,
+  itemCommentMock,
+  itemAttachFilesMock,
   ...importActionsMock,
   ...topViewActionsMock,
 ];
 
 export { resetCatalog } from './store';
-export { resetItems } from './items';
+export { logKnowledgePeople, resetItems } from './items';
 export { resetImports } from './imports';
 export { resetTopView } from './topview';
 
 export { logKnowledgeWriteSamples } from './write-samples';
-export { stagedImport, specFixture } from './write-samples';
+export { setConformanceDataFiles, stagedImport, specFixture } from './write-samples';

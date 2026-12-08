@@ -8,10 +8,11 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { LifecycleApi, ReadState, ScreenProps, WriteResult } from './contracts';
 import { WriteError } from './presentation';
 import { vfReasonTooLong, vfReasonValidationError } from './VfReviewConflict';
-import { sharedText, useLifecycleI18n } from './messages';
+import { sharedText } from './messages';
 import { vfText } from './VfReview.messages';
 import type { VfFollowup, VfReference, VfReview, VfRow, VfTarget } from './VfReview.types';
 import type { VfFollowupWrite, VfWriteController } from './VfWriteController';
+import { useHostText } from '../../lib/host/host-text';
 
 const MISSING_PAGE_LIMIT = 100;
 const CURSOR_INVALID = 'cursor_invalid';
@@ -93,7 +94,7 @@ function approvedReportHref(resolve: ScreenProps['resolveVfReport'], ref: VfRefe
 }
 
 function VfFollowupStateBadge({ entry }: { entry: VfFollowup }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const { tone, Icon } = FOLLOWUP_STATE_META[entry.state];
   const label = entry.state === 'succeeded' && entry.unchanged
     ? `${tx(vfText.requestState.succeeded)} (${tx(vfText.unchanged)})`
@@ -104,7 +105,7 @@ function VfFollowupStateBadge({ entry }: { entry: VfFollowup }) {
 function VfReportControl({ reportRef, isApplySucceeded, resolveVfReport }: {
   reportRef: VfReference | null; isApplySucceeded: boolean; resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
 }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   if (!isApplySucceeded && !reportRef) return null;
   const link = approvedReportHref(resolveVfReport, reportRef);
   if (link) {
@@ -161,7 +162,7 @@ function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, de
   api: LifecycleApi; target: VfTarget; missingCount: number; verdictRevision: string; decisionSetDigest: string;
   onStatus(status: VfMissingStatus): void; onStale(): void; onWithdraw(reason: VfFollowupBlock): void;
 }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const [state, setState] = useState<MissingState>({ rows: [], status: 'loading', restarted: false, step: 0 });
   const [stale, setStale] = useState(false);
   const onPage = useCallback((page: MissingPage) => {
@@ -218,7 +219,7 @@ function FollowupFeedback({ write, projectionNotice, canRequestFollowup, pending
   pending: boolean;
   onRetry(): void;
 }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   if (projectionNotice) {
     return <Callout tone="amber" size="compact">{projectionNotice === 'apply' ? tx(vfText.changedApply) : tx(vfText.changedProjection)}</Callout>;
   }
@@ -266,7 +267,7 @@ function FollowupStatusRow({ open, lastApply, updateNeeded, canRequestFollowup, 
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
   onCancel(entry: VfFollowup, event: MouseEvent<HTMLButtonElement>): void;
 }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   if (open) {
     return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" role="status">
       <span>{tx(vfText.requestKind[open.kind])}</span>
@@ -301,7 +302,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   applyShortcut?: { trigger: HTMLElement | null; seq: number } | null | undefined;
   onWithdraw(reason: VfFollowupBlock): void;
 }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const disabledReasonId = useId();
   const cancelReasonId = useId();
   const ime = useImeEnterGuard();

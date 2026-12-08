@@ -13,6 +13,7 @@ import { resolveSurveyResponseEvidenceAccess } from './evidence-access.js';
 import { findSurvey } from './repo-read.js';
 import { readOutcomeFollowUpState } from './repo-results.js';
 import type { SurveysActor, SurveysServiceDeps } from './service.js';
+import { isoInstantSql } from '../../lib/pg-timestamp.js';
 
 export type OutcomeRecoveryCapture = {
   workspaceId: string;
@@ -410,7 +411,7 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
         SELECT (SELECT count(*)::int FROM matched) AS total,
           to_char(${cutoff} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS window_start,
           COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'response_id',outcome_recovery_item_id,'occurrence',occurrence,
-            'resolved_at',to_char(resolved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'outcome',outcome,'evidence',evidence,'action',action)
+            'resolved_at',${isoInstantSql(sql`resolved_at`)},'outcome',outcome,'evidence',evidence,'action',action)
             ORDER BY resolved_at DESC,id DESC) FROM page),'[]'::jsonb) AS items`)
       ).rows[0];
       const items = (data?.items ?? []).slice(0, query.limit);

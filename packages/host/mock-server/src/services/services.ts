@@ -4,11 +4,12 @@
  * so a switch while a call is in flight cannot make it write into the later user's data. No input carries an identity: an unknown
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
-import { PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
+import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
 import { isBareUuid } from '../access/uuid';
+import { findPeople, MOCK_PEOPLE, type DirectoryPerson } from './people';
 
 export type ServiceOptions = { role?: RoleId; latency?: number };
 const DEFAULT_LATENCY_MS = 80;
@@ -133,17 +134,16 @@ export const importPreferences = (input: PreferencesImport, signal?: AbortSignal
 
 // ───────────────────────────── people ─────────────────────────────
 
-/** Exact lookup by opaque id. The mock directory is the world's users; a missing id is absent, never an error or a placeholder. */
-export async function lookupPeople(ids: readonly string[], signal?: AbortSignal, opts?: ServiceOptions): Promise<readonly GroupMember[]> {
+/**
+ * Exact lookup by opaque id in the mock people list (the one `searchPeople` reads too); a missing id is absent, never an
+ * error or a placeholder.
+ */
+export async function lookupPeople(ids: readonly string[], signal?: AbortSignal, opts?: ServiceOptions, directory: readonly DirectoryPerson[] = MOCK_PEOPLE): Promise<readonly GroupMember[]> {
   const pinned = pin(opts);
   await wait(pinned, signal, opts);
   if (!Array.isArray(ids) || ids.length > PEOPLE_LOOKUP_MAX || ids.some(id => typeof id !== 'string' || id.length === 0)) throw new PortError('invalid_input', `ids must be at most ${PEOPLE_LOOKUP_MAX} non-empty strings`, 'ids');
   if (new Set(ids).size !== ids.length) throw new PortError('invalid_input', 'ids must be distinct', 'ids');
-  const users = Object.values(activeWorld().users);
-  return ids.flatMap(id => {
-    const user = users.find(candidate => candidate.role === id);
-    return user ? [{ userId: user.role, displayName: user.name, affiliation: user.title.en }] : [];
-  });
+  return findPeople(directory, ids);
 }
 
 // ───────────────────────────── notices ─────────────────────────────
@@ -320,7 +320,7 @@ const readBytes = (blob: Blob): Promise<ArrayBuffer> =>
         reader.readAsArrayBuffer(blob);
       });
 
-/** A 64-bit content fingerprint (two 32-bit hashes). The mock stands for the server's SHA-256; it needs equality of bytes, not security, and `crypto.subtle` is absent outside secure contexts. */
+/** The default profile needs a content fingerprint even outside secure contexts, where `crypto.subtle` is unavailable. */
 function bytesFingerprint(bytes: Uint8Array): string {
   let fnv = 0x811c9dc5;
   let djb = 5381;
@@ -331,6 +331,13 @@ function bytesFingerprint(bytes: Uint8Array): string {
   return `${fnv.toString(16)}-${djb.toString(16)}`;
 }
 
+async function uploadSha256(buffer: ArrayBuffer, bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return sha256Hex(bytes);
+  const digest = new Uint8Array(await subtle.digest('SHA-256', buffer));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<UploadedFile>> {
   const pinned = pin(opts);
   await wait(pinned, signal, opts);
@@ -338,7 +345,10 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (pinned.scenario === 'forbidden') return answer<UploadedFile>('forbidden', { message: '권한이 회수되었습니다(시나리오)' });
   const body: unknown = input;
   if (!isPlain(body)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: [], code: 'invalid' }] });
-  const errors: FieldError[] = Object.keys(body).filter(key => !['file', 'name', 'idempotencyKey'].includes(key)).map(key => ({ path: [key], code: 'unknown_key' }));
+  const errors: FieldError[] = Object.keys(body).filter(key => !['file', 'name', 'idempotencyKey', 'profile'].includes(key)).map(key => ({ path: [key], code: 'unknown_key' }));
+  const profile = body['profile'] === undefined ? 'default' : body['profile'];
+  const dataFile = profile === 'data-file';
+  if (profile !== 'default' && !dataFile) errors.push({ path: ['profile'], code: 'invalid' });
   const key = body['idempotencyKey'];
   if (typeof key !== 'string' || !UUID_V4.test(key)) errors.push({ path: ['idempotencyKey'], code: key === undefined ? 'required' : 'invalid' });
   const file = body['file'];
@@ -346,23 +356,34 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (typeof body['name'] !== 'string') errors.push({ path: ['name'], code: 'required' });
   if (errors.length > 0 || !(file instanceof Blob) || typeof key !== 'string') return answer<UploadedFile>('invalid', { fieldErrors: errors });
   // The server reads the base type of the declared Content-Type (`text/plain; charset=utf-8` is `text/plain`).
-  const mimeType = (file.type.split(';')[0] ?? '').trim().toLowerCase();
-  if (!UPLOAD_MIME_TYPES.has(mimeType)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+  const declaredMimeType = (file.type.split(';')[0] ?? '').trim().toLowerCase();
+  if (!dataFile && !UPLOAD_MIME_TYPES.has(declaredMimeType)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
   const name = uploadName(String(body['name']));
   if (name === null) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file', 'name'], code: 'invalid_filename' }] });
-  if (file.size > UPLOAD_FILE_MAX_BYTES) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
+  // Data-file follows the real server's order: extension, then the content of the first bytes (judged while they stream, before the
+  // size reaches the cap), then size. The type rule is the contract's (`dataFileContentMismatch`), the one the server runs.
+  const extension = dataFile ? dataFileExtension(name) : undefined;
+  if (dataFile && !extension) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+  if (extension && dataFileContentMismatch(extension, new Uint8Array(await readBytes(file.slice(0, DATA_FILE_SNIFF_BYTES))))) {
+    return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
+  }
+  if (file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[dataFile ? 'data-file' : 'default']) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
+  const mimeType = extension ? DATA_FILE_MIME_TYPES[extension] : declaredMimeType;
 
   // The key is one UUID whatever its letter case (the server stores a `uuid`); the bytes are part of the file's identity.
   const recordKey = `${pinned.userId}\0${key.toLowerCase()}`;
-  const bytes = new Uint8Array(await readBytes(file));
-  const fingerprint = canonical({ name, mimeType, size: file.size, bytes: bytesFingerprint(bytes) });
+  const buffer = await readBytes(file);
+  const bytes = new Uint8Array(buffer);
+  const sha256 = dataFile ? await uploadSha256(buffer, bytes) : undefined;
+  if (dataFile) signal?.throwIfAborted();
+  const fingerprint = canonical({ profile, name, mimeType, size: file.size, bytes: sha256 ?? bytesFingerprint(bytes) });
   const seen = uploadReplays.get(recordKey);
   if (seen) {
     // Same key, another file: the stored answer belongs to the first request only.
     if (seen.fingerprint !== fingerprint) return answer<UploadedFile>('conflict', { message: 'Idempotency-Key was used with a different file' });
     return { ...seen.answer, replayed: true };
   }
-  const stored: UploadedFile = { id: `F-mock-${uploadSeq++}`, name, size: file.size, mimeType };
+  const stored: UploadedFile = { id: `F-mock-${uploadSeq++}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }) };
   uploads = [...uploads, stored];
   uploadContents.set(stored.id, { owner: pinned.userId, bytes });
   const result = answer<UploadedFile>('ok', { data: stored });

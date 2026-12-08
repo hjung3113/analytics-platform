@@ -31,6 +31,9 @@ const APPENDIX = { token: '부록', title: '게시 후 URL 항목', prefixes: ['
 /** The three layers of stages 2 and 3 (§3 of the design doc); each decision there sits under one. */
 export const LAYERS = ['계약 고정', '기본값', '메뉴 고유'];
 export const VISUAL_MODES = ['artifact', 'file'];
+/** A list-wide `확인:` source line (MSP-01): it confirms a `### 기본값` list in sections 2 and 3, nowhere else. */
+const CONFIRM_LINE = /^(?:- )?확인:\s*(.*)$/;
+const CONFIRM_PLACE = '«확인:» belongs under «### 기본값» in sections 2 and 3';
 const SOURCE_KINDS = ['소유자', '제안', '계약'];
 
 /** The trailing `(YYYY-MM-DD[, #issue])` group of an owner source; what it holds never counts as the quote or the record. */
@@ -146,6 +149,7 @@ export function checkSpec(text) {
       if (menuLine) menu = { line, value: menuLine[1].trim() };
       const visualLine = /^시각 출력:\s*(.*)$/.exec(raw);
       if (visualLine) visual = { line, value: visualLine[1].trim() };
+      if (CONFIRM_LINE.test(raw)) fail(line, '1', CONFIRM_PLACE);
       return;
     }
     if (!section) return;
@@ -175,11 +179,12 @@ export function checkSpec(text) {
       else section.filled = true;
       return;
     }
-    const confirm = /^(?:- )?확인:\s*(.*)$/.exec(raw);
+    const confirm = CONFIRM_LINE.exec(raw);
     if (confirm) {
       closeDecision();
+      if (!section.def.layered || layer !== '기본값') { fail(line, stage, CONFIRM_PLACE); return; }
       const parsed = /^(소유자|제안):\s*(.*)$/.exec(confirm[1]);
-      if (!layer || !parsed) { fail(line, stage, '«확인:» confirms a ### list as one: «확인: 소유자: «…» (YYYY-MM-DD)» or «확인: 제안: …», under a ### heading'); return; }
+      if (!parsed) { fail(line, stage, '«확인:» needs «소유자: «…» (YYYY-MM-DD)» or «제안: …»'); return; }
       const problem = sourceError(parsed[1], parsed[2]);
       if (problem) fail(line, stage, problem);
       layerSource = { kind: parsed[1], value: parsed[2] };
@@ -333,6 +338,7 @@ function selfTest() {
   const spec = (over = {}, extra = '') => head + STAGES.map((s) => `\n## ${s.token}. ${s.title}\n\n${over[s.token] ?? filled[s.token]}\n`).join('') + extra;
   const ordered = (tokens) => head + tokens.map((t) => `\n## ${t}. ${STAGES.find((s) => s.token === t).title}\n\n${filled[t]}\n`).join('');
   const owner = (value) => spec({ 1: `- **Q1** 질문\n  - 이유: r\n  - 소유자: ${value}` });
+  const confirmation = '확인: 소유자: «기본값 그대로» (2026-12-08)';
   const cases = [
     // [name, text, expected errors (count or 'any'), expected next token or null]
     ['complete spec', spec(), 0, null],
@@ -378,6 +384,11 @@ function selfTest() {
     ['one empty layer keeps the section next, without an error', spec({ 2: filled[2].replace('### 기본값\n해당 없음: 없음', '### 기본값\n') }), 0, '2'],
     ['free ### headings outside layered sections', spec({ 4: `### 깊이 1\n${filled[4]}` }), 0, null],
     ['확인 line confirms a defaults list', spec({ 2: layers({ 기본값: '확인: 소유자: «기본값 그대로» (2026-12-08)\n- **D1** maxRows 120\n  - 이유: r' }) }), 0, null],
+    ['확인 line supplies the source for multiple stage 3 defaults', spec({ 3: layers({ 기본값: `${confirmation}\n- **P1** 히트맵\n  - 이유: r\n- **P2** 표\n  - 이유: r` }) }), 0, null],
+    ['확인 line under 메뉴 고유 is rejected and supplies no source', spec({ 2: layers({ '메뉴 고유': `${confirmation}\n- **D2** 단위\n  - 이유: r` }) }), 2, '2'],
+    ['확인 line under a depth heading in stage 4 is rejected', spec({ 4: `### 깊이 1\n${confirmation}\n${filled[4]}` }), 1, '4'],
+    ['확인 line under 기본값 in stage 5 is rejected', spec({ 5: `### 기본값\n${confirmation}\n${filled[5]}` }), 1, '5'],
+    ['확인 line in the spec header is rejected', spec().replace('시각 출력: artifact\n', `시각 출력: artifact\n${confirmation}\n`), 1, '1'],
     ['확인 line outside a ### list', spec({ 1: `확인: 소유자: «x» (2026-12-08)\n${filled[1]}` }), 1, '1'],
     ['확인 line with a malformed owner quote', spec({ 2: layers({ 기본값: '확인: 소유자: 그대로\n- **D1** maxRows 120\n  - 이유: r' }) }), 1, '2'],
     ['superseded decision kept with its replacement', spec({ 4: `- **S1** 네 View\n  - 이유: r\n  - 소유자: «x» (2026-10-24)\n  - superseded by S2 — 한 화면\n- **S2** 한 화면\n  - 이유: r\n  - 소유자: «y» (2026-11-16)` }), 0, null],

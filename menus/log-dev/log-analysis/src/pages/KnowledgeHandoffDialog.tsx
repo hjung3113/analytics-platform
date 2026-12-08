@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ActionResult } from '@ap/contracts';
-import { formatListTime, useMenuAction, useMessages } from '@ap/kernel';
+import { formatListTime, useI18n, useMenuAction, useMessages } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DirtyConfirmation, FieldLabel, Input, Label, RadioGroup, RadioGroupItem, Skeleton, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from '@ap/ui';
 import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, type HandoffResult, type Investigation } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
@@ -47,6 +47,7 @@ function fieldGuidance(field: Answer['fieldErrors'][number], mode: 'create' | 'a
 export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; onClose: () => void; onDone: (message: MessageRef) => void; onCloseAutoFocus: (event: Event) => void }) {
   const uid = useId();
   const t = useMessages(EXPLORER_MESSAGES);
+  const { t: kt } = useI18n();
   const send = useMenuAction(evidenceHandoff);
   const check = useSourceRead(handoffCheckEndpoint, { investigationId: investigation.id });
   const drafts = useSourceRead(handoffDraftsEndpoint, {});
@@ -122,7 +123,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
       : { kind: 'knowledgeDraft', mode: 'append', draftId, draftExpectedVersion: selected?.version ?? '' } }, { expectedVersion: investigation.version });
     void work.then(r => settle(r, again ? retryMode : mode)).catch(() => { setBusy(false); setErrorRefs([msg('handoffFailed')]); });
   }
-  return <><Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent closeLabel={t('close')} className="flex max-h-11/12 max-w-xl flex-col break-keep" onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }} onInteractOutside={event => { if (pending) event.preventDefault(); }}>
+  return <><Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent closeLabel={kt('close')} className="flex max-h-11/12 max-w-xl flex-col break-keep" onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }} onInteractOutside={event => { if (pending) event.preventDefault(); }}>
     <DialogHeader><DialogTitle>{t('knowledgeDialogTitle')}</DialogTitle><DialogDescription>{t('handoffConfirmNotice')}</DialogDescription></DialogHeader>
     <form ref={formRef} className="contents" onSubmit={event => { event.preventDefault(); confirm(); }}>
     <div className="-m-1 grid min-h-0 gap-4 overflow-y-auto p-1">
@@ -162,9 +163,9 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
       {conflict && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => { drafts.retry(); setDraftId(''); setConflict(false); }}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
       </div>
     </div>
-    <DialogFooter><Button type="button" variant="ghost" disabled={pending} onClick={close}>{t('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!reason || conflict))} aria-describedby={reason && !sourceError ? `${uid}-reason` : undefined}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
+    <DialogFooter><Button type="button" variant="ghost" disabled={pending} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!reason || conflict))} aria-describedby={reason && !sourceError ? `${uid}-reason` : undefined}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>
-    <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t('dirtyCloseMessage')} confirmLabel={t('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
+    <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t('dirtyCloseMessage')} confirmLabel={kt('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
   </>;
 }

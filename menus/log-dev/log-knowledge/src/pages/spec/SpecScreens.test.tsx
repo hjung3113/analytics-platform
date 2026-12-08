@@ -17,8 +17,10 @@ let queries: MenuQuery[], writes: MenuAction[], result: ApiResponse<unknown> | n
 let extraChanges: SpecChangeRow[];
 let coverage: unknown;
 let revisions: unknown[] | null, drafts: Record<string, unknown>;
+/** Names the people lookup knows; empty, it knows nobody. */
+let people: Record<string, string>;
 let restoreGeometry: () => void;
-beforeEach(() => { restoreGeometry = stubCompactTableGeometry(); HTMLElement.prototype.scrollIntoView = vi.fn(); queries = []; writes = []; result = ok(spec); allowed = true; conflict = false; saveInvalid = false; createInvalid = false; extraChanges = []; coverage = null; revisions = null; drafts = {}; });
+beforeEach(() => { restoreGeometry = stubCompactTableGeometry(); HTMLElement.prototype.scrollIntoView = vi.fn(); queries = []; writes = []; result = ok(spec); allowed = true; conflict = false; saveInvalid = false; createInvalid = false; extraChanges = []; coverage = null; revisions = null; drafts = {}; people = {}; });
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); vi.unstubAllEnvs();
   // eslint-disable-next-line no-restricted-syntax -- the kernel owns web storage; the test resets the faked seam it reads
   window.localStorage?.removeItem?.('platform:lang');
@@ -31,7 +33,7 @@ const memoryLang = (lang: 'ko' | 'en') => {
 function mount(search = '', draft: Record<string, unknown> | null = null, id = modelId) {
   window.history.replaceState(null, '', `/logDev/log-knowledge-spec/${id}?v=1${search}`);
   const session = testSession(allowed ? ['platform:view', 'knowledge:spec-publish'] : ['platform:view']);
-  const adapter = testAdapter({ session: () => session, menuQuery: async req => {
+  const adapter = testAdapter({ session: () => session, lookupPeople: async ids => ids.flatMap(id => people[id] ? [{ userId: id, displayName: people[id], affiliation: '' }] : []), menuQuery: async req => {
     queries.push(req);
     if (req.endpoint === 'logKnowledge.modelSpec') return result === null ? new Promise(() => {}) : result as ApiResponse<never>;
     if (req.endpoint === 'logKnowledge.softwareVersions') return ok({ rows: [{ id: sw, versionLabel: 'v1.0', releaseOrder: 1 }], total: 1 });
@@ -426,7 +428,9 @@ describe('production model spec screen', () => {
     revisions = [{ ...spec.revision, eventCount: spec.events.length }];
     mount('&tab=history');
     const history = await screen.findByRole('tabpanel', { name: lang === 'ko' ? 'Revision 이력' : 'Revision history' });
-    expect(await within(history).findByText('admin · 2026-11-01 09:00')).toBeTruthy();
+    // The publisher is a person label since rq12 Q47 («사용자 admin»: the lookup knows no name for the fixture id).
+    const line = `${lang === 'ko' ? '사용자' : 'User'} admin · 2026-11-01 09:00`;
+    expect(await within(history).findByText((_, node) => node?.tagName === 'P' && node.textContent === line)).toBeTruthy();
   });
 
   // UX C3: every dialog names its close button in the active language.
@@ -485,5 +489,39 @@ describe('production model spec screen', () => {
     const error = (target.getAttribute('aria-describedby') ?? '').split(' ').map(id => document.getElementById(id)).find(el => el?.id.endsWith('-error'));
     expect(error?.textContent).toBeTruthy();
     expect(error?.getAttribute('role')).toBeNull();
+  });
+});
+
+// rq12 Q47: the spec names people as the Item detail does (#3852): the found name, else «사용자 <id 앞 8자>», with the id as the title.
+describe('people on the model spec', () => {
+  const PUBLISHER = '0000000a-0000-4000-8000-000000000001', EARLIER = '0000000a-0000-4000-8000-000000000002';
+  const AUTHOR = '0000000a-0000-4000-8000-000000000003', UNNAMED = 'bbbbbbbb-0000-4000-8000-000000000004';
+  /** The person element of `scope` whose title is `id`, once its label is `text`. */
+  const person = (scope: HTMLElement, id: string, text: string) => waitFor(() => expect(scope.querySelector(`[title="${id}"]`)?.textContent).toBe(text));
+
+  it('names the publisher in the header and each publisher in the Revision history, and keeps — for a draft without one', async () => {
+    people = { [PUBLISHER]: '한지우', [EARLIER]: '강민서' };
+    result = ok({ ...spec, revision: { ...spec.revision, publishedBy: PUBLISHER } });
+    revisions = [
+      { ...spec.revision, id: '00000007-0000-4000-8000-000000000003', revisionNo: 2, state: 'draft', publishedAt: null, publishedBy: null, contentSha256: null, eventCount: 1, version: 1 },
+      { ...spec.revision, publishedBy: EARLIER, eventCount: 1 },
+    ];
+    mount('&tab=history');
+    const header = (await screen.findByText('발행자')).closest('dl')!;
+    await person(header, PUBLISHER, '한지우');
+    const history = await screen.findByRole('tabpanel', { name: 'Revision 이력' });
+    await person(history, EARLIER, '강민서');
+    expect(within(history).getByText('— · —')).toBeTruthy();
+    for (const id of [PUBLISHER, EARLIER]) expect(document.body.textContent).not.toContain(id);
+  });
+
+  it('names each change author, and one without a name as «사용자 xxxxxxxx», with the id as its title', async () => {
+    people = { [AUTHOR]: '윤도현' };
+    extraChanges = [{ ...change, id: '00000007-0000-4000-8000-000000000005', createdBy: AUTHOR }, { ...change, id: '00000007-0000-4000-8000-000000000006', createdBy: UNNAMED }];
+    mount('&tab=changes');
+    const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
+    await person(changes, AUTHOR, '윤도현');
+    await person(changes, UNNAMED, '사용자 bbbbbbbb');
+    for (const id of [AUTHOR, UNNAMED]) expect(changes.textContent).not.toContain(id);
   });
 });

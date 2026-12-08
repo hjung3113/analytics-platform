@@ -17,14 +17,14 @@ const PREVIEW = 5;
  */
 export function ModelItems({ modelId, active }: { modelId: string; active: boolean }) {
   const { linkTo, can } = usePlatform();
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const params = useMemo<CatalogPageParams>(() => ({
     q: null, page: 0, pageSize: PREVIEW, sorting: [{ id: 'updatedAt', desc: true }],
     filters: [{ id: 'ownerModelId', op: 'in', value: [modelId] }, { id: 'includeSoftware', op: 'in', value: ['false'] }, PUBLISHED_ONLY],
   }), [modelId]);
   const query = useMenuQuery(itemsEndpoint, params);
   const data = query.response && isAnswered(query.response.outcome) ? (query.response.data as PageResult<ItemRow> | null) : null;
-  if (!data) return <p className="text-sm text-text-muted">{query.response ? tx(m.itemsLoadFailed) : tx(k.loading)}</p>;
+  if (!data) return <p className="text-sm text-text-muted">{query.response ? tx(m.itemsLoadFailed) : t('loading')}</p>;
   if (data.rows.length === 0) {
     // An inactive model cannot own a new item (the server refuses), so it offers no create entry.
     const create = active && can(ITEM_PUBLISH_PERMISSION)

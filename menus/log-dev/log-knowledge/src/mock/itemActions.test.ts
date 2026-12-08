@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { KERNEL_PERMISSIONS, groupId, type FieldError, type MenuMeta } from '@ap/contracts';
-import { createMockAdapter, setRole, type AnyMockAction } from '@ap/mock-server';
-import { SPEC_PUBLISH_PERMISSION, CATALOG_MANAGE_PERMISSION, EVIDENCE_SOURCE_KINDS, ITEM_PUBLISH_PERMISSION, itemActionSpecs, itemDetailEndpoint, itemsEndpoint } from '../endpoints';
-import { logKnowledgeActionsMock, logKnowledgeMock, resetCatalog, resetItems } from './index';
+import { createMockAdapter, MOCK_PEOPLE, personName, setRole, type AnyMockAction } from '@ap/mock-server';
+import { SPEC_PUBLISH_PERMISSION, CATALOG_MANAGE_PERMISSION, EVIDENCE_SOURCE_KINDS, ITEM_PUBLISH_PERMISSION, itemActionSpecs, itemActivityEndpoint, itemDetailEndpoint, itemsEndpoint } from '../endpoints';
+import { logKnowledgeActionsMock, logKnowledgeMock, logKnowledgePeople, resetCatalog, resetItems } from './index';
 import { allItems, allLinks, itemById, latestRevision } from './items';
 import { all } from './store';
+import { itemCommentDocuments } from './__tests__/item-comment-documents';
 
 type Row = Record<string, unknown>;
 const action = (id: string): AnyMockAction => logKnowledgeActionsMock.find(a => a.spec.id === `logKnowledge.${id}`)!;
@@ -234,16 +235,69 @@ describe('registration with the mock adapter', () => {
   const send = (a: ReturnType<typeof adapter>, name: string, input: Row, expectedVersion?: string) =>
     a.menuAction({ action: `logKnowledge.${name}`, context: {}, input, idempotencyKey: key(), ...(expectedVersion === undefined ? {} : { expectedVersion }) });
 
-  it('registers the five item writes with the publish permission, invalidating the items menu reads', () => {
+  it('registers the five publish actions and the reader comment action with their invalidations', () => {
     expect(() => adapter()).not.toThrow();
     const specs = logKnowledgeActionsMock.filter(a => a.spec.id.startsWith('logKnowledge.item')).map(a => a.spec);
     expect(specs).toEqual([...itemActionSpecs]);
-    expect(specs.map(s => s.id)).toEqual(['itemCreate', 'itemRevise', 'itemAssess', 'itemDerive', 'itemSetArchived'].map(n => `logKnowledge.${n}`));
-    for (const spec of specs) {
+    expect(specs.map(s => s.id)).toEqual(['itemCreate', 'itemRevise', 'itemAssess', 'itemDerive', 'itemSetArchived', 'itemComment', 'itemAttachFiles'].map(n => `logKnowledge.${n}`));
+    for (const spec of specs.slice(0, 5)) {
       expect(spec).toMatchObject({ menuId: 'log-knowledge-items', permission: 'knowledge:item-publish', requiresScope: false });
-      expect(spec.invalidates).toEqual([itemsEndpoint, itemDetailEndpoint]);
+      expect(spec.invalidates).toEqual(spec.id === 'logKnowledge.itemSetArchived'
+        ? [itemsEndpoint, itemDetailEndpoint]
+        : [itemsEndpoint, itemDetailEndpoint, itemActivityEndpoint]);
     }
-    expect(specs.map(s => s.concurrency)).toEqual(['none', 'version', 'version', 'none', 'version']);
+    expect(specs.at(-2)).toMatchObject({ permission: 'platform:view', invalidates: [itemActivityEndpoint] });
+    expect(specs.at(-1)).toMatchObject({ permission: 'knowledge:item-publish', invalidates: [itemActivityEndpoint] });
+    expect(specs.map(s => s.concurrency)).toEqual(['none', 'version', 'version', 'none', 'version', 'none', 'none']);
+  });
+
+  it.each(itemCommentDocuments)('applies the comment document contract to $name', async ({ input, saved, error }) => {
+    const a = adapter();
+    setRole('viewer');
+    const id = itemId(1);
+    const result = await send(a, 'itemComment', { id, bodyRichContent: input });
+    if (error) {
+      expect(result).toMatchObject({ outcome: 'invalid', fieldErrors: [error] });
+    } else {
+      expect(result).toMatchObject({ outcome: 'ok' });
+      const { commentId } = result.data as { commentId: string };
+      const page = await a.menuQuery({
+        endpoint: 'logKnowledge.itemActivity', context: {}, params: { itemId: id, categories: ['comment'] },
+      });
+      const { rows } = page.data as { rows: { id: string; body: string; bodyRichContent: unknown }[] };
+      const entry = rows.find((row) => row.id === `comment:${commentId}`);
+      expect({ body: entry?.body, bodyRichContent: entry?.bodyRichContent }).toEqual(saved);
+    }
+  });
+
+  it('lets a viewer add a comment, keeps the Item version, and binds the activity cursor', async () => {
+    const a = adapter();
+    setRole('viewer');
+    const id = itemId(1);
+    const bodyRichContent = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: ' Rows 42–44 ' }] }] };
+    const saved = await send(a, 'itemComment', { id, bodyRichContent });
+    expect(saved).toMatchObject({ outcome: 'ok', version: null });
+    const { commentId } = saved.data as { commentId: string };
+    expect(itemById(id)?.rowVersion).toBe(1);
+    const read = (params: Row) => a.menuQuery({
+      endpoint: 'logKnowledge.itemActivity', context: {}, params: { itemId: id, limit: 1, ...params },
+    });
+    const first = await read({});
+    expect(first.data).toMatchObject({ rows: [{ kind: 'comment', id: `comment:${commentId}`, body: 'Rows 42–44', bodyRichContent, correctsCommentId: null }] });
+    const { olderCursor } = first.data as { olderCursor: string };
+    expect((await read({ cursor: olderCursor })).data).toMatchObject({ rows: [{ kind: 'assessment' }] });
+    expect(await read({ cursor: olderCursor, itemId: itemId(2) })).toMatchObject({ outcome: 'error', message: 'cursor_invalid' });
+    expect(await read({ categories: ['attachment'] })).toMatchObject({ outcome: 'ok', data: { rows: [] } });
+
+    setRole('engineer');
+    expect(await send(a, 'itemComment', { id, bodyRichContent, correctsCommentId: commentId })).toMatchObject({
+      outcome: 'invalid', fieldErrors: [{ path: ['correctsCommentId'], code: 'not_found' }],
+    });
+    setRole('viewer');
+    expect(await send(a, 'itemComment', { id, bodyRichContent, correctsCommentId: commentId })).toMatchObject({ outcome: 'ok' });
+    expect(await send(a, 'itemComment', { id: itemId(3), bodyRichContent })).toMatchObject({
+      outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'archived' }],
+    });
   });
 
   it('an admin publishes; an engineer and a viewer are forbidden and nothing is written', async () => {
@@ -280,5 +334,29 @@ describe('registration with the mock adapter', () => {
     // The same stale version on a live item is a conflict: only the state-dependent refusals move ahead of it.
     expect((await send(a, 'itemRevise', { id: itemId(2), ...body }, '9')).outcome).toBe('conflict');
     setRole('engineer');
+  });
+});
+
+describe('one person, one id and one name (3763i R2-1)', () => {
+  it('stamps the acting user on a create, a revision and an assessment, the same id the comment carries', () => {
+    setRole('engineer');
+    const asEngineer = (id: string, input: Row) => action(id).handle({ input, actor: 'engineer', scopeId: null }) as { data: Row; version: string };
+    const made = asEngineer('itemCreate', { ownerModelId: A100(), ...content });
+    const id = made.data.id as string;
+    asEngineer('itemRevise', { id, ...content, changeNote: '보완' });
+    asEngineer('itemAssess', { id, dimension: 'verification', newState: 'observed', rationale: '확인' });
+    asEngineer('itemComment', { id, bodyRichContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '합성 댓글' }] }] } });
+    const rec = itemById(id)!;
+    expect(rec.comments.map(c => c.actorId)).toEqual(['engineer']);
+    expect(rec.createdBy).toBe('engineer');
+    expect(rec.revisions.map(r => r.publishedBy)).toEqual(['engineer', 'engineer']);
+    expect(rec.assessments.map(a => a.actorId)).toEqual(['engineer']);
+  });
+
+  it('names every seeded creator, publisher and assessor from the one mock people list', () => {
+    const people = [...MOCK_PEOPLE, ...logKnowledgePeople];
+    const ids = new Set(allItems().flatMap(rec => [rec.createdBy, ...rec.revisions.map(r => r.publishedBy), ...rec.assessments.map(a => a.actorId)]));
+    expect(ids.size).toBeGreaterThan(0);
+    for (const id of ids) expect(personName(people, id), id).not.toBe(id);
   });
 });

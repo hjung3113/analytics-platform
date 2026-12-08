@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { layoutRevision, validateLayout } from '@eqv/core';
 import { TopViewer } from '@eqv/renderer';
 import { ViewerZoomControls } from '@eqv/ui';
+import { useMessages } from '@ap/kernel';
+import { VIEWER_MESSAGES } from './viewer-messages';
 
 /** Structural props: the host hands the Revision it read; this body checks it before drawing anything. */
 export type ModelTopViewProps = { layoutId: string; revision: string; document: unknown };
@@ -9,8 +11,9 @@ export type ModelTopViewProps = { layoutId: string; revision: string; document: 
 /** Fixed drawing height of a profile section (CSS px); the width follows the section. */
 export const MODEL_TOPVIEW_HEIGHT = 320;
 const FALLBACK_WIDTH = 720;
-export const DISCLOSURE = '개략도 · 실측 아님 · 제조사 도면 아님';
-export const MISMATCH_TEXT = 'Top View 확인에 같은 Revision 필요';
+/** Korean copy of the disclosure and the mismatch line, for checks that read the default language. */
+export const DISCLOSURE = VIEWER_MESSAGES.disclosure.ko;
+export const MISMATCH_TEXT = VIEWER_MESSAGES.revisionMismatch.ko;
 
 type Checked = { status: 'checking' } | { status: 'error' } | { status: 'ok'; layout: Extract<ReturnType<typeof validateLayout>, { ok: true }>['layout'] };
 
@@ -30,6 +33,7 @@ function useWidth(node: HTMLElement | null): number {
 }
 
 export default function ModelTopViewBody({ layoutId, revision, document }: ModelTopViewProps) {
+  const m = useMessages(VIEWER_MESSAGES);
   const [checked, setChecked] = useState<{ key: string; value: Checked }>({ key: '', value: { status: 'checking' } });
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const width = useWidth(host);
@@ -47,12 +51,12 @@ export default function ModelTopViewBody({ layoutId, revision, document }: Model
   // A result for another Revision is never shown for this one.
   const state: Checked = checked.key === key ? checked.value : { status: 'checking' };
   return <div className="min-w-0 overflow-hidden rounded-md border border-border-subtle bg-surface-card" data-testid="model-topview">
-    {state.status === 'checking' && <p role="status" className="break-keep bg-surface-sunken px-3 py-4 text-sm text-text-secondary">Revision을 확인하는 중</p>}
-    {state.status === 'error' && <p role="alert" className="break-keep bg-surface-sunken px-3 py-4 text-sm text-text-danger-label">{MISMATCH_TEXT}</p>}
+    {state.status === 'checking' && <p role="status" className="break-keep bg-surface-sunken px-3 py-4 text-sm text-text-secondary">{m('revisionChecking')}</p>}
+    {state.status === 'error' && <p role="alert" className="break-keep bg-surface-sunken px-3 py-4 text-sm text-text-danger-label">{m('revisionMismatch')}</p>}
     {state.status === 'ok' && <div ref={setHost} className="min-w-0 overflow-hidden">
       <TopViewer layout={state.layout} width={width} height={MODEL_TOPVIEW_HEIGHT}
-        renderControls={controls => <ViewerZoomControls controls={controls} labels={{ zoomIn: '확대', zoomOut: '축소', fit: '맞춤' }} />} />
+        renderControls={controls => <ViewerZoomControls controls={controls} labels={{ zoomIn: m('zoomIn'), zoomOut: m('zoomOut'), fit: m('fit') }} />} />
     </div>}
-    <p className="break-keep border-t border-border-subtle px-3 py-2 text-xs font-medium text-text-secondary">{DISCLOSURE}</p>
+    <p className="break-keep border-t border-border-subtle px-3 py-2 text-xs font-medium text-text-secondary">{m('disclosure')}</p>
   </div>;
 }

@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { cleanup, configure, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FocusScreen } from '../src/screens/FocusScreen.js';
 import { TopViewScreen } from '../src/screens/TopViewScreen.js';
 import { EQV_MOCK_EQUIPMENT, EQV_MOCK_WINDOW, eqvMockContext, eqvMockEquipmentOptions, eqvMockEvents } from '../src/mock-data/index.js';
+import { memoryStorage } from '@ap/kernel/testing';
 import { createFake, ok, response, type QueryCall } from './test-support.js';
 import { batch } from './replay-fixture.js';
 
@@ -146,4 +147,14 @@ it('the generator rejects a malformed hash like core hashHex', async () => {
   const hex = 'a'.repeat(64);
   expect(hashHex(`sha256:${hex}`)).toBe(hex);
   for (const bad of [`sha512:${hex}`, `sha256:${'a'.repeat(63)}`, `sha256:${'A'.repeat(64)}`]) expect(() => hashHex(bad)).toThrow(RangeError);
+});
+
+it('the Top View screen names its zoom controls in the chosen language', async () => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', 'en');
+  vi.stubGlobal('localStorage', storage);
+  try {
+    hostFor('topview', EQV_MOCK_EQUIPMENT).render(TopViewScreen);
+    for (const name of ['Zoom in', 'Zoom out', 'Fit']) expect(await screen.findByRole('button', { name })).toBeTruthy();
+  } finally { vi.unstubAllGlobals(); }
 });

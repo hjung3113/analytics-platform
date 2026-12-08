@@ -25,7 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guideRules } from '../../.github/scripts/check-doc-code-paths.mjs';
+import { guideRules, RULE_ID } from '../../.github/scripts/check-doc-code-paths.mjs';
 import { isSourceFile } from './quality-report.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -36,6 +36,7 @@ export const RECENT_TITLES = 5;
 
 const FIX_SUBJECT = /^(?:fix|revert)(?:\([^)]*\))?!?:|^Revert "/i;
 const RECORD = '\x1e';
+const RULE_CITATION = new RegExp(`\\b${RULE_ID.source}\\b`, 'g');
 
 export function isFixSubject(subject) {
   return FIX_SUBJECT.test(subject);
@@ -107,7 +108,7 @@ export function uncovered(files, rules) {
 
 /** Rules whose ID no report text names, skipping rules added after `since` (addedAt(rule) gives an ISO date or null). */
 export function uncited(rules, reportTexts, { since, addedAt }) {
-  const named = new Set(reportTexts.flatMap((text) => text.match(/\b[A-Z][A-Z0-9]*-\d{2,}\b/g) ?? []));
+  const named = new Set(reportTexts.flatMap((text) => text.match(RULE_CITATION) ?? []));
   const open = rules.filter((rule) => !named.has(rule.id));
   const judged = open.filter((rule) => { const added = addedAt(rule); return added !== null && added <= since; });
   return { rules: judged, tooNew: open.length - judged.length };
@@ -147,7 +148,7 @@ function write({ ref, days, out }) {
   console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${until.slice(0, 10)} -> ${out}`);
 }
 
-/** Every `*REPORT*.md` under dir. An unreadable folder throws: a missing report folder must not read as «no citation». */
+/** Every `*REPORT*.md` under dir, in any case (lane reports are `W-…-REPORT.md`, slice-close reports `rq-report.md`). An unreadable folder throws: a missing report folder must not read as «no citation». */
 export function reportFiles(dir) {
   const found = [];
   const walk = (folder) => {
@@ -156,7 +157,7 @@ export function reportFiles(dir) {
     for (const entry of entries) {
       const full = path.join(folder, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && /REPORT.*\.md$/.test(entry.name)) found.push(full);
+      else if (entry.isFile() && /report.*\.md$/i.test(entry.name)) found.push(full);
     }
   };
   walk(dir);

@@ -4,13 +4,14 @@ import type { Baseline, BaselineRow, Dataset, Page, ScreenProps } from './contra
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Choice, DatasetBadge, Panel, ReadView, StaleBadge, WriteError } from './presentation';
 import { useDatasetWrite } from './useDatasetWrite';
-import { datasetMessages as m, useDatasetI18n, type DatasetText } from './messages';
-const baselineStatus = (status: string): DatasetText => status === 'draft' ? m.state.draft : status === 'approved' ? m.state.approved : m.state.superseded;
+import { datasetMessages as m } from './messages';
+import { useHostText, type HostText } from '../../lib/host/host-text';
+const baselineStatus = (status: string): HostText => status === 'draft' ? m.state.draft : status === 'approved' ? m.state.approved : m.state.superseded;
 
 export function BaselinePanel(props: ScreenProps & { dataset: Dataset; revisionId: string }) {
   const query = props.api.useRead<Page<BaselineRow>>('baselines', { datasetRevisionId: props.revisionId });
   const [selected, setSelected] = useState('');
-  const { tx } = useDatasetI18n();
+  const { tx } = useHostText();
   return <ReadView query={query}>{data => {
     const id = data.rows.some(b => b.id === selected) ? selected : data.rows[0]?.id;
     return <div className="space-y-3 break-keep">{data.rows.length > 1 ? <div className="max-w-sm"><Choice label={tx(m.selectBaseline)} value={id ?? ''} onChange={setSelected} options={data.rows.map(b => [b.id, `b${b.seq} · ${tx(baselineStatus(b.status))}`])} /></div> : null}{id ? <BaselineContent key={id} {...props} baselineId={id} approvedBaseline={data.rows.find(b => b.status === 'approved') ?? null} /> : <p role="status" className="text-sm text-text-secondary">{tx(m.noDraft)}</p>}</div>;
@@ -22,12 +23,12 @@ function BaselineContent(props: ScreenProps & { dataset: Dataset; baselineId: st
 }
 function BaselineBody(props: ScreenProps & { dataset: Dataset; baseline: Baseline; approvedBaseline: BaselineRow | null; completedAt?: number | null }) {
   const { baseline: b, dataset, ui } = props;
-  const { lang, tx } = useDatasetI18n();
+  const { lang, tx } = useHostText();
   const [reason, setReason] = useState('');
   const write = useDatasetWrite(props.api.useAction('baselineApprove'));
   const blocked = !props.canApprove ? tx(m.blocked.noApprovePermission) : dataset.status === 'archived' ? tx(m.blocked.archived) : b.status !== 'draft' ? tx(m.blocked.notDraft) : b.expectationCount === 0 ? tx(m.blocked.noExpectations) : null;
   const approved = props.approvedBaseline;
-  const pinText = (row: BaselineRow): DatasetText => m.pin(row.profilePin.specPinHidden ? tx(m.pinHidden) : row.profilePin.specPin?.revisionId ?? tx(m.pinUnpinned), row.profilePin.ruleSetRevision, row.profilePin.parserVersion, row.profilePin.engineProfileRef);
+  const pinText = (row: BaselineRow): HostText => m.pin(row.profilePin.specPinHidden ? tx(m.pinHidden) : row.profilePin.specPin?.revisionId ?? tx(m.pinUnpinned), row.profilePin.ruleSetRevision, row.profilePin.parserVersion, row.profilePin.engineProfileRef);
   const none = tx(m.none);
   const selfApproved = b.events.some(e => e.selfApproved);
   return <div className="grid min-w-0 grid-cols-3 items-start gap-4 break-keep"><div className="col-span-2 min-w-0 space-y-3"><p className="text-xs text-text-muted">{tx(m.exploreNotLinked)}</p>{ui.table({ title: tx(m.expectations(b.seq)), rows: b.expectations.map(e => ({ ...e, id: e.ruleId })), preferenceKey: 'log-datasets-expectations', columns: [

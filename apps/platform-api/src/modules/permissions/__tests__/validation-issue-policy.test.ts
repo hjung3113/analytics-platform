@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CAPABILITY_META, TOKEN_SCOPE_CAPABILITIES } from '@ap/feature-shared';
+import { CAPABILITY_META, TOKEN_SCOPE_CAPABILITIES, isNotForUserRole } from '@ap/feature-shared';
 import type { Tx } from '../../../db/tx.js';
 import { applyAdminModuleBypass, decideFromRows } from '../check-service.js';
-import { isNotForUserRole, supportedScopeCandidates, validateSupportedScope } from '../supported-scope-policy.js';
+import { supportedScopeCandidates, validateSupportedScope } from '../supported-scope-policy.js';
 
 describe('human validation contribution/link rights', () => {
   it.each(['lifecycle.issue.contribute', 'lifecycle.issue.link'] as const)('%s is a session-only explicit workspace grant for every role', async capability => {

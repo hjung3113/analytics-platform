@@ -4,6 +4,7 @@ import {
   type SavedViewListItem, type SavedViewPatch, type SavedViewStore, type ViewCapabilities, type ViewGroupEntry, type ViewVisibility,
 } from '@ap/contracts';
 import { ROLE_KEY, defaultSavedViewSeed, type Actor, type GroupRecord, type SavedViewSeed } from './saved-view-seed';
+import { searchDirectory } from '../services/people';
 
 // Not the feature `savedViewsSlot` (sidebar list): this is the SDK saved-view port's browser-local simulation of a server ACL (#1011).
 type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -511,10 +512,6 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
       c.tx.groups = c.groups.map((g, i) => (i === index ? next : g));
       return { ok: true, value: groupEntry(next, c.actor) };
     }),
-    searchPeople: async (query, signal) => {
-      const q = query.trim().toLowerCase();
-      if (signal.aborted || !q) return [];
-      return seed.directory.filter(p => p.displayName.toLowerCase().includes(q) || p.affiliation.toLowerCase().includes(q)).map(p => ({ userId: p.userId, displayName: p.displayName, affiliation: p.affiliation }));
-    },
+    searchPeople: async (query, signal) => signal.aborted ? [] : searchDirectory(seed.directory, query),
   };
 }

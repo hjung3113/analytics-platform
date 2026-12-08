@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Attempt, CursorPage, DiscussionComment, Project, ReadState, RequestDetail, RoundDetail, RuleResult, ScreenProps, ValidationIssueDetail, ValidationIssueRow, WriteResult } from '../contracts';
+import type { Attempt, CursorPage, DiscussionComment, Project, ReadState, RequestDetail, RoundDetail, RuleResult, ScreenProps, Presentation, ValidationIssueRow, WriteResult } from '../contracts';
 import { RoundScreen } from '../RoundScreen';
 import { fakeUi } from './presentation';
 
@@ -14,28 +14,31 @@ const request = { id: 'request', roundId: ROUND, state: 'succeeded', attempts: [
 const sha = 'a'.repeat(64);
 const rule: RuleResult = { id: 'rule-result', ruleId: 'SYN-R001', result: 'FAIL', required: true, expected: '종료 이벤트', observed: '종료 이벤트 없음', evidence: [{ fileRef: 'synthetic/sample-01.log', line: 7, fileSha256: sha, hasExcerpt: true }], hasExcerpt: true };
 const round: RoundDetail = { id: ROUND, projectId: 'project', seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: '', specPin: null, sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'synthetic', files: [{ fileRef: 'synthetic/sample-01.log', order: 1, sha256: sha }] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '1', reasons: [], decisions: { approved: { allowed: false, reasons: [] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: {} } };
-const issueRow: ValidationIssueRow = { id: ISSUE, projectId: 'project', firstRoundId: ROUND, title: '합성 관찰 항목', reporterActorId: 'actor', createdAt: '2026-11-07T00:00:00Z', lastActivityAt: '2026-11-07T00:00:00Z', commentCount: 1, occurrenceCount: 1, roundCount: 1 };
-const detail: ValidationIssueDetail = { ...issueRow, body: '합성 설명 본문', expected: null, actual: '합성 실제', repro: null, occurrences: { rows: [{ id: 'occ', roundId: ROUND, attemptId: 'attempt', ruleResultId: 'rule-result', linkerActorId: 'other-actor-id', createdAt: '2026-11-07T00:00:00Z', evidence: [{ fileRef: 'synthetic/sample-01.log', line: 7, fileSha256: sha }] }] } };
+const issueRow: ValidationIssueRow = { id: ISSUE, projectId: 'project', firstRoundId: ROUND, title: '합성 관찰 항목', reporterActorId: 'actor', createdAt: '2026-11-07T00:00:00Z', lastActivityAt: '2026-11-07T00:00:00Z', commentCount: 1, occurrenceCount: 1, roundCount: 1, displayNo: 1, state: 'reported', assigneeActorId: null };
 const comment = (id: string, body: string, author = 'other-actor-id'): DiscussionComment => ({ id, authorActorId: author, body, correctsCommentId: null, createdAt: '2026-11-07T00:00:00Z' });
-const ui = fakeUi();
+
 type Read = unknown;
 /** Marks a read state (status/denied) rather than data; RoundDetail itself has a `status` field. */
 const state = (value: Partial<ReadState<unknown>>) => ({ readState: value });
-type Options = { canContribute?: boolean; canLink?: boolean; reads?: Record<string, (params: Record<string, unknown>) => Read>; answers?: Record<string, (input: Record<string, unknown>) => Promise<WriteResult>> };
+type Options = { /** Labels the host's rule gives (3763i); omitted, the host gives no labels. */ people?: Record<string, string>; source?: boolean; issueDetail?: Presentation['issueDetail'] | null; canContribute?: boolean; canLink?: boolean; reads?: Record<string, (params: Record<string, unknown>) => Read>; answers?: Record<string, (input: Record<string, unknown>) => Promise<WriteResult>> };
 const ok = (data: Record<string, unknown>): WriteResult => ({ outcome: 'ok', data, version: null, fieldErrors: [] });
 const page = <T,>(rows: T[], nextCursor?: string): CursorPage<T> => ({ rows, ...(nextCursor ? { nextCursor } : {}) });
 const base: Record<string, (params: Record<string, unknown>) => Read> = {
   roundDetail: () => round, requests: () => ({ rows: [request], total: 1 }), requestDetail: () => request, ruleResults: () => ({ rows: [rule], total: 1 }),
-  validationIssues: () => page([issueRow]), validationIssueDetail: () => detail, validationIssueThread: () => page([comment('c1', '항목 댓글 하나')]), validationIssueHistory: () => page([]),
+  validationIssues: () => page([issueRow]),
   roundDiscussion: () => page([comment('r1', 'Round 전체 의견')]),
 };
 function setup(options: Options = {}) {
   const calls: { name: string; params: Record<string, unknown> }[] = [];
   const runs: { name: string; input: Record<string, unknown> }[] = [];
+  const asked: (readonly string[])[] = [];
   function Host() {
     const [state, setState] = useState<Record<string, string>>({});
     const props: ScreenProps = {
-      ui, actorId: 'actor', canProject: false, canRound: false, canGate: false, canContribute: options.canContribute ?? false, canLink: options.canLink ?? false, state, setSelection: vi.fn(),
+      ui: fakeUi({
+        ...(options.source === false ? { sourceView: undefined } : {}),
+        issueDetail: options.issueDetail === null ? undefined : options.issueDetail ?? (parts => <section role="dialog" aria-label="합성 관찰 항목"><span>{parts.issueId}</span><button type="button" onClick={parts.onClose}>상세 닫기</button></section>),
+      }), actorId: 'actor', canProject: false, canRound: false, canGate: false, canContribute: options.canContribute ?? false, canLink: options.canLink ?? false, state, setSelection: vi.fn(),
       setState: patch => setState(previous => { const next = { ...previous }; for (const [key, value] of Object.entries(patch)) { if (value === undefined) delete next[key]; else next[key] = value; } return next; }),
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
@@ -44,13 +47,14 @@ function setup(options: Options = {}) {
           const shaped = value && typeof value === 'object' && 'readState' in value ? (value as { readState: Partial<ReadState<T>> }).readState : { status: 'done' as const, data: value as T };
           return { status: 'done', data: null, retry: vi.fn(), ...shaped } as ReadState<T>;
         },
+        ...(options.people ? { useActorLabels: (ids: readonly string[]) => { asked.push(ids); return (id: string) => options.people?.[id] ?? `fallback ${id}`; } } : {}),
         useAction: (name: string) => ({ pending: false, run: (input: Record<string, unknown>) => { runs.push({ name, input }); return options.answers?.[name]?.(input) ?? Promise.resolve(ok({ id: 'new' })); } }),
       },
     };
     return <RoundScreen {...props} project={project} roundId={ROUND} />;
   }
   const view = render(<Host />);
-  return { ...view, refresh: () => view.rerender(<Host />), calls, runs };
+  return { ...view, refresh: () => view.rerender(<Host />), calls, runs, asked };
 }
 afterEach(cleanup);
 const tab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
@@ -162,36 +166,38 @@ it('keeps keyboard focus on the registration action as the loading card becomes 
   expect(loadingButton).not.toBeInTheDocument();
   await waitFor(() => expect(issues.getByRole('button', { name: '항목 등록' })).toHaveFocus());
 });
-it('opens the issue drawer with description, reference-only evidence, its own thread and history', async () => {
-  const t = setup();
-  await userEvent.setup().click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  const drawer = within(screen.getByRole('dialog', { name: '합성 관찰 항목' }));
-  expect(drawer.getByText('합성 설명 본문')).toBeVisible();
-  expect(drawer.getByText('synthetic/sample-01.log:7')).toBeVisible();
-  expect(drawer.getByText('항목 댓글 하나')).toBeVisible();
-  expect(drawer.getByText('정정 이력 없음')).toBeVisible();
-  expect(drawer.queryByText('Round 전체 의견')).toBeNull();
-  expect(t.calls.some(c => c.name === 'excerpt')).toBe(false);
-  expect(drawer.queryByRole('form', { name: '항목 댓글' })).toBeNull();
-});
-it('pages a thread with «더 보기» using the server cursor', async () => {
-  const t = setup({ reads: { validationIssueThread: p => p.cursor === 'c-2' ? page([comment('c2', '두 번째 페이지 댓글')]) : page([comment('c1', '첫 페이지 댓글')], 'c-2') } });
+it.each([true, false])('hands the item UUID, project, focus and close to the host (source view: %s)', async source => {
+  const issueDetail = vi.fn<NonNullable<Presentation['issueDetail']>>(parts => <section role="dialog">
+    <button type="button" onClick={parts.onClose}>상세 닫기</button>
+    {parts.source ? <button type="button" onClick={() => parts.source?.open(1, 7)}>Open evidence</button> : null}
+  </section>);
+  const t = setup({ source, issueDetail });
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  const thread = within(screen.getByRole('list', { name: '항목 댓글' }));
-  await user.click(thread.getByRole('button', { name: '더 보기' }));
-  expect(thread.getByText('첫 페이지 댓글')).toBeVisible();
-  expect(thread.getByText('두 번째 페이지 댓글')).toBeVisible();
-  expect(thread.queryByRole('button', { name: '더 보기' })).toBeNull();
-  expect(t.calls.find(c => c.name === 'validationIssueThread' && c.params.cursor === 'c-2')?.params).toMatchObject({ issueId: ISSUE, limit: 50 });
+  const opener = screen.getByRole('button', { name: '합성 관찰 항목' });
+  await user.click(opener);
+  const parts = issueDetail.mock.lastCall?.[0];
+  expect(parts?.issueId).toBe(ISSUE);
+  expect(parts?.expectedProjectId).toBe('project');
+  expect(parts?.hostRoundId).toBe(ROUND);
+  expect(parts?.returnFocusRef.current === opener).toBe(true);
+  if (source) expect(parts?.source).toMatchObject({ roundId: ROUND, files: round.sampleSet.files });
+  else expect(parts).not.toHaveProperty('source');
+  expect(t.calls.some(c => c.name === 'validationIssueDetail' || c.name === 'excerpt')).toBe(false);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '상세 닫기' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  if (source) {
+    await user.click(opener);
+    await user.click(screen.getByRole('button', { name: 'Open evidence' }));
+    expect(screen.getByText('합성 원본')).toBeVisible();
+  }
 });
-it.each([['denied', state({ status: 'error', denied: true, data: null }), /읽기 권한이 없습니다/], ['hidden', null, /찾을 수 없거나 읽을 수 없습니다/]] as const)('shows no issue body when the detail read is %s', async (_, value, feedback) => {
-  setup({ reads: { validationIssueDetail: () => value } });
-  await userEvent.setup().click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  const drawer = within(screen.getByRole('dialog'));
-  expect(drawer.getByText(feedback)).toBeVisible();
-  expect(drawer.queryByText('합성 설명 본문')).toBeNull();
+it('does not open an item drawer when a host omits the seam', () => {
+  const view = setup({ issueDetail: null });
+  fireEvent.click(screen.getByRole('button', { name: '합성 관찰 항목' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(view.calls.some(call => call.name === 'validationIssueDetail')).toBe(false);
 });
+
 it('keeps Round discussion separate from issue threads and offers no compose action without the capability', () => {
   const t = setup();
   tab('Round 토론');
@@ -202,18 +208,13 @@ it('keeps Round discussion separate from issue threads and offers no compose act
   expect(screen.queryByRole('button', { name: '항목 등록' })).toBeNull();
   expect(t.calls.find(c => c.name === 'roundDiscussion')?.params).toMatchObject({ roundId: ROUND });
 });
-it('puts the comment submit at the end of the character-count row in both thread composers', async () => {
+it('puts the comment submit at the end of the character-count row in the Round discussion composer', () => {
   setup({ canContribute: true });
   tab('Round 토론');
   const roundForm = within(screen.getByRole('form', { name: 'Round 전체 댓글' }));
   const roundCount = roundForm.getByText('0 / 4000자');
   expect(roundCount.parentElement?.lastElementChild).toBe(roundForm.getByRole('button', { name: '댓글 남기기' }));
   expect(roundForm.getByRole('textbox')).toHaveAccessibleDescription('0 / 4000자');
-
-  tab('결과·결함');
-  await userEvent.setup().click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  const issue = within(screen.getByRole('dialog'));
-  expect(issue.getByText('0 / 4000자').parentElement?.lastElementChild).toBe(issue.getByRole('button', { name: '댓글 남기기' }));
 });
 
 it('enforces the comment limit before submit and keeps the draft across tab visits', async () => {
@@ -236,48 +237,6 @@ it('enforces the comment limit before submit and keeps the draft across tab visi
   expect(await screen.findByText('댓글을 남겼습니다.')).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Round 전체 댓글' })).toHaveValue('');
 });
-// #2574 follow-up C1: the required mark is «· 필수» (aria-hidden), and a blank comment is reported on submit.
-it('marks the comment required with «· 필수», reports a blank submit on the box and clears the error on typing', async () => {
-  const t = setup({ canContribute: true });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  const box = screen.getByRole('textbox', { name: '항목 댓글' });
-  expect(document.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('항목 댓글· 필수');
-  expect(box).toHaveAccessibleDescription('0 / 4000자');
-  const submit = screen.getByRole('button', { name: '댓글 남기기' });
-  expect(submit).toBeEnabled();
-  await user.click(submit);
-  expectFieldError(box, '댓글을 입력해 주세요.');
-  expect(box).toHaveFocus();
-  expect(t.runs).toEqual([]);
-  await user.type(box, '합성');
-  expect(box).not.toHaveAttribute('aria-invalid');
-  expect(screen.queryByText('댓글을 입력해 주세요.')).toBeNull();
-});
-it('keeps the draft on a rejected comment and surfaces the server field error', async () => {
-  setup({ canContribute: true, answers: { validationIssueComment: () => Promise.resolve({ outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['body'], code: 'secret_detected' }] }) } });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  await user.type(screen.getByRole('textbox', { name: '항목 댓글' }), '토큰 같은 값');
-  await user.click(screen.getByRole('button', { name: '댓글 남기기' }));
-  expect(await screen.findByText('내용: 비밀 정보로 보이는 값은 저장할 수 없습니다.')).toBeVisible();
-  expect(screen.getByRole('textbox', { name: '항목 댓글' })).toHaveValue('토큰 같은 값');
-});
-it('locks the draft after an unknown answer and resends the same request on retry', async () => {
-  const retry = vi.fn(() => Promise.resolve(ok({ id: 'c9', issueId: ISSUE })));
-  const t = setup({ canContribute: true, answers: { validationIssueComment: () => Promise.resolve({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry }) } });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  await user.type(screen.getByRole('textbox', { name: '항목 댓글' }), '재시도 초안');
-  await user.click(screen.getByRole('button', { name: '댓글 남기기' }));
-  expect(await screen.findByText(/처리 결과를 확인하지 못했습니다/)).toBeVisible();
-  expect(screen.getByRole('textbox', { name: '항목 댓글' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '댓글 남기기' })).toBeDisabled();
-  await user.click(screen.getByRole('button', { name: '같은 요청 다시 확인' }));
-  expect(retry).toHaveBeenCalledTimes(1);
-  expect(t.runs).toHaveLength(1);
-  expect(await screen.findByText('댓글을 남겼습니다.')).toBeVisible();
-});
 it('registers an issue without a rule and opens its thread', async () => {
   const t = setup({ canContribute: true, answers: { validationIssueRegister: () => Promise.resolve(ok({ id: ISSUE })) } });
   const user = userEvent.setup();
@@ -297,7 +256,7 @@ it('registers an issue without a rule and opens its thread', async () => {
   await user.click(form.getByRole('button', { name: '항목 등록' }));
   expect(t.runs).toEqual([{ name: 'validationIssueRegister', input: { projectId: 'project', firstRoundId: ROUND, title: '규칙 밖 관찰', body: '자유 설명' } }]);
   expect(await screen.findByRole('dialog', { name: '합성 관찰 항목' })).toBeVisible();
-  expect(t.calls.some(c => c.name === 'validationIssueDetail' && c.params.issueId === ISSUE)).toBe(true);
+  expect(within(screen.getByRole('dialog')).getByText(ISSUE)).toBeVisible();
 });
 const occurrenceOk = () => Promise.resolve(ok({ id: 'occ-new', issueId: ISSUE, added: true }));
 const evidenceOk = () => Promise.resolve(ok({ id: 'occ-new', issueId: ISSUE, count: 1 }));
@@ -369,54 +328,30 @@ it('reports the finished link after an evidence retry, even when the rule drawer
   expect(evidenceRetry).toHaveBeenCalledTimes(1);
   expect(t.runs.map(r => r.name)).toEqual(['validationIssueLinkOccurrence', 'validationIssueLinkEvidence']);
 });
-it('drops later cursor pages when the first page is answered again after a comment, so the new comment is reachable', async () => {
-  const comments = [comment('c1', '첫 댓글'), comment('c2', '둘째 댓글')];
-  let generation = 1;
-  // Each answer generation is a server snapshot: an old cursor never sees comments written after its first page.
-  const thread = (p: Record<string, unknown>) => {
-    const done = (data: CursorPage<DiscussionComment>) => state({ status: 'done', data, completedAt: generation });
-    if (p.cursor === 'g1-2') return done(page(comments.slice(1, 2)));
-    if (p.cursor === 'g2-2') return done(page(comments.slice(1)));
-    return done(page(comments.slice(0, 1), `g${generation}-2`));
-  };
-  setup({ canContribute: true, reads: { validationIssueThread: thread }, answers: { validationIssueComment: input => { comments.push(comment('c3', String(input.body), 'actor')); generation = 2; return Promise.resolve(ok({ id: 'c3', issueId: ISSUE })); } } });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  const list = () => within(screen.getByRole('list', { name: '항목 댓글' }));
-  await user.click(list().getByRole('button', { name: '더 보기' }));
-  expect(list().getByText('둘째 댓글')).toBeVisible();
-  expect(list().queryByRole('button', { name: '더 보기' })).toBeNull();
-  await user.type(screen.getByRole('textbox', { name: '항목 댓글' }), '셋째 댓글');
-  await user.click(screen.getByRole('button', { name: '댓글 남기기' }));
-  await user.click(await list().findByRole('button', { name: '더 보기' }));
-  expect(list().getByText('셋째 댓글')).toBeVisible();
-  expect(list().getAllByText('둘째 댓글')).toHaveLength(1);
-});
-it('offers a restart from the first page when a later cursor page fails', async () => {
-  let failed = 0;
-  setup({ reads: { validationIssueThread: p => p.cursor === 'c-2' ? (failed += 1, state({ status: 'error', data: null })) : page([comment('c1', '첫 댓글')], 'c-2') } });
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  const list = within(screen.getByRole('list', { name: '항목 댓글' }));
-  await user.click(list.getByRole('button', { name: '더 보기' }));
-  expect(list.getByText(/다음 페이지를 읽지 못했습니다/)).toBeVisible();
-  await user.click(list.getByRole('button', { name: '처음부터 다시 보기' }));
-  expect(list.getByRole('button', { name: '더 보기' })).toBeVisible();
-  expect(list.queryByText(/다음 페이지를 읽지 못했습니다/)).toBeNull();
-  expect(failed).toBeGreaterThan(0);
-});
 it('omits the link section without the link capability', async () => {
   setup({ canContribute: true });
   await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   expect(within(screen.getByRole('dialog')).queryByText('사람 등록 항목 연결')).toBeNull();
 });
 
+it('labels the Round discussion author and the issue table assignee through the host rule, asking with each person\'s id (3763i)', () => {
+  const t = setup({ people: { 'other-actor-id': '김개발', 'assignee-actor': '이담당' }, reads: {
+    validationIssues: () => page([{ ...issueRow, assigneeActorId: 'assignee-actor' }, { ...issueRow, id: 'b', title: '이름 없는 담당 항목', assigneeActorId: 'unnamed-actor' }]),
+    roundDiscussion: () => page([comment('r1', 'Round 전체 의견'), comment('r2', '이름 없는 의견', 'unnamed-actor')]),
+  } });
+  const table = within(screen.getByRole('region', { name: '사람 등록 항목' }));
+  expect(table.getByText('이담당')).toBeVisible();
+  expect(table.getByText('fallback unnamed-actor')).toBeVisible();
+  tab('Round 토론');
+  const list = within(screen.getByRole('list', { name: 'Round 전체 댓글' }));
+  expect(list.getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^김개발 · /);
+  expect(list.getByText('이름 없는 의견').closest('article')).toHaveTextContent(/^fallback unnamed-actor · /);
+  expect(t.asked.flat()).toEqual(expect.arrayContaining(['assignee-actor', 'other-actor-id', 'unnamed-actor']));
+});
 
-it('MEN-50 validates the issue project before displaying its body or composer', async () => {
-  const t = setup({ canContribute: true, reads: { validationIssueDetail: () => ({ ...detail, projectId: 'other-project' }) } });
-  await userEvent.setup().click(screen.getByRole('button', { name: '합성 관찰 항목' }));
-  expect(screen.getByText('이 개발 건에 속한 사람 등록 항목이 아닙니다.')).toBeVisible();
-  expect(screen.queryByText('합성 설명 본문')).toBeNull();
-  expect(screen.queryByRole('form', { name: '항목 댓글' })).toBeNull();
-  expect(t.calls.some(c => c.name === 'validationIssueThread')).toBe(false);
+it('shows the id when the host gives no label rule (the screens keep no fallback text of their own)', () => {
+  setup({ reads: { validationIssues: () => page([{ ...issueRow, assigneeActorId: 'actor' }]) } });
+  expect(within(screen.getByRole('region', { name: '사람 등록 항목' })).getByText('actor')).toBeVisible();
+  tab('Round 토론');
+  expect(within(screen.getByRole('list', { name: 'Round 전체 댓글' })).getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^other-actor-id · /);
 });

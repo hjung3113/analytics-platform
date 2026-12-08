@@ -1,7 +1,7 @@
 import { detailFocusFallback, pageFallbackTarget } from '../state/pageFocus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { SearchX } from 'lucide-react';
-import { Fragment, useContext, useEffect, useId, useState, useInsertionEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useId, useInsertionEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { buildQuery } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
@@ -12,18 +12,9 @@ import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
+import { DrawerRegions, type DetailDrawerRegions } from './DetailRegions';
 
-/** Menus declare content; the SDK owns its width-dependent placement. */
-export interface DetailDrawerRegions {
-  body: ReactNode;
-  properties?: ReactNode;
-  activity?: ReactNode;
-  /**
-   * Narrow-width section navigation. The drawer places it above the scroll root, hides it at the
-   * two-column width, and passes the scroll root that holds every region's anchors.
-   */
-  navigation?: (scrollRoot: RefObject<HTMLElement | null>) => ReactNode;
-}
+export type { DetailDrawerRegions } from './DetailRegions';
 
 export type DetailDrawerTab = { id: string; label: ReactNode } & (
   | { content: ReactNode; regions?: never }
@@ -298,66 +289,18 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     {tabs.length > 0 && (invalidTab && tab !== undefined
       ? <div role="alert" className="grid gap-2 px-5 py-3"><p>{invalidValueSentence(lang, 'value', COMPONENTS_MESSAGES.drawerDetailTabField, tab)}</p><RecoverButton onRecover={onTabRecover ?? (() => onTabChange?.(itemAt(tabs, 0).id))} label={m('drawerClearTabValue')} /></div>
       : onlyTab !== undefined
-      ? onlyTab.regions !== undefined ? <DeclaredRegions regions={onlyTab.regions} /> : <div role="region" tabIndex={0} aria-labelledby={`${id}-t`} className="min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0"><DetailPanelReadingColumn>{onlyTab.content}</DetailPanelReadingColumn></div>
+      ? onlyTab.regions !== undefined ? <DrawerRegions regions={onlyTab.regions} /> : <div role="region" tabIndex={0} aria-labelledby={`${id}-t`} className="min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0"><DetailPanelReadingColumn>{onlyTab.content}</DetailPanelReadingColumn></div>
       : <Tabs value={tab} defaultValue={tab ? undefined : itemAt(tabs, 0).id} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col">
         <TabsList aria-label={m('drawerDetailTabs')} className="mx-5 mt-3 w-auto">
           {tabs.map(tb => <TabsTrigger key={tb.id} value={tb.id}>{tb.label}</TabsTrigger>)}
         </TabsList>
         {tabs.map(tb => (
           // eslint-disable-next-line shadcn/no-restyle -- the aside clips overflow, so the focus ring must sit inside the panel (#914 A1)
-          <TabsContent key={tb.id} value={tb.id} className={tb.regions !== undefined ? 'flex min-h-0 flex-1 flex-col overflow-hidden focus-visible:ring-inset focus-visible:ring-offset-0' : 'min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:ring-inset focus-visible:ring-offset-0'}>{tb.regions !== undefined ? <DeclaredRegions regions={tb.regions} /> : <DetailPanelReadingColumn>{tb.content}</DetailPanelReadingColumn>}</TabsContent>
+          <TabsContent key={tb.id} value={tb.id} className={tb.regions !== undefined ? 'flex min-h-0 flex-1 flex-col overflow-hidden focus-visible:ring-inset focus-visible:ring-offset-0' : 'min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:ring-inset focus-visible:ring-offset-0'}>{tb.regions !== undefined ? <DrawerRegions regions={tb.regions} /> : <DetailPanelReadingColumn>{tb.content}</DetailPanelReadingColumn>}</TabsContent>
         ))}
       </Tabs>)}
     </Fragment>
     {footer !== undefined && <DetailPanelReadingColumn asChild><div className="shrink-0 border-t border-border-subtle px-5 py-3">{footer}</div></DetailPanelReadingColumn>}
     </>}
     </div>;
-}
-
-
-/**
- * Keep DOM/keyboard order body → properties → activity at every width. The main
- * scrollport carries the left track; the properties track sticks inside it and
- * scrolls independently. Size containment supplies its available block size in
- * cqh without geometry observers, reparenting or a second copy of the content.
- */
-function DeclaredNavigation({ render, scrollRoot }: { render: NonNullable<DetailDrawerRegions['navigation']>; scrollRoot: RefObject<HTMLElement | null> }) {
-  const wrapper = useRef<HTMLDivElement>(null);
-  const [generation, setGeneration] = useState(0);
-  // CSS hides this at two columns, but a menu it opened lives in a portal. Remounting closes it.
-  useEffect(() => {
-    const element = wrapper.current;
-    if (!element || typeof ResizeObserver === 'undefined') return;
-    let shown = true;
-    const observer = new ResizeObserver(entries => {
-      const nowShown = (entries[0]?.contentRect.width ?? 0) > 0;
-      if (shown && !nowShown) setGeneration(value => value + 1);
-      shown = nowShown;
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return <div ref={wrapper} data-detail-navigation className="@[60rem]/detail-panel:hidden"><Fragment key={generation}>{render(scrollRoot)}</Fragment></div>;
-}
-
-function DeclaredRegions({ regions }: { regions: DetailDrawerRegions }) {
-  const { t } = useI18n();
-  const hasProperties = regions.properties !== undefined && regions.properties !== null && regions.properties !== false;
-  const hasActivity = regions.activity !== undefined && regions.activity !== null && regions.activity !== false;
-  const scrollRoot = useRef<HTMLDivElement | null>(null);
-  // No token covers size containment or a 100cqh cap: properties use this scrollport's height, not the viewport's.
-  return <>
-    {regions.navigation && <DeclaredNavigation render={regions.navigation} scrollRoot={scrollRoot} />}
-    <div className="min-h-0 flex-1 [container-type:size]">
-    <div ref={scrollRoot} role="region" aria-label={t('detailBodyActivity')} tabIndex={0} data-detail-main-scroll
-      className="h-full scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0">
-      <div data-detail-regions className={cn('grid min-h-full grid-cols-1 content-start', hasProperties && '@[60rem]/detail-panel:grid-cols-[minmax(0,1fr)_18rem] @[60rem]/detail-panel:grid-rows-[auto_1fr]')}>
-        <section aria-label={t('detailBody')} data-detail-region="body" className="min-w-0 px-5 py-3 @[60rem]/detail-panel:col-start-1 @[60rem]/detail-panel:row-start-1">{regions.body}</section>
-        {hasProperties && <section role="region" aria-label={t('detailProperties')} tabIndex={0} data-detail-region="properties"
-          className="min-h-0 min-w-0 px-5 py-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0 @[60rem]/detail-panel:sticky @[60rem]/detail-panel:top-0 @[60rem]/detail-panel:col-start-2 @[60rem]/detail-panel:row-start-1 @[60rem]/detail-panel:row-span-2 @[60rem]/detail-panel:max-h-[100cqh] @[60rem]/detail-panel:self-start scrollbar-panel @[60rem]/detail-panel:overflow-y-auto @[60rem]/detail-panel:overscroll-contain">{regions.properties}</section>}
-        {hasActivity && <section aria-label={t('detailActivity')} data-detail-region="activity" className="min-w-0 px-5 py-3 @[60rem]/detail-panel:col-start-1 @[60rem]/detail-panel:row-start-2">{regions.activity}</section>}
-      </div>
-    </div>
-    </div>
-  </>;
 }

@@ -13,6 +13,8 @@ const APP = path.resolve(__dirname, '../..');
 const REPO_ROOT = path.resolve(APP, '../..');
 const BUILD = 'apps/platform-api/tsconfig.json exclude';
 const TESTS = 'apps/platform-api/tsconfig.platform-tests.json include';
+// The two cases below parse every `src` file with the compiler: about 3 s alone, past vitest's 5 s default on a busy CI runner.
+const WHOLE_SOURCE_SCAN_MS = 30_000;
 
 type Sources = { buildExclude: readonly string[]; testsInclude: readonly string[]; files: ReadonlyMap<string, string> };
 
@@ -157,12 +159,12 @@ describe('image build tsconfig (#3015)', () => {
 
   it('keeps every file importing a manifest-only package out of the image build and in the platform-tests typecheck', () => {
     expect(imageBuildLeaks(sources, packages)).toEqual([]);
-  });
+  }, WHOLE_SOURCE_SCAN_MS);
 
   it('names the file and both tsconfig lists when a test leaves one of them', () => {
     const file = 'src/modules/platform-saved-views/__tests__/panels.test.ts';
     expect(sources.files.has(file)).toBe(true);
     const leaks = imageBuildLeaks({ ...sources, buildExclude: sources.buildExclude.filter(entry => entry !== file) }, packages);
     expect(leaks).toEqual([`${file} imports @ap/contracts/testing/saved-view-panels: list it in ${BUILD} and ${TESTS} (missing: ${BUILD})`]);
-  });
+  }, WHOLE_SOURCE_SCAN_MS);
 });

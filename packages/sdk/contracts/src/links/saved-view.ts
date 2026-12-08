@@ -154,6 +154,9 @@ export type SavedViewStore = {
   searchPeople(query: string, signal: AbortSignal): Promise<readonly GroupMember[]>;
 };
 
+/** People search by free text, in the shape of `SavedViewStore.searchPeople`; the menu platform and the people pickers share it. */
+export type PeopleSearch = SavedViewStore['searchPeople'];
+
 export type ChangeLine = { key: string; before: JsonValue; after: JsonValue; note?: string };
 export type MigrateResult = { ok: true; view: MenuViewDraft; preview: ChangeLine[] } | { ok: false; reason: string };
 

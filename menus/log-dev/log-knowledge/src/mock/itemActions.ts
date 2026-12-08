@@ -175,18 +175,18 @@ const done = (rec: ItemRec, extra: Input = {}) => ({ data: { id: rec.id, itemNo:
 export const itemActionsMock: readonly AnyMockAction[] = [
   defineMockAction(itemCreate, {
     validate: validate('create', ownerStateErrors),
-    handle: ({ input }: { input: Input }) => {
+    handle: ({ input, actor }: { input: Input; actor: string }) => {
       const owner = ownerOfInput(input);
-      const rec = insertItem(owner, contentOf(input), evidenceOf(input.evidence), subjectsOf(itemModelId({ ownerModelId: owner.modelId, ownerSoftwareId: owner.softwareId }), input) ?? []);
+      const rec = insertItem(actor, owner, contentOf(input), evidenceOf(input.evidence), subjectsOf(itemModelId({ ownerModelId: owner.modelId, ownerSoftwareId: owner.softwareId }), input) ?? []);
       latestRevision(rec).relations = relationsForWrite(rec, input.relations) ?? [];
       return done(rec);
     },
   }),
   defineMockAction(itemRevise, {
     version: currentVersion, validate: validate('revise', archivedState),
-    handle: ({ input }: { input: Input }) => {
+    handle: ({ input, actor }: { input: Input; actor: string }) => {
       const before = itemById(input.id)!;
-      const rec = appendRevision(before, contentOf(input), (input.changeNote as string).trim(), evidenceOf(input.evidence), subjectsOf(itemModelId(before), input));
+      const rec = appendRevision(actor, before, contentOf(input), (input.changeNote as string).trim(), evidenceOf(input.evidence), subjectsOf(itemModelId(before), input));
       const relations = relationsForWrite(rec, input.relations);
       if (relations) latestRevision(rec).relations = relations;
       return done(rec, { revisionNo: latestRevision(rec).revisionNo });
@@ -201,7 +201,7 @@ export const itemActionsMock: readonly AnyMockAction[] = [
       const prior = input.dimension === 'verification' ? rec.verificationState : rec.processingState;
       return prior === input.newState ? [err(['newState'], 'unchanged')] : [];
     }),
-    handle: ({ input }: { input: Input }) => done(appendAssessment(itemById(input.id)!, input.dimension as 'verification' | 'processing', input.newState as string, (input.rationale as string).trim())),
+    handle: ({ input, actor }: { input: Input; actor: string }) => done(appendAssessment(actor, itemById(input.id)!, input.dimension as 'verification' | 'processing', input.newState as string, (input.rationale as string).trim())),
   }),
   defineMockAction(itemDerive, {
     validate: validate('derive', input => {
@@ -210,9 +210,9 @@ export const itemActionsMock: readonly AnyMockAction[] = [
         : source.revisions.some(r => r.revisionNo === input.sourceRevisionNo) ? [] : [err(['sourceRevisionNo'], 'not_found')];
       return [...sourceErrors, ...ownerStateErrors(input)];
     }),
-    handle: ({ input }: { input: Input }) => {
+    handle: ({ input, actor }: { input: Input; actor: string }) => {
       const source = itemById(input.sourceItemId)!;
-      const rec = insertItem(ownerOfInput(input), contentOf(input), []);
+      const rec = insertItem(actor, ownerOfInput(input), contentOf(input), []);
       insertDerivedLink(rec.id, source.id, input.sourceRevisionNo as number);
       return done(rec);
     },

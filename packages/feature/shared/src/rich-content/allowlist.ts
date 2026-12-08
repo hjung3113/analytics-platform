@@ -1,25 +1,18 @@
 // PLAN-22 C9 — shared per-surface rich-content allowlist.
 //
-// This module is the single source of truth for which TipTap nodes/marks/attrs
-// each surface accepts. The backend authoritative sanitizer
-// (apps/platform-api/src/lib/rich-content/sanitize.ts, FO ADR-0011) imports these
-// constants directly. FO ADR-0016 forbids src/ui -> @ap/feature-shared imports, so
-// the FE render-time defence-in-depth sanitizer mirrors them locally and pins
-// the mirror with a drift test.
-//
-// Values copied verbatim from the original backend file as of PLAN-22 C9
-// extraction; the backend file now re-exports rather than re-defines.
+// Feature-owned TipTap allowlists for the feature surfaces only. The generic
+// `comment` surface (rules and capabilities) lives in `@ap/contracts`; the server
+// composes both. The UI keeps its render-time mirror under the SDK boundary.
 
 // ── Surface enum ─────────────────────────────────────────────────────────────
 
-export const SHARED_SURFACES = [
+export const FEATURE_SURFACES = [
   'voc-description',
   'reporter-reply',
   'public-update',
   'internal-comment',
-  'comment',
 ] as const;
-export type SharedSurface = (typeof SHARED_SURFACES)[number];
+export type FeatureSurface = (typeof FEATURE_SURFACES)[number];
 
 // ── AttrSchema ───────────────────────────────────────────────────────────────
 
@@ -48,7 +41,7 @@ export interface SharedSurfaceAllowlist {
   maxMarks: number;
 }
 
-export type SharedAllowlists = Readonly<Record<SharedSurface, SharedSurfaceAllowlist>>;
+export type FeatureAllowlists = Readonly<Record<FeatureSurface, SharedSurfaceAllowlist>>;
 
 // ── Surface extension capabilities ──────────────────────────────────────────
 
@@ -68,8 +61,8 @@ export const SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES = [
 export type SharedRichContentExtensionCapability =
   (typeof SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES)[number];
 
-export type SharedSurfaceExtensionCapabilities = Readonly<
-  Record<SharedSurface, readonly SharedRichContentExtensionCapability[]>
+export type FeatureSurfaceExtensionCapabilities = Readonly<
+  Record<FeatureSurface, readonly SharedRichContentExtensionCapability[]>
 >;
 
 // Storage keys, never CSS values. The SDK mirror supplies the token mapping.
@@ -102,7 +95,7 @@ const paletteAttr: AttrSchema = { kind: 'enum', values: RICH_CONTENT_PALETTE, re
 
 // ── Surface definitions ──────────────────────────────────────────────────────
 
-export const SHARED_ALLOWLISTS: SharedAllowlists = {
+export const SHARED_ALLOWLISTS: FeatureAllowlists = {
   'voc-description': {
     nodes: new Set([
       'doc', 'paragraph', 'text', 'bulletList', 'orderedList', 'listItem', 'attachmentRef',
@@ -183,42 +176,13 @@ export const SHARED_ALLOWLISTS: SharedAllowlists = {
     maxNodes: 5000,
     maxMarks: 1000,
   },
-
-  // Formatting of `internal-comment` without `mention` and `attachmentRef` (#3763).
-  'comment': {
-    nodes: new Set([
-      'doc', 'paragraph', 'text',
-      'codeBlock',
-      'bulletList', 'orderedList', 'listItem',
-    ]),
-    leafNodes: new Set<string>(),
-    marks: new Set(['bold', 'italic', 'code', 'link']),
-    nodeAttrs: {
-      codeBlock: {
-        language: { kind: 'string', maxLen: 32, nullable: true, required: false },
-      },
-    },
-    markAttrs: { link: linkMarkAttrs },
-    allowedLinkSchemes: HTTP_ONLY,
-    maxTextBytes: 50 * 1024,
-    maxDepth: 32,
-    maxNodes: 5000,
-    maxMarks: 1000,
-  },
 };
 
-export const SHARED_SURFACE_EXTENSION_CAPABILITIES: SharedSurfaceExtensionCapabilities = {
+export const SHARED_SURFACE_EXTENSION_CAPABILITIES: FeatureSurfaceExtensionCapabilities = {
   'voc-description': ['bold', 'italic', 'underline', 'code', 'list', 'link', 'attachmentRef',
     'heading', 'strike', 'highlight', 'color', 'blockquote', 'horizontalRule',
   'codeBlock', 'taskList', 'table', 'details', 'tableOfContents', 'image'],
   'reporter-reply': ['bold', 'italic', 'link', 'attachmentRef'],
   'public-update': ['bold', 'italic', 'list'],
   'internal-comment': ['bold', 'italic', 'code', 'list', 'link', 'mention', 'attachmentRef'],
-  'comment': ['bold', 'italic', 'code', 'list', 'link'],
 };
-
-export function getExtensionsForSurface(
-  surface: SharedSurface,
-): readonly SharedRichContentExtensionCapability[] {
-  return SHARED_SURFACE_EXTENSION_CAPABILITIES[surface];
-}

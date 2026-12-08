@@ -9,7 +9,7 @@ import type { QueryHistory } from '../query/query-history';
 import type { QueryDraft, QueryMissing } from '../query/query-draft';
 import type { RefreshEpochs } from '../query/refresh-epochs';
 import type { ScopeSelectorRequest } from '../scope/scopeSelectorRequest';
-import type { ContextKey, PageType, ContractError, EquipmentAxisDescriptor, GlobalContext, ModuleScopedId, Pair, Permission, PermissionRequestTarget, PlatformAdapter, QueryHistoryStore, SavedViewStore, ShareSnapshotStore, Session, SessionUser, SpaceDef, SpaceId, Text, MainUsageVia } from '@ap/contracts';
+import type { ContextKey, PageType, ContractError, EquipmentAxisDescriptor, GlobalContext, ModuleScopedId, Pair, Permission, PermissionRequestTarget, PeopleSearch, PlatformAdapter, QueryHistoryStore, SavedViewStore, ShareSnapshotStore, Session, SessionUser, SpaceDef, SpaceId, Text, MainUsageVia } from '@ap/contracts';
 
 export type ScopeState = { scopeId: string | null; status: 'none' | 'validating' | 'valid' | 'forbidden' | 'unknown_scope' | 'error'; validatedFor: Session | null; grantedRooms: string[] };
 export type Recent = { menuId: string; url: string; at: number };
@@ -212,6 +212,11 @@ export type HostPlatform = {
   queryHistoryStore?: QueryHistoryStore;
   /** Host-only (never on `MenuPlatform`, ADR-0076). Not the feature-bridge `savedViewsSlot`, which is a sidebar slot. */
   savedViewStore?: SavedViewStore;
+  /**
+   * People search for menus: the host store's `searchPeople`, one identity per store; `undefined` without a store, and then a
+   * menu offers only the people it already knows.
+   */
+  searchPeople?: PeopleSearch;
   /** Host-only share-snapshot port, when the assembly provides one. */
   shareSnapshotStore?: ShareSnapshotStore;
   /** Whether the main browser address uses the state store (ADR-0180). */
@@ -353,7 +358,7 @@ export type HostPlatform = {
  * What a menu page sees through `usePlatform()` (ADR-0076): the same runtime value as `HostPlatform`, narrowed to the menu contract.
  * A field a menu needs that is missing here moves up from `HostPlatform`; a menu never imports `@ap/kernel/host`.
  */
-export type MenuPlatform = Pick<HostPlatform, 'route' | 'url' | 'pathname' | 'absoluteUrl' | 'location' | 'global' | 'page' | 'pageParam' | 'pageParams' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'returnOrigin' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'session' | 'user' | 'revision' | 'can' | 'canOpen' | 'scope' | 'toast' | 'dismissToast' | 'registry' | 'adapter' | 'favorites' | 'toggleFavorite' | 'accessibleSpaces' | 'spaceEntry' | 'homeTodo'> & {
+export type MenuPlatform = Pick<HostPlatform, 'route' | 'url' | 'pathname' | 'absoluteUrl' | 'location' | 'global' | 'page' | 'pageParam' | 'pageParams' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'returnOrigin' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'session' | 'user' | 'revision' | 'can' | 'canOpen' | 'scope' | 'toast' | 'dismissToast' | 'registry' | 'adapter' | 'favorites' | 'toggleFavorite' | 'accessibleSpaces' | 'spaceEntry' | 'homeTodo' | 'searchPeople'> & {
   /** The host's `navigate` without its host-only `guard` option (#2061). */
   navigate: (url: string, options?: { replace?: boolean; focus?: PageFocus; via?: MainUsageVia; carryProof?: CarryProof }) => boolean;
 };

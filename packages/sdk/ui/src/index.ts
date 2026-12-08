@@ -96,6 +96,7 @@ export { RichContentRenderer, type RichContentRendererProps, type RichContentMod
 export { AttachmentRef, type AttachmentRefAttrs } from './rich-content/extensions/attachmentRef';
 export { Mention, type MentionAttrs } from './rich-content/extensions/mention';
 export { richContentPlainText } from './rich-content/plain-text';
+export { COMMENT_BODY_MAX } from './rich-content/comment-limit';
 export { SeverityIndicator, type SeverityIndicatorProps, type SeverityEnum } from './indicators/SeverityIndicator';
 export { ProgressMeter, type ProgressMeterProps } from './indicators/ProgressMeter';
 export { UserAvatar, type UserAvatarProps, type AvatarUser } from './identity/UserAvatar';

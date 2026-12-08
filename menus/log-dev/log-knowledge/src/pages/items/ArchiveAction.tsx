@@ -8,7 +8,7 @@ import { itemNoLabel } from './itemModel';
 type Item = ItemDetail['item'];
 
 function ArchiveDialog({ item, archive, onClose, onCloseAutoFocus, onChanged }: { item: Item; archive: boolean; onClose: () => void; onCloseAutoFocus: (event: Event) => void; onChanged: () => void }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const { toast } = usePlatform();
   const setArchived = useMenuAction(itemSetArchived);
   const confirm = () => {
@@ -28,7 +28,7 @@ function ArchiveDialog({ item, archive, onClose, onCloseAutoFocus, onChanged }: 
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={setArchived.pending}>{tx(commonMessages.cancel)}</AlertDialogCancel>
+        <AlertDialogCancel disabled={setArchived.pending}>{t('cancel')}</AlertDialogCancel>
         {/* A plain button, not AlertDialogAction: the dialog stays open until the write answers. */}
         <Button type="button" disabled={setArchived.pending} onClick={confirm}>{setArchived.pending ? tx(commonMessages.saving) : archive ? tx(itemMessages.archive) : tx(itemMessages.restore)}</Button>
       </AlertDialogFooter>
