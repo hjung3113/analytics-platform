@@ -6,6 +6,7 @@ export {
   sanitizeTipTap,
   type RichContentError,
   type RichContentErrorCode,
+  type RichContentDocument,
   type RichContentFieldsCode,
   type SanitizeResult,
 } from './sanitize.js';

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { Button, Card, Checkbox, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
 import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
@@ -143,12 +143,12 @@ export function CommentComposer({ controller, slotKey, action, input, label, dis
   const body = draft.body ?? '';
   const id = `comment-${slotKey.replace(/[^a-z0-9]/gi, '-')}`;
   const { errors, handleSubmit, clearError } = useValidatedSubmit<{ body: string }>({
-    validate: values => { const error = textError(values.body, ISSUE_LIMITS.comment, 'commentRequired'); return error ? { body: error } : {}; },
+    validate: values => { const error = textError(values.body, COMMENT_BODY_MAX, 'commentRequired'); return error ? { body: error } : {}; },
     onValid: values => { void controller.submit(slotKey, action, { ...input, body: values.body }); },
   });
   const submit = handleSubmit({ body });
   return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
-    <TextField id={id} label={label} value={body} limit={ISSUE_LIMITS.comment} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }}
+    <TextField id={id} label={label} value={body} limit={COMMENT_BODY_MAX} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }}
       footerAction={<Button type="submit" variant="primary" size="toolbar" className="ml-auto" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button>} />
     <WriteFeedback controller={controller} slotKey={slotKey} />
     {result?.outcome === 'ok' ? <p role="status" className="text-xs text-text-secondary">{tx(discussionText.commentPosted)}</p> : null}

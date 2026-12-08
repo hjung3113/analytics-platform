@@ -1,9 +1,7 @@
 import { z } from 'zod';
-import { richContentPlainText } from '@ap/contract-schemas/rich-content';
+import { COMMENT_BODY_MAX, normalizeCommentDocument, richContentPlainText } from '@ap/contract-schemas/rich-content';
 import { type TipTapDoc, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
-import { HttpError } from '../../../lib/errors.js';
-import { sanitizeRichContentOrThrow } from '../../../lib/rich-content/sanitize-or-throw.js';
-import { unsafeText } from '../../../lib/text-safety.js';
+import { sanitizeTipTap } from '../../../lib/rich-content/sanitize.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
 import { looksSecret } from './result-payload.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
@@ -26,22 +24,16 @@ function prose(max: number, required: boolean, oneLine = false) {
 }
 const id = z.string().uuid();
 const optionalBody = prose(L.body, false).nullish().transform(v => v || null);
-const commentBody = prose(L.comment, true);
+const commentBody = prose(COMMENT_BODY_MAX, true);
 const optionalId = id.nullish().transform(v => v ?? null);
 const comment = { body: commentBody, correctsCommentId: optionalId };
 
-// Walk the bounded, canonical document including marks and attribute values.
-function richCommentFieldCode(value: unknown): 'malformed' | 'secret_detected' | undefined {
-  if (typeof value === 'string') {
-    if (looksSecret(value)) return 'secret_detected';
-    if (unsafeText(value)) return 'malformed';
-    return;
-  }
-  if (!value || typeof value !== 'object') return;
-  for (const child of Object.values(value) as unknown[]) {
-    const code = richCommentFieldCode(child);
-    if (code) return code;
-  }
+// Walk the bounded, canonical document including marks and attribute values. NUL and lone surrogates are already
+// refused by `normalizeCommentDocument`.
+function documentHasSecret(value: unknown): boolean {
+  if (typeof value === 'string') return looksSecret(value);
+  if (!value || typeof value !== 'object') return false;
+  return (Object.values(value) as unknown[]).some(documentHasSecret);
 }
 
 const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent: z.unknown(), correctsCommentId: optionalId }).strict()
@@ -56,28 +48,37 @@ const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent:
       return z.NEVER;
     }
 
-    let doc: TipTapDoc | null = null;
-    if (bodyRichContent !== undefined) {
-      try {
-        doc = sanitizeRichContentOrThrow({ surface: 'comment', doc: bodyRichContent, fieldPath: richPath });
-      } catch (error) {
-        if (!(error instanceof HttpError && error.detail && 'fields' in error.detail)) throw error;
-        for (const field of error.detail.fields) ctx.addIssue({ code: 'custom', path: [...field.path], message: field.code });
+    if (bodyRichContent === undefined) {
+      const parsed = commentBody.safeParse(body);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) ctx.addIssue({ ...issue, path: ['body'] });
         return z.NEVER;
       }
+      return { issueId, body: parsed.data, bodyRichContent: null, correctsCommentId };
     }
 
-    const parsed = commentBody.safeParse(doc ? richContentPlainText(doc) : body);
-    if (!parsed.success) {
-      for (const issue of parsed.error.issues) ctx.addIssue({ ...issue, path: ['body'] });
+    // The SDK comment rule (#3808): the same normalization, plain-text projection and limit as every comment surface.
+    const normalized = normalizeCommentDocument(bodyRichContent);
+    if (!normalized.ok) {
+      ctx.addIssue({ code: 'custom', path: [normalized.field], message: normalized.code });
       return z.NEVER;
     }
-    const code = richCommentFieldCode(doc);
-    if (code) {
-      ctx.addIssue({ code: 'custom', path: richPath, message: code });
+    // A secret split across formatted text nodes shows only in the joined plain text. Check the text before and after
+    // the normalizer drops control characters: `Bearer\r<token>` matches only before (LLC-15). The text before comes
+    // from the sanitized document, never the raw input: the sanitizer drops shapes (a nested non-array `content`) that an
+    // unbounded walk of the raw value would follow.
+    const sanitized = sanitizeTipTap({ surface: 'comment', doc: bodyRichContent });
+    const rawText = sanitized.ok ? richContentPlainText(sanitized.doc) : '';
+    if (looksSecret(rawText) || looksSecret(normalized.body)) {
+      ctx.addIssue({ code: 'custom', path: ['body'], message: 'secret_detected' });
       return z.NEVER;
     }
-    return { issueId, body: parsed.data, bodyRichContent: doc, correctsCommentId };
+    if (documentHasSecret(normalized.bodyRichContent)) {
+      ctx.addIssue({ code: 'custom', path: richPath, message: 'secret_detected' });
+      return z.NEVER;
+    }
+    const doc: TipTapDoc = normalized.bodyRichContent;
+    return { issueId, body: normalized.body, bodyRichContent: doc, correctsCommentId };
   });
 
 export const VALIDATION_ISSUE_FIELDS = ['title', 'body', 'expected', 'actual', 'repro'] as const;
@@ -112,7 +113,7 @@ const schemas = {
   // #1808 H3: legality and required inputs are judged against the current state by the service (domain/validation-issue-states.ts).
   changeState: z.object({
     issueId: id, toState: z.enum(ISSUE_STATES),
-    reason: prose(L.comment, false).nullish().transform(v => v || null),
+    reason: prose(L.reason, false).nullish().transform(v => v || null),
     assigneeActorId: optionalId, basisCommentId: optionalId, occurrenceId: optionalId, duplicateOfIssueId: optionalId,
   }).strict(),
 };
