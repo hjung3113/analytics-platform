@@ -86,3 +86,4 @@ export { MIN_GROUP_WIDTH, MAX_GROUP_LABEL_LENGTH, MAX_VIEW_TABLES, MAX_TABLE_KEY
 export type { StoredColumnGroupItem, StoredColumnGroups, TableViewState } from './links/table-view-state.js';
 
 export { COMMENT_BODY_MAX, normalizeCommentDocument, type CommentDocumentResult } from './rich-content/comment-document.js';
+export type { RichContentDocument } from './rich-content/sanitize.js';

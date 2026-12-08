@@ -1,8 +1,6 @@
 import { z } from 'zod';
-import { richContentPlainText } from '@ap/contract-schemas/rich-content';
+import { COMMENT_BODY_MAX, normalizeCommentDocument } from '@ap/contract-schemas/rich-content';
 import { type TipTapDoc, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
-import { HttpError } from '../../../lib/errors.js';
-import { sanitizeRichContentOrThrow } from '../../../lib/rich-content/sanitize-or-throw.js';
 import { unsafeText } from '../../../lib/text-safety.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
 import { looksSecret } from './result-payload.js';
@@ -26,7 +24,7 @@ function prose(max: number, required: boolean, oneLine = false) {
 }
 const id = z.string().uuid();
 const optionalBody = prose(L.body, false).nullish().transform(v => v || null);
-const commentBody = prose(L.comment, true);
+const commentBody = prose(COMMENT_BODY_MAX, true);
 const optionalId = id.nullish().transform(v => v ?? null);
 const comment = { body: commentBody, correctsCommentId: optionalId };
 
@@ -56,28 +54,33 @@ const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent:
       return z.NEVER;
     }
 
-    let doc: TipTapDoc | null = null;
-    if (bodyRichContent !== undefined) {
-      try {
-        doc = sanitizeRichContentOrThrow({ surface: 'comment', doc: bodyRichContent, fieldPath: richPath });
-      } catch (error) {
-        if (!(error instanceof HttpError && error.detail && 'fields' in error.detail)) throw error;
-        for (const field of error.detail.fields) ctx.addIssue({ code: 'custom', path: [...field.path], message: field.code });
+    if (bodyRichContent === undefined) {
+      const parsed = commentBody.safeParse(body);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) ctx.addIssue({ ...issue, path: ['body'] });
         return z.NEVER;
       }
+      return { issueId, body: parsed.data, bodyRichContent: null, correctsCommentId };
     }
 
-    const parsed = commentBody.safeParse(doc ? richContentPlainText(doc) : body);
-    if (!parsed.success) {
-      for (const issue of parsed.error.issues) ctx.addIssue({ ...issue, path: ['body'] });
+    // The SDK comment rule (#3808): the same normalization, plain-text projection and limit as every comment surface.
+    const normalized = normalizeCommentDocument(bodyRichContent);
+    if (!normalized.ok) {
+      ctx.addIssue({ code: 'custom', path: [normalized.field], message: normalized.code });
       return z.NEVER;
     }
-    const code = richCommentFieldCode(doc);
+    // A secret split across formatted text nodes shows only in the joined plain text.
+    if (looksSecret(normalized.body)) {
+      ctx.addIssue({ code: 'custom', path: ['body'], message: 'secret_detected' });
+      return z.NEVER;
+    }
+    const code = richCommentFieldCode(normalized.bodyRichContent);
     if (code) {
       ctx.addIssue({ code: 'custom', path: richPath, message: code });
       return z.NEVER;
     }
-    return { issueId, body: parsed.data, bodyRichContent: doc, correctsCommentId };
+    const doc: TipTapDoc = normalized.bodyRichContent;
+    return { issueId, body: normalized.body, bodyRichContent: doc, correctsCommentId };
   });
 
 export const VALIDATION_ISSUE_FIELDS = ['title', 'body', 'expected', 'actual', 'repro'] as const;
@@ -112,7 +115,7 @@ const schemas = {
   // #1808 H3: legality and required inputs are judged against the current state by the service (domain/validation-issue-states.ts).
   changeState: z.object({
     issueId: id, toState: z.enum(ISSUE_STATES),
-    reason: prose(L.comment, false).nullish().transform(v => v || null),
+    reason: prose(L.reason, false).nullish().transform(v => v || null),
     assigneeActorId: optionalId, basisCommentId: optionalId, occurrenceId: optionalId, duplicateOfIssueId: optionalId,
   }).strict(),
 };

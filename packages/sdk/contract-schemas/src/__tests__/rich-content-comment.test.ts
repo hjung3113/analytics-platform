@@ -55,6 +55,35 @@ describe('normalizeCommentDocument', () => {
     expect(normalizeCommentDocument(rich('a\uD800b'))).toEqual({ ok: false, field: 'bodyRichContent', code: 'malformed' });
   });
 
+  it('drops control characters other than TAB and LF from the stored document and its text (#3808 Q22)', () => {
+    expect(normalizeCommentDocument(rich(' A\u0007B\u001b[0m\u0085 '))).toEqual({
+      ok: true,
+      body: 'AB[0m',
+      bodyRichContent: rich(' AB[0m '),
+    });
+    expect(normalizeCommentDocument(rich('A\tB'))).toMatchObject({ ok: true, body: 'A\tB' });
+  });
+
+  it('removes a text node left empty by that rule', () => {
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'text', text: '\u0007' },
+      { type: 'text', text: 'x', marks: [{ type: 'bold' }] },
+    ] }] };
+    expect(normalizeCommentDocument(doc)).toEqual({
+      ok: true,
+      body: 'x',
+      bodyRichContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'bold' }] }] }] },
+    });
+  });
+
+  it('requires text other than control characters', () => {
+    expect(normalizeCommentDocument(rich(' \u0007\u001b '))).toEqual({ ok: false, field: 'body', code: 'required' });
+  });
+
+  it('refuses NUL rather than dropping it', () => {
+    expect(normalizeCommentDocument(rich('A\u0000B'))).toEqual({ ok: false, field: 'bodyRichContent', code: 'malformed' });
+  });
+
   it('counts the limit in Unicode code points', () => {
     const limit = '🧪'.repeat(COMMENT_BODY_MAX);
     expect(normalizeCommentDocument(rich(limit))).toMatchObject({ ok: true, body: limit });

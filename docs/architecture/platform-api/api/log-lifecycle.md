@@ -77,7 +77,7 @@ returns `references: []` on comments. `RowReference` contains `attachmentId`, `s
 | Action | Input | Capability | N1 command / audit event |
 | --- | --- | --- | --- |
 | `validationIssueRegister` | `projectId`, `firstRoundId`, `title`, `body`, `expected?`, `actual?`, `repro?` | `lifecycle.issue.contribute` | `create` / `lifecycle.validation_issue.created` |
-| `validationIssueComment` | `issueId`, exactly one of plain `body` or TipTap `bodyRichContent`, `correctsCommentId?`. Rich input uses surface `comment` and stores a derived plain `body`. | contribute | `commentIssue` / `lifecycle.validation_issue.commented` |
+| `validationIssueComment` | `issueId`, exactly one of plain `body` or TipTap `bodyRichContent`, `correctsCommentId?`. Rich input uses surface `comment` and is normalized by `normalizeCommentDocument` (`@ap/contracts`, the rule every comment route and mock shares): control characters other than TAB and LF leave both the stored document and the derived plain `body`. | contribute | `commentIssue` / `lifecycle.validation_issue.commented` |
 | `validationIssueCorrect` | `issueId`, `field` (title/body/expected/actual/repro), `body`, `correctsEventId?` | contribute | `correctField` / `lifecycle.validation_issue.field_corrected` |
 | `validationIssueLinkOccurrence` | `issueId`, `roundId`, `attemptId?`, `ruleResultId?` | `lifecycle.issue.link` | `linkOccurrence` / `lifecycle.validation_issue.occurrence_linked` |
 | `validationIssueLinkEvidence` | `occurrenceId`, `refs: [{ fileRef, line, fileSha256 }]` | link | `linkEvidence` / `lifecycle.validation_issue.evidence_linked` |
@@ -100,7 +100,7 @@ The document and derived text stay in the comment row; the audit detail stays id
 | --- | --- | --- |
 | `bodyRichContent` | `mutually_exclusive` | Both body fields were supplied. |
 | `body` | `required` | Neither body field was supplied, or the plain or derived body is blank after normalization. |
-| `body` | `too_long` | The normalized plain or derived body exceeds 4,000 characters. |
+| `body` | `too_long` | The normalized plain or derived body exceeds `COMMENT_BODY_MAX` (4,000 Unicode code points, line breaks included). |
 | `body` | `secret_detected` | The plain or derived body matches the shared secret rule, including matches across formatted text nodes. |
 | `bodyRichContent` | `secret_detected` | A string in the sanitized document matches the shared secret rule. |
 | `bodyRichContent` | `disallowed_node` | The document has an invalid root or node/mark shape, uses a node or mark forbidden on the comment surface, or exceeds a document limit (node count, mark count, depth or total text bytes). |

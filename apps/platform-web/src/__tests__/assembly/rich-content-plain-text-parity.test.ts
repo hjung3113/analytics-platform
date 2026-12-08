@@ -16,6 +16,8 @@ import { describe, expect, it } from 'vitest';
 const RICH_CONTENT_ROOT = '../../../../../packages/';
 const UI_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/ui/src/rich-content/plain-text.ts`, import.meta.url);
 const CONTRACT_PLAIN_TEXT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/contracts/src/rich-content/plain-text.ts`, import.meta.url);
+const UI_COMMENT_LIMIT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/ui/src/rich-content/comment-limit.ts`, import.meta.url);
+const CONTRACT_COMMENT_LIMIT_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/contracts/src/rich-content/comment-limit.ts`, import.meta.url);
 const UI_FIXTURES_SOURCE = new URL(`${RICH_CONTENT_ROOT}sdk/ui/src/rich-content/fixtures-local.ts`, import.meta.url);
 const FEATURE_FIXTURES_SOURCE = new URL(`${RICH_CONTENT_ROOT}feature/shared/src/rich-content/fixtures.ts`, import.meta.url);
 
@@ -76,5 +78,15 @@ describe('richContentPlainText parity between @ap/ui and @ap/contracts', () => {
       transformTypeScriptSource(CONTRACT_PLAIN_TEXT_SOURCE),
     ]);
     expect(uiCode).toBe(featureCode);
+  });
+
+  it('keeps one comment length limit in both copies (#3808)', async () => {
+    const [uiCode, contractCode] = await Promise.all([
+      transformTypeScriptSource(UI_COMMENT_LIMIT_SOURCE),
+      transformTypeScriptSource(CONTRACT_COMMENT_LIMIT_SOURCE),
+    ]);
+    expect(uiCode).toBe(contractCode);
+    const { COMMENT_BODY_MAX } = await loadTypeScriptSource<{ COMMENT_BODY_MAX: number }>(UI_COMMENT_LIMIT_SOURCE);
+    expect(COMMENT_BODY_MAX).toBe(4000);
   });
 });
