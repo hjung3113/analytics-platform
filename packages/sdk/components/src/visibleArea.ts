@@ -159,40 +159,67 @@ export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElemen
   container.scrollTop += element.getBoundingClientRect().top - top;
 }
 
+/** The presses that mean the user has taken over a scroll area: a scroll follow ends on any of them inside the area. */
+export const USER_SCROLL_INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+
+/** How long a follow keeps writing: a number of retry frames after the first write, or a time from the first frame. */
+export type FollowLimit = { frames: number } | { ms: number };
+
+/**
+ * Puts `element` at `offset` and keeps it there while its content is still growing. The browser clamps `scrollTop` to the scroll room that
+ * exists when it is written, so this writes now and again each frame until the offset holds, `until` has passed, the element has left the
+ * document, or the user takes over: a wheel, touch, key or pointer press inside the element (seen in the capture phase, so a child that stops
+ * the event still counts). `takeOverFrom: 'frame'` listens for that only from the first frame, so the press that started the follow (still
+ * bubbling to the element) does not end it. `onEnd` runs once when the follow ends by itself, for any of those reasons; never after the
+ * returned stop.
+ */
+export function followScrollOffset(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', onEnd }: {
+  until: FollowLimit; takeOverFrom?: 'start' | 'frame'; onEnd?: () => void;
+}): () => void {
+  let frame = 0;
+  let done = false;
+  let listening = false;
+  let framesLeft = 'frames' in until ? until.frames : 0;
+  let started: number | null = null;
+  const stop = () => {
+    done = true;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    if (listening) for (const type of USER_SCROLL_INPUT) element.removeEventListener(type, end, { capture: true });
+  };
+  function end() {
+    if (done) return;
+    stop();
+    onEnd?.();
+  }
+  const listen = () => {
+    listening = true;
+    for (const type of USER_SCROLL_INPUT) element.addEventListener(type, end, { capture: true, passive: true });
+  };
+  const over = (now: number) => ('frames' in until ? framesLeft-- <= 0 : now - (started ??= now) > until.ms);
+  const step = (now: number) => {
+    frame = 0;
+    if (!element.isConnected) return end();
+    if (!listening) listen();
+    if (Math.abs(element.scrollTop - offset) <= 1 || over(now)) return end();
+    element.scrollTop = offset;
+    frame = requestAnimationFrame(step);
+  };
+  element.scrollTop = offset;
+  if (takeOverFrom === 'start') listen();
+  frame = requestAnimationFrame(step);
+  return stop;
+}
+
 /** How many animation frames a scroll restore keeps trying while the page is still shorter than the saved offset. */
 const RESTORE_FRAMES = 12;
 
 /**
- * Puts `container` back at `offset` after a layout change that shrank it (the maximize box). The browser clamps `scrollTop` to the scroll room that
- * exists when it is written, and the dock engine re-fits its rows after the commit, so a short page (collapsed query bar) can clamp the write to 0.
- * Writes now, then retries each frame until the offset holds or `RESTORE_FRAMES` have passed. A wheel, touch, key or pointer press on the container
- * after the first frame (seen in the capture phase, so a child that stops the event still counts) means the user has taken over and ends the retries. Returns a cancel function.
+ * Puts `container` back at `offset` after a layout change that shrank it (the maximize box): the dock engine re-fits its rows after the
+ * commit, so a short page (collapsed query bar) can clamp the first write to 0. A follow of `RESTORE_FRAMES` frames; the key press or click
+ * that triggered the restore (Escape, the restore button) is often still bubbling to the container, so user input counts from the first
+ * frame. Returns a cancel function.
  */
 export function restoreScrollOffset(container: HTMLElement, offset: number): () => void {
-  let frame = 0;
-  let stopped = false;
-  const takeOver = () => stop();
-  const stop = () => {
-    stopped = true;
-    if (frame) cancelAnimationFrame(frame);
-    for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) container.removeEventListener(type, takeOver, { capture: true });
-  };
-  container.scrollTop = offset;
-  let left = RESTORE_FRAMES;
-  let watching = false;
-  const step = () => {
-    frame = 0;
-    if (stopped || !container.isConnected) return stop();
-    if (!watching) {
-      // Attached a frame late on purpose: the key press or click that triggered the restore (Escape, the restore button) is often still bubbling to
-      // the container when this runs, and it must not count as the user taking over.
-      watching = true;
-      for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) container.addEventListener(type, takeOver, { capture: true, passive: true });
-    }
-    if (Math.abs(container.scrollTop - offset) <= 1 || left-- <= 0) return stop();
-    container.scrollTop = offset;
-    frame = requestAnimationFrame(step);
-  };
-  frame = requestAnimationFrame(step);
-  return stop;
+  return followScrollOffset(container, offset, { until: { frames: RESTORE_FRAMES }, takeOverFrom: 'frame' });
 }

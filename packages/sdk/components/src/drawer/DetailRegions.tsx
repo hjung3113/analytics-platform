@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import { useVisibleAreaHeight } from '../visibleArea';
+import { followScrollOffset, useVisibleAreaHeight } from '../visibleArea';
 
 /** Menus declare content; the SDK owns its width-dependent placement. */
 export interface DetailDrawerRegions {
@@ -121,14 +121,13 @@ type Offsets = Record<Area, number>;
 const AREAS: readonly Area[] = ['main', 'properties'];
 /** How long a restore keeps following content that is still growing, such as a region that reads on its own after the detail. */
 const FOLLOW_MS = 1000;
-const USER_INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 
 /**
  * What the keeper does with scroll. `tracking` records the reader's place; `holding` keeps it while the regions read, ignoring the scroll the
  * shrunk stand-in causes (the browser clamps it); `restoring` follows the place back in the areas named in `following` and records only the
  * others, so a clamped step of its own restore never becomes the place. It ends with `stop` (or when every area has ended on its own).
  */
-type Phase = { kind: 'tracking' } | { kind: 'holding' } | { kind: 'restoring'; following: Set<Area>; stop: () => void };
+type Phase = { kind: 'tracking' } | { kind: 'holding' } | { kind: 'restoring'; following: ReadonlyMap<Area, () => void>; stop: () => void };
 
 const propertiesOf = (root: HTMLElement) => root.querySelector<HTMLElement>(':scope > [data-detail-regions] > [data-detail-region="properties"]');
 const areaOf = (root: HTMLElement, area: Area) => (area === 'main' ? root : propertiesOf(root));
@@ -181,54 +180,37 @@ function ReadingScrollKeeper({ scrollRoot, reading }: { scrollRoot: RefObject<HT
       const offset = place.current[area];
       if (element && offset > 0) targets.set(area, { element, offset });
     }
-    const following = new Set(targets.keys());
-    let frame = 0;
-    let started: number | null = null;
+    const following = new Map<Area, () => void>();
     const end = (area: Area) => {
       if (!following.delete(area)) return;
       // The place is the area as left: a later reading pass returns there, not to the target it may never have reached.
       place.current = { ...place.current, [area]: targets.get(area)?.element.scrollTop ?? 0 };
       if (following.size === 0) stop();
     };
-    const onInput = (event: Event) => {
-      for (const [area, { element }] of targets) if (element.contains(event.target as Node)) end(area);
+    /** The content moved focus here: it has chosen what to show, so this area stops following. */
+    const settle = (area: Area) => {
+      following.get(area)?.();
+      end(area);
     };
     const onFocus = (event: FocusEvent) => {
       const target = event.target as Node;
       const properties = targets.get('properties')?.element ?? propertiesOf(root);
       const inOwnProperties = !!properties && properties.contains(target) && scrollsOnItsOwn(properties);
-      if (inOwnProperties) end('properties');
-      else { end('main'); end('properties'); }
+      if (inOwnProperties) settle('properties');
+      else { settle('main'); settle('properties'); }
     };
     const stop = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
+      for (const stopArea of following.values()) stopArea();
       following.clear();
-      for (const type of USER_INPUT) root.removeEventListener(type, onInput, { capture: true });
       root.removeEventListener('focusin', onFocus);
       if (phase.current.kind === 'restoring' && phase.current.stop === stop) phase.current = { kind: 'tracking' };
     };
-    const write = () => {
-      for (const area of following) {
-        const { element, offset } = targets.get(area)!;
-        if (Math.abs(element.scrollTop - offset) <= 1) end(area);
-        else element.scrollTop = offset;
-      }
-    };
-    const step = (now: number) => {
-      frame = 0;
-      if (!root.isConnected) return stop();
-      started ??= now;
-      if (now - started > FOLLOW_MS) return stop();
-      write();
-      if (following.size > 0) frame = requestAnimationFrame(step);
-    };
     phase.current = { kind: 'restoring', following, stop };
-    for (const type of USER_INPUT) root.addEventListener(type, onInput, { capture: true, passive: true });
     root.addEventListener('focusin', onFocus);
-    for (const { element, offset } of targets.values()) element.scrollTop = offset;
+    for (const [area, { element, offset }] of targets) {
+      following.set(area, followScrollOffset(element, offset, { until: { ms: FOLLOW_MS }, onEnd: () => end(area) }));
+    }
     if (following.size === 0) stop();
-    else frame = requestAnimationFrame(step);
   }, [reading, scrollRoot]);
   return null;
 }
