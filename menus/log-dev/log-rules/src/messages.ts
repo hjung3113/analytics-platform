@@ -32,6 +32,7 @@ export const rulesMessages = {
   searchPlaceholder: { ko: 'Rule·이름·요약 검색', en: 'Search Rule, name or summary' },
   ruleSetHistoryOf: (key: string) => ({ ko: `${key} RuleSet 이력`, en: `${key} RuleSet history` }),
   viewDetailOf: (key: string) => ({ ko: `${key} 상세 보기`, en: `View ${key} detail` }),
+  noRuleSets: { ko: '보고된 RuleSet이 없습니다.', en: 'No RuleSets have been reported.' },
   ruleSetLimit: { ko: 'RuleSet 후보는 처음 200개만 표시합니다. 주소의 RuleSet 필터는 유지됩니다.', en: 'Only the first 200 RuleSets are listed. The RuleSet filter in the URL is kept.' },
   catalogTitle: { ko: '규칙 카탈로그', en: 'Rule catalog' },
   clearFilters: { ko: '필터 지우기', en: 'Clear filters' },

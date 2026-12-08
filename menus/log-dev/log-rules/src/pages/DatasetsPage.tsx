@@ -10,14 +10,14 @@ import { isAnswered } from '@ap/contracts';
 
 const m = rulesMessages;
 
-function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> {
+function useRead<T>(name: string, params: Params, enabled = true, emptyText?: string): ReadState<T> {
   const spec = datasetEndpoints[name];
   if (!spec) throw new Error(`Unknown dataset read: ${name}`);
   const query = useMenuQuery(spec, params, enabled);
   const response = query.response;
   const answered = response ? isAnswered(response.outcome) : false;
-  // A refused or failed answer is drawn by the SDK outcome state, so too large, forbidden and failed read differently (#3764).
-  const notice = response && !answered ? <OutcomeView response={response} onRetry={query.refetch}>{() => null}</OutcomeView> : undefined;
+  // The consuming panel opts into an SDK empty notice by supplying its own empty sentence.
+  const notice = response && (!answered || (emptyText && response.outcome === 'empty')) ? <OutcomeView response={response} onRetry={query.refetch} emptyText={emptyText} compact={!!emptyText}>{() => null}</OutcomeView> : undefined;
   return { status: response ? answered ? 'done' : 'error' : 'loading', data: response?.data as T | null, completedAt: query.completedAt, denied: response?.outcome === 'forbidden', notice, retry: query.refetch };
 }
 function useAction(name: string): Action {

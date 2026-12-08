@@ -325,7 +325,7 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     phase = 'forbidden';
     activateTab('결과·결함');
     activateTab('로그 검증 항목');
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     phase = 'saved';
     act(() => button('다시 시도').click());
     await waitFor(() => expect(button('VF-002')).toBeTruthy());

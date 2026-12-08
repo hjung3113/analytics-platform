@@ -570,7 +570,7 @@ describe('MyQueuePage', () => {
     // Timeout on page 2 keeps page 2 cursor and retries page 2
     mode = 'timeout';
     click(button('다음'));
-    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
     expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
     expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2']);
 
@@ -626,7 +626,7 @@ describe('MyQueuePage', () => {
 
     mode = 'failFirst';
     click(button('다음'));
-    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
     expect(document.body.textContent).not.toContain('목록 기준이 바뀌어');
 
     mode = 'ok';

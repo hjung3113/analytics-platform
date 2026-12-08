@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { EmbeddedPane, AuditTimeline, OutcomeView, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, useActorLabels, useMessages, usePlatform, usePlatformQuery, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
 import { defineEndpoint, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, vfText, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { actions, endpoints, isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -18,8 +18,10 @@ const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fr
 
 /** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, activity, Round discussion, titles). */
 const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
+const ROUND_EMPTY_TEXT: Partial<Record<string, Text>> = { rounds: lifecycleMessages.roundsEmpty, vfReviewItems: vfText.noSnapshot };
 function useRead<T>(name: string, params: Params, enabled = true, readKey?: string): ReadState<T> {
   const { pageParam, route } = usePlatform();
+  const { lang } = useI18n();
   const listRead = name === 'models' && route?.menu.id === 'log-models';
   const modelId = listRead ? pageParam('modelId') : null;
   const projected = listRead ? { ...params, filters: [
@@ -46,8 +48,10 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
   const response = gated && (!enabled || !ready || query.status === 'refreshing') ? undefined : query.response;
   const answered = response ? isAnswered(response.outcome) : false;
   const retry = gated ? retryOwn : query.refetch;
-  // A refused or failed answer is drawn by the SDK outcome state, so too large, forbidden and failed read differently (#3764).
-  const notice = response && !answered ? <OutcomeView response={response} onRetry={retry} compact>{() => null}</OutcomeView> : undefined;
+  // The Round header and VF panel also surface answered empty outcomes at their read sites.
+  const emptyText = route?.menu.id === 'log-model-round' ? ROUND_EMPTY_TEXT[name]?.[lang] : undefined;
+  const notice = response && (!answered || (emptyText && response.outcome === 'empty'))
+    ? <OutcomeView response={response} onRetry={retry} emptyText={emptyText} compact>{() => null}</OutcomeView> : undefined;
   return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, retry };
 }
 function useAction(name: string): Action {

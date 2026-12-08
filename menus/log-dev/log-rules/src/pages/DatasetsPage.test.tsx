@@ -228,7 +228,7 @@ describe('MEN-8 dataset menu assertions', () => {
     mount(); const table = await screen.findByRole('table', { name: '테스트 데이터셋 목록' }); fail = true;
     const field = screen.getByRole('searchbox', { name: '데이터셋 검색' }) as HTMLInputElement;
     field.focus(); fireEvent.change(field, { target: { value: '경계' } });
-    expect(await screen.findByText('데이터를 불러오지 못했습니다.')).toBeTruthy();
+    expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
     expect(screen.queryByText('등록된 테스트 데이터셋이 없습니다.')).toBeNull();
     expect(screen.getByRole('searchbox', { name: '데이터셋 검색' })).toBe(field);
     expect(document.activeElement).toBe(field);
@@ -236,7 +236,7 @@ describe('MEN-8 dataset menu assertions', () => {
     expect(within(table).queryAllByRole('cell')).toHaveLength(0);
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
-    await waitFor(() => expect(screen.queryByText('데이터를 불러오지 못했습니다.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('데이터를 불러오지 못했습니다')).toBeNull());
     expect(screen.getByRole('searchbox', { name: '데이터셋 검색' })).toBe(field);
   });
 });

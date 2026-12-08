@@ -1627,7 +1627,7 @@ it('keeps the VF page and offers a retry when the next page times out', async ()
   const panel = () => element('[data-testid="vf-review-items"]');
   await waitFor(() => expect(button('다음', panel()).disabled).toBe(false));
   click(button('다음', panel()));
-  await waitFor(() => expect(document.querySelector('[role="tabpanel"][data-state="active"]')?.textContent).toContain('데이터를 불러오지 못했습니다.'));
+  await waitFor(() => expect(document.querySelector('[role="tabpanel"][data-state="active"]')?.textContent).toContain('조회 시간이 초과되었습니다'));
   expect(button('다시 시도')).toBeTruthy();
   await act(async () => { await settleQueries(); });
   expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page']);
@@ -1675,7 +1675,7 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
     revoked = true;
     activateRoundTab('로그 검증 항목');
     expect(anyDecider()).toBe(false);
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     expect(anyDecider()).toBe(false);
     expect(anyCount()).toBe(false);
     expect(vfTab()?.textContent).toBe('로그 검증 항목');
@@ -1745,7 +1745,7 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
       expect(anyCount()).toBe(false);
       expect(listReads(host)).toHaveLength(before);
       network(true);
-      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
       expect(listReads(host)).toHaveLength(before + 1);
       expect(anyDecider()).toBe(false);
       expect(anyCount()).toBe(false);

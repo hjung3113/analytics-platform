@@ -91,7 +91,7 @@ export type ReadState<T> = {
   completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean;
   /** The failed answer's short code (`cursor_invalid`, `client_timeout`, `http_429`, …); absent unless `status` is `error`. */
   code?: string | undefined;
-  /** The host's SDK notice for a refused or failed answer (too large, forbidden, failed): `ReadView` shows it in place of its own error. */
+  /** The host SDK notice for a refused or failed answer, or for an explicit empty answer when the read declares its own empty sentence. */
   notice?: ReactNode;
   retry(): void;
 };

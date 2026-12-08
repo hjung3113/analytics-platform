@@ -4,11 +4,11 @@ export type Params = Record<string, unknown>;
 export type Page<T> = { rows: T[]; total: number };
 export type Person = { id: string; displayName: string };
 export type ReadState<T> = { status: 'loading' | 'done' | 'error'; data: T | null; completedAt?: number | null; denied?: boolean;
-  /** The host's SDK notice for a refused or failed answer (too large, forbidden, failed): `ReadView` shows it in place of its own error. */
+  /** The host SDK notice for a non-ok answer. Supplying emptyText to useRead also requests a notice for an empty answer. */
   notice?: ReactNode; retry(): void };
 export type WriteResult = { outcome: string; data: Params | null; version: string | null; fieldErrors: readonly { path: readonly string[]; code: string }[]; retry?: () => Promise<WriteResult> };
 export type Action = { pending: boolean; run(input: Params, options?: { expectedVersion?: string }): Promise<WriteResult> };
-export type DatasetApi = { useRead<T>(name: string, params: Params, enabled?: boolean): ReadState<T>; useAction(name: string): Action };
+export type DatasetApi = { useRead<T>(name: string, params: Params, enabled?: boolean, emptyText?: string): ReadState<T>; useAction(name: string): Action };
 export type Column<T> = { id: string; header: string; size?: number; cell(row: T): ReactNode; sortable: false; exportValue?: (row: T) => string | number | boolean | null };
 export type TableParts<T extends { id: string }> = { title: string; rows: T[]; columns: Column<T>[]; pagination?: ReactNode; summary?: ReactNode; search?: ReactNode; pageControls?: ReactNode; loading?: boolean; /** Identity of the list read (search, filters, sort, page): a change drops rows of the previous read. */ filterKey?: string; rowAction?: { label(row: T): string; open(row: T): void }; fill?: boolean; preferenceKey: string };
 export type DrawerParts = { title: ReactNode; body: ReactNode; footer?: ReactNode; requestClose(): void; returnFocusRef?: RefObject<HTMLElement | null> | undefined };
