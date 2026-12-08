@@ -1,6 +1,6 @@
 // Person-attached log evidence files of a validation issue (#3807 b, ADR-0182). The link itself is the Attachments
 // module's (`linkAttachments`, parent kind `validation_issue`); this module owns the issue's record of it.
-import { type SQL, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { validationIssueAttachmentEvents } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
@@ -8,13 +8,6 @@ import { LinkAttachmentsRejected, eraseLinkedAttachment, linkAttachments } from 
 import type { Viewer } from '../../log-knowledge/index.js';
 import { reasonNamesFile } from '../domain/file-delete-reason.js';
 import { invalid, missing } from './validation-issue-write.js';
-
-/**
- * The file's deletion is recorded (a `deleted` event, #3807 h). Such a file is named nowhere (ATT-04: a name can hold
- * personal data), whatever the snapshot: not on its attachment entries, not on a comment's citation of it.
- */
-export const issueFileDeletedSql = (workspaceId: SQL, attachmentId: SQL) => sql`exists (select 1 from log_lifecycle.validation_issue_attachment_event d
-  where d.workspace_id = ${workspaceId} and d.attachment_id = ${attachmentId} and d.action = 'deleted')`;
 
 /**
  * Links the caller's unlinked uploads to the issue and writes one `attached` event per file, all on the caller's

@@ -102,9 +102,11 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue commen
     expect((await act('validationIssueAttachFiles', { issueId, attachmentIds: [id] })).answer?.outcome).toBe('ok');
     return id;
   }
-  /** The admin delete's tombstone (node h writes it later; the fixture role inserts it, as the attachments suite does). */
-  const recordDeletion = (issueId: string, attachmentId: string) =>
-    sql("insert into log_lifecycle.validation_issue_attachment_event (workspace_id, issue_id, attachment_id, action, reason, actor_id) values ($1,$2,$3,'deleted','Synthetic: wrong file',$4)", [WORKSPACE, issueId, attachmentId, admin.id]);
+  /** The admin delete's writes (#3807 h): the archived row with its erase request, then the `deleted` tombstone. */
+  async function recordDeletion(issueId: string, attachmentId: string): Promise<void> {
+    await sql('update voc.voc_attachments set archived_at = now(), erase_requested_at = now() where id = $1', [attachmentId]);
+    await sql("insert into log_lifecycle.validation_issue_attachment_event (workspace_id, issue_id, attachment_id, action, reason, actor_id) values ($1,$2,$3,'deleted','Synthetic: wrong file',$4)", [WORKSPACE, issueId, attachmentId, admin.id]);
+  }
   const textRef = (attachmentId: string, rows: [number, number] = [2, 5], sha256 = H('c')): RowReference =>
     ({ attachmentId, sha256, sheet: null, rowFrom: rows[0], rowTo: rows[1], delimiter: 'tab' });
 

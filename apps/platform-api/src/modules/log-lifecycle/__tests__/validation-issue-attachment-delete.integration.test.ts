@@ -313,6 +313,32 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file d
   });
 
   describe('after the delete', () => {
+    it('treats an archived file as deleted even without a deletion event', async () => {
+      const issueId = await newIssue();
+      const id = await attached(issueId);
+      const reference = { attachmentId: id, sha256: H('c'), sheet: null, rowFrom: 1, rowTo: 1, delimiter: 'none' };
+      const cite = (body: string) => act('validationIssueComment', { issueId, body, references: [reference] }, writer);
+      expect((await cite('Synthetic comment before archive')).answer?.outcome).toBe('ok');
+
+      await db.pool.query('update voc.voc_attachments set archived_at = now(), erase_requested_at = now() where id = $1', [id]);
+      expect(await deletedEvents(id)).toEqual([]);
+
+      const attachmentEntries = (await activity(issueId)).rows.filter(row => row.kind === 'attachment');
+      expect(attachmentEntries).toEqual([
+        expect.objectContaining({ attachmentId: id, action: 'attached', fileName: null }),
+      ]);
+      expect((await download(id)).statusCode).toBe(404);
+      expect(await preview(issueId, id)).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+      const cited = (await activity(issueId, ['comment'])).rows.flatMap(row => row.kind === 'comment' ? row.references : []);
+      expect(cited).toEqual([{ ...reference, deleted: true, fileName: null }]);
+      expect(fieldCodes(await cite('Synthetic comment after archive'))).toEqual(['references.0.attachmentId:not_found']);
+
+      expect(objects.has(keyOf(id))).toBe(true);
+      await purgeUnlinkedAttachments({ pool: db.pool, storage });
+      expect(objects.has(keyOf(id))).toBe(false);
+      expect(await rowOf(id)).toMatchObject({ archived: true, erase_requested: true, bytes_erased: true });
+    });
+
     it('refuses the download and the preview, keeps the tombstone without the name and refuses a new citation', async () => {
       const issueId = await newIssue();
       const id = await attached(issueId);
