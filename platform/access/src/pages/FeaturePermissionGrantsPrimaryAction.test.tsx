@@ -55,7 +55,7 @@ describe('권한 부여 through the bridge', () => {
 describe('create actions through the bridge', () => {
   it.each([
     ['/operations/permission-groups', '권한 그룹 생성'],
-    ['/operations/department-rules', '규칙 추가'],
+    ['/operations/department-rules', '규칙 생성'],
   ] as const)('uses the small page action with a leading plus on %s', async (path, name) => {
     installFetch();
     const { container } = mountAt(path);
