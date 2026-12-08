@@ -1,11 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, ChevronDown, ChevronRight, Users, type LucideIcon } from 'lucide-react';
 import type { MenuView } from '@ap/contracts';
-import { PlatformLink, useI18n, useMessages } from '@ap/kernel';
+import { lookupPeopleNames, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatform, useMyMenus } from '@ap/kernel/host';
 import { Button, cn, navRowVariants, useIsTruncated } from '@ap/ui';
 import { SHELL_MESSAGES } from '../messages';
-import { lookupPeopleNames } from '../saved-view/lookupPeopleNames';
 import { useSavedViewPickWarning } from '../saved-view/useSavedViewPickWarning';
 import { SIDEBAR_GROUP_TITLE } from './SidebarHierarchy';
 

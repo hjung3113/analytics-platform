@@ -1,0 +1,98 @@
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { groupId, PEOPLE_LOOKUP_MAX, type GroupMember, type PlatformAdapter } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, usePeopleNames } from '../../index';
+import { testAdapter, testMenu, testSpace } from '../../testing';
+
+const space = testSpace();
+const menu = testMenu();
+const registry = createRegistry({ spaces: [space], groups: [{ id: groupId('overview'), space: space.id, label: menu.label, icon: menu.icon }], menus: [menu] });
+const person = (userId: string, displayName: string): GroupMember => ({ userId, displayName, affiliation: '' });
+
+let names: ReadonlyMap<string, string> = new Map();
+function Probe({ ids }: { ids: readonly string[] }) {
+  names = usePeopleNames(ids);
+  return null;
+}
+function mount(adapter: PlatformAdapter, ids: readonly string[]) {
+  const ui = (next: readonly string[]) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Probe ids={next} /></PlatformProvider></I18nProvider>;
+  const view = render(ui(ids));
+  return { ...view, setIds: (next: readonly string[]) => view.rerender(ui(next)) };
+}
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+afterEach(() => { cleanup(); names = new Map(); });
+
+it('asks once for a repeated id set, whatever its order or duplicates', async () => {
+  const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+  const { setIds } = mount(testAdapter({ lookupPeople }), ['b', 'a']);
+  await flush();
+  setIds(['a', 'b', 'a']);
+  setIds(['b', 'a']);
+  await flush();
+
+  expect(lookupPeople).toHaveBeenCalledTimes(1);
+  expect(lookupPeople.mock.calls[0]?.[0]).toEqual(['a', 'b']);
+  expect(names).toEqual(new Map([['a', 'Name a'], ['b', 'Name b']]));
+});
+
+it('splits a long id set at the port limit', async () => {
+  const ids = Array.from({ length: PEOPLE_LOOKUP_MAX + 1 }, (_, index) => `person-${String(index).padStart(4, '0')}`);
+  const lookupPeople = vi.fn(async (chunk: readonly string[]) => chunk.map(id => person(id, id)));
+  mount(testAdapter({ lookupPeople }), ids);
+  await flush();
+
+  expect(lookupPeople.mock.calls.map(([chunk]) => chunk)).toEqual([ids.slice(0, PEOPLE_LOOKUP_MAX), ids.slice(PEOPLE_LOOKUP_MAX)]);
+  expect(names.size).toBe(PEOPLE_LOOKUP_MAX + 1);
+});
+
+it('ignores a late answer for ids that changed and aborts its request', async () => {
+  const late = deferred<readonly GroupMember[]>();
+  const signals: AbortSignal[] = [];
+  const lookupPeople = vi.fn((ids: readonly string[], signal?: AbortSignal) => {
+    if (signal) signals.push(signal);
+    return ids.includes('old') ? late.promise : Promise.resolve([person('new', 'New Person')]);
+  });
+  const { setIds } = mount(testAdapter({ lookupPeople }), ['old']);
+  setIds(['new']);
+  await flush();
+  expect(signals[0]?.aborted).toBe(true);
+
+  late.resolve([person('old', 'Old Person')]);
+  await flush();
+
+  expect(names).toEqual(new Map([['new', 'New Person']]));
+});
+
+it('aborts the request on unmount', async () => {
+  const signals: AbortSignal[] = [];
+  const lookupPeople = vi.fn((_ids: readonly string[], signal?: AbortSignal) => {
+    if (signal) signals.push(signal);
+    return new Promise<readonly GroupMember[]>(() => {});
+  });
+  const { unmount } = mount(testAdapter({ lookupPeople }), ['someone']);
+  expect(signals).toHaveLength(1);
+  expect(signals[0]?.aborted).toBe(false);
+
+  unmount();
+
+  expect(signals[0]?.aborted).toBe(true);
+});
+
+it('keeps the names of healthy chunks when another chunk fails', async () => {
+  const unavailable = Array.from({ length: PEOPLE_LOOKUP_MAX }, (_, index) => `a-${String(index).padStart(4, '0')}`);
+  const lookupPeople = vi.fn(async (chunk: readonly string[]) => {
+    if (chunk.includes('a-0000')) throw new Error('Directory unavailable');
+    return [person('visible', 'Visible Person')];
+  });
+  mount(testAdapter({ lookupPeople }), [...unavailable, 'visible']);
+  await flush();
+
+  expect(lookupPeople).toHaveBeenCalledTimes(2);
+  expect(names).toEqual(new Map([['visible', 'Visible Person']]));
+});
