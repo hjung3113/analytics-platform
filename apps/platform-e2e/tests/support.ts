@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 /**
@@ -271,4 +272,63 @@ export async function pickTargetRoom(page: Page, bar: Locator, room: string) {
   if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
   await dialog.getByRole('button', { name: `${room}만 선택`, exact: true }).click();
   await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
+}
+
+/** Keep one image in both Playwright evidence and the capture-page.sh folder convention. */
+export async function captureDepth(page: Page, testInfo: TestInfo, name: string) {
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`Invalid capture name: ${name}`);
+  await page.evaluate(async () => { await document.fonts.ready; });
+  const path = fileURLToPath(new URL(`../../../.review/menu-depths-shots/${name}.png`, import.meta.url));
+  const body = await page.screenshot({ path, animations: 'disabled' });
+  await testInfo.attach(`evidence:${name}`, { body, contentType: 'image/png' });
+}
+
+const interactiveControlWithoutTabindex = [
+  'button', 'a[href]', 'input:not([type="hidden"])', 'select', 'textarea', 'summary', '[contenteditable="true"]',
+  '[role~="button"]', '[role~="link"]', '[role~="textbox"]', '[role~="searchbox"]', '[role~="slider"]',
+  '[role~="spinbutton"]', '[role~="combobox"]', '[role~="checkbox"]', '[role~="radio"]', '[role~="switch"]',
+  '[role~="tab"]', '[role~="menuitem"]', '[role~="menuitemcheckbox"]', '[role~="menuitemradio"]',
+].join(', ');
+const interactiveControl = `${interactiveControlWithoutTabindex}, [tabindex]`;
+/** Chromium roles that take no name from content; a focusable one of these is read by its text. */
+const NAMELESS_ROLES = new Set(['generic', 'paragraph', 'none', 'presentation', 'group', 'note']);
+
+/** Match rendered controls to Chromium's computed accessible names by DOM backend node ID. */
+export async function missingAccessibleNames(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+    const { nodeId: main } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'main' });
+    if (!main) throw new Error('Cannot inspect accessible names without main');
+    const [{ nodeIds }, { nodes }, candidates] = await Promise.all([
+      cdp.send('DOM.querySelectorAll', { nodeId: main, selector: interactiveControl }),
+      cdp.send('Accessibility.queryAXTree', { nodeId: main }),
+      page.locator('main').locator(interactiveControl).evaluateAll((elements, nativeControls) => elements.map(element => {
+        if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('[inert]')) return null;
+        if (element.matches('[tabindex]') && Number(element.getAttribute('tabindex')) < 0
+          && !element.matches(nativeControls)) return null;
+        const path: string[] = [];
+        for (let node: Element | null = element; node && node.localName !== 'main'; node = node.parentElement) {
+          const index = Array.from(node.parentElement?.children ?? []).indexOf(node) + 1;
+          path.unshift(`${node.localName}:nth-child(${index})`);
+        }
+        return { selector: `main > ${path.join(' > ')}`, hasText: !!element.textContent?.trim() };
+      }), interactiveControlWithoutTabindex),
+    ]);
+    if (nodeIds.length !== candidates.length) throw new Error('Controls changed during the accessibility audit');
+    const names = new Map(nodes.map(node => [node.backendDOMNodeId, { name: node.name?.value, role: node.role?.value }]));
+    const missing = await Promise.all(nodeIds.map(async (nodeId, index) => {
+      const candidate = candidates[index];
+      if (!candidate) return null;
+      const { node } = await cdp.send('DOM.describeNode', { nodeId });
+      const ax = names.get(node.backendNodeId);
+      if (typeof ax?.name === 'string' && ax.name.trim()) return null;
+      // A focusable element with no widget role (a text that opens a tooltip) is announced by its visible text; Chromium computes no name for it.
+      if (NAMELESS_ROLES.has(String(ax?.role ?? '')) && candidate.hasText) return null;
+      return candidate.selector;
+    }));
+    return missing.filter(selector => selector !== null);
+  } finally {
+    await cdp.detach();
+  }
 }
