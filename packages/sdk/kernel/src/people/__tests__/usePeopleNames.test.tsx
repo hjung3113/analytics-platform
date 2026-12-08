@@ -2,7 +2,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { groupId, PEOPLE_LOOKUP_MAX, type GroupMember, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePeopleNames } from '../../index';
-import { testAdapter, testMenu, testSpace } from '../../testing';
+import { testAdapter, testMenu, testSession, testSpace } from '../../testing';
 
 const space = testSpace();
 const menu = testMenu();
@@ -95,4 +95,22 @@ it('keeps the names of healthy chunks when another chunk fails', async () => {
 
   expect(lookupPeople).toHaveBeenCalledTimes(2);
   expect(names).toEqual(new Map([['visible', 'Visible Person']]));
+});
+
+it.each(['change notice', 'user change without a notice'] as const)('hides the previous session\'s names after a %s and asks again', async change => {
+  const next = deferred<readonly GroupMember[]>();
+  const lookupPeople = vi.fn(async (ids: readonly string[]) => lookupPeople.mock.calls.length === 1 ? ids.map(id => person(id, `Name ${id}`)) : next.promise);
+  let notify = () => {};
+  let session = testSession([], { user: { id: 'first' } });
+  const adapter = testAdapter({ lookupPeople, session: () => session, subscribe: listener => { notify = listener; return () => {}; } });
+  const { setIds } = mount(adapter, ['a']);
+  await flush();
+  expect(names).toEqual(new Map([['a', 'Name a']]));
+
+  if (change === 'change notice') act(() => notify());
+  else { session = testSession([], { user: { id: 'second' } }); setIds(['a']); }
+  await flush();
+
+  expect(names).toEqual(new Map());
+  expect(lookupPeople).toHaveBeenCalledTimes(2);
 });
