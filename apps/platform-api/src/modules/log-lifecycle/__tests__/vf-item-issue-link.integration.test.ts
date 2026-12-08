@@ -376,4 +376,49 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     await expect(migrate.pool.query('delete from log_lifecycle.vf_item_issue_link where request_id = $1', [f.requestId])).rejects.toThrow(/append-only/);
     expect(await links(f)).toHaveLength(1);
   });
+
+  /** Issue and link audit rows of the fixture: the created event names the project, the link event names the request. */
+  const issueAudits = async (f: Fixture) => (await sql(
+    "select event_type from core.audit_log where event_type like 'lifecycle.validation_issue.%' and (detail->>'projectId' = $1 or detail->>'requestId' = $2)",
+    [f.projectId, f.requestId],
+  )).rows;
+
+  it('refuses a blank or secret-looking title and writes no issue, link or audit row', async () => {
+    const f = await fixture();
+    for (const [title, code] of [['   ', 'required'], ['Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789', 'secret_detected']] as const) {
+      expect(await act('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title })).toMatchObject({
+        outcome: 'invalid', fieldErrors: [{ path: ['title'], code }], data: null,
+      });
+    }
+    expect(await issuesOf(f)).toEqual([]);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+  });
+
+  // LLC-06: the issue, its created audit, the link and the link audit are one transaction, so a failure at the link step
+  // leaves none of them. A scoped trigger forces the failure after the issue row and its audit row were written.
+  it.each([
+    ['the link insert', 'log_lifecycle.vf_item_issue_link', (f: Fixture) => `new.request_id::text = '${f.requestId}'`],
+    ['the link audit', 'core.audit_log', (f: Fixture) => `new.event_type = 'lifecycle.validation_issue.vf_item_linked' and new.detail->>'requestId' = '${f.requestId}'`],
+  ] as const)('rolls back the created issue and its audit when %s fails', async (_step, table, when) => {
+    const f = await fixture();
+    const fn = `log_lifecycle.it3809d_fail_${randomUUID().replace(/-/g, '_')}`;
+    await sql(`create function ${fn}() returns trigger language plpgsql as $$ begin raise exception 'it3809d forced failure'; end $$`);
+    await sql(`create trigger it3809d_fail before insert on ${table} for each row when (${when(f)}) execute function ${fn}()`);
+    try {
+      const res = await post('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title: 'Rolled back' });
+      expect(res.statusCode, res.body).toBeGreaterThanOrEqual(500);
+    } finally {
+      await sql(`drop trigger if exists it3809d_fail on ${table}`);
+      await sql(`drop function if exists ${fn}()`);
+    }
+    expect(await issuesOf(f)).toEqual([]);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+    // Positive pair: with the trigger gone the same create writes all four rows, so the empty result above is the rollback.
+    expect((await act('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title: 'Rolled back' })).outcome).toBe('ok');
+    expect(await issuesOf(f)).toHaveLength(1);
+    expect(await links(f)).toHaveLength(1);
+    expect((await issueAudits(f)).map(r => r.event_type).sort()).toEqual(['lifecycle.validation_issue.created', 'lifecycle.validation_issue.vf_item_linked']);
+  });
 });
