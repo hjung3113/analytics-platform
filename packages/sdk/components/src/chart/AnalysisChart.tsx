@@ -662,7 +662,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           mousedown: ctrlPress.down,
-          click: (params: PlotEvent) => { if (!ctrlPress.tail(params.event?.event)) plotClick(params); },
+          click: (params: PlotEvent) => { if (!ctrlPress.tail()) plotClick(params); },
           contextmenu: (params: PlotEvent) => {
             const event = params.event?.event;
             // Only a press on a chart mark is the chart's: elsewhere the browser keeps its menu.

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
@@ -57,6 +57,14 @@ it('keeps a Ctrl + right click on a Frame point opening the point menu', async (
   expect(await screen.findByRole('menuitem', { name: 'Open' })).toBeInTheDocument();
 });
 
+it('leaves the browser menu to a Ctrl+click off the points of a Frame with point actions, and keeps blocking a right click there', async () => {
+  frame([{ id: 'open', label: 'Open', onSelect: () => {} }]);
+  const plotArea = await screen.findByRole('img');
+  // No engine callback: the press hits no point and bubbles through the plot wrapper.
+  expect(fireEvent.contextMenu(plotArea, { ctrlKey: true, ...PRESS.primary })).toBe(true);
+  expect(fireEvent.contextMenu(plotArea, { ctrlKey: true, ...PRESS.right })).toBe(false);
+});
+
 it('leaves the browser menu alone for a Ctrl+click that hits no chart point', async () => {
   frame();
   await screen.findByRole('img');
@@ -99,14 +107,14 @@ it.each(['primary', 'firefoxPrimary'] as const)('reads macOS Ctrl+click (%s) on 
   expect(right.defaultPrevented).toBe(false);
 });
 
-it('toggles a donut slice once for Safari\'s Ctrl+click pair (contextmenu, then click)', async () => {
+it.each([true, false])('toggles a donut slice once for Safari\'s Ctrl+click pair (contextmenu, then click with ctrlKey %s)', async ctrlKey => {
   render(<I18nProvider><AnalysisChart chartId="donut" title="Donut" unit="ea"
     spec={{ kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 30 }, { id: 'b', label: 'Beta', value: 70 }] }} /></I18nProvider>);
   await screen.findByRole('img');
   const summary = () => screen.getByRole('region', { name: '선택 요약' });
   act(() => plot.onEvents?.mousedown?.(bar(1), {} as never));
   act(() => plot.onEvents?.contextmenu?.(bar(1, macMenuEvent('primary')), {} as never));
-  act(() => plot.onEvents?.click?.(bar(1, { ctrlKey: true, button: 0 }), {} as never));
+  act(() => plot.onEvents?.click?.(bar(1, { ctrlKey, button: 0 }), {} as never));
   expect(summary()).toHaveTextContent('Beta · 1개 선택');
   // The next press (a Windows Ctrl click) toggles again.
   act(() => plot.onEvents?.mousedown?.(bar(1), {} as never));

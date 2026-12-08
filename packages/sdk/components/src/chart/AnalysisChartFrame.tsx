@@ -60,7 +60,7 @@ import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
 import { useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
-import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
+import { addsToSelection, isCtrlPrimaryClick, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { compareRangeTimes, useFrameOutputSuspended, useFrameSelectionOutput } from './useFrameSelectionOutput';
 
 export type ChartSeries = {
@@ -987,7 +987,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       if (dz) rangeActions.setZoom([dz.start, dz.end]);
     },
     mousedown: ctrlPress.down,
-    click: (params: PointEvent) => { if (!ctrlPress.tail(params.event?.event)) pointClick(params); },
+    click: (params: PointEvent) => { if (!ctrlPress.tail()) pointClick(params); },
     dblclick: (params: PointEvent) => {
       if (zoomOnly || brushMode || !canDrill) return;
       const point = eventPoint(params);
@@ -1439,7 +1439,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       // eslint-disable-next-line shadcn/no-inline-styles -- the scroll window is the given height at runtime
       style={rowPitch !== undefined && size !== 'fill' ? { maxHeight: viewportHeight } : size === 'fill' && chrome === 'standard' ? { minHeight: fillFloor } : size === 'fill' && loweredFill ? { minHeight: fillMin } : undefined} role={plotPointControls ? 'group' : undefined} aria-label={plotPointControls ? m('chartPointsGroup') : undefined} tabIndex={plotPointControls && !priorResult ? 0 : -1}
       aria-describedby={gestureHint ? gestureDescriptionId : undefined}
-      onContextMenu={event => { if (hasPointActions) event.preventDefault(); }}
+      // A Ctrl+primary press off the points is not the chart's (macOS Ctrl+click): the browser keeps its menu.
+      onContextMenu={event => { if (hasPointActions && !isCtrlPrimaryClick(event.nativeEvent)) event.preventDefault(); }}
       onKeyDown={event => {
         if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && hasPointActions) {
           event.preventDefault();

@@ -311,9 +311,10 @@ it('exports point clicks, toggles by x, and applies equipment only on an explici
 });
 
 it.each([
-  ['Safari: contextmenu then click', { button: 0, buttons: 1 }, true],
-  ['Chromium: contextmenu only', { button: 0, buttons: 1 }, false],
-  ['Firefox release: primary remapped to button 2', { button: 2, buttons: 1 }, false],
+  ['Safari: contextmenu then click', { button: 0, buttons: 1 }, 'ctrl'],
+  ['Safari, Ctrl released before the button: contextmenu then a plain click', { button: 0, buttons: 1 }, 'plain'],
+  ['Chromium: contextmenu only', { button: 0, buttons: 1 }, null],
+  ['Firefox release: primary remapped to button 2', { button: 2, buttons: 1 }, null],
 ] as const)('writes one add and one undo step for a macOS Ctrl+click (%s)', async (_, press, thenClick) => {
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
   setChart();
@@ -325,7 +326,7 @@ it.each([
   down();
   const menu = new MouseEvent('contextmenu', { ctrlKey: true, ...press, cancelable: true });
   act(() => plot.onEvents?.contextmenu?.({ seriesId: 'a', name: 'b', event: { event: menu } }, {} as never));
-  if (thenClick) pointClick('b', { ctrlKey: true, button: 0 });
+  if (thenClick) pointClick('b', { ctrlKey: thenClick === 'ctrl', button: 0 });
   expect(menu.defaultPrevented).toBe(true);
   expect(search().getAll(setOutput.key)).toEqual(['a', 'b']);
   // A later Ctrl click (Windows) is a new press and selects.

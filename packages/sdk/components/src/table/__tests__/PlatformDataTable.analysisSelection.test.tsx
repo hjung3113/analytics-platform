@@ -91,9 +91,10 @@ it.each([['{Enter}', '{Shift>}{Enter}{/Shift}'], [' ', '{Meta>} {/Meta}'], ['{En
 // macOS sends Ctrl + primary click as a `contextmenu`: button 0 alone (Chromium), button 0 then a Ctrl `click` (Safari),
 // or button 2 with only the primary button pressed (Firefox release). The cell reads it as Ctrl+click, once per press.
 it.each([
-  ['Chromium', { button: 0, buttons: 1 }, false],
-  ['Safari', { button: 0, buttons: 1 }, true],
-  ['Firefox release', { button: 2, buttons: 1 }, false],
+  ['Chromium', { button: 0, buttons: 1 }, null],
+  ['Safari', { button: 0, buttons: 1 }, 'ctrl'],
+  ['Safari, Ctrl released before the button', { button: 0, buttons: 1 }, 'plain'],
+  ['Firefox release', { button: 2, buttons: 1 }, null],
 ] as const)('adds once and opens no menu for a macOS Ctrl+click (%s)', async (_, press, thenClick) => {
   mount();
   await screen.findByText('E-1');
@@ -101,7 +102,7 @@ it.each([
   const target = equipment('E-2');
   fireEvent.mouseDown(target, { ctrlKey: true, ...press });
   expect(fireEvent.contextMenu(target, { ctrlKey: true, ...press })).toBe(false);
-  if (thenClick) fireEvent.click(target, { ctrlKey: true });
+  if (thenClick) fireEvent.click(target, { ctrlKey: thenClick === 'ctrl' });
   expect(selected()).toEqual(['E-1', 'E-2']);
   expect(screen.queryByRole('button', { name: '이 값으로 좁히기' })).toBeNull();
   // The next press (a Windows Ctrl click) toggles again.

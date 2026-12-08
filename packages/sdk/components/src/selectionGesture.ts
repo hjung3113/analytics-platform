@@ -15,9 +15,9 @@ export const isCtrlPrimaryClick = (event?: PointerGesture) => !!event?.ctrlKey &
 
 /**
  * Reads each macOS Ctrl+primary press once. Chromium and Firefox send only the `contextmenu`; Safari follows it with a
- * Ctrl `click` of the same press, which `tail` reports so the selection does not change twice (a set would add, then
- * remove). Each press starts with `down` (the chart's `mousedown` on a mark, a cell's `mousedown`), so a later click is
- * never a tail.
+ * `click` of the same press, which `tail` reports so the selection does not change twice (a set would add, then remove).
+ * That `click` carries the modifiers held at release, so it is matched by press, not by Ctrl. Each press starts with
+ * `down` (the chart's `mousedown` on a mark, a cell's `mousedown`), so a later press's click is never a tail.
  */
 export function useCtrlPrimaryPress() {
   const readFromMenu = useRef(false);
@@ -25,7 +25,11 @@ export function useCtrlPrimaryPress() {
     down: () => { readFromMenu.current = false; },
     /** True when this `contextmenu` is a Ctrl+primary press, read as that press's click. */
     menu: (event?: PointerGesture) => (readFromMenu.current = isCtrlPrimaryClick(event)),
-    /** True when this `click` ends a press already read from its `contextmenu`. */
-    tail: (event?: PointerGesture) => readFromMenu.current && !!event?.ctrlKey,
+    /** True, once, for the `click` that ends a press already read from its `contextmenu`. */
+    tail: () => {
+      const tail = readFromMenu.current;
+      readFromMenu.current = false;
+      return tail;
+    },
   }), []);
 }

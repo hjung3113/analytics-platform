@@ -102,7 +102,7 @@ export function AnalysisSelectionCell({ output, value, enabled, navigate, render
       if (event.target instanceof Element && event.target.closest(control)) return;
       event.stopPropagation();
       event.currentTarget.focus({ preventScroll: true });
-      if (!ctrlPress.tail(event)) choose({ add: addsToSelection(event) });
+      if (!ctrlPress.tail()) choose({ add: addsToSelection(event) });
     },
     onDoubleClick: event => { if (event.target instanceof Element && !event.target.closest(control)) event.stopPropagation(); },
     onContextMenu: event => {
