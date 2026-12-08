@@ -13,6 +13,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest, preHandlerHookHa
 
 import type { Db } from '../../db/client.js';
 import { HttpError, sendError } from '../../lib/errors.js';
+import { multipartParts } from '../../lib/multipart-parts.js';
 import { requireIdempotencyKey } from '../../lib/http-headers.js';
 import { markAuthGuard } from '../../middleware/route-auth.js';
 import type { SessionService } from '../auth/session-service.js';
@@ -104,7 +105,8 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
       let file: { name: string; bytes: Buffer } | null = null;
       let entityType: unknown;
       try {
-        for await (const part of req.parts({ limits: { fileSize: IMPORT_MAX_BYTES, files: 1, fields: 4 } })) {
+        // A body cut off without its closing boundary throws after the last part (#3851): `unreadable`, never a staged file.
+        for await (const part of multipartParts(req, { limits: { fileSize: IMPORT_MAX_BYTES, files: 1, fields: 4 } })) {
           if (part.type === 'file') {
             if (part.fieldname !== 'file' || file) {
               await part.toBuffer();
