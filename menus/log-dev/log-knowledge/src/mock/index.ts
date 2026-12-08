@@ -284,4 +284,4 @@ export { resetImports } from './imports';
 export { resetTopView } from './topview';
 
 export { logKnowledgeWriteSamples } from './write-samples';
-export { stagedImport, specFixture } from './write-samples';
+export { setConformanceDataFiles, stagedImport, specFixture } from './write-samples';

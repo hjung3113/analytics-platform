@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACTORS, createMockAddressStateServer, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
-import { stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
+import { setConformanceDataFiles, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
 import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
@@ -262,6 +262,11 @@ const onboardingBatchDir = join(process.cwd(), '../../packages/eqv/assets/observ
 const onboardingBatch = readFileSync(join(onboardingBatchDir, readdirSync(onboardingBatchDir)[0]!), 'utf8');
 const onboardingUploadId = (await asRole(GRANTED, () => adapter.uploadFile!({ file: new Blob([onboardingBatch], { type: 'application/json' }), name: 'conformance.batch.json', idempotencyKey: crypto.randomUUID() }))).data!.id;
 setConformanceUpload(onboardingUploadId);
+// `itemAttachFiles` (#3808 f) links the admin's own data-file uploads, one fresh file per sample: a linked file is refused.
+const conformanceDataFiles = await asRole('admin', () => Promise.all(Array.from({ length: 40 }, (_, n) => adapter.uploadFile!({
+  file: new Blob([`run,step\n${n},PM\n`]), name: `conformance-${n}.csv`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
+}))));
+setConformanceDataFiles(conformanceDataFiles.map(upload => upload.data!.id));
 
 // The SavedViewStore conformance sample (#1131): the browser-local store judged by the same checks as the real
 // server's. Both actors come from the mock directory of @ap/mock-server so the group share between them is real;

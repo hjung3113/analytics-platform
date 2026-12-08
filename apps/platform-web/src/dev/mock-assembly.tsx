@@ -32,7 +32,7 @@ import { metricsAuditEvents } from '@ap/menu-metrics/mock';
 // Fixture people of menu mocks for the one mock people list (MNU-01) — hand-wired, outside the generator's import regions.
 import { logKnowledgePeople } from '@ap/menu-log-knowledge/mock';
 import { logModelsPeople } from '@ap/menu-log-models/mock';
-export { stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
+export { setConformanceDataFiles, stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
 export { setConformanceUpload } from '@ap/menu-topview-studio/mock';
 import { setTopviewMockSource } from '@ap/menu-topview/mock';
 import { setSampleWindowImport } from '@ap/menu-topview-studio/mock';
