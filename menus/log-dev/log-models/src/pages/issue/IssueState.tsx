@@ -18,6 +18,8 @@ type PickedField = (typeof PICKED_FIELDS)[number];
 type Requirements = ValidationIssueDetail['allowedTransitions'][number]['requirements'];
 /** `VI-<n>`, the display form of `displayNo` (any case); the number must still be a safe integer. */
 const ISSUE_NO = /^VI-([1-9]\d{0,15})$/i;
+/** The server's page maximum of `validationIssues` (`VALIDATION_ISSUE_LIMITS.pageMax`): the VI-n walk reads as few pages as it can. */
+const ISSUE_PAGE_MAX = 100;
 /** Answers after which the Kernel re-reads the change's `invalidates` (`@ap/kernel` query/action.ts), so the detail reloads. */
 const REREAD_OUTCOMES = new Set(['ok', 'conflict', 'unknown']);
 
@@ -152,7 +154,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     restoreFocus.current = false;
     const { activeElement, body } = node.ownerDocument;
     if (activeElement !== body && activeElement !== node.closest('[role="dialog"]')) return;
-    const next = node.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)') ?? node.querySelector<HTMLElement>('button[type="submit"]')
+    const next = node.querySelector<HTMLElement>('button[type="submit"]')
       ?? node.querySelector<HTMLElement>('button[aria-expanded]') ?? node.querySelector<HTMLElement>('[tabindex="-1"]');
     next?.focus();
   }, [hidden]);
@@ -165,7 +167,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     const seen = new Set<string>();
     let cursor: string | undefined;
     do {
-      const answer = await issues.fetch({ projectId: issue.projectId, ...(cursor === undefined ? {} : { cursor }) });
+      const answer = await issues.fetch({ projectId: issue.projectId, limit: ISSUE_PAGE_MAX, ...(cursor === undefined ? {} : { cursor }) });
       if (!isAnswered(answer.outcome)) return { kind: 'error' };
       const page = answer.data as CursorPage<ValidationIssueRow> | null;
       if (!page) return { kind: 'not_found' };
@@ -214,6 +216,6 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
 
   return <div ref={root}>
     <StatusChangeControl key={issue.id} current={{ label: hidden ? '' : tx(ISSUE_STATE_TEXT[issue.state]), tone: STATE_TONE }}
-      targets={targets} onSubmit={submit} />
+      targets={targets} onSubmit={submit} messages={{ conflict: tx(issueText.stateConflict) }} />
   </div>;
 }

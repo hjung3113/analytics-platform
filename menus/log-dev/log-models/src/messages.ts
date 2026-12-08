@@ -82,6 +82,7 @@ export const issueText = {
   sendDenied: { ko: '댓글을 작성할 권한이 없습니다.', en: 'You do not have permission to post comments.' },
   commentPosted: { ko: '댓글을 남겼습니다.', en: 'Comment posted.' },
   sendError: { ko: '댓글을 남기지 못했습니다.', en: 'Could not post the comment.' },
+  stateConflict: { ko: '다른 곳에서 이 항목이 바뀌어 최신 상태를 다시 읽었습니다. 확인한 뒤 다시 보내 주세요.', en: 'This item was changed elsewhere and has been read again. Check it and send again.' },
   stateChangeDenied: { ko: '이 상태로 바꿀 권한이 없습니다.', en: 'You do not have permission to move the item to this state.' },
   currentAssignee: (name: string) => ({ ko: `${name} (현재 담당)`, en: `${name} (current assignee)` }),
   basisComment: { ko: '근거 댓글', en: 'Basis comment' },

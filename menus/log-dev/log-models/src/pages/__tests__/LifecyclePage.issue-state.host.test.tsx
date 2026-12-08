@@ -56,11 +56,15 @@ type Options = {
   /** Answers the next change instead of the fake server's own judgement. */
   respond?: (request: MenuAction) => ActionResponse<unknown> | undefined;
   rows?: () => unknown[];
+  /** The item's assignee before any change. */
+  assignee?: string;
 };
 /** A fake server: the issue's state, version and activity live here, and a change moves them as the real action does. */
 function mount(options: Options = {}) {
   const server = {
-    state: 'reported' as IssueState, version: 0, assignee: null as string | null, activity: [] as IssueActivityEntry[],
+    state: 'reported' as IssueState, version: 0, assignee: (options.assignee ?? null) as string | null, activity: [] as IssueActivityEntry[],
+    /** While set, detail reads wait for it: the test decides when a re-read answers. */
+    detailGate: null as Promise<void> | null,
     actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[],
   };
   const detail = (): ValidationIssueDetail => ({
@@ -78,7 +82,10 @@ function mount(options: Options = {}) {
       if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
       if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
       if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: options.rows?.() ?? [] });
-      if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(p.issueId === ISSUE ? detail() : null);
+      if (q.endpoint === 'logLifecycle.validationIssueDetail') {
+        if (server.detailGate) await server.detailGate;
+        return ok(p.issueId === ISSUE ? detail() : null);
+      }
       if (q.endpoint === 'logLifecycle.validationIssueActivity') {
         const categories = p.categories as string[] | undefined;
         return ok({ rows: server.activity.filter(entry => !categories || categories.includes(entry.kind === 'transition' ? 'history' : entry.kind)) });
@@ -88,6 +95,11 @@ function mount(options: Options = {}) {
     },
     menuAction: async req => {
       server.actions.push(req);
+      if (req.action === 'logLifecycle.validationIssueComment') {
+        const id = `comment-${server.actions.length}`;
+        server.activity.push({ kind: 'comment', id, at: AT, actorId: ID, body: '합성 댓글', bodyRichContent: null, correctsCommentId: null, references: [] });
+        return answer('ok', { data: { id, issueId: ISSUE } });
+      }
       const scripted = options.respond?.(req);
       if (scripted) return scripted;
       if (req.expectedVersion !== String(server.version)) return answer('conflict', { version: String(server.version) });
@@ -142,6 +154,12 @@ function type(input: HTMLInputElement, value: string) {
   });
 }
 const click = (node: HTMLElement) => act(() => node.click());
+function pasteComment(value: string) {
+  const editor = find('[role="textbox"][aria-label="댓글 작성"]');
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? '' : value } });
+  act(() => { editor.dispatchEvent(event); });
+}
 const properties = () => find('[data-detail-region="properties"]');
 /** The control a visible label names (the label may carry a required mark after the name). */
 function field(name: string, parent: ParentNode = properties()): HTMLInputElement {
@@ -149,6 +167,30 @@ function field(name: string, parent: ParentNode = properties()): HTMLInputElemen
   const control = label && document.getElementById(label.htmlFor);
   if (!control) throw new Error(`Missing field ${name}`);
   return control as HTMLInputElement;
+}
+/** Text a person can see in `root`: text nodes under a `[hidden]` element are out of the page and the accessibility tree. */
+function visibleText(root: Element): string {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('[hidden]')) text += node.textContent;
+  return text;
+}
+/**
+ * jsdom has no layout. A browser moves focus off an element whose ancestor becomes `hidden` (the drawer then parks it on
+ * itself), and `focus()` on an element under `hidden` does nothing; this models both. jsdom's `blur()` ignores a disabled
+ * button, which a send leaves disabled, so focus is moved to the drawer directly.
+ */
+function focusFixup() {
+  const blurHidden = () => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !active.closest('[hidden]')) return;
+    active.blur();
+    if (document.activeElement === active) active.closest<HTMLElement>('[role="dialog"]')?.focus();
+  };
+  const observer = new MutationObserver(blurHidden);
+  observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  document.addEventListener('focus', blurHidden, true);
+  return { disconnect: () => { observer.disconnect(); document.removeEventListener('focus', blurHidden, true); } };
 }
 const detailReads = (server: ReturnType<typeof mount>) => server.queries.filter(q => q.endpoint === 'logLifecycle.validationIssueDetail').length;
 
@@ -192,7 +234,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       // Another person moved the item meanwhile: the version is now 1.
       server.version = 1;
       return answer('conflict', { version: '1' });
-    } });
+    }, assignee: OTHER });
     await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
     click(button('상태 변경', properties()));
     choose(radio('조사 중', properties()));
@@ -200,9 +242,23 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     choose(radio('나', properties()));
     type(field('결정 사유'), '충돌 뒤에도 남을 사유');
     const before = detailReads(server);
+    let release!: () => void;
+    server.detailGate = new Promise(done => { release = done; });
     click(button('조사 중', find('form', properties())));
 
-    await waitFor(() => expect(properties().textContent).toContain('다른 사람이 먼저'));
+    // LOG-09: while the re-read is pending, the held control is hidden and nothing of the prior answer shows.
+    await waitFor(() => expect(find('section', properties()).hidden).toBe(true));
+    expect(find('form', properties())).toBeTruthy();
+    expect(find('[tabindex="-1"]', properties()).textContent).toBe('');
+    const shown = visibleText(properties());
+    for (const prior of ['등록', '조사 중', '현재 담당', '사용자 cccccccc']) expect(shown).not.toContain(prior);
+    server.detailGate = null;
+    await act(async () => release());
+
+    await waitFor(() => expect(find('section', properties()).hidden).toBe(false));
+    // The menu's own conflict text: the item was already re-read, so it never asks for a refresh.
+    await waitFor(() => expect(properties().textContent).toContain('다른 곳에서 이 항목이 바뀌어 최신 상태를 다시 읽었습니다. 확인한 뒤 다시 보내 주세요.'));
+    expect(properties().textContent).not.toContain('새로 고친 뒤');
     expect(detailReads(server)).toBeGreaterThan(before);
     expect(field('결정 사유').value).toBe('충돌 뒤에도 남을 사유');
     expect(radio('조사 중', properties()).getAttribute('aria-checked')).toBe('true');
@@ -212,6 +268,63 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     click(button('조사 중', find('form', properties())));
     await waitFor(() => expect(server.actions).toHaveLength(2));
     expect(server.actions[1]).toMatchObject({ expectedVersion: '1', input: { toState: 'investigating', reason: '충돌 뒤에도 남을 사유', assigneeActorId: ID } });
+  });
+
+  it.each([
+    ['conflict', '조사 중', () => answer('conflict', { version: '1' })],
+    ['ok', '상태 변경', undefined],
+  ] as const)('returns focus into the control after the hidden re-read of a %s answer', async (_, focusedName, scripted) => {
+    let first = true;
+    const server = mount({ respond: () => {
+      if (!scripted || !first) return undefined;
+      first = false;
+      server.version = 1;
+      return scripted();
+    } });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    await waitFor(() => expect(radio('나', properties())).toBeTruthy());
+    choose(radio('나', properties()));
+    const submit = button('조사 중', find('form', properties()));
+    act(() => submit.focus());
+    const fixup = focusFixup();
+    // The re-read answers after the control has settled, as on a slow server: the control is still hidden when it settles.
+    let release!: () => void;
+    server.detailGate = new Promise(done => { release = done; });
+    try {
+      click(submit);
+      await waitFor(() => expect(server.actions).toHaveLength(1));
+      await waitFor(() => expect(find('section', properties()).hidden).toBe(true));
+      await act(async () => { await settleQueries(); });
+      // Focus has left the hidden control (the drawer parks it elsewhere) by the time the control settles.
+      expect(properties().contains(document.activeElement)).toBe(false);
+      server.detailGate = null;
+      await act(async () => release());
+      await waitFor(() => {
+        expect(find('section', properties()).hidden).toBe(false);
+        expect(document.activeElement).toBe(button(focusedName, properties()));
+      });
+    } finally { fixup.disconnect(); }
+  });
+
+  it.each([
+    ['without lifecycle:issue-triage', { permissions: [ISSUE_CONTRIBUTE] }],
+    ['with no allowed move', { moves: [] }],
+  ] satisfies [string, Options][])('keeps the normal loading, with no 속성 region, while the detail re-reads %s', async (_, options) => {
+    const server = mount(options);
+    await waitFor(() => expect(properties().textContent).toContain('등록'));
+    let release!: () => void;
+    server.detailGate = new Promise(done => { release = done; });
+    // A comment re-reads the detail as a state change does (both invalidate the item's reads).
+    pasteComment('합성 댓글');
+    click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+    await waitFor(() => expect(server.actions).toHaveLength(1));
+    await waitFor(() => expect(document.querySelector('[role="dialog"] [data-detail-region="body"]')?.textContent).not.toContain('합성 설명'));
+    expect(document.querySelector('[data-detail-region="properties"]')).toBeNull();
+    server.detailGate = null;
+    await act(async () => release());
+    await waitFor(() => expect(properties().textContent).toContain('등록'));
   });
 
   it.each([
@@ -251,7 +364,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     if ('sent' in expected) {
       await waitFor(() => expect(server.actions).toHaveLength(1));
       expect(server.actions[0]).toMatchObject({ input: { toState: 'dismissed', duplicateOfIssueId: expected.sent } });
-      expect(server.queries.some(q => q.endpoint === 'logLifecycle.validationIssues' && q.params.projectId === ID)).toBe(true);
+      expect(server.queries.some(q => q.endpoint === 'logLifecycle.validationIssues' && q.params.projectId === ID && q.params.limit === 100)).toBe(true);
     } else {
       await waitFor(() => expect(properties().textContent).toContain(expected.message));
       expect(server.actions).toHaveLength(0);
@@ -264,6 +377,17 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     await waitFor(() => expect(activity().textContent).toContain('댓글을 작성할 권한이 없습니다.'));
     expect(activity().querySelector('[contenteditable="true"]')).toBeNull();
     expect([...activity().querySelectorAll('button')].map(b => b.textContent?.trim())).not.toContain('댓글 남기기');
+  });
+
+  it('shows the 최근 활동 time of a row whose instant comes as PostgreSQL text, as the server sends it', async () => {
+    mount({ rows: () => [
+      { id: ISSUE, projectId: ID, firstRoundId: ID, title: '서버 시각 항목', reporterActorId: OTHER, createdAt: '2026-11-07 00:40:00.123456+00', lastActivityAt: '2026-11-07 00:45:12.345678+00', commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo: 9, state: 'reported', assigneeActorId: null },
+    ] });
+    const table = () => find('[role="region"][aria-label="사람 등록 항목"]');
+    await waitFor(() => expect(table().textContent).toContain('서버 시각 항목'));
+    const time = find('[data-column="activity"] time, [role="cell"] time', table());
+    expect(time.textContent).not.toBe('—');
+    expect(time.getAttribute('datetime')).toBe('2026-11-07T00:45:12.345678+00:00');
   });
 
   it('shows VI-n, 상태 and 담당 in the Round’s issue table', async () => {

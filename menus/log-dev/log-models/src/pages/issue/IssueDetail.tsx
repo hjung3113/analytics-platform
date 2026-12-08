@@ -37,11 +37,13 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
   });
   const readable = issue && !pages.blocked ? issue : null;
   // The state control outlives the re-read a write causes (a protected read shows nothing while it loads): the last readable
-  // state keeps it mounted, hidden, until the new answer arrives. Any other outcome (denied, hidden, failed) drops it.
+  // state keeps it mounted, hidden, until the new answer arrives (LOG-09). Only a mounted control is held; a viewer without
+  // one sees the normal loading. Any other outcome (denied, hidden, failed) drops it.
   const [held, setHeld] = useState<IssueStateIssue | null>(null);
+  const holdable = readable && triage && readable.allowedTransitions.length > 0 ? readable : null;
   const reloading = !readable && detail.status === 'loading' && held?.id === issueId;
-  if (readable && held !== readable) setHeld(readable);
-  else if (!readable && !reloading && held !== null) setHeld(null);
+  if (holdable && held !== holdable) setHeld(holdable);
+  else if (!holdable && !reloading && held !== null) setHeld(null);
   const stateIssue = readable ?? (reloading ? held : null);
   const firstRound = api.useRead<Round>('roundDetail', { roundId: readable?.firstRoundId }, !!readable && isUuid(readable.firstRoundId), String(epoch));
   const rounds = api.useRead<{ rows: Round[] }>('rounds', { projectId: readable?.projectId }, !!readable && isUuid(readable.projectId), String(epoch));

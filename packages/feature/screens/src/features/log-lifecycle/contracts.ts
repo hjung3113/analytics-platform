@@ -55,7 +55,7 @@ export type OpinionListRow = OpinionSummary & { itemKey: string };
 export type OpinionEvidence = { fileRef: string; line: number; fileSha256: string };
 /** `logLifecycle.opinions` with `itemKey` or `ruleResultId`: the item's history, the only read that carries the note body. */
 export type Opinion = { id: string; itemKey: string; grade: OpinionValue; mark: OpinionValue | null; at: string; ruleResultId: string | null; note: string | null; evidence: OpinionEvidence[]; inputRevision: string | null; producer: string | null; author: { id: string; displayName: string } };
-/** Human validation records (#1808 N2): cursor pages (default 50, max 100), no total; ids only, no display names or status. */
+/** Human validation records (#1808 N2): cursor pages (default 50, max 100), no total; ids only, no display names; list rows carry the current state and assignee id (#1808 H3). */
 export type CursorPage<T> = { rows: T[]; nextCursor?: string };
 /** A human validation issue's state (#1808 H3): the server's state list, which the audit event schema also uses. */
 export type ValidationIssueState = (typeof VALIDATION_ISSUE_STATES)[number];

@@ -1,4 +1,4 @@
-import { isIsoInstant } from '@ap/contracts';
+import { wireInstant } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { formatText, type Lang } from '@ap/kernel';
 import { issueText } from '../../messages';
 
@@ -8,8 +8,5 @@ export function issueActor(id: string, actorId: string, lang: Lang) {
   return formatText(id === actorId ? issueText.self : issueText.otherActor(id), lang);
 }
 
-export function issueInstant(wire: string): string {
-  // PostgreSQL can emit microseconds and a whole-hour UTC offset without minutes.
-  const normalized = wire.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00');
-  return isIsoInstant(wire) ? wire : normalized;
-}
+/** The issue reads send PostgreSQL text instants; one rewrite to ISO, shared with the Round's issue table and discussion. */
+export const issueInstant = wireInstant;
