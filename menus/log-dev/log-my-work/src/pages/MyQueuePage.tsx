@@ -297,14 +297,19 @@ function DeniedNotice() {
     : null;
   const card = { layout: 'card', headingLevel: 2, announceBody: true, lang, category: m('deniedTitle'), exitAction: exit } as const;
   if (!slot) return <PermissionBlockedPanel {...card} state="blocked_not_requestable" description={m('deniedBody')} requestStatus="not-requestable" />;
-  return <AccessRequestEntry slot={slot} emphasis="primary" target={{ kind: 'permission', permission: MY_QUEUE_PERMISSION }}
+  return <AccessRequestEntry kind="link" slot={slot} emphasis="primary" target={{ kind: 'permission', permission: MY_QUEUE_PERMISSION }}
     renderPendingAction={href => href === null ? null : <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>{t('accessRequestViewMine')}</PlatformLink></Button>}>
-    {(state, action) => {
+    {(state, action, request) => {
       const unavailable = state.requestHref === null && !state.pending;
+      // While the read checks or after it failed the card says so; with a form link it asks for the request itself.
+      let description = request.readMessage;
+      if (description === undefined && !state.pending) description = m(typeof state.requestHref === 'string' ? 'deniedRequestBody' : 'deniedBody');
+      let requestStatus: 'none' | 'pending' | 'not-requestable' = 'none';
+      if (unavailable) requestStatus = 'not-requestable';
+      else if (state.pending) requestStatus = 'pending';
       return <PermissionBlockedPanel {...card} state={unavailable ? 'blocked_not_requestable' : 'request_access'}
-        description={state.pending ? undefined : m('deniedBody')} missing={state.missing} requiredRole={state.requiredRole}
-        requestStatus={unavailable ? 'not-requestable' : state.pending ? 'pending' : 'none'}
-        requestAction={unavailable ? null : action} />;
+        description={description} missing={state.missing} requiredRole={state.requiredRole}
+        requestStatus={requestStatus} requestAction={unavailable ? null : action} />;
     }}
   </AccessRequestEntry>;
 }

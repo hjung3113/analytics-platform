@@ -39,13 +39,17 @@ export function scopeRequestTarget(site: string, roomNames: IdSet, grantedRooms:
  * server read says a request is pending. The dialog opens in place (no URL key, no Context change). `children` lets the
  * place word its message by the same state; it gets the action to place. `size="field"` is the quiet button under a field.
  * When the slot supplies a request URL, the action opens that form instead.
+ * `kind="link"` is for a target with no in-place dialog (a menu's own permission, L-03 #3764): the action is only the app's form link,
+ * busy while the read checks and absent when the read failed (retry stays), as the shell's menu denial card does; no dialog renders.
  * When the entry leaves while it, or its open dialog (portaled, so outside the entry's DOM), holds focus (the grant arrived and
  * the gate closed), focus goes to the main landmark (06 §26), after the dialog's own deferred close autofocus. When the dialog
  * closes and the opener has been replaced by the pending state, focus goes to the surviving status action.
  */
-export function AccessRequestEntry({ slot, target, size = 'action', label, emphasis, exactTarget, renderPendingAction, children }: {
+export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'action', label, emphasis, exactTarget, renderPendingAction, children }: {
   slot: AccessRequestSlot;
   target: PermissionRequestTarget;
+  /** `dialog` (default) opens the slot's dialog in place; `link` only follows the slot's form link. */
+  kind?: 'dialog' | 'link';
   size?: 'action' | 'field';
   emphasis?: 'primary';
   exactTarget?: boolean;
@@ -53,7 +57,7 @@ export function AccessRequestEntry({ slot, target, size = 'action', label, empha
   label?: string;
   /** Replaces the pending badge and link when the containing card presents the status itself. */
   renderPendingAction?: (statusHref: string | null) => ReactNode;
-  children?: (state: AccessRequestState, action: ReactNode) => ReactNode;
+  children?: (state: AccessRequestState, action: ReactNode, request: AccessRequestEntryRead) => ReactNode;
 }) {
   const { url } = useHostPlatform();
   const [open, setOpen] = useState(false);
@@ -90,11 +94,14 @@ export function AccessRequestEntry({ slot, target, size = 'action', label, empha
   }, []);
   const { Pending, Dialog } = slot;
   return <>
-    <Pending target={target}>{state => <EntryView key={JSON.stringify(target)} state={state} size={size} label={label} emphasis={emphasis} holder={holder} anchor={anchor}
+    <Pending target={target}>{state => <EntryView key={JSON.stringify(target)} state={state} kind={kind} size={size} label={label} emphasis={emphasis} holder={holder} anchor={anchor}
       onRequest={() => changeOpen(true)} renderPendingAction={renderPendingAction}>{children}</EntryView>}</Pending>
-    <span ref={anchor} className="contents" onFocus={() => { dialogFocus.current = true; }} onBlur={() => { dialogFocus.current = false; }}><Dialog exactTarget={exactTarget} target={target} returnTo={url} open={open} onOpenChange={changeOpen} /></span>
+    <span ref={anchor} className="contents" onFocus={() => { dialogFocus.current = true; }} onBlur={() => { dialogFocus.current = false; }}>{kind === 'dialog' && <Dialog exactTarget={exactTarget} target={target} returnTo={url} open={open} onOpenChange={changeOpen} />}</span>
   </>;
 }
+
+/** What a place needs to word its message by the read: the sentence while the read checks or after it failed. */
+export type AccessRequestEntryRead = { readMessage: string | undefined };
 
 const isFocusLost = () => document.activeElement === null || document.activeElement === document.body;
 // After the dialog's own close autofocus, which Radix schedules in a timer from its unmount.
@@ -113,8 +120,9 @@ export function accessRequestBody(t: ReturnType<typeof useI18n>['t'], state: Acc
  * 「다시 시도」 beside the request button, which still works (the server answers a repeated request, #1907). While a retry runs the error layout
  * stays and the pressed button is busy, so focus is not lost when the state flips to checking and back.
  */
-function EntryView({ state, size, label, emphasis, holder, anchor, onRequest, renderPendingAction, children }: {
+function EntryView({ state, kind, size, label, emphasis, holder, anchor, onRequest, renderPendingAction, children }: {
   state: AccessRequestState;
+  kind: 'dialog' | 'link';
   size: 'action' | 'field';
   label: string | undefined;
   emphasis: 'primary' | undefined;
@@ -122,16 +130,17 @@ function EntryView({ state, size, label, emphasis, holder, anchor, onRequest, re
   anchor: RefObject<HTMLSpanElement | null>;
   onRequest: () => void;
   renderPendingAction: ((statusHref: string | null) => ReactNode) | undefined;
-  children: ((state: AccessRequestState, action: ReactNode) => ReactNode) | undefined;
+  children: ((state: AccessRequestState, action: ReactNode, request: AccessRequestEntryRead) => ReactNode) | undefined;
 }) {
   const { lang, t } = useI18n();
-  const request = useAccessRequestState(state, { lang, kind: 'dialog', container: holder, fallback: anchor });
+  const request = useAccessRequestState(state, { lang, kind, container: holder, fallback: anchor });
   const { shown, phase, checking } = request;
   const buttonSize = size === 'field' ? 'toolbar' : 'sm';
   const actionVariant = emphasis === 'primary' ? 'default' : 'secondary';
   const variant = size === 'field' ? 'ghost' : actionVariant;
   const requestHref = checking ? undefined : request.href;
-  const button = requestHref
+  // A link entry has nothing to open in place: no form link and no read in progress → no request control.
+  const button = !requestHref && kind === 'link' && !checking ? null : requestHref
     ? <Button asChild size={buttonSize} variant={variant}><PlatformLink href={requestHref} aria-label={label}>{request.label}</PlatformLink></Button>
     : <Button type="button" size={buttonSize} variant={variant} aria-label={label} {...request.busyProps}
       onClick={checking ? request.busyProps.onClick : onRequest}>
@@ -154,5 +163,5 @@ function EntryView({ state, size, label, emphasis, holder, anchor, onRequest, re
       </Button>}
       {!request.unavailable && button}
     </span>}</span>;
-  return <>{children ? children(shown, action) : action}</>;
+  return <>{children ? children(shown, action, { readMessage: request.readMessage }) : action}</>;
 }

@@ -9,7 +9,7 @@ import { Dialog as UiDialog, DialogContent, DialogDescription, DialogTitle } fro
 import { PlatformPage } from '../../archetypes/PlatformPage';
 import { QueryView } from '../../StateView';
 import { useRegisterContextEditorFocus } from '../../filters/QueryBarStatus';
-import { scopeRequestTarget, useAccessRequestSlot } from '../AccessRequestEntry';
+import { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot } from '../AccessRequestEntry';
 
 // Synthetic site and room names only (ADR-0151).
 const registry = createRegistry({
@@ -90,6 +90,49 @@ describe('useAccessRequestSlot: the app request slot for a menu', () => {
   it('returns null when the app injects no slot', () => {
     renderProbe(requestable());
     expect(seen).toBeNull();
+  });
+});
+
+// L-03 (#3764): a permission target has no in-place dialog; the entry follows the app's form link like the shell's menu denial card.
+describe('AccessRequestEntry kind="link"', () => {
+  const permissionTarget: PermissionRequestTarget = { kind: 'permission', permission: 'platform:view' };
+  const linkSlot = (state: AccessRequestState): AccessRequestSlot => ({
+    Pending: ({ children }) => <>{children(state)}</>,
+    Dialog: ({ open, target, returnTo }) => { if (open) dialogs.push({ target, returnTo }); return null; },
+  });
+  const messages: (string | undefined)[] = [];
+  const renderEntry = (state: AccessRequestState) => render(<I18nProvider><PlatformProvider adapter={adapterFor(testSession(['platform:view']), forbiddenCheck)} registry={registry}>
+    <AccessRequestEntry kind="link" slot={linkSlot(state)} target={permissionTarget}>
+      {(_shown, action, request) => { messages.push(request.readMessage); return <div data-testid="card">{action}</div>; }}
+    </AccessRequestEntry>
+  </PlatformProvider></I18nProvider>);
+  beforeEach(() => { messages.length = 0; });
+
+  it('offers the app form link and never opens a dialog', () => {
+    renderEntry({ pending: false, statusHref: null, requestHref: '/permission-requests?v=1&capability=x' });
+    expect(within(screen.getByTestId('card')).getByRole('link', { name: '권한 요청' })).toHaveAttribute('href', '/permission-requests?v=1&capability=x');
+    expect(within(screen.getByTestId('card')).queryByRole('button')).toBeNull();
+    expect(messages.at(-1)).toBeUndefined();
+  });
+
+  it('keeps a busy, inert request in place and says so while the read is checking', () => {
+    renderEntry({ pending: null, statusHref: null, read: 'checking' });
+    const busy = within(screen.getByTestId('card')).getByRole('button', { name: '권한 요청' });
+    expect(busy).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(busy);
+    expect(dialogs).toEqual([]);
+    expect(messages.at(-1)).toBe('요청 상태를 확인하는 중입니다.');
+  });
+
+  it('offers retry and no request when the read failed, and says why', () => {
+    const retry = vi.fn();
+    renderEntry({ pending: null, statusHref: null, read: 'error', retry });
+    const card = within(screen.getByTestId('card'));
+    expect(card.queryByRole('button', { name: '권한 요청' })).toBeNull();
+    expect(card.queryByRole('link')).toBeNull();
+    fireEvent.click(card.getByRole('button', { name: '다시 시도' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(messages.at(-1)).toBe('요청 상태를 확인하지 못했습니다.');
   });
 });
 

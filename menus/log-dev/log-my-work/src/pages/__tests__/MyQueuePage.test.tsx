@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu, Inbox } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, type AccessRequestSlot, type MenuEntry } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, type AccessRequestSlot, type AccessRequestState, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import {
@@ -486,19 +486,37 @@ describe('MyQueuePage', () => {
     expect(document.body.textContent).not.toContain('다시 시도');
   });
 
-  // L-03 (#3764): the denial offers what the shell's menu denial offers — a request for this menu (the app fills the declared decide
-  // capability) that returns here.
-  it('offers a request for this menu that carries this screen address when the app has a request slot', async () => {
-    const opened: { target: unknown; returnTo: string }[] = [];
-    const accessRequest: AccessRequestSlot = {
-      Pending: ({ children }) => <>{children({ pending: false, statusHref: null })}</>,
-      Dialog: ({ target, returnTo, open }) => { if (open) opened.push({ target, returnTo }); return null; },
-    };
-    createHarness(() => forbidden, { accessRequest });
-    await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
-    click(button('권한 요청'));
-    await waitFor(() => expect(opened.length).toBeGreaterThan(0));
-    expect(opened.at(-1)).toEqual({ target: { kind: 'permission', permission: 'platform:view' }, returnTo: '/log-dev/log-my-queue?v=1' });
+  // L-03 (#3764): the denial offers what the shell's menu denial offers — the app's form link for this menu (the app fills the
+  // declared decide capability and the return address), busy while the read checks and absent with a reason when it failed.
+  describe('with the app request slot', () => {
+    const FORM = '/permission-requests?v=1&capability=lifecycle.item.decide&returnTo=%2Flog-dev%2Flog-my-queue';
+    const targets: unknown[] = [];
+    const slotWith = (state: AccessRequestState): AccessRequestSlot => ({
+      Pending: ({ target, children }) => { targets.push(target); return <>{children(state)}</>; },
+      // The real slot draws no dialog for a permission target.
+      Dialog: () => null,
+    });
+    beforeEach(() => { targets.length = 0; });
+
+    it('links to the prefilled request form for this menu and asks for the request', async () => {
+      createHarness(() => forbidden, { accessRequest: slotWith({ pending: false, statusHref: null, requestHref: FORM }) });
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
+      expect(targets.at(-1)).toEqual({ kind: 'permission', permission: 'platform:view' });
+      const request = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(link => link.textContent === '권한 요청');
+      expect(request?.getAttribute('href')).toBe(FORM);
+      expect(document.querySelector('[role="status"]')?.textContent).toContain('‘로그 검증 항목 결정’ 권한을 요청하세요.');
+      expect(document.querySelector('[role="status"]')?.textContent).not.toContain('관리자에게');
+    });
+
+    it('says the request state could not be read and offers retry, with no request that leads nowhere', async () => {
+      const retry = vi.fn();
+      createHarness(() => forbidden, { accessRequest: slotWith({ pending: null, statusHref: null, read: 'error', retry }) });
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
+      expect([...document.querySelectorAll('a, button')].filter(node => node.textContent === '권한 요청')).toEqual([]);
+      expect(document.querySelector('[role="status"]')?.textContent).toContain('요청 상태를 확인하지 못했습니다.');
+      click(button('다시 시도'));
+      expect(retry).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('never replays a cached page offline when paging back and reads afresh on reconnect', async () => {
