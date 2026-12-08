@@ -2,11 +2,11 @@
 // shared @ap/feature-shared SHARED_ALLOWLISTS. If this test fails, someone changed
 // one side without the other; align them before merging.
 
-import { COMMENT_ALLOWLIST } from '@ap/contract-schemas/rich-content';
+import { COMMENT_ALLOWLIST, COMMENT_EXTENSION_CAPABILITIES } from '@ap/contract-schemas/rich-content';
 import {
+  FEATURE_SURFACES,
   SHARED_ALLOWLISTS,
   SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES,
-  SHARED_SURFACES,
   SHARED_SURFACE_EXTENSION_CAPABILITIES,
 } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
@@ -18,6 +18,10 @@ import {
   SURFACE_EXTENSION_CAPABILITIES,
 } from '../surface-allowlists.js';
 
+// The sources the backend composes: the feature surfaces plus the SDK comment surface.
+const SHARED_SURFACES = [...FEATURE_SURFACES, 'comment'] as const;
+const SHARED_CAPABILITIES = { ...SHARED_SURFACE_EXTENSION_CAPABILITIES, comment: COMMENT_EXTENSION_CAPABILITIES };
+
 describe('backend ↔ shared allowlist drift', () => {
   it('SURFACES tuple matches SHARED_SURFACES (set equality)', () => {
     expect(new Set(SURFACES)).toEqual(new Set(SHARED_SURFACES));
@@ -25,7 +29,7 @@ describe('backend ↔ shared allowlist drift', () => {
 
   it('surface extension capability maps match shared', () => {
     expect(RICH_CONTENT_EXTENSION_CAPABILITIES).toEqual(SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES);
-    expect(SURFACE_EXTENSION_CAPABILITIES).toEqual(SHARED_SURFACE_EXTENSION_CAPABILITIES);
+    expect(SURFACE_EXTENSION_CAPABILITIES).toEqual(SHARED_CAPABILITIES);
   });
 
   it.each(['voc-description', 'reporter-reply', 'public-update', 'internal-comment', 'comment'] as const)(

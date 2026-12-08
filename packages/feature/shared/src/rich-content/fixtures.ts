@@ -1,5 +1,10 @@
 import type { TipTapDoc } from '../vocs/index.js';
-import type { SharedSurface } from './allowlist.js';
+import type { FeatureSurface } from './allowlist.js';
+
+// The corpus also covers the SDK's `comment` surface (`@ap/contracts`), which the
+// server composes with the feature surfaces. Type-only import: the assembly parity
+// test loads this file on its own.
+type RichContentFixtureSurface = FeatureSurface | 'comment';
 
 export const RICH_CONTENT_ERROR_CODES = [
   'rich_content.disallowed_node',
@@ -27,7 +32,7 @@ const paragraph = (text: string, marks?: unknown[]) => ({
   content: [{ type: 'text', text, ...(marks ? { marks } : {}) }],
 });
 
-export const validDocs: Record<SharedSurface, TipTapDoc[]> = {
+export const validDocs: Record<RichContentFixtureSurface, TipTapDoc[]> = {
   'voc-description': [
     doc(
       paragraph('Tableau 대시보드가 월마감 중 504 오류를 반환합니다.', [
@@ -222,7 +227,7 @@ export const PLAIN_TEXT_FIXTURES: readonly PlainTextFixture[] = [
   },
 ];
 
-export const invalidDocs: Record<SharedSurface, InvalidRichContentFixture[]> = {
+export const invalidDocs: Record<RichContentFixtureSurface, InvalidRichContentFixture[]> = {
   'voc-description': [
     {
       doc: doc({ type: 'image', attrs: { src: 'https://cdn.example.com/evidence.png' } }),

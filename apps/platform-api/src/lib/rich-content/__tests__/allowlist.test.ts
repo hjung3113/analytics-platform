@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES,
-  SHARED_SURFACES,
-  type SharedAllowlists,
-  type SharedSurface,
-  getExtensionsForSurface,
-} from '@ap/feature-shared';
+import { SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES } from '@ap/feature-shared';
 
-import { SURFACE_ALLOWLISTS as SHARED_ALLOWLISTS } from '../surface-allowlists.js';
+import {
+  SURFACES as SHARED_SURFACES,
+  SURFACE_ALLOWLISTS as SHARED_ALLOWLISTS,
+  type Surface as SharedSurface,
+  type SurfaceAllowlists as SharedAllowlists,
+  getExtensionsForSurface,
+} from '../surface-allowlists.js';
 
 describe('shared rich-content allowlist', () => {
   it('SHARED_SURFACES tuple has 5 entries', () => {

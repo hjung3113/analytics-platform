@@ -55,7 +55,7 @@ interface UiAllowlistModule {
 }
 
 interface FeatureAllowlistModule {
-  SHARED_SURFACES: readonly string[];
+  FEATURE_SURFACES: readonly string[];
   SHARED_ALLOWLISTS: Readonly<Record<string, SurfaceAllowlist>>;
   SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES: readonly string[];
   SHARED_SURFACE_EXTENSION_CAPABILITIES: Readonly<Record<string, readonly string[]>>;
@@ -73,9 +73,22 @@ interface FeatureFixturesModule {
   invalidDocs: Readonly<Record<string, unknown>>;
 }
 
+interface CommentAllowlistModule {
+  COMMENT_ALLOWLIST: SurfaceAllowlist;
+  COMMENT_EXTENSION_CAPABILITIES: readonly string[];
+}
+
+// The original the UI copies: the feature surfaces plus the SDK comment surface.
+interface ComposedAllowlist {
+  SHARED_SURFACES: readonly string[];
+  SHARED_ALLOWLISTS: Readonly<Record<string, SurfaceAllowlist>>;
+  SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES: readonly string[];
+  SHARED_SURFACE_EXTENSION_CAPABILITIES: Readonly<Record<string, readonly string[]>>;
+}
+
 interface ParitySources {
   uiAllowlist: UiAllowlistModule;
-  featureAllowlist: FeatureAllowlistModule;
+  featureAllowlist: ComposedAllowlist;
   uiFixtures: UiFixturesModule;
   featureFixtures: FeatureFixturesModule;
 }
@@ -95,10 +108,10 @@ async function loadTypeScriptSource<T>(sourceUrl: URL, label: string): Promise<T
 }
 
 async function loadParitySources(): Promise<ParitySources> {
-  const [uiAllowlist, featureAllowlist, { COMMENT_ALLOWLIST }, uiFixtures, featureFixtures] = await Promise.all([
+  const [uiAllowlist, featureAllowlist, comment, uiFixtures, featureFixtures] = await Promise.all([
     loadTypeScriptSource<UiAllowlistModule>(UI_ALLOWLIST_SOURCE, '@ap/ui allowlist'),
     loadTypeScriptSource<FeatureAllowlistModule>(FEATURE_ALLOWLIST_SOURCE, 'feature allowlist'),
-    loadTypeScriptSource<{ COMMENT_ALLOWLIST: SurfaceAllowlist }>(COMMENT_ALLOWLIST_SOURCE, 'comment allowlist'),
+    loadTypeScriptSource<CommentAllowlistModule>(COMMENT_ALLOWLIST_SOURCE, 'comment allowlist'),
     loadTypeScriptSource<UiFixturesModule>(UI_FIXTURES_SOURCE, '@ap/ui fixtures'),
     loadTypeScriptSource<FeatureFixturesModule>(FEATURE_FIXTURES_SOURCE, 'feature fixtures'),
   ]);
@@ -106,8 +119,13 @@ async function loadParitySources(): Promise<ParitySources> {
   return {
     uiAllowlist,
     featureAllowlist: {
-      ...featureAllowlist,
-      SHARED_ALLOWLISTS: { ...featureAllowlist.SHARED_ALLOWLISTS, comment: COMMENT_ALLOWLIST },
+      SHARED_SURFACES: [...featureAllowlist.FEATURE_SURFACES, 'comment'],
+      SHARED_ALLOWLISTS: { ...featureAllowlist.SHARED_ALLOWLISTS, comment: comment.COMMENT_ALLOWLIST },
+      SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES: featureAllowlist.SHARED_RICH_CONTENT_EXTENSION_CAPABILITIES,
+      SHARED_SURFACE_EXTENSION_CAPABILITIES: {
+        ...featureAllowlist.SHARED_SURFACE_EXTENSION_CAPABILITIES,
+        comment: comment.COMMENT_EXTENSION_CAPABILITIES,
+      },
     },
     uiFixtures,
     featureFixtures,

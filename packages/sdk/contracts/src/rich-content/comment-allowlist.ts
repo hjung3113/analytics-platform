@@ -46,3 +46,7 @@ export const COMMENT_ALLOWLIST: SharedSurfaceAllowlist = {
   maxNodes: 5000,
   maxMarks: 1000,
 };
+
+// Editor capabilities of the comment surface. `@ap/ui` keeps a render-time copy
+// that an assembly parity test compares with this list.
+export const COMMENT_EXTENSION_CAPABILITIES = ['bold', 'italic', 'code', 'list', 'link'] as const;
