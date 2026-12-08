@@ -43,15 +43,15 @@ const EVIDENCE_COLUMNS = { ko: 'grid-cols-[3rem_minmax(0,1fr)]', en: 'grid-cols-
  * A file's name: a download link where this environment hands one out (the adapter's `fileDownloadHref`, judged and audited by
  * the server on each request), plain text where it does not (the mock) or for an id it does not take.
  */
-function FileName({ id, name, className }: { id: string; name: string; className?: string }) {
+function FileName({ id, name }: { id: string; name: string }) {
   const { adapter } = usePlatform();
   const href = adapter.fileDownloadHref?.(id) ?? null;
   // The file icon marks it as a file to open, as the 사람 등록 항목 activity does (lead capture check #3808).
   return <span className="flex min-w-0 items-center gap-1.5">
     <File aria-hidden className="size-3.5 shrink-0 text-text-muted" />
     {href === null
-      ? <span className={cn('min-w-0 truncate', className)} title={name}>{name}</span>
-      : <a href={href} download={name} title={name} className={cn('min-w-0 truncate text-accent-primary hover:underline', className)}>{name}</a>}
+      ? <span className="min-w-0 truncate" title={name}>{name}</span>
+      : <a href={href} download={name} title={name} className="min-w-0 truncate text-accent-primary hover:underline">{name}</a>}
   </span>;
 }
 
