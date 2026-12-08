@@ -10,8 +10,8 @@
 // every window: `from` skips the records that start before it and never renumbers. `nextFrom` is the first line of the
 // record after the window, null at the end of the file. Reading stops as soon as that record has been seen.
 
-import { Readable } from 'node:stream';
-import { pipeline as pipelineAsync } from 'node:stream/promises';
+import { pipeline, Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 
 import type { AttachmentPreview, AttachmentPreviewRequest } from '@ap/contract-schemas';
 import type { DATA_FILE_EXTENSIONS } from '@ap/contract-schemas/data-file-policy';
@@ -99,7 +99,7 @@ const CSV_OPTIONS = {
   quote: '"',
   // An empty line is a row of one empty cell, so every physical line belongs to some record and the numbering holds.
   skip_empty_lines: false,
-  // The same line breaks the `none` split counts (`lineRecords`), whatever the first line ends with.
+  // The same line breaks the `none` split counts (`readLines`), whatever the first line ends with.
   record_delimiter: ['\r\n', '\n', '\r'],
   max_record_size: PREVIEW_TEXT_MAX_RECORD_BYTES,
   // Values stay text; the decoder already dropped a BOM.
@@ -116,7 +116,7 @@ interface SourceRecord {
 }
 /**
  * Physical line breaks in a record's source text: `\r\n`, `\n` and `\r` count one each, inside quotes or not (the
- * same breaks `CSV_OPTIONS.record_delimiter` and `lineRecords` split on). A record's `raw` ends with its terminator,
+ * same breaks `CSV_OPTIONS.record_delimiter` and `readLines` split on). A record's `raw` ends with its terminator,
  * of which a `\r\n` keeps only the `\r`: still one.
  */
 function countLineBreaks(text: string): number {
@@ -266,8 +266,11 @@ async function readCsv(text: AsyncIterable<string>, separator: string, window: W
   }
   parser.resume();
   try {
-    // One text chunk in flight, so a stop leaves little read ahead.
-    await pipelineAsync(Readable.from(feed(), { highWaterMark: 1 }), parser);
+    // One text chunk in flight, so a stop leaves little read ahead. The read ends with the parser, not the whole
+    // pipeline: a stop thrown in the record hook returns at once, and the caller destroys the source, also while a
+    // `next()` on it is still pending. The pipeline's own error reaches the parser, which it destroys with it.
+    pipeline(Readable.from(feed(), { highWaterMark: 1 }), parser, () => {});
+    await finished(parser);
   } catch (err) {
     if (err instanceof WindowComplete) return;
     // A record that cannot be parsed after rows of the window: those rows stand, and the next window, from the

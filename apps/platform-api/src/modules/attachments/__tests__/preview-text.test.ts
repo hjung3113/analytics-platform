@@ -312,6 +312,24 @@ describe('the record after a full window', () => {
       .toEqual({ ok: false, code: 'preview.unsupported' });
   });
 
+  it('answers a full window at once while the source still has a read pending (budget far away)', async () => {
+    // One chunk past the detection prefix, then the source neither sends more nor ends: the stop must not wait for it.
+    const stalled = new Readable({ read() {} });
+    stalled.push(Buffer.from('a,1\n'.repeat(PREVIEW_TEXT_DETECT_BYTES / 2)));
+    const result = await previewText({ source: stalled, extension: '.csv', window: { from: 1, limit: 1 }, budgetMs: 60_000 });
+    expect(result).toMatchObject({ ok: true, window: { rows: [{ row: 1 }], nextFrom: 2 } });
+    expect(stalled.destroyed).toBe(true);
+  }, 3_000);
+
+  it.each([
+    ['a quote that never closes', 'a,1\nb,2\nc,"open\nmore\n', [1, 2], 3],
+    ['a record over the record cap', `a,1\nb,"${'x'.repeat(PREVIEW_TEXT_MAX_RECORD_BYTES + 1)}"\n`, [1], 2],
+  ] as const)('keeps the rows before %s when the window is not full yet, and points nextFrom at it', async (_label, text, rows, nextFrom) => {
+    const window = await preview(chunked(Buffer.from(text)), { window: { from: 1, limit: 500 } });
+    expect(window.rows.map(row => row.row)).toEqual(rows);
+    expect(window.nextFrom).toBe(nextFrom);
+  });
+
   it.each([
     ['an open quote', '.csv', 'a,1\nb,2\nc,"'],
     ['an unquoted field', '.csv', 'a,1\nb,2\nc,'],
