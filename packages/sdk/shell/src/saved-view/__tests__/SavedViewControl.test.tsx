@@ -1303,10 +1303,10 @@ describe('person names come from exact lookup (#1105)', () => {
   });
 
   // One person reads the same in the shell as on every menu screen: the Kernel label rule (`useActorLabels`), not the raw id (rq12 Q50).
-  it('labels an owner and a person shared with that the lookup does not name by the Kernel rule, never by the raw id', async () => {
+  it('labels an owner the lookup does not name by the Kernel rule, never by the raw id', async () => {
     const user = userEvent.setup();
     const lookup = vi.fn(async () => []);
-    withLookup(lookup, createFakeViewStore([owned('a', 'u-far-away-owner', { visibility: { kind: 'people', userIds: ['u-shared-person'] } })]));
+    withLookup(lookup, createFakeViewStore([owned('a', 'u-far-away-owner')]));
     const dialog = await openManage(user);
     await within(dialog).findAllByText(/사용자 u-far-aw/);
     expect(dialog).not.toHaveTextContent('u-far-away-owner');
@@ -1320,6 +1320,7 @@ describe('person names come from exact lookup (#1105)', () => {
     await openManage(user);
     await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
     expect(lookup.mock.calls.map(c => c[0].length).sort()).toEqual([1, 200]);
+    expect(await screen.findAllByText(/사용자 u-\d{3}/)).not.toHaveLength(0);
     expect(screen.queryByText(/Error|down/)).toBeNull();
   }, 15_000); // This 201-row rendering fixture exceeded 5s under CI's concurrent package suites (#1105).
 

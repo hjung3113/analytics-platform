@@ -8,7 +8,6 @@ import { SHELL_MESSAGES } from '../messages';
 import { useSavedViewPickWarning } from '../saved-view/useSavedViewPickWarning';
 import { SIDEBAR_GROUP_TITLE } from './SidebarHierarchy';
 
-
 const NO_VIEWS: readonly MenuView[] = [];
 
 export function MyMenusSection() {

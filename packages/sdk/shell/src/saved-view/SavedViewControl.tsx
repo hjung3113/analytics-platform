@@ -159,8 +159,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     );
     return () => { live = false; };
   }, [manageOpen, store, userId, support.menuId, items]);
-  // People the surface actually shows (owners, people shared with, requesters of visible entries), labelled by the Kernel rule
-  // (`useActorLabels`: looked-up name, else «사용자 <id>»), so one person reads the same here as on every screen; a denied entry contributes nothing.
+  // People the surface actually shows (owners, people shared with, requesters of visible entries); a denied entry contributes nothing.
+  // A loaded group member's name comes first (it covers the wait and a failed lookup), else the Kernel rule (`useActorLabels`:
+  // looked-up name, else «사용자 <id>»), so one person reads the same here as on every screen.
   const shownPeople = useMemo(() => {
     const ids = new Set<string>();
     for (const { view } of entriesOf(items)) { ids.add(view.ownerId); if (view.visibility.kind === 'people') view.visibility.userIds.forEach(id => ids.add(id)); }
