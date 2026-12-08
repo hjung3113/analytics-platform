@@ -10,7 +10,6 @@ import { LifecycleForm } from './forms';
 import { Attempts, QueueWindow, RequestRegister } from './RequestsScreen';
 import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView, Section, StateBadge } from './presentation';
 import { usePageValue } from './usePageValue';
-import { wireInstant } from './wireInstant';
 import { useRoundExecution } from './RoundExecution';
 import { RuleEvidence } from './EvidenceRows';
 import { Diagnostics } from './Diagnostics';
@@ -250,7 +249,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
           { id: 'assignee', header: roundText.colAssignee[lang], size: DEFECT_COL_SIZE[lang].assignee, sortable: false, cell: d => d.assigneeActorId ? actorLabel(d.assigneeActorId, props.actorId, lang) : roundText.noAssignee[lang] },
           { id: 'comments', header: roundText.colComments[lang], size: DEFECT_COL_SIZE[lang].comments, sortable: false, cell: d => sharedText.itemCount(d.commentCount)[lang] },
           { id: 'occurrences', header: roundText.colOccurrences[lang], size: DEFECT_COL_SIZE[lang].occurrences, sortable: false, cell: d => d.occurrenceCount ? roundText.occurrenceSummary(d.occurrenceCount, d.roundCount)[lang] : roundText.noLinks[lang] },
-          { id: 'activity', header: roundText.colLastActivity[lang], size: 140, sortable: false, cell: d => <FeatureTimestamp at={wireInstant(d.lastActivityAt)} notation="list" /> },
+          { id: 'activity', header: roundText.colLastActivity[lang], size: 140, sortable: false, cell: d => <FeatureTimestamp at={d.lastActivityAt} notation="list" /> },
         ], [lang, props.actorId]);
   const resultsVisible = view === 'verify';
   const canShowGate = props.canGate === true;

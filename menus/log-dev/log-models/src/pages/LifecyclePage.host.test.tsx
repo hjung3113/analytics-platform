@@ -938,7 +938,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
 
   it('renders equal-time events in server order across pages and localizes the English drawer', async () => {
     browserPreferences.setItem('platform:lang', 'en');
-    const at = '2026-01-02 00:00:00.123456+00';
+    const at = '2026-01-02T00:00:00.123456Z';
     const correction: IssueActivityEntry = { kind: 'correction', id: B, actorId: ID, at, field: 'body', body: 'Corrected observation', correctsEventId: null };
     try {
       extraRead = q => q.endpoint === 'logLifecycle.validationIssueDetail'

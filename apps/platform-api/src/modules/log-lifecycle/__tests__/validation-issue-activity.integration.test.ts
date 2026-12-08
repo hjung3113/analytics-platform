@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ValidationIssueActivityPage, ValidationIssueActivityParams } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { loadConfig } from '../../../config.js';
 import { createDb, type Db, type DbHandle } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -17,6 +18,13 @@ const WORKSPACE = process.env.WORKSPACE_ID ?? '';
 const tag = `activity-${randomUUID().slice(0, 8)}`;
 const tiedAt = '2026-01-02 00:00:00.123456+00';
 const newestAt = '2026-01-02 00:00:00.123457+00';
+// #3763h: the reads send ISO 8601 instants with offset, microseconds kept (the same instants as above).
+const tiedIso = '2026-01-02T00:00:00.123456Z';
+const newestIso = '2026-01-02T00:00:00.123457Z';
+const isoInstant = z.string().datetime({ offset: true, precision: 6 });
+// Three instants inside one millisecond: a cursor that dropped microseconds would land on or before all of them.
+const [firstAt, secondAt, thirdAt] = ['2026-01-02 00:00:00.123451+00', '2026-01-02 00:00:00.123452+00', '2026-01-02 00:00:00.123453+00'];
+const [firstIso, secondIso, thirdIso] = ['2026-01-02T00:00:00.123451Z', '2026-01-02T00:00:00.123452Z', '2026-01-02T00:00:00.123453Z'];
 const issueId = randomUUID();
 const vendorId = randomUUID();
 const modelId = randomUUID();
@@ -34,9 +42,19 @@ const correctionId = `30000000-0000-4000-8000-${randomUUID().slice(-12)}`;
 const transitionId = `40000000-0000-4000-8000-${randomUUID().slice(-12)}`;
 const richId = `05000000-0000-4000-8000-${randomUUID().slice(-12)}`;
 const newId = randomUUID();
+const olderIssueId = randomUUID();
+const secondRoundId = randomUUID();
+const newerIssueId = randomUUID();
+const firstOccurrenceId = randomUUID();
+const secondOccurrenceId = randomUUID();
+const firstRoundCommentId = randomUUID();
+const secondRoundCommentId = randomUUID();
 const richDoc = paragraphDoc('Formatted comment');
 
 type Answer = { outcome: string; data: ValidationIssueActivityPage | null; message?: string };
+type Paged<Row> = { rows: Row[]; nextCursor?: string };
+type Timed = { id: string; createdAt: string };
+type IssueDetail = Timed & { lastTransition: Timed | null; occurrences: Paged<Timed> };
 
 describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activity API (#3763b)', () => {
   let app: FastifyInstance;
@@ -60,6 +78,15 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activi
   async function page(params?: Parameters<typeof read>[0]) {
     const answer = await read(params);
     expect(answer.outcome, JSON.stringify(answer)).toBe('ok');
+    return defined(answer.data);
+  }
+
+  /** Any validation issue read through the menu-query transport, as the screens call it. */
+  async function menuRead<T>(endpoint: 'validationIssues' | 'validationIssueDetail' | 'roundDiscussion', params: Record<string, unknown>) {
+    const res = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: { cookie }, payload: { endpoint: `logLifecycle.${endpoint}`, context: {}, params } });
+    expect(res.statusCode, res.body).toBe(200);
+    const answer = res.json<{ outcome: string; data: T | null }>();
+    expect(answer.outcome, res.body).toBe('ok');
     return defined(answer.data);
   }
 
@@ -113,6 +140,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activi
     await query("insert into log_lifecycle.validation_issue_event (id,workspace_id,issue_id,actor_id,kind,field,body,created_at) values ($1,$2,$3,$4,'field_corrected','title','Corrected title',$5)", [correctionId, WORKSPACE, issueId, authorId, tiedAt]);
     await query("insert into log_lifecycle.validation_issue_transition (id,workspace_id,project_id,issue_id,actor_id,assignee_actor_id,seq,from_state,to_state,created_at) values ($1,$2,$3,$4,$5,$5,1,'reported','investigating',$6)", [transitionId, WORKSPACE, projectId, issueId, authorId, tiedAt]);
     await query("insert into log_lifecycle.validation_issue_comment (id,workspace_id,issue_id,author_actor_id,body,body_rich_content,corrects_comment_id,created_at) values ($1,$2,$3,$4,'Formatted comment',$5,$6,$7)", [richId, WORKSPACE, issueId, authorId, richDoc, plainId, newestAt]);
+    // #3763h: rows a microsecond apart inside one millisecond, for each paged read. The older issue's activity is its
+    // second occurrence (secondAt); the newer issue has none but its registration (thirdAt).
+    for (const [id, at] of [[olderIssueId, firstAt], [newerIssueId, thirdAt]]) {
+      await query("insert into log_lifecycle.validation_issue (id,workspace_id,project_id,first_round_id,title,body,reporter_actor_id,created_at) values ($1,$2,$3,$4,'Tie','Description',$5,$6)", [id, WORKSPACE, projectId, roundId, authorId, at]);
+    }
+    // One occurrence per issue and Round: the second one needs a second Round.
+    await query("insert into log_lifecycle.validation_round (id,workspace_id,project_id,seq,stage,status,sample_set,sample_manifest_digest,created_by,updated_by,closed_at,closed_by) values ($1,$2,$3,3,'registered','closed',$4,$5,$6,$6,clock_timestamp(),$6)", [secondRoundId, WORKSPACE, projectId, JSON.stringify({ files: [{ fileRef: 'synthetic.log', order: 1, sha256: 'a'.repeat(64) }], sourceOwner: 'synthetic' }), 'a'.repeat(64), authorId]);
+    for (const [id, round, at] of [[firstOccurrenceId, roundId, firstAt], [secondOccurrenceId, secondRoundId, secondAt]]) {
+      await query('insert into log_lifecycle.validation_issue_occurrence (id,workspace_id,project_id,issue_id,round_id,linker_actor_id,created_at) values ($1,$2,$3,$4,$5,$6,$7)', [id, WORKSPACE, projectId, olderIssueId, round, authorId, at]);
+    }
+    for (const [id, at] of [[firstRoundCommentId, firstAt], [secondRoundCommentId, secondAt]]) {
+      await query("insert into log_lifecycle.round_comment (id,workspace_id,round_id,author_actor_id,body,created_at) values ($1,$2,$3,$4,'Round note',$5)", [id, WORKSPACE, roundId, authorId, at]);
+    }
   }, 60_000);
 
   afterAll(async () => {
@@ -124,12 +164,15 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activi
         await client.query('alter table log_lifecycle.validation_issue_evidence_ref disable trigger validation_issue_evidence_ref_append_only');
         await client.query('delete from log_lifecycle.validation_issue_evidence_ref where occurrence_id=$1', [occurrenceId]);
         await client.query('alter table log_lifecycle.validation_issue_evidence_ref enable trigger validation_issue_evidence_ref_append_only');
+        await client.query('alter table log_lifecycle.round_comment disable trigger round_comment_append_only');
+        await client.query('delete from log_lifecycle.round_comment where round_id=$1', [roundId]);
+        await client.query('alter table log_lifecycle.round_comment enable trigger round_comment_append_only');
         for (const table of ['validation_issue_transition', 'validation_issue_occurrence', 'validation_issue_comment', 'validation_issue_event', 'validation_issue_number', 'validation_issue']) {
           await client.query(`alter table log_lifecycle.${table} disable trigger ${table}_append_only`);
-          await client.query(`delete from log_lifecycle.${table} where ${table === 'validation_issue' ? 'id' : 'issue_id'}=any($1)`, [[issueId, raceIssueId, duplicateIssueId, tieIssueId]]);
+          await client.query(`delete from log_lifecycle.${table} where ${table === 'validation_issue' ? 'id' : 'issue_id'}=any($1)`, [[issueId, raceIssueId, duplicateIssueId, tieIssueId, olderIssueId, newerIssueId]]);
           await client.query(`alter table log_lifecycle.${table} enable trigger ${table}_append_only`);
         }
-        await client.query('delete from log_lifecycle.validation_round where id=any($1)', [[roundId, linkedRoundId]]);
+        await client.query('delete from log_lifecycle.validation_round where id=any($1)', [[roundId, linkedRoundId, secondRoundId]]);
         await client.query('delete from log_lifecycle.development_project where id=$1', [projectId]);
         await client.query('delete from knowledge.software_version where id=$1', [linkedSoftwareId]);
         await client.query('delete from knowledge.equipment_model where id=$1', [modelId]);
@@ -181,18 +224,62 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activi
   it('returns rich content and correction provenance, with empty references', async () => {
     const { rows } = await page({ categories: ['comment'] });
     expect(rows).toEqual([
-      { kind: 'comment', id: plainId, at: tiedAt, actorId: authorId, body: 'Plain comment', bodyRichContent: null, correctsCommentId: null, references: [] },
-      { kind: 'comment', id: richId, at: newestAt, actorId: authorId, body: 'Formatted comment', bodyRichContent: richDoc, correctsCommentId: plainId, references: [] },
+      { kind: 'comment', id: plainId, at: tiedIso, actorId: authorId, body: 'Plain comment', bodyRichContent: null, correctsCommentId: null, references: [] },
+      { kind: 'comment', id: richId, at: newestIso, actorId: authorId, body: 'Formatted comment', bodyRichContent: richDoc, correctsCommentId: plainId, references: [] },
     ]);
   });
 
   it('returns history details and counts without evidence locations', async () => {
     const { rows } = await page({ categories: ['history'] });
     expect(rows).toEqual([
-      { kind: 'occurrence', id: occurrenceId, at: tiedAt, actorId: authorId, roundId, attemptId: null, ruleResultId: null, evidenceCount: 1 },
-      { kind: 'correction', id: correctionId, at: tiedAt, actorId: authorId, field: 'title', body: 'Corrected title', correctsEventId: null },
-      { kind: 'transition', id: transitionId, at: tiedAt, actorId: authorId, from: 'reported', to: 'investigating', reason: null, assigneeActorId: authorId, basisCommentId: null, occurrenceId: null, duplicateOfIssueId: null },
+      { kind: 'occurrence', id: occurrenceId, at: tiedIso, actorId: authorId, roundId, attemptId: null, ruleResultId: null, evidenceCount: 1 },
+      { kind: 'correction', id: correctionId, at: tiedIso, actorId: authorId, field: 'title', body: 'Corrected title', correctsEventId: null },
+      { kind: 'transition', id: transitionId, at: tiedIso, actorId: authorId, from: 'reported', to: 'investigating', reason: null, assigneeActorId: authorId, basisCommentId: null, occurrenceId: null, duplicateOfIssueId: null },
     ]);
+  });
+
+  it('sends every instant of the five reads as ISO 8601 with offset, microseconds kept (#3763h)', async () => {
+    const notIso = (values: (string | undefined)[]) => values.filter(value => !isoInstant.safeParse(value).success);
+    const list = await menuRead<Paged<Timed & { lastActivityAt: string }>>('validationIssues', { projectId, limit: 100 });
+    expect(list.rows.find(row => row.id === olderIssueId)).toMatchObject({ createdAt: firstIso, lastActivityAt: secondIso });
+    expect(list.rows.find(row => row.id === newerIssueId)).toMatchObject({ createdAt: thirdIso, lastActivityAt: thirdIso });
+    expect(notIso(list.rows.flatMap(row => [row.createdAt, row.lastActivityAt]))).toEqual([]);
+    const detail = await menuRead<IssueDetail>('validationIssueDetail', { issueId });
+    expect(detail).toMatchObject({ lastTransition: { id: transitionId, createdAt: tiedIso }, occurrences: { rows: [{ id: occurrenceId, createdAt: tiedIso }] } });
+    expect(notIso([detail.createdAt])).toEqual([]);
+    const occurrences = (await menuRead<IssueDetail>('validationIssueDetail', { issueId: olderIssueId })).occurrences.rows;
+    expect(occurrences.map(row => [row.id, row.createdAt])).toEqual([[firstOccurrenceId, firstIso], [secondOccurrenceId, secondIso]]);
+    const discussion = await menuRead<Paged<Timed>>('roundDiscussion', { roundId });
+    expect(discussion.rows.map(row => [row.id, row.createdAt])).toEqual([[firstRoundCommentId, firstIso], [secondRoundCommentId, secondIso]]);
+    const activity = await page({ limit: 100 });
+    expect(activity.rows.map(row => row.at)).toEqual([tiedIso, tiedIso, tiedIso, tiedIso, newestIso]);
+  });
+
+  it('continues every paged read after a row a microsecond older or newer in the same millisecond (#3763h)', async () => {
+    const listed: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const next: Paged<Timed> = await menuRead('validationIssues', { projectId, limit: 1, ...(cursor ? { cursor } : {}) });
+      listed.push(...next.rows.map(row => row.id));
+      cursor = next.nextCursor;
+    } while (cursor && listed.length <= 10);
+    expect(listed.slice(-2)).toEqual([newerIssueId, olderIssueId]);
+    expect(new Set(listed).size).toBe(listed.length);
+
+    const firstDiscussion = await menuRead<Paged<Timed>>('roundDiscussion', { roundId, limit: 1 });
+    const secondDiscussion = await menuRead<Paged<Timed>>('roundDiscussion', { roundId, limit: 1, cursor: defined(firstDiscussion.nextCursor) });
+    expect([...firstDiscussion.rows, ...secondDiscussion.rows].map(row => row.id)).toEqual([firstRoundCommentId, secondRoundCommentId]);
+    expect(secondDiscussion.nextCursor).toBeUndefined();
+
+    const firstDetail = await menuRead<IssueDetail>('validationIssueDetail', { issueId: olderIssueId, limit: 1 });
+    const secondDetail = await menuRead<IssueDetail>('validationIssueDetail', { issueId: olderIssueId, limit: 1, cursor: defined(firstDetail.occurrences.nextCursor) });
+    expect([...firstDetail.occurrences.rows, ...secondDetail.occurrences.rows].map(row => row.id)).toEqual([firstOccurrenceId, secondOccurrenceId]);
+    expect(secondDetail.occurrences.nextCursor).toBeUndefined();
+
+    const newest = await page({ issueId: olderIssueId, limit: 1 });
+    const older = await page({ issueId: olderIssueId, limit: 1, cursor: defined(newest.olderCursor) });
+    expect([...older.rows, ...newest.rows].map(row => row.id)).toEqual([firstOccurrenceId, secondOccurrenceId]);
+    expect(older.olderCursor).toBeUndefined();
   });
 
   it('returns null on an older page after model access is revoked', async () => {

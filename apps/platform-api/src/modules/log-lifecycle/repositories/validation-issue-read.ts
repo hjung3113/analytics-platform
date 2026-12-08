@@ -1,6 +1,7 @@
 import type { ValidationIssueActivityEntry } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
+import { isoInstantSql } from '../../../lib/pg-timestamp.js';
 import type { Viewer } from '../../log-knowledge/index.js';
 import { projectVisibleSql, roundVisibleSql } from './access-visibility.js';
 
@@ -37,14 +38,14 @@ export async function readIssueList(tx: Tx, viewer: Viewer, filters: IssueFilter
   ), summaries as (
     select i.id, n.display_no as "displayNo", i.project_id as "projectId", i.first_round_id as "firstRoundId",
       coalesce((select e.body from log_lifecycle.validation_issue_event e where e.workspace_id = i.workspace_id and e.issue_id = i.id and e.field = 'title' and e.created_at <= ${snapshot}::timestamptz order by e.created_at desc, e.id desc limit 1), i.title) as title,
-      i.reporter_actor_id as "reporterActorId", i.created_at::text as "createdAt", i.state, i.assignee as "assigneeActorId",
+      i.reporter_actor_id as "reporterActorId", ${isoInstantSql(sql`i.created_at`)} as "createdAt", i.state, i.assignee as "assigneeActorId",
       (select max(a.at) from activities a where a.issue_id = i.id) as activity,
       (select count(*)::int from log_lifecycle.validation_issue_comment c where c.workspace_id = i.workspace_id and c.issue_id = i.id and c.created_at <= ${snapshot}::timestamptz) as "commentCount",
       (select count(*)::int from visible_occurrences o where o.issue_id = i.id) as "occurrenceCount",
       (select count(distinct o.round_id)::int from visible_occurrences o where o.issue_id = i.id) as "roundCount"
     from visible_issues i
     join log_lifecycle.validation_issue_number n on n.workspace_id = i.workspace_id and n.issue_id = i.id
-  ) select id, "displayNo", "projectId", "firstRoundId", title, "reporterActorId", "createdAt", activity::text as "lastActivityAt", "commentCount", "occurrenceCount", "roundCount", state, "assigneeActorId"
+  ) select id, "displayNo", "projectId", "firstRoundId", title, "reporterActorId", "createdAt", ${isoInstantSql(sql`activity`)} as "lastActivityAt", "commentCount", "occurrenceCount", "roundCount", state, "assigneeActorId"
     from summaries where true ${filters.states ? sql`and state in (${sql.join(filters.states.map(state => sql`${state}`), sql`, `)})` : sql``}
     ${after ? sql`and (activity, id) < (${after.at}::timestamptz, ${after.id}::uuid)` : sql``}
     order by activity desc, id desc limit ${limit}`);
@@ -58,7 +59,7 @@ export async function readIssueStateCounts(tx: Tx, viewer: Viewer, filters: Issu
 }
 export async function readIssueDetail(tx: Tx, viewer: Viewer, issueId: string) {
   const result = await tx.execute(sql`select i.id, n.display_no as "displayNo", i.project_id as "projectId", i.first_round_id as "firstRoundId", i.title, i.body, i.expected, i.actual, i.repro,
-    i.reporter_actor_id as "reporterActorId", i.created_at::text as "createdAt"
+    i.reporter_actor_id as "reporterActorId", ${isoInstantSql(sql`i.created_at`)} as "createdAt"
     from log_lifecycle.validation_issue i
     join log_lifecycle.validation_issue_number n on n.workspace_id = i.workspace_id and n.issue_id = i.id
     where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}`);
@@ -105,7 +106,7 @@ export async function discussionVisible(tx: Tx, viewer: Viewer, target: Discussi
 }
 /** Round discussion; issue comments are read through the merged activity (`readIssueActivity`). */
 export async function readRoundDiscussion(tx: Tx, viewer: Viewer, roundId: string, snapshot: string, after: IssuePageKey | null, limit: number): Promise<DiscussionRow[]> {
-  const result = await tx.execute(sql`select c.id, c.author_actor_id as "authorActorId", c.body, c.corrects_comment_id as "correctsCommentId", c.created_at::text as "createdAt"
+  const result = await tx.execute(sql`select c.id, c.author_actor_id as "authorActorId", c.body, c.corrects_comment_id as "correctsCommentId", ${isoInstantSql(sql`c.created_at`)} as "createdAt"
     from log_lifecycle.round_comment c where c.workspace_id = ${viewer.workspaceId}::uuid and ${roundVisibleSql(viewer, sql`c.round_id`)} and c.round_id = ${roundId}::uuid
     and c.created_at <= ${snapshot}::timestamptz
     ${after ? sql`and (c.created_at, c.id) > (${after.at}::timestamptz, ${after.id}::uuid)` : sql``}
@@ -123,11 +124,11 @@ const transitionColumns = (viewer: Viewer) => sql`t.id, t.seq, t.from_state as "
     t.basis_comment_id as "basisCommentId",
     ${transitionOccurrenceId(viewer)} as "occurrenceId",
     ${transitionDuplicateId(viewer)} as "duplicateOfIssueId",
-    t.actor_id as "actorId", t.created_at::text as "createdAt"`;
+    t.actor_id as "actorId", ${isoInstantSql(sql`t.created_at`)} as "createdAt"`;
 export interface IssueOccurrenceRow { id: string; roundId: string; attemptId: string | null; ruleResultId: string | null; linkerActorId: string; createdAt: string; evidence: { fileRef: string; line: number; fileSha256: string }[] }
 export async function readIssueOccurrences(tx: Tx, viewer: Viewer, issueId: string, snapshot: string, after: IssuePageKey | null, limit: number): Promise<IssueOccurrenceRow[]> {
   const result = await tx.execute(sql`select o.id, o.round_id as "roundId", o.attempt_id as "attemptId", o.rule_result_id as "ruleResultId",
-    o.linker_actor_id as "linkerActorId", o.created_at::text as "createdAt",
+    o.linker_actor_id as "linkerActorId", ${isoInstantSql(sql`o.created_at`)} as "createdAt",
     coalesce((select jsonb_agg(jsonb_build_object('fileRef', e.file_ref, 'line', e.line, 'fileSha256', e.file_sha256) order by e.created_at, e.id)
       from log_lifecycle.validation_issue_evidence_ref e where e.workspace_id = o.workspace_id and e.occurrence_id = o.id and e.created_at <= ${snapshot}::timestamptz), '[]'::jsonb) as evidence
     from log_lifecycle.validation_issue_occurrence o join log_lifecycle.validation_issue i on i.workspace_id = o.workspace_id and i.id = o.issue_id
@@ -221,7 +222,7 @@ export async function readIssueActivity(
     select id as entry, kind from (${merged}) candidates order by ${candidateOrder}`);
 
   const projections = selected.map(source => sql`when ${source.kind}::text then (
-    select jsonb_build_object('id', t.id, 'at', t.created_at::text, 'kind', candidate.kind) || ${source.payload}
+    select jsonb_build_object('id', t.id, 'at', ${isoInstantSql(sql`t.created_at`)}, 'kind', candidate.kind) || ${source.payload}
     from ${source.table} t where ${target} and t.id = candidate.id
     ${source.visible ? sql`and ${source.visible}` : sql``})`);
   async function project(source: SQL) {
