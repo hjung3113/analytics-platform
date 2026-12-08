@@ -445,7 +445,6 @@
 - **미구현 — 파일 내려받기를 플랫폼 포트 경로로 (#3808 리뷰 C2):** `PlatformAdapter.fileDownloadHref`(#3808)는 http-adapter에서 기능 API 경로 `/api/features/attachments/:id/download`를 가리킨다. 다른 포트 메서드는 모두 `/api/v1/platform/…`이고, `/api/features` 접두사는 앱의 `FEATURE_API_PREFIX`와 http-adapter 상수 두 곳에 있다. 메뉴는 href만 보므로 경로를 바꿔도 메뉴는 그대로다. 이유: 내려받기 판정·열람 감사는 이미 `admitRead` 한 관문이 하고, 같은 일을 하는 두 번째 HTTP 경로를 이번 릴리스에 더하지 않았다. 다시 열 조건: 플랫폼 포트 경로만 여는 배포(기능 API 접두사를 막는 edge)가 생기거나, `GET /api/v1/platform/files/:id`가 다른 이유로 필요해질 때.
 - **미구현 — 파일 크기 표기 사본 정리 (#3808 리뷰 C3):** `@ap/kernel` `formatFileSize`(#3808)와 같은 일을 VOC `packages/feature/screens/src/features/voc/lib/format-file-size.ts`와 topview-studio `ImportWindow.tsx`의 `KiB` 손 표기가 따로 한다. VOC 표기는 Kernel과 다르다(1 MiB 바로 아래를 `1024.0 KB`로, GB 단위 없음, NaN은 `0 B`·음수는 `-5 B`, Kernel은 `1.0 MB`·`—`): 바꾸면 VOC 문자열과 그 시험 단언이 바뀐다. 이유: `@ap/feature-screens`는 `@ap/kernel`에 의존하지 않아 의존을 더하는 경계 결정이 필요하고, topview는 표기가 `KiB`→`KB`로 바뀌어 그 메뉴의 화면 변경이다. 다시 열 조건: 두 곳 중 하나를 고치는 다음 작업.
 
-- **미구현 — 파일 이름 칸(내려받기 링크·글자·«삭제된 파일»)을 SDK 조각으로 (#3808 리뷰 C3·C6):** 지식 Item 상세의 «첨부» 영역과 파일 근거 행은 메뉴 안에서 파일 이름을 `PlatformAdapter.fileDownloadHref`가 있고 파일이 활성이면 링크, 아니면 글자, 빠진 파일이면 이름 없이 «삭제된 파일»로 그린다(`menus/log-dev/log-knowledge/src/pages/items/ItemDetailParts.tsx`). 이유: 지금 소비자가 하나다. 다시 열 조건: #3807의 사람 등록 항목 화면(3807g)이나 3808f3이 같은 칸을 그릴 때 — 그때 `@ap/components`(또는 `@ap/kernel`)로 올리고 두 메뉴가 같은 조각을 쓴다.
 ## Dependabot holds (#2322)
 
 | 상태 | 대상 | 미구현 이유 | 다시 열 조건 |
