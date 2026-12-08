@@ -1,7 +1,7 @@
-import { Fragment, useCallback, useId, useLayoutEffect, useReducer, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
-  Button, DecisionReasonField, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
+  Button, DecisionReasonField, DirtyConfirmation, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
   requiredDecisionReasonError, useImeEnterGuard, type Tone,
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -53,6 +53,13 @@ export interface StatusChangeControlProps {
   disabledReason?: string;
   /** Overrides for the active language. */
   messages?: StatusChangeMessages;
+  /** Opens the panel at mount when the control can change the status. Read at mount only, like an uncontrolled default. */
+  defaultOpen?: boolean;
+  /**
+   * 취소, Escape and the open trigger ask before they discard a chosen target and its values. Withdrawing the target or disabling the
+   * control still discards at once.
+   */
+  confirmDiscard?: boolean;
 }
 
 /** Each choice has a fresh identity that owns its draft, errors and field callbacks. */
@@ -72,11 +79,14 @@ interface Panel {
   selection: Selection | null;
   values: StatusChangeValues;
   feedback: Feedback;
+  /** The discard question is open. */
+  asking?: true;
 }
 
 type FocusIntent =
   | { kind: 'enter' }
   | { kind: 'leave' }
+  | { kind: 'discarded' }
   | { kind: 'invalid' }
   | { kind: 'settle'; feedback: Feedback };
 
@@ -88,7 +98,10 @@ interface State {
 
 type Action =
   | { type: 'open' }
-  | { type: 'cancel' }
+  /** `ask`: a panel that holds input asks before it closes. */
+  | { type: 'cancel'; ask: boolean }
+  | { type: 'discard' }
+  | { type: 'keep' }
   | { type: 'withdraw' }
   | { type: 'unavailable' }
   | { type: 'choose'; targetId: string }
@@ -102,6 +115,11 @@ const NO_FEEDBACK: Feedback = { fields: {} };
 const CHOOSING: Panel = { selection: null, values: {}, feedback: NO_FEEDBACK };
 const CLOSED: State = { panel: null, locked: false, focus: null };
 const INVALID_CONTROL = '[aria-invalid="true"]:not(:disabled)';
+
+/** Values belong to the selection (choosing another target clears them), so a chosen target is the panel's input. */
+function hasInput(panel: Panel): boolean {
+  return panel.selection !== null;
+}
 
 function hasMessage(message: unknown): message is string {
   return typeof message === 'string' && message.trim().length > 0;
@@ -147,7 +165,14 @@ function reduceStatusChange(state: State, action: Action): State {
     case 'open':
       return panel ? state : { panel: CHOOSING, locked: false, focus: { kind: 'enter' } };
     case 'cancel':
-      return panel ? { panel: null, locked: false, focus: { kind: 'leave' } } : state;
+      if (!panel) return state;
+      if (action.ask && hasInput(panel)) return { ...state, panel: { ...panel, asking: true } };
+      return { panel: null, locked: false, focus: { kind: 'leave' } };
+    case 'discard':
+      return panel?.asking ? { panel: null, locked: false, focus: { kind: 'discarded' } } : state;
+    // The question's own focus return puts focus back where the user asked from.
+    case 'keep':
+      return panel?.asking ? { ...state, panel: { ...panel, asking: undefined } } : state;
     case 'choose':
       return panel ? { ...state, panel: { ...CHOOSING, selection: { targetId: action.targetId } } } : state;
     default:
@@ -170,8 +195,14 @@ function reduceStatusChange(state: State, action: Action): State {
   }
 }
 
+function openAtMount(open: boolean): State {
+  return open ? { panel: CHOOSING, locked: false, focus: { kind: 'enter' } } : CLOSED;
+}
+
 /** An inline status change whose available actions and command come from the consumer. */
-export function StatusChangeControl({ current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages }: StatusChangeControlProps) {
+export function StatusChangeControl({
+  current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = false,
+}: StatusChangeControlProps) {
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const id = useId();
@@ -196,8 +227,8 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
     }
     triggerRef.current = node;
   }, []);
-  const [{ panel, locked, focus }, dispatch] = useReducer(reduceStatusChange, CLOSED);
   const available = !disabled && targets.length > 0;
+  const [{ panel, locked, focus }, dispatch] = useReducer(reduceStatusChange, available && defaultOpen, openAtMount);
   const selection = panel?.selection ?? null;
   const target = selection ? targets.find((option) => option.id === selection.targetId) : undefined;
   // Reconcile declarations in the render that withdraws the selection.
@@ -214,6 +245,7 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
     const invalid = form?.querySelector<HTMLElement>(INVALID_CONTROL);
     if (focus.kind === 'enter') firstTargetRef.current?.focus();
     else if (focus.kind === 'leave') anchor?.focus();
+    else if (focus.kind === 'discarded') return;
     else if (focus.kind === 'invalid') invalid?.focus();
     else {
       const { feedback } = focus;
@@ -227,6 +259,11 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
       else if (invalid) invalid.focus();
       else if (dropped) (submitRef.current ?? firstTargetRef.current)?.focus();
     }
+  }, [focus]);
+
+  // The discard question traps focus until its passive effects drop the trap, so the trigger takes focus after them.
+  useEffect(() => {
+    if (focus?.kind === 'discarded') (triggerRef.current ?? statusRef.current)?.focus();
   }, [focus]);
 
   async function send(sent: Selection, payload: StatusChangeValues) {
@@ -265,7 +302,11 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
     if (!event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     event.stopPropagation();
-    dispatch({ type: 'cancel' });
+    cancel();
+  }
+
+  function cancel() {
+    dispatch({ type: 'cancel', ask: confirmDiscard });
   }
 
   let formError: string | undefined;
@@ -296,7 +337,7 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
           disabled={pending}
-          onClick={() => dispatch({ type: open ? 'cancel' : 'open' })}
+          onClick={open ? cancel : () => dispatch({ type: 'open' })}
           onKeyDown={handleEscape}
         >
           {triggerLabel ?? m('statusChangeTrigger')}
@@ -384,12 +425,21 @@ export function StatusChangeControl({ current, disabled, disabledReason, targets
           {formError && <p role="alert" className="break-keep text-xs text-text-danger-label">{formError}</p>}
           <div className="flex flex-wrap gap-2">
             {target && <Button ref={submitRef} type="submit" size="sm" loading={pending}>{target.label}</Button>}
-            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => dispatch({ type: 'cancel' })}>
+            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={cancel}>
               {messages?.cancelLabel ?? t('cancel')}
             </Button>
           </div>
         </form>
       )}
+      <DirtyConfirmation
+        open={panel?.asking === true}
+        onConfirm={() => dispatch({ type: 'discard' })}
+        onCancel={() => dispatch({ type: 'keep' })}
+        title={m('statusChangeDiscardTitle')}
+        message={m('statusChangeDiscardMessage')}
+        confirmLabel={m('statusChangeDiscardConfirm')}
+        cancelLabel={m('statusChangeDiscardKeep')}
+      />
     </div>
   );
 }

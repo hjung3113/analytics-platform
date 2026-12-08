@@ -127,7 +127,7 @@ it('shows Item detail in English', async () => {
   window.history.replaceState(null, '', detailPath);
   mountWith({ registry, adapter, ui: <ItemDetail params={{ itemId: id }} />, slot: true });
   await screen.findByRole('heading', { name: 'Log delay' }, slow);
-  await screen.findByRole('button', { name: 'Change assessment' }, slow);
+  await screen.findByRole('button', { name: 'Change verification state' }, slow);
   expect(screen.getByRole('region', { name: 'Observation' })).toBeTruthy();
   expect(screen.getByText('Log file')).toBeTruthy();
   expectNoHangul();
@@ -159,10 +159,12 @@ it.each([
   expectNoHangul();
 });
 
-it('shows the assess drawer in English', async () => {
+// #3808: `drawer=assess` opens the inline 검증 상태 control that replaced the assessment drawer.
+it('shows the assess control in English', async () => {
   window.history.replaceState(null, '', `${detailPath}&drawer=assess`);
   mountWith({ registry, adapter, ui: <ItemDetail params={{ itemId: id }} />, slot: true });
-  await screen.findByRole('heading', { name: 'Change assessment' }, slow);
+  const control = await screen.findByRole('group', { name: 'Change verification state' }, slow);
+  fireEvent.click(within(control).getByRole('radio', { name: 'Verified' }));
   await screen.findByRole('textbox', { name: /^Reason/ }, slow);
   expectNoHangul();
 });
@@ -208,22 +210,22 @@ function refusingAdapter(fieldErrors: ActionResponse<never>['fieldErrors']) {
 
 it.each([
   {
-    drawer: 'revise', heading: 'Edit technical Item', field: /^Reason for change/, koField: /^변경 사유/,
-    button: 'Save new Revision', action: 'logKnowledge.itemRevise', key: 'changeNote',
+    drawer: 'revise', field: /^Reason for change/, koField: /^변경 사유/, button: 'Save new Revision', action: 'logKnowledge.itemRevise', key: 'changeNote',
+    open: () => screen.findByRole('heading', { name: 'Edit technical Item' }, slow),
   },
   {
-    drawer: 'assess', heading: 'Change assessment', field: /^Reason/, koField: /^사유/,
-    button: 'Change assessment', action: 'logKnowledge.itemAssess', key: 'rationale',
+    // #3808: the assessment drawer became the inline control; `drawer=assess` opens it and the state is chosen before the reason shows.
+    drawer: 'assess', field: /^Reason/, koField: /^사유/, button: 'Verified', action: 'logKnowledge.itemAssess', key: 'rationale',
+    open: async () => fireEvent.click(within(await screen.findByRole('group', { name: 'Change verification state' }, slow)).getByRole('radio', { name: 'Verified' })),
   },
-])('relabels a server refusal in the $drawer drawer without another write', async ({ drawer, heading, field, koField, button, action, key }) => {
+])('relabels a server refusal in the $drawer drawer without another write', async ({ drawer, open, field, koField, button, action, key }) => {
   const refused = refusingAdapter([{ path: [key], code: 'too_long' }]);
   window.history.replaceState(null, '', `${detailPath}&drawer=${drawer}`);
   mountWith({ registry, adapter: refused.adapter, ui: <ItemDetail params={{ itemId: id }} />, slot: true, head: <LanguageSwitch /> });
-  await screen.findByRole('heading', { name: heading }, slow);
+  await open();
   const input = await screen.findByRole<HTMLInputElement | HTMLTextAreaElement>('textbox', { name: field }, slow);
   const draft = 'Confirmed on a second machine';
   fireEvent.change(input, { target: { value: draft } });
-  if (drawer === 'assess') fireEvent.click(screen.getByRole('radio', { name: 'Verified' }));
   fireEvent.click(within(input.closest('form')!).getByRole('button', { name: button }));
   await screen.findByText('The input is too long.', {}, slow);
   expect(refused.menuAction).toHaveBeenCalledTimes(1);

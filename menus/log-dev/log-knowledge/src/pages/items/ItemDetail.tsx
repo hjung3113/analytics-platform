@@ -1,20 +1,23 @@
 import { catalogMessages, commonMessages, itemMessages } from '../../messages';
 import { SearchX } from 'lucide-react';
-import { useRef, useState, type RefObject } from 'react';
+import { useEffect, useState } from 'react';
+import type { ApiResponse } from '@ap/contracts';
 import { formatSummaryTime, PlatformLink, useI18n, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
-import { DetailDrawer, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
-import { Button } from '@ap/ui';
+import { DetailDrawer, DetailRegions, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
+import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
-import { SubjectChips } from './ItemSubjects';
 import { ArchiveAction } from './ArchiveAction';
-import { AssessDrawer } from './AssessDrawer';
 import { itemWriteDraftKey, ItemWriteDrawer, useItemWriteDraft, type ItemWriteTarget } from './ItemWriteDrawer';
-import { OwnerChip, StateBadges, TypeBadge } from './ItemBadges';
-import { AssessmentTimeline, EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
+import { EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
+import { ItemActivity } from './ItemActivity';
+import { ItemProperties, type PropertiesWrite } from './ItemProperties';
+import { SubjectChips } from './ItemSubjects';
 import { isRevisionParam, itemNoLabel, revisionOf, shortActor } from './itemModel';
 
+/** `assess` is the former assessment drawer's linkable value (#3808): it opens the 검증 상태 control and leaves the address. */
 const DRAWERS = ['revise', 'assess', 'derive'] as const;
-type DrawerKind = (typeof DRAWERS)[number];
+/** Detail read outcomes after which the last good detail of the same target stays on screen (#2109). */
+const FAILED_READS: readonly string[] = ['error', 'timeout', 'too_large'];
 const RULES = [
   { key: 'rev', label: itemMessages.revision, valid: isRevisionParam },
   { key: 'drawer', label: commonMessages.drawer, valid: (raw: string) => (DRAWERS as readonly string[]).includes(raw) },
@@ -28,15 +31,10 @@ function NotFound({ revision }: { revision: number | null }) {
     action={<Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('log-knowledge-items')}>{tx(itemMessages.backToItems)}</PlatformLink></Button>} />;
 }
 
-function Header({ detail, viewing, onAssess, assessDisabled, waitingReason, assessActionRef }: { detail: ItemDetailData; viewing: number; onAssess?: () => void; assessDisabled: boolean; waitingReason?: string; assessActionRef: RefObject<HTMLButtonElement | null> }) {
+function Header({ detail, viewing }: { detail: ItemDetailData; viewing: number }) {
   const { lang, t, tx } = useI18n();
   const { item, revision } = detail;
   return <header className="grid gap-2">
-    <div className="flex flex-wrap items-center gap-1.5">
-      <OwnerChip owner={item.owner} /><TypeBadge code={revision.typeCode} /><StateBadges item={item} />
-      {onAssess && <Button ref={assessActionRef} type="button" variant="secondary" size="sm" disabled={assessDisabled} title={waitingReason} onClick={onAssess}>{tx(itemMessages.changeAssessment)}</Button>}
-    </div>
-    {onAssess && waitingReason && <p role="status" className="text-xs text-text-secondary">{waitingReason}</p>}
     <p className="text-xs text-text-muted">
       <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <span title={item.createdBy}>{shortActor(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · {t('updated')} {formatSummaryTime(item.updatedAt, lang)}
       {viewing !== item.latestRevisionNo && <> · r{viewing} {tx(itemMessages.released)} {formatSummaryTime(revision.publishedAt, lang)}</>}
@@ -44,32 +42,31 @@ function Header({ detail, viewing, onAssess, assessDisabled, waitingReason, asse
   </header>;
 }
 
-function Body({ detail, onAssess, assessDisabled, waitingReason, assessActionRef }: { detail: ItemDetailData; onAssess?: () => void; assessDisabled: boolean; waitingReason?: string; assessActionRef: RefObject<HTMLButtonElement | null> }) {
+/**
+ * The body region: the viewed Revision's blocks, its evidence, then the Item's lists (subjects, links, Revisions; picking one sets `?rev=`).
+ * The single values (owner, type, the state axes) live in the properties column.
+ */
+function Body({ detail }: { detail: ItemDetailData }) {
   const { tx } = useI18n();
   const { setPage } = usePlatform();
   const { item, revision } = detail;
   const viewing = revision.revisionNo;
   const old = viewing !== item.latestRevisionNo;
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 *:min-w-0">
-    <Header detail={detail} viewing={viewing} onAssess={onAssess} assessDisabled={assessDisabled} waitingReason={waitingReason} assessActionRef={assessActionRef} />
+    <Header detail={detail} viewing={viewing} />
     {item.publicationState === 'archived' && <div role="status" className="rounded-md bg-surface-sunken px-3 py-2 text-sm text-text-secondary">{tx(itemMessages.archivedItem)}</div>}
     {old && <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-accent-warn-soft px-3 py-2 text-sm text-text-warning-label">
       {tx(itemMessages.viewingOlder(viewing))}
       <Button type="button" variant="link" size="sm" onClick={() => setPage({ rev: null })}>{tx(itemMessages.viewLatest)}</Button>
     </div>}
-    <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-start gap-4">
-      <ItemBodyBlocks revision={revision} />
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
-        <SubjectChips subjects={detail.subjects} />
-        <Section title={tx(commonMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
-        <Section title={tx(itemMessages.linkedItems)} count={detail.links.length}><LinkList links={detail.links} /></Section>
-        <Section title={tx(itemMessages.revision)} count={detail.revisions.length}>
-          <RevisionList revisions={detail.revisions} latest={item.latestRevisionNo} viewing={viewing}
-            onSelect={n => setPage({ rev: n === item.latestRevisionNo ? null : String(n) })} />
-        </Section>
-      </div>
-    </div>
-    <Section title={tx(itemMessages.assessmentHistory)} count={detail.assessments.length}><AssessmentTimeline assessments={detail.assessments} /></Section>
+    <ItemBodyBlocks revision={revision} />
+    <Section title={tx(commonMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
+    <Section title={tx(itemMessages.target)} count={detail.subjects.length}><SubjectChips subjects={detail.subjects} /></Section>
+    <Section title={tx(itemMessages.linkedItems)} count={detail.links.length}><LinkList links={detail.links} /></Section>
+    <Section title={tx(itemMessages.revision)} count={detail.revisions.length}>
+      <RevisionList revisions={detail.revisions} latest={item.latestRevisionNo} viewing={viewing}
+        onSelect={n => setPage({ rev: n === item.latestRevisionNo ? null : String(n) })} />
+    </Section>
   </div>;
 }
 
@@ -131,8 +128,8 @@ function WriteDrawerOwner({
 }
 
 /**
- * 기술 Item 상세 (#1197 s2, owner-confirmed variant A), read-only: the four body blocks (opinion set apart from fact) on the left,
- * evidence, links and revisions on the right, the assessment history below. `rev` re-reads an older revision; `null` data is not-found.
+ * 기술 Item 상세 (#1197 s2, #3808 owner-confirmed variant A) on the SDK detail regions: the viewed Revision's blocks, evidence and the Item's
+ * lists as the body, the single-value properties (the state rows hold the publisher's controls) beside it, one activity stream below. `rev` re-reads an older revision; `null` data is not-found.
  */
 export default function ItemDetail({ params }: PageProps) {
   const { adapter, revision, user } = usePlatform();
@@ -148,47 +145,56 @@ export default function ItemDetail({ params }: PageProps) {
 
 function ItemDetailScreen({ params }: PageProps) {
   const { pageParam, setPage, can } = usePlatform();
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const keys = usePageKeyRules(RULES);
   const itemId = params.itemId ?? '';
   const revisionNo = revisionOf(pageParam('rev'));
   const known = isUuid(itemId);
   // keepPrevious ON (#1365, ADR-0114): `rev` re-reads the same Item, so the shown revision stays (refreshing) until the picked one arrives; the banner and revision list follow when it does.
   const query = useMenuQuery(itemDetailEndpoint, { itemId, ...(revisionNo === null ? {} : { revisionNo }) } satisfies ItemDetailParams, known && !keys.invalid, { keepPrevious: true });
-  const live = query.response?.outcome === 'ok' ? query.response.data : undefined;
+  const live = query.response?.outcome === 'ok' ? query.response.data ?? undefined : undefined;
   const hasPublishRight = can(ITEM_PUBLISH_PERMISSION);
   const drawerParam = pageParam('drawer');
-  const drawer = hasPublishRight && drawerParam !== null && (DRAWERS as readonly string[]).includes(drawerParam) ? (drawerParam as DrawerKind) : null;
+  const assessLink = drawerParam === 'assess' && !keys.invalid;
+  const writeKind = hasPublishRight && (drawerParam === 'revise' || drawerParam === 'derive') ? drawerParam : null;
   // While another revision is loading the shown one is the previous pick (#1365): no write may start from it, an open form keeps the revision it was opened on.
   const previous = query.showingPrevious === true;
-  const [owner, setOwner] = useState<{ drawer: DrawerKind | null; revisionNo: number | null }>({ drawer, revisionNo });
-  const [kept, setKept] = useState<{ drawer: DrawerKind; revisionNo: number | null; detail: ItemDetailData } | null>(null);
+  // The last good detail of this exact read target (#2109): after a failed re-read it stays on screen, marked as failed, so the typed
+  // rationale of an open state control survives; the revise drawer takes it only after its own reload.
+  const [lastGood, setLastGood] = useState<{ revisionNo: number | null; response: ApiResponse<ItemDetailData | null>; detail: ItemDetailData } | null>(null);
+  if (live && query.response && !previous && !keys.invalid && (lastGood?.detail !== live || lastGood.revisionNo !== revisionNo)) setLastGood({ revisionNo, response: query.response, detail: live });
+  const readFailed = query.response !== null && FAILED_READS.includes(query.response.outcome);
+  const kept = !live && (query.response === null || readFailed) && lastGood?.revisionNo === revisionNo && lastGood.detail.item.id === itemId ? lastGood : null;
+  const keptShown = readFailed ? kept : null;
+  const view = keptShown ? { ...query, status: 'done' as const, response: keptShown.response } : query;
+  const shown = live ?? keptShown?.detail;
   const [retain, setRetain] = useState(false);
-  const targetChanged = owner.drawer !== drawer || owner.revisionNo !== revisionNo;
-  const canCapture = (drawer === 'assess' || drawer === 'revise') && !!live && !previous && !keys.invalid;
-  if (targetChanged) {
-    setOwner({ drawer, revisionNo });
+  const [owner, setOwner] = useState({ drawer: writeKind, revisionNo });
+  if (owner.drawer !== writeKind || owner.revisionNo !== revisionNo) {
+    setOwner({ drawer: writeKind, revisionNo });
     if (retain) setRetain(false);
-    if (canCapture) setKept({ drawer, revisionNo, detail: live });
-    else if (kept !== null) setKept(null);
-  } else if (canCapture && (kept?.drawer !== drawer || kept.revisionNo !== revisionNo || kept.detail !== live)) {
-    setKept({ drawer, revisionNo, detail: live });
   }
-  // Assess retains for its whole lifetime; revise retains after reload. Both stay within their own drawer, exact read target and Item.
-  const keepEditor = !keys.invalid
-    && (drawer === 'assess' || (drawer === 'revise' && retain))
-    && kept !== null && kept.drawer === drawer && kept.revisionNo === revisionNo && kept.detail.item.id === itemId
-    && (!query.response || ['error', 'timeout', 'too_large'].includes(query.response.outcome));
-  const drawerDetail = (drawer === 'assess' && previous ? undefined : live) ?? (keepEditor ? kept.detail : undefined);
+  const drawerDetail = live ?? (writeKind === 'revise' && retain ? kept?.detail : undefined);
   // Only holders of the publish right see write controls; page header and actions come from the live result only.
   const canWrite = hasPublishRight && !!live;
   const waitingReason = previous ? tx(itemMessages.waitForRevision) : undefined;
   const archived = live?.item.publicationState === 'archived';
-  const assessActionRef = useRef<HTMLButtonElement>(null);
   // Revise/derive own a session draft (#2108): the owner mounts while the detail read is pending (the form stays withheld until it succeeds),
   // never for a missing or forbidden Item or an archived revise.
   const terminalMissing = query.response?.outcome === 'forbidden' || (query.response?.outcome === 'ok' && query.response.data === null);
-  const writeDrawer = (drawer === 'revise' || drawer === 'derive') && known && !keys.invalid && !terminalMissing && !(drawer === 'revise' && archived) ? drawer : null;
+  const writeDrawer = writeKind && known && !keys.invalid && !terminalMissing && !(writeKind === 'revise' && archived) ? writeKind : null;
+  // The answered read decides what `drawer=assess` opens (the control mounts in the same commit, before this effect); then the key goes.
+  const answered = query.response !== null;
+  useEffect(() => {
+    if (assessLink && answered) setPage({ drawer: null }, { replace: true });
+  }, [assessLink, answered, setPage]);
+  const write: PropertiesWrite | null = hasPublishRight && shown && shown.item.publicationState !== 'archived' ? {
+    waitingReason,
+    // Not confirmed current: being read again (after a conflict), or only kept after a failed re-read.
+    reloading: query.status !== 'done' || !live,
+    onConflict: query.refetch,
+    openVerification: assessLink,
+  } : null;
   const secondary = <>
     <ReturnLink />
     {canWrite && <Button type="button" variant="ghost" size="sm" className="w-full justify-start" disabled={previous} title={waitingReason} onClick={() => setPage({ drawer: 'derive' })}>{tx(itemMessages.deriveItem)}</Button>}
@@ -199,9 +205,14 @@ function ItemDetailScreen({ params }: PageProps) {
     secondaryActions={secondary}>
     {!canWrite && live && <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.editPermission)}</p>}
     {writeDrawer && <WriteDrawerOwner key={writeDrawer} kind={writeDrawer} itemId={itemId} revisionNo={revisionNo} detail={drawerDetail} onReload={() => { setRetain(true); query.refetch(); }} />}
-    {drawer === 'assess' && drawerDetail && drawerDetail.item.publicationState !== 'archived' && <AssessDrawer key={`assess:${revisionNo}`} detail={drawerDetail} reloadQuery={query} onReload={() => { setRetain(true); query.refetch(); }} onClose={() => setPage({ drawer: null })} returnFocusRef={assessActionRef} />}
+    {keptShown && <Callout tone="red" title={t('stateError')}
+      action={<Button type="button" size="sm" variant="secondary" onClick={query.refetch}>{t('retry')}</Button>}>{tx(itemMessages.keptDetail)}</Callout>}
     {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
       : !known ? <NotFound revision={null} />
-      : <QueryView widgetName={tx(itemMessages.itemDetail)} query={query}>{data => data ? <Body detail={data} onAssess={canWrite && !archived ? () => setPage({ drawer: 'assess' }) : undefined} assessDisabled={previous} waitingReason={waitingReason} assessActionRef={assessActionRef} /> : <NotFound revision={revisionNo} />}</QueryView>}
+      : <QueryView widgetName={tx(itemMessages.itemDetail)} query={view}>{data => data ? <DetailRegions regions={{
+        body: <Body detail={data} />,
+        properties: <ItemProperties detail={data} write={write} />,
+        activity: <ItemActivity item={data.item} />,
+      }} /> : <NotFound revision={revisionNo} />}</QueryView>}
   </PlatformPage>;
 }

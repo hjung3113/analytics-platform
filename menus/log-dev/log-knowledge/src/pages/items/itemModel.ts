@@ -21,8 +21,6 @@ export const AXIS_LABEL: Record<Axis, string> = {
   verification: itemBadgeMessages.axis.verification.ko,
   processing: itemBadgeMessages.axis.processing.ko,
 };
-/** `dimension` of an assessment event → axis (publication changes are not assessments, but an unknown dimension reads as its raw id). */
-export const AXIS_OF_DIMENSION: Record<string, Axis> = { verification: 'verification', processing: 'processing', publication: 'publication' };
 
 export function stateLabel(axis: Axis, value: string, lang: Lang = 'ko'): string {
   const table: Record<string, Text> = itemStateMessages[axis];

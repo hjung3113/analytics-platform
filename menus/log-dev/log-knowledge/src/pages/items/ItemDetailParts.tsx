@@ -1,10 +1,9 @@
-import { commonMessages, itemBadgeMessages, itemMessages, modelsMessages } from '../../messages';
-import { ArrowRight } from 'lucide-react';
+import { commonMessages, itemMessages, modelsMessages } from '../../messages';
 import { useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import type { ItemAssessment, ItemDetail, ItemEvidence, ItemLinkRow } from '../../endpoints';
-import { OwnerChip, StateBadge } from './ItemBadges';
-import { AXIS_OF_DIMENSION, evidenceKindLabel, instantText, itemNoLabel, shortActor, stateLabel } from './itemModel';
+import type { ItemDetail, ItemEvidence, ItemLinkRow } from '../../endpoints';
+import { OwnerChip } from './ItemBadges';
+import { evidenceKindLabel, instantText, itemNoLabel, shortActor } from './itemModel';
 
 export function Section({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
   return <section aria-label={title} className="grid min-w-0 gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
@@ -91,28 +90,6 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
           <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <span title={r.publishedBy}>{shortActor(r.publishedBy)}</span></span>
         </span>
       </button>
-    </li>;
-  })}</ol>;
-}
-
-/** 판단 변경 이력: one entry per assessment event, newest first (the server's order). */
-export function AssessmentTimeline({ assessments }: { assessments: readonly ItemAssessment[] }) {
-  const { lang, tx } = useI18n();
-  if (assessments.length === 0) return <p className="text-sm text-text-muted">{tx(itemMessages.noAssessments)}</p>;
-  return <ol className="grid gap-0" aria-label={tx(itemMessages.assessmentHistoryNewest)}>{assessments.map((a, i) => {
-    const axis = AXIS_OF_DIMENSION[a.dimension];
-    return <li key={a.id} className="grid grid-cols-[9.5rem_minmax(0,1fr)] gap-3 pb-3 last:pb-0">
-      <div className="tabular pt-0.5 text-xs text-text-muted">{instantText(a.observedAt)}<br /><span className="text-text-secondary" title={a.actorId}>{shortActor(a.actorId)}</span></div>
-      <div className={cn('grid gap-1 border-l-2 pl-3', i === 0 ? 'border-accent-primary' : 'border-border-subtle')}>
-        <div className="flex flex-wrap items-center gap-1.5 text-sm">
-          <span className="text-xs font-semibold text-text-secondary">{axis ? tx(itemBadgeMessages.axis[axis]) : a.dimension}</span>
-          <span className="text-text-muted line-through decoration-text-muted">{axis ? stateLabel(axis, a.priorState, lang) : a.priorState}</span>
-          <ArrowRight className="size-3 text-text-muted" aria-label={tx(itemMessages.from)} />
-          {axis ? <StateBadge axis={axis} value={a.newState} /> : <span>{a.newState}</span>}
-          <span className="t-mono ml-1 text-xs text-text-muted">{tx(itemMessages.basedOn(a.basedOnRevisionNo))}</span>
-        </div>
-        <p className="text-sm text-text-primary">{a.rationale}</p>
-      </div>
     </li>;
   })}</ol>;
 }
