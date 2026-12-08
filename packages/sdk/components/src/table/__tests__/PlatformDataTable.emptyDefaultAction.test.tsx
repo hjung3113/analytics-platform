@@ -27,9 +27,9 @@ const rows: ApiResponse<PageResult<Row>> = { outcome: 'ok', assessments: [], tru
 // Empty only while a filter is applied, like a server that matched nothing.
 const makeLoad = (whenUnfiltered: ApiResponse<PageResult<Row>>) => vi.fn(async (q: TableQuery, _s: AbortSignal) => (q.filters?.length ? empty : whenUnfiltered));
 
-function Harness({ loadPage, emptyAction }: { loadPage: (q: TableQuery, s: AbortSignal) => Promise<ApiResponse<PageResult<Row>>>; emptyAction?: ReactNode }) {
+function Harness({ loadPage, emptyAction, emptyMessage }: { loadPage: (q: TableQuery, s: AbortSignal) => Promise<ApiResponse<PageResult<Row>>>; emptyAction?: ReactNode; emptyMessage?: { title: string; body?: string } }) {
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
-    <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={loadPage} emptyAction={emptyAction}
+    <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={loadPage} emptyAction={emptyAction} emptyMessage={emptyMessage}
       filterKey="f" preferenceKey="test-empty-default" pageSize={25} height={200} />
   </PlatformProvider></I18nProvider>;
 }
@@ -46,6 +46,36 @@ beforeAll(() => {
   HTMLElement.prototype.hasPointerCapture = () => false;
   HTMLElement.prototype.releasePointerCapture = () => {};
   restoreGeometry = stubCompactTableGeometry(800);
+});
+
+describe('PlatformDataTable empty message (#3764)', () => {
+  const message = { title: '등록된 항목이 없습니다', body: '첫 항목을 등록하세요.' };
+
+  it('keeps the default title and body in the status card without a message', async () => {
+    render(<Harness loadPage={makeLoad(empty)} />);
+    const title = await screen.findByText('조건에 맞는 결과가 없습니다');
+    expect(title.closest('[role="status"]')).toContainElement(screen.getByText('조회는 성공했고 결과가 0건입니다.'));
+  });
+
+  it.each([undefined, message.body])('replaces the empty title and displays only the supplied body (%s)', async body => {
+    render(<Harness loadPage={makeLoad(empty)} emptyMessage={{ title: message.title, body }} emptyAction={<button type="button">메뉴 버튼</button>} />);
+    const title = await screen.findByText(message.title);
+    expect(title.closest('[role="status"]')).toContainElement(screen.getByRole('button', { name: '메뉴 버튼' }));
+    if (body) expect(screen.getByText(body)).toBeVisible();
+    expect(screen.queryByText('조건에 맞는 결과가 없습니다')).toBeNull();
+    expect(screen.queryByText('조회는 성공했고 결과가 0건입니다.')).toBeNull();
+  });
+
+  it.each(['ok', 'error', 'forbidden'] as const)('keeps the usual loading and %s states', async outcome => {
+    let resolve!: (response: ApiResponse<PageResult<Row>>) => void;
+    render(<Harness loadPage={() => new Promise(r => { resolve = r; })} emptyMessage={message} />);
+    expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText(message.title)).toBeNull();
+    resolve({ ...rows, outcome, data: outcome === 'ok' ? rows.data : null });
+    await screen.findByText({ ok: 'n1', error: '데이터를 불러오지 못했습니다', forbidden: '이 Scope에 접근 권한이 없습니다' }[outcome]);
+    expect(screen.queryByText(message.title)).toBeNull();
+    expect(screen.queryByText(message.body)).toBeNull();
+  });
 });
 afterAll(() => { restoreGeometry(); });
 

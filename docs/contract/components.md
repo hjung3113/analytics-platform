@@ -129,7 +129,7 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../architecture/f
 - Tabs
 - Badge
 - `SeverityIndicator`는 심각도를 막대로 표시할 때 쓰며, 옆에 심각도 라벨을 이미 표시하면 `decorative`로 접근 이름이 중복되지 않게 한다.
-- 목록·표·패널 안에서 조회 결과가 비었으면 왼쪽 정렬 `StateMessage` 카드에 응답 내용을 표시한다. 첫 사용으로 화면 전체에 표시할 항목이 없으면 가운데 정렬 `EmptyState`에 다음 할 일을 안내한다.
+- SDK 기본은 목록·표·패널의 빈 조회 결과에 왼쪽 정렬 `StateMessage` 카드, 첫 사용으로 화면 전체가 비었을 때 가운데 정렬 `EmptyState`다. 기능 화면의 간결한 목록 빈 상태에는 `ListStateMessage align="start"`를 쓴다. 표의 첫 사용 안내는 `PlatformDataTable.emptyMessage`에 제목과 선택 본문을 넘겨 빈 결과 카드에 표시한다.
 
 `Badge variant="secondary"`의 바탕·테두리·hover는 [DESIGN의 배지 규칙](../../DESIGN.md#status--badges)을 따른다. `SeverityIndicator`에 `severity={null}`을 주면 막대 폭에 맞춰 가운데에 줄표(—)를 표시한다. 기본 접근 이름은 「심각도 미지정」이며 `label`로 지정할 수 있다. `decorative`를 주면 보조 기술에서 숨긴다.
 

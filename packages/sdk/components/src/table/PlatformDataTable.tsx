@@ -22,7 +22,8 @@ import { useColumnGroupEditor, useColumnGroupResize } from './ColumnGroupEditor'
 import { columnGroupModel, useColumnGroupLayout } from './useColumnGroupLayout';
 import { DataTrustIndicator } from '../state/DataTrustIndicator';
 import { useCommittedElementSize, useElementSize } from '../state/useElementSize';
-import { OutcomeContent } from '../StateView';
+import { OutcomeContent, type TableEmptyMessage } from '../StateView';
+export type { TableEmptyMessage } from '../StateView';
 import { useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
 import { useTableFit } from './tableFit';
@@ -231,6 +232,8 @@ type TableBaseProps<T> = {
   fill?: boolean;
   /** The empty result's action. Absent: while column filters are applied the table offers `조건 초기화` (clears them); with none applied there is no button. A passed node replaces that default. */
   emptyAction?: ReactNode;
+  /** Title and optional body for the settled empty result. Omit for the shared outcome copy. */
+  emptyMessage?: TableEmptyMessage;
   /** Filterable fields that are not columns (ADR-0105). Ids are unique across columns and these fields; the filter line renders when there is at least one filterable field. */
   filterFields?: TableFilterField[];
   /** Controlled sort/page (§6.1 page keys). Omit to keep today's internal state. The table never knows URL key names. */
@@ -642,7 +645,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     const reset = tableContext.commitScope() !== 'none';
     if (!grid || showOutcome) cellNavigation.reconcileFocus({ reset });
   });
-  const outcomeContent = showOutcome ? <div ref={pager.outcome} onFocus={pager.onOutcomeFocus} onBlur={pager.onOutcomeBlur} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
+  const outcomeContent = showOutcome ? <div ref={pager.outcome} onFocus={pager.onOutcomeFocus} onBlur={pager.onOutcomeBlur} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyMessage={p.emptyMessage} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
 
   const toolbarSearch = p.search && <ToolbarSearchSizeProvider>{p.search}</ToolbarSearchSizeProvider>;
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>

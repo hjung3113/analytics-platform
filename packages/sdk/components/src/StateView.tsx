@@ -13,7 +13,9 @@ import { queryMissingSentence, type QueryState, useI18n } from '@ap/kernel';
 import type { ApiResponse } from '@ap/contracts';
 import { Button, cn, Skeleton } from '@ap/ui';
 
-type WidgetStateProps = { grouped?: boolean; bannerId?: string; statusLabel?: string; outcomeKind?: ReturnType<typeof classifyOutcome>; widgetName?: string; hideWidgetName?: boolean };
+export type TableEmptyMessage = { title: string; body?: string };
+
+type WidgetStateProps = { grouped?: boolean; bannerId?: string; statusLabel?: string; outcomeKind?: ReturnType<typeof classifyOutcome>; widgetName?: string; hideWidgetName?: boolean; emptyMessage?: TableEmptyMessage };
 
 type StateProps = { icon: ReactNode; title: string; body?: ReactNode; action?: ReactNode; tone?: 'neutral' | 'danger' | 'warning'; correlationId?: string; compact?: boolean; detail?: string;
   /** Keep the trace number inside the folded «기술 정보» instead of an inline caption: a successful empty result is not a failure (#3764 UX-02, 06 §19). */
@@ -63,7 +65,7 @@ export function StateMessageContent({ icon, title, body, action, tone = 'neutral
   </>;
 }
 
-function GroupedStateMessage({ action, correlationId, detail, bannerId, statusLabel, outcomeKind, widgetName, hideWidgetName }: StateProps & WidgetStateProps) {
+function GroupedStateMessage({ action, correlationId, detail, bannerId, statusLabel, outcomeKind, widgetName, hideWidgetName, emptyMessage }: StateProps & WidgetStateProps) {
   const { t } = useI18n();
   const nameId = useId();
   const panel = useInQueryPanel();
@@ -77,7 +79,8 @@ function GroupedStateMessage({ action, correlationId, detail, bannerId, statusLa
   }
   return <div data-widget-state role="group" aria-labelledby={widgetName && !hideWidgetName ? nameId : undefined} aria-label={hideWidgetName ? widgetName : undefined} aria-describedby={bannerId} className={cn('min-w-0 p-3 text-text-secondary', !panel && 'rounded-md bg-surface-sunken')}>
     {widgetName && !hideWidgetName && <p id={nameId} className="mb-1.5 text-sm font-semibold">{widgetName}</p>}
-    <p className="text-xs leading-4">{notice}</p>
+    <p className="text-xs leading-4">{emptyMessage?.title ?? notice}</p>
+    {emptyMessage?.body && <p className="mt-1 text-xs leading-4 break-keep">{emptyMessage.body}</p>}
     {(action || correlationId || detail) && <div className="mt-2 flex flex-wrap items-center gap-3">
       {action}
       <ServerDetail detail={detail} correlationId={correlationId} />
@@ -85,7 +88,7 @@ function GroupedStateMessage({ action, correlationId, detail, bannerId, statusLa
   </div>;
 }
 
-function OutcomeStateMessage({ grouped, bannerId, statusLabel, outcomeKind, widgetName, hideWidgetName, ...props }: StateProps & WidgetStateProps) {
+function OutcomeStateMessage({ grouped, bannerId, statusLabel, outcomeKind, widgetName, hideWidgetName, emptyMessage, ...props }: StateProps & WidgetStateProps) {
   const nameId = useId();
   // Non-grouped compact states otherwise look identical to every sibling's error box; draw the same
   // name line the grouped path draws (UXA-3). Grouping decision and alert/status roles stay untouched.
@@ -95,7 +98,7 @@ function OutcomeStateMessage({ grouped, bannerId, statusLabel, outcomeKind, widg
       <StateMessage {...props} />
     </div>;
   }
-  return grouped ? <GroupedStateMessage {...props} bannerId={bannerId} statusLabel={statusLabel} outcomeKind={outcomeKind} widgetName={widgetName} hideWidgetName={hideWidgetName} /> : <StateMessage {...props} />;
+  return grouped ? <GroupedStateMessage {...props} bannerId={bannerId} statusLabel={statusLabel} outcomeKind={outcomeKind} widgetName={widgetName} hideWidgetName={hideWidgetName} emptyMessage={emptyMessage} /> : <StateMessage {...props} />;
 }
 
 export function LoadingBlock({ rows = 3, height = 96, className }: { rows?: number; height?: number; className?: string }) {
@@ -109,9 +112,9 @@ export function LoadingBlock({ rows = 3, height = 96, className }: { rows?: numb
 }
 
 /** Maps the exclusive outcome to the §19 taxonomy. Only `ok` renders children. Package-internal (not re-exported by `index.ts`): QueryView and PlatformDataTable draw their outcome through it. */
-export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, children }: {
+export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, emptyMessage, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, children }: {
   response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; emptyText?: string; compact?: boolean; children: (data: T) => ReactNode; grouped?: boolean; bannerId?: string; widgetName?: string; hideWidgetName?: boolean;
-  busy?: boolean; current?: boolean;
+  emptyMessage?: TableEmptyMessage; busy?: boolean; current?: boolean;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -129,10 +132,13 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, c
   if (!state) return <OutcomeStateMessage compact={compact} widgetName={widgetName} hideWidgetName={hideWidgetName}
     icon={<HelpCircle className={icon} aria-hidden />} title={t('stateUnknown')} body={t('stateUnknownBody')} detail={detail}
     correlationId={detail ? response.correlationId : undefined} />;
+  const customEmpty = response.outcome === 'empty' && !busy && current !== false ? emptyMessage : undefined;
+  const message = customEmpty ?? state;
+  const body = recovery.evidence ? <>{message.body}<p className="mt-1 break-words">{recovery.evidence}</p></> : message.body;
   return <OutcomeStateMessage grouped={grouped} bannerId={bannerId} statusLabel={state.label} outcomeKind={classifyOutcome(response.outcome)}
     widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
-    icon={<state.Icon className={icon} aria-hidden />} title={state.title} tone={outcomeTone(response)}
-    body={<>{state.body}{recovery.evidence && <p className="mt-1 break-words">{recovery.evidence}</p>}</>}
+    icon={<state.Icon className={icon} aria-hidden />} title={message.title} tone={outcomeTone(response)}
+    body={body} emptyMessage={customEmpty}
     action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} foldTrace={response.outcome === 'empty'} />;
 }
 
