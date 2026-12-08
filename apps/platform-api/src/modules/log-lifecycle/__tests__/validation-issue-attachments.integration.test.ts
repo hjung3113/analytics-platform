@@ -2,7 +2,7 @@
 // under the issue comment right (`lifecycle.issue.contribute`) and writes one `attached` event per file; download is
 // judged by the issue's own read right and writes one body-free `attachment_read` audit row; the activity read shows the
 // attach events. Real `buildServer` over `menu-action` / `menu-query` / `GET /attachments/:id/download` against a real
-// Postgres (throwaway DB only; app as platform_app, fixtures as platform_migrate). Needs migration 0155. Uploads are
+// Postgres (throwaway DB only; app as platform_app, fixtures as platform_migrate). Needs migration 0156. Uploads are
 // seeded rows plus bytes in a mock storage: the upload command has its own suites.
 
 import { randomUUID } from 'node:crypto';
