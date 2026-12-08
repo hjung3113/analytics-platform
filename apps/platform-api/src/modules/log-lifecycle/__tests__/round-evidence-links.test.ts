@@ -11,7 +11,10 @@ const listAttachmentsByParent = vi.fn();
 vi.mock('../../platform-port/permissions.js', () => ({ holdsPlatformPermission: (...a: unknown[]) => holdsPlatformPermission(...a) }));
 vi.mock('../repositories/lifecycle-read.js', () => ({ roundInWorkspace: (...a: unknown[]) => roundInWorkspace(...a) }));
 vi.mock('../../entity-links/index.js', () => ({ selectActiveLinksForEndpoint: (...a: unknown[]) => selectActiveLinksForEndpoint(...a) }));
-vi.mock('../../attachments/index.js', () => ({ listAttachmentsByParent: (...a: unknown[]) => listAttachmentsByParent(...a) }));
+vi.mock('../../attachments/index.js', async () => ({
+  listAttachmentsByParent: (...a: unknown[]) => listAttachmentsByParent(...a),
+  attachmentArchivedSql: (await vi.importActual<typeof import('../../attachments/index.js')>('../../attachments/index.js')).attachmentArchivedSql,
+}));
 
 const { readRoundEvidenceLinks } = await import('../round-evidence-links.js');
 

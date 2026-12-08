@@ -40,5 +40,5 @@ export {
   type AttachmentParentKind,
   type AttachmentParentReader,
 } from './parent-kinds.js';
-export { listAttachmentsByParent, type ParentAttachmentRow } from './repo-read.js';
+export { attachmentArchivedSql, listAttachmentsByParent, type ParentAttachmentRow } from './repo-read.js';
 export { recordAttachmentRead } from './read-audit.js';

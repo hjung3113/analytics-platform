@@ -73,15 +73,14 @@ All entries contain `kind`, `id`, `at` and `actorId`.
 
 Attachment entries (#3807 b, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)) come from
 `log_lifecycle.validation_issue_attachment_event`: one `attached` entry per file linked by `validationIssueAttachFiles`
-(`actorId` = who attached it), with the file's stored name and size; never its storage key or hash. `deleted` entries
-are written by the admin delete (#3807 h) and carry the deletion `reason`; `reason` is null on `attached` entries. A
-file with a `deleted` entry is named on none of its entries: `fileName` is null on both its `attached` and its
-`deleted` entry, because a name can hold personal data (ATT-04) and the delete exists for wrongly uploaded or
-sensitive files. `sizeBytes` stays.
+(`actorId` = who attached it), with the file's stored name and size. The response omits the storage key and hash.
+The admin delete (#3807 h) writes a `deleted` history entry with the actor, time and deletion `reason`.
+`reason` is null on `attached` entries. Every entry for an archived (deleted) file has `fileName: null`
+because a name can hold personal data (ATT-04). The entries retain `sizeBytes`.
 
 A comment's `references` (#3807 d) each contain `attachmentId`, `sha256`, `sheet` (string or null), `rowFrom`, `rowTo`,
 `delimiter` (string or null) as written, plus `fileName` (the file's stored name, or null) and `deleted`. `deleted` is
-true once the file has a `deleted` entry; then `fileName` is null, by the same rule as its attachment entries.
+true once the file is archived, and `fileName` is null by the same rule as its attachment entries.
 
 ### Actions
 
@@ -154,7 +153,7 @@ Any refusal writes no comment. `fieldErrors` with `outcome: 'invalid'`:
 | `references.<i>.delimiter` | `required` | Neither `sheet` nor `delimiter` is set. |
 | `references.<i>.rowTo` | `before_row_from` | `rowTo` is less than `rowFrom`. |
 | `references.<i>.rowTo` | `too_many_rows` | The range spans more than 1,000 rows. |
-| `references.<i>.attachmentId` | `not_found` | The file is not an active file of this issue: no `attached` entry on this issue, a recorded deletion, archived, another issue's or workspace's file, an unlinked upload or an unknown id (one answer for all). |
+| `references.<i>.attachmentId` | `not_found` | A citation requires an active file with an `attached` entry on this issue. Archived files, another issue's or workspace's files, unlinked uploads and unknown ids all receive this error. |
 | `references.<i>.sha256` | `mismatch` | The hash differs from the file's stored hash. |
 
 #### File evidence (#3807 b)

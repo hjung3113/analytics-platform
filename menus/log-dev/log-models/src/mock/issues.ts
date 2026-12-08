@@ -17,30 +17,41 @@ type Transition = NonNullable<ValidationIssueDetail['lastTransition']> & { issue
 /** Stored evidence keeps its insert time so a page can apply the snapshot cutoff, as the server does; it is stripped on output. */
 type StoredOccurrence = Omit<IssueOccurrence, 'evidence'> & { issueId: string; evidence: (IssueOccurrence['evidence'][number] & { createdAt: string })[] };
 type Comment = DiscussionComment & { target: string; bodyRichContent?: TipTapDoc; references?: RowReference[] };
-/** An attach or delete event of a person-attached file (#3807 b), with the file's name, size and stored hash as the server joins them. */
-type AttachmentEvent = Omit<Extract<IssueActivityEntry, { kind: 'attachment' }>, 'kind' | 'at'> & { issueId: string; createdAt: string; sha256: string };
+type IssueFile = { fileName: string; sizeBytes: number; sha256: string; archived: boolean };
+type AttachmentEvent = Omit<Extract<IssueActivityEntry, { kind: 'attachment' }>, 'kind' | 'at' | 'fileName' | 'sizeBytes'> & { issueId: string; createdAt: string };
 /** COPY of `VALIDATION_ISSUE_LIMITS` (`@ap/feature-shared`; `evidence` = `evidencePerOccurrence`): menus may not import feature packages. Pinned by `packages/feature/shared/src/__tests__/validation-issue-limits.test.ts`. */
 const LIMIT = { title: 200, body: 8000, reason: 4000, evidence: 20, pageDefault: 50, pageMax: 100 } as const;
 const at = new Date('2026-11-07T00:40:00Z').toISOString();
 const ISSUE_ID = fixtureId(1808501);
 const store = { issues: [] as Issue[], occurrences: [] as StoredOccurrence[], comments: [] as Comment[], events: [] as (IssueHistoryEvent & { issueId: string })[], transitions: [] as Transition[], attachments: [] as AttachmentEvent[] };
+const issueFiles = new Map<string, IssueFile>();
 function seed() {
   store.issues = [{ displayNo: 1, id: ISSUE_ID, projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: '종료 이벤트 순서 확인 필요', body: '합성 설명: 샘플 1의 종료 이벤트가 시작보다 먼저 보입니다.', expected: null, actual: null, repro: null, reporterActorId: DEVELOPER.id, createdAt: at }];
   store.occurrences = [{ id: fixtureId(1808601), issueId: ISSUE_ID, roundId: ROUND_ID, attemptId: ATTEMPT_ID, ruleResultId: fixtureId(501), linkerActorId: DEVELOPER.id, createdAt: at, evidence: [{ fileRef: 's3://synthetic/sample-01.log', line: 184, fileSha256: 'a'.repeat(64), createdAt: at }] }, { id: fixtureId(1808602), issueId: ISSUE_ID, roundId: RECURRING_ROUND_ID, attemptId: null, ruleResultId: null, linkerActorId: DEVELOPER.id, createdAt: '2026-11-07T00:45:00.000Z', evidence: [] }];
   store.comments = [{ id: fixtureId(1808701), target: `issue:${ISSUE_ID}`, authorActorId: DEVELOPER.id, body: '합성 댓글: 다음 Round에서 다시 확인합니다.', correctsCommentId: null, createdAt: at }, { id: fixtureId(1808702), target: `round:${ROUND_ID}`, authorActorId: DEVELOPER.id, body: '합성 Round 의견: 샘플 구성은 확인했습니다.', correctsCommentId: null, createdAt: at }];
   store.events = [{ id: fixtureId(1808801), issueId: ISSUE_ID, kind: 'field_corrected', field: 'body', body: store.issues[0]!.body, correctsEventId: null, actorId: DEVELOPER.id, createdAt: '2026-11-07T00:42:00.000Z' }];
   store.transitions = [];
-  // One file still attached and one attached then deleted, so the activity shows both attachment entries; the deleted
-  // one is named on none of its entries (as the server) and its `deleted` entry carries the reason.
-  const attached = { issueId: ISSUE_ID, actorId: DEVELOPER.id, sizeBytes: 2048, reason: null };
+  const attached = { issueId: ISSUE_ID, actorId: DEVELOPER.id, reason: null };
+  const activeId = fixtureId(1808911);
+  const archivedId = fixtureId(1808912);
+  issueFiles.clear();
+  issueFiles.set(activeId, { fileName: 'synthetic-sample-01.log', sizeBytes: 2048, sha256: 'd'.repeat(64), archived: false });
+  issueFiles.set(archivedId, { fileName: 'synthetic-sample-02.log', sizeBytes: 2048, sha256: 'e'.repeat(64), archived: true });
   store.attachments = [
-    { ...attached, id: fixtureId(1808901), attachmentId: fixtureId(1808911), fileName: 'synthetic-sample-01.log', sha256: 'd'.repeat(64), action: 'attached', createdAt: '2026-11-07T00:43:00.000Z' },
-    { ...attached, id: fixtureId(1808902), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', sha256: 'e'.repeat(64), action: 'attached', createdAt: '2026-11-07T00:43:30.000Z' },
-    { ...attached, id: fixtureId(1808903), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', sha256: 'e'.repeat(64), action: 'deleted', reason: '합성 사유: 다른 항목에 잘못 올린 파일', createdAt: '2026-11-07T00:44:00.000Z' },
+    { ...attached, id: fixtureId(1808901), attachmentId: activeId, action: 'attached', createdAt: '2026-11-07T00:43:00.000Z' },
+    { ...attached, id: fixtureId(1808902), attachmentId: archivedId, action: 'attached', createdAt: '2026-11-07T00:43:30.000Z' },
+    { ...attached, id: fixtureId(1808903), attachmentId: archivedId, action: 'deleted', reason: '합성 사유: 다른 항목에 잘못 올린 파일', createdAt: '2026-11-07T00:44:00.000Z' },
   ];
 }
 seed();
 export const resetIssues = seed;
+
+/** Stages the attachment row's archived state independently of its activity history. */
+export function archiveIssueFile(attachmentId: string) {
+  const file = issueFiles.get(attachmentId);
+  if (!file) throw new Error(`no attached file ${attachmentId}`);
+  file.archived = true;
+}
 
 const field = (path: string, code: string): FieldError => ({ path: path.split('.'), code });
 const length = (value: unknown) => typeof value === 'string' ? [...value.trim()].length : 0;
@@ -172,15 +183,14 @@ export function validateIssueRead(name: string, params: Params, isUuid: (v: stri
   return null;
 }
 const activityRank = { comment: 0, transition: 1, correction: 2, occurrence: 3, attachment: 4 };
-/** As the server: a file whose deletion is recorded is named nowhere (its attachment entries, a citation of it). */
-const fileDeleted = (attachmentId: string) => store.attachments.some(d => d.attachmentId === attachmentId && d.action === 'deleted');
-/** The issue's active files (attached to it, deletion not recorded) with their stored hashes: what a comment may cite. */
+const fileDeleted = (attachmentId: string) => issueFiles.get(attachmentId)?.archived === true;
+/** A comment can cite the issue's attached, active files by their stored hashes. */
 const activeFiles = (issueId: string) => new Map(store.attachments
   .filter(a => a.issueId === issueId && a.action === 'attached' && !fileDeleted(a.attachmentId))
-  .map(a => [a.attachmentId, a.sha256]));
+  .map(a => [a.attachmentId, issueFiles.get(a.attachmentId)!.sha256]));
 function citationRead(ref: RowReference): RowReferenceRead {
   const deleted = fileDeleted(ref.attachmentId);
-  const file = store.attachments.find(a => a.attachmentId === ref.attachmentId && a.action === 'attached');
+  const file = issueFiles.get(ref.attachmentId);
   return { ...ref, fileName: deleted ? null : file?.fileName ?? null, deleted };
 }
 function activityPage(issue: Issue, params: Params, actor: string, rounds: RoundDetail[]): IssueActivityPage {
@@ -211,11 +221,11 @@ function activityPage(issue: Issue, params: Params, actor: string, rounds: Round
           roundId: o.roundId, attemptId: o.attemptId, ruleResultId: o.ruleResultId, evidenceCount: o.evidence.filter(seen).length });
       }
     }
-    // As the server: a file whose deletion is recorded is named on none of its entries; `deleted` carries the reason.
     if (includes('attachment')) for (const a of store.attachments) {
       if (a.issueId !== issue.id || !seen(a)) continue;
-      const { issueId: _issueId, createdAt, sha256: _sha256, ...event } = a;
-      entries.push({ kind: 'attachment', ...event, fileName: fileDeleted(a.attachmentId) ? null : a.fileName, at: createdAt, createdAt });
+      const { issueId: _issueId, createdAt, ...event } = a;
+      const file = issueFiles.get(a.attachmentId)!;
+      entries.push({ kind: 'attachment', ...event, fileName: fileDeleted(a.attachmentId) ? null : file.fileName, sizeBytes: file.sizeBytes, at: createdAt, createdAt });
     }
     return entries;
   }, entry => entry.at, entry => `${entry.id}:${activityRank[entry.kind]}`);
@@ -320,13 +330,11 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
   store.occurrences.push(occ);
   return { data: { id: occ.id, issueId: issue.id, added: true }, version: null };
 }
-/**
- * Records a file's deletion as the admin delete will (#3807 h, not built yet): tests use it as the server suite inserts
- * the `deleted` event with the fixture role.
- */
+/** Mirrors the admin delete by archiving the file and recording its deletion history. */
 export function recordIssueFileDeletion(attachmentId: string, reason: string) {
   const file = store.attachments.find(a => a.attachmentId === attachmentId && a.action === 'attached');
   if (!file) throw new Error(`no attached file ${attachmentId}`);
+  archiveIssueFile(attachmentId);
   store.attachments.push({ ...file, id: crypto.randomUUID(), action: 'deleted', reason, createdAt: now() });
 }
 /** The project of an issue, or `null` for an unknown id (#3809 d: a VF item links only an issue of its own project). */

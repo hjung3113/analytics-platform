@@ -51,6 +51,7 @@ import { createPreviewResumeCodec } from './preview-resume.js';
 import { isTextPreviewExtension, previewText, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './preview-text.js';
 import { PREVIEW_BUDGET_MS } from './preview-window.js';
 import { previewXlsx } from './preview-xlsx.js';
+import { attachmentArchivedSql } from './repo-read.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
@@ -486,9 +487,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     }>(sql`
       select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, size_bytes,
              mime_type, storage_key, uploaded_by_actor_id
-        from voc.voc_attachments
+        from voc.voc_attachments a
        where id = ${id}
-         and archived_at is null
+         and not (${attachmentArchivedSql(sql`a`)})
        limit 1
     `);
     const row = rows.rows[0];
@@ -547,11 +548,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       uploaded_by_actor_id: string;
     }>(sql`
       select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, size_bytes, uploaded_by_actor_id
-        from voc.voc_attachments
+        from voc.voc_attachments a
        where id = ${request.attachmentId}
          and parent_kind = ${parent.kind}
          and parent_id = ${parent.id}
-         and archived_at is null
+         and not (${attachmentArchivedSql(sql`a`)})
        limit 1
     `);
     const row = rows.rows[0];

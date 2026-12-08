@@ -6,6 +6,7 @@ import { type SQL, sql } from 'drizzle-orm';
 
 import { itemCommentReferences } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
+import { attachmentArchivedSql } from '../../attachments/index.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import type { Viewer } from './access-visibility.js';
 import { activeItemFileHashes } from './item-attachments.js';
@@ -55,5 +56,5 @@ export const itemCommentReferencesSql = (comment: SQL) => sql`coalesce((select j
     'delimiter', r.delimiter, 'fileName', case when f.deleted then null else a.name end, 'deleted', f.deleted) order by r.ordinal)
   from knowledge.item_comment_reference r
   join voc.voc_attachments a on a.id = r.attachment_id
-  cross join lateral (select a.archived_at is not null as deleted) f
+  cross join lateral (select ${attachmentArchivedSql(sql`a`)} as deleted) f
   where r.workspace_id = ${comment}.workspace_id and r.comment_id = ${comment}.id), '[]'::jsonb)`;
