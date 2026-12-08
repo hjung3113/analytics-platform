@@ -158,9 +158,29 @@ it.each([100, 1000])('ends the wait on the clock, 30 s after the follow started,
     // From the deadline the 1 s budget counts clipped frames (at most 50 ms each): 21 frames end it.
     for (let i = 0; i < 21; i += 1, at += gap) frame(at);
     expect(onEnd).toHaveBeenCalledTimes(1);
-    expect(onEnd).toHaveBeenCalledWith({ reached: false, waitedOut: true, gaveWay: false });
+    expect(onEnd).toHaveBeenCalledWith({ reason: 'expired', waitedOut: true });
     grow(900);
     frame(at);
     expect(element.scrollTop).toBe(200);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each([
+  ['the place holds', 'reached', (_: HTMLElement, grow: (room: number) => void) => grow(900)],
+  ['a wheel inside the element', 'input', (element: HTMLElement) => element.dispatchEvent(new Event('wheel'))],
+  ['the element leaves the document', 'detached', (element: HTMLElement) => element.remove()],
+] as const)('tells why it ended after the wait ran out: %s → %s', (_, reason, act) => {
+  const frame = handFrames();
+  try {
+    const { element, grow } = clamped(200);
+    const onEnd = vi.fn();
+    followScrollOffset(element, 600, { until: { ms: 1000 }, waitWhile: () => true, onEnd });
+    let at = 0;
+    for (; at <= 30_000; at += 1000) frame(at);
+    // In the 1 s budget after the wait: the follow ends for another reason before the budget runs out.
+    act(element, grow);
+    frame(at += 50);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith({ reason, waitedOut: true });
   } finally { vi.unstubAllGlobals(); }
 });

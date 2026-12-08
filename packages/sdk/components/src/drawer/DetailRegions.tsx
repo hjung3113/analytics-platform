@@ -161,7 +161,8 @@ export const DetailPartsContext = createContext<LoadingParts | null>(null);
  * A part of the detail regions that reads on its own after the detail (an activity stream, a list that pages in) reports while it loads.
  * After a `reading` pass the reader's place lands only once the content has arrived, so the drawer or page keeps following that place,
  * without spending its time bound, until every such part has answered or 30 s have passed on the clock since the restore started. If the
- * place is still out of reach after that, the shell's status notice says once that it could not be restored. Outside detail regions it
+ * 30 s ran out and the 1 s follow after them then ran out too with the place still out of reach, the shell's status notice says once that
+ * it could not be restored; not when the reader took over the scroll in between. Outside detail regions it
  * does nothing; inside a `DetailDrawer` opened within another detail it reports to that drawer's regions only. `ActivityStream` reports
  * its own loading.
  */
@@ -259,9 +260,10 @@ function ReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: {
     const arriving = () => parts.size > 0;
     // Said once per restore: the wait for arriving content ran out and an area is still short of the reader's place.
     let gaveUp = false;
-    const ended = (area: Area, { reached, waitedOut, gaveWay }: FollowEnd) => {
+    const ended = (area: Area, { reason, waitedOut }: FollowEnd) => {
       end(area);
-      if (waitedOut && !reached && !gaveWay && !gaveUp) {
+      // Only when the wait and then the 1 s budget both ran out by themselves: not on the reader's own input or a detached area.
+      if (waitedOut && reason === 'expired' && !gaveUp) {
         gaveUp = true;
         notice.current();
       }

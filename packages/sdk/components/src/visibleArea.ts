@@ -204,10 +204,11 @@ const MAX_FRAME_MS = 50;
 const MAX_WAIT_MS = 30_000;
 
 /**
- * How a follow ended by itself: whether the element reached the offset, whether the wait for arriving content ran out first, and whether
- * it gave way to the focused element (`keepInView`).
+ * Why a follow ended by itself, and whether the wait for arriving content (`waitWhile`) had run out first. `reached`: the offset holds.
+ * `gaveWay`: it moved to show the focused element (`keepInView`). `expired`: its limit ran out short of the offset. `input`: the user took
+ * over in the element. `detached`: the element left the document. A follow the caller stops reports nothing; the caller knows.
  */
-export type FollowEnd = { reached: boolean; waitedOut: boolean; gaveWay: boolean };
+export type FollowEnd = { reason: 'reached' | 'gaveWay' | 'expired' | 'input' | 'detached'; waitedOut: boolean };
 
 /**
  * Puts `element` at `offset` and keeps it there while its content is still growing. The browser clamps `scrollTop` to the scroll room that
@@ -221,8 +222,8 @@ export type FollowEnd = { reached: boolean; waitedOut: boolean; gaveWay: boolean
  * stall). `takeOverFrom: 'frame'` listens for user input only from the first frame, so the press that started the follow (still bubbling
  * to the element) does not end it. `keepInView` names the element that has focus in this scroll area: when the place as written (clamped by
  * the browser to the room there is) hides it entirely, the follow moves to the nearest offset that shows it and ends there; while it shows,
- * the follow goes on as the room grows. `onEnd` runs once when the follow ends by
- * itself, for any of those reasons; never after the returned stop.
+ * the follow goes on as the room grows. `onEnd` runs once when the follow ends by itself, with the reason (`FollowEnd`); never after the
+ * returned stop.
  */
 export function followScrollOffset(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', waitWhile, keepInView, onEnd }: {
   until: FollowLimit; takeOverFrom?: 'start' | 'frame'; waitWhile?: () => boolean; keepInView?: () => HTMLElement | null;
@@ -235,23 +236,24 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   let elapsed = 0;
   let previous: number | null = null;
   let waitedOut = false;
-  let gaveWay = false;
   const waitDeadline = performance.now() + MAX_WAIT_MS;
   const stop = () => {
     done = true;
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    if (listening) for (const type of USER_SCROLL_INPUT) element.removeEventListener(type, end, { capture: true });
+    if (listening) for (const type of USER_SCROLL_INPUT) element.removeEventListener(type, takenOver, { capture: true });
   };
-  function end() {
+  function end(reason: FollowEnd['reason']) {
     if (done) return;
     stop();
-    onEnd?.({ reached: Math.abs(element.scrollTop - offset) <= 1, waitedOut, gaveWay });
+    onEnd?.({ reason, waitedOut });
   }
+  function takenOver() { end('input'); }
   const listen = () => {
     listening = true;
-    for (const type of USER_SCROLL_INPUT) element.addEventListener(type, end, { capture: true, passive: true });
+    for (const type of USER_SCROLL_INPUT) element.addEventListener(type, takenOver, { capture: true, passive: true });
   };
+  const holds = () => Math.abs(element.scrollTop - offset) <= 1;
   const over = (now: number) => {
     const frameMs = Math.min(now - (previous ?? now), MAX_FRAME_MS);
     previous = now;
@@ -274,16 +276,12 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   };
   const step = (now: number) => {
     frame = 0;
-    if (!element.isConnected) return end();
+    if (!element.isConnected) return end('detached');
     if (!listening) listen();
-    // Measured also once the place holds: the content may have moved focus after the last write.
-    if (write()) {
-      // The focus needs the place to give way: it shows now, and the area stays there.
-      gaveWay = true;
-      return end();
-    }
-    if (Math.abs(element.scrollTop - offset) <= 1) return end();
-    if (over(now)) return end();
+    // Measured also once the place holds (the content may have moved focus since the last write); a focus it hid shows now, and stays.
+    if (write()) return end('gaveWay');
+    if (holds()) return end('reached');
+    if (over(now)) return end('expired');
     frame = requestAnimationFrame(step);
   };
   write();

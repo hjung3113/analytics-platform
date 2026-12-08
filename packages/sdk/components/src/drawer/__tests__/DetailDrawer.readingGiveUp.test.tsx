@@ -143,3 +143,36 @@ it('says it once per restore when both columns stay short of the place', () => {
   expect([main().scrollTop, properties().scrollTop]).toEqual([200, 100]);
   expect(toasts()).toEqual(['읽던 위치로 돌아가지 못했습니다. 내용이 아직 다 오지 않았습니다.']);
 });
+
+it('says nothing when the reader takes over (a wheel) in the window after the wait', () => {
+  const { rerender } = render(<Fixture regions={regions(false)} />);
+  layout(900);
+  act(() => { main().scrollTop = 600; main().dispatchEvent(new Event('scroll')); });
+  rerender(<Fixture regions={{ body: 'Loading', reading: true }} />);
+  layout(0);
+  act(() => { main().dispatchEvent(new Event('scroll')); });
+  layout(200);
+  rerender(<Fixture regions={regions(true)} />);
+  let at = 0;
+  for (; at <= 30_000; at += 1000) frame(at);
+  act(() => { main().dispatchEvent(new Event('wheel')); });
+  for (let i = 0; i < 40; i += 1, at += 1000) frame(at);
+  expect(queue).toEqual([]);
+  expect(toasts()).toEqual([]);
+});
+
+it('says nothing when nothing was still arriving and the new content is only shorter than the place', () => {
+  const { rerender } = render(<Fixture regions={regions(false)} />);
+  layout(900);
+  act(() => { main().scrollTop = 600; main().dispatchEvent(new Event('scroll')); });
+  rerender(<Fixture regions={{ body: 'Loading', reading: true }} />);
+  layout(0);
+  act(() => { main().dispatchEvent(new Event('scroll')); });
+  // The answer is complete and shorter: the place is out of reach, but no part was still loading.
+  layout(300);
+  rerender(<Fixture regions={regions(false)} />);
+  for (let at = 0; at < 3_000; at += 50) frame(at);
+  expect(main().scrollTop).toBe(300);
+  expect(queue).toEqual([]);
+  expect(toasts()).toEqual([]);
+});
