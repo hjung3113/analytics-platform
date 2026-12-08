@@ -30,7 +30,8 @@ const rowsSpec = defineEndpoint<Params, string[]>({
   id: 'owner.rows', menuId: 'owner', paramKeys: { key: true }, permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
 });
 const rowsSample = vi.fn((): string[] => ['sample row']);
-const rows = defineMockEndpoint(rowsSpec, { isEmpty: data => data.length === 0, handle: () => [], probeSample: rowsSample });
+// `!data.length` also reads the malformed scenario's `{}` as empty, so only the scenario guard keeps the sample out.
+const rows = defineMockEndpoint(rowsSpec, { isEmpty: data => !data.length, handle: () => [], probeSample: rowsSample });
 const read = (adapter: ReturnType<typeof createMockAdapter>, key: string) => adapter.menuQuery({ endpoint: spec.id, context: {}, params: { key } });
 
 let previousRole: RoleId;
