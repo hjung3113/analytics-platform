@@ -71,7 +71,7 @@ export async function attachmentEvidenceErrors(
 }
 
 export interface EvidenceFile {
-  /** `null` only for a pointer whose file is not a file of the Item (see `item-read.ts`). */
+  /** `null` once the file is archived (a gone file is not named, as in comment citations) or for a pointer whose file is not a file of the Item (see `item-read.ts`). */
   fileName: string | null;
   /** The file is no longer active (archived after the Revision cited it). */
   deleted: boolean;
@@ -106,6 +106,6 @@ export async function readItemFiles(tx: Tx, workspaceId: string, itemId: string)
     active: files.filter((file) => !file.archived).map((file) => ({
       id: file.id, fileName: file.name, sizeBytes: file.sizeBytes, uploadedBy: file.uploadedByActorId, uploadedAt: file.linkedAt,
     })),
-    byId: new Map(files.map((file) => [file.id, { fileName: file.name, deleted: file.archived }])),
+    byId: new Map(files.map((file) => [file.id, { fileName: file.archived ? null : file.name, deleted: file.archived }])),
   };
 }

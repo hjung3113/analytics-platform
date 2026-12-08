@@ -9,7 +9,7 @@ const MISSING = '—';
 /** `0 B`, `512 B`, `1.5 KB`, `12.3 MB`, `1.2 GB`; `—` for a value that is not a byte count (negative or not finite). */
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return MISSING;
-  if (bytes < STEP) return `${Math.round(bytes)} B`;
+  if (Math.round(bytes) < STEP) return `${Math.round(bytes)} B`;
   let value = bytes / STEP;
   let unit = 1;
   while (unit < UNITS.length - 1 && Number(value.toFixed(1)) >= STEP) {

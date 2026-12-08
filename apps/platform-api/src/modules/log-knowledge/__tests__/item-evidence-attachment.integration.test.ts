@@ -183,7 +183,7 @@ describe.skipIf(!runIntegration)('지식 Item evidence pointer kind attachment (
     const id = await file(itemId);
     expect((await revise(itemId, [pointer(id)])).outcome).toBe('ok');
     await sql('update voc.voc_attachments set archived_at = now() where id = $1', [id]);
-    expect((await detail(itemId, 2)).revision.evidence).toEqual([expect.objectContaining({ sourceRef: id, fileName: FILE_NAME, deleted: true })]);
+    expect((await detail(itemId, 2)).revision.evidence).toEqual([expect.objectContaining({ sourceRef: id, fileName: null, deleted: true })]);
     const carried = await revise(itemId, [pointer(id)]);
     expect(fieldCodes(carried)).toEqual(['evidence.0.sourceRef:attachment_not_on_item']);
     expect(await revisionCount(itemId)).toBe(2);

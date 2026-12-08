@@ -15,7 +15,7 @@ export interface RowReference {
 
 /**
  * A row citation as an activity read returns it. `deleted` is true once the file is no longer one of its parent's
- * active files; then `fileName` is null, as on the file's attachment entries (a name can hold personal data).
+ * active files; then `fileName` is null (a name can hold personal data).
  */
 export interface RowReferenceRead extends RowReference {
   fileName: string | null;

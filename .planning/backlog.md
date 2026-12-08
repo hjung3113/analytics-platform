@@ -442,6 +442,9 @@
 - **구현 안 함 — EV 코드 정리 묶음 (EV#184, EV#160, EV#134, EV#105, EV#187):** 오류 문구 도우미 네 곳 복사, `PanelSectionTitle`이 식별자를 대문자로 바꿈, `layout-edit.ts` 분할과 Board·Layout 되돌리기 도우미 공통화, File API fetch stub 시험 네 개의 중복, jsdom 가상 레이아웃 mock 세 곳 복사, FocusView 수준 회귀 시험(`job` 진입 뒤 Escape), `@eqv/core`가 `multiplyMatrix`·`round3`을 공개로 둠, `demo:generate`가 `editor/src/publish.ts`를 상대 경로로 가져옴. 이유: 사용자 영향이 없는 정리다. 다시 여는 조건: 그 파일을 다시 고칠 때, 네 번째 복사가 생길 때, 되돌리기 이력이 있는 세 번째 편집 모델이 생길 때.
 - **구현 안 함 — `no-non-null-assertion` 나머지 SDK·어댑터·메뉴 단계 (#2180 이후):** #2180은 `contracts`·`kernel` 비시험 파일에만 켰다(`tooling/eslint/src/index.js` `NON_NULL`). 남은 순서는 components → adapters → menus → shell이며(이슈 작성 시 `!` 348곳 중 components 99, adapters 86, menus 70, shell 50), 한 패키지씩 켜고 고친다. 사유: 절반은 진짜 좁히기 판단이 필요해 한꺼번에 고치면 오류를 삼키는 `?? 기본값`이 된다. 다시 여는 조건: 어느 레인이든 해당 패키지의 비시험 소스를 고치는 PR을 낼 때 — 그 PR이나 바로 뒤 PR에서 그 패키지 preset에 `NON_NULL`을 더하고 그 패키지의 `!`를 고친다.
 
+- **미구현 — 파일 내려받기를 플랫폼 포트 경로로 (#3808 리뷰 C2):** `PlatformAdapter.fileDownloadHref`(#3808)는 http-adapter에서 기능 API 경로 `/api/features/attachments/:id/download`를 가리킨다. 다른 포트 메서드는 모두 `/api/v1/platform/…`이고, `/api/features` 접두사는 앱의 `FEATURE_API_PREFIX`와 http-adapter 상수 두 곳에 있다. 메뉴는 href만 보므로 경로를 바꿔도 메뉴는 그대로다. 이유: 내려받기 판정·열람 감사는 이미 `admitRead` 한 관문이 하고, 같은 일을 하는 두 번째 HTTP 경로를 이번 릴리스에 더하지 않았다. 다시 열 조건: 플랫폼 포트 경로만 여는 배포(기능 API 접두사를 막는 edge)가 생기거나, `GET /api/v1/platform/files/:id`가 다른 이유로 필요해질 때.
+- **미구현 — 파일 크기 표기 사본 정리 (#3808 리뷰 C3):** `@ap/kernel` `formatFileSize`(#3808)와 같은 일을 VOC `packages/feature/screens/src/features/voc/lib/format-file-size.ts`(MB까지, 같은 출력)와 topview-studio `ImportWindow.tsx`의 `KiB` 손 표기가 따로 한다. 이유: `@ap/feature-screens`는 `@ap/kernel`에 의존하지 않아 의존을 더하는 경계 결정이 필요하고, topview는 표기가 `KiB`→`KB`로 바뀌어 그 메뉴의 화면 변경이다. 다시 열 조건: 두 곳 중 하나를 고치는 다음 작업.
+
 ## Dependabot holds (#2322)
 
 | 상태 | 대상 | 미구현 이유 | 다시 열 조건 |
