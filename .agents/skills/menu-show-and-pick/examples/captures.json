@@ -2,7 +2,7 @@
   "template": "captures",
   "stage": 7,
   "step": "look",
-  "decision": "L1",
+  "decision": "S4",
   "title": "본문 나눔",
   "question": "조립 뒤 화면입니다. 본문을 한 칸으로 둘지 두 칸으로 나눌지 고르세요.",
   "recommended": "after",
