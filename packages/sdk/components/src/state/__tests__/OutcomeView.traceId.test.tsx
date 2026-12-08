@@ -29,3 +29,14 @@ it('folds the trace number of a successful empty result into «기술 정보» a
   render(view({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'client-error-trace' }));
   expect(screen.getByText(/client-error-trace/)).toBeTruthy();
 });
+
+// CMP-13: only the successful empty card folds its trace; failures, refusals and the unknown fallback (with a server diagnostic) keep it inline.
+it.each([
+  { outcome: 'timeout' },
+  { outcome: 'forbidden' },
+  { outcome: 'too_large' },
+  { outcome: 'unexpected', message: 'server said something new' },
+])('keeps the trace number inline for a $outcome outcome', ({ outcome, message }) => {
+  render(view({ outcome, data: null, assessments: [], trust: null, correlationId: `client-${outcome}-trace`, ...(message ? { message } : {}) } as unknown as ApiResponse<string[]>));
+  expect(screen.getByText(new RegExp(`client-${outcome}-trace`))).toBeTruthy();
+});
