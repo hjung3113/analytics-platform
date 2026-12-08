@@ -31,7 +31,7 @@ node tooling/scripts/show-and-pick.mjs <decision.json> --out <dir>/<NN-step>.htm
 
 Without `--out` the page lands in the OS temp folder; the script prints the path. Image paths are relative to the JSON file and get inlined as data URIs; a URL or a missing file is an error.
 
-Common fields: `template`, `stage` (number, gives `NN`), `step` (`[a-z0-9-]+`), `decision` (spec ID such as `S2`), `title`, `question`, `recommended` (an option id), `multi` (checkboxes), `options[]` with `id`, `label`, `summary`. Per template:
+Common fields: `template`, `stage` (number, gives `NN`), `step` (`[a-z0-9-]+`), `decision` (the spec ID, with a prefix its stage's section accepts: `Q` stage 1, `D` stages 2 and 5, `P` stage 3 and the panel stage, `S` stages 4, 6 and 7; docs/design/menu-dev-flow.md), `title`, `question`, `recommended` (an option id), `multi` (checkboxes), `options[]` with `id`, `label`, `summary`. Per template:
 
 | `template` | Option fields | Use for |
 | --- | --- | --- |
@@ -61,4 +61,4 @@ The pasted text ends with a fenced block:
 {"decision":"S2","picked":"one","notes":""}
 ```
 
-`picked` is one id, or an id list when `multi`. A saved file has the same three keys. When the person says they saved it, read the newest `NN-<step>.choice*.json` in their download folder (a browser names a repeat download `… (1).json`) and check that its `decision` matches the decision you asked; if it does not, ask for «결과 복사» instead. From the chat table fallback, take the id the person types. Record the pick in the spec under its decision ID with the note as the reason, then continue the stage.
+`picked` is one id, or an id list when `multi`. A saved file has the same three keys. When the person says they saved it, read the newest `NN-<step>.choice*.json` in their download folder (a browser names a repeat download `… (1).json`) and check that its `decision` matches the decision you asked; if it does not, ask for «결과 복사» instead. From the chat table fallback, take the id the person types. A new decision takes an ID that spec does not use yet (`pnpm menu:status <spec>` reports a duplicate). Record the pick in the spec under its decision ID with an `이유:` line and a `소유자: «<the person's words>» (<date>)` line, then continue the stage. The reason is the note; when the note is empty, ask the person why in one question before recording, because the spec checker refuses an empty `이유:`.

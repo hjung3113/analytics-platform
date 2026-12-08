@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { STAGES } from '../menu-spec/menu-spec-status.mjs';
 import { choiceFileName, render, resultText, textTable } from './show-and-pick.mjs';
 
 const examples = fileURLToPath(new URL('../../.agents/skills/menu-show-and-pick/examples/', import.meta.url));
@@ -240,4 +241,25 @@ test('page script: «JSON 저장» keeps the notes, names the file NN-<step>.cho
 test('at phone width the options table keeps a readable width and scrolls inside its wrapper instead of squeezing', () => {
   const html = render({ ...base, template: 'options', options: one });
   assert.match(html, /\.scroll table\{min-width:720px\}/);
+});
+
+test('importing the generator from a non-file entry (stdin) does not run or throw; the CLI still runs through a symlink', () => {
+  const script = fileURLToPath(new URL('./show-and-pick.mjs', import.meta.url));
+  const stdin = spawnSync(process.execPath, ['--input-type=module', '-'], { input: `await import(${JSON.stringify(script)}); console.log('imported');`, encoding: 'utf8' });
+  assert.equal(stdin.status, 0, stdin.stderr);
+  assert.equal(stdin.stdout.trim(), 'imported');
+  const link = join(mkdtempSync(join(tmpdir(), 'show-and-pick-link-')), 'show-and-pick.mjs');
+  symlinkSync(script, link);
+  const linked = spawnSync(process.execPath, [link, join(examples, 'options.json'), '--text'], { encoding: 'utf8' });
+  assert.equal(linked.status, 0, linked.stderr);
+  assert.ok(linked.stdout.includes('D3'), linked.stdout);
+});
+
+test('every example decision ID has a prefix its stage section accepts in the menu spec checker', () => {
+  for (const name of readdirSync(examples).filter((file) => file.endsWith('.json'))) {
+    const { stage, decision } = JSON.parse(readFileSync(join(examples, name), 'utf8'));
+    const section = STAGES.find((s) => s.token === String(stage));
+    assert.ok(section, `${name}: stage ${stage} is no spec section`);
+    assert.ok(section.prefixes.includes(decision[0]), `${name}: ${decision} cannot sit in section ${stage} (${section.prefixes.join(', ')})`);
+  }
 });
