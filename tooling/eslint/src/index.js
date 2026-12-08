@@ -60,6 +60,7 @@ const MENU_ALLOW = ['contracts', 'kernel', 'components', 'ui'];
 const APP_CONFORMANCE_FILES = [
   'src/__tests__/query/server-conformance.test.ts',
   'src/__tests__/query/endpoint-outcomes.test.tsx',
+  'src/__tests__/query/test-support.tsx',
   'src/__tests__/declarations/**/*.test.{ts,tsx}',
 ];
 const APP_DEV_FILES = 'src/dev/**/*.{ts,tsx}';
