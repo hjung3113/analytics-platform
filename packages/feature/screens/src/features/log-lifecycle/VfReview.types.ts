@@ -7,6 +7,8 @@ import {
 export const VF_EXCEPTIONS = VF_REVIEW_EXCEPTIONS;
 export type VfException = typeof VF_EXCEPTIONS[number];
 export type VfFilter = 'all' | 'pending';
+/** Why every VF surface of a target is withdrawn: a read of it was refused, or the whole target answered `ok/null`. */
+export type VfBlock = 'denied' | 'hidden';
 export type VfTarget = { roundId: string; requestId: string; attemptId: string };
 /** The server's decision choices (`VF_ITEM_DECISION_CHOICES`, shared with its schema and audit log); never a second list. */
 export const VF_CHOICES = VF_ITEM_DECISION_CHOICES;

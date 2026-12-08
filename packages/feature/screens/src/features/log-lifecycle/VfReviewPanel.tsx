@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { Button, Callout, ToggleGroup, ToggleGroupItem } from '@ap/ui';
+import { Button, Callout, StatusBadge, ToggleGroup, ToggleGroupItem } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { LifecycleApi, ReadState, ScreenProps, TableParts } from './contracts';
-import { ReadView, WriteError } from './presentation';
-import { VfConflictOnlyDrawer, VfDecisionBadges, VfReviewDrawer } from './VfReviewDrawer';
+import { ReadView } from './presentation';
 import { followupBlockedReasons, VfFollowupSection } from './VfFollowupSection';
 import { postSaveItemId, type VfPostSave, type VfWriteController } from './VfWriteController';
 import { vfText } from './VfReview.messages';
-import { VF_EXCEPTIONS, type VfException, type VfFilter, type VfOverview, type VfReview, type VfRow, type VfTarget } from './VfReview.types';
+import { VF_EXCEPTIONS, type VfBlock, type VfException, type VfFilter, type VfOverview, type VfReview, type VfRow, type VfTarget } from './VfReview.types';
 import { useHostText } from '../../lib/host/host-text';
 
 const VF_REVIEW_PAGE_SIZE = 25;
@@ -21,8 +20,20 @@ const VF_REVIEW_COL_SIZE = {
 const CURSOR_INVALID = 'cursor_invalid';
 const filters = ['all', 'pending'] as const;
 
-/** Why every VF surface of a target is withdrawn: a read of it was refused, or the whole target answered `ok/null`. */
-export type VfBlock = 'denied' | 'hidden';
+
+/** The item's current (or kept previous) decision and its waiting state, shared by the table and the item detail. */
+export function VfDecisionBadges({ item }: { item: VfRow }) {
+  const { tx } = useHostText();
+  const decision = item.currentDecision ?? item.previousDecision;
+  // A decision kept from an earlier binding (stale or missing item) reads as previous, as in the approved #3417 v2 prototype.
+  const previous = !item.currentDecision;
+  const status = item.reviewState === 'missing' ? tx(vfText.missing) : item.stale ? tx(vfText.staleItem) :
+    item.reviewState === 'hold' ? tx(vfText.filters.hold) : tx(vfText.filters.pending);
+  return <div className="flex flex-wrap items-center gap-1">
+    {decision ? <StatusBadge tone={previous || decision.choice !== 'confirm' ? 'neutral' : 'success'}>{tx(vfText.choice[decision.choice])}{previous ? tx(vfText.previousMark) : null}</StatusBadge> : null}
+    {!item.currentDecision || item.reviewState === 'hold' ? <StatusBadge tone={item.reviewState === 'missing' ? 'neutral' : 'warning'} variant="outline">{status}</StatusBadge> : null}
+  </div>;
+}
 
 /** `ok` with a body and `selected: null` is one missing item; `ok/null` hides the whole target (API doc §Screen queries). */
 export function withdrawal(query: ReadState<VfReview>): VfBlock | null {
@@ -95,13 +106,13 @@ export function restartBrowse(old: Browse, generation: number): Browse {
  * The VF tab panel owns its list read: it mounts with the tab, so every entry reads afresh. Each browse step (filter, chip,
  * page) is a new read instance, so returning to an earlier page never replays its cached answer, also offline.
  */
-export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attemptNo, roundOpen, ruleLabels, drawerAvailable, resolveVfReport, onItem, onOpenRule, onAnswer, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
+export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attemptNo, roundOpen, ruleLabels, issueLabels, drawerAvailable, resolveVfReport, onItem, onOpenRule, onOpenIssue, onIssueChanged, onAnswer, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
   /** The Round-owned draft and write owner of this target's generation: drafts, writes and retries outlive this panel. */
   writes: VfWriteController;
   target: VfTarget; itemId: string; roundSeq: number; attemptNo?: number | undefined; roundOpen: boolean;
-  ruleLabels: Record<string, string>; drawerAvailable: boolean;
+  ruleLabels: Record<string, string>; issueLabels: Record<string, string>; drawerAvailable: boolean;
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
-  onItem(id: string): void; onOpenRule(id: string): void;
+  onItem(id: string): void; onOpenRule(id: string): void; onOpenIssue(issueId: string): void; onIssueChanged(): void;
   onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock): void;
 }) {
   const { lang, tx } = useHostText();
@@ -195,10 +206,14 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
           resolveVfReport={resolveVfReport} applyShortcut={applyShortcut} onWithdraw={onWithdraw} />
       </>;
     }}</VfListRead>
-    {linked ? <SelectedVfReview key={itemId} api={api} ui={ui} target={target} writes={writes}
-      itemId={itemId} roundSeq={roundSeq} attemptNo={attemptNo} roundOpen={roundOpen} listPending={listPending}
-      ruleLabels={ruleLabels} opener={opener} onClose={() => updateItem('')} onOpenRule={onOpenRule}
-      onRequestApply={requestApplyFromDrawer} onWithdraw={onWithdraw} /> : null}
+    {/* The menu draws the item and owns its protected detail read; the Round lends its write owner and after-save receipt. */}
+    {linked ? ui.vfItemDetail?.({
+      target, itemId, roundSeq, attemptNo, writes, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, onWithdraw,
+      returnFocusRef: opener, onClose: () => updateItem(''),
+      postSave: detail => <VfPostSaveBanner postSave={writes.postSave} itemId={itemId} listPending={listPending}
+        detailQuery={detail} roundOpen={roundOpen} followupLocked={writes.followupLocked}
+        onRetryScan={writes.retryScan} onRequestApply={requestApplyFromDrawer} />,
+    }) : null}
   </div>;
 }
 
@@ -315,36 +330,6 @@ export function VfWithdrawn({ reason, retry }: { reason: VfBlock; retry(): void 
   </div>;
 }
 
-type DetailRead = { reads: number; query: ReadState<VfReview>; blocked: VfBlock | null };
-const DETAIL_LOADING: ReadState<VfReview> = { status: 'loading', data: null, retry: () => undefined };
-
-function sameDetailRead(old: DetailRead, query: ReadState<VfReview>, blocked: VfBlock | null): boolean {
-  const before = old.query;
-  return old.blocked === blocked && before.status === query.status && before.denied === query.denied && before.code === query.code
-    && before.retry === query.retry && (before.data === query.data || JSON.stringify(before.data) === JSON.stringify(query.data));
-}
-
-/**
- * One protected detail read, rendering nothing: keyed by the owner's `reads`, so the re-read after an answer is a new read
- * instance (never the prior answer) while the drawer around it stays. It reports its state up and withdraws the target on
- * a refusal or hidden answer.
- */
-function VfDetailRead({ api, params, onWithdraw, onRead }: {
-  api: LifecycleApi; params: Record<string, unknown>; onWithdraw(reason: VfBlock): void;
-  onRead(query: ReadState<VfReview>, blocked: VfBlock | null): void;
-}) {
-  const query = api.useRead<VfReview>('vfReviewItems', params);
-  const blocked = useVfReport(query, onWithdraw);
-  const latestRetry = useRef(query.retry);
-  useLayoutEffect(() => { latestRetry.current = query.retry; });
-  const retry = useCallback(() => latestRetry.current(), []);
-  const { status, data, denied, code } = query;
-  useLayoutEffect(() => {
-    onRead({ status, data, code, retry, ...(denied === undefined ? {} : { denied }) }, blocked);
-  }, [status, data, denied, code, retry, blocked, onRead]);
-  return null;
-}
-
 function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpen, followupLocked, onRetryScan, onRequestApply }: {
   postSave: VfPostSave | null;
   itemId: string;
@@ -392,76 +377,4 @@ function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpe
       </div>;
     }
   }
-}
-
-/**
- * The open item: a fresh protected read on every open and after every answer. A refusal or a hidden target here withdraws
- * the whole target, drawer included. Once the item's drawer has opened it stays open through later re-reads, with their
- * loading, failure and read retry inside it. An unconfirmed write or after-save receipt keeps the drawer open above
- * the detail, also while the detail loads, fails or lost its item.
- */
-function SelectedVfReview({ api, ui, target, writes, itemId, roundSeq, attemptNo, roundOpen, listPending, ruleLabels, opener, onClose, onOpenRule, onRequestApply, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
-  target: VfTarget; writes: VfWriteController; itemId: string; roundSeq: number; attemptNo?: number | undefined; roundOpen: boolean;
-  listPending: number | null; ruleLabels: Record<string, string>;
-  opener: RefObject<HTMLElement | null>; onClose(): void; onOpenRule(id: string): void;
-  onRequestApply(trigger: HTMLElement): void; onWithdraw(reason: VfBlock): void;
-}) {
-  const { tx } = useHostText();
-  const { reads, deleteDraft, observeRead } = writes;
-  const [read, setRead] = useState<DetailRead | null>(null);
-  const [kept, setKept] = useState(false);
-  // An equal answer (same state, structurally equal body) keeps the stored read, so a reader whose body is rebuilt per render settles.
-  const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) => setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
-  const current = read?.reads === reads ? read : null;
-  const query = current?.query ?? DETAIL_LOADING;
-  const blocked = current?.blocked ?? null;
-  const detailPending = !blocked && query.status === 'done' && query.data?.verdictRevision ? query.data.counts.pending : null;
-  useLayoutEffect(() => {
-    if (detailPending !== null) observeRead(detailPending, true);
-  }, [detailPending, observeRead]);
-
-  const draft = writes.draft(itemId);
-  const write = writes.write(itemId);
-  const unconfirmed = writes.unconfirmed(itemId);
-  const hasPostSave = postSaveItemId(writes.postSave) === itemId;
-  const missingWithoutConflict = !blocked && query.status === 'done' && query.data !== null && query.data.selected?.itemId !== itemId && !draft?.conflict;
-  useLayoutEffect(() => {
-    if (missingWithoutConflict) deleteDraft(itemId);
-  }, [missingWithoutConflict, deleteDraft, itemId]);
-  const reader = <VfDetailRead key={reads} api={api} params={{ ...target, itemId, limit: 1 }} onWithdraw={onWithdraw} onRead={onRead} />;
-  const selected = !blocked && query.status === 'done' && query.data?.selected?.itemId === itemId ? query.data.selected : null;
-  const opened = !blocked && (kept || unconfirmed || hasPostSave || !!selected || (query.status === 'done' && !!query.data && !!draft?.conflict));
-  if (opened && !kept) setKept(true);
-  if (blocked) return <>{reader}{null}</>;
-  const detail = <ReadView query={query} empty={tx(vfText.notFound)}>{data => {
-    if (!selected) {
-      if (draft?.conflict) return <VfConflictOnlyDrawer itemId={itemId} conflict={draft.conflict} draft={draft} onDismiss={() => { writes.deleteDraft(itemId); onClose(); }} />;
-      return <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p>;
-    }
-    return <VfReviewDrawer item={selected} ruleLabels={ruleLabels} onOpenRule={onOpenRule}
-      canDecide={data.canDecide === true} draft={draft} pending={writes.pending} writeResult={write?.result ?? null} unconfirmed={unconfirmed}
-      onChangeDraft={next => writes.setDraft(itemId, next)} onDismissDraft={() => writes.deleteDraft(itemId)}
-      onSubmit={(choice, reason, options) => writes.submit(itemId, choice, reason, options)} onRetryWrite={() => writes.retry(itemId)} />;
-  }}</ReadView>;
-  if (!opened) return <>{reader}{detail}</>;
-  // A refused recheck shows until a re-read answers with the write right again; only then may the same request be rechecked.
-  // A latest answer without the write right blocks the recheck too, refused before or not (F4).
-  const decidable = query.status === 'done' && query.data?.canDecide === true;
-  const rightDenied = query.status === 'done' && !!query.data && query.data.canDecide !== true;
-  const refused = write?.refused && !decidable ? write.refused : null;
-  const recheckBlocked = (!!write?.refused && !decidable) || rightDenied;
-  const unconfirmedStatus = unconfirmed && write
-    ? <div role="status" className="grid gap-2">
-      {refused ? <WriteError result={refused} /> : null}
-      {recheckBlocked ? <p className="text-xs text-text-secondary">{tx(vfText.recheckRefused)}</p> : null}
-      <WriteError result={write.result} onRetry={() => { if (!recheckBlocked) writes.retry(itemId); }} retryDisabled={writes.pending || recheckBlocked} />
-    </div>
-    : null;
-  const postSaveBanner = <VfPostSaveBanner postSave={writes.postSave} itemId={itemId} listPending={listPending}
-    detailQuery={query} roundOpen={roundOpen} followupLocked={writes.followupLocked}
-    onRetryScan={writes.retryScan} onRequestApply={onRequestApply} />;
-  return <>{reader}{ui.drawer({
-    id: itemId, title: tx(vfText.drawerTitle), subtitle: tx(vfText.drawerSubtitle(roundSeq, attemptNo)), returnFocusRef: opener, requestClose: onClose,
-    body: <div className="grid min-w-0 gap-4">{postSaveBanner}{unconfirmedStatus}{detail}</div>,
-  })}</>;
 }

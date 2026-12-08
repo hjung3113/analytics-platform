@@ -1,0 +1,248 @@
+// @vitest-environment jsdom
+// #3809 (real-server capture): «사람 등록 항목으로 토론» on the real Kernel host. A create or link answered `ok` or
+// `conflict` bumps `vfReviewItems`; its re-read unmounts the detail's properties while it loads. The writes must survive
+// that (their owner sits above the protected regions), the new link must take focus, and the Round's issue list re-reads.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Cpu, Inbox } from 'lucide-react';
+import { createRegistry, I18nProvider, PlatformProvider, type MenuEntry } from '@ap/kernel';
+import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
+import { stubCompactTableGeometry } from '@ap/components/testing';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import {
+  NO_FEATURES, contextCapabilities, groupId, spaceId,
+  type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery,
+} from '@ap/contracts';
+import {
+  FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE,
+  type Project, type RequestDetail, type RoundDetail, type VfBinding, type VfDetail, type VfReview, type VfRow,
+} from '../../endpoints';
+import { manifests } from '../../index';
+import LifecyclePage from '../LifecyclePage';
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const OTHER_USER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const AT = '2026-12-01T00:20:00Z';
+const project: Project = {
+  id: ID, modelId: ID, model: { code: 'SYN-300', name: '식각', vendorName: '설비사' }, kind: 'new', stage: 'alpha',
+  softwareId: null, owner: { id: ID, displayName: '김개발' }, targetDate: null, nextStages: ['beta'], reopenTo: null,
+  openRound: { id: ID, seq: 3 }, version: '7', gateTarget: 'beta', gate: { latest: null },
+};
+const round: RoundDetail = {
+  id: ID, projectId: ID, seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: AT, specPin: null,
+  sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'team', files: [] }, gateDecisions: [],
+  gateAvailability: { targetStage: 'beta', projectVersion: '7', reasons: [], decisions: { approved: { allowed: true, reasons: [] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: {} },
+};
+const request: RequestDetail = {
+  id: ID, roundId: ID, roundSeq: 3, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, priority: 1,
+  immediate: false, state: 'succeeded', attemptCount: 1, maxAttempts: 3, leaseExpiresAt: null, lastHeartbeatAt: null,
+  requestedBy: { id: ID, displayName: '김개발' }, createdAt: AT, endedAt: AT, latestVerdict: 'fail', version: '9', cancelReason: null,
+  attempts: [{ id: ID, attemptNo: 1, outcome: 'succeeded', workerActorId: ID, verdict: 'fail', manifestMatches: true, counts: { FAIL: 1 }, requiredUnchecked: 0, ruleCount: 1, startedAt: AT, endedAt: AT, ruleSetRevision: 'r1', inputManifestDigest: '' }],
+};
+const binding: VfBinding = {
+  verdictRevision: 'rev-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
+  membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
+};
+function row(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
+  return {
+    roundId: ID, requestId: ID, attemptId: ID, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, roundSeq: 3,
+    itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: true,
+    waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null, issueLink: 'none',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    ...overrides,
+  };
+}
+function detail(itemId: string, overrides: Partial<VfDetail> = {}): VfDetail {
+  return {
+    ...row(itemId, overrides), binding, reason: null, evidenceRefs: [], ruleResultIds: [], checkIds: [itemId],
+    memberCount: 1, decisions: [], hasMoreDecisions: false, ...overrides,
+  };
+}
+function review(overrides: Partial<VfReview> = {}): VfReview {
+  return {
+    verdictRevision: 'rev-1', decisionSetDigest: 'f'.repeat(64),
+    counts: { all: 1, pending: 1, stale: 0, hold: 0, missing: 0 },
+    rows: [row('VF-002')], selected: null, nextCursor: null,
+    followups: { open: null, lastSuccessfulApply: null, history: [], hasMoreHistory: false, updateNeeded: false },
+    apply: { included: [], excluded: [], missingCount: 0 },
+    canDecide: true, canRequestFollowup: true,
+    ...overrides,
+  };
+}
+
+const myQueueMenu: MenuEntry = {
+  id: 'log-my-queue', primary: false, group: groupId('logModels'), label: { ko: '내 로그 검증 대기', en: 'My log validation queue' },
+  description: { ko: '내 로그 검증 대기', en: 'My log validation queue' }, path: '/log/my-queue', icon: Inbox,
+  permission: 'platform:view', requiresScope: false, pageType: 'overview', context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
+};
+const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
+const forbidden = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' } as unknown as ApiResponse<never>;
+const registry = createRegistry({
+  permissions: [PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ITEM_DECIDE, FOLLOWUP_REQUEST],
+  spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '개발 모델 관리', en: 'Model development' }, homeMenuId: 'log-models' }],
+  groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
+  menus: [...manifests, myQueueMenu],
+});
+function DetailHost() { const slot = useDetailPanelSlotHost(); return <aside ref={slot.ref} />; }
+
+let restoreGeometry: () => void;
+let root: Root;
+let container: HTMLDivElement;
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  restoreGeometry = stubCompactTableGeometry(900);
+  Element.prototype.scrollIntoView = vi.fn();
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  restoreGeometry();
+  vi.restoreAllMocks();
+});
+
+function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown) {
+  const queries: MenuQuery<Record<string, unknown>>[] = [];
+  const actions: MenuAction[] = [];
+  const listeners = new Set<() => void>();
+  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, ISSUE_CONTRIBUTE, ISSUE_LINK];
+  let session = testSession(permissions, { user: { id: ID } });
+  const adapter = testAdapter({
+    session: () => session,
+    subscribe: l => { listeners.add(l); return () => listeners.delete(l); },
+    menuQuery: async q => {
+      queries.push(q as MenuQuery<Record<string, unknown>>);
+      if (q.endpoint === 'logLifecycle.vfReviewItems') return onVfRead(q as MenuQuery<Record<string, unknown>>);
+      if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
+      if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
+      if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [request], total: 1 });
+      if (q.endpoint === 'logLifecycle.requestDetail') return ok(request);
+      if (q.endpoint === 'logLifecycle.ruleResults') return ok({ rows: [], total: 0 });
+      if (q.endpoint === 'logLifecycle.validationIssues') return ok(issues());
+      return ok(null);
+    },
+    menuAction: async req => {
+      actions.push(req);
+      return onAction(req);
+    },
+  });
+  window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  return {
+    queries, actions,
+    switchSession: () => act(() => { session = testSession(permissions, { user: { id: OTHER_USER } }); listeners.forEach(l => l()); }),
+  };
+}
+
+async function waitFor(assertion: () => void) {
+  for (let i = 0; i < 60; i++) {
+    await act(async () => { await settleQueries(); });
+    try { assertion(); return; } catch (error) { if (i === 59) throw error; }
+  }
+}
+function button(name: string | RegExp, parent: ParentNode = document): HTMLButtonElement {
+  const found = [...parent.querySelectorAll<HTMLButtonElement>('button')].find(b => typeof name === 'string' ? b.textContent?.trim() === name : name.test(b.textContent ?? ''));
+  if (!found) throw new Error(`Missing button ${name}`);
+  return found;
+}
+function radio(label: string, parent: ParentNode = document): HTMLElement {
+  const found = [...parent.querySelectorAll<HTMLElement>('[role="radio"]')].find(r => r.getAttribute('aria-label') === label);
+  if (!found) throw new Error(`Missing radio ${label}`);
+  return found;
+}
+function reasonInput(parent: ParentNode = document): HTMLInputElement {
+  const found = parent.querySelector<HTMLInputElement>('input[type="text"]');
+  if (!found) throw new Error('Missing reason input');
+  return found;
+}
+function setInput(input: HTMLInputElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+function activateTab(name: string) {
+  const node = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(n => n.textContent?.startsWith(name));
+  if (!node) throw new Error(`Missing tab ${name}`);
+  act(() => { node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
+}
+
+const ISSUE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const issueRow = {
+  id: ISSUE, displayNo: 4, projectId: ID, firstRoundId: ID, title: '합성 연결 후보 항목', reporterActorId: ID, createdAt: AT,
+  lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 1, state: 'reported', assigneeActorId: null,
+};
+const answer = (outcome: 'ok' | 'conflict'): ActionResponse<unknown> => ({
+  outcome, data: outcome === 'ok' ? { issueId: ISSUE } : null, version: outcome === 'ok' ? ISSUE : 'linked', fieldErrors: [], replayed: false, correlationId: 'c1',
+});
+/** The text input a visible label names (`FormField` ties them by id). */
+function field(label: string): HTMLInputElement {
+  const node = [...document.querySelectorAll('label')].find(l => l.textContent?.includes(label));
+  const input = node?.htmlFor ? document.getElementById(node.htmlFor) : null;
+  if (!(input instanceof HTMLInputElement)) throw new Error(`Missing field ${label}`);
+  return input;
+}
+/** Reads of the Round's 사람 등록 항목 table (the VI-n lookup reads by project, the Gate by limit 10). */
+const tableReads = (queries: MenuQuery<Record<string, unknown>>[]) => queries.filter(q => q.endpoint === 'logLifecycle.validationIssues' && q.params.roundId === ID && q.params.limit === 50).length;
+
+describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-server capture)', () => {
+  it.each([
+    { label: 'link by VI-n', action: 'logLifecycle.vfItemLinkIssue', form: '기존 항목 번호', value: 'VI-4', submit: '연결' },
+    { label: 'create with a title', action: 'logLifecycle.vfItemCreateIssue', form: '새 항목 제목', value: '합성 연결 후보 항목', submit: '만들어 연결' },
+  ])('after $label answers ok, the new link holds focus and the Round re-reads its issue table', async ({ action, form, value, submit }) => {
+    let linked = false;
+    const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', linked ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null })),
+      req => { if (req.action === action) linked = true; return answer('ok'); },
+      () => ({ rows: [issueRow] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field(form), value);
+    const before = tableReads(queries);
+    act(() => { button(submit).focus(); button(submit).click(); });
+
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('VI-4 합성 연결 후보 항목'));
+    expect(actions.map(a => a.action)).toEqual([action]);
+    expect(actions[0]?.expectedVersion).toBe('unlinked');
+    expect(tableReads(queries)).toBeGreaterThan(before);
+  });
+
+  it('after a link answered conflict (someone linked first), the Round re-reads its issue table (recheck R2-2)', async () => {
+    let linkedElsewhere = false;
+    const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', linkedElsewhere ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null })),
+      () => { linkedElsewhere = true; return answer('conflict'); },
+      () => ({ rows: [issueRow] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), 'VI-4');
+    const before = tableReads(queries);
+    act(() => button('연결').click());
+
+    await waitFor(() => expect(button('VI-4 합성 연결 후보 항목')).toBeTruthy());
+    expect(actions.map(a => a.action)).toEqual(['logLifecycle.vfItemLinkIssue']);
+    await waitFor(() => expect(tableReads(queries)).toBeGreaterThan(before));
+  });
+
+  it('after a link answered conflict, the other person\'s link the re-read draws does not take focus', async () => {
+    let linkedElsewhere = false;
+    mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', linkedElsewhere ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null })),
+      () => { linkedElsewhere = true; return answer('conflict'); },
+      () => ({ rows: [issueRow] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), 'VI-4');
+    act(() => { button('연결').focus(); button('연결').click(); });
+
+    await waitFor(() => expect(button('VI-4 합성 연결 후보 항목')).toBeTruthy());
+    expect(document.activeElement).not.toBe(button('VI-4 합성 연결 후보 항목'));
+  });
+});

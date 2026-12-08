@@ -22,7 +22,7 @@ export interface ActivityStreamEntry {
 export interface ActivityStreamProps {
   /** Oldest first, with unique, stable IDs. Prepend earlier pages in the same category. */
   entries: readonly ActivityStreamEntry[];
-  /** Categories have unique, nonempty IDs. */
+  /** Categories have unique, nonempty IDs. With exactly one, the stream has nothing to filter and draws no filter. */
   categories: readonly { id: string; label: string }[];
   category: string;
   onCategoryChange: (id: string) => void;
@@ -150,11 +150,11 @@ export function ActivityStream({ categories, onCategoryChange, status, onRetry, 
   return <div className="space-y-2.5">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="t-section-title">{m('activityTitle')}</h3>
-      <ToggleGroup type="single" role="radiogroup" aria-label={m('activityFilter')}
+      {categories.length > 1 && <ToggleGroup type="single" role="radiogroup" aria-label={m('activityFilter')}
         value={listProps.category} orientation="horizontal" appearance="filter" size="sm" className="ml-auto"
         onValueChange={id => { if (id !== '') onCategoryChange(id); }}>
         {categories.map(({ id, label }) => <ToggleGroupItem key={id} value={id} appearance="selected-filter">{label}</ToggleGroupItem>)}
-      </ToggleGroup>
+      </ToggleGroup>}
     </header>
     {composer}
     {status === 'loading' && <LoadingBlock rows={2} height={56} />}

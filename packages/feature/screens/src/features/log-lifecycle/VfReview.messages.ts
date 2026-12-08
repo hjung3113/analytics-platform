@@ -1,4 +1,4 @@
-import { formText, sharedText } from './messages';
+import { sharedText } from './messages';
 import type { VfOverview } from './VfReview.types';
 import type { HostText } from '../../lib/host/host-text';
 
@@ -112,7 +112,6 @@ export const vfText = {
   }),
   evidence: { ko: '로그 검증 근거', en: 'Log validation evidence' },
   evidenceRef: { ko: '산출물 위치', en: 'Evidence location' },
-  candidateReason: { ko: '후보 사유', en: 'Candidate reason' },
   ruleResult: { ko: '연결 규칙 결과', en: 'Linked rule result' },
   openRule: (label: string): HostText => ({ ko: `${label} 열기`, en: `Open ${label}` }),
   holdReason: { ko: '보류 사유', en: 'Hold reason' },
@@ -120,12 +119,9 @@ export const vfText = {
     ko: '지금은 결정할 수 없습니다. 로그 검증 재병합 뒤 다시 판단할 수 있습니다.',
     en: 'Cannot decide now. You can review again after log validation remerge.',
   },
-  reason: formText.reason,
   previousDecision: { ko: '이전 결정', en: 'Previous decision' },
   previousMark: { ko: '(이전)', en: ' (prev)' },
   retry: sharedText.retry,
-  decisionHistory: { ko: '결정 이력', en: 'Decision history' },
-  moreHistory: { ko: '이전 결정 이력이 더 있습니다.', en: 'More earlier decisions exist.' },
   queueStatus: { ko: '대기 사유', en: 'Waiting reason' },
   previous: sharedText.previous,
   next: sharedText.next,
