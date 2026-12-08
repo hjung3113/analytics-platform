@@ -39,19 +39,18 @@ describe('synthetic human validation records (#1808)', () => {
     expect(() => read('validationIssueActivity', { issueId, ...comments, cursor: first.olderCursor }, 'engineer')).toThrow('cursor_invalid');
   });
   it('keeps the first page cutoff: a comment written after it is not on the old cursor’s pages, only on a fresh first page', () => {
-    const issueId = fixtureId(1808501);
-    for (let i = 0; i < 2; i++) write('validationIssueComment', { issueId, body: `댓글 ${i}` });
-    const comments = { categories: ['comment'], limit: 2 };
-    const bodies = (page: IssueActivityPage) => page.rows.map(r => r.kind === 'comment' ? r.body : r.kind);
-    const first = read('validationIssueActivity', { issueId, ...comments }) as IssueActivityPage;
-    expect(bodies(first)).toEqual(['댓글 0', '댓글 1']);
-    write('validationIssueComment', { issueId, body: '첫 페이지 뒤 댓글' });
-    const older = read('validationIssueActivity', { issueId, ...comments, cursor: first.olderCursor }) as IssueActivityPage;
-    expect(bodies(older)).toHaveLength(1);
-    expect(bodies(older)).not.toContain('첫 페이지 뒤 댓글');
-    expect(older.olderCursor).toBeUndefined();
-    const fresh = read('validationIssueActivity', { issueId, ...comments }) as IssueActivityPage;
-    expect(bodies(fresh)).toEqual(['댓글 1', '첫 페이지 뒤 댓글']);
+    // The Round discussion is the remaining ascending cursor read with a snapshot cutoff (the issue thread read is gone).
+    for (let i = 0; i < 2; i++) write('roundDiscussionComment', { roundId: ROUND_ID, body: `댓글 ${i}` });
+    const first = read('roundDiscussion', { roundId: ROUND_ID, limit: 2 }) as CursorPage<DiscussionComment>;
+    write('roundDiscussionComment', { roundId: ROUND_ID, body: '첫 페이지 뒤 댓글' });
+    const rest = (cursor: string | undefined): DiscussionComment[] => {
+      if (!cursor) return [];
+      const page = read('roundDiscussion', { roundId: ROUND_ID, limit: 2, cursor }) as CursorPage<DiscussionComment>;
+      return [...page.rows, ...rest(page.nextCursor)];
+    };
+    expect([...first.rows, ...rest(first.nextCursor)].map(r => r.body)).not.toContain('첫 페이지 뒤 댓글');
+    const fresh = read('roundDiscussion', { roundId: ROUND_ID, limit: 2 }) as CursorPage<DiscussionComment>;
+    expect([...fresh.rows, ...rest(fresh.nextCursor)].map(r => r.body).slice(-2)).toEqual(['댓글 1', '첫 페이지 뒤 댓글']);
   });
   it('continues the activity-ordered list by keyset at the cutoff: reordering or a new issue neither repeats nor skips rows', () => {
     const a = (write('validationIssueRegister', { projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: 'A', body: '설명' }).data as { id: string }).id;

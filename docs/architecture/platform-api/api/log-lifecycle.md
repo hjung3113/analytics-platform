@@ -47,6 +47,11 @@ timestamp cutoff excludes newer writes from the walk. Authenticated cursors expi
 workspace, actor, issue, limit and sorted category filter. A rejected cursor returns `outcome: error` with
 `message: cursor_invalid`.
 
+The transition source reads through the existing `(issue_id, seq)` index with a top-N sort and has no dedicated
+index (#3763 3763f): measured 2–2.7 ms for the transition query and a 15 ms read median at 10,000 transitions on one
+issue (11.3 ms with an index), no difference at 20. Add an index when an issue passes about 1,000 transitions or the
+read's p95 passes 50 ms.
+
 Omit `categories` for all activity or supply a non-empty list of distinct categories:
 
 | Category | Entry kinds |
