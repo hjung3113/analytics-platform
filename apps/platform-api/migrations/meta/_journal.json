@@ -1128,6 +1128,13 @@
       "when": 1796728233618,
       "tag": "0160_validation_issue_comment_reference",
       "breakpoints": true
+    },
+    {
+      "idx": 161,
+      "version": "7",
+      "when": 1796732052732,
+      "tag": "0161_attachment_erase",
+      "breakpoints": true
     }
   ]
 }

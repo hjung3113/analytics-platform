@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { COMMENT_BODY_MAX, normalizeCommentDocument } from '@ap/contract-schemas/rich-content';
-import { type TipTapDoc, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import { type TipTapDoc, VALIDATION_ISSUE_FILE_DELETE_REASON_MAX, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { commentSecretField } from '../../../lib/rich-content/comment-secret.js';
 import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
+import { reasonHasEmail } from './file-delete-reason.js';
 import { rowReferenceList } from './validation-issue-references.js';
 import { cleanText, looksSecret } from '../../../lib/secret-text.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
@@ -91,6 +92,14 @@ const schemas = {
   linkEvidence: z.object({ occurrenceId: id, refs: evidence }).strict(),
   // #3807 b: the attach-id rule of `roundEvidenceAttach`, capped at VALIDATION_ISSUE_FILES_PER_ATTACH.
   attachFiles: z.object({ issueId: id, attachmentIds: attachmentIdList(id, VALIDATION_ISSUE_FILES_PER_ATTACH) }).strict(),
+  // #3807 h: the admin delete. The reason's e-mail check is judged here; its file-name check needs the row, so the
+  // service judges it under the lock (domain/file-delete-reason.ts).
+  deleteFile: z.object({
+    issueId: id, attachmentId: id,
+    reason: prose(VALIDATION_ISSUE_FILE_DELETE_REASON_MAX, true).superRefine((reason, ctx) => {
+      if (reasonHasEmail(reason)) ctx.addIssue({ code: 'custom', message: 'contains_email' });
+    }),
+  }).strict(),
   commentIssue,
   commentRound: z.object({ roundId: id, ...comment }).strict(),
   correctField: z.object({ issueId: id, field: z.enum(VALIDATION_ISSUE_FIELDS), body: z.string(), correctsEventId: id.nullish().transform(v => v ?? null) }).strict()
