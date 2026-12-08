@@ -800,7 +800,7 @@ export const itemMessages = {
   image: { ko: '이미지', en: 'Image' },
   validationRun: { ko: '검증 실행', en: 'Validation run' },
   other: { ko: '기타', en: 'Other' },
-  attachmentEvidence: { ko: 'Item 첨부 파일', en: 'Item file' },
+  attachmentEvidence: { ko: '첨부', en: 'Attachment' },
   relationLimit: { ko: 'Event 관계 기록 최대 20개', en: 'Up to 20 Event relations' },
   eventKeysRequired: { ko: 'Event A와 Event B를 MODULE/EVENT 키로 입력하세요.', en: 'Enter MODULE/EVENT keys for Event A and Event B.' },
   sameEvent: { ko: '관계의 양쪽이 같은 Event입니다.', en: 'Both sides refer to the same Event.' },

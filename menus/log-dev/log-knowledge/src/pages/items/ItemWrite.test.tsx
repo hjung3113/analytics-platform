@@ -975,7 +975,7 @@ describe('a carried Item file pointer on revise (#3808 f2)', () => {
     await screen.findByRole('heading', { name: '기술 Item 수정' }, slow);
     type(/^변경 사유/, '파일 근거 확인');
   };
-  const fileField = () => field(/^Item 첨부 파일/) as HTMLInputElement;
+  const fileField = () => field(/^첨부/) as HTMLInputElement;
   const LEFT = '이 파일은 Item에 더 이상 없습니다. 이 근거 행을 지워야 발행할 수 있습니다.';
 
   it('shows the cited file and rows read-only, keeps its kind, and sends the row unchanged', async () => {

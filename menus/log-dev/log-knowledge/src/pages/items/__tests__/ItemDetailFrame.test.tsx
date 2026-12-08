@@ -539,6 +539,16 @@ describe('지식 Item 상세 frame (#3808)', () => {
       expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
     });
 
+    it('marks each file in «첨부» and on the cited evidence row with a file icon, and names the evidence kind «첨부» (owner term)', async () => {
+      citing();
+      mount();
+      await loaded();
+      for (const row of within(detailSection('첨부')).getAllByRole('listitem')) expect(row.querySelector('svg.lucide-file')).not.toBeNull();
+      const cited = within(detailSection('근거')).getAllByRole('listitem')[0]!;
+      expect(cited.firstElementChild!.textContent).toBe('첨부');
+      expect(cited.querySelector('svg.lucide-file')).not.toBeNull();
+    });
+
     it('shows the names as plain text where the adapter hands out no download, and each file’s size', async () => {
       citing();
       mount();

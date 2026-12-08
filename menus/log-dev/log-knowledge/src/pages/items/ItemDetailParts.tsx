@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { File } from 'lucide-react';
 import { commonMessages, itemMessages, modelsMessages } from '../../messages';
 import { formatFileSize, useActorLabels, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
@@ -45,8 +46,13 @@ const EVIDENCE_COLUMNS = { ko: 'grid-cols-[3rem_minmax(0,1fr)]', en: 'grid-cols-
 function FileName({ id, name, className }: { id: string; name: string; className?: string }) {
   const { adapter } = usePlatform();
   const href = adapter.fileDownloadHref?.(id) ?? null;
-  if (href === null) return <span className={className} title={name}>{name}</span>;
-  return <a href={href} download={name} title={name} className={cn(className, 'text-accent-primary hover:underline')}>{name}</a>;
+  // The file icon marks it as a file to open, as the 사람 등록 항목 activity does (lead capture check #3808).
+  return <span className="flex min-w-0 items-center gap-1.5">
+    <File aria-hidden className="size-3.5 shrink-0 text-text-muted" />
+    {href === null
+      ? <span className={cn('min-w-0 truncate', className)} title={name}>{name}</span>
+      : <a href={href} download={name} title={name} className={cn('min-w-0 truncate text-accent-primary hover:underline', className)}>{name}</a>}
+  </span>;
 }
 
 export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }) {
@@ -80,7 +86,7 @@ export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }
 export function FileList({ files }: { files: readonly ItemFile[] }) {
   const label = useActorLabels(files.map(f => f.uploadedBy));
   return <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{files.map(f => <li key={f.id} className="grid gap-0.5 text-sm">
-    <FileName id={f.id} name={f.fileName} className="truncate text-text-primary" />
+    <FileName id={f.id} name={f.fileName} />
     <span className="tabular text-xs text-text-muted">{formatFileSize(f.sizeBytes)} · {instantText(f.uploadedAt)} · <span title={f.uploadedBy}>{label(f.uploadedBy)}</span></span>
   </li>)}</ul>;
 }
