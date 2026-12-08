@@ -1,5 +1,5 @@
+import { StatusBadgeFrame, type StatusBadgeTone } from '@ap/ui';
 import { GLOSSARY } from '../../../lib/copy/glossary';
-import { LifecycleStatusBadge, type LifecycleStatusTone } from '../../../ui/badges/LifecycleStatusBadge';
 
 export interface MilestoneStatusBadgeProps {
   /** MilestoneDto.status is the FO ADR-0050 closed set planning | in_progress |
@@ -10,10 +10,10 @@ export interface MilestoneStatusBadgeProps {
 }
 
 // Labels verbatim from MILESTONE_STATUS_META in screen-milestones.jsx. Blocked has no internal-status
-// token, so it uses the danger tone (LifecycleStatusBadge owns tint and dot per tone).
+// token, so it uses the danger tone.
 type MilestoneStatus = 'planning' | 'in_progress' | 'blocked' | 'released';
 
-const STATUS_META: Record<MilestoneStatus, { label: string; tone: LifecycleStatusTone }> = {
+const STATUS_META: Record<MilestoneStatus, { label: string; tone: StatusBadgeTone }> = {
   planning: { label: GLOSSARY.milestoneStatusPlanning, tone: 'internal-todo' },
   in_progress: { label: GLOSSARY.milestoneStatusInProgress, tone: 'internal-doing' },
   blocked: { label: '차단', tone: 'danger' },
@@ -35,8 +35,8 @@ export function MilestoneStatusBadge({ status, className }: MilestoneStatusBadge
   const meta = STATUS_META[normalizedStatus];
 
   return (
-    <LifecycleStatusBadge tone={meta.tone} {...(className !== undefined ? { className } : {})}>
+    <StatusBadgeFrame appearance="compact" tone={meta.tone} dot {...(className !== undefined ? { className } : {})}>
       {meta.label}
-    </LifecycleStatusBadge>
+    </StatusBadgeFrame>
   );
 }
