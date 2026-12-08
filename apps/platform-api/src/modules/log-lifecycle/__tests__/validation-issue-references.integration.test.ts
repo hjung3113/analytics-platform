@@ -3,7 +3,7 @@
 // citations with the comment in one transaction; the activity read returns them in order with the file's name, or
 // `deleted: true` and no name once the file's deletion is recorded. Real `buildServer` over `menu-action` /
 // `menu-query` against a real Postgres (throwaway DB only; app as platform_app, fixtures as platform_migrate). Needs
-// migration 0159. Uploads are seeded rows (no bytes: citing never reads the file).
+// migration 0160. Uploads are seeded rows (no bytes: citing never reads the file).
 
 import { randomUUID } from 'node:crypto';
 
