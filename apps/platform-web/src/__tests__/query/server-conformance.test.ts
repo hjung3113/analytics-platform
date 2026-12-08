@@ -550,6 +550,15 @@ describe('hidden Scope presentation (#1251)', () => {
       .map(endpoint => endpoint.spec.id);
     expect(offenders).toEqual([]);
   });
+
+  // #3764 C-01: a space none of whose menus requires Scope drew an empty «Scope 선택» chip that changed nothing.
+  it('every space with no Scope-requiring menu hides the Scope selector', () => {
+    const spacesWithoutScope = registry.spaces
+      .filter(space => !registry.menus.some(menu => menu.requiresScope && registry.spaceOf(menu)?.id === space.id))
+      .filter(space => space.scopePresentation !== 'hidden')
+      .map(space => space.id);
+    expect(spacesWithoutScope).toEqual([]);
+  });
 });
 
 // #605: usage `fromMenuId` is judged by MENU_ID_PATTERN (mock-server; platform-api keeps the same literal). A registered menu id it
