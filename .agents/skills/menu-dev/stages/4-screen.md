@@ -6,6 +6,8 @@ Goal: where the panels sit, at each drill depth, and how the person moves betwee
 
 Start from «한 화면, 연결된 패널» (ADR-0078): all panels on one screen, linked by selection, no tabs on the analysis path. Ask only whether the menu has a reason to leave it.
 
+Also prefill, not ask: where the menu sits in navigation comes from `docs/contract/kernel.md` §9 alone; a record the person investigates opens as list + detail (DetailDrawer), not as a chain of modals; every summary keeps a path to its underlying rows.
+
 ## Decisions, in this order
 
 1. **Archetype** (S): one of the five Page Archetypes (`docs/contract/layout.md` §12); analysis menus are usually Analysis Workspace. Recommend from the Qs.

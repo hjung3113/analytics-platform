@@ -27,6 +27,6 @@ Show together and record under `### 기본값` with one `확인:` line:
 
 ## Check
 
-- Every Q field from stage 1 appears with a grain, a state set and a limit (by eye until the lint lands, #3772).
+- Every Q field from stage 1 appears with a grain, a state set and a limit (by eye: the contract-table lint is not built, design doc §7).
 - Every Context key the menu reads is an axis the target picker edits (`docs/contract/kernel.md` §6, «대상 편집»: 공정·Line·PRC 그룹·Condition·Selection) or the period.
 - `pnpm -s menu:status <spec>`.
