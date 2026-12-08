@@ -663,7 +663,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
   const dockPanels: DockPanel[] = panels.filter(panel => shown.includes(panel.id) || floatingPanels.some(item => item.panelId === panel.id)).map(panel => ({
-    id: panel.id, title: tx(panel.title), minWidth: panel.minWidth, minHeight: panel.minHeight,
+    id: panel.id, title: tx(panel.title), minWidth: panel.minWidth, minHeight: panel.minHeight, primary: panel.id === primaryId,
     analysisSelectionSourceId: panel.analysisSelectionSourceId,
     render: () => <InWorkspacePanelProvider value>
       <WorkspacePanelRemoveProvider value={panelRemove(panel.id, primaryId, panel, removePanel)}>
