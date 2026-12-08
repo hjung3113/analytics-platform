@@ -238,8 +238,11 @@ describe('MEN-8 dataset menu assertions', () => {
     expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
     fail = false;
     fireEvent.change(field, { target: { value: '경계 01' } });
-    await waitFor(() => expect(screen.queryByText('데이터를 불러오지 못했습니다')).toBeNull());
+    // Recovery means the new search answered: its row is in the table, not only the notice gone.
+    expect(await screen.findByRole('link', { name: '전원 복구 경계 01' })).toBeTruthy();
+    expect(screen.queryByText('데이터를 불러오지 못했습니다')).toBeNull();
     expect(screen.getByRole('searchbox', { name: '데이터셋 검색' })).toBe(field);
+    expect(document.activeElement).toBe(field);
   });
 });
 

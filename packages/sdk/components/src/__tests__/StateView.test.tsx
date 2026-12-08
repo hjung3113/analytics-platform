@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type QueryState } from '@ap/kernel';
 import type { ApiResponse } from '@ap/contracts';
-import { QueryView, StateMessage } from '../StateView';
+import { QueryView, StateMessage, useOutcomeLabel } from '../StateView';
 import { InWorkspacePanelProvider } from '../workspace/panelContext';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { QueryBarStatusContext } from '../filters/QueryBarStatus';
@@ -426,5 +426,21 @@ describe('declared empty text (#3772)', () => {
     expect(screen.queryByRole('group', { name: '위젯 상태 요약' })).toBeNull();
     expect(screen.getByText('새 공지가 없습니다.')).toBeVisible();
     expect(screen.getByText('예정된 일정이 없습니다.')).toBeVisible();
+  });
+});
+
+describe('useOutcomeLabel (#3764)', () => {
+  const answer = (outcome: ApiResponse<unknown>['outcome'], message?: string) =>
+    ({ outcome, data: null, assessments: [], trust: null, correlationId: 'c', ...(message ? { message } : {}) }) as ApiResponse<unknown>;
+  function Label({ response }: { response: ApiResponse<unknown> | null }) { return <output>{useOutcomeLabel(response) ?? 'none'}</output>; }
+  it.each([
+    ['empty', '0건'], ['too_large', '조회 과대'], ['forbidden', '권한 없음'], ['timeout', '시간 초과'],
+  ] as const)('names %s by its short shared label', (outcome, label) => {
+    render(<I18nProvider><Label response={answer(outcome)} /></I18nProvider>);
+    expect(screen.getByRole('status')).toHaveTextContent(label);
+  });
+  it('gives no name for an ok answer or no answer', () => {
+    render(<I18nProvider><Label response={answer('ok')} /><Label response={null} /></I18nProvider>);
+    expect(screen.getAllByRole('status').map(node => node.textContent)).toEqual(['none', 'none']);
   });
 });

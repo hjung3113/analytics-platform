@@ -136,6 +136,16 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, c
     action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} foldTrace={response.outcome === 'empty'} />;
 }
 
+/**
+ * A non-ok answer's short name («0건», «조회 과대», «권한 없음», «시간 초과», or a failure's label) for a place with room for one phrase,
+ * such as a summary line or a chip beside other controls; the full state stays where the read's data is shown. `null` for `ok` or no answer.
+ */
+export function useOutcomeLabel(response: ApiResponse<unknown> | null | undefined): string | null {
+  const i18n = useI18n();
+  if (!response || response.outcome === 'ok') return null;
+  return outcomePresentation(response, i18n)?.label ?? null;
+}
+
 /** Standalone outcome API: it never registers with an OutcomeScope. QueryView and PlatformDataTable register their results and draw the grouped state through `OutcomeContent`. */
 export function OutcomeView<T>({ response, onRetry, emptyAction, emptyText, compact, children }: {
   response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; compact?: boolean; children: (data: T) => ReactNode;

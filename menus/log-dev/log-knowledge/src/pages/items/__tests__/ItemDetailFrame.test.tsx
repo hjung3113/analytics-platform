@@ -53,6 +53,8 @@ let hideOlder = false;
 /** The next older activity page fails once; `holdOlder` delays older pages until released. */
 let failOlder = false;
 let holdOlder: Promise<void> | null = null;
+/** Every first activity page (no cursor) times out while set. */
+let failFirst = false;
 function seed() {
   clock = 0;
   const r1 = revision(1), first = tick();
@@ -129,6 +131,9 @@ const adapter = testAdapter({
       return { ...ok(null), outcome: 'error', message: 'client_timeout' } as ApiResponse<never>;
     }
     if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && holdOlder) await holdOlder;
+    if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor === undefined && failFirst) {
+      return { ...ok(null), outcome: 'timeout', message: 'client_timeout', recovery: { retryable: true } } as ApiResponse<never>;
+    }
     if (req.endpoint === 'logKnowledge.itemActivity') return ok(activityOf(p));
     return ok({ rows: [], total: 0 });
   },
@@ -137,7 +142,7 @@ const adapter = testAdapter({
 });
 
 let restoreGeometry: () => void;
-beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; hideOlder = false; failOlder = false; holdOlder = null; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
+beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; hideOlder = false; failOlder = false; holdOlder = null; failFirst = false; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); });
 
 function mount(itemId = ITEM, search = '') {
@@ -416,6 +421,28 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await waitFor(() => expect(entries().at(-1)!.textContent).toContain('확인 안 된 댓글'), slow);
     expect(writes.filter(write => write.action === 'logKnowledge.itemComment').every(write => write.idempotencyKey === key)).toBe(true);
     await waitFor(() => expect(within(region('activity')).queryByRole('button', { name: '같은 요청 다시 보내기' })).toBeNull(), slow);
+  });
+
+  it('keeps a typed draft and an unconfirmed comment when the first activity page fails and reads again (ok → timeout → ok)', async () => {
+    mount();
+    await loaded();
+    await waitFor(() => expect(entries()).toHaveLength(3), slow);
+    nextError = { outcome: 'unknown' };
+    await comment('확인 안 된 댓글');
+    await within(region('activity')).findByRole('button', { name: '같은 요청 다시 보내기' }, slow);
+    const key = writes[0]!.idempotencyKey;
+    failFirst = true;
+    fireEvent.click(within(region('activity')).getByRole('radio', { name: '댓글' }));
+    expect(await within(region('activity')).findByText('조회 시간이 초과되었습니다', undefined, slow)).toBeTruthy();
+    expect(within(region('activity')).getByRole('button', { name: '같은 요청 다시 보내기' })).toBeTruthy();
+    failFirst = false;
+    fireEvent.click(within(region('activity')).getByRole('radio', { name: '전체' }));
+    await waitFor(() => expect(entries()).toHaveLength(3), slow);
+    // The same composer survived both answers: its unconfirmed request still goes out under its first key.
+    expect(within(region('activity')).getByRole('button', { name: '댓글 남기기' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(within(region('activity')).getByRole('button', { name: '같은 요청 다시 보내기' }));
+    await waitFor(() => expect(entries().at(-1)!.textContent).toContain('확인 안 된 댓글'), slow);
+    expect(writes.filter(write => write.action === 'logKnowledge.itemComment').every(write => write.idempotencyKey === key)).toBe(true);
   });
 
   it('pages older activity in front of the first page, oldest first', async () => {

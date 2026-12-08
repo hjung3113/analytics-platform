@@ -132,7 +132,8 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
 
   if (denied || hidden) composer = null;
   // The composer slot is below the category controls. Keep those controls available to leave an empty or refused category.
-  const composerAndOutcome = outcome ? <>{composer}<OutcomeView response={outcome} onRetry={pages.restart} emptyText={tx(itemMessages.activityEmpty)} compact>{() => null}</OutcomeView></> : composer;
+  // One fragment in every state, so a failed read never remounts the composer (its draft and unconfirmed send live in it).
+  const composerAndOutcome = <>{composer}{outcome && <OutcomeView response={outcome} onRetry={pages.restart} emptyText={tx(itemMessages.activityEmpty)} compact>{() => null}</OutcomeView>}</>;
 
   // The screen's one people lookup (`PeopleNamesScope` in `ItemDetail`): one person reads the same in the header, revisions and here.
   const label = useActorLabels(pages.rows.map(entry => entry.actorId));

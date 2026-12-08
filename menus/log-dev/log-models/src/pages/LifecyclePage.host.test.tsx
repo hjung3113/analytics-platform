@@ -1599,7 +1599,7 @@ it('re-reads VF detail on reopen and removes decision reasons when access is den
     expect(document.body.textContent).not.toContain(reason);
     expect(detailReads()).toBe(1);
     network(true);
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     expect(document.body.textContent).not.toContain(reason);
     expect(detailReads()).toBe(2);
   } finally { network(true); }
@@ -1701,7 +1701,7 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
     await waitFor(() => expect(text(decider(26))).toBe(true));
     revoked = true;
     click(button('VF-026'));
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     expect(anyDecider()).toBe(false);
     expect(anyCount()).toBe(false);
     network(false);

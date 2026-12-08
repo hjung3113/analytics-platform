@@ -1,5 +1,5 @@
 import { sharedText } from './messages';
-import type { VfOverview } from './VfReview.types';
+import type { VfBlock, VfOverview } from './VfReview.types';
 import type { HostText } from '../../lib/host/host-text';
 
 const noSnapshot = { ko: '이 시도의 로그 검증 항목이 없습니다.', en: 'No log validation items for this attempt.' };
@@ -126,6 +126,10 @@ export const vfText = {
   previous: sharedText.previous,
   next: sharedText.next,
   page: (n: number): HostText => ({ ko: `${n}페이지`, en: `Page ${n}` }),
+  /** A withdrawn target's short reason for the summary line when the host gave no outcome name. */
+  withdrawnShort: { denied: { ko: '권한 없음', en: 'no access' }, hidden: { ko: '볼 수 없음', en: 'not available' } } satisfies Record<VfBlock, HostText>,
+  /** The summary line when its read did not answer: «로그 검증 · 권한 없음». */
+  summaryUnavailable: (state: string): HostText => ({ ko: `로그 검증 · ${state}`, en: `Log validation · ${state}` }),
   summary: ({ counts, updateNeeded }: VfOverview): HostText => ({
     ko: [
       `로그 검증 ${filters.pending.ko} ${counts.pending}`, `${filters.stale.ko} ${counts.stale}`, ...(updateNeeded ? [applyUpdate.ko] : []),
