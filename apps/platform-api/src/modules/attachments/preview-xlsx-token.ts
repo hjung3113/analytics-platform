@@ -2,13 +2,14 @@ import { XlsxRefusal } from './preview-xlsx-zip.js';
 
 const PREVIEW_XLSX_MAX_TOKEN_CHARS = 1024 * 1024;
 const CDATA_START = '<![CDATA[';
-const TEXT_BOUNDARY = /<!--|<!\[CDATA\[|<\?|</gu;
+const DOCTYPE_START = '<!DOCTYPE';
+const TEXT_BOUNDARY = /<!--|<!\[CDATA\[|<!DOCTYPE|<\?|</gu;
 const TAG_BOUNDARY = /[>"']/gu;
 
 /** Bound the text and markup SAX may buffer. A quoted or literal `>` is part of its construct. */
 export function xmlTokenGuard() {
   // Withhold the suffix until the scanner can classify any split delimiter.
-  const lookahead = CDATA_START.length - 1;
+  const lookahead = Math.max(CDATA_START.length, DOCTYPE_START.length) - 1;
   let tail = '';
   let chars = 0;
   let mode: 'text' | 'tag' | 'literal' = 'text';
@@ -47,6 +48,7 @@ export function xmlTokenGuard() {
       count(match.index - offset);
       offset = boundary.lastIndex;
       if (mode === 'text') {
+        if (marker === DOCTYPE_START) throw new XlsxRefusal('preview.unsupported');
         chars = marker.length;
         mode = 'tag';
         if (marker === '<') continue;

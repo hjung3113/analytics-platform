@@ -3,7 +3,7 @@ import { createWriteStream } from 'node:fs';
 import { mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type Readable, Transform } from 'node:stream';
+import { finished, type Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
@@ -18,6 +18,7 @@ const WORKBOOK_RELS = 'xl/_rels/workbook.xml.rels';
 const COMPRESSED_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file'];
 const PREVIEW_XLSX_MAX_CONCURRENT = 2;
 const SPOOL_BUFFER_BYTES = 256 * 1024;
+const SOURCE_CLOSE_POLL_MS = 10;
 // The archive can use 64 MiB. Its derived shared-string files share the remaining 256 MiB.
 const PREVIEW_XLSX_MAX_WRITE_BYTES = 5 * COMPRESSED_MAX_BYTES;
 interface XlsxLimits { compressedBytes: number; entryBytes: number; totalBytes: number; writeBytes: number }
@@ -79,18 +80,27 @@ function ownSource(stream: Readable) {
   const onError = (error: unknown) => failure.abort(error);
   stream.on('error', onError);
   if (stream.errored) onError(stream.errored);
-  const closed = new Promise<void>(resolve => {
-    // `closed` may already be set while Node has the error and close events queued.
-    if (stream.closed) setImmediate(resolve);
-    else stream.once('close', resolve);
-  });
   return {
     stream,
     failure: failure.signal,
     async close() {
       stream.destroy();
-      await closed;
-      stream.off('error', onError);
+      let confirmClosed!: () => void;
+      const closed = new Promise<void>(resolve => { confirmClosed = resolve; });
+      function checkClosed() {
+        if (stream.closed) confirmClosed();
+      }
+      // End-of-stream can settle before destruction completes. Conversely, an
+      // asynchronous destroy with emitClose disabled may have no terminal event.
+      const stopObserving = finished(stream, { error: false }, checkClosed);
+      const poll = stream.closed ? undefined : setInterval(checkClosed, SOURCE_CLOSE_POLL_MS);
+      try {
+        await closed;
+      } finally {
+        clearInterval(poll);
+        stopObserving();
+        stream.off('error', onError);
+      }
     },
   };
 }

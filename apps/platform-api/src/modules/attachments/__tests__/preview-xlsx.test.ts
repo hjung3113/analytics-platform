@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { mkdtemp, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,6 +10,7 @@ import { z } from 'zod/v4';
 
 import { defined } from '../../../test-support/defined.js';
 import { createXlsxPreviewAdmission, previewXlsx } from '../preview-xlsx.js';
+import { workbookTabs } from '../preview-xlsx-xml.js';
 import { XlsxRefusal } from '../preview-xlsx-zip.js';
 import { overlappingZip, withZip64Directory, sharedStrings, sheet, workbookZip, zipBytes } from './fixtures/preview-xlsx/workbook.js';
 
@@ -209,6 +211,26 @@ describe('XLSX attachment preview', () => {
 
 describe('XLSX preview resource guards', () => {
   it.each([
+    ['in one chunk', ['<!DOCTYPE']],
+    ['split across chunks', ['<!DOC', 'TYPE']],
+  ] as const)('refuses a DTD at its marker %s', async (_layout, markerChunks) => {
+    let bytesRead = 0;
+    async function* entry() {
+      for (const chunk of markerChunks) {
+        bytesRead += Buffer.byteLength(chunk);
+        yield Buffer.from(chunk);
+      }
+      const declaration = `<!ELEMENT workbook (${'x'.repeat(64 * 1024)})>`;
+      const subset = Buffer.from(` workbook [${declaration.repeat(48)}]>`);
+      bytesRead += subset.length;
+      yield subset;
+    }
+    await expect(workbookTabs(entry(), new AbortController().signal))
+      .rejects.toMatchObject({ code: 'preview.unsupported' });
+    expect(bytesRead).toBe(Buffer.byteLength('<!DOCTYPE'));
+  });
+
+  it.each([
     ['text', (value: string) => `<row><c t="inlineStr"><is><t>${value}</t></is></c></row>`],
     ['attribute', (value: string) => `<row ignored="${value}"/>`],
     ['CDATA', (value: string) => `<row><c t="inlineStr"><is><t><![CDATA[${value}]]></t></is></c></row>`],
@@ -282,6 +304,66 @@ describe('XLSX preview resource guards', () => {
     expect(await previewXlsx({ source, window })).toEqual({ ok: false, code: 'preview.unsupported' });
     expect(temps).toHaveLength(1);
   });
+
+  it('removes the setup directory and admits the next waiter when the source emits no close', async () => {
+    const admission = createXlsxPreviewAdmission(1);
+    const setup = deferred<undefined>();
+    const create = defined(vi.mocked(mkdtemp).getMockImplementation());
+    const failure = new XlsxRefusal('preview.unsupported');
+    const source = new Readable({
+      emitClose: false,
+      read() {},
+      destroy(error, callback) {
+        setImmediate(() => callback(error));
+      },
+    });
+    vi.mocked(mkdtemp).mockImplementationOnce(async prefix => {
+      const dir = await create(prefix);
+      setup.resolve(undefined);
+      return dir;
+    });
+    const openSource = vi.fn(async () => {
+      const { path } = defined(temps[0]);
+      await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+      return null;
+    });
+    const failed = previewXlsx({ source, window, admission });
+    await setup.promise;
+    const next = previewXlsx({ openSource, window, admission, budgetMs: 500 });
+    expect(openSource).not.toHaveBeenCalled();
+    source.emit('error', failure);
+    await expect(next).resolves.toEqual({ ok: false, code: 'preview.not_found' });
+    await expect(failed).resolves.toEqual({ ok: false, code: 'preview.unsupported' });
+    expect(source.closed).toBe(true);
+    expect(openSource).toHaveBeenCalledOnce();
+  }, 1000);
+
+  it('waits for destruction of an already-ended source', async () => {
+    const destroying = deferred<undefined>();
+    const close = deferred<undefined>();
+    const source = new Readable({
+      autoDestroy: false,
+      read() { this.push(null); },
+      destroy(error, callback) {
+        destroying.resolve(undefined);
+        void close.promise.then(() => callback(error));
+      },
+    });
+    const ended = once(source, 'end');
+    source.resume();
+    await ended;
+    let settled = false;
+    const result = previewXlsx({ source, window, budgetMs: 0 }).finally(() => { settled = true; });
+    try {
+      await destroying.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(settled).toBe(false);
+    } finally {
+      close.resolve(undefined);
+      await result;
+    }
+    expect(source.closed).toBe(true);
+  }, 1000);
 
   it('times out waiting for a preview slot and makes the slot available after cancellation', async () => {
     const admission = createXlsxPreviewAdmission(1);
