@@ -7,7 +7,7 @@ import type { AuditEvent, EquipmentAxisDescriptor, ContextKey, MenuMeta, Permiss
 import { AUDIT_TYPE_TOKEN, instantEpochMs, requiredContextError, SITE_BOUND_CONTEXT_KEYS } from '@ap/contracts';
 import { createSelectionPorts } from './query/selection-ports';
 import { contextShapeError } from './access/context-validation';
-import { checkScope, sleep, defaultDelay, getEntity, getRole, matchesCondition, recordUsage, reportClientError, setAdapterLatency, subscribeServer, usageNextScreens, usageSummary, validateScope } from './server';
+import { checkScope, sleep, defaultDelay, getEntity, getRole, matchesCondition, recordUsage, reportClientError, setAdapterLatency, subscribeServer, usageNextScreens, usageSummary, validateScope, type EndpointOutcome } from './server';
 import { auditTrail, entityAudit } from './audit/audit';
 import { AUDIT_EVENTS } from './audit/audit-fixtures';
 import { accessDirectory } from './access/access';
@@ -69,6 +69,8 @@ function checkDirectory(directory: readonly DirectoryPerson[]): void {
 
 export function createMockAdapter(o: {
   endpoints: readonly AnyMockEndpoint[];
+  /** Pin outcomes for this adapter's menu reads without notifying server subscribers. */
+  endpointOutcomes?: ReadonlyMap<string, EndpointOutcome>;
   equipmentAxes?: readonly EquipmentAxisDescriptor[];
   /** Declared writes (ADR-0054); registered like endpoints. */
   actions?: readonly AnyMockAction[];
@@ -101,6 +103,7 @@ export function createMockAdapter(o: {
    */
   people?: readonly DirectoryPerson[];
 }): PlatformAdapter {
+  const endpointOutcomes = new Map(o.endpointOutcomes);
   if (o.latency !== undefined && !(Number.isFinite(o.latency) && o.latency >= 0)) throw new MockRegistrationError('latency must be a finite number ≥ 0');
   setAdapterLatency(o.latency);
   // #1863: the annotation policy is this adapter's own, captured at creation — creating another assembly must
@@ -234,7 +237,7 @@ export function createMockAdapter(o: {
     },
     subscribe: subscribeServer,
     getEntity: (ref, signal) => getEntity(ref, signal),
-    menuQuery: (req, signal) => serveEndpoint(endpoints, req, signal),
+    menuQuery: (req, signal) => serveEndpoint(endpoints, req, signal, { endpointOutcomes }),
     menuAction: (req, signal) => serveAction(actions, req, signal),
     // opts (test role pin, latency) stay server-side: the adapter passes the port arguments only.
     auditTrail: (query, signal) => auditTrail(query, signal, { seeds }),

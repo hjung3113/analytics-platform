@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { Suspense } from 'react';
+import { lazy, Suspense } from 'react';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { I18nProvider, pathFor, PlatformProvider, routeParamNames, type MenuEntry } from '@ap/kernel';
+import { I18nProvider, pathFor, PlatformProvider, routeParamNames, useMenuQuery, usePlatform, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries } from '@ap/kernel/testing';
-import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setEndpointOutcome, setRole } from '@ap/mock-server';
+import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setRole } from '@ap/mock-server';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { MOCK_AUDIT_EVENTS, MOCK_DIRECTORY, MOCK_ENDPOINTS } from '../../dev/mock-assembly';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 import { knownFailures, type KnownFailure } from './endpoint-outcomes.known-failures';
+import { unreachableEndpointGroups } from './endpoint-outcomes.unreachable';
 
 const equipmentId = 'PHOTO0103';
 const executionAnchor = jobsForEquipmentDay(EQUIPMENT.find(row => row.equipmentId === equipmentId)!, '2026-09-25')[0]!.anchor;
@@ -41,7 +42,16 @@ const notices = {
   too_large: /^(조회 범위가 너무 큽니다|위 안내 참고\(조회 과대\))$/,
   forbidden: /^(이 Scope에 접근 권한이 없습니다|위 안내 참고\(권한 없음\))$/,
 } as const;
-const genericError = /^(?:데이터를 불러오지 못했습니다|불러오지 못했습니다|불러오지 못함(?:\(.+\))?)[.!]?$/;
+// Titles declared by consumers that draw their own load failures without an SDK alert.
+const consumerLoadErrorTitles = new Set([
+  '조사를 읽지 못했습니다.', // Log Explorer: investigationLoadFailed
+  '모델 공통 Item을 불러오지 못했습니다.', // Model Items: itemsLoadFailed
+  'SW 버전을 불러오지 못했습니다.', // Catalog Drawer: swLoadFailed
+  '불러오지 못했습니다', // Catalog and Log Rules pickers: loadFailed / couldNotLoad
+  '데이터를 불러오지 못했습니다', // Log Lifecycle shells and the expanded SDK banner
+]);
+// Grouped SDK failures use a group marker and a status-dependent notice in place of an alert.
+const groupedLoadError = /^불러오지 못함(?:\(.+\))?[.!]?$/;
 const outcomes = ['empty', 'too_large', 'forbidden'] as const;
 type Outcome = typeof outcomes[number];
 type Address = ReturnType<typeof addresses>[number];
@@ -94,6 +104,9 @@ d32a5fcced32b763 d50d84d70111bddb d59030587cbe18c7 dc0f5c39495aef73 dce1e8c9a56c
 dcefe2b5eccaec2e dddad44991883045 e413a143bc308f26 e647e456932f4a27 e680cb187758d4e7
 e947dd45a1a79034 ea2affc198651e73 ed91f66f1349a6e2 ee79848c89319dbd f62d5a09b3601da2
 f7d2386b33e8578e f91e277c315f2e45 fea40dafcf9bac48 fef12043dc23c5c9
+fb0361f04c8538e6 1c06cf6de69fa762 2561b884a6e9aa13 210895e9c8fc0d75 aba30f04099c7baf
+41cd09e01c1d171e 5986c7e9d914818f d5e4bee29c5b244c 11c44687d0749c27 36d45b16f25ec8bf
+34868569ab3c705a ee109ab850f58a7f d47296c65c1b2383 9f8d7e5efc1acc89 5e2a254ff4d22311
 `.trim().split(/\s+/));
 
 it('keeps known failures within the v0.62.0 cutoff without duplicate rows', () => {
@@ -169,13 +182,13 @@ function DetailHost() {
 }
 
 async function mount(menu: MenuEntry, { search, params }: Address, {
-  crashes, denyReads,
-}: { crashes?: string[]; denyReads?: Set<string> } = {}) {
+  crashes, endpointOutcomes,
+}: { crashes?: string[]; endpointOutcomes?: ReadonlyMap<string, Outcome> } = {}) {
   const Page = menu.component;
   if (!Page) throw new Error(`No platform screen for ${menu.id}`);
   const adapter = createMockAdapter({
     endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES,
-    auditEvents: MOCK_AUDIT_EVENTS, people: MOCK_DIRECTORY, latency: 0,
+    auditEvents: MOCK_AUDIT_EVENTS, people: MOCK_DIRECTORY, latency: 0, endpointOutcomes,
   });
   const received = new Map<string, Set<string>>();
   const pending = new Set<Promise<unknown>>();
@@ -192,18 +205,12 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
     <PlatformProvider registry={registry} equipmentAxes={EQUIPMENT_AXES} adapter={{
       ...adapter,
       validateScope: (...args) => track(adapter.validateScope(...args)),
-      menuQuery: (request, signal) => {
-        if (denyReads && endpointIds.has(request.endpoint) && !denyReads.has(request.endpoint)) {
-          denyReads.add(request.endpoint);
-          setEndpointOutcome(request.endpoint, 'forbidden');
-        }
-        return track(adapter.menuQuery(request, signal).then(reply => {
-          const replies = received.get(request.endpoint) ?? new Set<string>();
-          replies.add(reply.outcome);
-          received.set(request.endpoint, replies);
-          return reply;
-        }));
-      },
+      menuQuery: (request, signal) => track(adapter.menuQuery(request, signal).then(reply => {
+        const replies = received.get(request.endpoint) ?? new Set<string>();
+        replies.add(reply.outcome);
+        received.set(request.endpoint, replies);
+        return reply;
+      })),
     }}>
       <DetailPanelSlotProvider>
         <main id="platform-main" tabIndex={-1}>
@@ -232,6 +239,7 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
 
 const screenRegions = '#platform-main, aside[aria-label="상세 패널"], [data-dock-visible="true"], [role="dialog"]:not([data-state="closed"]), dialog[open]';
 const hiddenText = '[hidden], [data-dock-visible="false"], .hidden, .invisible, .sr-only, script, style, svg, template';
+const statusRegions = '[aria-label], [aria-labelledby], [data-dock-visible], [data-widget-state], [data-outcome-banner], section, aside';
 const EXCERPT_LENGTH = 340;
 const EXCERPT_CONTEXT = 85;
 
@@ -240,6 +248,32 @@ function hidesText(element: Element) {
   if (element instanceof HTMLOptionElement && !element.selected) return true;
   if (!(element instanceof HTMLElement)) return false;
   return element.style.display === 'none' || element.style.visibility === 'hidden' || element.style.visibility === 'collapse';
+}
+
+function isGenericReadError(element: Element, title: string) {
+  if (consumerLoadErrorTitles.has(title) || consumerLoadErrorTitles.has(title.replace(/[.!]$/, ''))) return true;
+  if (element.closest('[data-widget-state]') && groupedLoadError.test(title)) return true;
+  const alert = element.closest('[role="alert"]');
+  const isAlertTitle = alert === element || alert?.firstElementChild === element;
+  return isAlertTitle && !outcomes.some(outcome => notices[outcome].test(title));
+}
+
+function errorRegion(element: Element) {
+  const root = element.closest(screenRegions);
+  const regions: string[] = [];
+  for (let current = element.parentElement; current && current !== root; current = current.parentElement) {
+    if (!current.matches(statusRegions)) continue;
+    const label = current.getAttribute('data-dock-panel') ?? current.getAttribute('aria-label')
+      ?? document.getElementById(current.getAttribute('aria-labelledby') ?? '')?.textContent;
+    if (label) {
+      regions.unshift(label);
+      continue;
+    }
+    const siblings = Array.from(current.parentElement?.children ?? []).filter(sibling => sibling.matches(statusRegions));
+    regions.unshift(`${current.tagName.toLowerCase()}[${siblings.indexOf(current)}]`);
+  }
+  const rootLabel = root?.getAttribute('data-dock-panel') || root?.getAttribute('aria-label') || root?.id || root?.tagName.toLowerCase();
+  return [rootLabel, ...regions].filter(Boolean).join(' / ');
 }
 
 function screenState() {
@@ -266,7 +300,7 @@ function screenState() {
       for (const [index, outcome] of outcomes.entries()) {
         if (notices[outcome].test(label)) counts[index]!++;
       }
-      if (genericError.test(label)) errors.push(label);
+      if (isGenericReadError(element, label)) errors.push(`${errorRegion(element)}: ${label}`);
     }
   }
   for (const region of document.querySelectorAll(screenRegions)) {
@@ -295,16 +329,15 @@ function textChange(before: string, after: string) {
 
 async function exercise(menu: MenuEntry, address: Address, control: ScreenState, endpoints: readonly string[], outcome: Outcome, mode: 'endpoint' | 'menu') {
   exercised[mode]++;
-  const overrides = new Set(endpoints);
+  const overrides = new Map(Array.from(mode === 'menu' ? endpointIds : endpoints, id => [id, outcome]));
   const crashes: string[] = [];
   const onError = (event: ErrorEvent) => { crashes.push(`Uncaught error: ${event.message}`); };
   window.addEventListener('error', onError);
   try {
-    for (const endpoint of overrides) setEndpointOutcome(endpoint, outcome);
-    const replies = await mount(menu, address, { crashes, ...(mode === 'menu' && { denyReads: overrides }) });
+    const replies = await mount(menu, address, { crashes, endpointOutcomes: overrides });
     const observed = mode === 'menu' ? [...replies.keys()].filter(endpoint => overrides.has(endpoint)) : endpoints;
     const screenAddress = `${pathFor(menu, address.params)}?${address.search}`;
-    if (mode === 'menu') deniedMenus.push({ screen: menu.id, address: screenAddress, overridden: [...overrides], answered: [...observed] });
+    if (mode === 'menu') deniedMenus.push({ screen: menu.id, address: screenAddress, overridden: [...new Set([...endpoints, ...observed])], answered: [...observed] });
     const failures = [...crashes];
     if (observed.length === 0) failures.push('No registered read returned a response');
     for (const endpoint of observed) {
@@ -336,14 +369,11 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
     expect.soft(unexpected, `${menu.id} / ${endpoints.join(', ')} / ${outcome} (${mode})`).toEqual([]);
 
     function recordPresentationFailure(kind: KnownFailure[4], detail: string) {
-      // Only a single answered read identifies the endpoint for a presentation failure.
-      const [endpoint] = observed;
-      let known = false;
-      if (observed.length === 1 && endpoint !== undefined) {
-        const key = failureKey([menu.id, endpoint, outcome, mode === 'menu' ? 'menu-forbidden' : mode, kind]);
-        known = knownFailureKeys.has(key);
-        if (known) observedKnownFailures.add(key);
-      }
+      // A menu-wide failure belongs to its whole set of answered reads. Every participant
+      // needs a matching row, so a newly answering endpoint cannot inherit the exception.
+      const keys = observed.map(endpoint => failureKey([menu.id, endpoint, outcome, mode === 'menu' ? 'menu-forbidden' : mode, kind]));
+      const known = keys.length > 0 && keys.every(key => knownFailureKeys.has(key));
+      if (known) for (const key of keys) observedKnownFailures.add(key);
       presentationFailures.push({ detail, known });
     }
   } catch (error) {
@@ -351,7 +381,6 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
     expect.soft(error, `${menu.id} / ${endpoints.join(', ')} / ${outcome} (${mode})`).toBeUndefined();
   } finally {
     window.removeEventListener('error', onError);
-    for (const endpoint of overrides) setEndpointOutcome(endpoint, null);
     cleanup();
   }
 
@@ -359,6 +388,56 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
     findings.push({ screen: menu.id, address: `${pathFor(menu, address.params)}?${address.search}`, endpoints: observed, outcome, mode, result, detail });
   }
 }
+
+it.each([
+  '조사를 읽지 못했습니다.',
+  '모델 공통 Item을 불러오지 못했습니다.',
+])('counts a consumer load error in its own region (%s)', title => {
+  const { rerender } = render(<main id="platform-main">
+    <section aria-label="First panel"><p>{title}</p></section>
+    <section aria-label="Second panel" />
+  </main>);
+  const first = screenState().errors;
+  rerender(<main id="platform-main">
+    <section aria-label="First panel" />
+    <section aria-label="Second panel"><p>{title}</p></section>
+  </main>);
+  expect(first).toHaveLength(1);
+  expect(screenState().errors).toHaveLength(1);
+  expect(screenState().errors).not.toEqual(first);
+});
+
+it('counts an SDK alert title with unfamiliar copy and allows an outcome-specific title', () => {
+  render(<main id="platform-main">
+    <div role="alert"><div>서버가 응답을 보내지 않았습니다.</div><div>다시 시도하세요.</div></div>
+    <div role="alert"><div>조회 범위가 너무 큽니다</div></div>
+  </main>);
+  expect(screenState().errors).toEqual(['platform-main: 서버가 응답을 보내지 않았습니다.']);
+});
+
+it('denies a follow-up first requested after a refusal in the control mount’s query generation', async () => {
+  const first = MOCK_ENDPOINTS.find(({ spec }) => spec.id === 'home.notices')!.spec;
+  const followUp = MOCK_ENDPOINTS.find(({ spec }) => spec.id === 'logExplorer.investigations')!.spec;
+  function Probe() {
+    const initial = useMenuQuery(first, { targetScopeId: null });
+    const next = useMenuQuery(followUp, { page: 0, pageSize: 5 }, { enabled: initial.response?.outcome === 'forbidden' });
+    const { revision } = usePlatform();
+    return <output aria-label="Read generation">{[revision, initial.response?.outcome, next.response?.outcome].join('|')}</output>;
+  }
+  const home = registry.menuById('home');
+  if (!home.component) throw new Error('The follow-up fixture requires the Home screen route');
+  const menu = { ...home, component: lazy(async () => ({ default: Probe })) };
+  const [address] = addresses(menu);
+  const control = await mount(menu, address!);
+  expect(control.has(followUp.id)).toBe(false);
+  const controlGeneration = screen.getByLabelText('Read generation').textContent!.split('|')[0];
+  cleanup();
+  const forced = await mount(menu, address!, {
+    endpointOutcomes: new Map(Array.from(endpointIds, id => [id, 'forbidden'] as const)),
+  });
+  expect(forced.get(followUp.id)).toEqual(new Set(['forbidden']));
+  expect(screen.getByLabelText('Read generation')).toHaveTextContent(`${controlGeneration}|forbidden|forbidden`);
+});
 
 it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 45_000 }, async menu => {
   surveyedMenus.add(menu.id);
@@ -403,12 +482,21 @@ it('renders the HW Time mock PM fixture’s unjudgeable marker in the source tab
 afterAll(() => {
   console.info(`Endpoint outcome coverage: ${covered.size}/${endpointIds.size} registered endpoints × ${outcomes.length} outcomes`);
   console.info(`Covered: ${[...covered].sort().join(', ')}`);
-  console.info(`Uncovered: ${[...endpointIds].filter(id => !covered.has(id)).sort().join(', ')}`);
+  const uncovered = [...endpointIds].filter(id => !covered.has(id)).sort();
+  console.info(`Uncovered: ${uncovered.join(', ')}`);
   console.info(`Outcome attempts: ${JSON.stringify(exercised)}`);
   for (const denial of deniedMenus) console.info(`Menu-wide denial: ${JSON.stringify(denial)}`);
   for (const finding of findings) console.info(`Outcome finding: ${JSON.stringify(finding)}`);
   const ranFullSurvey = surveyedMenus.size === menus.length;
-  if (ranFullSurvey) expect(covered.size).toBeGreaterThanOrEqual(MIN_COVERED_ENDPOINTS);
+  if (ranFullSurvey) {
+    expect(covered.size).toBeGreaterThanOrEqual(MIN_COVERED_ENDPOINTS);
+    const declared = unreachableEndpointGroups.flatMap(({ reason, ids }) => {
+      expect(reason.trim(), `Unreachable endpoints need a reason: ${ids.join(', ')}`).not.toBe('');
+      return [...ids];
+    });
+    for (const { reason, ids } of unreachableEndpointGroups) console.info(`Declared unreachable: ${ids.join(', ')} — ${reason}`);
+    expect(uncovered, 'Each uncovered registration needs a declared reason; remove declarations for covered or deleted endpoints').toEqual(declared.sort());
+  }
   const staleFailures = knownFailures
     .filter(failure => (ranFullSurvey || surveyedMenus.has(failure[0])) && !observedKnownFailures.has(failureKey(failure)))
     .map(failure => `${failureLabel(failure)}: fixed — delete this line`);

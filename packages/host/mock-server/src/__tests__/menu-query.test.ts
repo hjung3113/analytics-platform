@@ -117,6 +117,39 @@ it.each(['empty', 'too_large', 'forbidden'] as const)('overrides only the named 
   }
 });
 
+it.each(['ok', 'error'] as const)('preserves the next mart read when forcing over a partial %s turn', async turn => {
+  const target = makeSpec();
+  const peer = makeSpec('analytics.peer');
+  const endpoints = new Map([[target.id, mockEndpoint(target)], [peer.id, mockEndpoint(peer)]]);
+  const read = async (id: string) => (await serveEndpoint(endpoints, request(id), undefined, { role: 'engineer', latency: 0 })).outcome;
+  setScenario('partial');
+  // The global counter may already be on either turn.
+  if (await read(target.id) !== turn) expect(await read(target.id)).toBe(turn);
+  const next = await read(peer.id);
+  expect([turn, next].sort()).toEqual(['error', 'ok']);
+  try {
+    setEndpointOutcome(target.id, 'forbidden');
+    expect(await read(target.id)).toBe('forbidden');
+    expect(await read(peer.id)).toBe(next);
+  } finally {
+    setEndpointOutcome(target.id, null);
+  }
+});
+
+it('keeps the explicit empty-set envelope when empty is forced on a declared mart read', async () => {
+  const spec = makeSpec('analytics.detail', { context: { time: 'apply', selection: 'apply' } });
+  const handle = vi.fn(() => ({ ids: [] }));
+  const endpoints = new Map([[spec.id, mockEndpoint(spec, handle)]]);
+  try {
+    setEndpointOutcome(spec.id, 'empty');
+    const reply = await serveEndpoint(endpoints, request(spec.id, { scopeId: 'MEM', ...PERIOD, selection: [] }), undefined, { role: 'engineer', latency: 0 });
+    expect(reply).toMatchObject({ outcome: 'empty', data: null, assessments: [], trust: null });
+    expect(handle).not.toHaveBeenCalled();
+  } finally {
+    setEndpointOutcome(spec.id, null);
+  }
+});
+
 describe('serveEndpoint request validation', () => {
   const endpoint = mockEndpoint(makeSpec());
   const endpoints = new Map<string, AnyMockEndpoint>([[endpoint.spec.id, endpoint]]);

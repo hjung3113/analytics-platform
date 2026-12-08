@@ -149,6 +149,8 @@ jobs:
         run: |
           node .github/scripts/check-test-location.mjs --self-test
           node .github/scripts/check-test-location.mjs --base "$FEATURE_LINT_BASE"
+          node .github/scripts/check-endpoint-outcome-failures.mjs --self-test
+          node .github/scripts/check-endpoint-outcome-failures.mjs "$FEATURE_LINT_BASE"
       # Fragments are Markdown, so validate even on docs-only PRs; no install or build needed.
       - run: |
           node tooling/sdk/sdk-changelog.mjs --self-test

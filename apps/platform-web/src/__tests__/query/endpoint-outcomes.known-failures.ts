@@ -11,6 +11,21 @@ export type KnownFailure = readonly [
 
 export const knownFailures: readonly KnownFailure[] = [
   // log-dev item lane
+  ['log-knowledge-model', 'logKnowledge.items', 'empty', 'endpoint', 'generic-error'],
+  ['log-knowledge-model', 'logKnowledge.items', 'too_large', 'endpoint', 'generic-error'],
+  ['log-knowledge-model', 'logKnowledge.items', 'forbidden', 'endpoint', 'generic-error'],
+  ['log-knowledge-spec', 'logKnowledge.modelSpec', 'too_large', 'endpoint', 'generic-error'],
+  ['log-knowledge-item', 'logKnowledge.itemActivity', 'empty', 'endpoint', 'generic-error'],
+  ['log-knowledge-item', 'logKnowledge.itemActivity', 'too_large', 'endpoint', 'generic-error'],
+  ['log-explorer', 'logExplorer.investigations', 'too_large', 'endpoint', 'generic-error'],
+  ['log-explorer', 'logExplorer.investigations', 'forbidden', 'endpoint', 'generic-error'],
+  ['log-explorer', 'logExplorer.investigations', 'forbidden', 'menu-forbidden', 'generic-error'],
+  ['log-explorer-view', 'logExplorer.investigations', 'too_large', 'endpoint', 'generic-error'],
+  ['log-explorer-view', 'logExplorer.investigations', 'forbidden', 'endpoint', 'generic-error'],
+  ['log-explorer-view', 'logExplorer.investigationDetail', 'too_large', 'endpoint', 'generic-error'],
+  ['log-explorer-view', 'logExplorer.investigationDetail', 'forbidden', 'endpoint', 'generic-error'],
+  ['log-explorer-view', 'logExplorer.investigations', 'forbidden', 'menu-forbidden', 'generic-error'],
+  ['log-explorer-view', 'logExplorer.investigationDetail', 'forbidden', 'menu-forbidden', 'generic-error'],
   ['log-my-queue', 'logLifecycle.vfMyQueue', 'too_large', 'endpoint', 'generic-error'],
   ['log-models', 'logLifecycle.models', 'too_large', 'endpoint', 'generic-error'],
   ['log-model-project', 'logLifecycle.projectDetail', 'too_large', 'endpoint', 'generic-error'],

@@ -23,7 +23,7 @@ export function requiredContextProblem(
  * Listeners hear both; the platform adapter forwards them to the kernel (mock/adapter.ts).
  */
 export type Scenario = 'normal' | 'slow' | 'empty' | 'error' | 'forbidden' | 'too_large' | 'timeout' | 'partial' | 'unknown_status' | 'malformed' | 'scope_error';
-type EndpointOutcome = Extract<Scenario, 'empty' | 'too_large' | 'forbidden'>;
+export type EndpointOutcome = Extract<Scenario, 'empty' | 'too_large' | 'forbidden'>;
 const ROLE_KEY = 'platform:role';
 function storedRole(): RoleId {
   try { const raw = localStorage.getItem(ROLE_KEY); const role = raw ? JSON.parse(raw) : null; return role in activeWorld().users ? role : 'engineer'; } catch { return 'engineer'; }
@@ -141,6 +141,7 @@ export function resolveEquipment(g: GlobalContext, role: RoleId = getRole()): { 
 
 export type ServeOptions<T> = {
   endpointId?: string;
+  endpointOutcome?: EndpointOutcome;
   /** Tests pin a role; pages omit it and the server uses the signed-in session, as a real server would. */
   role?: RoleId;
   global: GlobalContext;
@@ -298,8 +299,9 @@ function fixedEquipmentLimitMessage(count: number, limit: number): string {
 export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   // Pin the request's identity at send time, like a session cookie on the request: a role switch while it is
   // in flight must not re-evaluate it with the new user's grants.
-  const endpointOutcome = o.endpointId === undefined ? undefined : endpointOutcomes.get(o.endpointId);
-  const s = endpointOutcome ? 'normal' : scenario;
+  const endpointOutcome = o.endpointOutcome ?? (o.endpointId === undefined ? undefined : endpointOutcomes.get(o.endpointId));
+  const globalScenario = scenario;
+  const s = endpointOutcome ? 'normal' : globalScenario;
   const requestRole = o.role ?? role;
   const correlationId = nextCorrelation();
   await sleep(queryDelay(o.latency, s), o.signal);
@@ -313,7 +315,8 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   if (s === 'error') return { ...base, outcome: 'error', recovery: { retryable: true }, message: '상류 mart 쿼리가 실패했습니다' };
   // Every other widget query fails so pages can show a local failure next to healthy widgets (§19 Partial widget failure).
   const mart = o.mart !== false;
-  if (mart && partialFails(s)) return { ...base, outcome: 'error', recovery: { retryable: true }, message: '위젯 쿼리가 실패했습니다(부분 실패 시나리오)' };
+  // A forced mart reply still takes its turn in the global partial sequence.
+  if (mart && partialFails(globalScenario) && !endpointOutcome) return { ...base, outcome: 'error', recovery: { retryable: true }, message: '위젯 쿼리가 실패했습니다(부분 실패 시나리오)' };
   const requiresScope = o.requiresScope ?? true;
   // A handler that declares no Scope gets no equipment: its rows would not be filtered by the caller's grants, so they must never reach the response.
   const resolved = requiresScope ? resolveEquipment(o.global, requestRole) : { rows: [] as Equipment[], forbidden: null };
@@ -324,8 +327,10 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
     return { ...base, outcome: 'forbidden', message: resolved.forbidden ?? '권한이 회수되었습니다(시나리오)', ...(deniedScope ? { recovery: { deniedScope } } : {}) };
   }
   if (endpointOutcome === 'too_large') return { ...base, outcome: 'too_large', message: '조회 범위가 한도를 넘습니다(시나리오)' };
+  // 06 §19 exception: an explicit empty on any set key is answered without reading the source (#146).
+  const explicitEmptySet = [o.global.selection, o.global.roomNames, o.global.lineNames, o.global.prcGroups, o.global.lotIds, o.global.recipeIds].some(set => set?.length === 0);
   if (endpointOutcome === 'empty') {
-    return { ...base, outcome: 'empty', assessments: [...new Set(o.kinds)].map(unknownAssessment) };
+    return { ...base, outcome: 'empty', assessments: explicitEmptySet ? base.assessments : [...new Set(o.kinds)].map(unknownAssessment) };
   }
   const { maxFixedEquipment } = o;
   const selectedCount = o.global.selection?.length ?? 0;
@@ -341,8 +346,7 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
     const forced = mart && s === 'too_large' && !(o.maxHours && hours !== null && hours > o.maxHours);
     return { ...base, outcome: 'too_large', message: forced ? '조회 범위가 한도를 넘습니다(시나리오)' : `기간 ${hours ?? '?'}시간이 좁힌 고정 설비 선택 없이 ${o.maxHours ?? '—'}시간 한도를 넘습니다`, ...(!forced && o.maxHours ? { recovery: { maxHours: o.maxHours } } : {}) };
   }
-  // 06 §19 exception: an explicit empty on any set key is answered without reading the source (#146).
-  if ([o.global.selection, o.global.roomNames, o.global.lineNames, o.global.prcGroups, o.global.lotIds, o.global.recipeIds].some(set => set?.length === 0)) {
+  if (explicitEmptySet) {
     return { ...base, outcome: 'empty' };
   }
   let verifiedDomain: string | null = null;

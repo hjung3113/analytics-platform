@@ -63,3 +63,10 @@ A new business system (space) needs these app edits beyond its menu packages (`m
 Check screens on `pnpm dev` (http://127.0.0.1:5173) with the role switch and scenario simulator.
 
 - Production assembly and module graph: [ADR-0009](../../docs/adr/0009-production-assembly-injection.md), [checklist §1](../../docs/integration/real-server-checklist.md).
+
+## Invariants
+
+- **APP-05** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx` · Classify generic load failures by the SDK error notice or declared consumer error copy, and compare error titles within the same status region · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`
+- **APP-06** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx` · Compare settled control and forced mounts in the same query generation, including reads that start after the first refusal · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`
+- **APP-07** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.known-failures.ts` · Known failure tuples can only be removed relative to the PR base, so a resolved tuple cannot be reintroduced · check: `node .github/scripts/check-endpoint-outcome-failures.mjs origin/main`
+- **APP-08** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx` · Exercise every registered endpoint's outcomes or declare the reason the survey cannot reach it · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`
