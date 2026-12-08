@@ -14,6 +14,7 @@ Usage:
 the generator does not add sidebar groups.
 Placement: a group whose GROUPS space is null always goes to platform/<folder>. A group with a named space goes to
 menus/<space>/<folder>, or to platform/<folder> when --platform is given. --remove finds the package in either root.
+An existing docs-only package folder is kept. Tests go under __tests__, and CODEOWNERS is updated on generate and remove.
 Archetypes: overview | analysis | management | catalog | workflow (default overview).`;
 
 type Args = {
@@ -78,16 +79,17 @@ function run(argv: string[]): void {
 
   if (values.remove) {
     const plan = planRemove(root, group);
+    const deleted = plan.inputs.preserveDocs === true ? `scaffold in ${plan.deleteDir}/ (keeping docs/)` : `${plan.deleteDir}/`;
     if (dryRun) {
       console.log('gen:menu: dry run — nothing written');
       for (const ins of plan.inserts) console.log(`  unedit ${ins.relPath}: ${ins.line.trimStart()}`);
-      console.log(`  delete ${plan.deleteDir}/`);
+      console.log(`  delete ${deleted}`);
       console.log('next: pnpm install');
       return;
     }
     applyRemove(plan);
     for (const ins of plan.inserts) console.log(`unedit ${ins.relPath}: ${ins.line.trimStart()}`);
-    console.log(`deleted ${plan.deleteDir}/`);
+    console.log(`deleted ${deleted}`);
     console.log('next: pnpm install');
     return;
   }

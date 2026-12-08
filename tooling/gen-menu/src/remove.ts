@@ -1,7 +1,7 @@
 import { locationPath, packageFolders, parseLocation } from './package-location.ts';
 import { existsSync, readFileSync, realpathSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { depLine, importLine, mockActionImportLine, mockActionSpreadLine, mockImportLine, mockSampleEntryLine, mockSpreadLine, renderFiles, spreadLine, styleLine, type MenuInputs } from './templates.ts';
+import { depLine, importLine, LEGACY_MANIFEST_TEST, mockActionImportLine, mockActionSpreadLine, mockImportLine, mockSampleEntryLine, mockSpreadLine, renderFiles, spreadLine, styleLine, type MenuInputs } from './templates.ts';
 import {
   APP_PKG, GROUP_RE, GenMenuError, MOCK_ASSEMBLY_TSX, MENUS_TS, STYLE_CSS,
   IMPORT_END, IMPORT_START, MOCK_ACTION_IMPORTS_END, MOCK_ACTION_IMPORTS_START, MOCK_ACTION_SPREADS_END, MOCK_ACTION_SPREADS_START,
@@ -10,6 +10,7 @@ import {
   checkAppMarkers, checkInsideRoot, kebab, ownedLine, parseDepLine, splitLines, type OwnedLineState,
 } from './generate.ts';
 import { writeAppFile } from './app-write.ts';
+import { CODEOWNERS, codeownerRow, readCodeownersLines } from './codeowners.ts';
 
 export type InsertSpec = { relPath: string; line: string; start?: string; end?: string };
 
@@ -68,7 +69,7 @@ export function planRemove(root: string, group: string): RemovePlan {
   }
   if (inputs.folder !== kebab(group) || expected !== location) throw mismatch;
   const packageDir = join(root, location);
-  for (const rel of [MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS, APP_PKG]) checkInsideRoot(realRoot, join(root, rel), `--remove: ${rel}`);
+  for (const rel of [MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS, APP_PKG, CODEOWNERS]) checkInsideRoot(realRoot, join(root, rel), `--remove: ${rel}`);
 
   const changelogPath = join(packageDir, 'CHANGELOG.md');
   const changelog = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : '';
@@ -76,7 +77,7 @@ export function planRemove(root: string, group: string): RemovePlan {
   if (!date || Number.isNaN(Date.parse(`${date}T00:00:00.000Z`)) || new Date(`${date}T00:00:00.000Z`).toISOString().slice(0, 10) !== date) {
     throw new GenMenuError(`--remove: ${location}/CHANGELOG.md was edited`);
   }
-  const files = renderFiles(inputs, date);
+  const files = renderFiles(inputs, date, { legacyTestLayout: existsSync(join(packageDir, LEGACY_MANIFEST_TEST)) });
   for (const f of files) {
     const path = join(packageDir, f.relPath);
     if (!existsSync(path) || readFileSync(path, 'utf8') !== f.content) {
@@ -115,7 +116,13 @@ export function planRemove(root: string, group: string): RemovePlan {
   }
 
   const known = new Set([...files.map(f => f.relPath), '.gen-menu.json']);
-  checkEntries(packageDir, `${location}`, '', known);
+  checkEntries(packageDir, location, '', known, { preserveDocs: inputs.preserveDocs === true });
+
+  const ownersPath = join(root, CODEOWNERS);
+  if (existsSync(ownersPath)) {
+    const owner = codeownerRow(readCodeownersLines(readFileSync(ownersPath, 'utf8')), location);
+    if (owner !== undefined) inserts.push({ relPath: CODEOWNERS, line: owner.text });
+  }
 
   return { root, inputs, packageDir, inserts, deleteDir: location };
 }
@@ -148,12 +155,12 @@ function depOwnership(lines: string[], line: string): OwnedLineState {
 const ARTIFACT_DIRS = new Set(['node_modules', '.turbo', 'dist', 'coverage']);
 
 /** Only the known files (and top-level tool artifact dirs) may exist inside the generated package. */
-function checkEntries(dir: string, display: string, base: string, known: Set<string>): void {
+function checkEntries(dir: string, display: string, base: string, known: Set<string>, options: { preserveDocs: boolean }): void {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const rel = base === '' ? e.name : `${base}/${e.name}`;
     if (e.isDirectory()) {
-      if (base === '' && ARTIFACT_DIRS.has(e.name)) continue;
-      checkEntries(join(dir, e.name), display, rel, known);
+      if (base === '' && (ARTIFACT_DIRS.has(e.name) || (options.preserveDocs && e.name === 'docs'))) continue;
+      checkEntries(join(dir, e.name), display, rel, known, options);
     } else if (!known.has(rel)) {
       throw new GenMenuError(`--remove: unexpected file ${display}/${rel}`);
     }
@@ -161,7 +168,12 @@ function checkEntries(dir: string, display: string, base: string, known: Set<str
 }
 
 /** F4: remove exactly the owned occurrence; refuse anything ambiguous before touching a byte. */
-function removeOwnedLine(text: string, ins: InsertSpec): string {
+function removeOwnedLine(text: string, ins: InsertSpec, packageRel: string): string {
+  if (ins.relPath === CODEOWNERS) {
+    const row = codeownerRow(readCodeownersLines(text), packageRel);
+    if (row?.text !== ins.line) throw new GenMenuError(`--remove: ${CODEOWNERS} was edited since planning`);
+    return text.slice(0, row.start) + text.slice(row.end);
+  }
   const { lines, eol } = splitLines(text);
   const owned = ins.start !== undefined && ins.end !== undefined
     ? ownedLine(lines, ins.start, ins.end, ins.line)
@@ -204,7 +216,7 @@ export function applyRemove(plan: RemovePlan): void {
   try {
     for (const ins of plan.inserts) {
       const current = edited.get(ins.relPath) ?? readFileSync(join(plan.root, ins.relPath), 'utf8');
-      edited.set(ins.relPath, removeOwnedLine(current, ins));
+      edited.set(ins.relPath, removeOwnedLine(current, ins, plan.deleteDir));
     }
     // R4: the planned app manifest must stay valid JSON before anything is written.
     const plannedPkg = edited.get(APP_PKG);
@@ -222,7 +234,13 @@ export function applyRemove(plan: RemovePlan): void {
     wroteAllAppFiles = true;
     // R1: the final recursive deletion is inside the recovery/report scope — a failure here is
     // residual state (app wiring already removed) and must be reported, not thrown bare.
-    rmSync(plan.packageDir, { recursive: true });
+    if (plan.inputs.preserveDocs === true) {
+      for (const name of readdirSync(plan.packageDir)) {
+        if (name !== 'docs') rmSync(join(plan.packageDir, name), { recursive: true });
+      }
+    } else {
+      rmSync(plan.packageDir, { recursive: true });
+    }
   } catch (err) {
     originalError = err;
     failedDeletingDir = wroteAllAppFiles;

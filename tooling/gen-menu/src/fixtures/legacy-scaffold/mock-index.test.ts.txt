@@ -1,0 +1,49 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NO_FEATURES, contextCapabilities, groupId, type ApiResponse, type MenuMeta } from '@ap/contracts';
+import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
+import { genProbeActionsMock, genProbeMock, genProbeWriteSamples } from './index';
+import { sampleEndpoint } from '../endpoints';
+
+/**
+ * Minimal inline MenuMeta mirroring the 'gen-probe' manifest in '../index.ts'
+ * (permission, requiresScope, context). Importing '../index' from 'src/mock/**' is lint-banned,
+ * so this test restates the registration-relevant fields the adapter validates against.
+ * manifest('../index.ts')를 바꾸면 여기도 같이 바꾼다.
+ */
+const sampleMenu: MenuMeta = {
+  id: 'gen-probe',
+  group: groupId('genProbe'),
+  label: { ko: '생성 확인', en: 'Gen probe' },
+  description: { ko: '생성 확인', en: 'Gen probe' },
+  path: '/mars/gen-probe',
+  permission: 'platform:view',
+  requiresScope: false,
+  context: contextCapabilities(),
+  pageType: 'overview',
+  features: NO_FEATURES,
+  pageKeys: [],
+};
+
+const registry = { menus: [sampleMenu] };
+const adapter = createMockAdapter({ endpoints: [...genProbeMock], registry });
+
+const previousRole = getRole();
+beforeEach(() => { setRole('viewer'); });
+afterEach(() => { setRole(previousRole); });
+
+describe('genProbe mock registration', () => {
+  it('registers the sample endpoint without error', () => {
+    expect(() => createMockAdapter({ endpoints: [...genProbeMock], registry })).not.toThrow();
+  });
+
+  it('answers the sample menuQuery with ok', async () => {
+    const result: ApiResponse<unknown> = await adapter.menuQuery({ endpoint: 'genProbe.sample', context: {}, params: {} });
+    expect(result.outcome).toBe('ok');
+    expect(result.data).toEqual({ ready: true });
+  });
+
+  it('gives every mock action a write sample keyed by its full id', () => {
+    expect(genProbeActionsMock.filter(action => !(action.spec.id in genProbeWriteSamples)).map(action => action.spec.id)).toEqual([]);
+    expect(Object.keys(genProbeWriteSamples).filter(id => !genProbeActionsMock.some(action => action.spec.id === id))).toEqual([]);
+  });
+});
