@@ -11,6 +11,7 @@ import { timeInputIn } from './timeInput';
 import { Button } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
+import { VfItemDetail } from './vf-item/VfItemDetail';
 
 // Lookup mirrors only; these are owned and implemented by log-knowledge, never contributed a second time.
 const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(['vendors', 'processes'].map(name => [name, defineEndpoint<Params, unknown>({ id: `logKnowledge.${name}`, menuId: 'log-knowledge-catalog', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { q: true, page: true, pageSize: true, sorting: true, filters: true } })]));
@@ -142,6 +143,11 @@ function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Present
     triage={can(ISSUE_TRIAGE) ? changeState : undefined} />;
 }
 
+function LifecycleVfItemDetail({ parts }: { parts: Parameters<NonNullable<Presentation['vfItemDetail']>>[0] }) {
+  const { can } = usePlatform();
+  return <VfItemDetail {...parts} api={api} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }} />;
+}
+
 function IssueCommentScope({ children }: { children: React.ReactNode }) {
   const comments = useIssueComments(api);
   return <IssueCommentHost.Provider value={comments}>{children}</IssueCommentHost.Provider>;
@@ -152,6 +158,7 @@ const ui: Presentation = {
     const issueId = parts.issueId.toLowerCase();
     return <LifecycleIssueDetail key={issueId} parts={{ ...parts, issueId }} />;
   },
+  vfItemDetail: parts => <LifecycleVfItemDetail key={parts.itemId} parts={parts} />,
   page: parts => <LifecycleFrame parts={parts} />,
   // The app injects the body (round-source-slot.ts); read at render so a late `setRoundSourceView` is seen. Fill layout gives the slot the Round pane's remaining height; the table keeps its own row scrolling on short viewports.
   get sourceView() {

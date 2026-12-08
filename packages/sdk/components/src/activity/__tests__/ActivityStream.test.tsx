@@ -276,6 +276,19 @@ describe('ActivityStream', () => {
     expect(older).toHaveFocus();
   });
 
+  it('draws no filter for a single category and keeps it for two or more (#3809)', () => {
+    const single = [{ id: 'history', label: 'History' }];
+    const { rerender } = render(<ActivityStream {...options} categories={single} category="history" entries={[earlier]} />, { wrapper: I18nProvider });
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getByRole('heading', { name: '활동' })).toBeVisible();
+    expect(screen.getByText('Earlier body')).toBeVisible();
+
+    rerender(<ActivityStream {...options} categories={[...single, { id: 'comments', label: 'Comments' }]} category="history" entries={[earlier]} />);
+    const filter = screen.getByRole('radiogroup', { name: '활동 필터' });
+    expect(within(filter).getAllByRole('radio').map(radio => radio.textContent)).toEqual(['History', 'Comments']);
+  });
+
   it('shows feed time with the full local instant on the same element', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T00:15:00Z'));
     render(<ActivityStream {...options} entries={[earlier]} />, { wrapper: I18nProvider });

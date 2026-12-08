@@ -1,0 +1,181 @@
+import { DetailDrawer } from '@ap/components';
+import { useI18n, usePlatform, useTimeNotation } from '@ap/kernel';
+import { Button, Callout, FieldList, FieldRow } from '@ap/ui';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ReadView, VfDecisionBadges, WriteError, postSaveItemId, vfText, withdrawal,
+  type LifecycleApi, type ReadState, type VfBlock, type VfItemDetailParts,
+} from '@ap/feature-screens/operator-screens/log-lifecycle';
+import type { VfDetail, VfReview } from '../../endpoints';
+import { issueText, vfItemText } from '../../messages';
+import { VfActivity } from './VfActivity';
+import { VfConflictOnly, VfDecide } from './VfDecide';
+import { VfIssueLink, showsIssueRow, type VfIssueRights } from './VfIssueLink';
+
+type Props = VfItemDetailParts & { api: LifecycleApi; issueRights: VfIssueRights };
+
+type DetailRead = { reads: number; query: ReadState<VfReview>; blocked: VfBlock | null };
+const DETAIL_LOADING: ReadState<VfReview> = { status: 'loading', data: null, retry: () => undefined };
+
+function sameDetailRead(old: DetailRead, query: ReadState<VfReview>, blocked: VfBlock | null): boolean {
+  const before = old.query;
+  return old.blocked === blocked && before.status === query.status && before.denied === query.denied && before.code === query.code
+    && before.retry === query.retry && (before.data === query.data || JSON.stringify(before.data) === JSON.stringify(query.data));
+}
+
+/**
+ * One protected detail read, rendering nothing: keyed by the write owner's `reads`, so the re-read after an answer is a new
+ * read instance (never the prior answer) while the drawer around it stays. It reports its state up and withdraws the target
+ * on a refusal or hidden answer.
+ */
+function VfDetailRead({ api, params, onWithdraw, onRead }: {
+  api: LifecycleApi; params: Record<string, unknown>; onWithdraw(reason: VfBlock): void;
+  onRead(query: ReadState<VfReview>, blocked: VfBlock | null): void;
+}) {
+  const query = api.useRead<VfReview>('vfReviewItems', params);
+  const blocked = withdrawal(query);
+  useLayoutEffect(() => { if (blocked) onWithdraw(blocked); }, [blocked, onWithdraw]);
+  const latestRetry = useRef(query.retry);
+  useLayoutEffect(() => { latestRetry.current = query.retry; });
+  const retry = useCallback(() => latestRetry.current(), []);
+  const { status, data, denied, code } = query;
+  useLayoutEffect(() => {
+    onRead({ status, data, code, retry, ...(denied === undefined ? {} : { denied }) }, blocked);
+  }, [status, data, denied, code, retry, blocked, onRead]);
+  return null;
+}
+
+/** The item's content: classification, description or hold guidance (codes), VF references as locator text, rule links. */
+function VfItemBody({ item, ruleLabels, onOpenRule }: { item: VfDetail; ruleLabels: Record<string, string>; onOpenRule(id: string): void }) {
+  const { tx } = useI18n();
+  // VF references are `artifact:` locators, never UI URLs (API doc §vf-review); AP evidence is reached through the rule links.
+  const references = [...new Set([item.contentRef?.locator, item.membersRef?.locator, ...item.evidenceRefs.map(ref => ref.locator)].filter(Boolean))];
+  return <section className="grid gap-2" aria-label={tx(vfText.evidence)}>
+    <h3 className="t-section-title">{tx(vfText.evidence)}</h3>
+    <FieldList>
+      <FieldRow layout="detail" label={tx(vfItemText.classification)}>{tx(vfText.kindLabel[item.reviewKind])}</FieldRow>
+      {item.candidateReasonCode ? <FieldRow layout="detail" label={tx(vfItemText.description)}><span className="break-all font-mono text-xs">{item.candidateReasonCode}</span></FieldRow> : null}
+      {references.length ? <FieldRow layout="detail" label={tx(vfText.evidenceRef)}><span className="break-all font-mono text-xs">{references.join(' · ')}</span></FieldRow> : null}
+      {item.ruleResultIds.length ? <FieldRow layout="detail" label={tx(vfText.ruleResult)}><div className="flex flex-wrap gap-1">
+        {item.ruleResultIds.map(id => <Button key={id} type="button" variant="link" size="toolbar" className="h-auto whitespace-normal text-left" onClick={() => onOpenRule(id)}>{tx(vfText.openRule(ruleLabels[id] ?? id))}</Button>)}
+      </div></FieldRow> : null}
+    </FieldList>
+    {item.reviewState === 'hold' ? <Callout tone="amber" size="compact" title={tx(vfText.holdReason)}>{[item.holdReasonCode, tx(vfText.holdNext)].filter(Boolean).join(' · ')}</Callout> : null}
+    {item.reviewState === 'missing' ? <p className="text-xs text-text-secondary">{tx(vfText.gone)}</p> : null}
+  </section>;
+}
+
+/** Own keys only: a state outside the table (an older or newer server) shows as unknown, never as an inherited member. */
+const own = <T,>(table: Readonly<Record<string, T>>, key: string | undefined): T | undefined => (key !== undefined && Object.hasOwn(table, key) ? table[key] : undefined);
+
+/** The properties: kind, decidability, current (or kept previous) decision, apply state, Round · attempt, 사람 등록 항목. */
+function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDetail; roundSeq: number; attemptNo: number | undefined; issueLink: ReactNode }) {
+  const { tx } = useI18n();
+  const time = useTimeNotation();
+  const decision = item.currentDecision ?? item.previousDecision;
+  const reviewState = own(vfItemText.reviewState, item.reviewState);
+  const applyState = own(vfItemText.applyStates, item.applyState);
+  return <section className="grid gap-2">
+    <h3 className="t-section-title">{tx(issueText.properties)}</h3>
+    <FieldList>
+      <FieldRow layout="property" label={tx(vfText.kind)}>{tx(vfText.kindLabel[item.itemKind])}</FieldRow>
+      <FieldRow layout="property" label={tx(vfItemText.decidability)}>{reviewState ? tx(reviewState) : '—'}</FieldRow>
+      <FieldRow layout="property" label={tx(item.previousDecision ? vfText.previousDecision : vfText.decision)}>
+        <div className="grid min-w-0 gap-1">
+          <VfDecisionBadges item={item} />
+          {decision ? <span className="t-caption">{decision.actor.displayName || '—'} · <time dateTime={decision.recordedAt}>{time.summary(decision.recordedAt)}</time></span> : null}
+          {decision && item.reason ? <p className="whitespace-pre-wrap break-words">{item.reason}</p> : null}
+        </div>
+      </FieldRow>
+      <FieldRow layout="property" label={tx(vfItemText.applyState)}>{applyState ? tx(applyState) : '—'}</FieldRow>
+      <FieldRow layout="property" label={tx(vfItemText.roundAttempt)}>{tx(vfText.drawerSubtitle(roundSeq, attemptNo))}</FieldRow>
+      {showsIssueRow(item) ? <FieldRow layout="property" label={tx(vfItemText.issue)}>{issueLink}</FieldRow> : null}
+    </FieldList>
+  </section>;
+}
+
+/**
+ * A VF 검토 항목 in the item detail frame (#3809): body, properties and decision activity, the same frame as the 사람 등록
+ * 항목 detail. A fresh protected read on every open and after every answer; a refusal or a hidden target withdraws the whole
+ * target, drawer included. Once the drawer has opened it stays open through later re-reads, with their loading, failure and
+ * read retry inside it. An unconfirmed write or after-save receipt keeps it open above the detail, also while the detail
+ * loads, fails or lost its item. Decide, conflict, unconfirmed retry, hold and missing keep README §14 behaviour.
+ */
+export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, onOpenRule, onOpenIssue, returnFocusRef, onClose }: Props) {
+  const { tx } = useI18n();
+  const { route } = usePlatform();
+  const { reads, deleteDraft, observeRead } = writes;
+  const [read, setRead] = useState<DetailRead | null>(null);
+  const [kept, setKept] = useState(false);
+  // An equal answer (same state, structurally equal body) keeps the stored read, so a reader whose body is rebuilt per render settles.
+  const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) => setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
+  const current = read?.reads === reads ? read : null;
+  const query = current?.query ?? DETAIL_LOADING;
+  const blocked = current?.blocked ?? null;
+  const detailPending = !blocked && query.status === 'done' && query.data?.verdictRevision ? query.data.counts.pending : null;
+  useLayoutEffect(() => {
+    if (detailPending !== null) observeRead(detailPending, true);
+  }, [detailPending, observeRead]);
+
+  const draft = writes.draft(itemId);
+  const write = writes.write(itemId);
+  const unconfirmed = writes.unconfirmed(itemId);
+  const hasPostSave = postSaveItemId(writes.postSave) === itemId;
+  const missingWithoutConflict = !blocked && query.status === 'done' && query.data !== null && query.data.selected?.itemId !== itemId && !draft?.conflict;
+  useLayoutEffect(() => {
+    if (missingWithoutConflict) deleteDraft(itemId);
+  }, [missingWithoutConflict, deleteDraft, itemId]);
+  const reader = <VfDetailRead key={reads} api={api} params={{ ...target, itemId, limit: 1 }} onWithdraw={onWithdraw} onRead={onRead} />;
+  const selected = !blocked && query.status === 'done' && query.data?.selected?.itemId === itemId ? query.data.selected : null;
+  const opened = !blocked && (kept || unconfirmed || hasPostSave || !!selected || (query.status === 'done' && !!query.data && !!draft?.conflict));
+  if (opened && !kept) setKept(true);
+  if (blocked) return reader;
+  const notFound = <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p>;
+  if (!opened) return <>{reader}<ReadView query={query} empty={tx(vfText.notFound)}>{() => notFound}</ReadView></>;
+
+  // A refused recheck shows until a re-read answers with the write right again; only then may the same request be rechecked.
+  // A latest answer without the write right blocks the recheck too, refused before or not (F4).
+  const decidable = query.status === 'done' && query.data?.canDecide === true;
+  const rightDenied = query.status === 'done' && !!query.data && query.data.canDecide !== true;
+  const refused = write?.refused && !decidable ? write.refused : null;
+  const recheckBlocked = (!!write?.refused && !decidable) || rightDenied;
+  const unconfirmedStatus = unconfirmed && write
+    ? <div role="status" className="grid gap-2">
+      {refused ? <WriteError result={refused} /> : null}
+      {recheckBlocked ? <p className="text-xs text-text-secondary">{tx(vfText.recheckRefused)}</p> : null}
+      <WriteError result={write.result} onRetry={() => { if (!recheckBlocked) writes.retry(itemId); }} retryDisabled={writes.pending || recheckBlocked} />
+    </div>
+    : null;
+  const above = <>{postSave?.(query)}{unconfirmedStatus}</>;
+
+  let regions;
+  if (selected) {
+    regions = {
+      body: <div className="grid min-w-0 gap-4 break-keep" data-testid="vf-review-drawer" data-vf-item={itemId}>
+        {above}
+        <VfItemBody item={selected} ruleLabels={ruleLabels} onOpenRule={onOpenRule} />
+        <VfDecide item={selected} canDecide={query.data?.canDecide === true} draft={draft} pending={writes.pending} writeResult={write?.result ?? null}
+          unconfirmed={unconfirmed} onChangeDraft={next => writes.setDraft(itemId, next)} onDismissDraft={() => writes.deleteDraft(itemId)}
+          onSubmit={(choice, reason, options) => writes.submit(itemId, choice, reason, options)} onRetryWrite={() => writes.retry(itemId)} />
+      </div>,
+      properties: <VfItemProperties item={selected} roundSeq={roundSeq} attemptNo={attemptNo}
+        issueLink={<VfIssueLink item={selected} rights={issueRights} useAction={api.useAction} onOpenIssue={onOpenIssue} />} />,
+      activity: <VfActivity item={selected} />,
+    };
+  } else {
+    regions = {
+      body: <div className="grid min-w-0 gap-4 break-keep">
+        {above}
+        <ReadView query={query} empty={tx(vfText.notFound)}>{() => draft?.conflict
+          ? <div className="grid gap-2" data-testid="vf-review-drawer" data-vf-item={itemId}>
+            <VfConflictOnly conflict={draft.conflict} draft={draft} onDismiss={() => { writes.deleteDraft(itemId); onClose(); }} />
+          </div>
+          : notFound}</ReadView>
+      </div>,
+    };
+  }
+
+  return <>{reader}<DetailDrawer identity={itemId} title={<span className="break-all font-mono">{itemId}</span>} titleLines={2}
+    subtitle={tx(vfText.item)} onClose={onClose} returnFocusRef={returnFocusRef}
+    copyPage={route?.menu.id === 'log-model-round' ? {} : null} tabs={[{ id: 'detail', label: tx(vfText.drawerTitle), regions }]} /></>;
+}

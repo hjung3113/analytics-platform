@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
 import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
-import type { VfReference } from './VfReview.types';
+import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
+import type { VfWriteController } from './VfWriteController';
 import type { HostText } from '../../lib/host/host-text';
 
 const koOf = (map: Record<string, HostText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
@@ -128,5 +129,27 @@ type IssueDetailParts = {
   onClose(): void;
   source?: { roundId: string; files: readonly { order: number; fileRef: string; sha256: string }[]; open(order: number, line: number): void };
 };
-export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
+/**
+ * #3809: one VF review item in the item detail frame. The menu draws it and owns its protected detail read (a new read
+ * instance per `writes.reads`); a refused or hidden answer calls `onWithdraw`, which withdraws every VF surface of the target.
+ */
+export type VfItemDetailParts = {
+  target: VfTarget;
+  itemId: string;
+  roundSeq: number;
+  attemptNo?: number | undefined;
+  /** The Round's draft and write owner of this target's generation: drafts, writes and unconfirmed retries outlive the detail. */
+  writes: VfWriteController;
+  /** The Round's after-save receipt above the detail, judged against the detail's latest read; absent where no scan runs. */
+  postSave?: ((detail: ReadState<VfReview>) => ReactNode) | undefined;
+  onWithdraw(reason: VfBlock): void;
+  /** Rule ids by rule result id, for the rule result links. */
+  ruleLabels: Record<string, string>;
+  onOpenRule(ruleResultId: string): void;
+  /** Opens the linked 사람 등록 항목 in one URL change; the host decides where focus returns when that detail closes. */
+  onOpenIssue(issueId: string): void;
+  returnFocusRef: RefObject<HTMLElement | null>;
+  onClose(): void;
+};
+export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
 export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; /** Approved resolver for VF apply report references (`VfReference.locator` is never a UI URL; draw no link when absent or returning null). */ resolveVfReport?(ref: VfReference): string | null; state?: Record<string, string>; setState?(patch: Record<string, string | undefined>): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; /** Session generation for memory-only drafts (`adapter:revision:userId`, K6). */ sessionGeneration?: string; /** Workspace boundary for memory-only drafts (K6). */ workspaceId?: string; selection?: string; setSelection(id: string | undefined): void };

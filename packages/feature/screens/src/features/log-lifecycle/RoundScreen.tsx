@@ -237,6 +237,18 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
     setView('verify');
     setIssue(id);
   };
+  /**
+   * The VF item's linked 사람 등록 항목 (#3809, lead triage Q36): one URL change, like `openVfRule`, from the VF tab to the
+   * results view with that issue open. Closing it returns focus to the issue's row in the 사람 등록 항목 table when the row is
+   * drawn (the row registers itself through `issueOpenerId`), else to the table region.
+   */
+  const openVfIssue = (issueId: string) => {
+    issueOpenerId.current = issueId;
+    issueReturnFocusRef.current = defectsRef.current;
+    setGateOpen(false);
+    setIssueComposing(false);
+    props.setState?.({ view: undefined, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: undefined, issue: issueId });
+  };
   const defectHandlers = useRef(openDefect);
   useLayoutEffect(() => { defectHandlers.current = openDefect; });
   const defectColumns = useMemo<TableParts<ValidationIssueRow>['columns']>(() => [
@@ -259,7 +271,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
       ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} drawerAvailable={!overlay}
       resolveVfReport={props.resolveVfReport}
-      onItem={openVfItem} onOpenRule={openVfRule} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
+      onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     {vfWrites.slot}
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

@@ -1,13 +1,14 @@
 import { personLabel, StatusChangeControl, useCursorWalk, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
-import { isAnswered, isUuid, type PeopleSearch } from '@ap/contracts';
-import { useActorLabels, useI18n, useMenuFetch, usePeopleNames, usePlatform } from '@ap/kernel';
+import { isUuid, type PeopleSearch } from '@ap/contracts';
+import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ISSUE_STATE_TEXT, type Action } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { endpointNamed, type CursorPage, type IssueActivityPage, type IssueOccurrence, type ValidationIssueDetail, type ValidationIssueRow } from '../../endpoints';
+import { type IssueActivityPage, type IssueOccurrence, type ValidationIssueDetail } from '../../endpoints';
 import { issueText, stateChangeErrorText } from '../../messages';
 import { stateChangeAnswer, stateChangeErrorMessage } from './issueStateAnswer';
 import type { IssueApi } from './issueApi';
+import { useIssueNoLookup } from './issueNoLookup';
 
 /** The menu's state messages carry labels only: every state shows calm, as the detail showed it before it could change. */
 const STATE_TONE = 'neutral' as const;
@@ -15,10 +16,6 @@ const STATE_TONE = 'neutral' as const;
 const PICKED_FIELDS = ['assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId'] as const;
 type PickedField = (typeof PICKED_FIELDS)[number];
 type Requirements = ValidationIssueDetail['allowedTransitions'][number]['requirements'];
-/** `VI-<n>`, the display form of `displayNo` (any case); the number must still be a safe integer. */
-const ISSUE_NO = /^VI-([1-9]\d{0,15})$/i;
-/** The server's page maximum of `validationIssues` (`VALIDATION_ISSUE_LIMITS.pageMax`): the VI-n walk reads as few pages as it can. */
-const ISSUE_PAGE_MAX = 100;
 /** Answers after which the Kernel re-reads the change's `invalidates` (`@ap/kernel` query/action.ts), so the detail reloads. */
 const REREAD_OUTCOMES = new Set(['ok', 'conflict', 'unknown']);
 
@@ -168,8 +165,6 @@ function TransitionFields({ fields, requirements, context }: { fields: StatusCha
   return <>{PICKED_FIELDS.filter(name => requirements[name] !== 'forbidden').map(field)}</>;
 }
 
-type IssueNoLookup = { kind: 'found'; id: string } | { kind: 'not_found' | 'malformed' | 'error' };
-
 /**
  * The state control of the properties area. Targets come only from the detail's `allowedTransitions`. `hidden` is set by
  * the detail while it re-reads after a write: the control stays mounted so the person's choice, input and answer survive,
@@ -179,7 +174,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
   issue: IssueStateIssue; action: Action; hidden: boolean;
 }) {
   const { tx } = useI18n();
-  const issues = useMenuFetch(endpointNamed('validationIssues'));
+  const findIssueNo = useIssueNoLookup();
   const root = useRef<HTMLDivElement>(null);
   // Set from a send until the re-read it causes has shown the control again (or the answer causes none).
   const restoreFocus = useRef(false);
@@ -201,28 +196,6 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     next?.focus();
   }, [hidden]);
 
-  /** `VI-<n>` of the same project, walked page by page; every page read is kept until the number is found or the list ends. */
-  async function findIssueNo(text: string): Promise<IssueNoLookup> {
-    const match = ISSUE_NO.exec(text);
-    const no = match ? Number(match[1]) : Number.NaN;
-    if (!Number.isSafeInteger(no)) return { kind: 'malformed' };
-    const seen = new Set<string>();
-    let cursor: string | undefined;
-    do {
-      const answer = await issues.fetch({ projectId: issue.projectId, limit: ISSUE_PAGE_MAX, ...(cursor === undefined ? {} : { cursor }) });
-      if (!isAnswered(answer.outcome)) return { kind: 'error' };
-      const page = answer.data as CursorPage<ValidationIssueRow> | null;
-      if (!page) return { kind: 'not_found' };
-      const row = page.rows.find(candidate => candidate.displayNo === no);
-      if (row) return { kind: 'found', id: row.id };
-      cursor = page.nextCursor;
-      // A cursor that repeats would loop forever: the list cannot be read to its end.
-      if (cursor !== undefined && seen.has(cursor)) return { kind: 'error' };
-      if (cursor !== undefined) seen.add(cursor);
-    } while (cursor !== undefined);
-    return { kind: 'not_found' };
-  }
-
   async function submit(targetId: string, values: StatusChangeValues): Promise<StatusChangeResult> {
     const move = issue.allowedTransitions.find(candidate => candidate.toState === targetId);
     if (!move) return { fieldErrors: {}, targetError: tx(stateChangeErrorText.toState.illegal_transition) };
@@ -239,7 +212,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     if (Object.keys(missing).length > 0) return { fieldErrors: missing };
     const duplicate = input.duplicateOfIssueId;
     if (typeof duplicate === 'string' && !isUuid(duplicate)) {
-      const found = await findIssueNo(duplicate);
+      const found = await findIssueNo(issue.projectId, duplicate);
       if (found.kind === 'error') return { fieldErrors: {} };
       if (found.kind !== 'found') return { fieldErrors: { duplicateOfIssueId: tx(stateChangeErrorText.duplicateOfIssueId[found.kind]) } };
       input.duplicateOfIssueId = found.id;

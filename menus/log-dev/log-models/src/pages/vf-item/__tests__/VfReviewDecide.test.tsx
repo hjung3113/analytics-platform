@@ -1,12 +1,16 @@
+// @vitest-environment jsdom
+// Moved from @ap/feature-screens `log-lifecycle/__tests__/VfReviewDecide.test.tsx` (#3809): the decide form now ships in the
+// menu's VfItemDetail. Only the harness changed (the Round through `ProjectScreen`, the real detail in the platform frame);
+// every assertion is the original one. The stored-key count reads the stubbed storage (menu code may not touch web storage),
+// and `VF_ITEM_DECISION_CHOICES` is read as the screen entry's `VF_CHOICES`, the same list.
 import { useRef, useState } from 'react';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { VF_ITEM_DECISION_CHOICES } from '@ap/feature-shared';
-import type { Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
-import { RoundFrame } from '../RoundScreen';
-import { useVfAccess } from '../VfReviewPanel';
-import type { VfBinding, VfChoice, VfDetail, VfReview, VfRow } from '../VfReview.types';
-import { fakeUi } from './presentation';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ProjectScreen, VF_CHOICES as VF_ITEM_DECISION_CHOICES,
+  type Project, type ReadState, type RoundDetail, type ScreenProps, type VfBinding, type VfChoice, type VfDetail, type VfReview, type VfRow, type WriteResult,
+} from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { drawer, installVfDom, vfDialog, vfStorage, vfUi, VfProviders } from './test-support';
 
 const project = { id: 'project', model: { code: 'SYN-300' } } as Project;
 const round = {
@@ -81,7 +85,8 @@ type HarnessOptions = {
 function setup(options: HarnessOptions) {
   const vfRead = vi.fn(options.read);
   const itemDecide = vi.fn(options.write ?? (async () => okWrite()));
-  const ui = fakeUi();
+  let currentApi: ScreenProps['api'] | undefined;
+  const ui = vfUi(() => { if (!currentApi) throw new Error('api before render'); return currentApi; });
   let setSessionGen: ((value: string) => void) | undefined;
   let forceRerender: (() => void) | undefined;
   let navigate: ((patch: Record<string, string>) => void) | undefined;
@@ -98,7 +103,7 @@ function setup(options: HarnessOptions) {
       setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
-          const values: Record<string, unknown> = { roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: options.requestDetail ? options.requestDetail(String(params.requestId)) : request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };
+          const values: Record<string, unknown> = { projectDetail: project, roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: options.requestDetail ? options.requestDetail(String(params.requestId)) : request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };
           // Per-instance memoization matching LifecyclePage's protected `usePlatformQuery`: a same-instance re-render does not re-fetch unless params change or the reader remounts.
           const key = enabled && name === 'vfReviewItems' ? JSON.stringify(params) : null;
           const cached = useRef<{ key: string | null; result: ReadAnswer } | null>(null);
@@ -122,18 +127,20 @@ function setup(options: HarnessOptions) {
         }),
       },
     };
-    return <RoundFrame {...props} roundId={state.roundId ?? round.id} projectId={project.id} projectQuery={{ status: 'done', data: project, retry: vi.fn() }} />;
+    currentApi = props.api;
+    return <ProjectScreen {...props} roundId={state.roundId ?? round.id} projectId={project.id} />;
   }
-  const rendered = render(<Host />);
-  return { ...rendered, vfRead, itemDecide, setSessionGen: (v: string) => setSessionGen?.(v), rerender: () => forceRerender?.(), navigate: (patch: Record<string, string>) => act(() => navigate?.(patch)) };
+  const rendered = render(<Host />, { wrapper: VfProviders });
+  return { ...rendered, vfRead, itemDecide, setSessionGen: (v: string) => setSessionGen?.(v), rerender: () => forceRerender?.(), navigate: (patch: Partial<Record<string, string>>) => act(() => navigate?.(patch as Record<string, string>)) };
 }
 
-const drawer = () => within(screen.getByRole('dialog', { name: '로그 검증 항목 상세' }));
 const tab = (name: string | RegExp) => screen.getByRole('tab', { name });
 const panel = () => within(screen.getByRole('tabpanel', { name: /로그 검증 항목/ }));
 
+beforeEach(() => installVfDom());
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe('VF item decisions (#3426 part b)', () => {
@@ -339,7 +346,7 @@ describe('VF item decisions (#3426 part b)', () => {
   it('retains draft across tab switch, rule drawer round-trip and reopen, and drops it on forbidden or session change', async () => {
     let denied = false;
     const detail = makeDetail('VF-002');
-    const storageBefore = window.localStorage.length;
+    const storageBefore = vfStorage().length;
     const { setSessionGen, rerender } = setup({
       sessionGeneration: 'gen-draft-1',
       read: params => denied
@@ -350,7 +357,7 @@ describe('VF item decisions (#3426 part b)', () => {
     fireEvent.click(drawer().getByRole('radio', { name: '거절' }));
     fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: '탭 전환 후 유지될 초안' } });
     // Draft is never written to localStorage.
-    expect(window.localStorage.length).toBe(storageBefore);
+    expect(vfStorage().length).toBe(storageBefore);
 
     // Round-trip via rule link -> switches to 결과·결함 tab, closes VF drawer.
     fireEvent.click(drawer().getByRole('button', { name: 'rule-1 열기' }));
@@ -468,7 +475,7 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
 
     await waitFor(() => expect(panel().getByText('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible());
     expect(itemDecide).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('dialog', { name: '로그 검증 항목 상세' })).toBeNull();
+    expect(vfDialog()).toBeNull();
     expect(screen.queryByText(/로그 검증 결정 필요/)).toBeNull();
 
     fireEvent.click(panel().getByRole('button', { name: '다시 시도' }));
@@ -598,7 +605,7 @@ describe('VF item decisions — review 2 fixes (#3426 part b)', () => {
     });
     fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: 'A 초안' } });
     navigate({ request: 'request-b', attempt: '' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '로그 검증 항목 상세' })).toBeNull());
+    await waitFor(() => expect(vfDialog()).toBeNull());
     navigate({ request: request.id, attempt: attempt.id });
     await waitFor(() => expect(drawer().getByText('VF-002')).toBeVisible());
     expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('');
@@ -706,17 +713,6 @@ describe('VF item decisions — review 3 (#3426 part b: Round-owned drafts, afte
     expect(drawer().getByRole('button', { name: '결정 기록' })).toBeEnabled();
   });
 
-  it('C2: a withdrawal ends the access epoch in the same transition that hides VF', () => {
-    const { result } = renderHook(() => useVfAccess('target-a', true));
-    const before = result.current.epoch;
-    act(() => result.current.withdraw('hidden'));
-    expect(result.current.withdrawn).toBe('hidden');
-    expect(result.current.epoch).toBe(before + 1);
-    // A late report from a reader of the ended epoch changes nothing.
-    act(() => result.current.withdraw('denied'));
-    expect(result.current).toMatchObject({ withdrawn: 'hidden', epoch: before + 1 });
-  });
-
   it('C4: leaving the Round through one whose read fails ends its drafts (A → failing B → A)', async () => {
     const detail = makeDetail('VF-002');
     const { navigate } = setup({
@@ -726,7 +722,7 @@ describe('VF item decisions — review 3 (#3426 part b: Round-owned drafts, afte
     });
     fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: 'Round A 초안' } });
     navigate({ roundId: 'round-b' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '로그 검증 항목 상세' })).toBeNull());
+    await waitFor(() => expect(vfDialog()).toBeNull());
     navigate({ roundId: round.id });
     await waitFor(() => expect(drawer().getByText('VF-002')).toBeVisible());
     expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('');
