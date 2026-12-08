@@ -200,6 +200,15 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const [issue, setIssue] = usePageValue(props, 'issue', '', ['rule']);
   const [registering, setRegistering] = useState(false);
   const [issueComposing, setIssueComposing] = useState(false);
+  // What a move to or from an issue does on this screen (close the Gate or the composer, set the focus return) applies only once
+  // the address really moves: the unsaved guard may hold the move, and «머무르기» leaves the screen as it was. A move to the
+  // issue already shown applies at once. A held move is dropped at the next address change it does not match.
+  const issueMove = useRef<{ to: string; apply(): void } | null>(null);
+  const moveIssue = (to: string, apply: () => void, navigate: () => void) => {
+    if (to === issue) apply();
+    else issueMove.current = { to, apply };
+    navigate();
+  };
   const discussion = useDiscussionController(api);
   const [issueCursors, setIssueCursors] = useState<string[]>([]);
   // Bumped when a VF item creates or links a 사람 등록 항목: the issue reads on this Round start a new read instance.
@@ -229,7 +238,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       });
     };
   }, []);
-  const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => { setGateOpen(false); setIssue(''); setIssueComposing(true); }}>{tx(roundText.registerItem)}</Button> : null;
+  const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => moveIssue('', () => { setGateOpen(false); setIssueComposing(true); }, () => setIssue(''))}>{tx(roundText.registerItem)}</Button> : null;
   const issueDescription = <p className="text-xs text-text-secondary">{tx(roundText.issuesDescription)}</p>;
   const [closing, setClosing] = useState(false);
   const gateController = useGateController({ api, round: r, actorId: props.actorId });
@@ -240,41 +249,53 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const openSource = (order: number, line: number) => { if (props.setState) props.setState({ view: 'source', sourceTab: undefined, sourceFocus: `${order}:${line}`, sourceDrawer: 'record' }); else setView('source'); };
   const openDiagnostic = (ruleResultId: string) => { props.setState?.({ view: 'diagnostics', diagnosticRule: ruleResultId, diagnostic: undefined }); };
   const issueReturnFocusRef = useRef<HTMLElement | null>(null);
-  const issueOpenerId = useRef<string | null>(null);
-  const openDefect = (id: string, opener: HTMLElement) => {
-    issueOpenerId.current = id;
-    issueReturnFocusRef.current = opener;
-    setGateOpen(false);
-    setIssueComposing(false);
-    setIssue(id);
+  // The issue whose row is the focus return target, and the drawn row buttons by issue: a protected list refresh replaces a
+  // row's button even when the same issue stays open, and the replacement takes over as the target.
+  const issueReturnRow = useRef<string | null>(null);
+  const issueRows = useRef(new Map<string, HTMLElement>());
+  useLayoutEffect(() => {
+    const move = issueMove.current;
+    issueMove.current = null;
+    if (move?.to === issue) move.apply();
+    if (!issue) issueReturnRow.current = null;
+  }, [issue]);
+  const returnToRow = (id: string, fallback: HTMLElement | null) => {
+    issueReturnRow.current = id;
+    issueReturnFocusRef.current = issueRows.current.get(id) ?? fallback;
   };
-  const openIssue = (id: string) => {
-    issueOpenerId.current = null;
-    issueReturnFocusRef.current = null;
+  const openDefect = (id: string, opener: HTMLElement) => moveIssue(id, () => {
     setGateOpen(false);
     setIssueComposing(false);
+    returnToRow(id, opener);
+  }, () => setIssue(id));
+  const openIssue = (id: string) => moveIssue(id, () => {
+    setGateOpen(false);
+    setIssueComposing(false);
+    issueReturnRow.current = null;
+    issueReturnFocusRef.current = null;
+  }, () => {
     setView('verify');
     setIssue(id);
-  };
+  });
   /**
    * The VF item's linked 사람 등록 항목 (#3809, lead triage Q36): one URL change, like `openVfRule`, from the VF tab to the
    * results view with that issue open. Closing it returns focus to the issue's row in the 사람 등록 항목 table when the row is
-   * drawn (the row registers itself through `issueOpenerId`), else to the table region.
+   * drawn, else to the table region.
    */
-  const openVfIssue = (issueId: string) => {
-    issueOpenerId.current = issueId;
-    issueReturnFocusRef.current = defectsRef.current;
+  const openVfIssue = (issueId: string) => moveIssue(issueId, () => {
     setGateOpen(false);
     setIssueComposing(false);
-    props.setState?.({ view: undefined, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: undefined, issue: issueId });
-  };
+    returnToRow(issueId, defectsRef.current);
+  }, () => props.setState?.({ view: undefined, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: undefined, issue: issueId }));
   const defectHandlers = useRef(openDefect);
   useLayoutEffect(() => { defectHandlers.current = openDefect; });
   const defectColumns = useMemo<TableParts<ValidationIssueRow>['columns']>(() => [
           { id: 'no', header: roundText.colIssueNo[lang], size: DEFECT_COL_SIZE[lang].no, sortable: false, cell: d => <span className="font-mono">{issueNo(d.displayNo)}</span>, exportValue: d => issueNo(d.displayNo) },
           { id: 'title', header: roundText.colIssueDetail[lang], size: 300, sortable: false, cell: d => <Button variant="link" size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" ref={node => {
-            // A protected list refresh replaces the button even when the same item stays open.
-            if (node && issueOpenerId.current === d.id) issueReturnFocusRef.current = node;
+            if (!node) return;
+            issueRows.current.set(d.id, node);
+            if (issueReturnRow.current === d.id) issueReturnFocusRef.current = node;
+            return () => { if (issueRows.current.get(d.id) === node) issueRows.current.delete(d.id); };
           }} onClick={event => defectHandlers.current(d.id, event.currentTarget)}>{d.title}</Button> },
           { id: 'state', header: roundText.colIssueState[lang], size: DEFECT_COL_SIZE[lang].state, sortable: false, cell: d => issueStateText(d.state)[lang] },
           { id: 'assignee', header: roundText.colAssignee[lang], size: DEFECT_COL_SIZE[lang].assignee, sortable: false, cell: d => d.assigneeActorId ? <ActorName api={api} id={d.assigneeActorId} /> : roundText.noAssignee[lang] },
@@ -306,7 +327,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
     </div>
     <Tabs value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}><TabsList className={lang === 'en' ? 'shrink-0 self-start flex-wrap' : 'shrink-0 self-start'} aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger ref={vfTabTrigger} value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>
       <TabsContent value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
-        {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={() => { setGateOpen(false); if (issue) setIssue(''); }} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
+        {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={() => moveIssue('', () => setGateOpen(false), () => { if (issue) setIssue(''); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
         <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:outline focus-visible:outline-focus-ring">
           <IssueTablePage key={`${issueRefresh}:${issueCursor ?? 'first'}`} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage} onRows={onIssueRows} pageControls={issueRegister} description={issueDescription}>{data => {
             const next = data.nextCursor;
@@ -347,7 +368,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       </div></TabsContent>
     </Tabs>
     {resultsVisible && !overlay ? gateOpen && canShowGate ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => setGateOpen(false), body: <GatePanel key={issueRefresh} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{tx(vfText.gateSummary(vfSnapshot))}</Button> : null} /> }) : issue ? ui.issueDetail?.({
-      issueId: issue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => { issueOpenerId.current = null; setIssue(''); },
+      issueId: issue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => setIssue(''),
       ...(ui.sourceView ? { source: { roundId: r.id, files: r.sampleSet.files, open: openSource } } : {}),
     }) : null : null}
     {issueComposing && resultsVisible ? <IssueRegister ui={ui} round={r} controller={discussion} returnFocusRef={issueRegisterRef} onClose={() => setIssueComposing(false)} onSaved={id => { setIssueCursors([]); openIssue(id); }} /> : null}
