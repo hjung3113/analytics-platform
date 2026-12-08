@@ -64,7 +64,7 @@ All entries contain `kind`, `id`, `at` and `actorId`.
 
 | Kind | Additional fields |
 | --- | --- |
-| `comment` | `body`, `bodyRichContent` (rich document or null), `correctsCommentId` (nullable), `references: RowReference[]` |
+| `comment` | `body`, `bodyRichContent` (rich document or null), `correctsCommentId` (nullable), `references` (row citations in the order written, `[]` when none) |
 | `transition` | `from`, `to`, `reason`, `assigneeActorId`, `basisCommentId`, `occurrenceId`, `duplicateOfIssueId` (all except `from` and `to` are nullable). Hidden citations are null. Basis comments inherit the issue's visibility. |
 | `correction` | `field`, `body`, `correctsEventId` (nullable) |
 | `occurrence` | `roundId`, `attemptId` (nullable), `ruleResultId` (nullable), `evidenceCount` at the cutoff. Occurrences from hidden Rounds are omitted. |
@@ -76,9 +76,11 @@ Attachment entries (#3807 b, [ADR-0182](../../../adr/0182-person-attached-log-ev
 are written by the admin delete (#3807 h) and carry the deletion `reason`; `reason` is null on `attached` entries. A
 file with a `deleted` entry is named on none of its entries: `fileName` is null on both its `attached` and its
 `deleted` entry, because a name can hold personal data (ATT-04) and the delete exists for wrongly uploaded or
-sensitive files. `sizeBytes` stays. Row references are a reserved shape: this read always returns
-`references: []` on comments. `RowReference` contains `attachmentId`, `sha256`, `sheet` (string or null),
-`rowFrom`, `rowTo` and `delimiter` (string or null).
+sensitive files. `sizeBytes` stays.
+
+A comment's `references` (#3807 d) each contain `attachmentId`, `sha256`, `sheet` (string or null), `rowFrom`, `rowTo`,
+`delimiter` (string or null) as written, plus `fileName` (the file's stored name, or null) and `deleted`. `deleted` is
+true once the file has a `deleted` entry; then `fileName` is null, by the same rule as its attachment entries.
 
 ### Actions
 
@@ -87,7 +89,7 @@ sensitive files. `sizeBytes` stays. Row references are a reserved shape: this re
 | Action | Input | Capability | N1 command / audit event |
 | --- | --- | --- | --- |
 | `validationIssueRegister` | `projectId`, `firstRoundId`, `title`, `body`, `expected?`, `actual?`, `repro?` | `lifecycle.issue.contribute` | `create` / `lifecycle.validation_issue.created` |
-| `validationIssueComment` | `issueId`, exactly one of plain `body` or TipTap `bodyRichContent`, `correctsCommentId?`. Rich input uses surface `comment` and is normalized by the SDK comment rule `normalizeCommentDocument` (`@ap/contracts`): control characters other than TAB and LF leave both the stored document and the derived plain `body`. The secret rule applies to the derived text both before and after that step. | contribute | `commentIssue` / `lifecycle.validation_issue.commented` |
+| `validationIssueComment` | `issueId`, exactly one of plain `body` or TipTap `bodyRichContent`, `correctsCommentId?`, `references?` (row citations, see [Comment row references](#comment-row-references-3807-d)). Rich input uses surface `comment` and is normalized by the SDK comment rule `normalizeCommentDocument` (`@ap/contracts`): control characters other than TAB and LF leave both the stored document and the derived plain `body`. The secret rule applies to the derived text both before and after that step. | contribute | `commentIssue` / `lifecycle.validation_issue.commented` |
 | `validationIssueCorrect` | `issueId`, `field` (title/body/expected/actual/repro), `body`, `correctsEventId?` | contribute | `correctField` / `lifecycle.validation_issue.field_corrected` |
 | `validationIssueLinkOccurrence` | `issueId`, `roundId`, `attemptId?`, `ruleResultId?` | `lifecycle.issue.link` | `linkOccurrence` / `lifecycle.validation_issue.occurrence_linked` |
 | `validationIssueLinkEvidence` | `occurrenceId`, `refs: [{ fileRef, line, fileSha256 }]` | link | `linkEvidence` / `lifecycle.validation_issue.evidence_linked` |
@@ -126,7 +128,32 @@ A VF item opens its discussion on an issue through `vfItemCreateIssue` and `vfIt
 | `issueId` | `malformed` | The issue ID is absent or is not a UUID. |
 | `correctsCommentId` | `malformed` | The supplied non-null correction ID is not a UUID. |
 | `correctsCommentId` | `not_found` | The correction ID does not identify a comment on the same issue in the workspace. |
+| `references`, `references.<i>…` | see below | A row citation is refused ([Comment row references](#comment-row-references-3807-d)). |
 | Unexpected input key | `unexpected_field` | The menu dispatcher received an input key outside the action's declared keys. |
+
+#### Comment row references (#3807 d)
+
+`references` (absent = none) cites row ranges of the issue's own data files beside either body. Each citation is
+`{ attachmentId, sha256, sheet, rowFrom, rowTo, delimiter }`: a spreadsheet citation names its `sheet` and has a null
+`delimiter`, a text citation names the `delimiter` its preview used (`comma`, `tab` or `none`, the preview contract's
+`ATTACHMENT_PREVIEW_DELIMITERS`) and has a null `sheet`. Rows are source rows (1-based, header row counted), inclusive.
+The limits are `VALIDATION_ISSUE_ROW_REFERENCE_LIMITS` (`@ap/feature-shared`): at most 10 citations, at most 1,000 rows
+each; the sheet bound is the preview's `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` (128 code points). Sheet names and row
+bounds are not re-read from the file. The citations are stored with the comment in one transaction, in the order given;
+a correction carries its own and the corrected comment's stay unchanged. The audit detail does not change (ids only).
+Any refusal writes no comment. `fieldErrors` with `outcome: 'invalid'`:
+
+| Field path | Code | Trigger |
+| --- | --- | --- |
+| `references` | `too_many` | More than 10 citations. |
+| `references`, `references.<i>`, `references.<i>.<field>` | `malformed` | Not a list, not an object, an unknown key, a missing field, an id that is not a UUID, a hash that is not 64 lowercase hex, an empty sheet, a sheet with a control character or a lone surrogate, a delimiter outside the preview's set, or a row that is not an integer from 1 to 2,147,483,647. |
+| `references.<i>.sheet` | `too_long` | The sheet name exceeds 128 code points. |
+| `references.<i>.delimiter` | `forbidden` | Both `sheet` and `delimiter` are set. |
+| `references.<i>.delimiter` | `required` | Neither `sheet` nor `delimiter` is set. |
+| `references.<i>.rowTo` | `before_row_from` | `rowTo` is less than `rowFrom`. |
+| `references.<i>.rowTo` | `too_many_rows` | The range spans more than 1,000 rows. |
+| `references.<i>.attachmentId` | `not_found` | The file is not an active file of this issue: no `attached` entry on this issue, a recorded deletion, archived, another issue's or workspace's file, an unlinked upload or an unknown id (one answer for all). |
+| `references.<i>.sha256` | `mismatch` | The hash differs from the file's stored hash. |
 
 #### File evidence (#3807 b)
 

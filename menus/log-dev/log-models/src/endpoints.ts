@@ -1,4 +1,6 @@
 import type { TipTapDoc } from '@ap/ui';
+import type { RowReferenceRead } from './row-reference';
+export type { RowReference, RowReferenceRead } from './row-reference';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
@@ -45,7 +47,7 @@ const actionInputs: Record<string, string[]> = {
 export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(Object.entries(actionInputs).map(([name, input]) => [name, defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: name.startsWith('request') ? 'log-validation-requests' : 'log-models', permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE, requiresScope: false, inputKeys: keys(input), concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version', invalidates: Object.values(endpoints).filter(e => e.id !== 'logLifecycle.excerpt' && e.menuId === (name.startsWith('request') ? 'log-validation-requests' : 'log-models')) })]));
 /** Human validation record writes (#1808 N2): concurrency `none`, invalidating only the four discussion reads. */
 const issueInputs: Record<string, string[]> = {
-  validationIssueRegister: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'], validationIssueComment: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId'], validationIssueCorrect: ['issueId', 'field', 'body', 'correctsEventId'],
+  validationIssueRegister: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'], validationIssueComment: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId', 'references'], validationIssueCorrect: ['issueId', 'field', 'body', 'correctsEventId'],
   validationIssueLinkOccurrence: ['issueId', 'roundId', 'attemptId', 'ruleResultId'], validationIssueLinkEvidence: ['occurrenceId', 'refs'], roundDiscussionComment: ['roundId', 'body', 'correctsCommentId'],
 };
 /** The read endpoint `name`; a name outside `reads` is a programming error, so it fails at module load instead of later. */
@@ -137,17 +139,9 @@ export type ValidationIssueDetail = LegacyIssueDetail & {
   }[];
 };
 
-type RowReference = {
-  attachmentId: string;
-  sha256: string;
-  sheet: string | null;
-  rowFrom: number;
-  rowTo: number;
-  delimiter: string | null;
-};
 
 export type IssueActivityEntry = { id: string; at: string; actorId: string } & (
-  | { kind: 'comment'; body: string; bodyRichContent: TipTapDoc | null; correctsCommentId: string | null; references: RowReference[] }
+  | { kind: 'comment'; body: string; bodyRichContent: TipTapDoc | null; correctsCommentId: string | null; references: RowReferenceRead[] }
   | ({ kind: 'transition'; from: IssueState; to: IssueState } & TransitionFields)
   | { kind: 'correction'; field: string; body: string; correctsEventId: string | null }
   | { kind: 'occurrence'; roundId: string; attemptId: string | null; ruleResultId: string | null; evidenceCount: number }

@@ -1121,6 +1121,13 @@
       "when": 1796717643820,
       "tag": "0159_knowledge_item_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 160,
+      "version": "7",
+      "when": 1796728233618,
+      "tag": "0160_validation_issue_comment_reference",
+      "breakpoints": true
     }
   ]
 }

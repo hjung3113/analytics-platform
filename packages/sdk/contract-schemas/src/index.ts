@@ -48,7 +48,13 @@ export {
   jsonBytes,
 } from './service-ports.ts';
 export type { JsonValue } from './service-ports.ts';
-export { ATTACHMENT_PREVIEW_ERROR_CODES, attachmentPreviewRequestSchema, attachmentPreviewSchema } from './attachment-preview.ts';
+export {
+  ATTACHMENT_PREVIEW_DELIMITERS,
+  ATTACHMENT_PREVIEW_ERROR_CODES,
+  ATTACHMENT_PREVIEW_SHEET_NAME_MAX,
+  attachmentPreviewRequestSchema,
+  attachmentPreviewSchema,
+} from './attachment-preview.ts';
 export type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from './attachment-preview.ts';
 export {
   PANEL_INSTANCES_MAX,

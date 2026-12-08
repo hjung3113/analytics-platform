@@ -4,6 +4,7 @@ import { type TipTapDoc, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIM
 import { commentSecretField } from '../../../lib/rich-content/comment-secret.js';
 import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
+import { rowReferenceList } from './validation-issue-references.js';
 import { cleanText, looksSecret } from '../../../lib/secret-text.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
 
@@ -29,8 +30,10 @@ const commentBody = prose(COMMENT_BODY_MAX, true);
 const optionalId = id.nullish().transform(v => v ?? null);
 const comment = { body: commentBody, correctsCommentId: optionalId };
 
-const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent: z.unknown(), correctsCommentId: optionalId }).strict()
-  .transform(({ issueId, body, bodyRichContent, correctsCommentId }, ctx) => {
+// #3807 d: `references` cite row ranges of the issue's own files beside either body; absent stores none (the service's
+// `[]`). A correction carries its own citations.
+const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent: z.unknown(), correctsCommentId: optionalId, references: rowReferenceList.optional() }).strict()
+  .transform(({ issueId, body, bodyRichContent, correctsCommentId, references }, ctx) => {
     const richPath = ['bodyRichContent'];
     if (body !== undefined && bodyRichContent !== undefined) {
       ctx.addIssue({ code: 'custom', path: richPath, message: 'mutually_exclusive' });
@@ -47,7 +50,7 @@ const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent:
         for (const issue of parsed.error.issues) ctx.addIssue({ ...issue, path: ['body'] });
         return z.NEVER;
       }
-      return { issueId, body: parsed.data, bodyRichContent: null, correctsCommentId };
+      return { issueId, body: parsed.data, bodyRichContent: null, correctsCommentId, references };
     }
 
     // The SDK comment rule (#3808): the same normalization, plain-text projection and limit as every comment surface.
@@ -63,7 +66,7 @@ const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent:
       return z.NEVER;
     }
     const doc: TipTapDoc = normalized.bodyRichContent;
-    return { issueId, body: normalized.body, bodyRichContent: doc, correctsCommentId };
+    return { issueId, body: normalized.body, bodyRichContent: doc, correctsCommentId, references };
   });
 
 export const VALIDATION_ISSUE_FIELDS = ['title', 'body', 'expected', 'actual', 'repro'] as const;
