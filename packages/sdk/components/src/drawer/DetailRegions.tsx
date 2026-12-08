@@ -141,13 +141,17 @@ const areaOf = (regionsRoot: HTMLElement, area: Area, mainOf: MainOf) => (area =
 
 /** The parts of the regions that read on their own and are still loading (`useDetailPartLoading`). */
 type LoadingParts = Set<symbol>;
-const DetailPartsContext = createContext<LoadingParts | null>(null);
+/**
+ * The registry of the nearest detail regions. `DetailDrawer` resets it to `null` at its portal entry: a drawer rendered inside another detail
+ * reads and scrolls on its own surface, so its loading parts must not hold the outer detail's restore (only its own regions provide one).
+ */
+export const DetailPartsContext = createContext<LoadingParts | null>(null);
 
 /**
  * A part of the detail regions that reads on its own after the detail (an activity stream, a list that pages in) reports while it loads.
  * After a `reading` pass the reader's place lands only once the content has arrived, so the drawer or page keeps following that place,
- * without spending its time bound, until every such part has answered. Outside detail regions it does nothing. `ActivityStream` reports
- * its own loading.
+ * without spending its time bound, until every such part has answered. Outside detail regions it does nothing; inside a `DetailDrawer`
+ * opened within another detail it reports to that drawer's regions only. `ActivityStream` reports its own loading.
  */
 export function useDetailPartLoading(loading: boolean): void {
   const parts = useContext(DetailPartsContext);

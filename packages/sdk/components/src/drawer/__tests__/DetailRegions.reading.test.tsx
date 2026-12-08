@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { ActivityStream } from '../../activity/ActivityStream';
+import { DetailDrawer } from '../DetailDrawer';
 import { DetailRegions, useDetailReading, type DetailDrawerRegions } from '../DetailRegions';
 
 /**
@@ -113,4 +116,34 @@ it('keeps the old behaviour without the option: the stand-in replaces the region
   rerender(<Page regions={content()} />);
   expect(draft().value).toBe('');
   expect(scroller().scrollTop).toBe(0);
+});
+
+function SlotHost() { const slot = useDetailPanelSlotHost(); return <aside ref={slot.ref} />; }
+/** An independent drawer the page detail renders, whose own content is still reading (a loading activity stream). */
+function LoadingDrawer() {
+  return <DetailDrawer title="Other" onClose={() => {}} tabs={[{ id: 'main', label: 'Main', content: <ActivityStream entries={[]}
+    categories={[{ id: 'all', label: 'All' }]} category="all" onCategoryChange={() => {}} hasOlder={false} loadingOlder={false}
+    onLoadOlder={() => {}} status="loading" onRetry={() => {}} emptyText="none" /> }]} />;
+}
+const frames = (count: number) => act(() => { for (let i = 0; i < count; i += 1) vi.advanceTimersByTime(17); });
+
+it('does not hold its restore for a loading part inside an independent drawer it renders (the portal has its own regions)', () => {
+  const page = (regions: PageRegions) => <I18nProvider><DetailPanelSlotProvider><SlotHost />
+    <div data-platform-page><div data-page-scroller style={{ overflowY: 'auto' }}><DetailRegions regions={regions} /></div></div>
+  </DetailPanelSlotProvider></I18nProvider>;
+  const withDrawer = (): PageRegions => ({ body: <><p>Answer one</p><LoadingDrawer /></>, activity: <p>Activity</p> });
+  const { rerender } = render(page(withDrawer()));
+  layout(900);
+  scroll(scroller(), 600);
+  rerender(page(standIn));
+  layout(0);
+  scroll(scroller());
+  layout(200);
+  rerender(page(withDrawer()));
+  expect(scroller().scrollTop).toBe(200);
+  // The page's own content has arrived: its 1 s window runs out, whatever the drawer is still reading.
+  frames(70);
+  layout(900);
+  frames(3);
+  expect(scroller().scrollTop).toBe(200);
 });
