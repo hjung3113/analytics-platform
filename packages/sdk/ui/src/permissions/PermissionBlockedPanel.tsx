@@ -39,7 +39,9 @@ export interface PermissionBlockedPanelProps {
    */
   onRequestAccess?: () => void;
   /** Human-readable labels displayed in the card. */
-  missing?: { permission: string; system?: string; role?: never } | { role: string; permission?: never; system?: never };
+  missing?: { permission: string; system?: string };
+  /** The role the reader needs, shown as «필요한 역할» in place of the missing block. Omit to keep the standard permission display. */
+  requiredRole?: string;
   requestStatus?: 'none' | 'pending' | 'approved-partial' | 'not-requestable';
   /** The card's request or status button, shown first in the action row. */
   requestAction?: React.ReactNode;
@@ -94,6 +96,7 @@ export function PermissionBlockedPanel({
   evaluatedRelative,
   onRequestAccess,
   missing,
+  requiredRole,
   requestStatus,
   requestAction,
   exitAction,
@@ -171,9 +174,9 @@ export function PermissionBlockedPanel({
         </p>
       )}
 
-      {card && missing && <NestedTextBlock>
-        <p className="text-xs text-text-muted">{missing.role === undefined ? copy.missing : copy.missingRole}</p>
-        <p className="text-sm font-medium text-text-primary">{missing.role ?? [missing.permission, missing.system].filter(Boolean).join(' · ')}</p>
+      {card && (requiredRole !== undefined || missing) && <NestedTextBlock>
+        <p className="text-xs text-text-muted">{requiredRole === undefined ? copy.missing : copy.missingRole}</p>
+        <p className="text-sm font-medium text-text-primary">{requiredRole ?? [missing?.permission, missing?.system].filter(Boolean).join(' · ')}</p>
       </NestedTextBlock>}
       {card && requestStatus === 'approved-partial' && <div>
         <StatusBadge tone="success">

@@ -287,7 +287,7 @@ it.each([
   ['ko', '필요한 역할', 'Developer 이상'],
   ['en', 'Required role', 'Developer or higher'],
 ] as const)('labels a role requirement in the %s card', (lang, label, role) => {
-  render(<PermissionBlockedPanel layout="card" state="blocked_not_requestable" category="Finding" lang={lang} missing={{ role }} />);
+  render(<PermissionBlockedPanel layout="card" state="blocked_not_requestable" category="Finding" lang={lang} requiredRole={role} />);
   expect(screen.getByText(label)).toBeInTheDocument();
   expect(screen.getByText(role)).toBeInTheDocument();
   expect(screen.queryByText(/^(필요한 권한|Required access)$/)).not.toBeInTheDocument();

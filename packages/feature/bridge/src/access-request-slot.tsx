@@ -142,11 +142,11 @@ function CapabilityPending({ capability, copy, children }: {
   const reachable = isReachable(registry, { menuId: STATUS_MENU_ID });
   const link = reachable ? resolveLink(STATUS_MENU_ID) : null;
   const statusHref = link?.allowed ? link.href : null;
-  const missing: AccessRequestState['missing'] = ready && me.isSuccess && !enabled
-    ? { role: copy.roleRequired[lang] }
-    : { permission: copy.label[lang], ...(selected ? { system: selected.name } : {}) };
+  const requirement = ready && me.isSuccess && !enabled
+    ? { requiredRole: copy.roleRequired[lang] }
+    : { missing: { permission: copy.label[lang], ...(selected ? { system: selected.name } : {}) } };
   if (read !== undefined) {
-    return <>{children({ pending: null, statusHref: null, missing, read, readKey, retry })}</>;
+    return <>{children({ pending: null, statusHref: null, ...requirement, read, readKey, retry })}</>;
   }
   const progress = requestable && mine.isSuccess ? permissionRequestProgress(
     mine.data.requests, capability, selected?.id, { pending: false },
@@ -158,7 +158,7 @@ function CapabilityPending({ capability, copy, children }: {
   return <>{children({
     pending, readKey, statusHref: enabled ? statusHref : null, requestHref: requestLink?.allowed ? requestLink.href : null,
     approvedPartial: progress === 'approved-partial',
-    missing,
+    ...requirement,
   })}</>;
 }
 

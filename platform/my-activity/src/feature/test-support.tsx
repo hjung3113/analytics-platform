@@ -130,12 +130,12 @@ export const listOf = (...items: unknown[]) => json({ items, page: { has_more: f
 export type Call = { path: string; method: string; credentials: RequestCredentials | undefined };
 
 /** Stubs `fetch`: `handle` answers by path; every request is recorded. */
-export function stubFetch(handle: (path: string, method: string, calls: Call[]) => Response | Promise<Response>) {
+export function stubFetch(handle: (path: string, method: string, calls: Call[], init: RequestInit | undefined) => Response | Promise<Response>) {
   const calls: Call[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const call = { path: String(input), method: init?.method ?? 'GET', credentials: init?.credentials };
     calls.push(call);
-    return handle(call.path, call.method, calls);
+    return handle(call.path, call.method, calls, init);
   }));
   return calls;
 }
