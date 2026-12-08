@@ -7,7 +7,7 @@ import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
-import { useHostText, type HostText } from '../../lib/host/host-text';
+import { useHostText } from '../../lib/host/host-text';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
