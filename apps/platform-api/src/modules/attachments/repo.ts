@@ -263,6 +263,38 @@ export async function linkAttachments(
   return linked;
 }
 
+// ── eraseLinkedAttachment (#3807 h) ─────────────────────────────────────────
+
+export interface EraseLinkedAttachmentInput {
+  attachmentId: string;
+  /** A non-VOC parent; the owning module has judged, in its workspace, that the caller may delete its files. */
+  parent: { kind: Exclude<AttachmentParentKind, 'voc'>; id: string };
+  actorId: string;
+}
+
+/**
+ * Archives one active attachment of `parent` and asks the purge job to erase its bytes (`erase_requested_at`), on the
+ * caller's transaction: download and preview refuse an archived row at once (ATT-11), and the object goes later, never
+ * inside the request. The row itself stays, because the parent's records (a deletion tombstone, citations) reference it.
+ * Returns the archived row's stored name for the caller's own checks, or `null` when the id is not an active
+ * attachment of that parent (unknown, another parent's, unlinked, already archived), and then changes nothing.
+ */
+export async function eraseLinkedAttachment(
+  tx: Tx,
+  input: EraseLinkedAttachmentInput,
+): Promise<{ id: string; name: string } | null> {
+  const { rows } = await tx.execute<{ id: string; name: string }>(sql`
+    update voc.voc_attachments
+       set archived_at = now(), archived_by_actor_id = ${input.actorId}, erase_requested_at = now()
+     where id = ${input.attachmentId}
+       and parent_kind = ${input.parent.kind}
+       and parent_id = ${input.parent.id}
+       and archived_at is null
+     returning id, name
+  `);
+  return rows[0] ?? null;
+}
+
 /**
  * Caller helper: convert a `LinkAttachmentsRejected` into the canonical
  * 422 envelope `validation.failed` shape (path `['attachment_ids', i]`,

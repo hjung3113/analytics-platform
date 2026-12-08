@@ -4,8 +4,10 @@ import { type SQL, sql } from 'drizzle-orm';
 import { validationIssueAttachmentEvents } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
-import { LinkAttachmentsRejected, linkAttachments } from '../../attachments/index.js';
+import { LinkAttachmentsRejected, eraseLinkedAttachment, linkAttachments } from '../../attachments/index.js';
 import type { Viewer } from '../../log-knowledge/index.js';
+import { reasonNamesFile } from '../domain/file-delete-reason.js';
+import { invalid, missing } from './validation-issue-write.js';
 
 /**
  * The file's deletion is recorded (a `deleted` event, #3807 h). Such a file is named nowhere (ATT-04: a name can hold
@@ -48,4 +50,38 @@ export async function attachIssueFiles(
     }
     throw err;
   }
+}
+
+/**
+ * The admin delete of one file of the issue (#3807 h), on the caller's transaction, which already holds the issue's
+ * project lock (so it serialises with a comment citing the file) and has judged the admin right. Archives the row and
+ * requests the erase of its bytes through the Attachments barrel, then writes the `deleted` event with the reason.
+ * A file that is not an active file of this issue (unknown, another issue's, unlinked, already deleted) is
+ * `not_found.record` and nothing is written; a reason holding the file's name is `reason: contains_file_name`, judged
+ * here because only the row knows the name, and the caller's rollback undoes the archive. Returns the event id and the
+ * stored (lowercase) attachment id.
+ */
+export async function deleteIssueFile(
+  tx: Tx,
+  viewer: Viewer,
+  input: { issueId: string; attachmentId: string; reason: string },
+): Promise<{ eventId: string; attachmentId: string }> {
+  const file = await eraseLinkedAttachment(tx, {
+    attachmentId: input.attachmentId,
+    parent: { kind: 'validation_issue', id: input.issueId },
+    actorId: viewer.actorId,
+  });
+  if (!file) missing();
+  if (reasonNamesFile(input.reason, file.name)) invalid('reason', 'contains_file_name');
+  const [event] = await tx.insert(validationIssueAttachmentEvents).values({
+    workspaceId: viewer.workspaceId,
+    issueId: input.issueId,
+    attachmentId: file.id,
+    action: 'deleted',
+    reason: input.reason,
+    actorId: viewer.actorId,
+    createdAt: sql`clock_timestamp()`,
+  }).returning({ id: validationIssueAttachmentEvents.id });
+  if (!event) throw new Error('deleteIssueFile: the event insert returned no row');
+  return { eventId: event.id, attachmentId: file.id };
 }

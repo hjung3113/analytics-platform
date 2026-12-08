@@ -464,6 +464,11 @@ export const vocAttachments = vocSchema.table(
     // Migration 0158 (#3807): the upload profile whose intake stored the row. Only a `data-file` row passed that
     // profile's type and content judgment, so only it may become validation issue or 지식 Item evidence; never inferred from `sha256`.
     intakeProfile: text('intake_profile').notNull().default('default'),
+    // #3807 h: an admin-deleted file. `eraseLinkedAttachment` sets the request with `archived_at` on the deleting module's
+    // transaction; the purge job deletes the object and sets `bytes_erased_at`. The row stays: the deletion tombstone
+    // and comment citations point at it.
+    eraseRequestedAt: timestamp('erase_requested_at', { withTimezone: true }),
+    bytesErasedAt: timestamp('bytes_erased_at', { withTimezone: true }),
   },
   (t) => ({
     vocIdx: index('voc_attachments_voc_idx').on(t.vocId).where(sql`${t.vocId} IS NOT NULL`),
@@ -486,6 +491,11 @@ export const vocAttachments = vocSchema.table(
       'voc_attachments_comment_kind_pair',
       sql`(${t.commentId} is null and ${t.commentKind} is null)
         or (${t.commentId} is not null and ${t.commentKind} in ('public_update','reporter_reply','internal_comment'))`,
+    ),
+    eraseCheck: check(
+      'voc_attachments_erase_check',
+      sql`(${t.eraseRequestedAt} is null or ${t.archivedAt} is not null)
+        and (${t.bytesErasedAt} is null or ${t.eraseRequestedAt} is not null)`,
     ),
     parentKindCheck: check(
       'voc_attachments_parent_kind_check',

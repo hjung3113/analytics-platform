@@ -16,7 +16,7 @@ import { sampleSetMisses, evidenceRefTripleKey } from './domain/evidence-ref-int
 import { currentIssueState, judgeTransition } from './domain/validation-issue-states.js';
 import { actorInWorkspace } from './repositories/lifecycle-write.js';
 import { assertCorrection, invalid, issueCommentExists, issueOwner, lastTransition, lockIssueRound, occurrenceAfter, occurrenceOwner, occurrenceRequest, roundOwner, insertOccurrence } from './repositories/validation-issue-write.js';
-import { attachIssueFiles } from './repositories/validation-issue-attachments.js';
+import { attachIssueFiles, deleteIssueFile } from './repositories/validation-issue-attachments.js';
 import { assertCitableFiles, insertCommentReferences } from './repositories/validation-issue-references.js';
 
 const audit = createAuditService();
@@ -103,6 +103,14 @@ export function createValidationIssueService(deps: { db: Db }) {
         await attachIssueFiles(tx, viewer, v);
         await audit.record(tx, { ...base, event_type: 'lifecycle.validation_issue.files_attached', subject_type: 'validation_issue', subject_id: v.issueId, summary: 'validation issue files attached', detail: { attachmentIds: v.attachmentIds } });
         return { id: v.issueId, issueId: v.issueId, count: v.attachmentIds.length };
+      }
+      case 'deleteFile': {
+        // #3807 h: the caller judged the admin right; the lock above is the issue's project lock (LLC-17).
+        const v = parse(action, raw);
+        const i = await issueOwner(tx, viewer, v.issueId);
+        const { eventId, attachmentId } = await deleteIssueFile(tx, viewer, { ...v, issueId: i.id });
+        await audit.record(tx, { ...base, event_type: 'lifecycle.validation_issue.file_deleted', subject_type: 'validation_issue', subject_id: i.id, summary: 'validation issue file deleted', detail: { attachmentId, eventId } });
+        return { id: eventId, issueId: i.id };
       }
       case 'commentRound': {
         const v = parse(action, raw);

@@ -13,3 +13,7 @@ export const VALIDATION_ISSUE_LIMITS = {
 
 /** #3807 b: uploads linked to an issue in one `validationIssueAttachFiles` call (no menu copy yet, so kept outside the pinned object). */
 export const VALIDATION_ISSUE_FILES_PER_ATTACH = 10;
+
+/** #3807 h: the admin file delete's reason, in Unicode code points after trimming; the DB check of
+ * `validation_issue_attachment_event.reason` holds the same bound (no menu copy yet). */
+export const VALIDATION_ISSUE_FILE_DELETE_REASON_MAX = 500;

@@ -188,6 +188,7 @@ export const AUDIT_ACTION_BY_EVENT_TYPE: Record<AuditEventType, PlatformAuditAct
   'lifecycle.validation_issue.occurrence_linked': 'update',
   'lifecycle.validation_issue.evidence_linked': 'update',
   'lifecycle.validation_issue.files_attached': 'update',
+  'lifecycle.validation_issue.file_deleted': 'delete',
   'lifecycle.validation_issue.commented': 'update',
   'lifecycle.validation_issue.field_corrected': 'update',
   'lifecycle.validation_issue.state_changed': 'update',
