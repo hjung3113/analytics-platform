@@ -203,6 +203,30 @@ describe('parseResultBody', () => {
     if (!r.ok) expect(r.errors.map((e) => `${e.path.join('.')}:${e.code}`)).toContain(`${path}:${code}`);
   });
 
+  // Dropping a control character can split a pattern: `Bearer\r<token>` matches only as sent, `Bearer<token>` matches nothing.
+  const SPLIT = 'Bearer\rabcdefghijklmnopqrstuvwxyz123456';
+  it.each([
+    ['executorVersion', body({ executorVersion: SPLIT }), 'executorVersion'],
+    ['the rule id', body({ results: [{ ruleId: SPLIT, result: 'PASS', required: true }] }), 'results.0.ruleId'],
+    ['expected', body({}, { expected: SPLIT }), 'results.0.expected'],
+    ['observed', body({}, { observed: SPLIT }), 'results.0.observed'],
+  ])('refuses a secret in %s that only matches before control characters are dropped', (_label, input, path) => {
+    const r = parseResultBody(input, REFS);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.map((e) => `${e.path.join('.')}:${e.code}`)).toContain(`${path}:secret_detected`);
+  });
+
+  // And join one: ten characters, NUL, sixteen more reach the token pattern's twenty only once the NUL is dropped.
+  const JOINED = 'ap_0123abcd_ABCDEFGHIJ\u0000KLMNOPQRSTUVWXYZ';
+  it.each([
+    ['observed', body({}, { observed: JOINED }), 'results.0.observed'],
+    ['the summary', { ...body(), summary: { note: JOINED } }, 'summary'],
+  ])('refuses a secret in %s that only matches after control characters are dropped', (_label, input, path) => {
+    const r = parseResultBody(input, REFS);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.map((e) => `${e.path.join('.')}:${e.code}`)).toContain(`${path}:secret_detected`);
+  });
+
   it('refuses excerpts over 256 KB in total', () => {
     const results = Array.from({ length: 140 }, (_v, i) => ({
       ruleId: `R-${i}`,
