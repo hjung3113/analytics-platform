@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, expect, it } from 'vitest';
 import { groupId, spaceId, type ApiResponse } from '@ap/contracts';
@@ -20,9 +20,11 @@ const view = (response: ApiResponse<string[]>) => <I18nProvider><PlatformProvide
 </PlatformProvider></I18nProvider>;
 
 // #3764 UX-02: a successful query with zero rows showed «추적 번호: client-…» under «결과가 없습니다», which reads as an error.
-it('hides the trace number on a successful empty result and keeps it on a failure', () => {
+it('folds the trace number of a successful empty result into «기술 정보» and keeps it inline on a failure', () => {
   render(view({ outcome: 'empty', data: [], assessments: [], trust: null, correlationId: 'client-empty-trace' }));
   expect(screen.queryByText(/client-empty-trace/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '기술 정보' }));
+  expect(screen.getByRole('note', { name: '서버 세부' })).toHaveTextContent('client-empty-trace');
   cleanup();
   render(view({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'client-error-trace' }));
   expect(screen.getByText(/client-error-trace/)).toBeTruthy();
