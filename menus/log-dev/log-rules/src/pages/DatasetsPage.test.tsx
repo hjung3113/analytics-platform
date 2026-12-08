@@ -74,6 +74,19 @@ describe('MEN-8 dataset menu assertions', () => {
     expect(await screen.findByText('조건에 맞는 테스트 데이터셋이 없습니다.')).toBeTruthy();
     expect(screen.getByText('검색어나 상태 필터를 변경해 주세요.')).toBeTruthy();
   });
+  it('keeps the table search slot for the search field alone; state and sort sit outside it (#3764)', async () => {
+    mount();
+    await screen.findByText('40건 · 1/2 페이지');
+    const slot = document.querySelector<HTMLElement>('[data-table-search]');
+    expect(slot).not.toBeNull();
+    // The slot is sized for one field: the two Korean choices inside it left the search field 0px wide.
+    expect(within(slot!).getByRole('searchbox', { name: '데이터셋 검색' })).toBeTruthy();
+    for (const name of ['상태', '정렬']) {
+      expect(within(slot!).queryByRole('combobox', { name })).toBeNull();
+      expect(screen.getByRole('combobox', { name })).toBeTruthy();
+    }
+  });
+
   it('shows dataset update times in the Kernel list notation (#2587)', async () => {
     mount();
     await screen.findByText('40건 · 1/2 페이지');

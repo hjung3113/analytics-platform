@@ -21,8 +21,10 @@ export function DatasetsScreen(props: ScreenProps) {
     <Choice filter label={tx(m.stateFilter)} value={status} onChange={v => { setStatus(v); setPage(0); }} options={['active', 'archived', 'all'].map(v => [v, v === 'active' ? tx(m.state.active) : v === 'archived' ? tx(m.state.archived) : tx(m.allStates)])} />
     <Choice filter label={tx(m.sort)} value={sort} onChange={v => { setSort(v); setPage(0); }} options={[['updatedAt', tx(m.sortUpdated)], ['name', tx(m.sortName)]]} />
   </>;
-  const search = <div className="flex min-w-0 items-center gap-2">{searchInput}{lang === 'ko' ? choices : null}</div>;
-  const pageControls = lang === 'en' ? choices : undefined;
+  // The state and sort choices go in the measured page-control slot in both languages: inside the one-field search slot
+  // they left the Korean search field 0px wide (#3764).
+  const search = searchInput;
+  const pageControls = choices;
   const ready = query.status === 'done' ? query.data : null;
   const none = tx(m.none);
   const anyModel = tx(m.anyModel);
