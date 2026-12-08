@@ -1,7 +1,7 @@
 import { PICK_FAILURE_KEYS, useSavedViewPickWarning, type PickFailure } from './useSavedViewPickWarning';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalRequestInfo, GroupMember, SavedViewSupport, Result, SavedView, SavedViewListItem, SavedViewStore, ViewVisibility } from '@ap/contracts';
-import { CONTEXT_LABELS, diagnoseSavedView, lookupPeopleNames, useEquipmentAxes, useI18n, useMessages, type SavedViewDiagnosis } from '@ap/kernel';
+import { CONTEXT_LABELS, diagnoseSavedView, useActorLabels, useEquipmentAxes, useI18n, useMessages, type SavedViewDiagnosis } from '@ap/kernel';
 import { captureApplied, prepareSavedViewPreview, useAnalysisSelectionLabels, useHostPlatform, useMyMenus, useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { DirtyConfirmation } from '@ap/ui';
 import { failureText, SaveViewDialog, ShareTargetPicker, ViewManagement, ViewSelector, type SaveViewDialogProps, type ShareGroupsState, type ShareTargetDraft, type ViewFilter, type ViewSelectorState } from '@ap/components';
@@ -159,32 +159,22 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     );
     return () => { live = false; };
   }, [manageOpen, store, userId, support.menuId, items]);
-  // Names of people the surface actually shows (owners, people shared with, requesters of visible entries), by exact id through the adapter; a denied entry contributes nothing.
-  const [looked, setLooked] = useState<ReadonlyMap<string, string>>(new Map());
-  const lookupKey = useMemo(() => {
+  // People the surface actually shows (owners, people shared with, requesters of visible entries); a denied entry contributes nothing.
+  // A loaded group member's name comes first (it covers the wait and a failed lookup), else the Kernel rule (`useActorLabels`:
+  // looked-up name, else «사용자 <id>»), so one person reads the same here as on every screen.
+  const shownPeople = useMemo(() => {
     const ids = new Set<string>();
     for (const { view } of entriesOf(items)) { ids.add(view.ownerId); if (view.visibility.kind === 'people') view.visibility.userIds.forEach(id => ids.add(id)); }
     Object.values(requests).forEach(request => ids.add(request.requestedBy));
     ids.delete(userId);
-    return [...ids].sort().join('\n');
+    return [...ids];
   }, [items, requests, userId]);
-  const { adapter } = host;
-  useEffect(() => {
-    if (lookupKey === '') return;
-    const ids = lookupKey.split('\n');
-    const controller = new AbortController();
-    let live = true;
-    void lookupPeopleNames(adapter, ids, controller.signal).then(names => {
-      if (!live) return;
-      setLooked(previous => new Map([...previous, ...names]));
-    });
-    return () => { live = false; controller.abort(); };
-  }, [lookupKey, adapter]);
-  const people = useMemo(() => new Map([...groups.entries.flatMap(entry => entry.members.map(member => [member.userId, member.displayName] as const)), ...looked]), [groups.entries, looked]);
+  const actorLabel = useActorLabels(shownPeople);
+  const memberNames = useMemo(() => new Map(groups.entries.flatMap(entry => entry.members.map(member => [member.userId, member.displayName] as const))), [groups.entries]);
   const groupNames = useMemo(() => new Map(groups.entries.map(entry => [entry.group.id, entry.group.name] as const)), [groups.entries]);
 
   const { modified, unsaved, unapplied } = views.state;
-  const ownerName = (id: string) => (id === userId ? host.user.name : people.get(id) ?? id);
+  const ownerName = (id: string) => (id === userId ? host.user.name : memberNames.get(id) ?? actorLabel(id));
   const readPending = async (id: string) => {
     const item = await store.get(id);
     if (!item || item.denied || !item.capabilities.canView || item.view.id !== id || item.view.kind !== 'menu-view'
