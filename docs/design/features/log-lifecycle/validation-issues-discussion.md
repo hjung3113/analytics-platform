@@ -58,8 +58,8 @@ occurrence/근거 연결은 같은 workspace·개발 건의 읽을 수 있는 Ro
 | 책임 | 이름 후보 |
 | --- | --- |
 | 항목 목록/상세 | `validationIssues`, `validationIssueDetail` |
-| 등록/처리 | `validationIssueRegister`, `validationIssueChangeState`, `validationIssueAssign` |
-| 재발·근거·진단 연결 | `validationIssueLinkOccurrence`, `validationIssueLinkEvidence`, `validationIssueLinkDiagnostic` |
+| 등록/처리 | `validationIssueRegister`, `validationIssueChangeState`(담당 지정도 이 동작의 `assigneeActorId`, 따로 지정 동작 없음) |
+| 재발·근거·진단 연결 | `validationIssueLinkOccurrence`, `validationIssueLinkEvidence`, `validationIssueLinkDiagnostic`(N4, 미구현) |
 | Round 전체 토론 | `roundDiscussion`, `roundDiscussionComment` |
 | 항목별 토론/이력 | `validationIssueActivity`(댓글·상태 전이·정정·발생을 한 흐름으로), `validationIssueComment` |
 
