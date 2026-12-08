@@ -14,7 +14,9 @@ import { Button, cn, Skeleton } from '@ap/ui';
 
 type WidgetStateProps = { grouped?: boolean; bannerId?: string; statusLabel?: string; outcomeKind?: ReturnType<typeof classifyOutcome>; widgetName?: string; hideWidgetName?: boolean };
 
-type StateProps = { icon: ReactNode; title: string; body?: ReactNode; action?: ReactNode; tone?: 'neutral' | 'danger' | 'warning'; correlationId?: string; compact?: boolean; detail?: string };
+type StateProps = { icon: ReactNode; title: string; body?: ReactNode; action?: ReactNode; tone?: 'neutral' | 'danger' | 'warning'; correlationId?: string; compact?: boolean; detail?: string;
+  /** Keep the trace number inside the folded «기술 정보» instead of an inline caption: a successful empty result is not a failure (#3764 UX-02, 06 §19). */
+  foldTrace?: boolean };
 
 function ServerDetail({ detail, correlationId }: { detail?: string; correlationId?: string }) {
   const { t } = useI18n();
@@ -28,7 +30,7 @@ function ServerDetail({ detail, correlationId }: { detail?: string; correlationI
   </span>;
 }
 
-export function StateMessage({ icon, title, body, action, tone = 'neutral', correlationId, compact, detail }: StateProps) {
+export function StateMessage({ icon, title, body, action, tone = 'neutral', correlationId, compact, detail, foldTrace }: StateProps) {
   const { t } = useI18n();
   const panel = useInQueryPanel();
   const surface = { danger: 'border border-text-danger-label bg-accent-danger-soft text-text-secondary', warning: 'bg-accent-warn-soft text-text-warning-label', neutral: 'bg-surface-sunken text-text-secondary' }[tone];
@@ -39,8 +41,8 @@ export function StateMessage({ icon, title, body, action, tone = 'neutral', corr
     {body && <div className={cn("max-w-prose text-xs leading-4 break-keep", tone === 'danger' && 'text-text-secondary')}>{body}</div>}
     {(action || correlationId || detail) && <div className="flex flex-wrap items-center gap-3">
       {action}
-      {correlationId && <span className="t-mono text-tiny">{t('correlationId')}: {correlationId}</span>}
-      <ServerDetail detail={detail} />
+      {correlationId && !foldTrace && <span className="t-mono text-tiny">{t('correlationId')}: {correlationId}</span>}
+      <ServerDetail detail={detail} correlationId={foldTrace ? correlationId : undefined} />
     </div>}
   </div>;
 }
@@ -109,7 +111,7 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, compact, gro
     widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
     icon={<state.Icon className={icon} aria-hidden />} title={state.title} tone={outcomeTone(response)}
     body={<>{state.body}{recovery.evidence && <p className="mt-1 break-words">{recovery.evidence}</p>}</>}
-    action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} />;
+    action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} foldTrace={response.outcome === 'empty'} />;
 }
 
 /** Standalone outcome API: it never registers with an OutcomeScope. QueryView and PlatformDataTable register their results and draw the grouped state through `OutcomeContent`. */

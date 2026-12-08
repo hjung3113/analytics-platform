@@ -185,7 +185,7 @@ describe('factory', () => {
       s3Mock.on(GetObjectCommand).resolves({ Body: Readable.from([]) as unknown as never });
       const backend = getStorage(VALID_ENV);
       expect(s3Mock.calls()).toHaveLength(0);
-      await backend.get('k', { signal });
+      await backend.get('k', undefined, signal);
       const calls = s3Mock.commandCalls(GetObjectCommand);
       expect(calls).toHaveLength(1);
       // The mock records send options at runtime but types only the command argument.

@@ -129,6 +129,9 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
     // «관찰 사실과 기대·기준 중 하나» sits on 관찰 사실 but is answered by either field.
     if ('expected' in patch && local.errors['observation'] === itemErrorText('required_one')) local.clearError('observation');
     if (patch.evidence) for (const key of changedRowKeys('evidence', 'evidenceList', form.evidence, patch.evidence, Object.keys(local.errors))) local.clearError(key);
+    // The server's row errors are keyed by the submitted index too: adding or removing a row drops them rather than shift them onto
+    // another row (#3808 f: removing the row of a file that left the Item must not move its message to the next row).
+    if (patch.evidence && patch.evidence.length !== form.evidence.length && rejection) setRejection({ ...rejection, fields: rejection.fields.filter(e => e.path[0] !== 'evidence') });
     setForm(f => ({ ...f, ...patch }));
   };
   const err = (key: string) => errors[key];

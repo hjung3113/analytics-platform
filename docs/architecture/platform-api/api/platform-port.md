@@ -18,7 +18,7 @@ Implemented (#622): `POST /usage-events` (`{ events }` → `{ accepted: n }`), `
 
 ## Method support
 
-Which of the 30 `PlatformAdapter` methods this server answers. `implemented`: served and judged by the conformance run. `partial`: the route exists but answers only part of the declared contract (`menuQuery` answers the Scope-less endpoints the modules register, `menuAction` the writes they register; a Scope-requiring endpoint requires a configured Scope resolver at registration). `gate-only`: the route exists and answers `forbidden` to everyone, so the kit counts it as not implemented. `none`: no server handler. This table is checked against the constants `IMPLEMENTED`, `SERVED_PARTIAL` and `GATE_ONLY` of `apps/platform-api/src/modules/platform-port/__tests__/platform-conformance.integration.test.ts`; a method that changes status fails that test until the row changes with it.
+Which of the 31 `PlatformAdapter` methods this server answers. `implemented`: served and judged by the conformance run (`fileDownloadHref` sends no request: it is served when `GET /attachments/:id/download` is, and the kit has no check of its own for it). `partial`: the route exists but answers only part of the declared contract (`menuQuery` answers the Scope-less endpoints the modules register, `menuAction` the writes they register; a Scope-requiring endpoint requires a configured Scope resolver at registration). `gate-only`: the route exists and answers `forbidden` to everyone, so the kit counts it as not implemented. `none`: no server handler. This table is checked against the constants `IMPLEMENTED`, `SERVED_PARTIAL` and `GATE_ONLY` of `apps/platform-api/src/modules/platform-port/__tests__/platform-conformance.integration.test.ts`; a method that changes status fails that test until the row changes with it.
 
 | Method | Support |
 | --- | --- |
@@ -54,6 +54,7 @@ Which of the 30 `PlatformAdapter` methods this server answers. `implemented`: se
 | `saveNotice` | implemented |
 | `deleteNotice` | implemented |
 | `uploadFile` | implemented |
+| `fileDownloadHref` | implemented |
 
 ## 파일 올리기
 

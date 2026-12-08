@@ -1,11 +1,11 @@
 /**
  * The app's menu declaration snapshot (#1900, ADR-0156): every non-mock build writes dist/menu-declarations.snapshot.json
- * from the same Registry input (`src/menus.ts` `declarations`) and the same menu `endpoints.ts` files the web uses. The
+ * from the same Registry input (`src/menus.ts` `realDeclarations`) and the same menu `endpoints.ts` files the web uses. The
  * core server refuses a declaration bundle whose menu-owned fields differ from it. Never written by hand.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';
+import { collectDeclarations, menuDeclarationSnapshotPlugin, type SnapshotEmitContext } from '@ap/contracts/build';
 import { runnerImport } from 'vite';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -22,11 +22,32 @@ export function declarationModules(root = REPO_ROOT): string[] {
 const sdkVersion = (): string =>
   (JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve('@ap/contracts')), 'utf8')) as { version: string }).version;
 
+async function loadModule<T extends Record<string, unknown>>(path: string): Promise<T> {
+  return (await runnerImport<T>(path, { configFile: false, root: APP_ROOT, logLevel: 'error', resolve: { alias: { '@': FEATURE_SRC } } })).module;
+}
+
 export function menuDeclarationSnapshot() {
-  return menuDeclarationSnapshotPlugin({
-    registry: `${APP_ROOT}src/menus.ts`,
-    declarationModules: declarationModules(),
-    sdkVersion: sdkVersion(),
-    load: async (path) => (await runnerImport<Record<string, unknown>>(path, { configFile: false, root: APP_ROOT, logLevel: 'error', resolve: { alias: { '@': FEATURE_SRC } } })).module,
-  });
+  const registry = `${APP_ROOT}src/menus.ts`;
+  return {
+    name: 'ap-menu-declaration-snapshot',
+    apply: 'build' as const,
+    async generateBundle(this: SnapshotEmitContext) {
+      const registryModule = await loadModule<typeof import('../src/menus')>(registry);
+      const { mockOnlyMenuIds } = registryModule;
+      const plugin = menuDeclarationSnapshotPlugin({
+        registry,
+        registryExport: 'realDeclarations',
+        declarationModules: declarationModules(),
+        sdkVersion: sdkVersion(),
+        load: async (path) => {
+          if (path === registry) return registryModule;
+          const { endpoints, actions } = collectDeclarations([await loadModule(path)]);
+          const real = [...endpoints, ...actions].filter(spec => !mockOnlyMenuIds.has(spec.menuId));
+          // Index keys preserve distinct declarations that share an id so the emitter still rejects duplicates.
+          return Object.fromEntries(real.entries());
+        },
+      });
+      await plugin.generateBundle.call(this);
+    },
+  };
 }

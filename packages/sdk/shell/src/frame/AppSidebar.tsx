@@ -80,7 +80,7 @@ export function AppSidebar({ onToggle }: { onToggle: () => void }) {
           <p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5 flex items-center gap-1')}><Star className="size-3" aria-hidden />{t('favorites')}</p>
           {favoriteMenus.length > 0
             ? <ul className="space-y-0.5">{favoriteMenus.map(menu => <li key={menu.id}><NavItem menu={menu} active={false} href={favoriteHref(menu)} /></li>)}</ul>
-            : <p className="px-3 py-1 text-xs leading-4 text-text-muted">{t('noFavorites')}</p>}
+            : <p className="break-keep px-3 py-1 text-xs leading-4 text-text-muted">{t('noFavorites')}</p>}
         </section>
         <SidebarRecent />
       </div>
@@ -141,7 +141,7 @@ function SidebarRecent() {
     <p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5 flex items-center gap-1')}><Clock3 className="size-3" aria-hidden />{t('recent')}</p>
     {recentItems.length > 0
       ? <ul className="space-y-0.5">{recentItems.map(({ menu, href }) => <li key={menu.id}><NavItem menu={menu} active={false} href={href} labelPrefix={t('recent')} /></li>)}</ul>
-      : <p className="px-3 py-1 text-xs leading-4 text-text-muted">{t('noRecent')}</p>}
+      : <p className="break-keep px-3 py-1 text-xs leading-4 text-text-muted">{t('noRecent')}</p>}
   </section>;
 }
 

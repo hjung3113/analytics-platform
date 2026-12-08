@@ -78,6 +78,47 @@ function draw(option: Built, width: number, height: number): Drawn {
   } finally { chart.dispose(); }
 }
 const pitched = (rows: number) => rowPitchChartHeight(rows, PITCH);
+
+it.each([
+  { hiddenAxis: 'horizontal', xType: 'category', horizontal: true, left: [5, null, null], right: undefined, visible: [] },
+  { hiddenAxis: 'left', xType: 'category', horizontal: false, left: [5, null, null], right: [null, 0, 5], visible: ['건/작업'] },
+  { hiddenAxis: 'right', xType: 'category', horizontal: false, left: [null, 0, 5], right: [5, null, null], visible: ['건/설비'] },
+  { hiddenAxis: 'right on time', xType: 'time', horizontal: false, left: [null, 0, 5], right: [5, null, null], visible: ['건/설비'] },
+] as const)('draws only in-bounds units for axes with an extent when zoom empties the $hiddenAxis axis', ({ xType, horizontal, left, right, visible }) => {
+  const units = ['건/설비', '건/작업'];
+  const width = 400;
+  const height = 220;
+  const rows = xType === 'time' ? ['2026-09-01T00:00:00', '2026-09-02T00:00:00', '2026-09-03T00:00:00'] : categories;
+  const labels = (axis: 'left' | 'right', values: readonly (number | null)[]): ChartSeries => ({
+    ...bar(rows), id: axis, axis, points: rows.map((row, index) => [row, itemAt(values, index)]),
+  });
+  const input = baselineInput({
+    xType, horizontal, categories: xType === 'category' ? rows : [], chartWidth: width, rowPitch: undefined, stacked: false,
+    displayed: right ? [labels('left', left), labels('right', right)] : [labels('left', left)],
+    unit: itemAt(units, 0), rightAxis: right ? { unit: itemAt(units, 1), valueFormat: String } : undefined,
+    markLines: [], activeCategory: null, extremes: undefined,
+  });
+  const chart = echarts.init(null, CHART_ECHARTS_THEME, { renderer: 'svg', ssr: true, width, height });
+  const drawUnits = (zoom: [number, number]) => {
+    chart.setOption({ ...buildChartOption({ ...input, zoom }), animation: false }, { notMerge: true });
+    return chart.getZr().storage.getDisplayList(true).flatMap(label => {
+      if (!('text' in label.style) || typeof label.style.text !== 'string' || !units.includes(label.style.text)) return [];
+      const bounds = label.getBoundingRect().clone();
+      bounds.applyTransform(label.getComputedTransform());
+      expect.soft(bounds.x).toBeGreaterThanOrEqual(0);
+      expect.soft(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+      expect.soft(bounds.y).toBeGreaterThanOrEqual(0);
+      expect.soft(bounds.y + bounds.height).toBeLessThanOrEqual(height);
+      return [label.style.text];
+    }).sort();
+  };
+  try {
+    expect.soft(drawUnits([0, 100])).toEqual(right ? [...units].sort() : units.slice(0, 1));
+    expect.soft(drawUnits([49, 100])).toEqual(visible);
+    expect(drawUnits([0, 100])).toEqual(right ? [...units].sort() : units.slice(0, 1));
+  } finally { chart.dispose(); }
+});
+
 /** The style of the group text the helper series draws for run `index` in a 28px-row grid whose plot starts at `plotX`. */
 const textStyle = (option: Built, index: number, plotX: number, rows = 1) => {
   const series = groupLabels(option).series;

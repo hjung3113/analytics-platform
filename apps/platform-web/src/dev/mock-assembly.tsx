@@ -17,6 +17,7 @@ import { logMyWorkMock } from '@ap/menu-log-my-work/mock';
 import { topviewMock } from '@ap/menu-topview/mock';
 import { topviewStudioMock } from '@ap/menu-topview-studio/mock';
 import { configurationMock } from '@ap/menu-configuration/mock';
+import { waferRunsMock } from '@ap/menu-wafer-runs/mock';
 // </gen:menu-mock-imports>
 // Mock actions and write samples of generated menus (ADR-0054) — written by `pnpm gen:menu`.
 // <gen:menu-mock-action-imports>
@@ -26,6 +27,7 @@ import { improvementItemsActionsMock, improvementItemsWriteSamples } from '@ap/m
 import { logModelsActionsMock, logModelsWriteSamples } from '@ap/menu-log-models/mock';
 import { logRulesActionsMock, logRulesWriteSamples } from '@ap/menu-log-rules/mock';
 import { topviewStudioActionsMock, topviewStudioWriteSamples } from '@ap/menu-topview-studio/mock';
+import { waferRunsActionsMock, waferRunsWriteSamples } from '@ap/menu-wafer-runs/mock';
 // </gen:menu-mock-action-imports>
 // Audit seeds of menu-owned destinations (ADR-0048) — hand-wired, outside the generator's import region.
 import { metricsAuditEvents } from '@ap/menu-metrics/mock';
@@ -69,6 +71,7 @@ export const MOCK_ENDPOINTS: readonly AnyMockEndpoint[] = [
   ...topviewMock,
   ...topviewStudioMock,
   ...configurationMock,
+  ...waferRunsMock,
   // </gen:menu-mock-spreads>
 ];
 
@@ -88,6 +91,7 @@ export const MOCK_ACTIONS: readonly AnyMockAction[] = [
   ...logModelsActionsMock,
   ...logRulesActionsMock,
   ...topviewStudioActionsMock,
+  ...waferRunsActionsMock,
   // </gen:menu-mock-action-spreads>
 ];
 
@@ -103,6 +107,7 @@ export const MOCK_WRITE_SAMPLES: readonly Readonly<Record<string, () => Record<s
   logModelsWriteSamples,
   logRulesWriteSamples,
   topviewStudioWriteSamples,
+  waferRunsWriteSamples,
   // </gen:menu-mock-sample-entries>
 ];
 
@@ -191,6 +196,9 @@ function configurationLendingDenialEnabled() {
   try { return localStorage.getItem('platform:test:configuration-lending-denial') === '1'; }
   catch { return false; /* The optional fixture is unavailable if browser storage is blocked. */ }
 }
+
+/** The Host starts this assembly with the mock-only sample menus (`startupDeclarations`), which only this assembly serves. */
+createAssembly.includesMockOnlyMenus = true;
 
 createAssembly.configureDeclarations = input => {
   if (!configurationLendingDenialEnabled()) return input;

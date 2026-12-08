@@ -33,14 +33,21 @@ import type {
   UploadFileProfile,
   UsageSummary,
 } from '@ap/contracts';
-import { clientCorrelationId, isRecord, dataFileExtension, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
+import { clientCorrelationId, isRecord, isUuid, dataFileExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
 import type { SessionStore } from './session/session.js';
 import { abortError, type Transport } from './calls/transport.js';
 
 const PLATFORM = '/api/v1/platform';
+/**
+ * Where the browser reaches the feature API routes, `GET /attachments/:id/download` among them: the edge strips this prefix
+ * (ADR-0071; `ops/platform-api/edge/nginx.conf`, the dev proxy `apps/platform-web/scripts/real-dev-proxy.ts`).
+ */
+const FEATURE_EDGE = '/api/features';
 
 export type AdapterConfig = {
+  /** Origin prefix of every request, the transport's (`''` is the same origin): a download href the browser follows starts with it too. */
+  base: string;
   transport: Transport;
   store: SessionStore;
   timeoutMs: number;
@@ -136,6 +143,9 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
     deleteNotice: (input, signal) =>
       actionCall(context, { method: 'POST', path: `${PLATFORM}/notices/delete`, body: input }, noticeAction('notice.delete', input), signal) as Promise<ActionResponse<{ id: string }>>,
 
+    // A link the browser follows with its own session cookie; the server judges and audits each download (contract §1).
+    fileDownloadHref: (fileId) => (typeof fileId === 'string' && isUuid(fileId) ? `${config.base}${FEATURE_EDGE}/attachments/${encodeURIComponent(fileId)}/download` : null),
+
     // Multipart (the transport writes the boundary), CSRF, and the key as header only.
     async uploadFile(input, signal) {
       const profile = input.profile === 'data-file' ? 'data-file' : 'default';
@@ -190,9 +200,11 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
   };
 }
 
-/** Client deadlines scale with the profile's body cap. The server still limits receipt of the body to 30 s. */
+/**
+ * Client deadline of a default-profile upload. The server still limits receipt of the body to 30 s. A `data-file` upload
+ * waits the contract's `DATA_FILE_UPLOAD_TIMEOUT_MS`, the number the server's body budget for that route derives from.
+ */
 const UPLOAD_TIMEOUT_MS = 120_000;
-const DATA_FILE_UPLOAD_TIMEOUT_MS = 2 * UPLOAD_TIMEOUT_MS;
 
 function invalidUpload(code: 'too_large' | 'unsupported_type'): ActionResponse<UploadedFile> {
   return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code }], replayed: false, correlationId: clientCorrelationId() };

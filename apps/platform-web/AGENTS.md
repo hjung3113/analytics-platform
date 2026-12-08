@@ -2,6 +2,17 @@
 
 The app assembles the platform packages (dev and tests inject the mock adapter). Menu screens live in [`menus/*/*`](../../menus/AGENTS.md) and [`platform/*`](../../platform/AGENTS.md) packages; the app only assembles (root `AGENTS.md`).
 
+## Invariants
+
+- **APP-01** · `apps/platform-web/src/__tests__/declarations/messages.test.ts` · Discover and validate the exported runtime dictionaries of registered menu and platform packages so a missing translation cannot escape through a module name · check: `apps/platform-web/src/__tests__/declarations/messages.test.ts`
+- **APP-02** · `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts` · Declare any response-specific equipment ID fields and check those IDs against the Scope master in a successful sample · check: `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts`
+- **APP-03** · `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts` · Require an answered sample for every Scope-bound endpoint and name the menu and endpoint when the default and applied samples are refused · check: `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts`
+- **APP-04** · `apps/platform-web/src/__tests__/declarations/required-context.test.tsx` · An auto-querying screen sends no request with required Context missing and sends the request on the same screen with that Context present · check: `apps/platform-web/src/__tests__/declarations/required-context.test.tsx`
+- **APP-05** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx` · Classify generic load failures by SDK state semantics, compare error titles within the same status region, and flag identical normalized visible text across all three forced outcomes of a read on a screen. Flag a Retry action in a `too_large` or `forbidden` notice as a generic error because retrying cannot change either answer. Allow retry or refresh for `empty` because data may arrive · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`
+- **APP-06** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx` · Compare settled control and forced mounts in the same query generation, including reads that start after the first refusal · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`
+- **APP-07** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.known-failures.ts` · Validate both lists and allow only removals relative to the PR base. Allow initial-introduction comparison only when the base has neither the cutoff file nor the list file. Reject a base that has the cutoff file and lacks the list file. Admit the approved baseline additions when the base has the initial list but predates the cutoff. Keep reclassified Model Items failures under their original cutoff identities · check: `node .github/scripts/check-endpoint-outcome-failures.mjs origin/main`
+- **APP-08** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx` · Exercise all outcomes for every registration that answers in a control or forced mount, retaining the setup that reached dependent reads, and declare a reason for each unreached registration · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`
+
 ## Rules
 
 - Write menu screens by [README "페이지 작성 가이드"](README.md#페이지-작성-가이드-consumer-규칙), the source. Summary: top-level `PlatformPage`; menu data via `useMenuQuery(endpoint, params)` + `QueryView` (only the operations console's Kernel store queries use `usePlatformQuery`, ADR-0019); navigation via `linkTo()`; page state only through registered `pageKeys`.
@@ -48,7 +59,8 @@ A new business system (space) needs these app edits beyond its menu packages (`m
 3. A space with `feedbackTracking: true` (a Managed System of the feature server):
    - run `pnpm gen:platform-systems` and commit `platform-systems.json` (`src/__tests__/space-systems/platform-systems.test.ts` reports it stale);
    - add its row to `src/dev/mock-space-systems.ts` with a new synthetic v4 uuid (`src/__tests__/space-systems/feature-systems.test.ts` names the missing space).
-4. `src/__tests__/assembly/workspace-assembly.test.tsx` «registers … the decided group order» pins the whole `GROUPS` and `SPACES` order on purpose (the owner decides the composition): update both lists in the same change.
+4. A space none of whose menus sets `requiresScope: true` declares `scopePresentation: 'hidden'`; otherwise each of its pages without a sidebar list-scope control falls back to the title-row «Scope 선택» chip, which changes nothing there (#3764). A menu's own list-scope control still draws under `hidden` (#1251). `src/__tests__/query/server-conformance.test.ts` «every space with no Scope-requiring menu hides the Scope selector».
+5. `src/__tests__/assembly/workspace-assembly.test.tsx` «registers … the decided group order» pins the whole `GROUPS` and `SPACES` order on purpose (the owner decides the composition): update both lists in the same change.
 
 ## Verification
 

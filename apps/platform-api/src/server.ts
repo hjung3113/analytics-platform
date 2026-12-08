@@ -28,6 +28,7 @@ import { buildEntityLinkProviders } from './entity-link-providers.js';
 import { registerHttpErrorHandler } from './lib/http-error-handler.js';
 import { toJobLog } from './lib/job-log.js';
 import { reqLogSerializer } from './lib/logger.js';
+import { installRequestBodyTimeout } from './lib/request-body-timeout.js';
 import { createRateLimitActorCache } from './lib/rate-limit-actor-cache.js';
 import {
   createPgRateLimitStore,
@@ -167,6 +168,7 @@ import {
   permissionsRoutes,
 } from './modules/permissions/index.js';
 import {
+  DATA_FILE_BODY_TIMEOUT_MS,
   PLATFORM_PORT_PREFIX,
   platformFilesRoutes,
   platformPortRoutes,
@@ -328,6 +330,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   }
   const workspaceId = config.WORKSPACE_ID;
 
+  const requestTimeout = Math.max(config.HTTP_REQUEST_TIMEOUT_MS, DATA_FILE_BODY_TIMEOUT_MS);
   const app = Fastify({
     ...(opts.logger
       ? { loggerInstance: opts.logger }
@@ -354,8 +357,15 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
             serializers: { req: reqLogSerializer },
           },
         }),
-    // #1266 b3: bound the time a client may take to send a full request.
-    requestTimeout: config.HTTP_REQUEST_TIMEOUT_MS,
+    // #1266 b3: bound the time a client may take to send a full request. Node's limit is one per server, so it is the
+    // longest route budget (the data-file upload, #3807) and only a backstop: installRequestBodyTimeout below bounds each
+    // body to HTTP_REQUEST_TIMEOUT_MS unless its route declares a longer budget.
+    requestTimeout,
+    // Node derives its headersTimeout default (min(60 s, requestTimeout)) when the server is created, before Fastify sets
+    // requestTimeout. Before #3807 the 30 s requestTimeout bounded the headers too, so pin them to HTTP_REQUEST_TIMEOUT_MS
+    // rather than let them grow with the backstop; requestTimeout is passed here too because Node refuses a
+    // headersTimeout above the requestTimeout it is created with.
+    http: { requestTimeout, headersTimeout: config.HTTP_REQUEST_TIMEOUT_MS },
     disableRequestLogging: config.NODE_ENV === 'test',
     // F-009 + Review HTTP-H-2: `trustProxy: true` is too permissive — it
     // trusts the entire X-Forwarded-For chain, so any client can spoof
@@ -376,6 +386,8 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   app.addHook('onSend', async (req, reply) => {
     reply.header('X-Correlation-Id', req.id);
   });
+  // #3807 (rq12 Q49): every request body within HTTP_REQUEST_TIMEOUT_MS, the data-file route within its own budget.
+  installRequestBodyTimeout(app as unknown as FastifyInstance, { defaultMs: config.HTTP_REQUEST_TIMEOUT_MS });
   // ADR-0116: the request's auth-context holder must exist before any other hook runs.
   installAuthStore(app as unknown as FastifyInstance);
 
@@ -1385,6 +1397,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     db: dbHandle.db,
     idempotencyService,
     vocReadService,
+    ...(config.OIDC_CLIENT_SECRET ? { previewSigningKey: config.OIDC_CLIENT_SECRET } : {}),
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
     parents: [roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader],

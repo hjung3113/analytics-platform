@@ -4,6 +4,7 @@ export {
   DATA_FILE_EXTENSIONS,
   DATA_FILE_MIME_TYPES,
   DATA_FILE_SNIFF_BYTES,
+  DATA_FILE_UPLOAD_TIMEOUT_MS,
   dataFileContentMismatch,
   dataFileExtension,
   PEOPLE_LOOKUP_MAX,

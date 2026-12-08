@@ -30,6 +30,27 @@ export class ApiError extends Error {
   }
 }
 
+export function isRateLimited(error: unknown): error is ApiError & { status: 429 } {
+  return error instanceof ApiError && error.status === 429;
+}
+
+export function parseRetryAfter(value: string | null): number | undefined {
+  const trimmed = value?.trim() ?? '';
+  if (trimmed.length === 0) return undefined;
+
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds);
+
+  const retryAt = Date.parse(trimmed);
+  if (!Number.isFinite(retryAt)) return undefined;
+  return Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+}
+
+export function retryAfterSeconds(error: ApiError): number | undefined {
+  const wait = error.retryAfterSeconds ?? error.detail?.retry_after_seconds;
+  return typeof wait === 'number' && Number.isFinite(wait) && wait >= 0 ? wait : undefined;
+}
+
 export function isPermissionDenied(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&

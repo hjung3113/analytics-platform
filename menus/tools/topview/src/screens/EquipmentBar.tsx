@@ -40,7 +40,7 @@ export function useEquipmentOptions() {
   const state: OptionsState | null = response === null || retrying ? null
     : response.outcome === 'ok' && Array.isArray(response.data?.options) ? { kind: 'ready', options: response.data.options }
     : { kind: 'message', message: response.outcome === 'empty' ? '등록된 설비가 없습니다' : response.outcome === 'forbidden' ? '설비 목록 접근 권한이 필요합니다' : FAILED };
-  return { state, refreshing: query.status === 'refreshing' && state?.kind === 'ready', failed: state?.kind === 'message' && state.message === FAILED, retry: query.refetch };
+  return { query, state, refreshing: query.status === 'refreshing' && state?.kind === 'ready', failed: state?.kind === 'message' && state.message === FAILED, retry: query.refetch };
 }
 
 export function EquipmentBar({ props, state, refreshing, retry }: { props: HostProps; state: OptionsState | null; refreshing: boolean; retry: () => void }) {

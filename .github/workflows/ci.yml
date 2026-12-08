@@ -134,6 +134,12 @@ jobs:
       - run: |
           node .github/scripts/check-fo-adr-citations.mjs --self-test
           node .github/scripts/check-fo-adr-citations.mjs
+      # #3770: docs-only PRs skip the full install and still need the Markdown parser for menu spec checks.
+      - run: pnpm install --frozen-lockfile --filter @ap/menu-spec
+      # #3768: run the format checker's self-test and check every menu spec, including on docs-only PRs.
+      - run: |
+          node tooling/menu-spec/menu-spec-status.mjs --self-test
+          node tooling/menu-spec/menu-spec-status.mjs --all
       # #1207 (ADR-0131): the ap-sdk-consumer skill names only exported, menu-importable pieces; every PR, because a PR that only edits .agents/ skips the static steps; node builtins only, before install.
       - run: |
           node .github/scripts/check-sdk-skill-names.mjs --self-test
@@ -143,6 +149,8 @@ jobs:
         run: |
           node .github/scripts/check-test-location.mjs --self-test
           node .github/scripts/check-test-location.mjs --base "$FEATURE_LINT_BASE"
+          node .github/scripts/check-endpoint-outcome-failures.mjs --self-test
+          node .github/scripts/check-endpoint-outcome-failures.mjs "$FEATURE_LINT_BASE"
       # Fragments are Markdown, so validate even on docs-only PRs; no install or build needed.
       - run: |
           node tooling/sdk/sdk-changelog.mjs --self-test
@@ -181,6 +189,8 @@ jobs:
           node --test apps/platform-e2e/tests-kit/*.test.mjs
           # #2181: the quality report's finders (unit test only; the report itself, jscpd included, stays out of PR CI).
           node --test tooling/scripts/quality-report.test.mjs
+          # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
+          node --test tooling/scripts/show-and-pick.test.mjs
           # #3747: fix hotspots for review tiers (unit test only; the lead regenerates the file at slice close).
           node --test tooling/scripts/hotspots.test.mjs
       - run: pnpm lint

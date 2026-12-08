@@ -17,6 +17,10 @@ describe('mapItemErrors', () => {
     expect(mapItemErrors([{ path: ['evidence', '7', 'note'], code: 'too_long' }], KNOWN, 2)['form']).toContain('근거');
     expect(mapItemErrors([{ path: ['id'], code: 'archived' }], KNOWN, 0)).toEqual({ form: 'Item: 보관된 Item은 바꿀 수 없습니다.' });
   });
+  it.each([['sourceRef', 'attachment_not_on_item'], ['contentHash', 'hash_mismatch']])('puts a file that left the Item (%s %s) on its row, in both languages (#3808 f2)', (field, code) => {
+    expect(mapItemErrors([{ path: ['evidence', '1', field], code }], KNOWN, 2)).toEqual({ 'evidence.1': '이 파일은 Item에 더 이상 없습니다. 이 근거 행을 지워야 발행할 수 있습니다.' });
+    expect(mapItemErrors([{ path: ['evidence', '1', field], code }], KNOWN, 2, 'en')).toEqual({ 'evidence.1': 'This file is no longer on the Item. Remove this evidence row to publish.' });
+  });
   it('keeps the first message per control', () => {
     expect(mapItemErrors([{ path: ['title'], code: 'required' }, { path: ['title'], code: 'too_long' }], KNOWN, 0)).toEqual({ title: '필수 항목입니다.' });
   });
@@ -39,7 +43,7 @@ describe('validateForm', () => {
     expect(validateForm(form(), 'revise')['changeNote']).toBeDefined();
   });
   it('checks each evidence row and ignores evidence in derive', () => {
-    const rows = [{ sourceKind: 'spec' as const, sourceOwner: '', sourceRef: 'r', sourceVersion: '', contentHash: '', locator: '', note: '' }];
+    const rows = [{ sourceKind: 'spec' as const, sourceOwner: '', sourceRef: 'r', sourceVersion: '', contentHash: '', locator: '', note: '', file: null }];
     expect(validateForm(form({ evidence: rows }), 'create')['evidence.0.sourceOwner']).toBeDefined();
     expect(validateForm(form({ evidence: rows }), 'derive')).toEqual({});
   });

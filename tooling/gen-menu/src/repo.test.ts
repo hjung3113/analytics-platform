@@ -5,11 +5,12 @@ import { renderFiles, type MenuInputs } from './templates.ts';
 import { repoRoot } from './fixture.ts';
 import { checkAppMarkers } from './generate.ts';
 import { checkCodeowners, checkMenuVersions, checkGroups, checkMarkers, checkNoProbe, checkUniqueness, checkWiring, loadShape } from './repo-invariants.ts';
+import { CODEOWNERS } from './codeowners.ts';
 
 /**
  * Extensible wiring locks read from the real repo: whatever the current union, groups and
- * packages are, they must be wired completely. During the probe the temporary gen-probe folder
- * is excluded from CODEOWNERS and the probe-name check is skipped (GEN_MENU_PROBE=1).
+ * packages are, they must be wired completely. During the probe only the probe-name check
+ * is skipped here (GEN_MENU_PROBE=1).
  */
 describe('committed wiring locks (real repo, read-only)', () => {
   const shape = loadShape(repoRoot());
@@ -40,9 +41,8 @@ describe('committed wiring locks (real repo, read-only)', () => {
 
   it('covers every menu group in CODEOWNERS and references existing menu folders', () => {
     const root = repoRoot();
-    const folders = process.env.GEN_MENU_PROBE === '1' ? shape.folders.filter(f => f.split('/').at(-1) !== 'gen-probe') : shape.folders;
     const systems = readdirSync(join(root, 'menus'), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
-    expect(() => checkCodeowners(folders, readFileSync(join(root, '.github/CODEOWNERS'), 'utf8'), systems)).not.toThrow();
+    expect(() => checkCodeowners(shape.folders, readFileSync(join(root, CODEOWNERS), 'utf8'), systems)).not.toThrow();
   });
 
   it('wires every menu dependency to import+spread and every styles.css to the style markers', () => {

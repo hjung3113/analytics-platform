@@ -544,6 +544,19 @@ describe('FIX2 review regressions', () => {
   });
 
   it.each([
+    ['eqv.layoutRevisions', 'Revision 이력'],
+    ['eqv.templates', 'EV Templates'],
+  ])('shows the SDK empty outcome for %s', async (endpoint, label) => {
+    const query = server.query;
+    vi.spyOn(server, 'query').mockImplementation(req => req.endpoint === endpoint
+      ? Promise.resolve({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'empty-fixture' })
+      : query(req));
+    await mount('both');
+    const section = within(screen.getByRole('region', { name: label }));
+    expect(await section.findByText('조건에 맞는 결과가 없습니다')).toBeTruthy();
+  });
+
+  it.each([
     ['eqv.layoutRevisions', 'Revision 이력', '게시된 Revision이 없습니다'],
     ['eqv.templates', 'EV Templates', '승격된 EV Template이 없습니다'],
   ])('%s distinguishes pending, failed, retrying and successful empty reads', async (endpoint, label, emptyText) => {

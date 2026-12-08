@@ -83,7 +83,8 @@ describe('/me retry (R2)', () => {
     );
     const error = await fetchMeViaClient().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MeRequestError);
-    expect(error).toMatchObject({ status: 429, retryAfter: '3' });
+    expect(error).toMatchObject({ status: 429, retryAfterSeconds: 3 });
+    expect(error).not.toHaveProperty('retryAfter');
     const { retry, retryDelay } = meBridgeQueryOptions();
     expect(retry(0, error)).toBe(true);
     expect(retry(2, error)).toBe(false);

@@ -128,3 +128,17 @@ describe('lifecycle.validation_issue.files_attached', () => {
     }
   });
 });
+
+// #3807 h: the admin file delete audit names the file and its deletion event by id only: never the reason or the name.
+describe('lifecycle.validation_issue.file_deleted', () => {
+  const schema = AUDIT_EVENT_DETAIL_SCHEMAS['lifecycle.validation_issue.file_deleted'];
+
+  it('accepts the file and event ids and nothing else', () => {
+    expect(schema.safeParse({ attachmentId: ID, eventId: ID }).success).toBe(true);
+    expect(schema.safeParse({ attachmentId: ID }).success).toBe(false);
+    expect(schema.safeParse({ attachmentId: 'not-a-uuid', eventId: ID }).success).toBe(false);
+    for (const field of ['reason', 'fileName', 'filename', 'name']) {
+      expect(schema.safeParse({ attachmentId: ID, eventId: ID, [field]: 'synthetic.log' }).success).toBe(false);
+    }
+  });
+});

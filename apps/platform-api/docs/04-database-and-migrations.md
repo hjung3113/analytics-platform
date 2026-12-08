@@ -891,7 +891,7 @@ a request can hold a connection or wait for one. Operator pools (`seed`, migrati
 | `DB_STATEMENT_TIMEOUT_MS` | 15000 | Session `statement_timeout` (SQLSTATE `57014`) |
 | `DB_LOCK_TIMEOUT_MS` | 5000 | Session `lock_timeout` (`55P03`) |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | 30000 | Session `idle_in_transaction_session_timeout` (`25P03`) |
-| `HTTP_REQUEST_TIMEOUT_MS` | 30000 | Fastify `requestTimeout` (time to receive a complete request) |
+| `HTTP_REQUEST_TIMEOUT_MS` | 30000 | Time to receive the headers (`headersTimeout`) and then the body of a request (`lib/request-body-timeout.ts`); the data-file upload route has its own 225 s body budget (#3807) and Fastify `requestTimeout` is the larger of the two |
 
 - The session timeouts are pg client options on the pool, so the self-approval pool (`server.ts`, built from
   `dbHandle.pool.options`) inherits them; it overrides only `max` and the acquire timeout.
@@ -984,6 +984,10 @@ Adds `intake_profile text NOT NULL DEFAULT 'default'` to `voc.voc_attachments` w
 ## 지식 Item files (#3808 f, migration 0159)
 
 Migration `0159_knowledge_item_attachments.sql` adds the parent kind `knowledge_item` to `voc_attachments_parent_kind_check` (a `parent_id`, `voc_id` / `comment_id` NULL, like `validation_issue`), the evidence pointer kind `attachment` to `knowledge.item_revision_evidence_source_kind_check`, and `knowledge.item_attachment_event`, the attach record of a 지식 Item file: `id`, `workspace_id` → `core.workspaces`, `item_id` with composite FK `(workspace_id, item_id)` → `knowledge_item(workspace_id, id)` `ON DELETE RESTRICT`, `attachment_id` → `voc.voc_attachments(id)`, `action` CHECK in (`attached`), `actor_id` → `core.actors`, `created_at` default `clock_timestamp()`; unique `(attachment_id, action)` and page index `(workspace_id, item_id, created_at, id)`. Insert-only like `knowledge.item_comment` (0155): SELECT + INSERT for `platform_app`, ALL for `platform_migrate`. No `deleted` arm (deleting an Item file is not built; a later need adds it with its own migration). No existing role or grant changes. Contract: [api/log-knowledge.md](../../../docs/architecture/platform-api/api/log-knowledge.md#item-files-3808-f).
+
+## Attachment erase (#3807 h, migration 0161)
+
+Migration `0161_attachment_erase.sql` adds `erase_requested_at` and `bytes_erased_at` (`timestamptz`, nullable) to `voc.voc_attachments` with the partial index `voc_attachments_erase_idx` (rows whose bytes still wait for the purge) and the check `voc_attachments_erase_check`: an erase request needs `archived_at`, and `bytes_erased_at` needs an erase request. The admin file delete of a validation issue sets the request with `archived_at` (Attachments `eraseLinkedAttachment`); the hourly `core.attachments_purge` deletes the object and sets `bytes_erased_at`, keeping the row that the `deleted` event and comment citations reference by FK. Existing rows read NULL (nothing to erase). Additive: no grant change (`platform_app` keeps its table-level UPDATE). Contract: [api/attachments.md](../../../docs/architecture/platform-api/api/attachments.md).
 
 ## usageNextScreens from-menu index (#605, migration 0095)
 

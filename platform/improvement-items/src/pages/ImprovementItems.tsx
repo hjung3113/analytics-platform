@@ -1,4 +1,4 @@
-import { IMPROVEMENT_ITEMS_MESSAGES } from '../messages';
+import { IMPROVEMENT_ITEMS_MESSAGES, useCopy } from '../messages';
 import { useI18n, PlatformLink, useMenuFetch, usePlatform } from '@ap/kernel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
@@ -8,7 +8,6 @@ import { Button, InfoTip, Input, SearchInput, Tabs, TabsContent, TabsList, TabsT
 import { MANAGE_PERMISSION, SORT_IDS, filterSpecs, itemsEndpoint, type ItemRow, type Origin } from '../endpoints';
 import { filtersForView, formatTarget, type View } from '../model';
 import { parseOriginPage, snapshotOrigin } from '../origin';
-import { useCopy } from '../copy';
 import { CreateDrawer } from './CreateDrawer';
 import { ItemStatus } from './parts';
 import { QuestReference } from './QuestReference';

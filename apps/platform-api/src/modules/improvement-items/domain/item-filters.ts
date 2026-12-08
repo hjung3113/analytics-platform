@@ -5,7 +5,7 @@
 import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-filters.js';
 
 export const ITEM_STATUSES = ['open', 'in_progress', 'done', 'verified', 'dropped'] as const;
-/** The Korean display names of `ITEM_STATUSES` (GLOSSARY; the screen shows the same words, `platform/improvement-items/src/copy.ts`). */
+/** The Korean display names of `ITEM_STATUSES` (GLOSSARY; the screen shows the same words, `platform/improvement-items/src/messages.ts`). */
 export const IMPROVEMENT_STATUS_LABELS: Readonly<Record<string, string>> = {
   open: '문제 기록',
   in_progress: '조치 중',

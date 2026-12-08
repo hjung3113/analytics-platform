@@ -570,6 +570,65 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     }
   });
 
+  function mountRowLabels() {
+    const labels = new Map([['first', '2 · 50%'], ['empty', 'Unmeasured'], ['folded', 'Folded']]);
+    return mount({
+      orientation: 'horizontal', reaggregation: 'sum',
+      series: [{ ...itemAt(series, 0), points: [['first', 2], ['empty', null], ['no label', 1], ['folded', 1]] }],
+      categoryTopN: { count: 3, sortBy: 'original' },
+      horizontal: { hideEmptyCategories: true, rowLabels: { name: 'Runs and share', text: x => labels.get(x) } },
+    });
+  }
+
+  it('adds a named accessible-table column and keeps the chart-hidden row in it', async () => {
+    await mountRowLabels();
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const table = within(screen.getByRole('table'));
+    expect(table.getByRole('columnheader', { name: 'Runs and share' })).toBeVisible();
+    expect(table.getByRole('cell', { name: '2 · 50%' })).toBeVisible();
+    expect(table.getByRole('cell', { name: 'Unmeasured' })).toBeVisible();
+    expect(table.queryByRole('cell', { name: 'Folded' })).toBeNull();
+  });
+
+  it('exports label text and an empty cell for rows without a label', async () => {
+    await mountRowLabels();
+    fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One', 'Runs and share'], [
+      ['first', 2, '2 · 50%'], ['empty', '', 'Unmeasured'], ['no label', 1, ''], ['기타 (1개 범주 묶음)', 1, ''],
+    ]);
+  });
+
+  it('draws labels only for retained plot rows after Top N and empty-row hiding', async () => {
+    await mountRowLabels();
+    const option = plot.option as { series: { data: { value?: unknown; label?: { formatter?: () => string } }[] }[] };
+    const labels = option.series.flatMap(({ data }) => data.flatMap(point => point?.label?.formatter ? [[point.value, point.label.formatter()]] : []));
+    expect(labels).toEqual([[[2, 'first'], '2 · 50%']]);
+  });
+
+  it.each(['axis', 'item'] as const)('appends an escaped row label to the %s tooltip', async tooltipMode => {
+    await mount({
+      orientation: 'horizontal', tooltipMode,
+      horizontal: { rowLabels: { name: 'Runs <share>', text: () => '2 & 50%' } },
+    });
+    const { formatter } = plot.option.tooltip as { formatter: (point: { seriesId: string; dataIndex: number }) => string };
+    expect(formatter({ seriesId: 'one', dataIndex: 0 })).toContain('<br/>Runs &lt;share&gt;: 2 &amp; 50%');
+  });
+
+  it.each(['total', 'both'] as const)('keeps stacked %s labels ahead of row labels and warns', async valueLabels => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const text = vi.fn(() => '2 · 50%');
+      await mount({ orientation: 'horizontal', stackMode: 'stack', reaggregation: 'sum', horizontal: { valueLabels, rowLabels: { name: 'Runs and share', text } } });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('takes precedence over horizontal.rowLabels'));
+      expect(text).not.toHaveBeenCalled();
+      const option = plot.option as { series: { data: { label?: { formatter?: unknown } }[] }[] };
+      expect(option.series.flatMap(({ data }) => data.map(point => point?.label?.formatter))).toContain('5');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('updates the localized hidden count when the last plotted row disappears or returns', async () => {
     const language = localStorage.getItem('platform:lang');
     localStorage.setItem('platform:lang', 'en');

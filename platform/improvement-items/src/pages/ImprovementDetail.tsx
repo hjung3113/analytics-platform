@@ -1,11 +1,10 @@
 import { formatFeedTime, formatText, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
-import { IMPROVEMENT_ITEMS_MESSAGES } from '../messages';
+import { IMPROVEMENT_ITEMS_MESSAGES, useCopy } from '../messages';
 import { useState } from 'react';
 import type { Text } from '@ap/contracts';
 import { PlatformPage, QueryView, ReturnLink } from '@ap/components';
 import { Button } from '@ap/ui';
 import { MANAGE_PERMISSION, detailEndpoint, eventsEndpoint, itemsEndpoint, type ItemRow, type Target } from '../endpoints';
-import { useCopy } from '../copy';
 import { formatTarget } from '../model';
 import { OriginSummary } from './OriginSummary';
 import { ItemStatus, Section } from './parts';

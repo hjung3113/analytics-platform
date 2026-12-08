@@ -520,3 +520,97 @@ describe.skipIf(!runIntegration)('attachment purge/link serialization (#1171)', 
     expect(stored.has(fresh.key)).toBe(true);
   });
 });
+
+// #3807 h: an admin-deleted file (`erase_requested_at`, written with `archived_at` by the Attachments barrel
+// `eraseLinkedAttachment` in the deleting module's transaction) loses its object but keeps its row, which the
+// deletion tombstone and comment citations point at. Nothing else that is archived, linked or of another kind is erased.
+describe.skipIf(!runIntegration)('core.attachments_purge erase pass (#3807 h)', () => {
+  const prefix = `it-3807h-erase-${randomUUID()}/`;
+  let handle: DbHandle;
+  let actor = '';
+
+  beforeAll(async () => {
+    handle = createDb(APP_URL);
+    const res = await handle.pool.query<{ id: string }>(
+      `select id from core.actors where external_id = 'system' and workspace_id = $1`,
+      [WORKSPACE_ID],
+    );
+    actor = res.rows[0]?.id ?? '';
+    expect(actor).toBeTruthy();
+  });
+
+  afterAll(async () => {
+    await handle?.pool.query('delete from voc.voc_attachments where storage_key like $1', [`${prefix}%`]);
+    await handle?.close();
+  });
+
+  type Fixture = { parentKind: 'validation_issue' | 'validation_round' | 'knowledge_item' | null; archived: boolean; erase: boolean };
+  /** A row in the given state, created now (the erase pass has no age rule). */
+  async function row(name: string, f: Fixture): Promise<{ id: string; key: string }> {
+    const id = randomUUID();
+    const key = `${prefix}${name}`;
+    await handle.pool.query(
+      `insert into voc.voc_attachments
+         (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, parent_kind, parent_id, linked_at,
+          archived_at, archived_by_actor_id, erase_requested_at)
+       values ($1, 'test.log', 10, 'text/plain', $2, $3, $4::text, case when $4::text is null then null else gen_random_uuid() end,
+               case when $4::text is null then null else now() end,
+               case when $5 then now() end, case when $5 then $3::uuid end, case when $6 then now() end)`,
+      [id, key, actor, f.parentKind, f.archived, f.erase],
+    );
+    return { id, key };
+  }
+  const state = async (id: string) =>
+    (await handle.pool.query('select archived_at is not null as archived, erase_requested_at is not null as erase, bytes_erased_at is not null as erased from voc.voc_attachments where id = $1', [id])).rows;
+
+  it('deletes the object of an erase-requested row and keeps the row, marked erased', async () => {
+    const erased = await row('erased', { parentKind: 'validation_issue', archived: true, erase: true });
+    const storage = makeStubStorage();
+    const result = await purgeUnlinkedAttachments({ pool: handle.pool, storage });
+    expect(storage.deleted).toContain(erased.key);
+    expect(await state(erased.id)).toEqual([{ archived: true, erase: true, erased: true }]);
+    expect(result.erased_objects).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each<[string, Fixture]>([
+    ['an active linked issue file', { parentKind: 'validation_issue', archived: false, erase: false }],
+    ['an archived issue file without a deletion', { parentKind: 'validation_issue', archived: true, erase: false }],
+    ['an archived round file', { parentKind: 'validation_round', archived: true, erase: false }],
+    ['an archived 지식 Item file', { parentKind: 'knowledge_item', archived: true, erase: false }],
+    ['a fresh unlinked upload', { parentKind: null, archived: false, erase: false }],
+  ])('never touches %s', async (label, fixture) => {
+    const kept = await row(label, fixture);
+    const before = await state(kept.id);
+    const storage = makeStubStorage();
+    await purgeUnlinkedAttachments({ pool: handle.pool, storage });
+    expect(storage.deleted).not.toContain(kept.key);
+    expect(await state(kept.id)).toEqual(before);
+  });
+
+  it('keeps the request after a storage failure and finishes it on the next run, then never deletes again', async () => {
+    const erased = await row('retry', { parentKind: 'validation_issue', archived: true, erase: true });
+    const failing = makeStubStorage({
+      async delete(key) {
+        if (key === erased.key) throw new Error('synthetic storage outage');
+      },
+    });
+    const first = await purgeUnlinkedAttachments({ pool: handle.pool, storage: failing });
+    expect(first.storage_delete_failures).toBeGreaterThanOrEqual(1);
+    expect(await state(erased.id)).toEqual([{ archived: true, erase: true, erased: false }]);
+
+    const healthy = makeStubStorage();
+    await purgeUnlinkedAttachments({ pool: handle.pool, storage: healthy });
+    expect(healthy.deleted).toContain(erased.key);
+    expect(await state(erased.id)).toEqual([{ archived: true, erase: true, erased: true }]);
+
+    const again = makeStubStorage();
+    await purgeUnlinkedAttachments({ pool: handle.pool, storage: again });
+    expect(again.deleted).not.toContain(erased.key);
+  });
+
+  it('refuses an erase request on an active row and an erased mark without a request (DB check)', async () => {
+    await expect(row('active-erase', { parentKind: 'validation_issue', archived: false, erase: true })).rejects.toMatchObject({ code: '23514' });
+    const archived = await row('mark-only', { parentKind: 'validation_issue', archived: true, erase: false });
+    await expect(handle.pool.query('update voc.voc_attachments set bytes_erased_at = now() where id = $1', [archived.id])).rejects.toMatchObject({ code: '23514' });
+  });
+});

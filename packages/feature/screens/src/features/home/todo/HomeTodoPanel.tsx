@@ -8,12 +8,14 @@ import { notificationTarget } from '../InboxPanel';
 import { useAnswerableSurveysFirstPage } from '../../surveys/hooks/useSurveys';
 import { fetchNotifications, notificationsQueryKey } from '../../../lib/api/notifications';
 import { fetchNavCounts } from '../../../lib/api/nav';
+import { isRateLimited } from '../../../lib/api/types';
 import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../../../lib/api/permission-requests';
 import { fetchPermissionRequestsAllViaClient } from '../../../lib/api/permission-reads';
 import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePermissionRequest';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { permissionRequestStatusLabel } from '../../../lib/copy/enum-labels';
 import { HOME_TODO_COPY as COPY } from '../../../lib/copy/home-todo';
+import { readErrorMessage } from '../../../lib/copy/rate-limit';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
 import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
@@ -49,6 +51,7 @@ type Group = {
   id: string;
   title: string;
   state: 'pending' | 'error' | 'ready';
+  error: unknown;
   rows: Row[];
   moreTo: string | null;
 };
@@ -60,6 +63,7 @@ function useSurveyGroup(): Group {
   return {
     id: 'surveys',
     title: COPY.surveys,
+    error: query.error,
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: items.slice(0, MAX_ROWS).map((survey) => ({
       key: survey.survey_id,
@@ -104,6 +108,7 @@ function useVocGroup(): Group {
   return {
     id: 'vocs',
     title: COPY.vocs,
+    error: query.error,
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: query.data ? vocRows(query.data.items) : [],
     moreTo: query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null,
@@ -142,6 +147,7 @@ function usePermissionGroup(): Group {
   return {
     id: 'permission-requests',
     title: COPY.permissionRequests,
+    error: query.error,
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: query.data ? permissionRows(query.data.requests, Date.now()) : [],
     moreTo: PERMISSION_REQUESTS_ALL,
@@ -153,7 +159,7 @@ function TodoGroup({ group }: { group: Group }): React.ReactElement {
     <div className="min-w-0" data-testid={`home-todo-${group.id}`}>
       <h3 className="mb-2 text-xs font-semibold text-text-muted">{group.title}</h3>
       {group.state === 'error' ? (
-        <p className="text-sm text-text-muted">{COPY.loadError}</p>
+        <p className="text-sm text-text-muted">{readErrorMessage(group.error, COPY.loadError)}</p>
       ) : (
         <ul className="divide-y divide-border-subtle">
           {group.rows.map((row) => (
@@ -225,6 +231,7 @@ export function HomeTodoPanel({
       });
     }
   }
+  const triageRateLimited = canLinkTriage && isRateLimited(navCountsQuery.error);
   const triageCount = navCountsQuery.data?.counts['voc.tab.unassigned'];
   if (canLinkTriage && isVisibleCount(triageCount) && triageCount > 0) {
     queueCounts.push({
@@ -237,9 +244,9 @@ export function HomeTodoPanel({
   const permissionReviewReadFailed = permissionReviewApproved && reviewRequestsQuery.isError;
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
   const anyItems = queueCounts.length > 0 || groups.some((group) => group.rows.length > 0);
-  if (!anyItems && groups.some((group) => group.state === 'pending')) return null;
+  if (!anyItems && !triageRateLimited && groups.some((group) => group.state === 'pending')) return null;
   const shown = groups.filter((group) => group.rows.length > 0 || group.state === 'error' || (group.state === 'ready' && group.moreTo === NOTIFICATIONS_ALL));
-  if (shown.length === 0 && queueCounts.length === 0 && !permissionReviewReadFailed) return null;
+  if (shown.length === 0 && queueCounts.length === 0 && !permissionReviewReadFailed && !triageRateLimited) return null;
   return (
     <section
       aria-labelledby={headingId}
@@ -270,9 +277,14 @@ export function HomeTodoPanel({
           ))}
         </p>
       )}
+      {triageRateLimited && (
+        <p className="mb-3 text-sm text-text-muted">
+          {COPY.triageVocs} · {readErrorMessage(navCountsQuery.error, '')}
+        </p>
+      )}
       {permissionReviewReadFailed && (
         <p className="mb-3 text-sm text-text-muted" data-testid="home-todo-queue-counts-error">
-          {COPY.reviewPermissionRequestsLoadError}
+          {readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError)}
         </p>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">

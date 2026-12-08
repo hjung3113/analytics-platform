@@ -1,12 +1,16 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createRegistry, useDrill, usePlatform, type PlatformMenuEntry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, useDrill, useMenuQuery, usePlatform, type PlatformMenuEntry } from '@ap/kernel';
 import { PlatformPage } from '../PlatformPage';
 import { DrillLayout, ReturnLink } from '../DrillLayout';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
-import { groupId, menuPermissions, spaceId } from '@ap/contracts';
+import { defineEndpoint, groupId, menuPermissions, spaceId, type ApiResponse, type MenuQuery } from '@ap/contracts';
+import { AnalysisChartFrame } from '../../chart/AnalysisChartFrame';
+import { group, installResizeObserver } from '../../dock/__tests__/harness';
+import { QueryView } from '../../StateView';
+import { PanelWorkspace, type PanelWorkspaceProps } from '../../workspace/PanelWorkspace';
 
 const features = { export: false, savedView: false, annotate: false, compare: false };
 const keys = ['drillRoom', 'drillStgroup', 'drillLine', 'drillEquipment'] as const;
@@ -90,6 +94,32 @@ it('shows the rejection notice and the recovered body at depth zero', async () =
 });
 
 describe('DrillLayout (06 §12.7, ADR-0025)', () => {
+  it('names the selected drill path in order as the user enters levels and jumps back', () => {
+    function Page() {
+      const drill = useDrill();
+      return <DrillLayout>
+        <button type="button" onClick={() => drill.enter('drillRoom', 'ETCH')}>Enter process</button>
+        <button type="button" onClick={() => drill.enter('drillStgroup', 'A')}>Enter group</button>
+      </DrillLayout>;
+    }
+    const path = () => within(screen.getByRole('navigation', { name: '드릴 경로' }));
+    const expectPath = (names: string[]) => {
+      expect(path().getAllByRole('button').map(chip => chip.textContent)).toEqual(names);
+      expect(path().getByRole('button', { current: 'step' })).toHaveAccessibleName(names.at(-1));
+    };
+
+    mount('/mars/labeled?v=1', <Page />);
+    expect(screen.queryByRole('navigation', { name: '드릴 경로' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Enter process' }));
+    expectPath(['전체', '공정: 공정명 ETCH']);
+    fireEvent.click(screen.getByRole('button', { name: 'Enter group' }));
+    expectPath(['전체', '공정: 공정명 ETCH', 'StGroup: A']);
+    fireEvent.click(path().getByRole('button', { name: '공정: 공정명 ETCH' }));
+    expectPath(['전체', '공정: 공정명 ETCH']);
+    fireEvent.click(path().getByRole('button', { name: '전체' }));
+    expect(screen.queryByRole('navigation', { name: '드릴 경로' })).toBeNull();
+  });
+
   it('shows the display label in the path and for the checked sibling', async () => {
     mount('/mars/labeled?v=1&drillRoom=ETCH&drillStgroup=A', <DrillLayout siblings={siblings} />);
     expect(screen.getByRole('button', { name: '공정: 공정명 ETCH' })).toBeTruthy();
@@ -273,6 +303,100 @@ describe('DrillLayout keeps a body child across drill steps (06 §12.7, #912)', 
     expect((input as HTMLInputElement).value).toBe('남는다');
     expect(mounts).toBe(1);
   });
+
+  it('keeps the workspace and its shared panel mounted on drill down and back up', async () => {
+    const observer = installResizeObserver();
+    observer.resize(1200, 600);
+    function Notes() {
+      const [text, setText] = useState('');
+      return <input aria-label="Notes" value={text} onChange={event => setText(event.target.value)} />;
+    }
+    const label = { ko: '공유 패널', en: 'Shared panel' };
+    const panels: PanelWorkspaceProps['panels'] = [{ id: 'notes', title: label, primary: true, render: () => <Notes /> }];
+    const presets = [{ id: 'default', label, layout: group(['notes']) }];
+    function Page() {
+      const drill = useDrill();
+      return <DrillLayout>
+        <button type="button" onClick={() => drill.enter('drillStgroup', 'A')}>Enter group</button>
+        <PanelWorkspace panels={panels} presets={presets} initialPreset="default" initialMode="fit"
+          persistKey="drill" persistenceScope={`depth-${drill.depth}`} label={label} />
+      </DrillLayout>;
+    }
+
+    try {
+      const view = mount('/mars/source?v=1&drillRoom=PHOTO', <Page />);
+      const notes = await screen.findByRole('textbox', { name: 'Notes' });
+      const workspace = () => view.container.querySelector('[data-panel-workspace]');
+      const initialWorkspace = workspace();
+      expect(initialWorkspace).toContainElement(notes);
+      fireEvent.change(notes, { target: { value: 'Retain this note' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Enter group' }));
+      expect(screen.getByRole('button', { current: 'step' })).toHaveAccessibleName('StGroup: A');
+      expect(workspace()).toBe(initialWorkspace);
+      expect(screen.getByRole('textbox', { name: 'Notes' })).toBe(notes);
+
+      fireEvent.click(screen.getByRole('button', { name: '공정: PHOTO' }));
+      expect(screen.getByRole('button', { current: 'step' })).toHaveAccessibleName('공정: PHOTO');
+      expect(workspace()).toBe(initialWorkspace);
+      expect(screen.getByRole('textbox', { name: 'Notes' })).toBe(notes);
+      expect(notes).toHaveValue('Retain this note');
+    } finally {
+      cleanup();
+      observer.restore();
+    }
+  });
+});
+
+it('keeps the Chart Frame title on the shown drill result while the next level loads', async () => {
+  const endpoint = defineEndpoint<{ process: string; group: string | null }, string>({
+    id: 'fixture.drill-title', menuId: 'source', paramKeys: { process: true, group: true }, permission: 'platform:view',
+    requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+  });
+  const pending = new Map<string | null, (response: ApiResponse<string>) => void>();
+  const queryAdapter = testAdapter({
+    session: () => session,
+    menuQuery: ({ params }: MenuQuery) => new Promise<ApiResponse<string>>(resolve => {
+      pending.set((params as { group: string | null }).group, resolve);
+    }),
+  });
+  const reply = async (group: string | null, data: string) => {
+    await waitFor(() => expect(pending.has(group)).toBe(true));
+    await act(async () => {
+      pending.get(group)!({ outcome: 'ok', data, assessments: [], trust: null, correlationId: data });
+    });
+  };
+  function Page() {
+    const drill = useDrill();
+    const params = { process: drill.levels[0]?.value ?? '', group: drill.levels[1]?.value ?? null };
+    const query = useMenuQuery(endpoint, params, { keepPrevious: true });
+    const shown = query.resultParams;
+    const title = ['Trend', shown?.process, shown?.group].filter(Boolean).join(' › ');
+    return <DrillLayout>
+      <button type="button" onClick={() => drill.enter('drillStgroup', 'A')}>Enter group</button>
+      <QueryView query={query}>{data => <>
+        <AnalysisChartFrame chartId="drill-trend" title={title} unit="s" series={[]} xType="category" />
+        <p>{data}</p>
+      </>}</QueryView>
+    </DrillLayout>;
+  }
+
+  window.history.replaceState(null, '', '/mars/source?v=1&drillRoom=PHOTO');
+  render(<I18nProvider><PlatformProvider adapter={queryAdapter} registry={registry}><Page /></PlatformProvider></I18nProvider>);
+  await reply(null, 'Process result');
+  expect(await screen.findByRole('heading', { name: 'Trend › PHOTO' })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Enter group' }));
+  expect(await screen.findByRole('status', { name: '이전 선택의 결과 · 갱신 중' })).toBeVisible();
+  expect(screen.getByRole('button', { current: 'step' })).toHaveAccessibleName('StGroup: A');
+  expect(screen.getByRole('heading', { name: 'Trend › PHOTO' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Trend › PHOTO › A' })).toBeNull();
+  expect(screen.getByText('Process result')).toBeVisible();
+
+  await reply('A', 'Group result');
+  expect(await screen.findByRole('heading', { name: 'Trend › PHOTO › A' })).toBeVisible();
+  expect(screen.getByText('Group result')).toBeVisible();
+  expect(screen.queryByText('Process result')).toBeNull();
 });
 
 describe('ReturnLink (06 §22, ADR-0025)', () => {

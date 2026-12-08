@@ -1,3 +1,4 @@
+import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { apiPath } from '../../../../lib/api/path';
 import { resolveActors } from '../../../../lib/api/actors';
 import { apiRequest } from '../../../../lib/api/client';
@@ -40,11 +41,13 @@ export function FindingOwnerField({
   finding,
   canManage,
   actorsById,
+  actorsError,
   eligibleOwners,
 }: {
   finding: FindingDto;
   canManage: boolean;
   actorsById: Map<string, string>;
+  actorsError?: unknown;
   eligibleOwners: ReadonlyArray<{ id: string; name: string }>;
 }) {
   const [editing, setEditing] = React.useState(false);
@@ -74,7 +77,7 @@ export function FindingOwnerField({
   });
   const teamLabel = team.data?.teams?.[0]?.name ?? `${COPY.team} · ${shortId(teamId ?? '')}`;
   const label = finding.owner_actor_id
-    ? (actorsById.get(finding.owner_actor_id) ?? GLOSSARY.unknownUser)
+    ? (actorsById.get(finding.owner_actor_id) ?? readErrorMessage(actorsError, GLOSSARY.unknownUser))
     : teamId
       ? teamLabel
       : GLOSSARY.unassigned;
@@ -167,7 +170,7 @@ export function FindingOwnerField({
               ))}
               {finding.owner_actor_id && !actorsById.has(finding.owner_actor_id) && (
                 <SelectItem value={`actor:${finding.owner_actor_id}`}>
-                  {GLOSSARY.unknownUser}
+                  {label}
                 </SelectItem>
               )}
               {teamId && <SelectItem value={`team:${teamId}`}>{teamLabel}</SelectItem>}

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { GenMenuError } from './errors.ts';
 
@@ -50,8 +50,28 @@ const subdirs = (dir: string): string[] =>
     .filter(e => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.') && isDir(join(dir, e.name)))
     .map(e => e.name);
 
+/** A spec-only folder has exactly one entry, a real docs directory that is not itself a package (`package.json` or `.gen-menu.json`). */
+function packageFolderKind(dir: string): 'missing' | 'spec-only' | 'occupied' {
+  const state = lstatSync(dir, { throwIfNoEntry: false });
+  if (state === undefined) return 'missing';
+  if (!state.isDirectory()) return 'occupied';
+  const entries = readdirSync(dir, { withFileTypes: true });
+  const [entry] = entries;
+  if (entries.length !== 1 || entry.name !== 'docs' || !entry.isDirectory()) return 'occupied';
+  const docs = join(dir, 'docs');
+  return existsSync(join(docs, 'package.json')) || existsSync(join(docs, '.gen-menu.json')) ? 'occupied' : 'spec-only';
+}
+
+/** Generation may create a new package path or adopt a spec-only folder. */
+export function hasSpecDirectory(dir: string, display: string): boolean {
+  const kind = packageFolderKind(dir);
+  if (kind === 'occupied') throw new GenMenuError(`${display} already exists`);
+  return kind === 'spec-only';
+}
+
 /**
- * Repo-relative consumer package folders of both roots, including malformed ones (one-level
+ * Repo-relative consumer package folders of both roots, skipping spec-only group folders.
+ * Includes malformed placements (one-level
  * `menus/<x>`, nested `platform/<x>/<y>`) so callers can reject them.
  */
 export function packageFolders(root: string): string[] {
@@ -61,13 +81,18 @@ export function packageFolders(root: string): string[] {
     for (const space of subdirs(menus)) {
       const parent = join(menus, space);
       if (hasPackage(parent)) folders.push(`menus/${space}`);
-      else for (const group of subdirs(parent)) folders.push(`menus/${space}/${group}`);
+      else {
+        for (const group of subdirs(parent)) {
+          if (packageFolderKind(join(parent, group)) !== 'spec-only') folders.push(`menus/${space}/${group}`);
+        }
+      }
     }
   }
   const platform = join(root, 'platform');
   if (isDir(platform)) {
     for (const feature of subdirs(platform)) {
       const dir = join(platform, feature);
+      if (packageFolderKind(dir) === 'spec-only') continue;
       const nested = hasPackage(dir) ? [] : subdirs(dir);
       if (nested.length === 0) folders.push(`platform/${feature}`);
       else for (const inner of nested) folders.push(`platform/${feature}/${inner}`);

@@ -11,7 +11,7 @@ import { useEndpointWatchSnapshot, useHostPlatform } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
-import { Button, Checkbox, cn } from '@ap/ui';
+import { Button, Checkbox, ToolbarSearchSizeProvider, cn } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { toColumnDef, toGroupedColumnDefs } from './columnDef';
 import { uniformBadgeColumns } from './columnPresentation';
@@ -192,7 +192,7 @@ type TableBaseProps<T> = {
   filterKey?: string;
   /**
    * Quick search slot (06 §15, node 1217c): the page's search field, rendered in the toolbar line beside the title. The table does not own the
-   * query — the page does (`<Input inputSize="toolbar" …/>` bound to its page key); the slot only places it.
+   * query — the page binds it to its page key. SearchInput defaults to toolbar size in this slot.
    */
   search?: ReactNode;
   /**
@@ -644,6 +644,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   });
   const outcomeContent = showOutcome ? <div ref={pager.outcome} onFocus={pager.onOutcomeFocus} onBlur={pager.onOutcomeBlur} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
 
+  const toolbarSearch = p.search && <ToolbarSearchSizeProvider>{p.search}</ToolbarSearchSizeProvider>;
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
     {p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
     {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels use two bands by default. */}
@@ -667,10 +668,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         {hasLead
           ? <div ref={lead.ref} data-table-lead className="flex min-w-0 max-w-full shrink-0 items-center gap-2">
               <div className="min-w-0 max-w-80"><ToolbarTitle title={p.title} subtitle={p.subtitle} srOnly={!titleShown} lang={lang} descriptionId={descriptionId} /></div>
-              {p.search && <div data-table-search className="w-56 min-w-0">{p.search}</div>}
+              {toolbarSearch && <div data-table-search className="w-56 min-w-0">{toolbarSearch}</div>}
             </div>
           : <ToolbarTitle title={p.title} subtitle={mergeToolbar ? undefined : p.subtitle} srOnly={inPanel || !!p.hideTitle} lang={lang} descriptionId={descriptionId} />}
-        {!hasLead && p.search && <div data-table-search className="min-w-0 max-w-xs flex-1">{p.search}</div>}
+        {!hasLead && toolbarSearch && <div data-table-search className="min-w-0 max-w-xs flex-1">{toolbarSearch}</div>}
         {!pageControlsOnRight && pageControlsNode}
         {mergeToolbar && filterLine}
       </div>

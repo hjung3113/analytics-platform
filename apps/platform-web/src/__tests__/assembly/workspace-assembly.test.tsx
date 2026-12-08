@@ -138,6 +138,7 @@ describe('workspace assembly (#260)', () => {
       ['systems', 'operations'],
       ['topview', 'tools'],
       ['topviewStudio', 'tools'],
+      ['waferRuns', 'mars'],
     ]);
     expect(SPACES.map(space => space.id), PIN_HINT).toEqual(['mars', 'bravo', 'clas', 'tools', 'log-dev', 'flow', 'operations']);
     expect(SPACE_DEFS[0]).toMatchObject({

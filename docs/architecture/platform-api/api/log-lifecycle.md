@@ -26,7 +26,7 @@ Gate `approved` and `exception` require a resolved owner matching the project's 
 | `validationIssueDetail` | `issueId`, `cursor?`, `limit?` | `displayNo`, corrected title/body/expected/actual/repro, reporter/time, `state`, `assigneeActorId`, `lastTransition`, `stateVersion`, `allowedTransitions` and `occurrences: { rows, nextCursor? }`, or null; occurrences contain Round/optional attempt/result ids and reference-only evidence |
 | `validationIssueActivity` | `issueId`, `categories?`, `cursor?`, `limit?` | issue comments, state transitions, field corrections and occurrence links in one newest-first stream; [§Merged validation issue activity](#merged-validation-issue-activity-3763b) |
 | `roundDiscussion` | `roundId`, `cursor?`, `limit?` | Round comments `{ rows, nextCursor? }` or null; never issue comments |
-| `issueAttachmentPreview` | `issueId`, `attachmentId`, `from`, `limit`, `encoding?`, `delimiter?`, `sheet?` | one window of a file of the issue (`attachmentPreviewSchema`), or null; [§File preview](#file-preview-3807-c1) |
+| `issueAttachmentPreview` | `issueId`, `attachmentId`, `from`, `limit`, `encoding?`, `delimiter?`, `sheet?`, `resume?` | one window of a file of the issue (`attachmentPreviewSchema`), or null; [§File preview](#file-preview-3807-c1) |
 
 Round comment rows are `{ id, authorActorId, body, correctsCommentId, createdAt }`. Occurrence rows are `{ id, roundId, attemptId, ruleResultId, linkerActorId, createdAt, evidence: [{ fileRef, line, fileSha256 }] }`; hidden occurrences are omitted. Detail includes `id`, `displayNo` (positive integer, shown as `VI-<n>`), `projectId`, `firstRoundId`, `title`, `body`, `expected`, `actual`, `repro`, `reporterActorId`, `createdAt` and its occurrence page. List timestamps are `createdAt` and `lastActivityAt`; comment/occurrence/Round counts are `commentCount`, `occurrenceCount`, `roundCount`.
 
@@ -96,9 +96,10 @@ true once the file has a `deleted` entry; then `fileName` is null, by the same r
 | `validationIssueLinkEvidence` | `occurrenceId`, `refs: [{ fileRef, line, fileSha256 }]` | link | `linkEvidence` / `lifecycle.validation_issue.evidence_linked` |
 | `roundDiscussionComment` | `roundId`, `body`, `correctsCommentId?` | contribute | `commentRound` / `lifecycle.round.commented` |
 | `validationIssueAttachFiles` | `issueId`, `attachmentIds` (1–10 distinct ids of the caller's unlinked uploads stored by the data-file intake) | contribute | `attachFiles` / `lifecycle.validation_issue.files_attached` |
+| `validationIssueDeleteFile` | `issueId`, `attachmentId`, `reason` (see [File evidence](#file-evidence-3807-b)) | `console:access` (workspace admin) | `deleteFile` / `lifecycle.validation_issue.file_deleted` |
 | `validationIssueChangeState` | `issueId`, `toState`, `reason?`, `assigneeActorId?`, `basisCommentId?`, `occurrenceId?`, `duplicateOfIssueId?`; frame `expectedVersion` = current seq | `lifecycle.issue.triage` (+ `lifecycle.gate.decide` and an `internal_member` human for `waived`) | `changeState` / `lifecycle.validation_issue.state_changed` |
 
-Successful action `data`: registration and Round comments return `{ id }`; issue comments and field corrections return `{ id, issueId }`; occurrence links return `{ id, issueId, added }` (`added: false` for an existing tuple); evidence links return `{ id: occurrenceId, issueId, count }`, where count is newly added references; file attaches return `{ id: issueId, issueId, count }`. The standard menu-action envelope carries `version: null` and the replay flag. No write response contains prose or evidence locations.
+Successful action `data`: registration and Round comments return `{ id }`; issue comments and field corrections return `{ id, issueId }`; occurrence links return `{ id, issueId, added }` (`added: false` for an existing tuple); evidence links return `{ id: occurrenceId, issueId, count }`, where count is newly added references; file attaches return `{ id: issueId, issueId, count }`; a file delete returns `{ id: eventId, issueId }` (the `deleted` event). The standard menu-action envelope carries `version: null` and the replay flag. No write response contains prose or evidence locations.
 
 The contribution declares menu permissions `lifecycle:issue-contribute` and `lifecycle:issue-link`. Both capabilities are workspace-only, non-sensitive, session-only explicit grants, with no Admin bypass or default role grant. User recipients are allowed. `lifecycle:issue-triage` (capability `lifecycle.issue.triage`, #1808 H3) has the same metadata but a User recipient is refused (supported-scope policy); `waived` also needs `lifecycle.gate.decide` (Admin bypass as for the Gate) and an `internal_member` actor; the rule lives in `transitionPolicy` only. Neither widens `lifecycle.round.manage` or Source rights. Closed Rounds accept registration and comments. Field corrections require the original reporter; comment corrections require the original author and same-target provenance. Originals remain immutable. Limits/normalization reuse `domain/validation-issue-input.ts` and `validation-issue-limits.ts`: title 200, prose 8,000, comments 4,000 characters; 20 evidence references per occurrence, all within Round samples, supplied hashes preserved. Unknown input keys and status/verdict/opinion/Gate inputs are rejected, never truncated.
 
@@ -138,7 +139,7 @@ A VF item opens its discussion on an issue through `vfItemCreateIssue` and `vfIt
 `{ attachmentId, sha256, sheet, rowFrom, rowTo, delimiter }`: a spreadsheet citation names its `sheet` and has a null
 `delimiter`, a text citation names the `delimiter` its preview used (`comma`, `tab` or `none`, the preview contract's
 `ATTACHMENT_PREVIEW_DELIMITERS`) and has a null `sheet`. Rows are source rows (1-based, header row counted), inclusive.
-The limits are `VALIDATION_ISSUE_ROW_REFERENCE_LIMITS` (`@ap/feature-shared`): at most 10 citations, at most 1,000 rows
+The limits are `ROW_REFERENCE_LIMITS` (`@ap/feature-shared`, shared with the [지식 Item comment](log-knowledge.md#item-comment-row-references-3808-f)): at most 10 citations, at most 1,000 rows
 each; the sheet bound is the preview's `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` (128 code points). Sheet names and row
 bounds are not re-read from the file. The citations are stored with the comment in one transaction, in the order given;
 a correction carries its own and the corrected comment's stay unchanged. The audit detail does not change (ids only).
@@ -170,9 +171,21 @@ Any refusal writes no comment. `fieldErrors` with `outcome: 'invalid'`:
 
 A linked file is downloaded through `GET /attachments/:id/download` by any actor who may read the issue ([Attachments](attachments.md)); each download writes one `attachment_read` audit row first (attachment id, issue id, `via`, actor; never the filename).
 
+`validationIssueDeleteFile` (#3807 h) deletes one file of a visible issue. Only a workspace admin (`console:access`, the judgment of the other admin-only lifecycle actions) may; the uploader and every other holder of the comment right get `forbidden`, and every token is refused before any statement. A hidden, foreign or unknown issue, and a file that is not an active file of this issue (unknown, another issue's, an unlinked upload, already deleted), are `404 not_found.record` and write nothing: a second delete of the same file writes no second event. One transaction under the issue's project lock (so it serialises with a comment citing the file) archives the attachment row, requests the erase of its bytes, writes the `deleted` event with the actor and the reason and the audit `lifecycle.validation_issue.file_deleted` with `{ attachmentId, eventId }` only (never the reason or the file name). From then on the file is not downloadable or previewable (`404`, an archived row), a new citation of it is `references.<i>.attachmentId: not_found`, and the activity shows the `deleted` entry with its reason and no name on either entry. The hourly attachments purge deletes the object later and keeps the row ([Attachments](attachments.md)); nothing is detached ([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)). Every issue reader sees the reason, so it must keep the file's name and personal data out; the screen shows that hint. Its `fieldErrors` with `outcome: 'invalid'`:
+
+| Field path | Code | Trigger |
+| --- | --- | --- |
+| `reason` | `required` | Blank after control characters other than TAB and LF are dropped and the text is trimmed. |
+| `reason` | `too_long` | Over `VALIDATION_ISSUE_FILE_DELETE_REASON_MAX` (500 Unicode code points, the event table's check). |
+| `reason` | `secret_detected` | The shared secret rule matches. |
+| `reason` | `contains_email` | The reason holds an e-mail address (`local@domain.tld`; an address whose domain has no dot is not caught). |
+| `reason` | `contains_file_name` | The reason holds the file's stored name, with or without its last extension, in any letter case or Unicode normal form, also inside another word (so a Korean particle after the name is caught, and a stem such as `data` refuses «wrong data»); a name or stem shorter than 2 code points is not looked for. Judged after the file is found. |
+
+No other personal data (a person's name, a phone number) is detected; it stays the admin's care.
+
 #### File preview (#3807 c1)
 
-`logLifecycle.issueAttachmentPreview` reads one window of a linked text file or XLSX worksheet on the server (no route of its own: the Attachments preview, ATT-14). It takes the gate of the other issue reads (human session, `platform:view`). Params are the contract's `attachmentPreviewRequestSchema` (`attachmentId`, `from`, `limit` 1–500, `encoding?` `utf-8` | `cp949` | `utf-8-bom`, `delimiter?` `comma` | `tab` | `none`, `sheet?`) plus `issueId`; both ids must be UUIDs. Any other key or value is `outcome: error`.
+`logLifecycle.issueAttachmentPreview` reads one window of a linked text file or XLSX worksheet on the server (no route of its own: the Attachments preview, ATT-14). It takes the gate of the other issue reads (human session, `platform:view`). Params are the contract's `attachmentPreviewRequestSchema` (`attachmentId`, `from`, `limit` 1–500, `encoding?` `utf-8` | `cp949` | `utf-8-bom`, `delimiter?` `comma` | `tab` | `none`, `sheet?`, `resume?`) plus `issueId`; both ids must be UUIDs. Any other key or value is `outcome: error`.
 
 | Case | Answer |
 | --- | --- |
@@ -187,9 +200,14 @@ A linked file is downloaded through `GET /attachments/:id/download` by any actor
 | A csv record over 4 MiB, as the window's first record | `too_large`, `message: 'preview.too_large'` |
 | A quote that never closes (parse error), as the window's first record | `error`, `message: 'preview.unsupported'`; `delimiter: 'none'` reads the file as lines |
 | Either of the two after rows of the window | the rows before it, `nextFrom` = its first line; that next window answers the refusal |
-| Reading took over 10 s. For XLSX the deadline starts at preview entry and includes storage open and any wait for one of the two per-process slots | `timeout`, `message: 'preview.timeout'` |
+| The 10 s preview read budget expired | `timeout`, `message: 'preview.timeout'` |
+| The object store was unavailable when opening a read | HTTP 502 with `code` and `message` both `'storage.unavailable'` |
 
 The order is fixed: the file must be linked to the issue and the issue readable (else not found, nothing written), then the read gate judges the actor and writes one `attachment_read` audit row with `via: 'preview'` and the requested window `{ from, limit }` (never the filename, a sheet name or a cell), then the bytes are read. A failed audit fails the preview without reading a byte.
+
+One 10 s budget starts at preview entry. For text it covers opening each storage read, probing the continuation boundary, and parsing the window, including any fallback from the start. For XLSX it also covers waiting for one of the two per-process slots and opening storage. Expiry or client disconnect cancels storage I/O and closes the open stream.
+
+When a text response includes `resume`, send it back unchanged with `from: nextFrom` and the same encoding and delimiter settings. The server checks access and records the requested window before reading bytes for every request. It verifies the token against the file and parser settings, confirms the line break in storage, and starts the stream at the signed record boundary. An absent or invalid continuation reads from the start and skips to `from`. A `nextFrom` of `null` marks the end. Sheet responses omit `resume`.
 
 Encoding: a UTF-8 BOM is `utf-8-bom`; otherwise the first 64 KiB that are strict UTF-8 are `utf-8`; anything else is `cp949`; `encoding` overrides the detection and the answer names the encoding used. `encodingReplaced` is true when a row of the window holds a replacement character. Delimiter: `.csv` `comma`, `.tsv` `tab`, `.txt` and `.log` `none` (one cell per line, no quoting), unless `delimiter` names another. A row's `row` is the first physical line of its record, counting from 1 with the header and empty lines (an empty line is a row with one empty cell); it is the same in every window. `from` starts the window at the first record that begins on or after that line. `nextFrom` is the first line of the next record, `null` at the end. Line breaks are `\r\n`, `\n` and `\r`, each one line inside quotes as outside, so a row has the same number with and without a delimiter. Once a window holds `limit` rows, at most 64 Ki more characters are read to find where the next record starts. Caps: 200 columns and 2 000 characters per cell (cut, `truncated.columns` / `truncated.cells`); a window ends early once its cells pass 2 000 000 characters, and `nextFrom` continues from there, so a window may hold fewer than `limit` rows. Reading stops once the record after the window is seen: rows 1–500 of a 64 MiB csv read 192 KiB of it (measured, `preview-text.test.ts`).
 
@@ -203,7 +221,7 @@ Required inputs: `assigneeActorId` (an actor of the workspace, self allowed) on 
 
 Concurrency is the frame's `version`: `expectedVersion` is the issue's last `seq` as a string (`"0"` before the first transition); a stale one answers `conflict` with the current version, ABA included. `data` = `{ id, issueId, seq, state }`, `version` = the new seq. The unique `(issue_id, seq)` and the project lock judge concurrent writers. Audit detail is `{ transitionId, seq, fromState, toState }`, never the reason or comment text. The server never reads a rule result, verdict, opinion or Gate to judge a move and never moves a state on a PASS or a FAIL. Closed Rounds accept transitions. Every token is refused before any statement.
 
-No severity, revalidation, attachments or external hand-off action is implemented. These records never change machine results, verdicts, opinions, Gate, sample sets or comparisons; those decisions never consult human records. The owning [design](../../../design/features/log-lifecycle/validation-issues-discussion.md) records the later-node gates.
+No severity, revalidation or external hand-off action is implemented; files are attached by `validationIssueAttachFiles` and deleted by `validationIssueDeleteFile` (above), never detached. These records never change machine results, verdicts, opinions, Gate, sample sets or comparisons; those decisions never consult human records. The owning [design](../../../design/features/log-lifecycle/validation-issues-discussion.md) records the later-node gates.
 
 ## Transport and permission
 

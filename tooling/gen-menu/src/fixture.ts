@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PACKAGE_PREFIX } from './prefix.ts';
+import { CODEOWNERS } from './codeowners.ts';
 
 export const CLI_PATH = join(dirname(fileURLToPath(import.meta.url)), 'cli.ts');
 
@@ -35,13 +36,14 @@ export function runCli(args: string[], root: string): Promise<CliResult> {
   return spawnNode([CLI_PATH, '--root', root, ...args]);
 }
 
-/** The four files the generator edits, as a path → bytes snapshot. */
+/** The shared files the generator edits, as a path → bytes snapshot. */
 export function appSnapshot(root: string): Record<string, string> {
   const paths = [
     'apps/platform-web/src/menus.ts',
     'apps/platform-web/src/dev/mock-assembly.tsx',
     'apps/platform-web/src/style.css',
     'apps/platform-web/package.json',
+    CODEOWNERS,
   ];
   return Object.fromEntries(paths.map(p => [p, readFileSync(join(root, p), 'utf8')]));
 }
@@ -156,6 +158,8 @@ export function makeFixture(variants: { menusTs?: string; appPkg?: string; extra
   writeFileSync(join(root, 'apps/platform-web/src/dev/mock-assembly.tsx'), variants.mockAssemblyTsx ?? mockAssemblyTsx);
   writeFileSync(join(root, 'apps/platform-web/src/style.css'), styleCss);
   writeFileSync(join(root, 'apps/platform-web/package.json'), variants.appPkg ?? appPkg);
+  mkdirSync(join(root, '.github'));
+  writeFileSync(join(root, CODEOWNERS), '/platform/ @fixture-owner\n\n/menus/mars/ @fixture-owner\n/menus/mars/metric-catalog/ @fixture-owner\n');
   mkdirSync(join(root, 'menus/mars/metric-catalog/src'), { recursive: true });
   writeFileSync(join(root, 'menus/mars/metric-catalog/src/index.ts'), variants.existingMenuIndex ?? existingMenuIndex);
   return root;

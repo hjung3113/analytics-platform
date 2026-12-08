@@ -3,7 +3,7 @@ import { usePlatform } from '@ap/kernel';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import type { ItemRow } from '../endpoints';
 import { COMPARISON_DAYS, comparisonFor, safeComparisonHref } from '../effect-comparison';
-import { useCopy } from '../copy';
+import { useCopy } from '../messages';
 import { originPeriod } from '../model';
 import { Field, Section } from './parts';
 export function useEffectComparison(item: ItemRow, days: number) {

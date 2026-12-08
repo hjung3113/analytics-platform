@@ -16,14 +16,34 @@ describe('shouldRetryQuery', () => {
     ).toBe(true);
   });
 
-  it('retries a 429 response but stops after three failures', () => {
+  it('retries a 429 response once', () => {
     const rateLimited = new ApiError(429, { code: 'rate_limited.actor', message: 'slow down' });
-    expect(shouldRetryQuery(2, rateLimited)).toBe(true);
-    expect(shouldRetryQuery(3, rateLimited)).toBe(false);
+    expect(shouldRetryQuery(0, rateLimited)).toBe(true);
+    expect(shouldRetryQuery(1, rateLimited)).toBe(false);
   });
 });
 
 describe('createFeatureQueryClient', () => {
+  it('waits seven seconds before retrying a 429 and attempts it only once more', async () => {
+    vi.useFakeTimers();
+    const client = createFeatureQueryClient();
+    const error = new ApiError(429, {
+      code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 7 },
+    });
+    const queryFn = vi.fn().mockRejectedValue(error);
+    try {
+      const result = client.fetchQuery({ queryKey: ['rate-limit'], queryFn }).catch((reason: unknown) => reason);
+      await vi.advanceTimersByTimeAsync(6_999);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await result).toBe(error);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+    } finally {
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('applies the retry policy to every query by default', () => {
     expect(createFeatureQueryClient().getDefaultOptions().queries?.retry).toBe(shouldRetryQuery);
   });

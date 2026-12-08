@@ -806,6 +806,27 @@ describe('PanelWorkspace: identifiers', () => {
   });
 });
 
+describe('PanelWorkspace: primary panel marker', () => {
+  const primaryBodies = () => Array.from(document.querySelectorAll('[data-workspace-primary]')).map(body => body.getAttribute('data-dock-panel'));
+  const withPrimary = (id: string) => PANELS.map(panel => ({ ...panel, primary: panel.id === id }));
+
+  it.each(['trend', 'selector'])('marks only the body of the primary panel %s', async id => {
+    mountWorkspace({ panels: withPrimary(id) });
+    // Other bodies are drawn too and stay unmarked.
+    await waitFor(() => {
+      expect(primaryBodies()).toEqual([id]);
+      expect(document.querySelectorAll('[data-dock-panel]').length).toBeGreaterThan(1);
+    });
+  });
+
+  it('follows primary to another panel', async () => {
+    const view = mountWorkspace({ panels: withPrimary('trend') });
+    await waitFor(() => { expect(primaryBodies()).toEqual(['trend']); });
+    view.rerender(shell(<PanelWorkspace {...BASE} panels={withPrimary('detail')} />));
+    await waitFor(() => { expect(primaryBodies()).toEqual(['detail']); });
+  });
+});
+
 describe('PanelWorkspace: panel titles', () => {
   it('lets a panel remount-free change its content: state above the workspace survives a preset switch', async () => {
     function Counting() {

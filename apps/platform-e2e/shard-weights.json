@@ -31,6 +31,7 @@
   "hub-model-topview.spec.ts": 2.9,
   "hw-time.spec.ts": 13.6,
   "log-datasets.spec.ts": 6.2,
-  "log-lifecycle.spec.ts": 5.7
+  "log-lifecycle.spec.ts": 5.7,
+  "menu-depths.spec.ts": 66.0
  }
 }

@@ -10,6 +10,7 @@ import cookiePlugin from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
 import FormData from 'form-data';
+import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas/data-file-policy';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { HttpError } from '../../../lib/errors.js';
@@ -26,7 +27,7 @@ import {
 import type { AttachmentsService } from '../../attachments/index.js';
 import type { SessionService } from '../../auth/session-service.js';
 import type { CheckService } from '../../permissions/check-service.js';
-import { platformFilesRoutes } from '../files-routes.js';
+import { DATA_FILE_BODY_TIMEOUT_MS, platformFilesRoutes } from '../files-routes.js';
 
 const WS = '11111111-1111-4111-8111-111111111111';
 const MIB = 1024 * 1024;
@@ -493,5 +494,35 @@ describe('POST /api/v1/platform/files and the /attachments cap (DB-free)', () =>
       expect((await post('/attachments', one(4, 'application/json'))).statusCode).toBe(201);
       expect((await post('/attachments', one(4, 'application/x-msdownload'))).statusCode).toBe(422);
     });
+  });
+});
+
+describe('request-body budgets of the upload routes (#3807 rq12 Q49)', () => {
+  it('only the data-file route declares its own budget, below the client\'s DATA_FILE_UPLOAD_TIMEOUT_MS', async () => {
+    const app = Fastify();
+    const declared = new Map<string, number | undefined>();
+    app.addHook('onRequest', async (req) => {
+      declared.set(req.url, req.routeOptions.config.requestBodyTimeoutMs);
+    });
+    await app.register(cookiePlugin);
+    await app.register(platformFilesRoutes, {
+      prefix: '/api/v1/platform',
+      sessionService,
+      checkService: {} as CheckService,
+      attachmentsService,
+      uploadAdmission: createUploadAdmission(1),
+      workspaceId: WS,
+    });
+    try {
+      for (const url of ['/api/v1/platform/files', '/api/v1/platform/files/data-file']) {
+        // No session: refused with 401 before any body is read; the route's `onRequest` already saw its config.
+        expect((await app.inject({ method: 'POST', url })).statusCode).toBe(401);
+      }
+      expect(declared.get('/api/v1/platform/files')).toBeUndefined();
+      expect(declared.get('/api/v1/platform/files/data-file')).toBe(DATA_FILE_BODY_TIMEOUT_MS);
+      expect(DATA_FILE_BODY_TIMEOUT_MS).toBeLessThan(DATA_FILE_UPLOAD_TIMEOUT_MS);
+    } finally {
+      await app.close();
+    }
   });
 });

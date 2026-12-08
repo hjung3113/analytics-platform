@@ -2,6 +2,11 @@
 
 Configuration packages shared by workspace packages. Hold no runtime code.
 
+## Invariants
+
+- **MSP-01** · `tooling/menu-spec/menu-spec-status.mjs` · Interpret a list-wide `확인:` source only under `### 기본값` in sections 2 and 3. Report it as a format error at its path and line everywhere else · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
+- **MSP-02** · `tooling/menu-spec/menu-spec-status.mjs` · When stage P is next, the summary line names the lowest `복귀 단계` among the open shortage lines that carry one; an earlier empty stage stays next without a return stage, and a line without `복귀 단계` adds none · a resumed session reads the summary line to know where P hands back · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
+
 ## Rules
 
 - A config change spreads to every package: run the root checks after it.
@@ -35,6 +40,12 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 - Lists every site of nine patterns as `path:line` rows (jscpd clones, string-literal unions declared more than once, catches that return a default or swallow, Web Storage keys, `toLocale*` calls, files over 500 lines, ternaries nested three levels or deeper with a per-package count, functions with more than four parameters, functions over 300 lines) for the slice-close `review-quality` to cite (#2181). `--only <ids>`, `--json`, `--out <file>`.
 - The report runs by hand only, never in PR CI (#2181). Its unit test (`node --test tooling/scripts/quality-report.test.mjs`, no jscpd run, under a second) runs in the `ci.yml` static step, because every tracked node test must run in CI (`check-ci-lists.test.mjs`). A new pattern is one finder plus one `SECTIONS` row and its test.
 
+## menu-spec/ (`@ap/menu-spec`, `pnpm menu:status <spec.md>`)
+
+- Checks menu specs against the format in [menu dev flow §4](../docs/design/menu-dev-flow.md#4-메뉴-명세-형식) and prints the next stage in one line per spec (exit 0 = well-formed, 1 = format error, 2 = usage, unreadable file or no spec found). `--all` checks every `menus/*/*/docs/*.md` with a «메뉴:» line (any value, so a broken value is reported, not skipped). A format rule changes in that section and here together, with one `--self-test` case per rule (the self-test also spawns the CLI for its exit statuses).
+- Discovery and validation share a Markdown token reader. Test that literal HTML comment delimiters inside code preserve visible headers and sections.
+- `platform-static` installs `@ap/menu-spec` before running `--self-test` and `--all` on every PR. Docs-only PRs skip the full workspace install.
+
 ## scripts/hotspots.mjs (fix hotspots, #3747)
 
 - Writes `.agents/conductor/hotspots.json`: source files (the quality report's `isSourceFile`, plus CSS) that at least `MIN_FIXES` fix or revert commits touched in the 90 days before the ref's commit date, with their recent fix titles; renames carry a file's fixes to its new path. The engine's `review-plan.py` reads it for the tier floor and the reviewer's `Fix history` (`.agents/conductor/PROFILE.md` §Review). Only the lead regenerates it, at slice close; never hand-edit it.
@@ -48,3 +59,7 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 - knip counts (unused files, exports, types, dependencies; root `knip.json`) and madge SDK import-cycle counts, with and without type-only imports. A report with one gate: main push and manual runs only; never move it onto PRs (#2181). The runtime cycle count (type imports excluded) may not exceed `RUNTIME_CYCLE_LIMIT` (11, owner 2026-12-07): the script exits 3 and the job fails; lower the constant in the PR that removes a cycle, raising it needs the owner. A tool or network failure (exit 1) only warns. knip stays a report.
 - The tool versions are pinned in the script and run through `pnpm dlx`, not `package.json`. Knip evaluates workspace configs: a config that throws without an env var gets a stub in `KNIP_ENV`, never a real value.
+
+## scripts/show-and-pick.mjs
+
+- Builds the one-decision HTML page of the `menu-show-and-pick` skill (`.agents/skills/menu-show-and-pick/SKILL.md`, which owns the input shape). The page must load nothing from outside: CSS/JS inline, system fonts, images as data URIs, so it works on in-house machines without network (#3769). Its node test runs in the `ci.yml` static step.

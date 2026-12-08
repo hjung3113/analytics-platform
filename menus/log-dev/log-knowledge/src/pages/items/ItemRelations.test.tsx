@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { I18nProvider } from '@ap/kernel';
@@ -27,6 +27,23 @@ describe('confirmed collapsed Event relation editor', () => {
     fireEvent.click(screen.getByRole('button', { name: '입력 접기' }));
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.getByRole('group', { name: '관계 1' }).textContent).toContain('보다 나중에 일어남');
+  });
+  it.each([
+    { lang: 'ko', name: '관계 1', predicate: 'before', target: row.target, sentence: 'CHAMBER/STEP_PROCESS가 CHAMBER/PROCESS_START보다 먼저 일어남' },
+    { lang: 'en', name: 'Relation 1', predicate: 'before', target: row.target, sentence: 'CHAMBER/STEP_PROCESS happens before CHAMBER/PROCESS_START' },
+    { lang: 'ko', name: '관계 1', predicate: 'after', target: '', sentence: 'CHAMBER/STEP_PROCESS가 Event B보다 나중에 일어남' },
+    { lang: 'en', name: 'Relation 1', predicate: 'after', target: '', sentence: 'CHAMBER/STEP_PROCESS happens after Event B' },
+  ] as const)('keeps the full $lang $predicate sentence and monospace target', ({ lang, name, predicate, target, sentence }) => {
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'platform:lang' ? lang : null });
+    try {
+      render(<Harness initial={[{ ...row, predicate, target }]} />);
+      const relation = screen.getByRole('group', { name });
+      const targetSpan = within(relation).getByText(target || 'Event B', { selector: 'span.t-mono' });
+      expect(targetSpan.textContent).toBe(target || 'Event B');
+      expect(targetSpan.closest('p')?.textContent).toBe(sentence);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it('puts the named collapse icon beside Remove and returns focus to Edit', () => {
     render(<Harness />);

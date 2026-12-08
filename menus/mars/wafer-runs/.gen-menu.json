@@ -1,0 +1,13 @@
+{
+  "group": "waferRuns",
+  "folder": "wafer-runs",
+  "space": "mars",
+  "placement": "menus",
+  "menuId": "wafer-run-count",
+  "page": "WaferRunCount",
+  "path": "/mars/wafer-run-count",
+  "pageType": "analysis",
+  "labelKo": "Wafer 실행 건수 (견본)",
+  "labelEn": "Wafer run count (sample)",
+  "binding": "waferRuns"
+}

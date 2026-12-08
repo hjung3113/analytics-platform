@@ -5,18 +5,22 @@
  * `index.ts`; the write actions (`itemActions.ts`, #1197 s3a) change this same store through the mutators at the end.
  */
 import { all, byId } from './store';
-import type { ItemActivityEntry, ItemRelation } from '../endpoints';
+import type { ItemActivityEntry, ItemRelation, RowReference } from '../endpoints';
 
 export type ItemRec = {
   id: string; itemNo: number; ownerModelId: string | null; ownerSoftwareId: string | null;
   verificationState: string; processingState: string; publicationState: string; rowVersion: number;
   createdBy: string; createdAt: string; updatedAt: string; revisions: RevisionRec[]; assessments: AssessmentRec[];
-  comments: Extract<ItemActivityEntry, { kind: 'comment' }>[];
-  /** Files linked by `itemAttachFiles` (#3808 f), as their activity entries. */
-  attachments: Extract<ItemActivityEntry, { kind: 'attachment' }>[];
+  comments: CommentRec[];
+  /** Files linked by `itemAttachFiles` (#3808 f), oldest first: the one store `itemDetail.files`, the 첨부 activity entries and the `attachment` evidence check read. */
+  attachments: ItemFileRec[];
   /** The module / event targets each revision is about (#1196 f), by revision number; a revise that sends none carries the previous revision's. */
   subjects: Record<number, SubjectRec[]>;
 };
+/** A comment as stored: its row citations as written (#3808 f); the activity read adds each file's name and state. */
+export type CommentRec = Omit<Extract<ItemActivityEntry, { kind: 'comment' }>, 'references'> & { references: RowReference[] };
+/** One file linked to an Item (the server's `knowledge_item` attachment): `actorId` linked it (always its uploader), `at` is the link time. */
+export type ItemFileRec = { attachmentId: string; fileName: string; sizeBytes: number; sha256: string; actorId: string; at: string };
 export type SubjectRec = { modelId: string; targetKind: 'module' | 'event'; targetKey: string; subjectRelation: 'about' | 'context'; specRevNoAtLink: number | null };
 export type RevisionRec = {
   revisionNo: number; title: string; typeCode: string; observation: string | null; expected: string | null;
@@ -114,11 +118,29 @@ export function resetItems(): void {
     const rec = items.find(item => item.itemNo === n)!;
     rec.revisions.at(-1)!.relations = [{ ordinal: 1, kind, source: reverse ? 'CHAMBER/PROCESS_START' : 'CHAMBER/STEP_PROCESS', predicate: 'before', target: reverse ? 'CHAMBER/STEP_PROCESS' : 'CHAMBER/PROCESS_START', resolved: false, sourceLabel: null, targetLabel: null }];
   }
+  seedFiles();
   items.find(item => item.itemNo === 1)!.revisions.at(-1)!.relations!.push({ ordinal: 2, kind: 'expected', source: 'CHAMBER/PROCESS_START', predicate: 'before', target: 'CHAMBER/CUSTOM_READY', resolved: false, sourceLabel: null, targetLabel: null });
   // KI-5 (SW-owned) was derived from KI-1 at its revision 2; KI-2 and KI-6 are related.
   links.push({ kind: 'derived_from', sourceItemId: itemUuid(5), targetItemId: itemUuid(1), sourceRevisionNo: 2 });
   links.push({ kind: 'related', sourceItemId: itemUuid(2), targetItemId: itemUuid(6), sourceRevisionNo: null });
   nextItemNo = items.length + 1; nextAssessmentNo = assessmentSeq + 1;
+}
+
+/**
+ * File fixtures (#3808 f): KI-8 has two files, and its latest Revision cites rows 3–7 of the first one (an `attachment` pointer with the
+ * file's SHA-256, as the server stores it). No other Item has files, so the 첨부 region and filter stay off everywhere else.
+ */
+function seedFiles(): void {
+  const rec = items.find(item => item.itemNo === 8)!;
+  const file = (n: number, fileName: string, sizeBytes: number, sha256: string, at: string): ItemFileRec =>
+    ({ attachmentId: `0000000a-0000-4000-8000-${n.toString(16).padStart(12, '0')}`, fileName, sizeBytes, sha256, actorId: ACTORS[1], at });
+  rec.attachments = [
+    file(1, 'chamber-pressure-rows.csv', 18_432, '5f0c2a9e41b7d3c8a6e29f14b0d7c3e8a1f6b92d4c07e5a3b8f1d6c29e4a7b05', day(4, 10)),
+    file(2, 'robot-handoff-trace.log', 5_120, 'c3a81f6d0b92e4a75d1c8f3b6e09a2d47b5c1e8f39a6d0b2c7e4f15a8d3b6c90', day(4, 11)),
+  ];
+  const cited = rec.attachments[0]!;
+  const evidence = rec.revisions.at(-1)!.evidence;
+  evidence.push({ ordinal: evidence.length + 1, sourceKind: 'attachment', sourceOwner: 'platform', sourceRef: cited.attachmentId, sourceVersion: null, contentHash: cited.sha256, locator: '3-7', note: '압력 급변 구간' });
 }
 
 /** Subject fixtures over the spec'd models (A-100, B-10): resolved, `gone` (B-10's second revision removed ROBOT/CALIBRATE; ROBOT/GHOST never existed) and `no_spec` (A-200 has no published spec). */

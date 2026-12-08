@@ -22,6 +22,8 @@ type WarningInputs = {
   emptyCategoryLabel?: string;
   itemTooltip?: boolean;
   valueLabels?: ValueLabels;
+  rowLabels?: boolean;
+  wantsTotal?: boolean;
   totalUnit?: boolean;
   unit?: string;
   unsupportedTopN?: boolean;
@@ -60,6 +62,8 @@ export function chartFrameWarnings(inputs: WarningInputs) {
   warn('hideEmptyLabelConflict', horizontal && inputs.hideEmpty && inputs.emptyCategoryLabel !== undefined, 'hideEmptyCategories takes precedence over emptyCategoryLabel.');
   warn('tooltipMode', inputs.itemTooltip && !category, 'tooltipMode="item" requires a category x axis; using the axis tooltip.');
   warn('valueLabels', !!inputs.valueLabels && !stackedCategory, 'valueLabels applies only to stacked category charts; ignored.');
+  warn('rowLabelsUnsupported', inputs.rowLabels && !horizontal, 'horizontal.rowLabels requires horizontal category bars; ignored.');
+  warn('rowLabelsTotalConflict', inputs.rowLabels && inputs.wantsTotal, 'Stacked valueLabels="total" or "both" takes precedence over horizontal.rowLabels.');
   warn('totalUnit', horizontal && stackedCategory && inputs.totalUnit === true && !!inputs.unit
     && (inputs.valueLabels === undefined || inputs.valueLabels === 'segment'),
     'horizontal.totalUnit requires valueLabels="total" or "both"; ignored.');

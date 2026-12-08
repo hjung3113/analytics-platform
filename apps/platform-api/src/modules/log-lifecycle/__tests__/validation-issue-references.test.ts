@@ -1,17 +1,17 @@
 // #3807 d: the input shape of a comment's row citations and the SQL copies of its bounds. The file judgment (active
 // file of this issue, stored hash) and the transaction are covered by validation-issue-references.integration.test.ts.
 import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
-import { type RowReference, VALIDATION_ISSUE_ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
+import { type RowReference, ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
 
-import { COMMENT_REFERENCE_SQL } from '../../../db/schema/log-lifecycle.js';
+import { COMMENT_REFERENCE_SQL } from '../../../db/schema/row-reference-checks.js';
 import { parseValidationIssueInput } from '../domain/validation-issue-input.js';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const FILE = '00000000-0000-4000-8000-0000000000aa';
 const text: RowReference = { attachmentId: FILE, sha256: 'c'.repeat(64), sheet: null, rowFrom: 2, rowTo: 4, delimiter: 'tab' };
 const sheet: RowReference = { ...text, sheet: 'Sheet 1', delimiter: null };
-const { perComment, rowSpan } = VALIDATION_ISSUE_ROW_REFERENCE_LIMITS;
+const { perComment, rowSpan } = ROW_REFERENCE_LIMITS;
 
 function codes(references: unknown): string[] {
   const parsed = parseValidationIssueInput('commentIssue', { issueId: ID, body: 'Synthetic', references });
@@ -67,7 +67,7 @@ describe('comment row references: input', () => {
 describe('comment row references: SQL bounds', () => {
   it('copies the shared limits and the preview contract into the table CHECKs', () => {
     expect(COMMENT_REFERENCE_SQL).toEqual({
-      ...VALIDATION_ISSUE_ROW_REFERENCE_LIMITS,
+      ...ROW_REFERENCE_LIMITS,
       sheetMax: ATTACHMENT_PREVIEW_SHEET_NAME_MAX,
       delimiters: `(${ATTACHMENT_PREVIEW_DELIMITERS.map(d => `'${d}'`).join(',')})`,
     });

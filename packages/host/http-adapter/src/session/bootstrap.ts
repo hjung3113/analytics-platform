@@ -48,7 +48,7 @@ export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Pr
     }
     if (read.kind === 'failed') return { kind: 'unavailable', correlationId: read.correlationId || newRequestId() };
     const store = createSessionStore(read.payload, { transport, pollMs: options.pollMs ?? 300_000, timeoutMs, onSessionLost: options.onSessionLost });
-    const context = { transport, store, timeoutMs, fireAndForgetTimeoutMs: options.fireAndForgetTimeoutMs ?? 10_000 };
+    const context = { base: options.base ?? '', transport, store, timeoutMs, fireAndForgetTimeoutMs: options.fireAndForgetTimeoutMs ?? 10_000 };
     const adapter = createHttpAdapter(context);
     const savedViews = createHttpSavedViews(context);
     return {

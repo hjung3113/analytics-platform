@@ -21,7 +21,7 @@ import {
   SelectValue,
   StatusBadge,
 } from '@ap/ui';
-import { APPLY_STATE_KEY, messages, ORDER_OPTION_KEY, PERIOD_OPTION_KEY } from '../copy';
+import { APPLY_STATE_KEY, messages, ORDER_OPTION_KEY, PERIOD_OPTION_KEY } from '../messages';
 import {
   vfDefects,
   VF_DEFECTS_ORDERS,
