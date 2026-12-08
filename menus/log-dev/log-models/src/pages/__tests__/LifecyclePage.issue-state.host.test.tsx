@@ -403,6 +403,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     const assigned = rows.find(cells => cells.some(c => c?.includes('담당 있는 항목')))!;
     const unassigned = rows.find(cells => cells.some(c => c?.includes('담당 없는 항목')))!;
     expect(assigned).toEqual(expect.arrayContaining(['VI-7', '수정 요청', '나']));
-    expect(unassigned).toEqual(expect.arrayContaining(['VI-8', '등록', '없음']));
+    // Decided copy (lead, 3763f fix 1c): no assignee reads «미지정» in the table as in the item detail.
+    expect(unassigned).toEqual(expect.arrayContaining(['VI-8', '등록', '미지정']));
   });
 });

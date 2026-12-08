@@ -247,7 +247,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
             if (node && issueOpenerId.current === d.id) issueReturnFocusRef.current = node;
           }} onClick={event => defectHandlers.current(d.id, event.currentTarget)}>{d.title}</Button> },
           { id: 'state', header: roundText.colIssueState[lang], size: DEFECT_COL_SIZE[lang].state, sortable: false, cell: d => issueStateText(d.state)[lang] },
-          { id: 'assignee', header: roundText.colAssignee[lang], size: DEFECT_COL_SIZE[lang].assignee, sortable: false, cell: d => d.assigneeActorId ? actorLabel(d.assigneeActorId, props.actorId, lang) : sharedText.none[lang] },
+          { id: 'assignee', header: roundText.colAssignee[lang], size: DEFECT_COL_SIZE[lang].assignee, sortable: false, cell: d => d.assigneeActorId ? actorLabel(d.assigneeActorId, props.actorId, lang) : roundText.noAssignee[lang] },
           { id: 'comments', header: roundText.colComments[lang], size: DEFECT_COL_SIZE[lang].comments, sortable: false, cell: d => sharedText.itemCount(d.commentCount)[lang] },
           { id: 'occurrences', header: roundText.colOccurrences[lang], size: DEFECT_COL_SIZE[lang].occurrences, sortable: false, cell: d => d.occurrenceCount ? roundText.occurrenceSummary(d.occurrenceCount, d.roundCount)[lang] : roundText.noLinks[lang] },
           { id: 'activity', header: roundText.colLastActivity[lang], size: 140, sortable: false, cell: d => <FeatureTimestamp at={wireInstant(d.lastActivityAt)} notation="list" /> },
