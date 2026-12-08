@@ -286,6 +286,15 @@ describe('shell accessibility (#194 FIX2)', () => {
     expect(within(recent).queryByRole('link')).toBeNull();
   });
 
+  // #3764 C-07: the 264px sidebar wrapped «☆로 추 / 가하세요» inside a word (DESIGN.md Korean line breaks).
+  it('wraps the empty-state guidance for favorites and recent at word boundaries', () => {
+    window.history.replaceState(null, '', '/unregistered?v=1');
+    localStorage.setItem('platform:sidebar-collapsed:v1:u1:', 'false');
+    mount();
+    expect(within(screen.getByRole('region', { name: '즐겨찾기' })).getByText('즐겨찾기가 없습니다. 화면 제목 옆 ☆로 추가하세요.')).toHaveClass('break-keep');
+    expect(within(screen.getByRole('region', { name: '최근 방문' })).getByText('최근 방문한 화면이 없습니다.')).toHaveClass('break-keep');
+  });
+
   it('moves the language toggle into the user menu, which stays open after switching', async () => {
     mount();
     expect(within(screen.getByRole('navigation', { name: '시스템 레일' })).queryByRole('button', { name: /언어|Language/ })).toBeNull();
