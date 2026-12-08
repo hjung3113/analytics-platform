@@ -118,7 +118,8 @@ const UNEXPECTED_END_OF_MULTIPART = 'Unexpected end of multipart data';
  * complete, so a body cut off after a first part that had already been judged would pass. The plugin creates its parser
  * and pipes the request into it on the iterator's first step; wrapping `pipe` on this one request until then hears the
  * parser's own verdict without reading a byte ahead of it. `upload-part-closing-boundary.test.ts` fails if a plugin
- * upgrade stops piping the request this way.
+ * upgrade stops piping the request this way. Remove this once `@fastify/multipart` rejects `req.parts()` on that error
+ * (`index.js` `parts()` resolves null today): the error then reaches `classify` as `malformed` by itself.
  */
 function watchUnexpectedEnd(raw: IncomingMessage): { error: () => Error | undefined; release: () => void } {
   let error: Error | undefined;
@@ -163,7 +164,6 @@ export async function readFilePart<R extends { ok: boolean }>(
   // The parser listens for the request's close/error from the moment it starts; a disconnect that already happened
   // would leave it waiting for an event that never comes, holding the caller's admission slot.
   if (requestAborted(req)) return { ok: false, reason: 'aborted' };
-  const parser = watchUnexpectedEnd(req.raw);
   const parts = (req as unknown as {
     parts: (o: {
       limits: { fileSize: number } & typeof UPLOAD_PARSER_LIMITS;
@@ -180,6 +180,8 @@ export async function readFilePart<R extends { ok: boolean }>(
   // The first file part is the upload (fields before it are skipped, like `req.file()`); a second file part is
   // refused, so the outcome does not depend on how far the parser has read when the first part ends.
   let first: R | undefined;
+  // Installed right before the loop: the iterator creates the parser (and pipes into it) only on its first step.
+  const parser = watchUnexpectedEnd(req.raw);
   try {
     for await (const part of parts) {
       if (part.type !== 'file') continue;

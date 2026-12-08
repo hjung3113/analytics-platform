@@ -159,6 +159,18 @@ describe('a body without the closing multipart boundary (#3851)', () => {
     expect(discards).toEqual([]);
   });
 
+  // No file part at all: the cut body is malformed, not a request that forgot its file (`missing`), on the strict and the
+  // tolerant read alike (legacy `POST /attachments` answers `validation.malformed_request`). `app.inject` shows this one.
+  it.each(['/upload', '/upload-tolerant'])('%s: a body with only a text field and no closing boundary is malformed', async (url) => {
+    const response = await app.inject({
+      method: 'POST',
+      url,
+      headers: { 'content-type': `multipart/form-data; boundary=${BOUNDARY}` },
+      payload: `--${BOUNDARY}\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n--${BOUNDARY}`,
+    });
+    expect(response.json()).toEqual({ ok: false, reason: 'malformed' });
+  });
+
   // Legacy `POST /attachments` keeps a valid first file when only the rest of the body is broken.
   it('the tolerant legacy intake still accepts a valid first file without the closing boundary', async () => {
     await expect(
