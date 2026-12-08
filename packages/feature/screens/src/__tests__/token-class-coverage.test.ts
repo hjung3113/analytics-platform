@@ -17,8 +17,8 @@ import { describe, expect, it } from 'vitest';
 const uiRequire = createRequire(
   path.resolve(__dirname, '../../package.json'),
 );
-// The theme a consumer compiles is `@ap/ui/styles.css`: its own `@theme inline` block (platform extension, ADR-0011,
-// e.g. `surface-sunken`, DESIGN.md) plus the shared `theme.css` it imports (ADR-0058).
+// The theme a consumer compiles is `@ap/ui/styles.css`: its own `@theme inline` block (platform extension, platform ADR-0011,
+// e.g. `surface-sunken`, DESIGN.md) plus the shared `theme.css` it imports (FO ADR-0058).
 const THEME_CSS_PATHS = [uiRequire.resolve('@ap/ui/styles/theme.css'), uiRequire.resolve('@ap/ui/styles.css')];
 
 function parseThemeColorKeys(cssPaths: string[]): Set<string> {
