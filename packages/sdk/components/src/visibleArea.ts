@@ -175,7 +175,8 @@ const MAX_FRAME_MS = 50;
  * Puts `element` at `offset` and keeps it there while its content is still growing. The browser clamps `scrollTop` to the scroll room that
  * exists when it is written, so this writes now and again each frame until the offset holds, `until` has passed, the element has left the
  * document, or the user takes over: a wheel, touch, key or pointer press inside the element (seen in the capture phase, so a child that stops
- * the event still counts). Each frame writes before it checks the limit, so content that arrived during a stall still gets its write. `takeOverFrom: 'frame'` listens for that only from the first frame, so the press that started the follow (still
+ * the event still counts). Each frame writes before it checks the limit: a frame limit ends right after its last retry write, and the frame
+ * that ends a time window still writes, so content that arrived during a stall gets its write. `takeOverFrom: 'frame'` listens for that only from the first frame, so the press that started the follow (still
  * bubbling to the element) does not end it. `onEnd` runs once when the follow ends by itself, for any of those reasons; never after the
  * returned stop.
  */
@@ -204,7 +205,8 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
     for (const type of USER_SCROLL_INPUT) element.addEventListener(type, end, { capture: true, passive: true });
   };
   const over = (now: number) => {
-    if ('frames' in until) return framesLeft-- <= 0;
+    // A frame limit ends right after its last allowed write; a time window ends after the write of the frame that passes it.
+    if ('frames' in until) return --framesLeft <= 0;
     elapsed += Math.min(now - (previous ?? now), MAX_FRAME_MS);
     previous = now;
     return elapsed > until.ms;

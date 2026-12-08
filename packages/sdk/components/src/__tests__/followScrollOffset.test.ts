@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { followScrollOffset } from '../visibleArea';
+import { followScrollOffset, restoreScrollOffset } from '../visibleArea';
 
 /** A scroll area whose `scrollTop` is clamped to the room it has now, like the browser, and whose room can grow later. */
 function clamped(initialRoom: number) {
@@ -105,4 +105,16 @@ it('writes once more on the frame that ends the window, so content that grew jus
     frame(1003);
     expect(element.scrollTop).toBe(600);
   } finally { vi.unstubAllGlobals(); }
+});
+
+it.each([
+  ['grows before the 12th retry: that retry writes the place', 11, 300],
+  ['grows only after the 12th retry: there is no 13th write', 12, 0],
+] as const)('a frame limit ends right after its last allowed write (restoreScrollOffset: 12 retries); the page %s', (_, before, expected) => {
+  const { element, grow } = clamped(0);
+  restoreScrollOffset(element, 300);
+  frames(before);
+  grow(900);
+  frames(5);
+  expect(element.scrollTop).toBe(expected);
 });
