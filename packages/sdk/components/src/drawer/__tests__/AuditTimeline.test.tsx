@@ -202,7 +202,13 @@ describe('AuditTimeline older pages (ADR-0085)', () => {
   it('offers no button when older changes are forbidden', () => {
     mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
     expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.getByText('이전 변경 이력을 볼 권한이 없습니다.')).toBeInTheDocument();
+    expect(screen.getByText('변경 이력을 볼 권한이 없습니다.')).toBeInTheDocument();
+  });
+
+  it('shows none of the changes already read once access is withdrawn', () => {
+    mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+    expect(screen.queryByRole('list')).toBeNull();
   });
 
   it('uses the English copy under the en language', () => {

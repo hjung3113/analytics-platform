@@ -50,6 +50,8 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
     if (button ? document.activeElement !== button : !buttonFocused.current) return;
     (last.firstId ? itemRefs.current.get(last.firstId) : captionRef.current)?.focus();
   }, [last]);
+  // Withdrawn access shows no change already read, whatever `events` the caller still holds.
+  if (more?.status === 'error' && more.error?.outcome === 'forbidden') return <p className="t-caption text-text-secondary">{m('auditForbidden')}</p>;
   if (!events.length) return <p className="rounded-md bg-surface-sunken p-3 text-xs text-text-secondary">{m('auditEmpty')}</p>;
   const sorted = [...events].sort(compareAuditEvents);
   const list = <ol aria-busy={more ? more.status === 'loading' : undefined} className="relative space-y-3 before:absolute before:bottom-2 before:left-[11px] before:top-2 before:w-px before:bg-border-subtle">
@@ -88,12 +90,10 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   const endText = m('auditNoOlder');
   const loading = more.status === 'loading';
   const failed = more.status === 'error' ? more.error : null;
-  const forbidden = failed?.outcome === 'forbidden';
   const announcement = last && (last.added > 0 ? m(last.added === 1 ? 'auditLoadedMoreOne' : 'auditLoadedMoreMany', { count: last.added }) : '') + (more.status === 'end' ? `${last.added > 0 ? ' ' : ''}${endText}` : '');
   return <div className="space-y-3">
     {list}
     {more.status === 'end' ? (last && <p ref={captionRef} tabIndex={-1} className="t-caption text-text-muted outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{endText}</p>)
-      : forbidden ? <p className="t-caption text-text-secondary">{m('auditForbidden')}</p>
       : <div className="space-y-2">
         <Button ref={buttonRef} type="button" variant="secondary" size="sm" className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           aria-disabled={loading || undefined} aria-busy={loading || undefined}

@@ -167,6 +167,17 @@ describe('useEntityAudit (ADR-0085)', () => {
     expect(f.requests).toHaveLength(2);
   });
 
+  it('drops every page already read, the first included, when a later page is forbidden', async () => {
+    const f = fixture(async req => req.cursor === 'c2' ? fail('forbidden', 'No permission') : ok(PAGES[req.cursor ?? 'first']!));
+    const m = mount(f);
+    await flush();
+    act(() => m.seen().more.load()); await flush();
+    expect(text('events')).toBe('e5,e4,e3,e2');
+    act(() => m.seen().more.load()); await flush();
+    expect(text('error')).toBe('forbidden:No permission');
+    expect(text('events')).toBe('');
+  });
+
   it('errors instead of advancing when nextCursor repeats the cursor it was sent or one already seen', async () => {
     const f = fixture(async req => req.cursor === undefined ? ok(PAGES.first!) : req.cursor === 'c1' ? ok({ events: [ev('e3', 3)], nextCursor: 'c1' }) : ok({ events: [], nextCursor: null }));
     const m = mount(f);

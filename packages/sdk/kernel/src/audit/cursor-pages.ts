@@ -11,7 +11,7 @@ export type CursorMoreError = { outcome: Exclude<Outcome, 'ok' | 'empty'>; messa
 export type CursorMoreLast = { seq: number; added: number; firstId: string | null };
 export type CursorMore = {
   status: CursorMoreStatus;
-  /** Fetches the next page. Retries the same cursor after an error; does nothing while loading, at the end or after `forbidden`. */
+  /** Fetches the next page. Retries the same cursor after an error; does nothing while loading, at the end or after `forbidden` (which also empties the items). */
   load: () => void;
   error: CursorMoreError | null;
   /** New object on every successful `load` (`seq` + 1); null until one succeeds and again when the first page is replaced. */
@@ -100,8 +100,10 @@ export function useCursorPages<T>(
     const status: CursorMoreStatus = cursor === null ? 'end'
       : !tail ? 'idle'
       : tail.status;
+    // A later page refused as forbidden means access was withdrawn: drop every page already read, the first included.
+    const withdrawn = tail?.error?.outcome === 'forbidden';
     return {
-      items: tail ? [...(first?.items ?? []), ...tail.appended] : first?.items ?? [],
+      items: withdrawn ? [] : tail ? [...(first?.items ?? []), ...tail.appended] : first?.items ?? [],
       more: { status, load, error: cursor === null ? null : tail?.error ?? null, last: tail?.last ?? null },
     };
   }, [first, tail, load]);
