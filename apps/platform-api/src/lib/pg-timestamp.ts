@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 // WHY: input.createdAt is the raw postgres text cast (microsecond precision),
 // not a JS Date's toISOString() (millisecond precision) — two comments in the
 // same millisecond would otherwise collide on the cursor boundary and the
@@ -24,3 +26,6 @@ export function encodeCommentCursor(input: { createdAt: string; id: string }): s
   const createdAt = normalizePgTimestampToIso(input.createdAt);
   return Buffer.from(JSON.stringify({ createdAt, id: input.id }), 'utf8').toString('base64');
 }
+
+/** A Postgres `timestamptz::text` value (microseconds kept), accepted only when it parses as a time. */
+export const pgTimestampText = z.string().refine((value) => Number.isFinite(Date.parse(value)));

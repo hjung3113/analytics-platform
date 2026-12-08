@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { createSealedCursor, SEALED_CURSOR_TTL_MS } from '../../lib/cursor/sealed-cursor.js';
+import { pgTimestampText } from '../../lib/pg-timestamp.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import {
@@ -18,11 +19,10 @@ type Caller = { workspace_id: string; actor_id: string };
 const id = z.string().uuid();
 const pageSchema = z.object({ cursor: z.string().min(1).max(4096).optional(), limit: z.number().int().min(1).max(L.pageMax).default(L.pageDefault) }).strict();
 type CursorKey = IssuePageKey & Partial<Pick<ActivityPageKey, 'kind'>>;
-const timestamp = z.string().refine((value) => Number.isFinite(Date.parse(value)));
 const ACTIVITY_KINDS: readonly unknown[] = Object.values(VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY).flat();
 const cursorSchema = z.object({
-  snapshot: timestamp,
-  after: z.object({ at: timestamp, id, kind: z.custom<ActivityPageKey['kind']>((kind) => ACTIVITY_KINDS.includes(kind)).optional() }).strict(),
+  snapshot: pgTimestampText,
+  after: z.object({ at: pgTimestampText, id, kind: z.custom<ActivityPageKey['kind']>((kind) => ACTIVITY_KINDS.includes(kind)).optional() }).strict(),
   expires: z.number(),
 }).strict();
 /** Instance-scoped authenticated cursors; exact PG timestamps retain microseconds. */

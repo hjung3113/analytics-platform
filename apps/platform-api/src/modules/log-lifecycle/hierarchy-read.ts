@@ -26,13 +26,9 @@ export function hierarchyReader(deps: LogLifecycleDeps) {
     const binding = Buffer.from(JSON.stringify([actor.workspace_id, actor.actor_id, q.op, q.op === 'children' ? q.parentId : q.query, q.limit]));
     let after = '';
     if (q.cursor !== undefined) {
-      try {
-        const decoded = cursors.decode(binding, q.cursor);
-        if (!decoded) throw new Error('cursor');
-        after = decoded.after;
-      } catch {
-        return { outcome: 'error', data: null, message: 'cursor_invalid' };
-      }
+      const decoded = cursors.decode(binding, q.cursor);
+      if (!decoded) return { outcome: 'error', data: null, message: 'cursor_invalid' };
+      after = decoded.after;
     }
     if (q.op === 'children' && q.parentId !== null) {
       const parents = await hierarchyNodes(deps.db, viewerOf(actor), sql`n.id = ${q.parentId}`, 1);

@@ -3,7 +3,6 @@
 // (`platform:view`, `requiresScope: false`, the workspace is the session actor's, never a param). The dispatch
 // outcome set has no `not_found`, so an unknown or other-workspace id answers `ok` with `data: null`.
 
-
 import { KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS } from '@ap/feature-shared';
 import { z } from 'zod';
 
@@ -16,6 +15,7 @@ import {
 import { CATALOG_FILTER_SPECS } from './domain/catalog-filters.js';
 import { ITEM_FILTER_SPECS } from './domain/item-filters.js';
 import { createSealedCursor, SEALED_CURSOR_TTL_MS } from '../../lib/cursor/sealed-cursor.js';
+import { pgTimestampText } from '../../lib/pg-timestamp.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import type { Viewer } from './repositories/access-visibility.js';
@@ -102,14 +102,13 @@ const activityParams = z.object({
   limit: z.number().int().min(1).max(KNOWLEDGE_ITEM_ACTIVITY_LIMITS.pageMax).default(KNOWLEDGE_ITEM_ACTIVITY_LIMITS.pageDefault),
 }).strict();
 
-const timestamp = z.string().refine((value) => Number.isFinite(Date.parse(value)));
 const ACTIVITY_KINDS: readonly unknown[] = Object.values(KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY).flat();
 const activityCursorSchema = z.object({
   after: z.object({
-    at: timestamp,
+    at: pgTimestampText,
     kind: z.custom<ItemActivityPosition['kind']>((kind) => ACTIVITY_KINDS.includes(kind)),
     id: z.string().min(1),
-    snapshot: timestamp,
+    snapshot: pgTimestampText,
   }).strict(),
   expires: z.number(),
 }).strict();
