@@ -1,0 +1,224 @@
+import { calendarPeriod, emptyGlobal, isRecord, projectContext, shift, type AnyEndpointSpec, type GlobalContext, type PlatformAdapter } from '@ap/contracts';
+import { describe, expect, it } from 'vitest';
+import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setRole, type RoleId } from '@ap/mock-server';
+import { MOCK_ENDPOINTS } from '../../dev/mock-assembly';
+import { EQUIPMENT_AXES } from '../../equipmentAxes';
+import { ENDPOINT_PARAMS, occurrenceParams, sampleContext, SAMPLE_CONTEXT, SAMPLE_EQUIPMENT, SAMPLE_PAGE as page } from './endpoint-samples';
+import { registry } from '../../menus';
+
+type Sample = { spec: AnyEndpointSpec; params: Record<string, unknown>; context?: Partial<GlobalContext> };
+
+function* equipmentReferences(value: unknown, path = 'data'): Generator<[string, string]> {
+  if (Array.isArray(value)) {
+    for (const [index, row] of value.entries()) yield* equipmentReferences(row, `${path}[${index}]`);
+  } else if (isRecord(value)) {
+    if (value.type === 'equipment' && typeof value.id === 'string') yield [`${path}.id`, value.id];
+    for (const [key, child] of Object.entries(value)) {
+      const field = `${path}.${key}`;
+      if (key === 'equipmentId' && typeof child === 'string') yield [field, child];
+      if ((key === 'equipmentIds' || key === 'equipment') && Array.isArray(child)) {
+        for (const [index, item] of child.entries()) {
+          if (typeof item === 'string') yield [`${field}[${index}]`, item];
+        }
+      }
+      yield* equipmentReferences(child, field);
+    }
+  }
+}
+
+function describeMockScope(
+  samples: readonly Sample[],
+  adapter: PlatformAdapter,
+  master: ReadonlySet<string>,
+  applied: Partial<GlobalContext>,
+  asGranted: (check: () => Promise<void>) => Promise<void>,
+) {
+  describe('registered mock response equipment IDs', () => {
+    it('uses equipment from the Scope master', () => asGranted(async () => {
+      const violations = new Set<string>();
+      const outcomes = new Map<string, number>();
+      const anchor = adapter.defaultRangeTo();
+      if (anchor === null) throw new Error('Mock adapter must supply a default period anchor');
+      const scopeId = adapter.session().scopes[0]?.id;
+      if (!scopeId) throw new Error('Mock session must have a default Scope');
+      let endpoints = 0;
+      let menusWithResponses = 0;
+      let scopeFree = 0;
+      let scopedSamples = 0;
+      let endpointsWithIds = 0;
+      let references = 0;
+      for (const menu of registry.menus) {
+        const owned = samples.filter(({ spec }) => spec.menuId === menu.id);
+        if (owned.length) menusWithResponses += 1;
+        const period = menu.defaultPeriodHours === undefined ? calendarPeriod(anchor, 'yesterday')
+          : { from: shift(anchor, -menu.defaultPeriodHours), to: anchor };
+        const global = { ...emptyGlobal, ...period, scopeId };
+        for (const { spec, params, context } of owned) {
+          endpoints += 1;
+          // Scope-free reads can expose independent catalogs (for example the EQV fleet).
+          if (!spec.requiresScope) {
+            scopeFree += 1;
+            continue;
+          }
+          const response = await adapter.menuQuery({ endpoint: spec.id, params, context: projectContext(spec, global) });
+          outcomes.set(response.outcome, (outcomes.get(response.outcome) ?? 0) + 1);
+          const ids = response.outcome === 'ok' ? [...equipmentReferences(response.data)] : [];
+          if (response.outcome !== 'ok') {
+            // Apply-mode endpoints can have no target on first entry. Reuse the conformance sample
+            // so a default error cannot hide equipment in their successful response.
+            const sample = await adapter.menuQuery({ endpoint: spec.id, params,
+              context: projectContext(spec, { ...global, ...applied, ...context }),
+            });
+            scopedSamples += 1;
+            if (sample.outcome === 'ok') ids.push(...equipmentReferences(sample.data, 'sample.data'));
+          }
+          if (ids.length) endpointsWithIds += 1;
+          for (const [path, id] of ids) {
+            references += 1;
+            if (!master.has(id)) violations.add(`${menu.id} · ${spec.id} · ${path}: ${id}`);
+          }
+        }
+      }
+      console.info(`Mock Scope: ${registry.menus.length} menus, ${menusWithResponses} with endpoints, ${endpoints} endpoint declarations (${JSON.stringify(Object.fromEntries(outcomes))}), ${scopeFree} Scope-free endpoints, ${scopedSamples} applied retries, ${endpointsWithIds} responses with ${references} ID references`);
+      expect(endpoints).toBe(samples.length);
+      expect(references).toBeGreaterThan(0);
+      expect([...violations]).toEqual([]);
+    }), 30_000);
+  });
+}
+
+const endpoints = MOCK_ENDPOINTS;
+const GRANTED: RoleId = 'engineer';
+const occurrenceEquipment = EQUIPMENT.find(row => row.equipmentId === SAMPLE_EQUIPMENT);
+const anchor = occurrenceEquipment && jobsForEquipmentDay(occurrenceEquipment, '2026-09-25')[0]?.anchor;
+if (!anchor) throw new Error('Missing occurrence sample in mock equipment master');
+const params: Record<string, Record<string, unknown>> = { ...ENDPOINT_PARAMS, 'analytics.execution.occurrence': occurrenceParams(anchor) };
+const samples = endpoints.map(({ spec }) => ({ spec, params: params[spec.id] ?? {}, context: sampleContext(spec.id) }));
+const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints, registry, permissions: registry.permissions, latency: 0 });
+
+function endpointSpec(id: string) {
+  const endpoint = endpoints.find(entry => entry.spec.id === id);
+  if (!endpoint) throw new Error(`Unregistered mock endpoint ${id}`);
+  return endpoint.spec;
+}
+
+async function asRole<T>(role: RoleId, check: () => Promise<T>): Promise<T> {
+  const previous = getRole();
+  setRole(role);
+  try { return await check(); } finally { setRole(previous); }
+}
+
+describeMockScope(samples, adapter, new Set(EQUIPMENT.map(row => row.equipmentId)), SAMPLE_CONTEXT, check => asRole('admin', check));
+
+describe('HW Time matrix equipment membership', () => {
+  const broadRooms = ['PHOTO', 'ETCH', 'CVD'];
+  const alternateEquipment = 'CVD0150';
+  const alternateDrill = { moduleType: 'AL', drillModule: 'AL1', drillMotion: 'Equalize' };
+  const read = (endpoint: string, params: Record<string, unknown>, rooms = broadRooms) => {
+    const spec = endpointSpec(endpoint);
+    const global = { ...emptyGlobal, ...SAMPLE_CONTEXT, roomNames: rooms };
+    return adapter.menuQuery({ endpoint, context: projectContext(spec, global), params });
+  };
+
+  it.each([
+    { moduleType: 'AL', rooms: ['CVD'] },
+    { moduleType: 'AL', rooms: broadRooms },
+    { moduleType: 'PM', rooms: broadRooms },
+  ])('measures every applied $moduleType member in $rooms', async ({ moduleType, rooms }) => {
+    const expected = EQUIPMENT.filter(item => item.site === 'MEM' && rooms.includes(item.room))
+      .map(item => item.equipmentId)
+      .filter(id => (id === alternateEquipment) === (moduleType === 'AL'));
+    const { hierarchy, matrix } = await asRole(GRANTED, async () => ({
+      hierarchy: await read('hwTime.hierarchy', {}, rooms),
+      matrix: await read('hwTime.matrix', { moduleType }, rooms),
+    }));
+    expect(hierarchy.outcome, hierarchy.message).toBe('ok');
+    expect(matrix.outcome, matrix.message).toBe('ok');
+    expect(hierarchy).toMatchObject({ outcome: 'ok', data: expect.arrayContaining([expect.objectContaining({ id: moduleType })]) });
+    expect(matrix).toMatchObject({ outcome: 'ok', data: { equipment: expected } });
+    const { cells, modules, limits } = matrix.data as {
+      cells: { equipmentId: string; moduleId: string; module: { value: number } }[];
+      modules: string[];
+      limits: { maxRows: number };
+    };
+    expect(cells.map(cell => [cell.equipmentId, cell.moduleId])).toEqual(
+      expected.flatMap(id => modules.map(moduleId => [id, moduleId])),
+    );
+    expect(cells.every(cell => Number.isFinite(cell.module.value))).toBe(true);
+    expect(cells.length).toBeLessThanOrEqual(limits.maxRows);
+  });
+
+  const pmModule = { moduleType: 'PM', drillModule: 'PM1' };
+  const pmMotion = { ...pmModule, drillMotion: 'Chuck' };
+  it('includes a post-cap chart selection in the linked PM level, page and export', async () => {
+    const equipmentId = 'CVD0147';
+    const params = { ...pmMotion, motionEquipment: [equipmentId] };
+    await asRole(GRANTED, async () => {
+      const unselected = await read('hwTime.levelRows', pmMotion);
+      expect(unselected).toMatchObject({ outcome: 'ok', data: { rows: expect.any(Array) } });
+      const { rows } = unselected.data as { rows: { equipmentId: string }[] };
+      const population = new Set(rows.map(row => row.equipmentId));
+      expect(population.size).toBe(24);
+      expect(population.has(equipmentId)).toBe(false);
+
+      const level = await read('hwTime.levelRows', params);
+      const paged = await read('hwTime.tableRows', { ...params, ...page });
+      const exported = await read('hwTime.exportRows', { ...params, ids: null, sorting: [] });
+      const selected = expect.objectContaining({ equipmentId });
+      const detailRows = Array.from({ length: 4 }, () => selected);
+      expect.soft(level).toMatchObject({ outcome: 'ok', data: { rows: detailRows, detail: { rows: detailRows } } });
+      expect.soft(paged).toMatchObject({ outcome: 'ok', data: { rows: detailRows, total: 4 } });
+      expect.soft(exported).toMatchObject({ outcome: 'ok', data: detailRows });
+      if (paged.outcome !== 'ok') return;
+      const pageRows = (paged.data as { rows: { id: string }[] }).rows;
+      const detail = (level.data as { detail: { rows: { id: string }[] } }).detail;
+      expect(detail.rows.map(row => row.id)).toEqual(pageRows.map(row => row.id));
+      expect(exported.data).toEqual(pageRows);
+      const byRowId = await read('hwTime.exportRows', { ...params, ids: [pageRows[0]!.id], sorting: [] });
+      expect(byRowId).toMatchObject({ outcome: 'ok', data: [pageRows[0]] });
+    });
+  });
+
+  it.each([
+    ['hwTime.matrix', { moduleType: 'PM' }],
+    ['hwTime.motionStats', pmModule],
+    ['hwTime.runs', pmMotion],
+    ['hwTime.distribution', pmMotion],
+    ['hwTime.equipmentDays', pmMotion],
+  ] as const)('%s refuses 65 resolved equipment before generating observations', async (id, params) => {
+    const endpoint = endpoints.find(entry => entry.spec.id === id);
+    if (!endpoint) throw new Error(`Unregistered mock endpoint ${id}`);
+    // Inject the oversized population at the grounded handler seam, after the adapter's Scope and time-domain checks.
+    const equipment = EQUIPMENT.filter(item => item.site === 'MEM');
+    const oversized = [...equipment, ...Array.from({ length: 65 - equipment.length }, (_, index) => ({
+      ...equipment[0]!, equipmentId: `PHOTO${9000 + index}`,
+    }))];
+    const oversizedAdapter = createMockAdapter({ registry, permissions: registry.permissions, latency: 0, endpoints: [{
+      ...endpoint,
+      handle: input => endpoint.handle({ ...input, equipment: oversized }),
+    }] });
+    const global = { ...emptyGlobal, ...SAMPLE_CONTEXT, roomNames: ['PHOTO'] };
+    const response = await asRole(GRANTED, () => oversizedAdapter.menuQuery({
+      endpoint: id, context: projectContext(endpoint.spec, global), params,
+    }));
+    expect(response.outcome).toBe('too_large');
+    expect(response.data).toBeNull();
+  });
+
+  const { drillMotion: _motion, ...alternateModule } = alternateDrill;
+  const alternateRow = { equipmentId: alternateEquipment };
+  it.each([
+    ['hwTime.motionStats', alternateModule, { rows: [expect.objectContaining({ judgement: expect.objectContaining({ value: expect.any(Number) }) })] }],
+    ['hwTime.runs', alternateDrill, { total: 24, daily: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
+    ['hwTime.distribution', alternateDrill, { total: 24, equipment: 1 }],
+    ['hwTime.equipmentDays', alternateDrill, { rows: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
+    ['hwTime.levelRows', { moduleType: 'AL' }, { rows: [expect.objectContaining(alternateRow)] }],
+    ['hwTime.tableRows', { moduleType: 'AL', ...page }, { rows: [expect.objectContaining(alternateRow)], total: 1 }],
+    ['hwTime.exportRows', { moduleType: 'AL', ids: null, sorting: [] }, [expect.objectContaining(alternateRow)]],
+  ] as const)('%s includes AL across PHOTO, ETCH and CVD', async (endpoint, params, data) => {
+    const response = await asRole(GRANTED, () => read(endpoint, params));
+    expect(response.outcome, response.message).toBe('ok');
+    expect(response.data).toMatchObject(data);
+  });
+});
+
