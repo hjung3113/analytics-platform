@@ -1,7 +1,7 @@
 import { managedScope, validateSiteScope, type GrantScope } from './site-scope-policy.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 // Permission owns the write policy; source object fields are provenance only.
-import { type Capability, type CapabilityName, type PermissionScopeCandidate, isCapability } from '@ap/feature-shared';
+import { CAPABILITY_MANAGED_SYSTEM_SCOPE, type Capability, type CapabilityName, type PermissionScopeCandidate, isCapability } from '@ap/feature-shared';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY, UnknownCapabilityError } from './capability-registry.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
@@ -48,50 +48,16 @@ export async function supportedScopeCandidates(
   capability: CapabilityName,
   capabilities: CapabilityRegistry = PLATFORM_CAPABILITY_REGISTRY,
 ): Promise<PermissionScopeCandidate[]> {
-  // ADR-0157 decision 5: a declared capability is granted workspace-wide only. Judged before the platform hand list below,
-  // whose last branch (one candidate per Managed System) is the open answer a declared name must never reach.
+  // ADR-0157 decision 5: a declared capability is granted workspace-wide only. Judged before the platform scope declaration below,
+  // whose `required` branch (one candidate per Managed System) is the open answer a declared name must never reach.
   if (capabilities.isDeclared(capability)) return [{ managed_system_id: null }];
   if (!isCapability(capability)) throw new UnknownCapabilityError(capability);
   if (capability === 'scope.read' || capability === 'saved_view.approve') return [];
-  if (
-    capability === 'workspace.read' ||
-    capability === 'workspace.admin' ||
-    capability === 'knowledge.catalog.manage' ||
-    capability === 'knowledge.catalog.import' ||
-    capability === 'knowledge.item.publish' ||
-    capability === 'knowledge.spec.publish' ||
-    capability === 'improvement.manage' ||
-    capability === 'lifecycle.project.manage' ||
-    capability === 'lifecycle.round.manage' ||
-    capability === 'lifecycle.issue.contribute' ||
-    capability === 'lifecycle.issue.link' ||
-    capability === 'lifecycle.issue.triage' ||
-    capability === 'lifecycle.gate.decide' ||
-    capability === 'lifecycle.item.decide' ||
-    capability === 'lifecycle.followup.request' ||
-    capability === 'knowledge.draft.create' ||
-    capability === 'explorer.source.read' ||
-    capability === 'validation.catalog.report' ||
-    capability === 'explorer.export' ||
-    capability === 'explorer.investigate' ||
-    capability === 'explorer.handoff' ||
-    capability === 'dataset.manage' ||
-    capability === 'dataset.baseline.approve' ||
-    capability === 'dataset.suite.run' ||
-    capability === 'knowledge.access.manage' ||
-    capability === 'eqv.view' ||
-    capability === 'eqv.layout.edit' ||
-    capability === 'eqv.layout.publish' ||
-    capability === 'eqv.rules.edit' ||
-    capability === 'eqv.dictionary.global_edit' ||
-    capability === 'eqv.mapping.publish' ||
-    capability === 'eqv.window.import'
-  ) {
-    return [{ managed_system_id: null }];
-  }
+  const scope = CAPABILITY_MANAGED_SYSTEM_SCOPE[capability];
+  if (scope === 'none') return [{ managed_system_id: null }];
   const ids = await allManagedSystemIds(tx, workspaceId);
   return [
-    ...(capability === 'survey.export' ? [{ managed_system_id: null }] : []),
+    ...(scope === 'optional' ? [{ managed_system_id: null }] : []),
     ...ids.map((managed_system_id) => ({ managed_system_id })),
   ];
 }
