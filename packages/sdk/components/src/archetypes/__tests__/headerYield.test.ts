@@ -41,6 +41,22 @@ describe('nextHeaderYield', () => {
     expect(nextHeaderYield(forcedAt + YIELD_SLACK, forcedState, false).yielded.trust).toBe(false);
   });
 
+  it.each([{}, undefined])('expires only lead thresholds when the lead becomes %s', (replacementKey) => {
+    const width = 1150;
+    const key = {};
+    const clippedLead = { key, overflows: true };
+    // Band overflow takes priority when both sources are present.
+    const descriptionClosed = nextHeaderYield(width, openHeaderYield, true, clippedLead);
+    const trustClosed = nextHeaderYield(width, descriptionClosed, false, clippedLead);
+    const allClosed = nextHeaderYield(width, trustClosed, false, clippedLead);
+    expect(allClosed.yielded).toEqual({ description: true, trust: true, badge: true });
+
+    const replacement = replacementKey && { key: replacementKey, overflows: false };
+    const settled = nextHeaderYield(width, allClosed, false, replacement);
+    expect(settled.yielded).toEqual({ description: true, trust: false, badge: false });
+    expect(nextHeaderYield(width + YIELD_SLACK + 1, settled, false, replacement).yielded).toEqual(openHeaderYield.yielded);
+  });
+
   it('settles without oscillating when overflow depends on the yielded stages', () => {
     // Overflows at 1024 until the trust summary is compact, fits otherwise: the shape of #398 UX-1.
     const overflowAt = (state: HeaderYieldState) => !state.yielded.trust;

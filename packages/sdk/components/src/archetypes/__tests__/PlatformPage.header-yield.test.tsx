@@ -239,6 +239,50 @@ describe('page header yield order (#303)', () => {
     widths.set(constrainedWidth + 33);
     expect(visibleStages()).toEqual(open);
   });
+
+  it('reopens all stages when the mounted page switches to a Scope that fits at the same width (#3764)', async () => {
+    const constrainedWidth = 1150;
+    const longName = 'MEM · 메모리 생산 설비';
+    const shortName = 'XIA';
+    const chipWidth = 64;
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const widths = headerWidths();
+    widths.set(constrainedWidth);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(chipWidth);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      const clipped = this.matches('[data-title-lead] .truncate') && this.textContent === longName;
+      return clipped ? chipWidth + 24 : chipWidth;
+    });
+
+    function ScopeChip() {
+      const { global, setGlobal } = usePlatform();
+      return <button type="button" onClick={() => setGlobal({ scopeId: shortName })}>
+        <span className="truncate">{global.scopeId === 'MEM' ? longName : shortName}</span>
+      </button>;
+    }
+
+    const view = render(<PlatformPageTitleLead.Provider value={<ScopeChip />}>
+      {page(vi.fn())}
+    </PlatformPageTitleLead.Provider>);
+    await screen.findByText('page body');
+    const header = view.container.querySelector('header')!;
+    const description = '폭을 먼저 양보하는 설명';
+    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰' });
+    expect(screen.getByRole('button', { name: description })).toBeInTheDocument();
+    expect(trustButton().querySelector('[data-trust-summary-details]')).toHaveClass('sr-only');
+    expect(within(trustButton()).queryByText('잠정')).toBeNull();
+
+    act(() => screen.getByRole('button', { name: longName }).click());
+
+    expect(screen.getByRole('button', { name: shortName })).toBeInTheDocument();
+    await screen.findByText('page body');
+    expect(view.container.querySelector('header')).toBe(header);
+    expect(header.getBoundingClientRect().width).toBe(constrainedWidth);
+    expect(screen.getByText(description)).toBeInTheDocument();
+    expect(trustButton().querySelector('[data-trust-summary-details]')).not.toHaveClass('sr-only');
+    expect(within(trustButton()).getByText('잠정')).toBeInTheDocument();
+  });
+
   it('yields mixed and provisional badges together after description and summary', async () => {
     const widths = headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');

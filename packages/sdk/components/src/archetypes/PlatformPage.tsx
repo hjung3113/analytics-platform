@@ -231,6 +231,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const measureRef = useRef<() => void>(() => {});
   const [headerYield, setHeaderYield] = useState<HeaderYield>(openHeaderYield.yielded);
   const shareArrival = arrivalNotice?.kind === 'share';
+  const leadKey = useMemo(() => titleLead === null ? undefined : { titleLead, scopeId: global.scopeId, lang }, [titleLead, global.scopeId, lang]);
   useLayoutEffect(() => {
     const header = stickyHeader.current;
     if (!header) return;
@@ -250,7 +251,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         lead.scrollWidth > lead.clientWidth ||
         Array.from(lead.querySelectorAll('.truncate')).some(label => label.scrollWidth > label.clientWidth)
       );
-      const next = nextHeaderYield(width, prev, band.scrollWidth > band.clientWidth || leadOverflows);
+      const next = nextHeaderYield(width, prev, band.scrollWidth > band.clientWidth, leadKey && { key: leadKey, overflows: leadOverflows });
       yieldRef.current = next;
       if (next.yielded.description === prev.yielded.description && next.yielded.trust === prev.yielded.trust && next.yielded.badge === prev.yielded.badge) return;
       if (next.yielded.description !== prev.yielded.description) {
@@ -270,7 +271,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     const inlineBar = root.current?.querySelector('[data-query-bar]');
     if (inlineBar) observer.observe(inlineBar);
     return () => observer.disconnect();
-  }, [shareArrival, titleLead]);
+  }, [shareArrival, leadKey]);
   useLayoutEffect(() => {
     if (!restoreDescriptionFocus.current) return;
     restoreDescriptionFocus.current = false;
@@ -280,9 +281,8 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     try { target?.focus({ preventScroll: true }); }
     finally { programmaticDescriptionFocus.current = false; }
   }, [headerYield.description]);
-  // A closed stage changes the content width but not the header's: measure again so the next stage can close
-  // before paint. Each pass closes one of three stages, so this ends.
-  useLayoutEffect(() => { measureRef.current(); }, [headerYield, shareArrival, titleLead, global.scopeId, lang]);
+  // Remeasure after stages change so overflow can close the next stage before paint.
+  useLayoutEffect(() => { measureRef.current(); }, [headerYield, shareArrival, leadKey, global.scopeId, lang]);
   const arrivalTargetRef = useRef(arrivalTarget);
   useLayoutEffect(() => { arrivalTargetRef.current = arrivalTarget; });
   function focusPageDestination(target: HTMLElement) {
