@@ -15,6 +15,7 @@ export const TOPVIEW_MESSAGES = {
   pageKeyRulesCursor: { ko: "재생 커서 시각", en: "Replay cursor time" },
 
   // FocusScreen
+  focusEquipmentOptions: { ko: '설비 목록', en: 'Equipment list' },
   focusMenuLabel: FOCUS_MENU_LABEL,
   focusScreenDetail: { ko: "상세", en: "Detail" },
 

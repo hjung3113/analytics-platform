@@ -12,6 +12,7 @@ import {
 } from '../../endpoints';
 import { NO_REVISION, dataOf, settled } from '../../model/query';
 import { windowHex } from '../../model/onboarding';
+import type { STUDIO_MESSAGES } from '../../messages';
 
 const NO_HEX = '0'.repeat(64);
 /** A publish moves the latest Binding: its Mapping Version, Baseline and Revision reads change params, and the page keeps showing the last answer meanwhile (ADR-0114). */
@@ -42,6 +43,7 @@ export interface EquipmentData {
   driftLayout: EquipmentLayoutDocument | null;
   driftProblem: string | null;
   templates: TemplateDocument[];
+  readNotices: readonly ReadNotice[];
   /**
    * #2053: a publish was refused as `mapping/changed` (rules saved since the review). `reloadRules` marks it and reads the four alias rule
    * scopes again, so the review is recomputed from the new rules; the mark outlives that recompute (the dialog remounts with the new plan)
@@ -56,11 +58,14 @@ export type EquipmentLoad =
   | { kind: 'loading' }
   | { kind: 'not-found' }
   | { kind: 'unknown-window'; windows: readonly SampleWindowRow[] }
+  | { kind: 'query-failure'; readNotices: readonly ReadNotice[] }
   | { kind: 'error'; message: string; retry(): void }
   | { kind: 'ok'; data: EquipmentData };
 
 type Q = QueryState<unknown>;
+export type ReadNotice = readonly [label: keyof typeof STUDIO_MESSAGES, query: Q, scope?: string];
 const failed = (q: Q) => q.response !== null && !settled(q);
+const empty = (q: Q) => q.response?.outcome === 'empty';
 
 export function useEquipment(equipmentId: string, windowKey: string | null): EquipmentLoad {
   const scopeQ = useMenuQuery(equipmentScopesEndpoint, { equipmentId });
@@ -104,7 +109,8 @@ export function useEquipment(equipmentId: string, windowKey: string | null): Equ
   const pinnedQ = useMenuQuery(layoutRevisionEndpoint, { layoutId, revision: latest?.layoutRevision ?? NO_REVISION }, latest?.layoutRevision !== undefined && latest !== null, KEEP);
   const templatesQ = useMenuQuery(bundledTemplatesEndpoint, {});
   // Names only; the page works with ids when the Fleet read fails.
-  const fleetRow = dataOf(useMenuQuery(fleetEndpoint, {}))?.rows.find((row) => row.equipmentId === equipmentId) ?? null;
+  const fleetQ = useMenuQuery(fleetEndpoint, {});
+  const fleetRow = dataOf(fleetQ)?.rows.find((row) => row.equipmentId === equipmentId) ?? null;
   const names = useMemo(() => ({ maker: fleetRow?.vendorName ?? vendorId, model: fleetRow?.modelName ?? modelId, label: fleetRow?.label || null }), [fleetRow?.vendorName, fleetRow?.modelName, fleetRow?.label, vendorId, modelId]);
 
   const scopeData = [dictGlobalQ, dictMakerQ, dictModelQ, rulesGlobalQ, rulesMakerQ, rulesModelQ, rulesEquipmentQ].map(dataOf);
@@ -177,18 +183,32 @@ export function useEquipment(equipmentId: string, windowKey: string | null): Equ
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `scopeData` is rebuilt every render from the seven query answers listed here
   }, [...scopeData, inventoryRaw, draftRaw, templatesRaw, mappingRaw, baselineRaw, pinnedRaw, latest, layoutId]);
 
-  const required: Q[] = [scopeQ, windowsQ, bindingsQ, draftQ, templatesQ, dictGlobalQ, dictMakerQ, dictModelQ, rulesGlobalQ, rulesMakerQ, rulesModelQ, rulesEquipmentQ];
-  if (window !== null) required.push(inventoryQ);
-  if (latest !== null) required.push(mappingQ, baselineQ);
-  const retry = () => { for (const q of required) if (failed(q)) q.refetch(); };
+  const required: ReadNotice[] = [
+    ['onboardingEquipmentScopes', scopeQ], ['onboardingSampleWindows', windowsQ], ['onboardingBindings', bindingsQ], ['onboardingLayoutDraft', draftQ],
+    ['onboardingTypeDictionary', dictGlobalQ, 'global'], ['onboardingTypeDictionary', dictMakerQ, 'maker'], ['onboardingTypeDictionary', dictModelQ, 'model'],
+    ['onboardingAliasRules', rulesGlobalQ, 'global'], ['onboardingAliasRules', rulesMakerQ, 'maker'], ['onboardingAliasRules', rulesModelQ, 'model'], ['onboardingAliasRules', rulesEquipmentQ, 'equipment'],
+  ];
+  if (window !== null) required.push(['onboardingObservedInventory', inventoryQ]);
+  const workspaceInputs: ReadNotice[] = [['onboardingBundledTemplates', templatesQ]];
+  if (latest !== null) workspaceInputs.push(['onboardingMappingVersion', mappingQ], ['onboardingBaselineInventory', baselineQ]);
+  const failures = required.filter(([, q]) => failed(q));
+  const readNotices = workspaceInputs.filter(([label, q]) => failed(q) || (label !== 'onboardingBaselineInventory' && empty(q)));
+  if (failed(pinnedQ)) readNotices.push(['onboardingPinnedRevision', pinnedQ]);
+  const fleetOutcome = fleetQ.response?.outcome;
+  if (fleetOutcome === 'empty' || fleetOutcome === 'too_large' || fleetOutcome === 'forbidden') readNotices.push(['onboardingFleet', fleetQ]);
+  const retry = () => { for (const [, q] of required) if (failed(q)) q.refetch(); };
   if (scopeQ.response?.outcome === 'empty' || bindingsQ.response?.outcome === 'empty') return { kind: 'not-found' };
-  const broken = required.find(failed);
-  if (broken) return { kind: 'error', message: '설비 데이터를 불러오지 못했습니다.', retry };
-  if (required.some((q) => q.response === null) || (known && windows === null)) return { kind: 'loading' };
+  if (failures.length > 0) return { kind: 'query-failure', readNotices: [...failures, ...readNotices] };
+  if ([...required, ...workspaceInputs].some(([, q]) => q.response === null) || (known && windows === null)) return { kind: 'loading' };
   if (windowKey !== null && window === null) return { kind: 'unknown-window', windows: windows ?? [] };
   if (bindingsParsed && !bindingsParsed.ok) return { kind: 'error', message: `bindings: ${problems(bindingsParsed.issues)}`, retry };
   if (!parsed.ok) return { kind: 'error', message: parsed.message, retry };
   const version = (q: typeof rulesModelQ) => dataOf(q)?.version ?? '0';
+  if (empty(draftQ)) readNotices.push(['onboardingLayoutDraft', draftQ]);
+  if (window !== null && empty(inventoryQ)) readNotices.push(['onboardingObservedInventory', inventoryQ]);
+  // An absent file at one level is normal: show the notice when no level supplied a dictionary or rules.
+  if ([dictGlobalQ, dictMakerQ, dictModelQ].every(empty)) readNotices.push(['onboardingTypeDictionary', dictGlobalQ]);
+  if ([rulesGlobalQ, rulesMakerQ, rulesModelQ, rulesEquipmentQ].every(empty)) readNotices.push(['onboardingAliasRules', rulesGlobalQ]);
   return {
     kind: 'ok',
     data: {
@@ -197,7 +217,7 @@ export function useEquipment(equipmentId: string, windowKey: string | null): Equ
       ruleVersions: { model: version(rulesModelQ), equipment: version(rulesEquipmentQ) },
       bindings: bindingsParsed?.ok ? bindingsParsed.file : null, bindingsVersion: bindingsRaw?.version ?? '0',
       previous: parsed.previous, baseline: parsed.baseline, layoutId, draft: parsed.draft,
-      driftLayout: parsed.driftLayout, driftProblem: parsed.driftProblem, templates: parsed.templates,
+      driftLayout: parsed.driftLayout, driftProblem: parsed.driftProblem, templates: parsed.templates, readNotices,
       rulesChanged: rulesChangedFor === reviewKey,
       reloadRules: () => { setRulesChangedFor(reviewKey); for (const q of [rulesGlobalQ, rulesMakerQ, rulesModelQ, rulesEquipmentQ]) q.refetch(); },
       dismissRulesChanged: () => setRulesChangedFor(null),
