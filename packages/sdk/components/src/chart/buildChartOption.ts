@@ -588,8 +588,12 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** Value labels inside a bar piece: the text token that reads on that fill, on a surface chip when the fill is outside the checked set. */
   const insideLabel = (n: number) => insideLabelStyle(itemAt(palette.segmentText, n), palette.labelSurface);
   const boundExtent = bounds?.extent;
+  // ECharts skips tick labels on blank scales, but still positions the name past the end of the axis.
+  const hasValueOn = (axis: 'left' | 'right') => i.displayed.some(series =>
+    (i.rightAxis ? series.axis ?? 'left' : 'left') === axis && series.points.some(([, value]) => Number.isFinite(value)));
+  const valueAxisName = i.percent || categoryMarkSeries || hasValueOn('left') ? i.unit : '';
   /** A vertical value axis hides the labels that overlap (#3462): its ticks and extent stay ECharts'. */
-  const valueAxis = { type: 'value', ...(fitY ? { scale: true } : { min: valueMin }), ...shareAxis, name: i.unit, nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
+  const valueAxis = { type: 'value', ...(fitY ? { scale: true } : { min: valueMin }), ...shareAxis, name: valueAxisName, nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
     ...(boundExtent || valueReferences.length ? {
       min: (extent: { min: number }) => Math.min(fitY ? extent.min : 0, extent.min, boundExtent?.min ?? Infinity, ...valueReferences),
       max: (extent: { max: number }) => Math.max(extent.max, boundExtent?.max ?? -Infinity, ...valueReferences),
@@ -615,10 +619,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     xAxis: lanes ? { type: 'value', min: 0, max: lanes.span || undefined, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
       : horizontal ? { type: 'value', min: horizontalMin,
         ...(valueReferences.length ? { max: (extent: { max: number }) => Math.max(extent.max, ...valueReferences) } : {}),
-        ...shareAxis, name: i.unit, splitLine: theme.splitLine, ...valueAxisTicks } : xType === 'time'
+        ...shareAxis, name: valueAxisName, splitLine: theme.splitLine, ...valueAxisTicks } : xType === 'time'
       ? { type: 'time', axisLine: theme.axisLine, splitLine: { show: false }, ...timeAxisTicks(i.displayed, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: theme.axisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
-    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(rowGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(i.rightAxis)] : valueAxis,
+    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(rowGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(hasValueOn('right') ? i.rightAxis.unit : '')] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: !i.brushMode }],
     // A rowPitch chart is updated in place (`dataZoom: []` merges, #3669), and an update empties the series first, so its bars are drawn
@@ -740,8 +744,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
 }
 
 /** The right value axis: its own scale from 0, no grid lines (the left axis owns them), its unit above the labels. */
-function rightValueAxis(right: { unit: string }) {
-  return { type: 'value', min: 0, position: 'right', name: right.unit, nameTextStyle: { align: 'left' }, splitLine: { show: false }, axisLabel: valueAxisLabel({}) };
+function rightValueAxis(name: string) {
+  return { type: 'value', min: 0, position: 'right', name, nameTextStyle: { align: 'left' }, splitLine: { show: false }, axisLabel: valueAxisLabel({}) };
 }
 
 /** A separator at every lane start with the series name under the plot, cut to its lane's pixel width. Reference markLines are ignored in lane mode: x is no longer one value scale. */

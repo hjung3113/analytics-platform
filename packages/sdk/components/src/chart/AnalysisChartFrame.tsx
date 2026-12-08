@@ -10,7 +10,7 @@ import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { isNotApplicable } from './chartApplicability';
 import { itemAt, lastAt } from '../itemAt';
-import { BrushIcon, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
+import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
@@ -20,6 +20,7 @@ import { EQUIPMENT_SELECTION_DIMENSION, overlapsHalfOpen, wallClockEpochMs, canC
 import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, prefersReducedMotion } from '@ap/ui';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { StateMessage } from '../StateView';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, FILL_CARD_CLASS, FILL_CHART_MIN_HEIGHT, FILL_PLOT_BASE_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
 import { EChartInternal } from './EChart';
@@ -236,6 +237,8 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   /** Shown only while Compare is on (e.g. previous period, other group). */
   compareSeries?: ChartSeries[];
   xType?: 'time' | 'category';
+  /** Replaces the plot when every displayed series has only null or missing values. Zero counts as measured; table and CSV are retained. */
+  allEmptyLabel?: string;
   /** Category bars only. Rank the visible values and optionally sum the remaining rows. */
   categoryTopN?: CategoryTopN;
   /** Controlled visibility includes current and comparison series IDs. */
@@ -572,7 +575,13 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     emptyCategoryLabel: rawEmptyLabel, wantsShares, stacked, wantsStartAlign, categoryValueMarks: markDeclaration,
     valueLabels: rawValueLabels, mayClientSum, allShown: !anyHidden, serverTotals,
   });
-  const { categories: tableCategories, series: tableSeries, other: categoryOther, categoryValueMarks, totals, wantsTotal, emptyLabels } = table;
+  const { categories: tableCategories, series: tableSeries, rawSeries: rawTableSeries, other: categoryOther, categoryValueMarks, totals, wantsTotal, emptyLabels } = table;
+  const { allEmptyLabel } = p;
+  // Check the projected rows before hiding them or converting zero-sum rows into missing shares.
+  const plotEmptyLabel = useMemo(() => allEmptyLabel !== undefined && rawTableSeries.length > 0
+    && rawTableSeries.every(series => series.points.every(([, value]) => value == null)) ? allEmptyLabel : undefined,
+  [allEmptyLabel, rawTableSeries]);
+  const plotEmpty = plotEmptyLabel !== undefined;
   const { categories, realCategories, rawSeries: displayed, realSeries, series: plotSeries, other: plotOther, hiddenCategories,
     percent, negativeShares, categoryValueMarks: plotCategoryValueMarks, totals: plotTotals, startAlign, valueLabels, emptyCategoryLabel } = plot;
   const activeCategory = plot.activeCategory(rawActive);
@@ -866,6 +875,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const fontGeneration = useChartFontGeneration({ enabled: measuresRowLabels || !!(totalUnit && unit && plotTotals?.size) });
   const [rowAxisFontSize, setRowAxisFontSize] = useState<number>();
   const builtOption = useMemo<EChartsCoreOption>(() => {
+    if (plotEmpty) return {};
     // A new chart instance replays the option: the lazy chunk and theme CSS may have settled since the tokens were last resolved.
     // A root `data-theme` change re-resolves them too (#2723).
     void instanceReady; void themeRevision; void fontGeneration;
@@ -876,12 +886,17 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       tooltipRowName: liveTooltipRowName,
       palette: resolveChartPalette(plotSeries),
     });
-  }, [boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, liveTooltipSeriesUnit, liveTooltipRowName, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
+  }, [plotEmpty, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, liveTooltipSeriesUnit, liveTooltipRowName, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
   useLayoutEffect(() => {
+    if (plotEmpty) {
+      chart.current = null;
+      live.current.axisTooltip = undefined;
+      return;
+    }
     if (!measuresRowLabels) return;
     const element = chart.current?.getDom?.();
     if (element) setRowAxisFontSize(chartAxisFontSize(element));
-  }, [measuresRowLabels, instanceReady, themeRevision, chartWidth, builtOption]);
+  }, [plotEmpty, measuresRowLabels, instanceReady, themeRevision, chartWidth, builtOption, live]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   const brushAxis = horizontal ? 'lineY' : 'lineX';
   useEffect(() => {
@@ -1374,7 +1389,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       </div>
     </>}
     <ChartLegendLayout enabled={chrome === 'standard' && (p.legend !== false || plotLegendCaption != null || legendMarks !== undefined || showMinMax)} keys={p.legend !== false} fill={size === 'fill'} floor={size === 'fill'} placement={p.legendPlacement} legend={frameLegend} caption={plotLegendCaption}>
-    <div ref={node => { pointChart.current = node; fill.ref(node); wheelPassThrough(node); }} className={cn('px-2', docked && 'pt-2', basisDrill && 'relative', size === 'fill' && fillPlotClass, rowPitch !== undefined && 'overflow-y-auto scrollbar-panel')}
+    {plotEmptyLabel !== undefined ? <div className="px-2">
+      <StateMessage compact tone="neutral" icon={<ChartNoAxesColumn className="size-4" aria-hidden />} title={plotEmptyLabel} />
+    </div> : <div ref={node => { pointChart.current = node; fill.ref(node); wheelPassThrough(node); }} className={cn('px-2', docked && 'pt-2', basisDrill && 'relative', size === 'fill' && fillPlotClass, rowPitch !== undefined && 'overflow-y-auto scrollbar-panel')}
       // eslint-disable-next-line shadcn/no-inline-styles -- the scroll window is the given height at runtime
       style={rowPitch !== undefined && size !== 'fill' ? { maxHeight: viewportHeight } : size === 'fill' && chrome === 'standard' ? { minHeight: fillFloor } : size === 'fill' && loweredFill ? { minHeight: fillMin } : undefined} role={plotPointControls ? 'group' : undefined} aria-label={plotPointControls ? m('chartPointsGroup') : undefined} tabIndex={plotPointControls && !priorResult ? 0 : -1}
       aria-describedby={gestureHint ? gestureDescriptionId : undefined}
@@ -1403,10 +1420,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
           if (basisActivation && mark && measureBasis(mark.seriesId, mark.index)) basisDrill.enter(basisActivation.value, basis);
           else setBasisActivation(null);
         }} />}
-    </div>
+    </div>}
 
     </ChartLegendLayout>
-    {hideEmptyCategories && <p role="status" className={hiddenCategories ? 'px-2 py-0.5 text-xs text-text-secondary' : 'sr-only'}>
+    {!plotEmpty && hideEmptyCategories && <p role="status" className={hiddenCategories ? 'px-2 py-0.5 text-xs text-text-secondary' : 'sr-only'}>
       {hiddenCategories && m(hiddenCategories.size === 1 ? 'chartEmptyRowHidden' : 'chartEmptyRowsHidden', { count: formatNumber(hiddenCategories.size, lang) })}
     </p>}
     {!selection && chosenPoints.length > 0 && <p aria-live="polite" className="px-2 py-0.5 text-xs text-text-secondary break-keep">

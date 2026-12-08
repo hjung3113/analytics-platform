@@ -337,3 +337,60 @@ it('uses the empty category label in table and CSV based on displayed series onl
   expect(cells()).toEqual(['EQ2 · PM1', '—']);
   expect(exportRow()).toEqual(['EQ2 · PM1', '']);
 });
+
+it('fits the native point picker within a cap and exposes the selected option in full', () => {
+  const longCategory = 'PHOTO0106 · Wafer operation in the production measurement period';
+  const fullText = `${longCategory} · M1 · 2,582 s`;
+  mount({ series: [{ ...itemAt(series, 0), points: [[longCategory, 2582], ['PM2', 5]] }] });
+  const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
+  const option = within(picker).getByRole('option', { name: fullText, selected: true });
+  expect.soft(picker).toHaveAttribute('title', fullText);
+  expect.soft(picker.parentElement).toHaveClass('max-w-72');
+  expect.soft(screen.getByText(fullText, { selector: 'span.truncate' }).parentElement).toHaveAttribute('aria-hidden', 'true');
+  fireEvent.change(picker, { target: { value: JSON.stringify(['a', 'PM2']) } });
+  expect(picker).toHaveAttribute('title', 'PM2 · M1 · 5 s');
+  expect(option).toHaveAccessibleName(fullText);
+});
+
+const unmeasuredSeries: ChartSeries[] = [
+  { ...itemAt(series, 0), points: [['PM1', null], ['PM2', null]] },
+  { ...itemAt(series, 1), points: [['PM1', null]] },
+];
+const allEmptyLabel = '기간 안 수집 없음';
+
+it('keeps plotting all-empty rows by default and announces the opted-in empty state in either orientation', async () => {
+  const view = mount({ series: unmeasuredSeries });
+  await screen.findByRole('img');
+  expect(screen.queryByText(allEmptyLabel)).toBeNull();
+
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    view.update({ orientation, allEmptyLabel });
+    const notice = screen.queryByText(allEmptyLabel);
+    expect.soft(notice?.closest('[role="status"]')).toBeVisible();
+    expect.soft(screen.queryByRole('img')).toBeNull();
+  }
+});
+
+it('replaces the plot and hidden-row notice while retaining rows in the keyboard table and CSV', async () => {
+  mount({ allEmptyLabel, horizontal: { hideEmptyCategories: true }, series: unmeasuredSeries });
+  expect.soft(screen.queryByText(allEmptyLabel)).toBeVisible();
+  expect.soft(screen.queryByText(/값 없는 줄/)).toBeNull();
+  expect.soft(screen.queryByRole('img')).toBeNull();
+  const table = await showTable();
+  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['PM1', '—', '—', 'PM2', '—', '—']);
+  fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
+  fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+  expect(vi.mocked(downloadChartCsv).mock.calls.at(-1)?.[2]).toEqual([['PM1', '', ''], ['PM2', '', '']]);
+});
+
+it.each(['none', 'percent'] as const)('returns to the %s plot for a measured zero and keeps all-series-off separate', async stackMode => {
+  const measured: ChartSeries[] = [itemAt(unmeasuredSeries, 0), { ...itemAt(unmeasuredSeries, 1), points: [['PM2', 0]] }];
+  const view = mount({ allEmptyLabel, series: measured, visibleSeriesIds: ['a'], stackMode, reaggregation: 'sum' });
+  expect.soft(screen.queryByText(allEmptyLabel)).toBeVisible();
+  view.update({ visibleSeriesIds: ['a', 'b'] });
+  expect(await screen.findByRole('img')).toBeVisible();
+  expect(screen.queryByText(allEmptyLabel)).toBeNull();
+  view.update({ visibleSeriesIds: [] });
+  expect(screen.getByText('표시할 시리즈를 모두 껐습니다')).toBeVisible();
+  expect(screen.queryByText(allEmptyLabel)).toBeNull();
+});

@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import { ChevronDown } from 'lucide-react';
 import type { Lang, useMessages } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@ap/ui';
 import type { COMPONENTS_MESSAGES } from '../messages';
@@ -83,22 +84,37 @@ export function FramePointTools({
   m: Messages;
 }) {
   const pointActionsDisabled = brushMode || !selectedPoint || noActions;
+  const selectedKey = selectedPoint ? chartPointKey(selectedPoint) : '';
+  const options = pointEntries.map(entry => {
+    const { key, point, series } = entry;
+    const itemLabel = itemPointText(entry);
+    if (itemLabel !== undefined) return { key, label: itemLabel };
+    const value = point.value === null ? unknownLabel(lang) : `${fmtOf(series)(point.value)} ${unitOf(series)}`;
+    const status = statusEnabled ? resolvedStatus(point) : undefined;
+    const label = `${labelOf(point.x)} · ${series.name} · ${value}${extremeText(point)}${pointBoundsText(point)}${status ? ` · ${statusText(status)}` : ''}`;
+    return { key, label };
+  });
+  const noPointsLabel = m('chartNoPoints');
+  const selectedLabel = options.find(option => option.key === selectedKey)?.label ?? noPointsLabel;
+
   return <div className="flex flex-wrap items-center gap-1">
-    <select aria-label={m('chartSelectPoint')} value={selectedPoint ? chartPointKey(selectedPoint) : ''} disabled={brushMode || !points.length}
-      className="max-w-56 rounded-md border border-border-control bg-surface-card px-2 py-1 text-xs" onChange={event => {
-        const key = event.target.value;
-        setSelectedPointKey(key);
-        const picked = points.find(point => chartPointKey(point) === key);
-        if (horizontal && picked) onActiveCategoryChange?.(picked.x, 'keyboard');
-      }}>
-      {!points.length && <option value="">{m('chartNoPoints')}</option>}
-      {pointEntries.map(entry => {
-        const { key, point, series } = entry;
-        return <option key={key} value={key}>{itemPointText(entry) ?? <>
-          {labelOf(point.x)} · {series.name} · {point.value === null ? unknownLabel(lang) : fmtOf(series)(point.value)}{point.value !== null ? ` ${unitOf(series)}` : ''}{extremeText(point)}{pointBoundsText(point)}{statusEnabled && resolvedStatus(point) ? ` · ${statusText(resolvedStatus(point))}` : ''}
-        </>}</option>;
-      })}
-    </select>
+    {/* The native select contributes the width of its longest option. The overlay ellipsizes the closed value without clipping the native option text. */}
+    <div className="grid w-max min-w-0 max-w-72 grid-cols-[minmax(0,1fr)] rounded-md border border-border-control bg-surface-card text-xs has-focus-visible:ring-2 has-focus-visible:ring-focus-ring">
+      <select aria-label={m('chartSelectPoint')} title={selectedLabel} value={selectedKey} disabled={brushMode || !points.length}
+        className="peer col-start-1 row-start-1 min-w-0 appearance-none py-1 pl-2 pr-7 opacity-0" onChange={event => {
+          const key = event.target.value;
+          setSelectedPointKey(key);
+          const picked = points.find(point => chartPointKey(point) === key);
+          if (horizontal && picked) onActiveCategoryChange?.(picked.x, 'keyboard');
+        }}>
+        {!points.length && <option value="">{noPointsLabel}</option>}
+        {options.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+      </select>
+      <span aria-hidden="true" className="pointer-events-none col-start-1 row-start-1 flex min-w-0 items-center justify-between gap-1 px-2 peer-disabled:opacity-50">
+        <span className="min-w-0 truncate">{selectedLabel}</span>
+        <ChevronDown className="size-3 shrink-0" />
+      </span>
+    </div>
     <Button type="button" variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint} onClick={() => { if (selectedPoint) choosePoint(selectedPoint, { add: false }); }}>{m('chartSelectOnlyPoint')}</Button>
     <Button type="button" variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint} onClick={() => { if (selectedPoint) choosePoint(selectedPoint, { add: true }); }}>{m(setOutput && selectedPoint && urlSet?.values.includes(selectedPoint.x) ? 'chartRemovePoint' : 'chartAddPoint')}</Button>
     {canDrill && <Button type="button" variant="ghost" size="toolbar" disabled={brushMode || !selectedPoint} onClick={() => { if (selectedPoint && !brushMode) activatePoint(selectedPoint, { reveal: true }); }}>{m('chartActivatePoint')}</Button>}
