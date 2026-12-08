@@ -156,8 +156,9 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const emptyDetail = level === 2 && response !== null && dataRows.length === 0;
   const drawerFocus = addressFocusOwner === 'workspace' && !local ? null : focus;
   const focusRow = drawerFocus === null ? undefined : dataRows.find(row => row.id === drawerFocus);
-  // A failed level read is not an absent row: the summary and the drawer say so and retry, while the paged table keeps working.
+  // The workspace reports an empty level summary separately from its paged table.
   const levelFailure = levelQ.response && !isAnswered(levelQ.response.outcome) ? levelQ.response : null;
+  const showLevelNotice = levelFailure || (linked && levelQ.response?.outcome === 'empty' && !levelQ.showingPrevious && !emptyDetail);
 
   // The raw table's Module action follows the same type → Motion → Module path as the charts.
   const responseType = !levelQ.showingPrevious && resultSeries?.length ? response?.moduleType : undefined;
@@ -206,7 +207,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
 
   return <>
     {summary && <p className="t-caption text-text-secondary">{summary}</p>}
-      {levelFailure && <QueryView query={levelQ} widgetName={m('tablePageLevelSummary')} compact>{() => null}</QueryView>}
+      {showLevelNotice && <QueryView query={levelQ} widgetName={m('tablePageLevelSummary')} compact>{() => null}</QueryView>}
       {focusKeys.invalid ? <PageKeyWarning sentences={focusKeys.sentences} onRecover={focusKeys.recover} /> : <>
         {drawerFocus !== null && response !== null && !focusRow && <TableRowMissing onClose={closeDrawer} />}
         {table}

@@ -78,6 +78,23 @@ describe('metric catalog count under a failed list query (UXA-4)', () => {
   });
 });
 
+it.each([
+  ['empty', '조건에 맞는 결과가 없습니다'],
+  ['too_large', '조회 범위가 너무 큽니다'],
+  ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+] as const)('shows the %s outcome for the catalog count independently of the paged table', async (outcome, title) => {
+  window.history.replaceState(null, '', '/metrics');
+  const base = fixture();
+  const adapter = { ...base, menuQuery: (request: MenuQuery, signal?: AbortSignal): Promise<ApiResponse<unknown>> =>
+    request.endpoint === 'metrics.catalog.list'
+      ? Promise.resolve({ outcome, data: null, assessments: [{ kind: 'processing_delay', state: 'clear' }], trust: null, correlationId: 'fixture' })
+      : base.menuQuery(request, signal) };
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><MetricCatalogPage params={{}} /></PlatformProvider></I18nProvider>);
+  const notice = within(await screen.findByRole('region', { name: '지표 수' }));
+  expect(notice.getByRole('status').textContent).toContain(title);
+  if (outcome !== 'empty') expect(notice.queryByRole('button', { name: '다시 시도' })).toBeNull();
+});
+
 // #1175: the pair banner and the catalog table register in the page's OutcomeScope; the same failure is one banner, not two boxes.
 describe('same server error / 0건 on the pair banner and the table (#1175)', () => {
   const same = (outcome: 'error' | 'empty'): ApiResponse<unknown> =>
