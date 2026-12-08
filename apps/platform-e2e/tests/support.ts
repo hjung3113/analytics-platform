@@ -301,6 +301,17 @@ const AUDIT_OBJECTS = 'accessible-name-audit';
 
 class ControlsChanged extends Error {}
 
+/**
+ * Waits for every read of one audit attempt, then fails with its first error (one that is not ControlsChanged first). `Promise.all`
+ * returns at the first rejection, so the attempt released its object group and started its retry while another read still ran.
+ */
+async function settleAll<T extends readonly unknown[]>(reads: { [K in keyof T]: Promise<T[K]> }): Promise<T> {
+  const results = await Promise.allSettled(reads);
+  const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []);
+  if (errors.length) throw errors.find(error => !(error instanceof ControlsChanged)) ?? errors[0];
+  return results.map(result => (result as PromiseFulfilledResult<unknown>).value) as unknown as T;
+}
+
 /** Runs in the page on one candidate: a null selector when it is not audited, else its diagnostic CSS path. */
 function describeCandidate(element: Element, named: string) {
   if (!element.isConnected) return { connected: false };
@@ -332,7 +343,7 @@ async function unnamedCandidate(cdp: CDPSession, nodeId: number): Promise<string
   const described = result.value as { connected: boolean; selector?: string | null };
   if (!described.connected) throw new ControlsChanged(`node ${nodeId} left the document`);
   if (!described.selector) return null;
-  const [{ node }, { nodes }] = await Promise.all([
+  const [{ node }, { nodes }] = await settleAll([
     read(() => cdp.send('DOM.describeNode', { nodeId })),
     read(() => cdp.send('Accessibility.queryAXTree', { nodeId })),
   ]);
@@ -356,7 +367,7 @@ export async function missingAccessibleNames(page: Page) {
         const { nodeId: main } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'main' });
         if (!main) throw new Error('Cannot inspect accessible names without main');
         const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: main, selector: candidateSelector });
-        const missing = await Promise.all(nodeIds.map(nodeId => unnamedCandidate(cdp, nodeId)));
+        const missing = await settleAll(nodeIds.map(nodeId => unnamedCandidate(cdp, nodeId)));
         return missing.filter(selector => selector !== null);
       } catch (error) {
         if (!(error instanceof ControlsChanged)) throw error;
