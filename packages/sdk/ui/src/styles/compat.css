@@ -308,6 +308,13 @@
   padding-block-start: calc(var(--spacing) * 10);
 }
 
+/* Engine DOM: a long path, URL or hash wraps inside the editor. prosemirror-view's own unlayered `.ProseMirror`
+ * rule (`word-wrap: break-word`) beats any layered utility, and `anywhere` also lowers the min-content width so the
+ * token cannot widen a narrow parent such as a detail drawer. */
+.rich-editor .ProseMirror {
+  overflow-wrap: anywhere;
+}
+
 /* Editor-only gutter: the stacked 28px handle controls remain inside clipping scroll hosts.
  * Read-view rendering and surfaces without block controls keep their existing inset. */
 .rich-editor [data-rich-gutter] .ProseMirror {
