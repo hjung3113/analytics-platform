@@ -56,6 +56,7 @@ import {
   isOrdinarilyRequestable,
   isTokenOnlyCapability,
   managedSystemScopeOf,
+  roleLevelMayHold,
 } from '@ap/feature-shared';
 import {
   Button,
@@ -73,7 +74,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
-// What may be requested and which capabilities take a Managed System come from the declarations the server's
+// What may be requested, by whom, and which capabilities take a Managed System come from the declarations the server's
 // supported-scope policy reads (#3837). A token-only capability is not offered: a human session can never use it.
 const REQUESTABLE_CAPABILITIES = CAPABILITIES.filter((c) => isOrdinarilyRequestable(c) && !isTokenOnlyCapability(c));
 const managedSystemScope = (capability: string) => (isCapability(capability) ? (managedSystemScopeOf(capability) ?? 'none') : 'none');
@@ -148,7 +149,9 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   // capability is granted workspace-wide only, so it never asks for a Managed System.
   const declared = useDeclaredCapabilities();
   const requestableDeclared = declared.filter((item) => item.requestable);
-  const requestable: string[] = [...REQUESTABLE_CAPABILITIES, ...requestableDeclared.map(item => item.id)];
+  // Until the reader's Role Level is known every requestable capability is listed; the server still decides.
+  const requestablePlatform = REQUESTABLE_CAPABILITIES.filter(capability => !isRoleLevel(roleLevel) || roleLevelMayHold(capability, roleLevel));
+  const requestable: string[] = [...requestablePlatform, ...requestableDeclared.map(item => item.id)];
   const capabilities = chosenCapabilities ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
   const showFindingRoleNote = !isScope && capabilities.some(requiresScreenRole);
   const takesManagedSystem = (capability: string) => managedSystemScope(capability) !== 'none';
@@ -369,7 +372,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
                 aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
                 value={capabilities} onChange={next => { if (!mutation.isPending) { setSelectionVersion(version => version + 1); setOrigin(null); onCapabilityChange(next); } }}
                 groups={groupPermissionItems([
-                  ...REQUESTABLE_CAPABILITIES.map(capability => {
+                  ...requestablePlatform.map(capability => {
                     const item = permissionSelectionItem(capability);
                     return requiresScreenRole(capability)
                       ? { ...item, capability, description: `${item.description} ${COPY.findingRoleRequired}` }

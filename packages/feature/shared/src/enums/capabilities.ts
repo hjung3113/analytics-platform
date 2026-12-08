@@ -222,7 +222,12 @@ export const CAPABILITY_META: Readonly<Record<Capability, CapabilityMeta>> = {
  * so they are not in the table: `managedSystemScopeOf` answers `null` for them and the policy offers no candidate.
  */
 export type ManagedSystemScope = 'none' | 'optional' | 'required';
-export type ManagedSystemScopedCapability = Exclude<Capability, 'scope.read' | 'saved_view.approve'>;
+/** The two platform capabilities that never name a Managed System. */
+export const NO_MANAGED_SYSTEM_CAPABILITIES = ['scope.read', 'saved_view.approve'] as const satisfies readonly Capability[];
+type NoManagedSystemCapability = (typeof NO_MANAGED_SYSTEM_CAPABILITIES)[number];
+const takesNoManagedSystem = (capability: Capability): capability is NoManagedSystemCapability =>
+  (NO_MANAGED_SYSTEM_CAPABILITIES as readonly Capability[]).includes(capability);
+export type ManagedSystemScopedCapability = Exclude<Capability, NoManagedSystemCapability>;
 export const CAPABILITY_MANAGED_SYSTEM_SCOPE: Readonly<Record<ManagedSystemScopedCapability, ManagedSystemScope>> = {
   'workspace.read': 'none',
   'workspace.admin': 'none',
@@ -271,7 +276,7 @@ export const CAPABILITY_MANAGED_SYSTEM_SCOPE: Readonly<Record<ManagedSystemScope
 
 /** The Managed System scope of a platform capability, or `null` for the two that are never requested or granted with one. */
 export function managedSystemScopeOf(capability: Capability): ManagedSystemScope | null {
-  return capability === 'scope.read' || capability === 'saved_view.approve' ? null : CAPABILITY_MANAGED_SYSTEM_SCOPE[capability];
+  return takesNoManagedSystem(capability) ? null : CAPABILITY_MANAGED_SYSTEM_SCOPE[capability];
 }
 
 /**
@@ -281,6 +286,46 @@ export function managedSystemScopeOf(capability: Capability): ManagedSystemScope
  */
 export function isOrdinarilyRequestable(capability: Capability): boolean {
   return capability !== 'workspace.admin' && capability !== 'scope.read' && capability !== 'saved_view.approve';
+}
+
+/** ADR-0107: a User cannot receive these (request, approval, direct grant); Admin-only restrictions are judged below. */
+export const NOT_FOR_USER_ROLE: ReadonlySet<Capability> = new Set([
+  'knowledge.catalog.manage',
+  'knowledge.catalog.import',
+  'knowledge.item.publish',
+  'knowledge.spec.publish',
+  'improvement.manage',
+  'lifecycle.project.manage',
+  'lifecycle.round.manage',
+  'explorer.investigate',
+  'explorer.handoff',
+  'dataset.manage',
+  'dataset.baseline.approve',
+  'lifecycle.gate.decide',
+  'lifecycle.issue.triage',
+  'dataset.suite.run',
+  'knowledge.access.manage',
+  'eqv.layout.edit',
+  'eqv.layout.publish',
+  'eqv.rules.edit',
+  'eqv.dictionary.global_edit',
+  'eqv.mapping.publish',
+  'eqv.window.import',
+]);
+
+/** True when the User role may never exercise this capability, whatever grant rows exist (#1531). */
+export function isNotForUserRole(capability: Capability): boolean {
+  return NOT_FOR_USER_ROLE.has(capability);
+}
+
+/**
+ * Whether an actor of this Role Level may ever hold the platform capability: a User never holds the `NOT_FOR_USER_ROLE`
+ * ones (ADR-0107) and only an Admin holds `knowledge.access.manage`. The server refuses a request, approval or direct
+ * grant that breaks it; the permission request screen offers only what the requester may hold (#3837).
+ */
+export function roleLevelMayHold(capability: Capability, roleLevel: string | undefined): boolean {
+  if (roleLevel === 'user' && NOT_FOR_USER_ROLE.has(capability)) return false;
+  return capability !== 'knowledge.access.manage' || roleLevel === 'admin';
 }
 
 export function isCapability(value: string): value is Capability {

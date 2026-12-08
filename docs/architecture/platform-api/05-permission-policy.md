@@ -180,7 +180,7 @@ Every other capability is non-sensitive and needs no reason beyond the route's `
 
 `voc.create` (ADR-0113, #1358) decides who may file a VOC in one Managed System whose `core.managed_systems.voc_create_mode` is `restricted`. It is non-sensitive, Managed System scoped (ordinary policy branch, requestable and directly grantable to every role including User) and `adminModuleBypass: 'unless_denied'`. `canCreateVoc` (`modules/permissions/voc-create-policy.ts`) is the only decision point: an explicit `voc.create` deny (workspace-wide or that system) refuses everyone, Admin included; otherwise an `open` system and the 「플랫폼」 system (`external_key='platform'`, whatever its stored mode) admit everyone, and a `restricted` system admits Admin or an active `voc.create` grant that is workspace-wide or scoped to that system. The business-system link (`space:<id>`) grants nothing: linked systems start `open` and an admin narrows them. `GET /me/permissions/check?capability=voc.create` answers only the grant question and does not know the mode; screens use `GET /vocs/create-targets`. The capability is in the platform audit projection list (the migration that adds `voc.create`).
 
-**User-excluded capabilities after a demotion (#1531).** The set refused for a User recipient (`NOT_FOR_USER_ROLE` in `supported-scope-policy.ts`) is also enforced at decision time: `loadDenyAndGrantRows`, the one loader behind `checkCapability` and `resolveCapabilityScope`, ignores grant rows (workspace and Managed System scoped) while the actor's CURRENT role is User. Grant rows are not changed or revoked by a demotion, so a promotion back restores them; explicit denies still apply.
+**User-excluded capabilities after a demotion (#1531).** The set refused for a User recipient (`NOT_FOR_USER_ROLE` in `@ap/feature-shared`) is also enforced at decision time: `loadDenyAndGrantRows`, the one loader behind `checkCapability` and `resolveCapabilityScope`, ignores grant rows (workspace and Managed System scoped) while the actor's CURRENT role is User. Grant rows are not changed or revoked by a demotion, so a promotion back restores them; explicit denies still apply.
 
 `knowledge.item.publish` (ADR-0109 decision 7, #1197 w) follows the same pattern: workspace-scoped, non-sensitive, `adminModuleBypass: 'always'`, requestable with no Managed System, refused for a User recipient at request, approval and direct grant (`NOT_FOR_USER_ROLE`). It is enforced by the five `logKnowledge.item*` write actions (`modules/log-knowledge/item-actions.ts`, capability check plus `applyAdminModuleBypass`), whose menu permission `knowledge:item-publish` the log-knowledge contribution declares for it (`MenuDispatchContribution.permissions`, see §Menu permissions of business modules).
 
@@ -251,9 +251,10 @@ Which Managed System a request, approval or direct grant of a platform capabilit
 `@ap/feature-shared` `CAPABILITY_MANAGED_SYSTEM_SCOPE` (`none`: workspace-wide only, no system; `optional`: one system
 or the whole workspace; `required`: exactly one system). `scope.read` and `saved_view.approve` never name a system and
 are not in it. Which platform capabilities an ordinary request may name is declared beside it (`isOrdinarilyRequestable`:
-all but `workspace.admin`, `scope.read` and `saved_view.approve`). The supported-scope policy (`supportedScopeCandidates`,
-`validateSupportedScope`) and the permission request screen read both, so the screen never offers a capability or asks for
-a system the server would refuse (#3837). Declared capabilities stay workspace-wide (ADR-0157 decision 5).
+all but `workspace.admin`, `scope.read` and `saved_view.approve`), and so is which Role Level may ever hold one
+(`roleLevelMayHold`: a User never holds `NOT_FOR_USER_ROLE`, only an Admin holds `knowledge.access.manage`). The
+supported-scope policy (`supportedScopeCandidates`, `validateSupportedScope`) and the permission request screen read all
+three, so the screen never offers a capability or asks for a system the server would refuse (#3837). Declared capabilities stay workspace-wide (ADR-0157 decision 5).
 
 Permission requests may originate from blocked linked objects, blocked
 `next_actions`, or explicit Admin request flows. Requests created from blocked
