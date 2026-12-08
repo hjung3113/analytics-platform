@@ -277,8 +277,26 @@ export function useEntityAudit(ref: EntityRef, enabled = true): { query: QuerySt
     },
     { id: event => event.id, order: compareAuditEvents },
   );
-  const timeline = useMemo(() => ({ events: items, more }), [items, more]);
-  return { query, timeline };
+  // A later page refused as `forbidden` means access was withdrawn (the server re-checks the entity gate on every page).
+  // The denial sticks to this identity until a first-page read started after it answers `ok`: a pending or failed
+  // refetch, the previous success kept by the query, or a load captured before the denial never shows a read page again.
+  // The shared first-page entry is dropped (no read now), so the next reader of the same key (a remount) asks the server again.
+  const [denied, setDenied] = useState<{ hash: string; after: number; error: AuditMoreError } | null>(null);
+  if (more.error?.outcome === 'forbidden' && denied?.hash !== hash) setDenied({ hash, after: generation, error: more.error });
+  const reopened = denied?.hash === hash && first !== null && first.settled && first.key > denied.after && response?.outcome === 'ok';
+  if (denied && (denied.hash !== hash || reopened)) setDenied(null);
+  const withdrawn = denied?.hash === hash && !reopened ? denied : null;
+  const withdrawnKey = withdrawn ? hash : null;
+  useEffect(() => {
+    if (withdrawnKey !== null) client.removeQueries({ predicate: entry => entry.queryHash === withdrawnKey });
+  }, [withdrawnKey, client]);
+  const timeline = useMemo(() => withdrawn
+    ? { events: [], more: { status: 'error' as const, load: () => undefined, error: withdrawn.error, last: null } }
+    : { events: items, more }, [withdrawn, items, more]);
+  const shownQuery = useMemo<QueryState<EntityAuditPage>>(() => withdrawn
+    ? { ...query, response: query.response && { ...query.response, data: query.response.data && { events: [], nextCursor: null } }, previousResult: undefined }
+    : query, [withdrawn, query]);
+  return { query: shownQuery, timeline };
 }
 
 function hasExactAssessmentKinds(actual: readonly { kind: AssessmentKind }[], expected: readonly AssessmentKind[]): boolean {

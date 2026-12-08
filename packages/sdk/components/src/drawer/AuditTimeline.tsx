@@ -39,6 +39,7 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   const m = useMessages(COMPONENTS_MESSAGES);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const captionRef = useRef<HTMLParagraphElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
   // Whether focus is on the button, kept by events: when the load ends the list the button is gone before the effect runs.
   const buttonFocused = useRef(false);
@@ -51,7 +52,20 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
     (last.firstId ? itemRefs.current.get(last.firstId) : captionRef.current)?.focus();
   }, [last]);
   // Withdrawn access shows no change already read, whatever `events` the caller still holds.
-  if (more?.status === 'error' && more.error?.outcome === 'forbidden') return <p className="t-caption text-text-secondary">{m('auditForbidden')}</p>;
+  const forbidden = more?.status === 'error' && more.error?.outcome === 'forbidden';
+  // The paging button that held focus is gone with the denial: focus moves to the notice, unless it moved on already.
+  useEffect(() => {
+    if (!forbidden || !buttonFocused.current) return;
+    const active = noticeRef.current?.ownerDocument.activeElement;
+    if (!active || active === active.ownerDocument.body) noticeRef.current?.focus();
+  }, [forbidden]);
+  // Same three slots as the paging markup below, so the status region stays mounted and announces the denial; it is the
+  // visible notice too, and the focus target.
+  if (forbidden) return <div className="space-y-3">
+    {null}
+    {null}
+    <p ref={noticeRef} role="status" tabIndex={-1} className="t-caption text-text-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{m('auditForbidden')}</p>
+  </div>;
   if (!events.length) return <p className="rounded-md bg-surface-sunken p-3 text-xs text-text-secondary">{m('auditEmpty')}</p>;
   const sorted = [...events].sort(compareAuditEvents);
   const list = <ol aria-busy={more ? more.status === 'loading' : undefined} className="relative space-y-3 before:absolute before:bottom-2 before:left-[11px] before:top-2 before:w-px before:bg-border-subtle">

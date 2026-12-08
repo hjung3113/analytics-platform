@@ -52,6 +52,7 @@ function Probe({ id = 'm', onSeen }: { id?: string; onSeen: (s: Seen) => void })
     <p data-testid="status">{timeline.more.status}</p>
     <p data-testid="added">{timeline.more.last ? `${timeline.more.last.seq}/${timeline.more.last.added}/${timeline.more.last.firstId}` : '-'}</p>
     <p data-testid="error">{timeline.more.error ? `${timeline.more.error.outcome}:${timeline.more.error.message}` : '-'}</p>
+    <p data-testid="first">{query.response?.data?.events.map(e => e.id).join(',') ?? '-'}</p>
     <button type="button" data-testid="rerender" onClick={() => force(n => n + 1)}>r</button>
   </>;
 }
@@ -176,6 +177,67 @@ describe('useEntityAudit (ADR-0085)', () => {
     act(() => m.seen().more.load()); await flush();
     expect(text('error')).toBe('forbidden:No permission');
     expect(text('events')).toBe('');
+  });
+
+  it('keeps a denial through a pending first-page refetch and reopens only on a fresh success', async () => {
+    let release!: (r: ApiResponse<EntityAuditPage>) => void;
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return fail('forbidden', 'No permission');
+      if (call === 1) return ok(PAGES.first!);
+      return new Promise(resolve => { release = resolve; });
+    });
+    const m = mount(f);
+    await flush();
+    act(() => m.seen().more.load()); await flush();
+    expect(text('events')).toBe('');
+    expect(text('first')).toBe('');
+    act(() => m.seen().refetch()); await flush();
+    expect(f.requests.filter(r => r.req.cursor === undefined)).toHaveLength(2);
+    expect(text('events')).toBe('');
+    expect(text('first')).toBe('');
+    expect(text('error')).toBe('forbidden:No permission');
+    await act(async () => { release(ok(PAGES.first!)); }); await flush();
+    expect(text('events')).toBe('e5,e4');
+    expect(text('error')).toBe('-');
+  });
+
+  it('does not let a load captured before the denial clear it', async () => {
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return call === 2 ? fail('forbidden', 'No permission') : ok(PAGES.c1!);
+      return call === 1 ? ok(PAGES.first!) : new Promise(() => undefined);
+    });
+    const m = mount(f);
+    await flush();
+    const stale = m.seen().more.load;
+    act(() => stale()); await flush();
+    expect(text('events')).toBe('');
+    act(() => stale()); await flush();
+    expect(text('events')).toBe('');
+    expect(text('status')).toBe('error');
+  });
+
+  it('does not hand a denied first page to the next reader of the same key', async () => {
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return fail('forbidden', 'No permission');
+      return call === 1 ? ok(PAGES.first!) : new Promise(() => undefined);
+    });
+    let seen!: Seen;
+    function Toggle() {
+      const [shown, setShown] = useState(true);
+      return <>
+        <button type="button" data-testid="toggle" onClick={() => setShown(v => !v)}>t</button>
+        {shown && <Probe onSeen={s => { seen = s; }} />}
+      </>;
+    }
+    render(<I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}><Toggle /></PlatformProvider></I18nProvider>);
+    await flush();
+    act(() => seen.more.load()); await flush();
+    expect(text('events')).toBe('');
+    act(() => screen.getByTestId('toggle').click());
+    act(() => screen.getByTestId('toggle').click());
+    await flush();
+    expect(text('events')).toBe('');
+    expect(text('first')).toBe('-');
   });
 
   it('errors instead of advancing when nextCursor repeats the cursor it was sent or one already seen', async () => {

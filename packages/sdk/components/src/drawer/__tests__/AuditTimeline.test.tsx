@@ -211,6 +211,24 @@ describe('AuditTimeline older pages (ADR-0085)', () => {
     expect(screen.queryByRole('list')).toBeNull();
   });
 
+  it('announces the denial in the same status region and moves focus from the gone button to the notice', () => {
+    const view = mount(FIRST, more());
+    const region = screen.getByRole('status');
+    screen.getByRole('button', { name: BUTTON }).focus();
+    again(view, [], more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent('변경 이력을 볼 권한이 없습니다.');
+    expect(document.activeElement).toBe(region);
+  });
+
+  it('says the denial in English under the en language', () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'en', setItem: () => undefined });
+    try {
+      mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+      expect(screen.getByRole('status')).toHaveTextContent('You do not have permission to view the change history.');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('uses the English copy under the en language', () => {
     vi.stubGlobal('localStorage', { getItem: () => 'en', setItem: () => undefined });
     try {
