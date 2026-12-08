@@ -23,7 +23,8 @@ export type FileAttachButtonProps = {
 };
 
 type UploadFailureReason = 'relogin' | 'upload';
-type RefusalReason = 'size' | 'type' | 'content' | 'name';
+/** `type`: the suffix check before sending; `format`: the upload policy refused the file's declared type. */
+type RefusalReason = 'size' | 'type' | 'format' | 'content' | 'name';
 type PickedFile = { id: string; file: File };
 type UploadRow = PickedFile & (
   | { state: 'uploading'; percent?: number }
@@ -33,7 +34,7 @@ type UploadRow = PickedFile & (
 
 /** Server refusals of the file itself: sending the same file again cannot succeed, so the row offers no retry. */
 const FILE_REFUSALS: Readonly<Record<string, RefusalReason>> = {
-  too_large: 'size', unsupported_type: 'type', type_mismatch: 'content', invalid_filename: 'name',
+  too_large: 'size', unsupported_type: 'format', type_mismatch: 'content', invalid_filename: 'name',
 };
 
 function fileRefusal(response: ActionResponse<UploadedFile>): RefusalReason | undefined {
@@ -74,10 +75,13 @@ function FileUploadSession({
   }, []);
 
   const rowId = (id: string) => `${baseId}-${id}`;
-  const refusalMessage = (reason: RefusalReason) => {
+  const refusalMessage = (reason: RefusalReason, name: string) => {
     if (reason === 'size') return m('fileAttachTooLarge', { limit: formatFileSize(maxBytes) });
     if (reason === 'type') return m('fileAttachWrongType', { extensions: accept.join(', ') });
-    return m(reason === 'content' ? 'fileAttachWrongContent' : 'fileAttachBadName');
+    if (reason === 'format') return m('fileAttachFormatRefused');
+    if (reason === 'name') return m('fileAttachBadName');
+    // Content that does not match its suffix: a workbook is re-saved as .xlsx, any text file as UTF-8.
+    return m(name.toLowerCase().endsWith('.xlsx') ? 'fileAttachWrongWorkbook' : 'fileAttachWrongText');
   };
   const restorePickerFocus = (id: string) => {
     const focused = list.current?.ownerDocument.activeElement;
@@ -173,7 +177,7 @@ function FileUploadSession({
       const progressLabel = m('fileAttachProgress', { name: file.name });
       let error: string | undefined;
       if (state === 'failed') error = m(row.reason === 'relogin' ? 'fileAttachRelogin' : 'fileAttachFailed');
-      if (state === 'refused') error = refusalMessage(row.reason);
+      if (state === 'refused') error = refusalMessage(row.reason, file.name);
       return <li key={id} id={rowId(id)} className={cn('grid gap-1 rounded-md border px-2.5 py-2',
         uploading ? 'border-border-subtle bg-surface-card' : 'border-text-danger-label bg-accent-danger-soft')}>
         <div className="flex min-w-0 items-center gap-2 text-sm">

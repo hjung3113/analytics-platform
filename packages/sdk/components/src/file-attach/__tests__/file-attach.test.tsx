@@ -168,18 +168,22 @@ describe('FileAttachButton', () => {
   });
 
   it.each([
-    ['type_mismatch', ['file'], '파일 내용이 파일 형식과 맞지 않습니다. 고친 파일을 다시 골라 올리세요.'],
-    ['invalid_filename', ['file', 'name'], '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.'],
-    ['too_large', ['file'], '를 넘는 파일은 올릴 수 없습니다.'],
-    ['unsupported_type', ['file'], '올릴 수 있는 파일 형식은 .csv, .batch.json입니다.'],
-  ] as const)('shows how to replace a file the server refuses (%s), without a same-file retry', async (code, path, guidance) => {
+    ['type_mismatch', ['file'], 'rows.csv', 'UTF-8 텍스트로 새로 저장한 뒤 다시 골라 올리세요.'],
+    ['type_mismatch', ['file'], 'book.xlsx', 'Excel에서 .xlsx로 새로 저장한 뒤 다시 골라 올리세요.'],
+    ['invalid_filename', ['file', 'name'], 'rows.csv', '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.'],
+    ['too_large', ['file'], 'rows.csv', '를 넘는 파일은 올릴 수 없습니다.'],
+    ['unsupported_type', ['file'], 'rows.csv', '이 형식의 파일은 올릴 수 없습니다. 다른 형식으로 저장한 파일을 골라 올리세요.'],
+  ] as const)('shows how to replace a file the server refuses (%s at %j for %s), without a same-file retry', async (code, path, name, guidance) => {
     const uploadFile = vi.fn<(input: UploadFileInput) => Promise<ActionResponse<UploadedFile>>>()
       .mockResolvedValueOnce({ ...reply, outcome: 'invalid', data: null, message: 'refused', fieldErrors: [{ path: [...path], code }] });
-    renderWithPorts(attachment(), { uploadFile });
-    const file = makeFile();
+    renderWithPorts(attachment({ accept: ['.csv', '.xlsx'] }), { uploadFile });
+    const file = makeFile(name);
     pick(file);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(guidance);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(guidance);
+    // The picker's suffix list would contradict a refusal of a file that already passed it.
+    if (code !== 'too_large') expect(alert).not.toHaveTextContent('.csv, .xlsx');
     expect(screen.getByText(file.name)).toBeVisible();
     expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
     expect(screen.getByRole('button', { name: '목록에서 지우기' })).toBeVisible();
