@@ -190,11 +190,13 @@ export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, n
   return <ol aria-label={label} className="grid gap-3">{pages.map((cursor, i) => <FeedPage<T, D> key={cursor ?? 'first'} api={api} name={name} params={params} cursor={cursor} last={i === pages.length - 1} select={select} render={render} empty={empty} onMore={next => setCursors(old => old.includes(next) ? old : [...old, next])} onRestart={restart} />)}</ol>;
 }
 /** One page of the Round's issue table; a page answered again is a new snapshot, so the table returns to its first page (C2). */
-export function IssueTablePage({ api, roundId, cursor, onRefresh, pageControls, description, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
+export function IssueTablePage({ api, roundId, cursor, onRefresh, onRows, pageControls, description, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; /** The answered page's rows, for labels elsewhere on the Round (#3809). */ onRows?(rows: readonly ValidationIssueRow[]): void; pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
   const { tx } = useHostText();
   const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}) });
   useRefreshed(query.completedAt, onRefresh);
   const data = query.data;
+  const rows = query.status === 'done' ? data?.rows : undefined;
+  useLayoutEffect(() => { if (rows) onRows?.(rows); }, [rows, onRows]);
   if (query.status === 'done' && data && (data.rows.length > 0 || cursor || data.nextCursor)) return children(data);
   const readOutcome = <ReadView query={query}>{() => <p role="status" className="text-xs text-text-secondary">{tx(roundText.noIssues)}</p>}</ReadView>;
   const outcome = cursor && query.status !== 'done' ? <div className="grid gap-2">

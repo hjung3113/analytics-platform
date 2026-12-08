@@ -10,7 +10,7 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { act, render, within } from '@testing-library/react';
 import { Cpu } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { vi } from 'vitest';
 import { MenuQueryHost, ProjectScreen, type Presentation, type Project, type ReadState, type RoundDetail, type ScreenProps, type TableParts, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { manifests } from '../../../index';
@@ -141,8 +141,11 @@ export const ok = (data: Record<string, unknown> | null = {}): WriteResult => ({
  * The Round with one VF item open, read through a fake `api` (`vfReviewItems` answers from `review`, the other reads from
  * `reads`) and writes through `actions`. Returns the read and write mocks and the page state the screen wrote.
  */
-export function mountVfRound({ review, reads = {}, actions = {}, issueRights, ui: overrides = {}, itemId = 'VF-002' }: {
-  review(params: Record<string, unknown>): Answer; reads?: Record<string, unknown>; actions?: Record<string, Run>;
+export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issueRights, ui: overrides = {}, itemId = 'VF-002' }: {
+  review(params: Record<string, unknown>): Answer; reads?: Record<string, unknown>;
+  /** Reads answered once per read instance, as the Round's protected reads are: a remount reads again, a re-render does not. */
+  live?: Record<string, () => unknown>;
+  actions?: Record<string, Run>;
   issueRights?: VfIssueRights; ui?: Partial<Presentation>; itemId?: string;
 }) {
   const vfRead = vi.fn(review);
@@ -168,6 +171,14 @@ export function mountVfRound({ review, reads = {}, actions = {}, issueRights, ui
       setState: patch => { writes.push(patch); setPage(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); },
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
+          // Hook order is fixed per call site, so the cache is per read instance; only `live` reads use it.
+          const instance = useRef<{ key: string; data: unknown } | null>(null);
+          const answerOnce = live[name];
+          if (answerOnce) {
+            const key = JSON.stringify(params);
+            if (instance.current?.key !== key) instance.current = { key, data: answerOnce() };
+            return { status: 'done', data: instance.current.data as T | null, retry: vi.fn() };
+          }
           const answer: Answer = enabled && name === 'vfReviewItems' ? vfRead(params) : { status: 'done', data: values[name] ?? null };
           return { ...answer, data: answer.data as T | null, retry: vi.fn() };
         },

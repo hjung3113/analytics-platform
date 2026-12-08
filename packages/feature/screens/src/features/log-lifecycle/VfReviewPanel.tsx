@@ -106,13 +106,13 @@ export function restartBrowse(old: Browse, generation: number): Browse {
  * The VF tab panel owns its list read: it mounts with the tab, so every entry reads afresh. Each browse step (filter, chip,
  * page) is a new read instance, so returning to an earlier page never replays its cached answer, also offline.
  */
-export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attemptNo, roundOpen, ruleLabels, drawerAvailable, resolveVfReport, onItem, onOpenRule, onOpenIssue, onAnswer, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
+export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attemptNo, roundOpen, ruleLabels, issueLabels, drawerAvailable, resolveVfReport, onItem, onOpenRule, onOpenIssue, onIssueChanged, onAnswer, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
   /** The Round-owned draft and write owner of this target's generation: drafts, writes and retries outlive this panel. */
   writes: VfWriteController;
   target: VfTarget; itemId: string; roundSeq: number; attemptNo?: number | undefined; roundOpen: boolean;
-  ruleLabels: Record<string, string>; drawerAvailable: boolean;
+  ruleLabels: Record<string, string>; issueLabels: Record<string, string>; drawerAvailable: boolean;
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
-  onItem(id: string): void; onOpenRule(id: string): void; onOpenIssue(issueId: string): void;
+  onItem(id: string): void; onOpenRule(id: string): void; onOpenIssue(issueId: string): void; onIssueChanged(): void;
   onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock): void;
 }) {
   const { lang, tx } = useHostText();
@@ -208,7 +208,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
     }}</VfListRead>
     {/* The menu draws the item and owns its protected detail read; the Round lends its write owner and after-save receipt. */}
     {linked ? ui.vfItemDetail?.({
-      target, itemId, roundSeq, attemptNo, writes, ruleLabels, onOpenRule, onOpenIssue, onWithdraw,
+      target, itemId, roundSeq, attemptNo, writes, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, onWithdraw,
       returnFocusRef: opener, onClose: () => updateItem(''),
       postSave: detail => <VfPostSaveBanner postSave={writes.postSave} itemId={itemId} listPending={listPending}
         detailQuery={detail} roundOpen={roundOpen} followupLocked={writes.followupLocked}

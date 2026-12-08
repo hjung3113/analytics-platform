@@ -1,9 +1,10 @@
-import { DetailDrawer } from '@ap/components';
+import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
 import { useI18n, usePlatform, useTimeNotation } from '@ap/kernel';
 import { Button, Callout, FieldList, FieldRow } from '@ap/ui';
+import { CircleAlert } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ReadView, VfDecisionBadges, WriteError, postSaveItemId, vfText, withdrawal,
+  VfDecisionBadges, WriteError, postSaveItemId, sharedText, vfText, withdrawal,
   type LifecycleApi, type ReadState, type VfBlock, type VfItemDetailParts,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { VfDetail, VfReview } from '../../endpoints';
@@ -43,6 +44,19 @@ function VfDetailRead({ api, params, onWithdraw, onRead }: {
     onRead({ status, data, code, retry, ...(denied === undefined ? {} : { denied }) }, blocked);
   }, [status, data, denied, code, retry, blocked, onRead]);
   return null;
+}
+
+/**
+ * A detail read that shows no item yet, in the item frame's state pieces as `IssueDetail` draws them: loading, a failure
+ * with its read retry, or not found. A refused or hidden read never lands here: it withdraws the target instead.
+ */
+function VfDetailState({ query }: { query: ReadState<VfReview> }) {
+  const { tx } = useI18n();
+  if (query.status === 'loading') return <LoadingBlock rows={2} height={56} />;
+  const failed = query.status === 'error';
+  return <StateMessage compact tone={failed ? 'danger' : 'neutral'} icon={<CircleAlert aria-hidden />}
+    title={tx(failed ? sharedText.loadError : vfText.notFound)}
+    action={failed ? <Button size="sm" variant="outline" onClick={query.retry}>{tx(vfText.retry)}</Button> : undefined} />;
 }
 
 /** The item's content: classification, description or hold guidance (codes), VF references as locator text, rule links. */
@@ -101,12 +115,15 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
  * read retry inside it. An unconfirmed write or after-save receipt keeps it open above the detail, also while the detail
  * loads, fails or lost its item. Decide, conflict, unconfirmed retry, hold and missing keep README §14 behaviour.
  */
-export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, onOpenRule, onOpenIssue, returnFocusRef, onClose }: Props) {
+export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose }: Props) {
   const { tx } = useI18n();
   const { route } = usePlatform();
   const { reads, deleteDraft, observeRead } = writes;
   const [read, setRead] = useState<DetailRead | null>(null);
   const [kept, setKept] = useState(false);
+  // Set by a create or link answered `ok`: the re-read replaces the form with the link, which then takes focus once.
+  const linkFocus = useRef(false);
+  const onLinked = useCallback(() => { linkFocus.current = true; }, []);
   // An equal answer (same state, structurally equal body) keeps the stored read, so a reader whose body is rebuilt per render settles.
   const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) => setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
   const current = read?.reads === reads ? read : null;
@@ -130,8 +147,7 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   const opened = !blocked && (kept || unconfirmed || hasPostSave || !!selected || (query.status === 'done' && !!query.data && !!draft?.conflict));
   if (opened && !kept) setKept(true);
   if (blocked) return reader;
-  const notFound = <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p>;
-  if (!opened) return <>{reader}<ReadView query={query} empty={tx(vfText.notFound)}>{() => notFound}</ReadView></>;
+  if (!opened) return <>{reader}<VfDetailState query={query} /></>;
 
   // A refused recheck shows until a re-read answers with the write right again; only then may the same request be rechecked.
   // A latest answer without the write right blocks the recheck too, refused before or not (F4).
@@ -159,18 +175,19 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
           onSubmit={(choice, reason, options) => writes.submit(itemId, choice, reason, options)} onRetryWrite={() => writes.retry(itemId)} />
       </div>,
       properties: <VfItemProperties item={selected} roundSeq={roundSeq} attemptNo={attemptNo}
-        issueLink={<VfIssueLink item={selected} rights={issueRights} useAction={api.useAction} onOpenIssue={onOpenIssue} />} />,
+        issueLink={<VfIssueLink item={selected} rights={issueRights} useAction={api.useAction} label={own(issueLabels, selected.validationIssueId ?? undefined)}
+          onOpenIssue={onOpenIssue} onChanged={onIssueChanged} onLinked={onLinked} focusLink={linkFocus} />} />,
       activity: <VfActivity item={selected} />,
     };
   } else {
     regions = {
       body: <div className="grid min-w-0 gap-4 break-keep">
         {above}
-        <ReadView query={query} empty={tx(vfText.notFound)}>{() => draft?.conflict
+        {query.status === 'done' && draft?.conflict
           ? <div className="grid gap-2" data-testid="vf-review-drawer" data-vf-item={itemId}>
             <VfConflictOnly conflict={draft.conflict} draft={draft} onDismiss={() => { writes.deleteDraft(itemId); onClose(); }} />
           </div>
-          : notFound}</ReadView>
+          : <VfDetailState query={query} />}
       </div>,
     };
   }

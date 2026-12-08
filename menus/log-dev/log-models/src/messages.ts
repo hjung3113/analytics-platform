@@ -144,7 +144,6 @@ export const stateChangeErrorText = {
 export const vfItemText = {
   classification: { ko: '분류', en: 'Classification' },
   description: { ko: '설명', en: 'Description' },
-  decide: { ko: '결정', en: 'Decision' },
   decidability: { ko: '결정 가능 여부', en: 'Decidability' },
   reviewState: {
     decidable: { ko: '결정 가능', en: 'Decidable' },
@@ -174,13 +173,12 @@ export const vfItemText = {
   linkUnknown: { ko: '연결 여부를 확인하지 못했습니다. 다시 읽은 항목에서 확인해 주세요.', en: 'The link could not be confirmed. Check the item after it is read again.' },
   linkError: { ko: '연결하지 못했습니다. 다시 시도해 주세요.', en: 'Could not link. Try again.' },
   alreadyLinked: { ko: '이미 연결된 항목이 있습니다.', en: 'This item is already linked.' },
-  issueNoMalformed: { ko: 'VI 번호(예: VI-12) 또는 항목 ID를 입력해 주세요.', en: 'Enter a VI number (e.g. VI-12) or an item ID.' },
   titleErrors: {
     required: { ko: '제목을 입력해 주세요.', en: 'Enter a title.' },
     too_long: { ko: '제목이 글자 수 제한을 넘었습니다.', en: 'The title exceeds the character limit.' },
     secret_detected: { ko: '제목에서 비밀 정보로 보이는 내용을 지워 주세요.', en: 'Remove content that appears to contain a secret from the title.' },
     malformed: { ko: '제목 형식이 올바르지 않습니다.', en: 'The title is not valid text.' },
-  } as Record<string, { readonly ko: string; readonly en: string }>,
+  },
   historyCategory: { ko: '결정 이력', en: 'Decision history' },
   activityEmpty: { ko: '결정 이력이 없습니다.', en: 'No decisions yet.' },
   recentOnly: (count: number) => ({ ko: `최근 ${count}건만 표시합니다.`, en: `Showing the latest ${count} only.` }),

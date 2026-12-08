@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VfDecision, VfReference } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { VfDetail, VfReview } from '../../../endpoints';
@@ -169,6 +169,35 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
     await waitFor(() => expect(view.run('vfItemLinkIssue')).toHaveBeenCalledWith({ requestId: ID, itemId: 'VF-002', issueId: ISSUE }, { expectedVersion: 'unlinked' }));
   });
 
+  it('re-reads the Round\'s 사람 등록 항목 list after a create, names the link by its VI number and moves focus to it', async () => {
+    let created = false;
+    const row = {
+      id: ISSUE, displayNo: 7, projectId: ID, firstRoundId: ID, title: '타이밍 토론', reporterActorId: ID, createdAt: AT, lastActivityAt: AT,
+      commentCount: 0, occurrenceCount: 0, roundCount: 1, state: 'reported', assigneeActorId: null,
+    };
+    const item = () => detail(created ? { issueLink: 'visible', validationIssueId: ISSUE } : {});
+    mountVfRound({
+      review: () => ({ status: 'done', data: review(item()) }),
+      live: { validationIssues: () => ({ rows: created ? [row] : [] }) },
+      issueRights: { create: true, link: false },
+      actions: { vfItemCreateIssue: async () => { created = true; return ok({ issueId: ISSUE }); } },
+      ui: {
+        issueDetail: parts => <section role="dialog" aria-label="사람 등록 항목 상세">
+          <button type="button" onClick={() => { parts.returnFocusRef.current?.focus(); parts.onClose(); }}>항목 닫기</button>
+        </section>,
+      },
+    });
+    fireEvent.click(within(property('사람 등록 항목')).getByRole('button', { name: '사람 등록 항목으로 토론' }));
+    fireEvent.change(within(property('사람 등록 항목')).getByRole('textbox', { name: /새 항목 제목/ }), { target: { value: '타이밍 토론' } });
+    fireEvent.click(within(property('사람 등록 항목')).getByRole('button', { name: '만들어 연결' }));
+
+    await waitFor(() => expect(within(property('사람 등록 항목')).getByRole('button', { name: 'VI-7 타이밍 토론' })).toHaveFocus());
+    fireEvent.click(within(property('사람 등록 항목')).getByRole('button', { name: 'VI-7 타이밍 토론' }));
+    const rowLink = screen.getByRole('button', { name: '타이밍 토론' });
+    fireEvent.click(within(screen.getByRole('dialog', { name: '사람 등록 항목 상세' })).getByRole('button', { name: '항목 닫기' }));
+    expect(rowLink).toHaveFocus();
+  });
+
   it('keeps the input and says why when the server refuses the title', async () => {
     mount(detail(), {
       issueRights: { create: true, link: false },
@@ -180,5 +209,6 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
     fireEvent.click(row().getByRole('button', { name: '만들어 연결' }));
     await waitFor(() => expect(row().getByText('제목이 글자 수 제한을 넘었습니다.')).toBeVisible());
     expect(row().getByRole('textbox', { name: /새 항목 제목/ })).toHaveValue('긴 제목');
+    expect(row().getByRole('textbox', { name: /새 항목 제목/ })).toHaveFocus();
   });
 });

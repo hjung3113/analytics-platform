@@ -146,8 +146,15 @@ export type VfItemDetailParts = {
   /** Rule ids by rule result id, for the rule result links. */
   ruleLabels: Record<string, string>;
   onOpenRule(ruleResultId: string): void;
+  /** `VI-n 제목` of the 사람 등록 항목 the Round has already loaded, by issue id; a linked issue outside it keeps a generic label. */
+  issueLabels: Record<string, string>;
   /** Opens the linked 사람 등록 항목 in one URL change; the host decides where focus returns when that detail closes. */
   onOpenIssue(issueId: string): void;
+  /**
+   * A create or link changed the item's 사람 등록 항목 (answered `ok` or `conflict`). The VF actions invalidate only
+   * `vfReviewItems`, so the host re-reads the issue lists it shows itself (API doc «VF item discussion issue», Re-read).
+   */
+  onIssueChanged(): void;
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose(): void;
 };

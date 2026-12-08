@@ -460,7 +460,7 @@ function VfPanelHost({ review, initialItem = 'VF-002' }: { review: VfReview; ini
       itemId={itemId} roundSeq={3} attemptNo={1} roundOpen
       ruleLabels={{ 'rule-1': 'HEAD-005' }} drawerAvailable
       resolveVfReport={ref => `https://reports.internal.example/vf/${ref.artifactId}`}
-      onItem={setItemId} onOpenRule={vi.fn()} onOpenIssue={vi.fn()} onAnswer={vi.fn()} onWithdraw={vi.fn()}
+      onItem={setItemId} onOpenRule={vi.fn()} onOpenIssue={vi.fn()} onIssueChanged={vi.fn()} issueLabels={{}} onAnswer={vi.fn()} onWithdraw={vi.fn()}
     />
   </>;
 }
