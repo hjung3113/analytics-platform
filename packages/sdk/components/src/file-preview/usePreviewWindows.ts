@@ -10,6 +10,9 @@ type PreviewFormat = Omit<FilePreviewWindow, 'rows' | 'nextFrom'>;
 
 const WINDOW_ROWS = 100;
 const CACHE_ROWS = 6 * WINDOW_ROWS;
+const MIN_COLUMN_CH = 6;
+const MAX_COLUMN_CH = 64;
+const CELL_PADDING_CH = 3;
 
 export type PreviewPage = { from: number; start: number; count: number; first: number; last: number };
 type PreviewData = {
@@ -17,6 +20,8 @@ type PreviewData = {
   pages: PreviewPage[];
   cache: ReadonlyMap<number, PreviewRow[]>;
   pinned: PreviewRow | undefined;
+  initialColumnWidths: readonly number[];
+  columnCount: number;
   count: number;
   nextFrom: number | null;
   emptyWindow: boolean;
@@ -62,12 +67,28 @@ function cacheRows(previous: PreviewData | null, from: number, rows: PreviewRow[
   return cache;
 }
 
+function measureColumns(rows: readonly PreviewRow[]) {
+  const widths: number[] = [];
+  for (const { cells } of rows) {
+    for (const [index, cell] of cells.entries()) {
+      let width = widths[index] ?? MIN_COLUMN_CH;
+      if (width === MAX_COLUMN_CH) continue;
+      for (const line of cell.split(/\r\n|\r|\n/)) {
+        width = Math.max(width, Math.min(MAX_COLUMN_CH, line.length + CELL_PADDING_CH));
+      }
+      widths[index] = width;
+    }
+  }
+  return widths;
+}
+
 function appendWindow(read: Read, request: Request, previous: PreviewData | null, window: FilePreviewWindow): PreviewData {
   const { rows, nextFrom, ...format } = window;
   const first = rows[0];
   const last = rows.at(-1);
   const start = previous?.count ?? 0;
   const previousFormat = previous?.format;
+  const columnCount = rows.reduce((count, row) => Math.max(count, row.cells.length), previous?.columnCount ?? 0);
   return {
     format: {
       ...format,
@@ -82,6 +103,8 @@ function appendWindow(read: Read, request: Request, previous: PreviewData | null
       : previous?.pages ?? [],
     cache: cacheRows(previous, request.from, rows),
     pinned: previous?.pinned ?? (first?.row === 1 ? first : undefined),
+    initialColumnWidths: previous?.columnCount ? previous.initialColumnWidths : measureColumns(rows),
+    columnCount,
     count: start + rows.length,
     nextFrom,
     emptyWindow: rows.length === 0,

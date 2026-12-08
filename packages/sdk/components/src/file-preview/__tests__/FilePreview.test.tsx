@@ -1,5 +1,6 @@
 import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FilePreview, type FilePreviewProps } from '../FilePreview';
 
@@ -45,6 +46,15 @@ function scrollToEnd() {
     scrollHeight: { configurable: true, value: 500 },
     clientHeight: { configurable: true, value: 200 },
     scrollTop: { configurable: true, value: 300 },
+  });
+  fireEvent.scroll(region);
+}
+
+function scrollPreview(region: HTMLElement, offset: number, loaded: number) {
+  Object.defineProperties(region, {
+    scrollHeight: { configurable: true, value: loaded * 24 },
+    clientHeight: { configurable: true, value: 240 },
+    scrollTop: { configurable: true, writable: true, value: offset },
   });
   fireEvent.scroll(region);
 }
@@ -343,6 +353,99 @@ describe('FilePreview review regressions', () => {
     expect(onCite).toHaveBeenCalledOnce();
   });
 
+  it('scrolls an oversized multiline first record and keeps its row number selectable', async () => {
+    const height = 240;
+    const firstHeight = 480;
+    const multiline = Array.from({ length: 30 }, () => 'First field').join('\n');
+    const rowHeight = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.matches('tr[data-source-row="1"]')) return firstHeight;
+      if (this.matches('[role="region"]')) return height;
+      return 24;
+    });
+    const viewportHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
+    try {
+      const result = textWindow([1, 2, 3]);
+      result.rows[0]!.cells = [multiline];
+      mount(async () => result, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
+      await screen.findByText('Value 2');
+      const first = rowButton(1);
+      const region = screen.getByRole('region', { name: '파일 행' });
+      Object.defineProperties(region, {
+        scrollHeight: { configurable: true, value: firstHeight + 48 },
+        scrollTo: { configurable: true, value: ({ top }: ScrollToOptions) => { region.scrollTop = top ?? 0; } },
+      });
+      expect(first.closest('tbody')).toBeInTheDocument();
+      fireEvent.click(first);
+      expect(first).toHaveAttribute('aria-pressed', 'true');
+      act(() => first.focus());
+      fireEvent.keyDown(first, { key: 'ArrowDown', shiftKey: true });
+      await waitFor(() => expect(rowButton(2)).toHaveFocus());
+      expect(region.scrollTop + height).toBeGreaterThanOrEqual(firstHeight + 24);
+      expect(rowButton(2)).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      rowHeight.mockRestore();
+      viewportHeight.mockRestore();
+    }
+  });
+
+  it('keeps column widths and horizontal scroll when wide rows unmount and their window is evicted', async () => {
+    const wide = 'wide first window '.repeat(8);
+    const wider = 'wider second window '.repeat(12);
+    const fetchWindow = vi.fn<FetchWindow>(async ({ from, limit }) => {
+      const result = textWindow(Array.from({ length: limit }, (_, index) => from + index), from < 601 ? from + limit : null);
+      for (const entry of result.rows) {
+        entry.cells.push(entry.row === 2 ? wide : 'short', entry.row === 101 ? wider : 'third column',
+          'fourth column value', 'fifth column value', 'sixth column value', 'seventh column value');
+        if (entry.row === 101) entry.cells.push('late column');
+      }
+      return result;
+    });
+    mount(fetchWindow);
+    await screen.findByText(wide.trim());
+    const region = screen.getByRole('region', { name: '파일 행' });
+    const table = screen.getByRole('table', { name: '파일 행' });
+    const columnWidths = () => Array.from(table.querySelectorAll('col'), column => column.style.width);
+    const widths = columnWidths();
+    expect(getComputedStyle(table).tableLayout).toBe('fixed');
+    expect(widths).toHaveLength(8);
+    expect(widths.every(Boolean)).toBe(true);
+    region.scrollLeft = 150;
+    scrollPreview(region, 100 * 24 - 240, 100);
+    await screen.findByText(wider.trim());
+    expect(screen.queryByText(wide.trim())).toBeNull();
+    const extendedWidths = columnWidths();
+    const extendedTableWidth = table.style.width;
+    expect(extendedWidths.slice(0, widths.length)).toEqual(widths);
+    expect(extendedWidths).toHaveLength(widths.length + 1);
+    expect(extendedTableWidth).not.toBe('');
+    for (let loaded = 200; loaded <= 600; loaded += 100) {
+      scrollPreview(region, loaded * 24 - 240, loaded);
+      await screen.findByText(`Value ${loaded + 1}`);
+    }
+    expect(columnWidths()).toEqual(extendedWidths);
+    expect(table.style.width).toBe(extendedTableWidth);
+    expect(region.scrollLeft).toBe(150);
+    scrollPreview(region, 0, 700);
+    expect(await screen.findByText(wide.trim())).toBeVisible();
+    expect(fetchWindow.mock.calls.filter(([request]) => request.from === 1)).toHaveLength(2);
+    expect(columnWidths()).toEqual(extendedWidths);
+    expect(table.style.width).toBe(extendedTableWidth);
+    expect(region.scrollLeft).toBe(150);
+  }, 30_000);
+
+  it('returns to the last focused row when tabbing back from citation', async () => {
+    const user = userEvent.setup();
+    mount(async () => textWindow([1, 2, 3, 4, 5]), { rowPicking: { maxRows: 10, onCite: vi.fn() } });
+    await screen.findByText('Value 4');
+    await user.click(rowButton(3));
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(rowButton(4)).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: '인용' })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(rowButton(4)).toHaveFocus();
+  });
+
   it('bounds mounted rows, cites across evicted windows, and re-reads a window for keyboard navigation', async () => {
     const size = 100;
     const windows = 12;
@@ -373,11 +476,28 @@ describe('FilePreview review regressions', () => {
     expect(onCite.mock.calls[0]?.[0]).toEqual({ sheet: null, delimiter: 'comma', rowFrom: 2, rowTo: 1101 });
     const mountedRows = region.querySelectorAll('tr[data-source-row]').length;
     expect(mountedRows).toBeLessThan(80);
+
+    expect(screen.queryByText('Value 2')).toBeNull();
+    expect(fetchWindow.mock.calls.filter(([request]) => request.from === 1)).toHaveLength(1);
+    const first = rowButton(1);
+    fireEvent.click(first);
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(rowButton(2)).toHaveFocus());
+    expect(fetchWindow.mock.calls.filter(([request]) => request.from === 1)).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: '인용' }));
+    expect(onCite.mock.lastCall).toEqual([
+      { sheet: null, delimiter: 'comma', rowFrom: 1, rowTo: 2 },
+      { attachmentId: file.id, sha256 },
+    ]);
+
     scrollTo(0, size * windows);
     expect(await screen.findByText('Value 2')).toBeVisible();
     expect(fetchWindow.mock.calls.filter(([request]) => request.from === 1)).toHaveLength(2);
+    fireEvent.click(rowButton(2));
     scrollTo(1100 * 24, size * windows);
     await screen.findByText('Value 1101');
+    fireEvent.click(rowButton(1101), { shiftKey: true });
     act(() => rowButton(1101).focus());
     fireEvent.keyDown(rowButton(1101), { key: 'ArrowDown', shiftKey: true });
     await waitFor(() => expect(rowButton(1102)).toHaveFocus());

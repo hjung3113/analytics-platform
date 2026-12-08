@@ -1,7 +1,7 @@
 import { useMessages } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { FILE_PREVIEW_MESSAGES } from './messages';
 import { selectedBounds, type RowSelection } from './rowRange';
 import { pageAt, type PreviewPage, type PreviewRow } from './usePreviewWindows';
@@ -11,6 +11,8 @@ type PreviewRows = {
   pinned: PreviewRow | undefined;
   pages: readonly PreviewPage[];
   cache: ReadonlyMap<number, PreviewRow[]>;
+  initialColumnWidths: readonly number[];
+  columnCount: number;
 };
 interface FilePreviewGridProps {
   rows: PreviewRows;
@@ -26,6 +28,25 @@ type PendingMove = { index: number; from: number; extend: boolean; source: HTMLB
 
 const ESTIMATED_ROW_HEIGHT = 24;
 const INITIAL_VIEWPORT = { width: 0, height: 20 * ESTIMATED_ROW_HEIGHT };
+const MAX_PINNED_ROW_HEIGHT = 4 * ESTIMATED_ROW_HEIGHT;
+const ROW_NUMBER_WIDTH = '3rem';
+const LATER_COLUMN_CH = 12;
+
+function tableColumns(initialWidths: readonly number[], count: number) {
+  const total = initialWidths.reduce((sum, width) => sum + width, 0);
+  // Share spare viewport width among the initial columns. Ragged later windows add
+  // columns at the end without redistributing that space.
+  const initialWidth = `max(${total}ch, 100cqw - ${ROW_NUMBER_WIDTH})`;
+  const laterColumns = count - initialWidths.length;
+  return {
+    width: `calc(${ROW_NUMBER_WIDTH} + ${initialWidth} + ${laterColumns * LATER_COLUMN_CH}ch)`,
+    widths: [
+      ROW_NUMBER_WIDTH,
+      ...initialWidths.map(width => `calc(${initialWidth} * ${width / total})`),
+      ...Array.from({ length: laterColumns }, () => `${LATER_COLUMN_CH}ch`),
+    ],
+  };
+}
 
 function rowAt({ pages, pinned, cache }: PreviewRows, index: number) {
   if (index === 0 && pinned) return pinned;
@@ -43,7 +64,13 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
   const viewport = useRef<HTMLDivElement>(null);
   const revealed = useRef(false);
   const [focused, setFocused] = useState<{ index: number; row: PreviewRow }>();
+  const [tabRow, setTabRow] = useState<number>();
   const [move, setMove] = useState<PendingMove | null>(null);
+  const [geometry, setGeometry] = useState({ rowHeight: ESTIMATED_ROW_HEIGHT, gridHeight: INITIAL_VIEWPORT.height });
+  const pinLimit = Math.min(MAX_PINNED_ROW_HEIGHT, geometry.gridHeight - (rows.count > 1 ? ESTIMATED_ROW_HEIGHT : 0));
+  const pinFirst = !!rows.pinned && geometry.rowHeight <= pinLimit;
+  const pinnedHeight = pinFirst ? geometry.rowHeight : 0;
+  const columns = useMemo(() => tableColumns(rows.initialColumnWidths, rows.columnCount), [rows.initialColumnWidths, rows.columnCount]);
   const virtual = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
     count: rows.count,
     getScrollElement: () => viewport.current,
@@ -66,7 +93,7 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
       return Array.from(indexes).sort((a, b) => a - b);
     },
     measureElement: element => element.offsetHeight || ESTIMATED_ROW_HEIGHT,
-    scrollPaddingStart: rows.pinned ? ESTIMATED_ROW_HEIGHT : 0,
+    scrollPaddingStart: pinnedHeight,
     overscan: 8,
   });
   const items = virtual.getVirtualItems();
@@ -75,7 +102,41 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
     const row = focused?.index === item.index ? focused.row : rowAt(rows, item.index);
     return row ? [{ item, row }] : [];
   });
-  const defaultTabIndex = rows.pinned ? 0 : mounted[0]?.item.index;
+  const firstRowMounted = pinFirst || mounted.some(({ item }) => item.index === 0);
+  const top = virtual.scrollOffset ?? 0;
+  const bottom = top + (virtual.scrollRect?.height ?? INITIAL_VIEWPORT.height);
+  const visible = mounted.filter(({ item }) => item.end > top + pinnedHeight && item.start < bottom);
+  const rememberedIsVisible = (pinFirst && tabRow === 0) || visible.some(({ item }) => item.index === tabRow);
+  const fallbackTabRow = pinFirst ? 0 : visible[0]?.item.index ?? mounted[0]?.item.index;
+  const tabStop = focused?.index ?? (rememberedIsVisible ? tabRow : fallbackTabRow);
+
+  useLayoutEffect(() => {
+    const grid = viewport.current;
+    if (!rows.pinned || !grid) return;
+    const row = grid.querySelector<HTMLTableRowElement>('tr[data-source-row="1"]');
+    function measure() {
+      const rowHeight = row?.offsetHeight;
+      const gridHeight = grid?.clientHeight || INITIAL_VIEWPORT.height;
+      setGeometry(current => {
+        const measuredRowHeight = rowHeight || current.rowHeight;
+        return measuredRowHeight === current.rowHeight && gridHeight === current.gridHeight
+          ? current : { rowHeight: measuredRowHeight, gridHeight };
+      });
+    }
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    if (row) observer.observe(row);
+    return () => observer.disconnect();
+  }, [firstRowMounted, pinFirst, rows.pinned]);
+
+  useLayoutEffect(() => {
+    // Moving row one between table sections replaces its button.
+    if (focused?.index === 0 && document.activeElement === document.body) {
+      viewport.current?.querySelector<HTMLButtonElement>('button[data-source-row="1"]')?.focus({ preventScroll: true });
+    }
+  }, [focused, pinFirst]);
 
   useLayoutEffect(() => {
     if (revealed.current || revealRow === undefined) return;
@@ -100,10 +161,14 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
     const button = viewport.current?.querySelector<HTMLButtonElement>(`button[data-source-row="${target.row}"]`);
     if (!button) return;
     if (move.extend) onPick?.(target.row, { extend: move.extend, from: move.from });
-    if (viewport.current?.offsetHeight) virtual.scrollToIndex(move.index, { align: 'auto' });
+    const grid = viewport.current;
+    if (grid?.offsetHeight) {
+      const targetHeight = button.closest('tr')?.offsetHeight ?? 0;
+      virtual.scrollToIndex(move.index, { align: targetHeight > grid.clientHeight - pinnedHeight ? 'start' : 'auto' });
+    }
     button.focus({ preventScroll: true });
     setMove(null);
-  }, [hasNext, move, onPick, phase, rows.count, target, virtual]);
+  }, [hasNext, move, onPick, phase, pinnedHeight, rows.count, target, virtual]);
 
   const missing = items.find(({ index }) => focused?.index !== index && !rowAt(rows, index));
   const missingPage = missing && pageAt(rows.pages, missing.index);
@@ -144,12 +209,16 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
         selected && 'bg-surface-row-selected',
         !selected && pinned && 'bg-surface-sunken text-text-secondary',
         !selected && onPick && !pinned && 'hover:bg-surface-row-hover',
+        row === 1 && '[&>*]:border-b [&>*]:border-border-subtle',
       )}>
-      <th scope="row" className="w-12 border-r border-border-subtle p-0 text-right font-normal">
+      <th scope="row" className="border-r border-border-subtle p-0 text-right align-top font-normal">
         {onPick ? <button
           type="button" data-source-row={row} aria-label={m('row', { row })} aria-pressed={selected}
-          tabIndex={index === (focused?.index ?? defaultTabIndex) ? 0 : -1}
-          onFocus={() => setFocused({ index, row: entry })}
+          tabIndex={index === tabStop ? 0 : -1}
+          onFocus={() => {
+            setTabRow(index);
+            setFocused({ index, row: entry });
+          }}
           onBlur={() => setFocused(undefined)}
           onClick={event => {
             setMove(null);
@@ -160,14 +229,14 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
             selected ? 'font-semibold text-accent-primary' : 'text-text-muted')}
         >{row}</button> : <span className="t-mono block min-h-6 px-2 py-1 text-text-muted">{row}</span>}
       </th>
-      {cells.map((cell, column) => <td key={column} className="t-mono whitespace-pre px-2 py-1">{cell}</td>)}
+      {cells.map((cell, column) => <td key={column} className="t-mono whitespace-break-spaces wrap-anywhere px-2 py-1">{cell}</td>)}
     </tr>;
   }
 
   const body: ReactNode[] = [];
-  let end = rows.pinned ? virtual.getVirtualItemForOffset(0)?.end ?? ESTIMATED_ROW_HEIGHT : 0;
+  let end = pinFirst ? virtual.getVirtualItemForOffset(0)?.end ?? pinnedHeight : 0;
   for (const { item, row } of mounted) {
-    if (rows.pinned && item.index === 0) continue;
+    if (pinFirst && item.index === 0) continue;
     if (item.start > end) body.push(spacer(item.index, item.start - end));
     body.push(renderRow(row, item.index));
     end = item.end;
@@ -177,14 +246,23 @@ export function FilePreviewGrid({ rows, selection, onPick, revealRow, hasNext, p
 
   return <div
     ref={viewport} role="region" aria-label={m('rows')} tabIndex={onPick ? undefined : 0}
-    className="min-h-0 overflow-auto rounded-md border border-border-subtle focus-visible:outline-2 focus-visible:outline-focus-ring"
+    className="@container min-h-0 overflow-auto rounded-md border border-border-subtle [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:outline-focus-ring"
+    // eslint-disable-next-line shadcn/no-inline-styles -- native focus scrolling needs the measured sticky band height
+    style={{ scrollPaddingTop: pinnedHeight }}
     onScroll={event => {
       const grid = event.currentTarget;
       if (hasNext && Math.ceil(grid.scrollTop + grid.clientHeight) >= grid.scrollHeight) onNext();
     }}
   >
-    <table aria-label={m('rows')} className="w-full border-separate border-spacing-0 text-xs tabular-nums">
-      {rows.pinned && <thead className="sticky top-0 z-10 bg-surface-sunken [&>tr>*]:border-b [&>tr>*]:border-border-subtle">
+    <table aria-label={m('rows')} className="t-mono border-separate border-spacing-0 tabular-nums"
+      // eslint-disable-next-line shadcn/no-inline-styles -- fixed table geometry is sized from accepted file data
+      style={{ tableLayout: 'fixed', width: columns.width }}
+    >
+      <colgroup>{columns.widths.map((width, index) =>
+        // eslint-disable-next-line shadcn/no-inline-styles -- each column uses its interpretation's computed width
+        <col key={index} style={{ width }} />,
+      )}</colgroup>
+      {pinFirst && rows.pinned && <thead className="sticky top-0 z-10 bg-surface-sunken">
         {renderRow(rows.pinned, 0, true)}
       </thead>}
       <tbody>{body}</tbody>
