@@ -68,7 +68,7 @@ function useSoftwareOptions(modelId: string | null) {
 export function CoveragePicker({ modelId, softwareId, onChange }: { modelId: string | null; softwareId: string | null; onChange: (next: { modelId: string; softwareId: string | null }) => void }) {
   const models = useModelOptions();
   const software = useSoftwareOptions(modelId);
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   // The chosen row is kept as server data, so a retained option is labelled in the language of this render, not of the choice.
   const [picked, setPicked] = useState<ModelOption | null>(null);
   const modelRows: ComboboxOption[] = models.rows.map(row => ({ value: row.id, label: modelLabel(row, lang) }));
@@ -87,9 +87,9 @@ export function CoveragePicker({ modelId, softwareId, onChange }: { modelId: str
         }}
         placeholder={m.selectModel[lang]} searchPlaceholder={m.searchModel[lang]} listboxLabel={m.modelList[lang]}
         {...(models.hasMore ? { footerText: m.partialList[lang] } : {})}
-        emptyText={models.loading ? m.loading[lang] : models.failed ? m.couldNotLoad[lang] : m.noResults[lang]} />
-      {models.failed && <><span role="alert" className="text-xs text-text-danger-label">{m.modelListFailed[lang]}</span><Button type="button" size="toolbar" variant="ghost" onClick={models.retry}>{m.retry[lang]}</Button></>}
-      {!models.failed && models.hasMore && <Button type="button" size="toolbar" variant="ghost" disabled={models.loading} onClick={models.loadMore}>{models.loading ? m.loading[lang] : m.moreModels[lang]}</Button>}
+        emptyText={models.loading ? t('loading') : models.failed ? m.couldNotLoad[lang] : m.noResults[lang]} />
+      {models.failed && <><span role="alert" className="text-xs text-text-danger-label">{m.modelListFailed[lang]}</span><Button type="button" size="toolbar" variant="ghost" onClick={models.retry}>{t('retry')}</Button></>}
+      {!models.failed && models.hasMore && <Button type="button" size="toolbar" variant="ghost" disabled={models.loading} onClick={models.loadMore}>{models.loading ? t('loading') : m.moreModels[lang]}</Button>}
     </div>
     <div className="flex min-w-0 items-center gap-2">
       <FieldLabel htmlFor="coverage-software">{m.swVersionOptional[lang]}</FieldLabel>
@@ -98,7 +98,7 @@ export function CoveragePicker({ modelId, softwareId, onChange }: { modelId: str
         onChange={next => modelId && onChange({ modelId, softwareId: next === MODEL_BASE ? null : next })}
         placeholder={m.modelBasis[lang]} searchPlaceholder={m.searchVersion[lang]} listboxLabel={m.swVersionList[lang]}
         emptyText={m.noSwVersions[lang]} />
-      {software.failed && <><span role="alert" className="text-xs text-text-danger-label">{m.swListFailed[lang]}</span><Button type="button" size="toolbar" variant="ghost" onClick={software.retry}>{m.retry[lang]}</Button></>}
+      {software.failed && <><span role="alert" className="text-xs text-text-danger-label">{m.swListFailed[lang]}</span><Button type="button" size="toolbar" variant="ghost" onClick={software.retry}>{t('retry')}</Button></>}
     </div>
   </div>;
 }

@@ -76,19 +76,19 @@ function Field({ id, label, error, hint, required, children }: { id: string; lab
 type PickerProps = { id: string; invalid: boolean; describedBy: string | undefined };
 /** 설비사 / 모델 chooser of a new row: server search over the declared read, the chosen one kept visible while the text changes. */
 function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: PickerProps & { kind: 'model' | 'software'; value: string; onChange: (value: string) => void }) {
-  const { tx, lang } = useI18n();
+  const { t, tx, lang } = useI18n();
   const label = tx(PARENT_LABEL_TEXT[kind]);
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
   const [picked, setPicked] = useState<NamedCatalogRow | undefined>();
   return <Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
     onChange={next => { setPicked(picker.rows.find(row => row.id === next)); onChange(next); }} onSearchChange={picker.setSearch}
-    placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.loading ? tx(k.loading) : picker.failed ? tx(c.loadFailed) : tx(c.noResults)}
+    placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.loading ? t('loading') : picker.failed ? tx(c.loadFailed) : tx(c.noResults)}
     aria-invalid={invalid} aria-describedby={describedBy} />;
 }
 
 /** 공정 chooser: server search and load-more; chips of chosen processes keep their names while the list changes. */
 function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: PickerProps & { values: string[]; onChange: (values: string[]) => void; known: ReadonlyMap<string, string> }) {
-  const { tx, lang } = useI18n();
+  const { t, tx, lang } = useI18n();
   const picker = useOptionPicker(processesEndpoint);
   const [seen, setSeen] = useState(() => new Map<string, NamedCatalogRow>());
   useEffect(() => {
@@ -107,7 +107,7 @@ function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: Pi
   return <MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
     search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading} error={picker.failed ? tx(c.processLoadFailed) : undefined} onRetry={picker.retry}
     hasMore={picker.hasMore} onLoadMore={picker.loadMore}
-    listboxLabel={tx(k.list(process))} emptyText={tx(c.noResults)} loadingText={tx(k.loading)} retryLabel={tx(k.retry)} placeholder={tx(k.select(process))} searchPlaceholder={tx(k.searchIn(process))}
+    listboxLabel={tx(k.list(process))} emptyText={tx(c.noResults)} loadingText={t('loading')} retryLabel={t('retry')} placeholder={tx(k.select(process))} searchPlaceholder={tx(k.searchIn(process))}
     selectedSummaryLabel={n => tx(c.processCount(n))} moreLabel={tx(c.loadMore)} clearAllLabel={tx(c.clearAll)} removeLabel={name => tx(c.remove(name))}
     aria-invalid={invalid} aria-describedby={describedBy} />;
 }
@@ -117,10 +117,10 @@ function ModelSoftware({ modelId }: { modelId: string }) {
   const { response } = useMenuQuery(softwareVersionsEndpoint, params);
   const rows = response?.outcome === 'ok' ? (response.data as PageResult<SoftwareRow>).rows : null;
   const total = response?.outcome === 'ok' ? (response.data as PageResult<SoftwareRow>).total : 0;
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const { linkTo } = usePlatform();
   const href = linkTo('log-knowledge-catalog', { page: { tab: 'software', filter: encodeFilterParams([ACTIVE_ONLY, { id: 'modelId', op: 'in', value: [modelId] }]) } });
-  if (!rows) return <p className="text-sm text-text-muted">{response ? tx(c.swLoadFailed) : tx(k.loading)}</p>;
+  if (!rows) return <p className="text-sm text-text-muted">{response ? tx(c.swLoadFailed) : t('loading')}</p>;
   return <div className="grid gap-3">
     {rows.length === 0 ? <p className="text-sm text-text-muted">{tx(c.swEmpty)}</p>
       : <ul className="grid gap-1.5">{rows.map(r => <li key={r.id} className="flex items-center gap-2 text-sm">
@@ -137,7 +137,7 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
   onWritten: () => void; onReload: () => void; onClose: () => void; markDirty: (dirty: boolean) => void; released: boolean;
 }) {
   const { setPage, toast } = usePlatform();
-  const { tx, lang } = useI18n();
+  const { t, tx, lang } = useI18n();
   const actions = ACTIONS[kind];
   const create = useMenuAction(actions.create), update = useMenuAction(actions.update), setActive = useMenuAction(actions.setActive);
   const uid = useId(), ime = useImeEnterGuard();
@@ -235,7 +235,7 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
     {banner?.kind === 'conflict' && <Callout tone="amber" title={tx(k.changedFirst)} action={<Button type="button" size="sm" variant="secondary" onClick={() => { setBanner(null); check.setServerErrors({}); onReload(); }}>{tx(c.reload)}</Button>}>
       <span key={failures} role="alert">{tx(c.reloadLosesInput)}</span>
     </Callout>}
-    {banner?.kind === 'failed' && <Callout tone="red" title={tx(c.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{tx(k.retry)}</Button> : undefined}><span key={failures} role="alert">{rejection['form'] ?? failureText(banner.outcome, lang)}</span></Callout>}
+    {banner?.kind === 'failed' && <Callout tone="red" title={tx(c.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{t('retry')}</Button> : undefined}><span key={failures} role="alert">{rejection['form'] ?? failureText(banner.outcome, lang)}</span></Callout>}
     {(kind === 'model' || kind === 'software') && <Field id={`${uid}-${parentField}`} label={parentLabel} required error={err(parentField)}
       hint={isNew ? undefined : tx(c.parentFixedHint(kind, PARENT_LABEL_TEXT[kind]))}>
       {isNew
@@ -257,7 +257,7 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
     <div className="sticky bottom-0 z-10 -mx-5 mt-auto flex items-center justify-between gap-2 border-t border-border-subtle bg-surface-detail px-5 py-3">
       <div>{row?.active && <Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>{tx(c.deactivate)}</Button>}</div>
       <div className="flex gap-2">
-        <Button type="button" variant="secondary" onClick={onClose}>{tx(k.cancel)}</Button>
+        <Button type="button" variant="secondary" onClick={onClose}>{t('cancel')}</Button>
         <Button type="submit" disabled={busy}>{busy ? tx(k.saving) : tx(k.save)}</Button>
       </div>
     </div>
@@ -268,7 +268,7 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
           <AlertDialogDescription>{impactText(kind, row, lang)} {tx(c.deactivateKept)}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{tx(k.cancel)}</AlertDialogCancel>
+          <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
           <AlertDialogAction onClick={() => toggle(false)}>{tx(c.deactivate)}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -283,7 +283,7 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
   leaveRef: RefObject<((next: GuardedLeave) => void) | null>;
 }) {
   const { setPage } = usePlatform();
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const { lookup, reload } = useCatalogRow(kind, focus, rowsRef);
   const [tab, setTab] = useState('info');
   // Closing turns the unsaved guard off first (`released`) and writes the address after that commit (ADR-0115, as the improvement create drawer).
@@ -294,7 +294,7 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
   const release = () => setReleased(true);
   const guard = useCloseGuard(release);
   const requestClose = () => guard.leave({
-    run: release, title: tx(c.closeTitle), message: tx(c.closeMessage), confirmLabel: tx(k.close),
+    run: release, title: tx(c.closeTitle), message: tx(c.closeMessage), confirmLabel: t('close'),
   });
   // The shared item guard owns the discard lifecycle. Catalog supplies its cancel label for all three leave paths.
   const closeDialog = cloneElement<DirtyConfirmationProps>(guard.dialog, { cancelLabel: tx(c.keepEditing) });
@@ -309,9 +309,9 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
     guard.leave({ run: () => setTab(next), title: tx(c.switchTabTitle), message: tx(c.switchTabMessage), confirmLabel: tx(c.switchTabConfirm) });
   };
   const row = lookup.state === 'ready' ? lookup.row : null;
-  const body = lookup.state === 'loading' ? <p className="text-sm text-text-muted">{tx(k.loading)}</p>
+  const body = lookup.state === 'loading' ? <p className="text-sm text-text-muted">{t('loading')}</p>
     : lookup.state === 'missing' ? <p role="alert" className="text-sm">{tx(c.rowMissing)}</p>
-    : lookup.state === 'error' ? <p role="alert" className="text-sm">{tx(c.rowLoadFailed)} <Button size="sm" variant="secondary" onClick={reload}>{tx(k.retry)}</Button></p>
+    : lookup.state === 'error' ? <p role="alert" className="text-sm">{tx(c.rowLoadFailed)} <Button size="sm" variant="secondary" onClick={reload}>{t('retry')}</Button></p>
     : <CatalogForm key={`${focus}:${row?.version ?? 'new'}`} kind={kind} row={row} options={options} onWritten={onWritten} onReload={reload} onClose={requestClose} markDirty={guard.markDirty} released={released} />;
   const tabs = kind === 'model' && row
     ? [{ id: 'info', label: tx(k.info), content: body }, { id: 'software', label: tx(k.swVersion), content: <ModelSoftware modelId={row.id} /> }]

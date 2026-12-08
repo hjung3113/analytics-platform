@@ -86,7 +86,7 @@ function WriteDrawerOwner({
   detail: ItemDetailData | undefined;
   onReload: () => void;
 }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const { setPage } = usePlatform();
   // The derive form is pinned to the revision it was opened on (#1365): a later response for another `rev` must not rebuild it or change its source.
   const [pinnedSource, setPinnedSource] = useState<ItemDetailData | undefined>(detail);
@@ -124,7 +124,7 @@ function WriteDrawerOwner({
       tabs={[{ id: 'form', label: tx(commonMessages.content), content: latestQuery.response === null || latestQuery.response === undefined
         ? <p role="status" className="text-sm text-text-muted">{tx(itemMessages.loadingLatestRevision)}</p>
         : <div className="grid gap-3"><p role="alert" className="text-sm text-text-danger-label">{tx(itemMessages.latestRevisionFailed)}</p>
-          <div className="flex gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => latestQuery.refetch()}>{tx(commonMessages.retry)}</Button><Button type="button" size="sm" variant="ghost" onClick={close}>{tx(commonMessages.close)}</Button></div></div> }]} />;
+          <div className="flex gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => latestQuery.refetch()}>{t('retry')}</Button><Button type="button" size="sm" variant="ghost" onClick={close}>{t('close')}</Button></div></div> }]} />;
   }
   if (!target) return null;
   return <ItemWriteDrawer target={target} draftState={draftState} onClose={close} />;

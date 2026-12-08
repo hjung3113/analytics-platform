@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { ApiResponse, PageResult, Text } from '@ap/contracts';
-import { useI18n, useMenuFetch } from '@ap/kernel';
+import { useI18n, useMenuFetch, type Key } from '@ap/kernel';
 import { Button, Combobox, DirtyConfirmation, FieldLabel, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { ITEM_LIMITS, EVIDENCE_SOURCE_KINDS, modelsEndpoint, softwareVersionsEndpoint, type CatalogPageParams, type EvidenceSourceKind } from '../../endpoints';
 import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
@@ -42,31 +42,31 @@ function useChosenOption(endpoint: typeof modelsEndpoint | typeof softwareVersio
 
 /** The menu owns failed-read recovery; Combobox owns paging controls. */
 function PickerPaging({ picker, label }: { picker: Pick<ReturnType<typeof useOptionPicker>, 'failed' | 'retry'>; label: Text }) {
-  const { tx } = useI18n();
-  if (picker.failed) return <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{tx(itemMessages.optionLoadFailed(label))}</span><Button type="button" size="sm" variant="ghost" onClick={picker.retry}>{tx(commonMessages.retry)}</Button></div>;
+  const { t, tx } = useI18n();
+  if (picker.failed) return <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{tx(itemMessages.optionLoadFailed(label))}</span><Button type="button" size="sm" variant="ghost" onClick={picker.retry}>{t('retry')}</Button></div>;
   return null;
 }
 
 type PickerShared = { id: string; invalid: boolean; describedBy: string | undefined };
 function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared & { value: string; onChange: (value: string) => void }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const picker = useOptionPicker(modelsEndpoint);
   const { known, remember } = useChosenOption(modelsEndpoint, value, picker.options);
   return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.modelOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.model)))} searchPlaceholder={tx(modelsMessages.searchPlaceholder)} listboxLabel={tx(modelsMessages.list)}
-    emptyText={picker.loading ? tx(commonMessages.loading) : picker.failed ? tx(catalogMessages.loadFailed) : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} />
+    emptyText={picker.loading ? t('loading') : picker.failed ? tx(catalogMessages.loadFailed) : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} />
     <PickerPaging picker={picker} label={commonMessages.model} /></>;
 }
 /** Active SW versions of one model; keyed by the model by the caller, so a model change starts a fresh list. */
 function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: PickerShared & { modelId: string; value: string; onChange: (value: string) => void }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const picker = useOptionPicker(softwareVersionsEndpoint, true, [{ id: 'modelId', op: 'in', value: [modelId] }]);
   const { known, remember } = useChosenOption(softwareVersionsEndpoint, value, picker.options);
   return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.softwareOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.swVersion)))} searchPlaceholder={tx(itemMessages.searchVersions)} listboxLabel={tx(modelsMessages.swList)}
-    emptyText={picker.loading ? tx(commonMessages.loading) : picker.failed ? tx(catalogMessages.loadFailed) : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} />
+    emptyText={picker.loading ? t('loading') : picker.failed ? tx(catalogMessages.loadFailed) : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} />
     <PickerPaging picker={picker} label={commonMessages.swVersion} /></>;
 }
 
@@ -88,7 +88,7 @@ export function OwnerPicker({ uid, form, onChange, error }: { uid: string; form:
 }
 
 export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; rows: EvidenceRow[]; onChange: (rows: EvidenceRow[]) => void; errors: Record<string, string> }) {
-  const { lang, tx } = useI18n();
+  const { t, lang, tx } = useI18n();
   const patch = (i: number, change: Partial<EvidenceRow>) => onChange(rows.map((row, at) => (at === i ? { ...row, ...change } : row)));
   const text = (i: number, field: keyof EvidenceRow, label: string, required = false) => {
     const key = evidenceKey(i, field), id = `${uid}-ev-${i}-${field}`;
@@ -134,10 +134,10 @@ export function useSyncedVersion(live: string) {
 export type GuardedLeave = { run: () => void; title: string; message: string; confirmLabel: string };
 
 /** Copy Item drawers pass in while callers outside the Item screens keep the Korean defaults. */
-export const closeGuardCopy = (tx: (text: Text) => string) => ({
+export const closeGuardCopy = (t: (key: Key) => string, tx: (text: Text) => string) => ({
   title: tx(catalogMessages.closeTitle),
   message: tx(catalogMessages.closeMessage),
-  confirmLabel: tx(commonMessages.close),
+  confirmLabel: t('close'),
   cancelLabel: tx(catalogMessages.keepEditing),
 });
 
@@ -146,14 +146,16 @@ export const closeGuardCopy = (tx: (text: Text) => string) => ({
  * (after a save); `leave` asks the same way before another exit that drops the form (#1542). The form reports whether it differs from its
  * start through `markDirty`; `dialog` is rendered once beside the drawer.
  */
-export function useCloseGuard(onClose: () => void, copy: {
+export function useCloseGuard(onClose: () => void, copy?: {
   title: string; message: string; confirmLabel: string; cancelLabel: string;
-} = {
-  title: catalogMessages.closeTitle.ko,
-  message: catalogMessages.closeMessage.ko,
-  confirmLabel: commonMessages.close.ko,
-  cancelLabel: catalogMessages.keepEditing.ko,
 }) {
+  const { text } = useI18n();
+  copy ??= {
+    title: catalogMessages.closeTitle.ko,
+    message: catalogMessages.closeMessage.ko,
+    confirmLabel: text('close').ko,
+    cancelLabel: catalogMessages.keepEditing.ko,
+  };
   const dirty = useRef(false);
   const [isDirty, setDirty] = useState(false);
   const [releasedAction, setReleasedAction] = useState<(() => void) | null>(null);

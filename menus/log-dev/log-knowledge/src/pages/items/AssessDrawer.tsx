@@ -19,7 +19,7 @@ function AssessForm({ detail, onReload, guard, rationale, setRationale, reloadQu
   detail: ItemDetail; onReload: () => void; guard: ReturnType<typeof useCloseGuard>;
   rationale: string; setRationale: (value: string) => void; reloadQuery: ReloadQuery; reloaded: boolean;
 }) {
-  const { lang, tx } = useI18n();
+  const { t, lang, tx } = useI18n();
   const { setPage, toast } = usePlatform();
   const assess = useMenuAction(itemAssess);
   const uid = useId();
@@ -122,7 +122,7 @@ function AssessForm({ detail, onReload, guard, rationale, setRationale, reloadQu
       {control => <Textarea {...control} value={rationale} onChange={e => { setShowReloadNotice(false); setRationale(e.target.value); }} />}
     </FormField>
     <div className="sticky bottom-0 z-10 -mx-5 mt-auto flex items-center justify-end gap-2 border-t border-border-subtle bg-surface-detail px-5 py-3">
-      <Button type="button" variant="secondary" onClick={guard.request}>{tx(commonMessages.cancel)}</Button>
+      <Button type="button" variant="secondary" onClick={guard.request}>{t('cancel')}</Button>
       <Button type="submit" disabled={assess.pending || conflict}>{assess.pending ? tx(commonMessages.saving) : tx(itemMessages.changeAssessment)}</Button>
     </div>
   </form>;
@@ -130,11 +130,11 @@ function AssessForm({ detail, onReload, guard, rationale, setRationale, reloadQu
 
 /** 판단 변경 (#1197 s3b): one axis, its new state (the current one disabled), a required rationale; the item's version guards the write. */
 export function AssessDrawer({ detail, onReload, onClose, reloadQuery, returnFocusRef }: { detail: ItemDetail; onReload: () => void; onClose: () => void; reloadQuery: ReloadQuery; returnFocusRef?: RefObject<HTMLElement | null> }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const { synced, sync } = useSyncedVersion(detail.item.version);
   const [initialVersion] = useState(synced);
   const [rationale, setRationale] = useState('');
-  const guard = useCloseGuard(onClose, closeGuardCopy(tx));
+  const guard = useCloseGuard(onClose, closeGuardCopy(t, tx));
   useUnsavedGuard(guard.dirty && !guard.released, { leaves: 'address' });
   return <>
     <DetailDrawer id={itemNoLabel(detail.item.itemNo)} title={tx(itemMessages.changeAssessment)} subtitle={ownerText(detail.item.owner)} copyPage={null} onClose={guard.request} returnFocusRef={returnFocusRef}
