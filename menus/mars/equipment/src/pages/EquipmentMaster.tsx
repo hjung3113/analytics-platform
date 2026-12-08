@@ -94,7 +94,9 @@ export default function EquipmentMaster() {
           tabs={[{ id: 'attributes', label: m('equipmentMasterAttributes'), content: <EquipmentPanel id={focus} kind="attributes" /> }, { id: 'validity', label: m('equipmentMasterValidityHistory'), content: <EquipmentPanel id={focus} kind="validity" /> }, { id: 'audit', label: m('equipmentMasterChangeHistory'), content: <EquipmentPanel id={focus} kind="audit" /> }]} />)}
       table={tableInvalid ? <TableUrlWarning search={search} sentences={invalidTableSentences} recoverKeys={recoverKeys} cause={cause} /> :
     <div ref={list} role="group" aria-label={m('equipmentMasterEquipmentList')} tabIndex={-1} className="rounded-lg focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
-    {makers.response && makers.response.outcome !== 'ok' &&
+    {/* Maker options only feed the table's filter: their notice shows once the table has opened, so a read the two share
+        failing does not fold the table's own state into a shared notice. */}
+    {readyListQuery === listQuery && makers.response && makers.response.outcome !== 'ok' &&
       <QueryView query={makers} widgetName={m('equipmentMasterMakerOptions')} emptyText={m('equipmentMasterNoMakers')} compact>{() => null}</QueryView>}
     <PlatformDataTable<Equipment>
       title={m('equipmentMasterEquipmentList')} ariaLabel={m('equipmentMasterEquipmentMasterList')}
