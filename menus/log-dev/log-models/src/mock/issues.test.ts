@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyGlobal, KERNEL_PERMISSIONS } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, ATTEMPT_ID, PROJECT_ID, ROUND_ID, REQUEST_ID, fixtureId, resetLifecycle, stageLifecycleFixture, stageValidationIssue } from './index';
 import { rounds } from './fixtures';
+import { recordIssueFileDeletion } from './issues';
 import { createMockAdapter, getRole, setRole, type RoleId } from '@ap/mock-server';
 import { FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type CursorPage, type DiscussionComment, type IssueActivityPage, type RequestDetail, type RoundDetail, type ValidationIssueDetail, type ValidationIssueRow } from '../endpoints';
 
@@ -265,5 +266,55 @@ describe('issue state change (#3763f)', () => {
     const fresh = (write('validationIssueLinkOccurrence', { issueId, roundId: later.id }).data as { id: string }).id;
     expect(refusal({ toState: 'fix_verified', assigneeActorId: 'admin', reason: 'r', occurrenceId: fresh })).toBeNull();
     expect(detail()).toMatchObject({ state: 'fix_verified', stateVersion: '3', lastTransition: { occurrenceId: fresh } });
+  });
+});
+
+describe('comment row references (#3807 d)', () => {
+  const issueId = fixtureId(1808501);
+  // The seeded item's files: 1808911 is attached, 1808912 attached and then deleted.
+  const active = fixtureId(1808911);
+  const text = (attachmentId = active, rows: [number, number] = [2, 4], sha256 = 'd'.repeat(64)) =>
+    ({ attachmentId, sha256, sheet: null, rowFrom: rows[0], rowTo: rows[1], delimiter: 'tab' });
+  const comments = (id = issueId) => (read('validationIssueActivity', { issueId: id, categories: ['comment'] }) as IssueActivityPage).rows
+    .flatMap(row => row.kind === 'comment' ? [row] : []);
+  const refusal = (input: Params) => {
+    try { write('validationIssueComment', { body: 'Synthetic citation', ...input }); return null; } catch (e) { return (e as { fieldErrors?: unknown }).fieldErrors; }
+  };
+
+  it('stores the references in order and reads them with the file name; a comment without them reads none', () => {
+    const refs = [text(active, [10, 12]), { ...text(), sheet: 'Sheet 1', delimiter: null }];
+    write('validationIssueComment', { issueId, body: 'Synthetic citation', references: refs });
+    write('validationIssueComment', { issueId, body: 'No citation' });
+    expect(comments().slice(-2).map(c => c.references)).toEqual([
+      refs.map(ref => ({ ...ref, fileName: 'synthetic-sample-01.log', deleted: false })),
+      [],
+    ]);
+  });
+
+  it.each<[string, () => Params, { path: string[]; code: string }]>([
+    ['another issue’s file', () => ({ issueId: stageValidationIssue(stageLifecycleFixture()).issueId, references: [text()] }), { path: ['references', '0', 'attachmentId'], code: 'not_found' }],
+    ['an unlinked or unknown file', () => ({ issueId, references: [text(fixtureId(999))] }), { path: ['references', '0', 'attachmentId'], code: 'not_found' }],
+    ['a deleted file', () => ({ issueId, references: [text(fixtureId(1808912), [1, 1], 'e'.repeat(64))] }), { path: ['references', '0', 'attachmentId'], code: 'not_found' }],
+    ['a wrong sha256', () => ({ issueId, references: [text(active, [1, 1], 'f'.repeat(64))] }), { path: ['references', '0', 'sha256'], code: 'mismatch' }],
+    ['a sheet of 129 characters', () => ({ issueId, references: [{ ...text(), sheet: 'S'.repeat(129), delimiter: null }] }), { path: ['references', '0', 'sheet'], code: 'too_long' }],
+    ['an unknown delimiter', () => ({ issueId, references: [{ ...text(), delimiter: 'semicolon' }] }), { path: ['references', '0', 'delimiter'], code: 'malformed' }],
+    ['rowFrom > rowTo', () => ({ issueId, references: [text(active, [5, 4])] }), { path: ['references', '0', 'rowTo'], code: 'before_row_from' }],
+    ['rowFrom 0', () => ({ issueId, references: [text(active, [0, 4])] }), { path: ['references', '0', 'rowFrom'], code: 'malformed' }],
+    ['a span of 1001 rows', () => ({ issueId, references: [text(active, [1, 1001])] }), { path: ['references', '0', 'rowTo'], code: 'too_many_rows' }],
+    ['11 references', () => ({ issueId, references: Array.from({ length: 11 }, () => text()) }), { path: ['references'], code: 'too_many' }],
+  ])('refuses %s with the server’s field error and stores no comment', (_label, input, error) => {
+    const target = input();
+    const before = comments(String(target.issueId)).length;
+    expect(refusal(target)).toEqual([error]);
+    expect(comments(String(target.issueId))).toHaveLength(before);
+  });
+
+  it('gives a correction its own references and reads a deleted file’s citation as deleted, without its name', () => {
+    const original = (write('validationIssueComment', { issueId, body: 'Original', references: [text(active, [1, 2])] }).data as { id: string }).id;
+    write('validationIssueComment', { issueId, body: 'Correction', correctsCommentId: original, references: [text(active, [7, 9])] });
+    recordIssueFileDeletion(active, '합성 사유: 잘못 올린 파일');
+    const [first, correction] = comments().slice(-2);
+    expect(first?.references).toEqual([{ ...text(active, [1, 2]), fileName: null, deleted: true }]);
+    expect(correction).toMatchObject({ correctsCommentId: original, references: [{ ...text(active, [7, 9]), fileName: null, deleted: true }] });
   });
 });

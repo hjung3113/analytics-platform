@@ -1,10 +1,15 @@
 import { z } from 'zod/v4';
 import { sha256Schema } from './values.ts';
 
+/** The longest sheet name a preview names or takes; a row citation of a sheet (#3807 d) takes the same bound. */
+export const ATTACHMENT_PREVIEW_SHEET_NAME_MAX = 128;
+/** How a text file is split into cells; a row citation of a text file (#3807 d) names the delimiter its preview used. */
+export const ATTACHMENT_PREVIEW_DELIMITERS = ['comma', 'tab', 'none'] as const;
+
 const attachmentId = z.string().min(1);
 const sourceRow = z.number().int().min(1);
-const sheetName = z.string().max(128);
-const delimiter = z.enum(['comma', 'tab', 'none']);
+const sheetName = z.string().max(ATTACHMENT_PREVIEW_SHEET_NAME_MAX);
+const delimiter = z.enum(ATTACHMENT_PREVIEW_DELIMITERS);
 /** One set for request and answer, so a detected encoding can be sent back as it came. */
 const encoding = z.enum(['utf-8', 'cp949', 'utf-8-bom']);
 const maxRows = 500;

@@ -4,6 +4,8 @@ import type { Tx } from '../../../db/tx.js';
 import { isoInstantSql } from '../../../lib/pg-timestamp.js';
 import type { Viewer } from '../../log-knowledge/index.js';
 import { projectVisibleSql, roundVisibleSql } from './access-visibility.js';
+import { issueFileDeletedSql } from './validation-issue-attachments.js';
+import { commentReferencesSql } from './validation-issue-references.js';
 
 export interface IssueFilters { projectId?: string | undefined; roundId?: string | undefined; states?: readonly string[] | undefined }
 export interface IssuePageKey { at: string; id: string }
@@ -163,7 +165,7 @@ export async function readIssueActivity(
     comment: {
       table: sql`log_lifecycle.validation_issue_comment`,
       payload: sql`jsonb_build_object('actorId', t.author_actor_id, 'body', t.body, 'bodyRichContent', t.body_rich_content,
-        'correctsCommentId', t.corrects_comment_id, 'references', '[]'::jsonb)`,
+        'correctsCommentId', t.corrects_comment_id, 'references', ${commentReferencesSql(sql`t`)})`,
     },
     transition: {
       table: sql`log_lifecycle.validation_issue_transition`,
@@ -191,8 +193,7 @@ export async function readIssueActivity(
     attachment: {
       table: sql`log_lifecycle.validation_issue_attachment_event`,
       payload: sql`jsonb_build_object('actorId', t.actor_id, 'attachmentId', t.attachment_id, 'action', t.action, 'reason', t.reason)
-        || (select jsonb_build_object('fileName', case when exists (select 1 from log_lifecycle.validation_issue_attachment_event d
-              where d.workspace_id = t.workspace_id and d.attachment_id = t.attachment_id and d.action = 'deleted') then null else a.name end,
+        || (select jsonb_build_object('fileName', case when ${issueFileDeletedSql(sql`t.workspace_id`, sql`t.attachment_id`)} then null else a.name end,
             'sizeBytes', a.size_bytes)
           from voc.voc_attachments a where a.id = t.attachment_id)`,
     },

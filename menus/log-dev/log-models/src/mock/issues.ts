@@ -4,10 +4,11 @@
  */
 import { COMMENT_BODY_MAX, normalizeCommentDocument, type FieldError } from '@ap/contracts';
 import { MockActionInvalid, MockRequestError } from '@ap/mock-server';
-import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, RuleResult, ValidationIssueRow } from '../endpoints';
+import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, RowReference, RowReferenceRead, RuleResult, ValidationIssueRow } from '../endpoints';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type TipTapDoc, type ValidationIssueDetail } from '../endpoints';
 import { DEVELOPER, fixtureId, RECURRING_ROUND_ID, ATTEMPT_ID, PROJECT_ID, ROUND_ID } from './fixtures';
 import { TRANSITION_FIELDS, allowedTransitionsFor, isMockIssueState, judgeTransition, transitionPolicy, type TransitionCapability, type TransitionField, type TransitionRights } from './issue-states';
+import { rowReferenceFileErrors, rowReferenceShapeErrors } from './row-references';
 
 type Params = Record<string, unknown>;
 /** Stored originals; state, assignee, version and allowed moves are derived from the transitions on every read, as on the server. */
@@ -15,9 +16,9 @@ type Issue = Omit<ValidationIssueDetail, 'occurrences' | 'state' | 'assigneeActo
 type Transition = NonNullable<ValidationIssueDetail['lastTransition']> & { issueId: string };
 /** Stored evidence keeps its insert time so a page can apply the snapshot cutoff, as the server does; it is stripped on output. */
 type StoredOccurrence = Omit<IssueOccurrence, 'evidence'> & { issueId: string; evidence: (IssueOccurrence['evidence'][number] & { createdAt: string })[] };
-type Comment = DiscussionComment & { target: string; bodyRichContent?: TipTapDoc };
-/** An attach or delete event of a person-attached file (#3807 b), with the file's name and size as the server joins them. */
-type AttachmentEvent = Omit<Extract<IssueActivityEntry, { kind: 'attachment' }>, 'kind' | 'at'> & { issueId: string; createdAt: string };
+type Comment = DiscussionComment & { target: string; bodyRichContent?: TipTapDoc; references?: RowReference[] };
+/** An attach or delete event of a person-attached file (#3807 b), with the file's name, size and stored hash as the server joins them. */
+type AttachmentEvent = Omit<Extract<IssueActivityEntry, { kind: 'attachment' }>, 'kind' | 'at'> & { issueId: string; createdAt: string; sha256: string };
 /** COPY of `VALIDATION_ISSUE_LIMITS` (`@ap/feature-shared`; `evidence` = `evidencePerOccurrence`): menus may not import feature packages. Pinned by `packages/feature/shared/src/__tests__/validation-issue-limits.test.ts`. */
 const LIMIT = { title: 200, body: 8000, reason: 4000, evidence: 20, pageDefault: 50, pageMax: 100 } as const;
 const at = new Date('2026-11-07T00:40:00Z').toISOString();
@@ -33,9 +34,9 @@ function seed() {
   // one is named on none of its entries (as the server) and its `deleted` entry carries the reason.
   const attached = { issueId: ISSUE_ID, actorId: DEVELOPER.id, sizeBytes: 2048, reason: null };
   store.attachments = [
-    { ...attached, id: fixtureId(1808901), attachmentId: fixtureId(1808911), fileName: 'synthetic-sample-01.log', action: 'attached', createdAt: '2026-11-07T00:43:00.000Z' },
-    { ...attached, id: fixtureId(1808902), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', action: 'attached', createdAt: '2026-11-07T00:43:30.000Z' },
-    { ...attached, id: fixtureId(1808903), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', action: 'deleted', reason: '합성 사유: 다른 항목에 잘못 올린 파일', createdAt: '2026-11-07T00:44:00.000Z' },
+    { ...attached, id: fixtureId(1808901), attachmentId: fixtureId(1808911), fileName: 'synthetic-sample-01.log', sha256: 'd'.repeat(64), action: 'attached', createdAt: '2026-11-07T00:43:00.000Z' },
+    { ...attached, id: fixtureId(1808902), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', sha256: 'e'.repeat(64), action: 'attached', createdAt: '2026-11-07T00:43:30.000Z' },
+    { ...attached, id: fixtureId(1808903), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', sha256: 'e'.repeat(64), action: 'deleted', reason: '합성 사유: 다른 항목에 잘못 올린 파일', createdAt: '2026-11-07T00:44:00.000Z' },
   ];
 }
 seed();
@@ -171,6 +172,17 @@ export function validateIssueRead(name: string, params: Params, isUuid: (v: stri
   return null;
 }
 const activityRank = { comment: 0, transition: 1, correction: 2, occurrence: 3, attachment: 4 };
+/** As the server: a file whose deletion is recorded is named nowhere (its attachment entries, a citation of it). */
+const fileDeleted = (attachmentId: string) => store.attachments.some(d => d.attachmentId === attachmentId && d.action === 'deleted');
+/** The issue's active files (attached to it, deletion not recorded) with their stored hashes: what a comment may cite. */
+const activeFiles = (issueId: string) => new Map(store.attachments
+  .filter(a => a.issueId === issueId && a.action === 'attached' && !fileDeleted(a.attachmentId))
+  .map(a => [a.attachmentId, a.sha256]));
+function citationRead(ref: RowReference): RowReferenceRead {
+  const deleted = fileDeleted(ref.attachmentId);
+  const file = store.attachments.find(a => a.attachmentId === ref.attachmentId && a.action === 'attached');
+  return { ...ref, fileName: deleted ? null : file?.fileName ?? null, deleted };
+}
 function activityPage(issue: Issue, params: Params, actor: string, rounds: RoundDetail[]): IssueActivityPage {
   const categories = [...(params.categories as ActivityCategory[] | undefined ?? [])].sort();
   const includes = (category: ActivityCategory) => categories.length === 0 || categories.includes(category);
@@ -180,7 +192,7 @@ function activityPage(issue: Issue, params: Params, actor: string, rounds: Round
     if (includes('comment')) for (const c of store.comments) {
       if (c.target !== `issue:${issue.id}` || !seen(c)) continue;
       entries.push({ kind: 'comment', id: c.id, actorId: c.authorActorId, at: c.createdAt, createdAt: c.createdAt,
-        body: c.body, bodyRichContent: c.bodyRichContent ?? null, correctsCommentId: c.correctsCommentId, references: [] });
+        body: c.body, bodyRichContent: c.bodyRichContent ?? null, correctsCommentId: c.correctsCommentId, references: (c.references ?? []).map(citationRead) });
     }
     if (includes('history')) {
       for (const t of store.transitions) {
@@ -202,9 +214,8 @@ function activityPage(issue: Issue, params: Params, actor: string, rounds: Round
     // As the server: a file whose deletion is recorded is named on none of its entries; `deleted` carries the reason.
     if (includes('attachment')) for (const a of store.attachments) {
       if (a.issueId !== issue.id || !seen(a)) continue;
-      const { issueId: _issueId, createdAt, ...event } = a;
-      const deleted = store.attachments.some(d => d.attachmentId === a.attachmentId && d.action === 'deleted');
-      entries.push({ kind: 'attachment', ...event, fileName: deleted ? null : a.fileName, at: createdAt, createdAt });
+      const { issueId: _issueId, createdAt, sha256: _sha256, ...event } = a;
+      entries.push({ kind: 'attachment', ...event, fileName: fileDeleted(a.attachmentId) ? null : a.fileName, at: createdAt, createdAt });
     }
     return entries;
   }, entry => entry.at, entry => `${entry.id}:${activityRank[entry.kind]}`);
@@ -236,7 +247,7 @@ function commentErrors(input: Params, rich: ReturnType<typeof richComment>): Fie
 export const ISSUE_ACTIONS = new Set(['validationIssueRegister', 'validationIssueComment', 'validationIssueCorrect', 'validationIssueLinkOccurrence', 'validationIssueLinkEvidence', 'roundDiscussionComment', 'validationIssueChangeState']);
 export function validateIssueAction(name: string, input: Params): FieldError[] {
   if (name === 'validationIssueRegister') return [...prose(input, 'title', LIMIT.title, true), ...prose(input, 'body', LIMIT.body, true), ...['expected', 'actual', 'repro'].flatMap(k => prose(input, k, LIMIT.body, false))];
-  if (name === 'validationIssueComment') return commentErrors(input, richComment(input));
+  if (name === 'validationIssueComment') return [...commentErrors(input, richComment(input)), ...rowReferenceShapeErrors(input.references)];
   if (name === 'roundDiscussionComment') return prose(input, 'body', COMMENT_BODY_MAX, true);
   if (name === 'validationIssueCorrect') return [...(['title', 'body', 'expected', 'actual', 'repro'].includes(String(input.field)) ? [] : [field('field', 'malformed')]), ...prose(input, 'body', input.field === 'title' ? LIMIT.title : LIMIT.body, input.field === 'title' || input.field === 'body')];
   if (name === 'validationIssueLinkOccurrence') return input.ruleResultId && !input.attemptId ? [field('attemptId', 'required')] : [];
@@ -278,11 +289,15 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
   if (name === 'validationIssueChangeState') return changeState(issue, input, actor, rounds);
   if (name === 'validationIssueComment') {
     const rich = richComment(input);
-    const errors = commentErrors(input, rich);
+    const errors = [...commentErrors(input, rich), ...rowReferenceShapeErrors(input.references)];
     if (errors.length) throw new MockActionInvalid(errors);
+    // #3807 d: each citation names an active file of this issue with its stored hash; stored in the order given.
+    const references = ((input.references ?? []) as RowReference[]).map(ref => ({ ...ref, attachmentId: ref.attachmentId.toLowerCase() }));
+    const fileErrors = rowReferenceFileErrors(references, activeFiles(issue.id));
+    if (fileErrors.length) throw new MockActionInvalid(fileErrors);
     const c: Comment = { id: crypto.randomUUID(), target: `issue:${issue.id}`, authorActorId: actor,
       body: rich?.ok ? rich.body : text('body') ?? '', ...(rich?.ok ? { bodyRichContent: rich.bodyRichContent as TipTapDoc } : {}),
-      correctsCommentId: (input.correctsCommentId as string | undefined) ?? null, createdAt: now() };
+      correctsCommentId: (input.correctsCommentId as string | undefined) ?? null, references, createdAt: now() };
     store.comments.push(c);
     return { data: { id: c.id, issueId: issue.id }, version: null };
   }
@@ -304,6 +319,15 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
   const occ: StoredOccurrence = { id: crypto.randomUUID(), issueId: issue.id, roundId: round.id, ...tuple, linkerActorId: actor, createdAt: now(), evidence: [] };
   store.occurrences.push(occ);
   return { data: { id: occ.id, issueId: issue.id, added: true }, version: null };
+}
+/**
+ * Records a file's deletion as the admin delete will (#3807 h, not built yet): tests use it as the server suite inserts
+ * the `deleted` event with the fixture role.
+ */
+export function recordIssueFileDeletion(attachmentId: string, reason: string) {
+  const file = store.attachments.find(a => a.attachmentId === attachmentId && a.action === 'attached');
+  if (!file) throw new Error(`no attached file ${attachmentId}`);
+  store.attachments.push({ ...file, id: crypto.randomUUID(), action: 'deleted', reason, createdAt: now() });
 }
 /** The project of an issue, or `null` for an unknown id (#3809 d: a VF item links only an issue of its own project). */
 export const issueProject = (issueId: string) => store.issues.find(i => i.id === issueId)?.projectId ?? null;

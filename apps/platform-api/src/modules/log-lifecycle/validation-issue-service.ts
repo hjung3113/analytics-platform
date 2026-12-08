@@ -17,6 +17,7 @@ import { currentIssueState, judgeTransition } from './domain/validation-issue-st
 import { actorInWorkspace } from './repositories/lifecycle-write.js';
 import { assertCorrection, invalid, issueCommentExists, issueOwner, lastTransition, lockIssueRound, occurrenceAfter, occurrenceOwner, occurrenceRequest, roundOwner, insertOccurrence } from './repositories/validation-issue-write.js';
 import { attachIssueFiles } from './repositories/validation-issue-attachments.js';
+import { assertCitableFiles, insertCommentReferences } from './repositories/validation-issue-references.js';
 
 const audit = createAuditService();
 const idempotency = createIdempotencyService();
@@ -88,10 +89,12 @@ export function createValidationIssueService(deps: { db: Db }) {
         return { id: o.id, issueId: o.issue_id, count: fresh.length };
       }
       case 'commentIssue': {
-        const v = parse(action, raw);
+        const { references = [], ...v } = parse(action, raw);
         await assertCorrection(tx, viewer, 'issue', v.issueId, v.correctsCommentId);
+        await assertCitableFiles(tx, viewer, v.issueId, references);
         const id = randomUUID();
         await tx.insert(validationIssueComments).values({ ...v, id, workspaceId: viewer.workspaceId, authorActorId: viewer.actorId, createdAt: sql`clock_timestamp()` });
+        await insertCommentReferences(tx, viewer, { id, issueId: v.issueId }, references);
         await audit.record(tx, { ...base, event_type: 'lifecycle.validation_issue.commented', subject_type: 'validation_issue', subject_id: v.issueId, summary: 'validation issue comment added', detail: { commentId: id, correctsCommentId: v.correctsCommentId } });
         return { id, issueId: v.issueId };
       }
