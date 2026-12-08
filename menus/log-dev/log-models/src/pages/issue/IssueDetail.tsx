@@ -128,7 +128,9 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     regions = { body: detail.status === 'loading' ? <LoadingBlock rows={2} height={56} />
       : <StateMessage compact tone={denied || failed ? 'danger' : 'neutral'} icon={<CircleAlert aria-hidden />}
         title={tx(message)} action={failed ? <Button size="sm" variant="outline" onClick={detail.retry}>{tx(issueText.retry)}</Button> : undefined} />,
-      ...(stateIssue ? { properties: properties(null) } : {}) };
+      ...(stateIssue ? { properties: properties(null) } : {}),
+      // A re-read after a write shows loading in place of the item: the drawer keeps the reader's place and puts it back after.
+      reading: detail.status === 'loading' };
   }
 
   return <DetailDrawer identity={issueId} title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}

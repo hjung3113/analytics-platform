@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import { useVisibleAreaHeight } from '../visibleArea';
@@ -13,6 +13,12 @@ export interface DetailDrawerRegions {
    * two-column width, and passes the scroll root that holds every region's anchors.
    */
   navigation?: (scrollRoot: RefObject<HTMLElement | null>) => ReactNode;
+  /**
+   * True while the declared regions stand in for a detail that is being read (again): a loading state in place of the content. The drawer
+   * keeps the reader's scroll offsets from before (the body and activity scroll, and the properties column's own scroll at two columns) and
+   * puts them back, clamped to the room the new content has, when this turns false. Omitted or false: scroll behaves as before.
+   */
+  reading?: boolean;
 }
 
 /**
@@ -20,7 +26,7 @@ export interface DetailDrawerRegions {
  * chrome. A page has no scroll root of its own to hand a section navigation, so it takes no `navigation`. The drawer form (`DrawerRegions`)
  * stays internal: it needs the `detail-panel` container and bounded height only `DetailDrawer` provides.
  */
-type DetailRegionsProps = { regions: Omit<DetailDrawerRegions, 'navigation'> & { navigation?: never } };
+type DetailRegionsProps = { regions: Omit<DetailDrawerRegions, 'navigation' | 'reading'> & { navigation?: never; reading?: never } };
 
 type RegionClasses = { grid: string; body: string; properties: string; activity: string };
 
@@ -71,10 +77,128 @@ export function DrawerRegions({ regions }: { regions: DetailDrawerRegions }) {
     <div className="min-h-0 flex-1 [container-type:size]">
     <div ref={scrollRoot} role="region" aria-label={t('detailBodyActivity')} tabIndex={0} data-detail-main-scroll
       className="h-full scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0">
+      <ReadingScrollKeeper scrollRoot={scrollRoot} reading={regions.reading === true} />
       <RegionGrid regions={regions} classes={REGION_CLASSES.drawer} />
     </div>
     </div>
   </>;
+}
+
+type Area = 'main' | 'properties';
+type Offsets = Record<Area, number>;
+const AREAS: readonly Area[] = ['main', 'properties'];
+/** How long a restore keeps following content that is still growing, such as a region that reads on its own after the detail. */
+const FOLLOW_MS = 1000;
+const USER_INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+
+/**
+ * What the keeper does with scroll. `tracking` records the reader's place; `holding` keeps it while the regions read, ignoring the scroll the
+ * shrunk stand-in causes (the browser clamps it); `restoring` follows the place back in the areas named in `following` and records only the
+ * others, so a clamped step of its own restore never becomes the place. It ends with `stop` (or when every area has ended on its own).
+ */
+type Phase = { kind: 'tracking' } | { kind: 'holding' } | { kind: 'restoring'; following: Set<Area>; stop: () => void };
+
+const propertiesOf = (root: HTMLElement) => root.querySelector<HTMLElement>(':scope > [data-detail-regions] > [data-detail-region="properties"]');
+const areaOf = (root: HTMLElement, area: Area) => (area === 'main' ? root : propertiesOf(root));
+/** At two columns the properties column scrolls on its own; at one column it is part of the main scroll. */
+const scrollsOnItsOwn = (element: HTMLElement) => /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
+
+/**
+ * Keeps the reader's place through a `reading` pass of the drawer regions. Rendered before the grid inside the scroll root, so its layout
+ * effect puts the place back before the content's own layout effects run: a control the content focuses on arrival then scrolls from the
+ * restored place. Offsets are recorded from scroll events, because by the time the stand-in has committed the browser has already clamped them.
+ *
+ * Each area (the main scroll; the properties column when it scrolls on its own) is written at once, clamped by the browser to the room the
+ * new content has, and written again each frame for up to `FOLLOW_MS` while content is still growing. An area stops following on user input
+ * in it, or on a focus that the content moves into it (the content has chosen what to show there): a focus in the properties column at two
+ * columns leaves the main scroll following.
+ */
+function ReadingScrollKeeper({ scrollRoot, reading }: { scrollRoot: RefObject<HTMLElement | null>; reading: boolean }) {
+  const place = useRef<Offsets>({ main: 0, properties: 0 });
+  const phase = useRef<Phase>({ kind: 'tracking' });
+  useEffect(() => {
+    // A passive effect: on mount the scroll root's ref is attached only after this component's layout effects.
+    const root = scrollRoot.current;
+    if (!root) return;
+    const record = () => {
+      const current = phase.current;
+      if (current.kind === 'holding') return;
+      const next = { ...place.current };
+      for (const area of AREAS) if (current.kind !== 'restoring' || !current.following.has(area)) next[area] = areaOf(root, area)?.scrollTop ?? 0;
+      place.current = next;
+    };
+    // Scroll does not bubble; the capture phase also sees the properties column's own scroll.
+    root.addEventListener('scroll', record, { capture: true, passive: true });
+    return () => {
+      root.removeEventListener('scroll', record, { capture: true });
+      if (phase.current.kind === 'restoring') phase.current.stop();
+    };
+  }, [scrollRoot]);
+  useLayoutEffect(() => {
+    const current = phase.current;
+    if (reading) {
+      if (current.kind === 'restoring') current.stop();
+      phase.current = { kind: 'holding' };
+      return;
+    }
+    const root = scrollRoot.current;
+    if (current.kind !== 'holding' || !root) return;
+    const targets = new Map<Area, { element: HTMLElement; offset: number }>();
+    for (const area of AREAS) {
+      const element = areaOf(root, area);
+      const offset = place.current[area];
+      if (element && offset > 0) targets.set(area, { element, offset });
+    }
+    const following = new Set(targets.keys());
+    let frame = 0;
+    let started: number | null = null;
+    const end = (area: Area) => {
+      if (!following.delete(area)) return;
+      // The place is the area as left: a later reading pass returns there, not to the target it may never have reached.
+      place.current = { ...place.current, [area]: targets.get(area)?.element.scrollTop ?? 0 };
+      if (following.size === 0) stop();
+    };
+    const onInput = (event: Event) => {
+      for (const [area, { element }] of targets) if (element.contains(event.target as Node)) end(area);
+    };
+    const onFocus = (event: FocusEvent) => {
+      const target = event.target as Node;
+      const properties = targets.get('properties')?.element ?? propertiesOf(root);
+      const inOwnProperties = !!properties && properties.contains(target) && scrollsOnItsOwn(properties);
+      if (inOwnProperties) end('properties');
+      else { end('main'); end('properties'); }
+    };
+    const stop = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      following.clear();
+      for (const type of USER_INPUT) root.removeEventListener(type, onInput, { capture: true });
+      root.removeEventListener('focusin', onFocus);
+      if (phase.current.kind === 'restoring' && phase.current.stop === stop) phase.current = { kind: 'tracking' };
+    };
+    const write = () => {
+      for (const area of following) {
+        const { element, offset } = targets.get(area)!;
+        if (Math.abs(element.scrollTop - offset) <= 1) end(area);
+        else element.scrollTop = offset;
+      }
+    };
+    const step = (now: number) => {
+      frame = 0;
+      if (!root.isConnected) return stop();
+      started ??= now;
+      if (now - started > FOLLOW_MS) return stop();
+      write();
+      if (following.size > 0) frame = requestAnimationFrame(step);
+    };
+    phase.current = { kind: 'restoring', following, stop };
+    for (const type of USER_INPUT) root.addEventListener(type, onInput, { capture: true, passive: true });
+    root.addEventListener('focusin', onFocus);
+    for (const { element, offset } of targets.values()) element.scrollTop = offset;
+    if (following.size === 0) stop();
+    else frame = requestAnimationFrame(step);
+  }, [reading, scrollRoot]);
+  return null;
 }
 
 /** `propertiesHeight`: the page form's measured cap for the sticky properties column; the drawer caps it in CSS (100cqh). */
