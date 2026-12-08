@@ -6,7 +6,7 @@
 import { buildInventory } from '@eqv/core';
 
 import type { Tx } from '../../db/tx.js';
-import type { AttachmentsService } from '../attachments/index.js';
+import { type AttachmentsService, PLATFORM_FILE_MAX_BYTES } from '../attachments/index.js';
 import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { equipmentSubjectId, recordEquipmentRegistered, recordWindowImported, recordWindowReplaced, recordWindowRetired } from './audit.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
@@ -20,8 +20,8 @@ import * as write from './repositories/window-write.js';
 
 /** The attachments service surface the import reads an upload through (ADR-0140 §6). */
 export type UploadReader = Pick<AttachmentsService, 'readUnlinkedUpload'>;
-/** The largest Sample Window file: the generic upload port's cap (`PLATFORM_FILE_MAX_BYTES`). */
-export const SAMPLE_WINDOW_MAX_BYTES = 32 * 1024 * 1024;
+/** The largest Sample Window file: the generic upload port's cap, taken from the Attachments barrel. */
+export const SAMPLE_WINDOW_MAX_BYTES = PLATFORM_FILE_MAX_BYTES;
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 const WINDOW_INVALIDATES = ['eqv.sampleWindows', 'eqv.observedInventory', 'eqv.fleet'] as const;

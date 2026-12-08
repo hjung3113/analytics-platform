@@ -35,18 +35,18 @@ export type SaveNoticeInput = CreateNoticeInput | UpdateNoticeInput;
 export type DeleteNoticeInput = { id: string; expectedVersion: string; idempotencyKey: string };
 
 /** Per-profile limits for pre-checks. The server makes the final decision. */
-export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'log-evidence': 67_108_864 } as const;
+export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864 } as const;
 /** Default upload limit (32 MiB). */
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
 export type UploadFileProfile = keyof typeof UPLOAD_FILE_MAX_BYTES_BY_PROFILE;
 
-export const LOG_EVIDENCE_EXTENSIONS = ['.csv', '.tsv', '.txt', '.log', '.xlsx'] as const;
-export function logEvidenceExtension(name: string): (typeof LOG_EVIDENCE_EXTENSIONS)[number] | undefined {
+export const DATA_FILE_EXTENSIONS = ['.csv', '.tsv', '.txt', '.log', '.xlsx'] as const;
+export function dataFileExtension(name: string): (typeof DATA_FILE_EXTENSIONS)[number] | undefined {
   const normalized = name.trim().toLowerCase();
-  return LOG_EVIDENCE_EXTENSIONS.find(extension => normalized.endsWith(extension));
+  return DATA_FILE_EXTENSIONS.find(extension => normalized.endsWith(extension));
 }
 
-/** The default profile requires a declared MIME. Log evidence may omit it: the server checks extension and content. */
+/** The default profile requires a declared MIME. Data-file may omit it: the server checks extension and content. */
 export type UploadFileInput = { file: Blob; name: string; idempotencyKey: string; profile?: UploadFileProfile };
 /** What the store answers: an opaque id to hand to whoever consumes the file, and the size and MIME the server recorded. */
 export type UploadedFile = {
@@ -54,6 +54,6 @@ export type UploadedFile = {
   name: string;
   size: number;
   mimeType: string;
-  /** Lowercase hex SHA-256 of the stored bytes, present for log-evidence uploads. */
+  /** Lowercase hex SHA-256 of the stored bytes, present for data-file uploads. */
   sha256?: string;
 };

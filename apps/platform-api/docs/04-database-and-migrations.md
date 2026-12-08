@@ -977,6 +977,10 @@ Adds `knowledge.draft_review` (migration 0103; no new schema). Composite same-wo
 
 Adds `parent_kind text` and `parent_id uuid` to `voc.voc_attachments` (nullable, no FK: the parent lives in another module's schema), the partial index `voc_attachments_parent_idx (parent_kind, parent_id) WHERE parent_id IS NOT NULL` and the check `voc_attachments_parent_kind_check` (both NULL; or `voc` with `parent_id` NULL; or `validation_round` with `parent_id` set and `voc_id` / `comment_id` NULL). Backfill: every row with `voc_id` or `comment_id` gets `parent_kind = 'voc'`; unlinked rows stay NULL. Additive: no grant change (`platform_app` keeps its table-level UPDATE), the read path also treats NULL `parent_kind` with `voc_id` / `comment_id` as `voc`, and the existing VOC columns and checks are untouched. The purge job's "unlinked" predicate gains `parent_id IS NULL`. Contract: [api/attachments.md](../../../docs/architecture/platform-api/api/attachments.md).
 
+## Attachment intake profile (#3807, migration 0155)
+
+Adds `intake_profile text NOT NULL DEFAULT 'default'` to `voc.voc_attachments` with the checks `voc_attachments_intake_profile_check` (`default` or `data-file`, the keys of the contract's `UPLOAD_FILE_MAX_BYTES_BY_PROFILE`) and `voc_attachments_data_file_sha256_check` (a `data-file` row carries `sha256`). Existing rows read `default`. The upload intake writes the profile; the validation issue link accepts only `data-file` rows (ATT-10). Additive: no grant change. Contract: [api/attachments.md](../../../docs/architecture/platform-api/api/attachments.md).
+
 ## usageNextScreens from-menu index (#605, migration 0095)
 
 `platform.usage_events` gains `usage_events_next_from_idx (workspace_id, name, source, from_menu_id)` — a plain

@@ -7,6 +7,7 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import type { AttachmentParentKind } from './parent-kinds.js';
+import type { UploadIntakeProfile } from './upload-part.js';
 
 export interface ParentAttachmentRow {
   id: string;
@@ -16,6 +17,7 @@ export interface ParentAttachmentRow {
   uploadedByActorId: string;
   linkedAt: string;
   sha256: string | null;
+  intakeProfile: UploadIntakeProfile;
 }
 
 export async function listAttachmentsByParent(
@@ -30,8 +32,9 @@ export async function listAttachmentsByParent(
     uploaded_by_actor_id: string;
     linked_at: Date | string;
     sha256: string | null;
+    intake_profile: UploadIntakeProfile;
   }>(sql`
-    select id, name, size_bytes, mime_type, uploaded_by_actor_id, linked_at, sha256
+    select id, name, size_bytes, mime_type, uploaded_by_actor_id, linked_at, sha256, intake_profile
       from voc.voc_attachments
      where parent_kind = ${input.parentKind}
        and parent_id = ${input.parentId}
@@ -47,5 +50,6 @@ export async function listAttachmentsByParent(
     uploadedByActorId: r.uploaded_by_actor_id,
     linkedAt: (r.linked_at instanceof Date ? r.linked_at : new Date(r.linked_at)).toISOString(),
     sha256: r.sha256,
+    intakeProfile: r.intake_profile,
   }));
 }

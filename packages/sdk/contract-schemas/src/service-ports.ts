@@ -15,7 +15,7 @@ export const PREFERENCE_VALUE_MAX_BYTES = 65_536;
 export const PREFERENCE_REQUEST_MAX_BYTES = 262_144;
 export const PEOPLE_LOOKUP_MAX = 200;
 /** Same per-profile limits as @ap/contracts. This package has no runtime dependency on it. */
-export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'log-evidence': 67_108_864 } as const;
+export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864 } as const;
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
 export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$';
 
@@ -118,7 +118,7 @@ export const updateNoticeInputSchema = z.strictObject({ ...noticeDraft, id: z.st
 export const saveNoticeInputSchema = z.union([createNoticeInputSchema, updateNoticeInputSchema]);
 export const deleteNoticeInputSchema = z.strictObject({ id: z.string().min(1), expectedVersion: z.string().min(1), idempotencyKey });
 
-/** Shared successful answer for all upload profiles. Log-evidence answers include the hash. */
+/** Shared successful answer for all upload profiles. Data-file answers include the hash. */
 export const uploadedFileSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),

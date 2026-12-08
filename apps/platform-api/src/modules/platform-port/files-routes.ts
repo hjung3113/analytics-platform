@@ -33,7 +33,7 @@ import {
   platformActorOf,
 } from './transport.js';
 
-/** Largest upload of this route (32 MiB). `UPLOAD_FILE_MAX_BYTES` of `@ap/contracts` is the client's copy for pre-checks. */
+/** Largest upload of this route (32 MiB). The route imports the contract's cap (`UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default`) and keeps no copy. */
 export { PLATFORM_FILE_MAX_BYTES };
 export const PLATFORM_FILES_PATH = '/files';
 const BUSY_RETRY_AFTER_SECONDS = 5;

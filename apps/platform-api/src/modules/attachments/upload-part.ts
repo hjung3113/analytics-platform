@@ -3,13 +3,21 @@
 // the bytes under a per-request size cap. It judges and returns a result; each route maps the result to its own
 // error body, so the two routes cannot drift apart on what a valid upload is.
 
+import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
+
 import type { FastifyRequest } from 'fastify';
 
 import { FilenameSanitizeError, sanitizeFilename } from './filename-sanitize.js';
 import { MIME_ALLOWLIST } from './mime-allowlist.js';
 
-/** Limit for the default platform upload and for links to VOCs, comments and validation rounds. */
-export const PLATFORM_FILE_MAX_BYTES = 32 * 1024 * 1024;
+/**
+ * Limit for the default platform upload and for links to VOCs, comments and validation rounds. The contract owns the
+ * value (`UPLOAD_FILE_MAX_BYTES_BY_PROFILE`); the server imports it and keeps no copy.
+ */
+export const PLATFORM_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
+
+/** The upload profile whose intake stored an attachment (`voc_attachments.intake_profile`); the contract owns the set. */
+export type UploadIntakeProfile = keyof typeof UPLOAD_FILE_MAX_BYTES_BY_PROFILE;
 
 /** Ceiling registered on the multipart plugin; each route passes its own, lower or equal, cap per request. */
 export const MULTIPART_CEILING_BYTES = PLATFORM_FILE_MAX_BYTES;

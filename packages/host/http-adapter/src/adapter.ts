@@ -33,7 +33,7 @@ import type {
   UploadFileProfile,
   UsageSummary,
 } from '@ap/contracts';
-import { clientCorrelationId, isRecord, logEvidenceExtension, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
+import { clientCorrelationId, isRecord, dataFileExtension, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
 import type { SessionStore } from './session/session.js';
 import { abortError, type Transport } from './calls/transport.js';
@@ -138,22 +138,22 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
 
     // Multipart (the transport writes the boundary), CSRF, and the key as header only.
     async uploadFile(input, signal) {
-      const profile = input.profile === 'log-evidence' ? 'log-evidence' : 'default';
-      const logEvidence = profile === 'log-evidence';
-      if (logEvidence && input.file instanceof Blob) {
+      const profile = input.profile === 'data-file' ? 'data-file' : 'default';
+      const dataFile = profile === 'data-file';
+      if (dataFile && input.file instanceof Blob) {
         if (signal?.aborted) throw abortError();
-        if (input.file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE['log-evidence']) return invalidUpload('too_large');
-        if (!logEvidenceExtension(input.name)) return invalidUpload('unsupported_type');
+        if (input.file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file']) return invalidUpload('too_large');
+        if (!dataFileExtension(input.name)) return invalidUpload('unsupported_type');
       }
       const form = new FormData();
       // A drift probe calls every port with a placeholder: a non-Blob leaves an empty form (the server judges it `invalid`) rather than throwing before any request.
       if (input.file instanceof Blob) form.append('file', input.file, input.name);
       const response = await actionCall(
         context,
-        { method: 'POST', path: logEvidence ? `${PLATFORM}/files/log-evidence` : `${PLATFORM}/files`, formData: form },
+        { method: 'POST', path: dataFile ? `${PLATFORM}/files/data-file` : `${PLATFORM}/files`, formData: form },
         { action: 'file.upload', context: {}, input: { name: input.name }, idempotencyKey: input.idempotencyKey },
         signal,
-        Math.max(config.timeoutMs, logEvidence ? LOG_EVIDENCE_UPLOAD_TIMEOUT_MS : UPLOAD_TIMEOUT_MS),
+        Math.max(config.timeoutMs, dataFile ? DATA_FILE_UPLOAD_TIMEOUT_MS : UPLOAD_TIMEOUT_MS),
       );
       if (response.outcome === 'ok' && !isUploadedFile(response.data, profile)) {
         return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: response.correlationId, message: 'invalid_response' };
@@ -192,7 +192,7 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
 
 /** Client deadlines scale with the profile's body cap. The server still limits receipt of the body to 30 s. */
 const UPLOAD_TIMEOUT_MS = 120_000;
-const LOG_EVIDENCE_UPLOAD_TIMEOUT_MS = 2 * UPLOAD_TIMEOUT_MS;
+const DATA_FILE_UPLOAD_TIMEOUT_MS = 2 * UPLOAD_TIMEOUT_MS;
 
 function invalidUpload(code: 'too_large' | 'unsupported_type'): ActionResponse<UploadedFile> {
   return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code }], replayed: false, correlationId: clientCorrelationId() };

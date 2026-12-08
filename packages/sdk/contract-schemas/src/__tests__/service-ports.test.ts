@@ -47,7 +47,7 @@ describe('port schemas are public and registered as artifacts', () => {
     expect(PREFERENCE_KEY_SOURCE).toBe(PREFERENCE_KEY_PATTERN.source);
     expect(UPLOAD_FILE_MAX_BYTES).toBe(C_UPLOAD);
     expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual(C_UPLOAD_BY_PROFILE);
-    expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual({ default: 33_554_432, 'log-evidence': 67_108_864 });
+    expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual({ default: 33_554_432, 'data-file': 67_108_864 });
   });
 });
 

@@ -13,6 +13,7 @@ export {
   isMultipartRequest,
   requestAborted,
   readUploadPart,
+  type UploadIntakeProfile,
   type UploadPartResult,
 } from './upload-part.js';
 export { createUploadAdmission, type UploadAdmission } from './upload-admission.js';

@@ -20,7 +20,7 @@ import { sql } from 'drizzle-orm';
 
 import type { Tx } from '../../db/tx.js';
 import type { AttachmentParentKind } from './parent-kinds.js';
-import { PLATFORM_FILE_MAX_BYTES } from './upload-part.js';
+import { PLATFORM_FILE_MAX_BYTES, type UploadIntakeProfile } from './upload-part.js';
 
 export interface InsertAttachmentInput {
   id: string;
@@ -31,6 +31,7 @@ export interface InsertAttachmentInput {
   storageKey: string;
   uploadedByActorId: string;
   sha256: string | null;
+  intakeProfile: UploadIntakeProfile;
 }
 
 export interface InsertedAttachmentRow {
@@ -60,10 +61,10 @@ export async function insertAttachment(
   }>(sql`
     insert into voc.voc_attachments
       (id, voc_id, comment_id, comment_kind, name, size_bytes, mime_type,
-       storage_key, uploaded_by_actor_id, linked_at, sha256)
+       storage_key, uploaded_by_actor_id, linked_at, sha256, intake_profile)
     values
       (${input.id}, null, null, null, ${input.name}, ${input.sizeBytes},
-       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256})
+       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256}, ${input.intakeProfile})
     returning id, name, size_bytes, mime_type, uploaded_by_actor_id, created_at
   `);
   const row = rows.rows[0];
@@ -119,7 +120,7 @@ export interface LinkedAttachmentRow {
  *   - voc_id, comment_id and parent_id all NULL (unlinked)
  *   - uploaded_by_actor_id === uploaderActorId (owned by caller)
  *   - archived_at IS NULL (active row)
- *   - issue attachment has a SHA-256 hash, or the other parent's size cap holds
+ *   - issue attachment was stored by the data-file intake, or the other parent's size cap holds
  *
  * Returns the linked rows (one per requested id, in the SAME ORDER as the
  * input). Throws `LinkAttachmentsRejected` with the offending index when any
@@ -129,7 +130,7 @@ export class LinkAttachmentsRejected extends Error {
   constructor(
     public readonly index: number,
     public readonly attachmentId: string,
-    public readonly reason: 'not_found' | 'already_linked' | 'wrong_actor' | 'archived' | 'no_hash' | 'too_large_for_parent',
+    public readonly reason: 'not_found' | 'already_linked' | 'wrong_actor' | 'archived' | 'wrong_intake' | 'too_large_for_parent',
   ) {
     super(`attachment_ids[${index}] rejected: ${reason}`);
     this.name = 'LinkAttachmentsRejected';
@@ -165,8 +166,10 @@ export async function linkAttachments(
     commentKindSet = input.parent.kind;
   }
 
+  // Only a file that passed the data-file intake's type and content judgment may become issue evidence (ATT-10). The
+  // intake pins its profile on the row; a hash alone proves nothing (the default route can compute one too).
   const parentPredicate = parentKindSet === 'validation_issue'
-    ? sql`sha256 is not null`
+    ? sql`intake_profile = 'data-file'`
     : sql`size_bytes <= ${PLATFORM_FILE_MAX_BYTES}`;
 
   // Per-id UPDATE with a guarded WHERE — predicate failure → row count 0 →
@@ -231,7 +234,7 @@ export async function linkAttachments(
         throw new LinkAttachmentsRejected(i, id, 'wrong_actor');
       }
       if (!r.parent_eligible) {
-        const reason = parentKindSet === 'validation_issue' ? 'no_hash' : 'too_large_for_parent';
+        const reason = parentKindSet === 'validation_issue' ? 'wrong_intake' : 'too_large_for_parent';
         throw new LinkAttachmentsRejected(i, id, reason);
       }
       // Defensive: predicates not exhausted (shouldn't reach here).

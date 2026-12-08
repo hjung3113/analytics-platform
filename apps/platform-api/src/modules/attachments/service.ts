@@ -45,6 +45,7 @@ import {
   createAttachmentParentRegistry,
 } from './parent-kinds.js';
 import { insertAttachment } from './repo.js';
+import type { UploadIntakeProfile } from './upload-part.js';
 import type { RoleLevel } from '@ap/feature-shared';
 
 export interface UploadAttachmentActor {
@@ -137,8 +138,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     mimeType: string;
     filename: string;
     sha256: string | null;
+    intakeProfile: UploadIntakeProfile;
   }): Promise<AttachmentEnvelope> {
-    const { tx, actor, attachmentId, storageKey, bytes, mimeType, filename, sha256 } = input;
+    const { tx, actor, attachmentId, storageKey, bytes, mimeType, filename, sha256, intakeProfile } = input;
     const row = await insertAttachment(tx, {
       id: attachmentId,
       workspaceId: actor.workspace_id,
@@ -148,6 +150,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       storageKey,
       uploadedByActorId: actor.actor_id,
       sha256,
+      intakeProfile,
     });
 
     // Audit (same tx, FO ADR-0008). Detail schema rejects `filename`.
@@ -194,6 +197,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     idempotencyKey: string;
     requestHash: string;
     sha256?: string;
+    /** The profile whose type and content judgment this upload passed; `data-file` requires `sha256` (DB CHECK). */
+    intakeProfile?: UploadIntakeProfile;
   }): Promise<{ status: number; body: AttachmentEnvelope; replayed: boolean }> {
     const { actor, bytes, mimeType, filename, idempotencyKey, requestHash } = args;
     const attachmentId = randomUUID();
@@ -222,6 +227,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
             mimeType,
             filename,
             sha256: args.sha256 ?? null,
+            intakeProfile: args.intakeProfile ?? 'default',
           });
           inserted = true;
           return envelope;
