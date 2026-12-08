@@ -121,7 +121,7 @@ _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 �
 아래는 [진단 리포트 설계](docs/design/features/log-lifecycle/diagnostic-report-parity.md)·[사람 등록/토론 설계](docs/design/features/log-lifecycle/validation-issues-discussion.md)의 미확정 개념이다. 정본 명칭·화면 문구를 고르는 결정이 아니며 독립 용어 검토와 소유자 확인 전에는 확정 용어로 사용하지 않는다. 예외는 **사람 등록 항목** 하나다: 그 한국어 이름만 소유자가 2026-12-07에 정했고, 다른 후보와 이 항목의 남은 설계 질문은 후보 그대로다.
 
 **사람 등록 항목** (en `Human-reported item`, 코드 `ValidationIssue`, Candidate; 한국어 이름 Decided, 소유자 2026-12-07):
-사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과·로그 검증 항목(VF 검토 항목)과 다른 객체다.
+사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과·로그 검증 항목(VF 검토 항목)과 다른 객체다. 화면에 보이는 짧은 번호는 워크스페이스별 연속 번호 `VI-<n>`(API `displayNo`)이다(소유자 2026-12-07, 추천안 채택). _Avoid_: UUID를 번호처럼 보이기.
 
 **IssueOccurrence** · **LinkedEvidence** (Candidate):
 사람 등록 항목이 특정 Round에서 관찰·재발·재검증된 기록과 그 기록에 연결된 근거 위치. 근거 위치 자체의 의미는 기존 EvidenceRef를 따른다.
@@ -1253,7 +1253,7 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - **VOC** description, **Reporter Reply**, **Public Update**, and **Internal Comment** should use a **Rich Content Editor** when rich input is needed.
 - **Rich Content Editor** user experience must be WYSIWYG-first; Markdown or HTML may be internal formats or optional shortcuts, but must not be required from users.
 - MVP **Rich Content Editor** must support inline images for VOC description and preserve reporter-safe rendering for public-facing fields.
-- **Rich Content Editor** uses one shared editor foundation across VOC description, **Reporter Reply**, **Public Update**, and **Internal Comment**.
+- **Rich Content Editor** uses one shared editor foundation across VOC description, **Reporter Reply**, **Public Update**, and **Internal Comment**, plus the domain-free SDK surface `comment` (the Internal Comment set without mentions and attachments) that the 사람 등록 항목 thread uses (#3763).
 - Each rich-content surface may restrict toolbar actions, embeds, and rendering according to visibility and safety needs.
 - Images pasted or dropped into **Rich Content Editor** should appear inline to the user.
 - Inline images are stored as **Inline Attachments** and referenced from rich content rather than embedded as base64 body data.
