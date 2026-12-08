@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { latestBinding, layoutRevision } from '@eqv/core';
 import { createBoardState, defaultEffectiveFrom, derivePublishPlan, dryRun, evaluateDrift, isBoardDirty, type BoardState, type DryRun, type SaveScope } from '@eqv/editor';
-import { useI18n, useMenuQuery, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { PlatformPage } from '@ap/components';
+import { useI18n, useMenuQuery, useMessages, usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { PlatformPage, QueryView } from '@ap/components';
 import { Button, Callout, EmptyState, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, TooltipProvider } from '@ap/ui';
 import { EQV_ONBOARDING_MENU_ID, LAYOUT_PUBLISH_PERMISSION, MAPPING_PUBLISH_PERMISSION, layoutRevisionsEndpoint, type FleetStatusCode } from '../../endpoints';
 import {
@@ -11,6 +11,7 @@ import {
   windowHex, windowLabel, type StepKey,
 } from '../../model/onboarding';
 import { rowsOf } from '../../model/query';
+import { STUDIO_MESSAGES } from '../../messages';
 import { useEquipment, type EquipmentData } from './useEquipment';
 import { DataTab } from './DataTab';
 import { InventoryTab } from './InventoryTab';
@@ -34,6 +35,9 @@ export function EquipmentWorkspace({ equipmentId }: { equipmentId: string }) {
   const title = (status: FleetStatusCode | null, label: string | null = null) => <span className="flex min-w-0 items-center gap-2"><span className="truncate font-mono text-sm" title={equipmentId}>{equipmentId}</span>
     {label && <span className="truncate text-sm text-text-secondary" title={label}>{label}</span>}
     {status && <StatusBadge tone={FLEET_STATUS_TONE[status]}>{FLEET_STATUS_LABEL[status]}</StatusBadge>}</span>;
+  if (load.kind === 'query-failure') {
+    return <PlatformPage crumbs={crumbs} title={title(null)}><div className="break-keep"><QueryView query={load.query}>{() => null}</QueryView></div></PlatformPage>;
+  }
   if (load.kind !== 'ok') {
     return <PlatformPage crumbs={crumbs} title={title(null)}><div className="break-keep">
       {load.kind === 'loading' ? <p role="status" className="p-4 text-xs text-text-secondary">{t('loading')}</p>
@@ -53,6 +57,7 @@ type Computed = { input: object; run: DryRun; revision: string } | { input: obje
 
 function Loaded({ data, step, crumbs, title }: { data: EquipmentData; step: StepKey; crumbs: { label: string; href: string }[]; title(status: FleetStatusCode | null, label?: string | null): ReactNode }) {
   const { setPage, can } = usePlatform();
+  const m = useMessages(STUDIO_MESSAGES);
   const canPublish = can(MAPPING_PUBLISH_PERMISSION);
   const canLayoutPublish = can(LAYOUT_PUBLISH_PERMISSION);
   const { equipment, names, inventory, dictionaries, ruleFiles, templates, bindings, previous } = data;
@@ -119,6 +124,8 @@ function Loaded({ data, step, crumbs, title }: { data: EquipmentData; step: Step
   const [reviewing, setReviewing] = useState(false);
   const revisionsQ = useMenuQuery(layoutRevisionsEndpoint, { layoutId: data.layoutId }, canPublish && layout !== null);
   const revisions = rowsOf(revisionsQ);
+  const revisionsOutcome = revisionsQ.response?.outcome;
+  const showRevisionNotice = revisionsOutcome === 'empty' || revisionsOutcome === 'too_large' || revisionsOutcome === 'forbidden';
   const rightReason = plan === null ? null : publishRightReason({ canLayoutPublish, needsRevision: revisions === null ? null : !revisions.some((r) => r.revision === plan.layoutRevision) });
   const blockReason = layout === null ? 'Layout 초안이 없습니다. Template 탭에서 시작하세요.' : current && 'error' in current ? current.error : publishBlockReason({ dirty, plan, windowState: data.window?.state }) ?? rightReason;
   const publishReason = blockReason === null ? null : publishHeaderReason(blockReason);
@@ -159,6 +166,10 @@ function Loaded({ data, step, crumbs, title }: { data: EquipmentData; step: Step
         </span>}
         {data.window && <span>Inventory · Template 제안 · 검증 · Drift가 이 window에서 나옵니다.</span>}
       </div>
+      {(data.readNotices.length > 0 || showRevisionNotice) && <div className="max-h-40 shrink-0 space-y-2 overflow-auto px-4 py-2">
+        {data.readNotices.map(([label, query]) => <QueryView key={label} query={query} widgetName={m(label)} compact>{() => null}</QueryView>)}
+        {showRevisionNotice && <QueryView query={revisionsQ} widgetName={m('onboardingLayoutRevisions')} compact>{() => null}</QueryView>}
+      </div>}
       <Tabs value={step} onValueChange={go} className="flex min-h-0 flex-1 flex-col">
         {/* TabsList is `w-full` and owns its spacing: inset it with a wrapper, never a margin (a margin overflows `main`). */}
         <div className="shrink-0 px-2"><TabsList aria-label="온보딩 단계" className="h-11">

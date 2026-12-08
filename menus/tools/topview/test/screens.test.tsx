@@ -59,6 +59,25 @@ describe('queries', () => {
 });
 
 describe('states that need the user', () => {
+  it.each([
+    [CONTEXT_ID, 'forbidden', '이 Scope에 접근 권한이 없습니다'],
+    [EVENTS_ID, 'forbidden', '이 Scope에 접근 권한이 없습니다'],
+    [OPTIONS_ID, 'forbidden', '이 Scope에 접근 권한이 없습니다'],
+    [OPTIONS_ID, 'too_large', '조회 범위가 너무 큽니다'],
+    [OPTIONS_ID, 'empty', '조건에 맞는 결과가 없습니다'],
+  ] as const)('Focus shows the %s %s outcome without Retry', async (endpoint, outcome, title) => {
+    const fake = fakeFor('focus', {
+      query: async call => {
+        if (call.id === endpoint) return response(outcome, null, { assessments: [] });
+        return call.id === OPTIONS_ID ? knownList() : server()(call);
+      },
+    });
+    fake.render(FocusScreen);
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    if (endpoint === OPTIONS_ID) await waitFor(() => expect(drawn()).not.toBeNull());
+  });
+
   it.each(SCREENS)('%s: no equipment asks for one and does not query replay', async (name, Screen) => {
     const fake = fakeFor(name, { page: {}, query: async (call) => call.id === OPTIONS_ID ? listOk({ options: [] }) : server()(call) });
     fake.render(Screen);
@@ -203,17 +222,20 @@ describe('outcomes', () => {
       query: async (call) => (call.params as { equipmentId: string }).equipmentId === EQUIPMENT ? await server()(call) : response('forbidden', null),
     });
     fake.render(FocusScreen);
-    await screen.findByText('접근 권한이 필요합니다');
+    const denied = '이 Scope에 접근 권한이 없습니다';
+    await waitFor(() => expect(screen.getAllByText(denied)).toHaveLength(2));
     fake.setPage({ equipment: EQUIPMENT });
     await waitFor(() => expect(row('occ-open')).not.toBeNull());
-    expect(screen.queryByText('접근 권한이 필요합니다')).toBeNull();
+    expect(screen.getAllByText(denied)).toEqual([
+      within(screen.getByRole('group', { name: '설비 목록' })).getByText(denied),
+    ]);
     expect(screen.queryByText('데이터 오류')).toBeNull();
   });
 
-  it.each(SCREENS)('%s: Retry on forbidden re-requests the same equipment and time and shows the data; the address does not change', async (name, Screen) => {
+  it('topview: Retry on forbidden re-requests the same equipment and time and shows the data; the address does not change', async () => {
     let denied = true;
-    const fake = fakeFor(name, { query: async (call) => call.id === OPTIONS_ID ? knownList() : denied ? response('forbidden', null) : await server()(call) });
-    fake.render(Screen);
+    const fake = fakeFor('topview', { query: async (call) => call.id === OPTIONS_ID ? knownList() : denied ? response('forbidden', null) : await server()(call) });
+    fake.render(TopViewScreen);
     await screen.findByText('접근 권한이 필요합니다');
     const before = fake.url();
     const first = fake.log.queries.filter(call => call.id === CONTEXT_ID);

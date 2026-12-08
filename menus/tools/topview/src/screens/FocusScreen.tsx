@@ -2,7 +2,7 @@ import { useMessages } from '@ap/kernel';
 import { TOPVIEW_MESSAGES } from '../messages';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePlatform } from '@ap/kernel';
-import { DetailDrawer, PageKeyWarning, PlatformPage } from '@ap/components';
+import { DetailDrawer, PageKeyWarning, PlatformPage, QueryView } from '@ap/components';
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '@ap/ui';
 
@@ -56,8 +56,14 @@ export function FocusScreen() {
       setPage({ rangeFrom: null, rangeTo: null, cursor: null }, { replace: true });
     }
   }, [identity, pageParam, setPage]);
-  const rules = usePageKeyRulesFor(useEquipmentOptions().state, true, identityChanged);
+  const { state, query } = useEquipmentOptions();
+  const rules = usePageKeyRulesFor(state, true, identityChanged);
+  const outcome = query.response?.outcome;
+  const showOptionsNotice = outcome === 'empty' || outcome === 'too_large' || outcome === 'forbidden';
   // A rejected key sends no replay query: the load lives in `FocusBody`, which is not mounted while a key is invalid.
   const m = useMessages(TOPVIEW_MESSAGES);
-  return <PlatformPage title={m('focusMenuLabel')}>{rules.invalid ? <PageKeyWarning sentences={rules.sentences} onRecover={rules.recover} /> : <FocusBody identityChanged={identityChanged} />}</PlatformPage>;
+  return <PlatformPage title={m('focusMenuLabel')}>
+    {showOptionsNotice && <QueryView query={query} widgetName={m('focusEquipmentOptions')} compact>{() => null}</QueryView>}
+    {rules.invalid ? <PageKeyWarning sentences={rules.sentences} onRecover={rules.recover} /> : <FocusBody identityChanged={identityChanged} />}
+  </PlatformPage>;
 }

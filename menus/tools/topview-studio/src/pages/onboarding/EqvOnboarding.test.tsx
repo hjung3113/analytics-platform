@@ -45,6 +45,27 @@ const ALLOWED_KEYS = ['v', 'equipment', 'step', 'window'];
 /** The innermost element whose whole text is `text` (timestamps sit in their own no-wrap spans). */
 const textIs = (text: string) => (_: string, el: Element | null) => el?.textContent === text && [...(el?.children ?? [])].every((c) => c.textContent !== text);
 
+describe('workspace read outcomes', () => {
+  it.each([
+    ['eqv.layoutDraft', 'forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['eqv.observedInventory', 'too_large', '조회 범위가 너무 큽니다'],
+    ['eqv.bundledTemplates', 'empty', '조건에 맞는 결과가 없습니다'],
+    ['eqv.fleet', 'too_large', '조회 범위가 너무 큽니다'],
+    ['eqv.layoutRevisions', 'forbidden', '이 Scope에 접근 권한이 없습니다'],
+  ] as const)('shows the %s %s outcome', async (endpoint, outcome, title) => {
+    const query = server.query;
+    vi.spyOn(server, 'query').mockImplementation(req => req.endpoint === endpoint
+      ? Promise.resolve({ outcome, data: null, assessments: [], trust: null, correlationId: 'outcome-fixture' })
+      : query(req));
+    mount('publisher', '&equipment=eqsynth01');
+    expect(await screen.findByText(title, {}, slow)).toBeTruthy();
+    expect(maybe('다시 시도')).toBeNull();
+    if (endpoint === 'eqv.bundledTemplates' || endpoint === 'eqv.fleet' || endpoint === 'eqv.layoutRevisions') {
+      expect(tab(/^데이터/)).toBeTruthy();
+    }
+  });
+});
+
 describe('Fleet', () => {
   it('lists the synthetic equipment with the status words; the 상태 column filter narrows the rows', async () => {
     mount('engineer');
