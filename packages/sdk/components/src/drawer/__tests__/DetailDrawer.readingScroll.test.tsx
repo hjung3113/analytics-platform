@@ -50,7 +50,7 @@ function Fixture({ regions, identity = 'one' }: { regions: DetailDrawerRegions; 
     <DetailDrawer title="Record" identity={identity} onClose={() => {}} tabs={[{ id: 'main', label: 'Main', regions }]} />
   </DetailPanelSlotProvider></I18nProvider>;
 }
-const content = (extra: ReactNode = null): DetailDrawerRegions => ({ body: <>Body{extra}</>, properties: 'Properties', activity: 'Activity' });
+const content = (extra: ReactNode = null, propertiesExtra: ReactNode = null): DetailDrawerRegions => ({ body: <>Body{extra}</>, properties: <>Properties{propertiesExtra}</>, activity: 'Activity' });
 const standIn = (reading: boolean | undefined): DetailDrawerRegions => (reading === undefined ? { body: 'Loading' } : { body: 'Loading', reading });
 const main = () => document.querySelector<HTMLElement>('[data-detail-main-scroll]')!;
 const properties = () => document.querySelector<HTMLElement>('[data-detail-region="properties"]')!;
@@ -121,4 +121,75 @@ it('starts a different target at the top, without the previous target\'s place',
   layout({ main: 900 });
   rerender(<Fixture regions={content()} identity="two" />);
   expect(main().scrollTop).toBe(0);
+});
+
+it('keeps following a region that grows late, past the first frames, up to its time bound', () => {
+  const { rerender } = render(<Fixture regions={content()} />);
+  readAgain(rerender, { reading: true, room: 200 });
+  frames(30);
+  expect(main().scrollTop).toBe(200);
+  layout({ main: 900 });
+  frames(2);
+  expect(main().scrollTop).toBe(600);
+});
+
+it('stops following once its time bound has passed', () => {
+  const { rerender } = render(<Fixture regions={content()} />);
+  readAgain(rerender, { reading: true, room: 200 });
+  frames(70);
+  layout({ main: 900 });
+  frames(2);
+  expect(main().scrollTop).toBe(200);
+});
+
+/** Reader at main 600 and properties 300, a reading pass, then the content with a focusable control in the properties column. */
+function readAgainWithPropertiesControl(rerender: (node: ReactNode) => void, { ownScroll }: { ownScroll: boolean }) {
+  layout({ main: 900, properties: 500 });
+  scroll(properties(), 300);
+  scroll(main(), 600);
+  rerender(<Fixture regions={standIn(true)} />);
+  layout({ main: 0 });
+  scroll(main());
+  layout({ main: 200 });
+  rerender(<Fixture regions={content(null, <button type="button">Arrived</button>)} />);
+  if (ownScroll) properties().style.overflowY = 'auto';
+  act(() => { screen.getByRole('button', { name: 'Arrived' }).focus(); });
+  layout({ main: 900 });
+  frames(3);
+}
+
+it('keeps the main area following when the content focuses a control in the properties column that scrolls on its own (two columns)', () => {
+  const { rerender } = render(<Fixture regions={content()} />);
+  readAgainWithPropertiesControl(rerender, { ownScroll: true });
+  expect(main().scrollTop).toBe(600);
+  expect(properties().scrollTop).toBe(300);
+});
+
+it('stops the main area following when the focused properties are part of the main scroll (one column)', () => {
+  const { rerender } = render(<Fixture regions={content()} />);
+  readAgainWithPropertiesControl(rerender, { ownScroll: false });
+  expect(main().scrollTop).toBe(200);
+});
+
+it('does not take a clamped step of its own restore as the place: a second pass still returns to the reader\'s place', () => {
+  const { rerender } = render(<Fixture regions={content()} />);
+  readAgain(rerender, { reading: true, room: 200 });
+  // The restore's clamped write reports a scroll before the content has grown.
+  scroll(main());
+  expect(main().scrollTop).toBe(200);
+  rerender(<Fixture regions={standIn(true)} />);
+  layout({ main: 0 });
+  scroll(main());
+  layout({ main: 900 });
+  rerender(<Fixture regions={content()} />);
+  expect(main().scrollTop).toBe(600);
+});
+
+it.each(['wheel', 'keydown', 'pointerdown'])('stops following on a %s of the reader in the area', type => {
+  const { rerender } = render(<Fixture regions={content()} />);
+  readAgain(rerender, { reading: true, room: 200 });
+  act(() => { main().dispatchEvent(new Event(type, { bubbles: true })); });
+  layout({ main: 900 });
+  frames(3);
+  expect(main().scrollTop).toBe(200);
 });
