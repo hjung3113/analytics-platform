@@ -1,7 +1,8 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeRequestError } from '../../api/auth';
-import { ME_QUERY_KEY, ensureMe } from '../useMe';
+import { createFeatureQueryClient } from '../../query/query-client';
+import { ME_QUERY_KEY, ensureMe, meQueryOptions } from '../useMe';
 
 const ME = {
   actor: {
@@ -39,6 +40,11 @@ describe('ensureMe', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
+  it('uses the feature query client retry delay for the session', () => {
+    const client = createFeatureQueryClient();
+    expect(meQueryOptions().retryDelay).toBe(client.getDefaultOptions().queries?.retryDelay);
+  });
+
   it('recovers from a 429 when the bounded retry receives 200', async () => {
     const queryClient = new QueryClient();
     const fetchMock = vi
@@ -66,7 +72,7 @@ describe('ensureMe', () => {
     }
 
     expect(thrown).toBeInstanceOf(MeRequestError);
-    expect(thrown).toMatchObject({ status: 429, retryAfter: '0' });
+    expect(thrown).toMatchObject({ status: 429, retryAfterSeconds: 0 });
     expect((thrown as Error).message).not.toContain('/me failed');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

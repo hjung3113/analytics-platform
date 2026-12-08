@@ -110,13 +110,13 @@ function stubFetch(meId: string, session: 'ok' | 'pending' | 'error' = 'ok') {
 }
 
 function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <ReporterVocDetail vocId={VOC_ID} />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 afterEach(() => {
@@ -146,9 +146,10 @@ describe('<ReporterVocDetail> reporter reply', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('mounts no reply composer while the shared session read is pending', () => {
+  it('mounts no reply composer while the shared session read is pending', async () => {
     stubFetch(ME, 'pending');
-    mount();
+    const client = mount();
+    await waitFor(() => expect(client.getQueryState(['voc', VOC_ID])?.status).toBe('success'));
     expect(screen.getByLabelText('VOC 상세 불러오는 중')).toBeInTheDocument();
     expect(screen.queryByTestId('reporter-voc-reply')).toBeNull();
     expect(screen.queryByTestId('reporter-reply-composer')).toBeNull();

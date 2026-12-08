@@ -133,6 +133,9 @@ function installQueueFetch(data: {
     urls.push({ url, method: init?.method ?? 'GET' });
     const parsedUrl = new URL(url, 'http://x');
     const path = parsedUrl.pathname;
+    if (path === '/api/features/nav/counts' && data.navCounts instanceof Response) {
+      return data.navCounts.clone();
+    }
     if (path === '/api/features/permissions/requests' && data.reviewRequests === 'forbidden') {
       return json({ code: 'permission.denied', message: 'denied' }, 403);
     }
@@ -316,6 +319,19 @@ describe('HomeTodoPanel', () => {
     await waitFor(() => expect(urls.some((entry) => entry.url.includes('/nav/counts'))).toBe(true));
     expect(urls.some((entry) => entry.url.includes('/me/permissions/check'))).toBe(false);
     expect(urls.some((entry) => entry.url.includes('/permissions/requests'))).toBe(false);
+  });
+
+  it('shows the wait for the enabled VOC triage queue when its count returns 429', async () => {
+    installQueueFetch({
+      navCounts: json({ code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 7 } }, 429),
+    });
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: false });
+    await settleQueries(client);
+
+    const panel = screen.getByRole('region', { name: '내 할 일' });
+    expect(within(panel).getByText('분류할 VOC · 요청이 너무 많습니다. 7초 후 다시 시도해 주세요.')).toBeInTheDocument();
+    expect(within(panel).queryByRole('link', { name: /분류할 VOC/ })).toBeNull();
+    expect(urls.filter(({ url }) => url.endsWith('/nav/counts'))).toHaveLength(1);
   });
 
   it('T2 counts only the pending permission view and hides a zero queue', async () => {

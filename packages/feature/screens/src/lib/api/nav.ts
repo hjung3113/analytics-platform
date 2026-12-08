@@ -51,6 +51,7 @@ export async function fetchNavCounts(options?: {
     // 401 keeps the standalone redirect class (client.ts already ran onUnauthorized).
     if (error instanceof ApiError && !(error instanceof ApiParseError)) {
       if (error.status === 401) throw new UnauthenticatedError();
+      if (error.status === 429) throw error;
       throw new Error(`/nav/counts failed: ${error.status}`);
     }
     throw error;

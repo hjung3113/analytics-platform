@@ -34,13 +34,19 @@ export function TaskBoardCard({
     attributes: { roleDescription: TASK_BOARD_COPY.roleDescription },
   });
   const disabledHintId = useId();
+  const unresolvedAssigneeId = useId();
+  const hasUnresolvedAssignee = !task.assignee_team_id && !assigneeName && task.assignee_actor_id != null;
+  const dragHintId = enabled ? draggable.attributes['aria-describedby'] : disabledHintId;
+  const description = [dragHintId, hasUnresolvedAssignee ? unresolvedAssigneeId : undefined]
+    .filter(Boolean).join(' ');
   return (
     <button
       ref={draggable.setNodeRef}
       data-task-board-card-id={task.id}
       type="button"
       {...(enabled ? draggable.listeners : {})}
-      {...(enabled ? draggable.attributes : { 'aria-describedby': disabledHintId })}
+      {...(enabled ? draggable.attributes : {})}
+      aria-describedby={description || undefined}
       onClick={onSelect}
       aria-label={`${task.display_id}: ${task.title}`}
       // eslint-disable-next-line shadcn/no-arbitrary-values -- Keep colour/shadow motion but restore source opacity immediately after the drop overlay leaves.
@@ -51,6 +57,7 @@ export function TaskBoardCard({
         managedSystemName={managedSystemName}
         assigneeName={assigneeName}
         unknownActorLabel={unknownActorLabel}
+        unresolvedAssigneeId={unresolvedAssigneeId}
       />
       {!enabled && (
         <span id={disabledHintId} className="sr-only">
@@ -94,11 +101,13 @@ function TaskBoardCardContent({
   managedSystemName,
   assigneeName,
   unknownActorLabel,
+  unresolvedAssigneeId,
 }: {
   task: TaskDto;
   managedSystemName: string;
   assigneeName?: string | undefined;
   unknownActorLabel?: string | undefined;
+  unresolvedAssigneeId?: string;
 }) {
   return (
     <>
@@ -127,7 +136,7 @@ function TaskBoardCardContent({
         ) : assigneeName ? (
           <UserAvatar user={{ display_name: assigneeName }} size="sm" />
         ) : task.assignee_actor_id != null ? (
-          <span>{unknownActorLabel ?? GLOSSARY.unknownUser}</span>
+          <span id={unresolvedAssigneeId}>{unknownActorLabel ?? GLOSSARY.unknownUser}</span>
         ) : (
           <UnassignedBadge />
         )}

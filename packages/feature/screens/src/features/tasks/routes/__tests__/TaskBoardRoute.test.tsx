@@ -997,6 +997,7 @@ it('shows the rate-limit wait in place of an unresolved assignee on the board', 
     renderBoard();
     const card = await screen.findByRole('button', { name: `${task.display_id}: ${task.title}` });
     expect(card).toHaveTextContent('요청이 너무 많습니다. 7초 후 다시 시도해 주세요.');
+    expect(card).toHaveAccessibleDescription(/요청이 너무 많습니다\. 7초 후 다시 시도해 주세요\./);
     fireEvent.click(screen.getByRole('button', { name: '그룹화' }));
     fireEvent.click(screen.getByRole('radio', { name: '담당자' }));
     expect(await screen.findByLabelText('요청이 너무 많습니다. 7초 후 다시 시도해 주세요. 열')).toBeInTheDocument();

@@ -8,6 +8,7 @@ import { notificationTarget } from '../InboxPanel';
 import { useAnswerableSurveysFirstPage } from '../../surveys/hooks/useSurveys';
 import { fetchNotifications, notificationsQueryKey } from '../../../lib/api/notifications';
 import { fetchNavCounts } from '../../../lib/api/nav';
+import { isRateLimited } from '../../../lib/api/types';
 import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../../../lib/api/permission-requests';
 import { fetchPermissionRequestsAllViaClient } from '../../../lib/api/permission-reads';
 import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePermissionRequest';
@@ -230,6 +231,7 @@ export function HomeTodoPanel({
       });
     }
   }
+  const triageRateLimited = canLinkTriage && isRateLimited(navCountsQuery.error);
   const triageCount = navCountsQuery.data?.counts['voc.tab.unassigned'];
   if (canLinkTriage && isVisibleCount(triageCount) && triageCount > 0) {
     queueCounts.push({
@@ -242,9 +244,9 @@ export function HomeTodoPanel({
   const permissionReviewReadFailed = permissionReviewApproved && reviewRequestsQuery.isError;
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
   const anyItems = queueCounts.length > 0 || groups.some((group) => group.rows.length > 0);
-  if (!anyItems && groups.some((group) => group.state === 'pending')) return null;
+  if (!anyItems && !triageRateLimited && groups.some((group) => group.state === 'pending')) return null;
   const shown = groups.filter((group) => group.rows.length > 0 || group.state === 'error' || (group.state === 'ready' && group.moreTo === NOTIFICATIONS_ALL));
-  if (shown.length === 0 && queueCounts.length === 0 && !permissionReviewReadFailed) return null;
+  if (shown.length === 0 && queueCounts.length === 0 && !permissionReviewReadFailed && !triageRateLimited) return null;
   return (
     <section
       aria-labelledby={headingId}
@@ -273,6 +275,11 @@ export function HomeTodoPanel({
               </HostLink>
             </React.Fragment>
           ))}
+        </p>
+      )}
+      {triageRateLimited && (
+        <p className="mb-3 text-sm text-text-muted">
+          {COPY.triageVocs} · {readErrorMessage(navCountsQuery.error, '')}
         </p>
       )}
       {permissionReviewReadFailed && (
