@@ -1,8 +1,9 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { startAppHost } from '@ap/app-host';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
+import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { addressStateId } from '@ap/contracts';
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import type { BootstrapResult, HttpAdapterOptions } from '@ap/http-adapter';
@@ -148,6 +149,87 @@ describe('real assembly (#154)', () => {
       localStorage.removeItem(key('u1'));
       localStorage.removeItem(key('u2'));
     }
+  });
+});
+
+describe('session-loss retirement', () => {
+  it.each(['acknowledgement', 'direct navigation'] as const)('retires protected content before %s', async path => {
+    const menu = testMenu({ id: 'report', path: '/report' });
+    const space = testSpace({ homeMenuId: menu.id });
+    const route = '/mars/report';
+    const search = `?filter=${'x'.repeat(2200)}`;
+    const { create, seen } = assemblyFor({ ...ready, adapter: testAdapter(), addressStates: { ...addressStates } }, { ...empty, where: () => ({ pathname: route, search }) });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', route);
+    const storage = memoryStorage();
+    const write = storage.setItem.bind(storage);
+    const save = vi.spyOn(storage, 'setItem').mockImplementation((key, value) => {
+      if (path === 'acknowledgement' && key === LOGIN_RETURN_KEY) throw new Error('Return address storage failed');
+      write(key, value);
+    });
+    vi.stubGlobal('sessionStorage', storage);
+    const replace = vi.fn(() => container.hasChildNodes());
+    const cacheKey = ['protected fixture'];
+    const beforeRetire = vi.fn(() => ({
+      attemptedSave: save.mock.calls.some(([key]) => key === LOGIN_RETURN_KEY),
+      returnAddress: storage.getItem(LOGIN_RETURN_KEY),
+      cache: bridge.featureQueryClient.getQueryData(cacheKey),
+    }));
+    let teardown: (() => void) | undefined;
+    function ProtectedContent() {
+      const session = bridge.useFeatureSession();
+      return session.status === 'ready' ? <p>Protected session content</p> : null;
+    }
+    try {
+      await act(async () => startAppHost({
+        container,
+        createAssembly: input => {
+          teardown = input.retireApp;
+          return create({ ...input, retireApp: () => { beforeRetire(); input.retireApp?.(); } });
+        },
+        declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
+        equipmentAxes: [],
+        queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
+        onAssembly: assembly => bridge.setFeatureApi(assembly.featureApi ?? null),
+        children: () => <ProtectedContent />,
+      }));
+      expect(within(container).getByText('Protected session content')).toBeInTheDocument();
+      bridge.featureQueryClient.setQueryData(cacheKey, 'cached data');
+      vi.stubGlobal('location', { ...window.location, replace });
+      await act(async () => {
+        seen[0]!.onSessionLost!();
+        seen[0]!.onSessionLost!();
+      });
+
+      if (path === 'acknowledgement') {
+        expect(screen.getByRole('alertdialog')).toBeVisible();
+        expect(replace).not.toHaveBeenCalled();
+      } else {
+        expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route));
+      }
+      expect(container).toBeEmptyDOMElement();
+      expect(beforeRetire).toHaveBeenCalledOnce();
+      const snapshot = beforeRetire.mock.results[0]?.value;
+      expect(snapshot).toMatchObject({ attemptedSave: true, cache: undefined });
+      if (path === 'direct navigation') {
+        expect(JSON.parse(snapshot?.returnAddress ?? 'null')).toMatchObject({ path: route, search });
+      }
+    } finally {
+      const proceed = screen.queryByRole('button', { name: '로그인 계속' });
+      if (proceed) await act(async () => { proceed.click(); });
+      if (teardown) act(teardown);
+      bridge.setFeatureApi(null);
+      bridge.featureQueryClient.clear();
+      vi.unstubAllGlobals();
+      container.remove();
+      window.history.replaceState(null, '', originalUrl);
+    }
+    if (path === 'acknowledgement') {
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route + search));
+    }
+    expect(replace).toHaveReturnedWith(false);
   });
 });
 

@@ -13,7 +13,7 @@ type Ready = Generation & { epoch: number };
 /** The generation the cache was last cleared for. Written only inside the layout effect below, never during render. */
 let lastReady: Ready | null = null;
 
-/** Epoch whose session was lost (any feature 401). It stays retired, across page remounts too, until a new generation starts a new epoch. */
+/** Epoch whose session was lost. It stays retired, across page remounts too, until a new generation starts a new epoch. */
 let retiredEpoch: number | null = null;
 const retiredListeners = new Set<() => void>();
 const subscribeRetired = (listener: () => void): (() => void) => {
@@ -21,6 +21,17 @@ const subscribeRetired = (listener: () => void): (() => void) => {
   return () => { retiredListeners.delete(listener); };
 };
 const readRetired = (): number | null => retiredEpoch;
+
+/** Host-confirmed loss can reach the assembly before a feature request reports a 401. */
+export function retireFeatureSession(adapter: PlatformAdapter): void {
+  const ready = lastReady;
+  if (ready === null || ready.adapter !== adapter || retiredEpoch === ready.epoch) return;
+  // Save the mounted forms' permitted fields before their draft readers unregister (#1887).
+  snapshotSessionDrafts(ready.userId);
+  retiredEpoch = ready.epoch;
+  for (const listener of [...retiredListeners]) listener();
+  featureQueryClient.clear();
+}
 
 /** The unauthorized handler of the generation configured last (`null` until a feature session mounted). Written only inside the layout effect. */
 type Active = { epoch: number; fire: () => void };
@@ -85,12 +96,8 @@ export function useFeatureSession(): FeatureSession {
     }
     const epoch = lastReady.epoch;
     const fire = () => {
-      // Keep the mounted forms' in-progress input for the same user's next session before their subtrees unmount (#1887); nothing is stored before this.
-      snapshotSessionDrafts(userId);
-      // Retire every subtree and the cache first: the host's login redirect can take a while, and the previous session's rows must not stay on screen.
-      retiredEpoch = epoch;
-      for (const listener of [...retiredListeners]) listener();
-      featureQueryClient.clear();
+      if (lastReady?.epoch !== epoch) return;
+      retireFeatureSession(adapter);
       api.onSessionLost();
     };
     active = { epoch, fire };

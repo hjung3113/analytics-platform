@@ -8,8 +8,7 @@
  */
 declare module '#platform-assembly' {
   import type { ReactNode } from 'react';
-  import type { Registry } from '@ap/kernel';
-  import type { CreateRegistryInput, HostAssembly } from '@ap/app-host';
+  import type { CreateRegistryInput, HostAssembly, HostAssemblyInput } from '@ap/app-host';
   import type { SpaceLinks } from '@ap/feature-bridge';
 
   /**
@@ -34,7 +33,7 @@ declare module '#platform-assembly' {
    */
   export type AssemblyOutcome = Assembly | { redirect: string } | { screen: ReactNode };
   /** Synchronous in mock builds; the real assembly awaits the bootstrap, so the caller awaits either. */
-  export type CreateAssembly = ((o: { registry: Registry; basePath?: string }) => AssemblyOutcome | Promise<AssemblyOutcome>) & {
+  export type CreateAssembly = ((o: Pick<HostAssemblyInput, 'registry'> & Partial<Pick<HostAssemblyInput, 'basePath' | 'retireApp'>>) => AssemblyOutcome | Promise<AssemblyOutcome>) & {
     /** Opt-in declarations for a development-only synthetic assembly fixture. */
     configureDeclarations?: (input: CreateRegistryInput) => CreateRegistryInput;
     /** The assembly serves the mock-only sample menus (`mockOnlyMenuIds`); only the mock assembly sets it, so other assemblies start without them. */
