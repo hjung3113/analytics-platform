@@ -1,5 +1,5 @@
 // Attachment parent kinds and link guards (#1451, #3807) against a throwaway Postgres.
-// Issue and hash cases require migration 0154; intake profile cases require 0155.
+// Issue and hash cases require migration 0154; intake profile cases require 0158.
 
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -216,7 +216,7 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
     )).rejects.toMatchObject({ code: '23514', constraint: 'voc_attachments_sha256_check' });
   });
 
-  // Q17 (#3807, migration 0155): the intake pins its profile; a hash alone never makes a file issue evidence.
+  // Q17 (#3807, migration 0158): the intake pins its profile; a hash alone never makes a file issue evidence.
   describe('intake profile', () => {
     const dataFile = async (): Promise<string> => {
       const id = await seed();

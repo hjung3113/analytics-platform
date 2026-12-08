@@ -461,7 +461,7 @@ export const vocAttachments = vocSchema.table(
     // Their parent belongs to another module, which owns authorization. Unlinked uploads leave all IDs NULL.
     parentKind: text('parent_kind'),
     parentId: uuid('parent_id'),
-    // Migration 0155 (#3807): the upload profile whose intake stored the row. Only a `data-file` row passed that
+    // Migration 0158 (#3807): the upload profile whose intake stored the row. Only a `data-file` row passed that
     // profile's type and content judgment, so only it may become validation issue evidence; never inferred from `sha256`.
     intakeProfile: text('intake_profile').notNull().default('default'),
   },
