@@ -186,9 +186,3 @@ export const SHARED_SURFACE_EXTENSION_CAPABILITIES: FeatureSurfaceExtensionCapab
   'public-update': ['bold', 'italic', 'list'],
   'internal-comment': ['bold', 'italic', 'code', 'list', 'link', 'mention', 'attachmentRef'],
 };
-
-export function getExtensionsForSurface(
-  surface: FeatureSurface,
-): readonly SharedRichContentExtensionCapability[] {
-  return SHARED_SURFACE_EXTENSION_CAPABILITIES[surface];
-}

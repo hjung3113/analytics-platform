@@ -3,8 +3,9 @@
 // Per-surface node + mark allowlists with per-attr value schemas.
 // Spec: packages/feature/screens/docs/specs/voc.md §5.7. FO ADR-0011 names this layer authoritative.
 //
-// Feature-owned rules come from feature-shared. The generic comment rule comes
-// from the same SDK source used by the menu mock.
+// Feature-owned rules and capabilities come from feature-shared. The generic
+// comment surface (rule and capabilities) comes from the same SDK source the
+// menu mock uses.
 
 // Layering note unchanged: the sanitizer enforces attr *shape* here (type,
 // format, length). Service-layer business rules (e.g. rejecting non-empty
