@@ -79,12 +79,12 @@ function detailOf(r: Rec, revisionNo?: number): ItemDetailData | null {
     relations: [{ ordinal: 1, kind: 'observed', source: 'PM/START', predicate: 'before', target: 'PM/END', resolved: true, sourceLabel: null, targetLabel: null }],
   };
 }
-const KINDS = { comment: ['comment'], history: ['assessment', 'revision'], attachment: [] } as const;
+const KINDS = { comment: ['comment'], history: ['assessment', 'revision'], attachment: ['attachment'] } as const;
 /** The server's contract: the newest `PAGE` rows of the walk, returned oldest first, and a cursor for the page before them. */
 function activityOf(p: ItemActivityParams) {
   const r = recOf(p.itemId);
   if (!r) return null;
-  const kinds: readonly string[] = p.categories ? p.categories.flatMap(c => KINDS[c]) : ['comment', 'assessment', 'revision'];
+  const kinds: readonly string[] = p.categories ? p.categories.flatMap(c => KINDS[c]) : ['comment', 'assessment', 'revision', 'attachment'];
   const rows = r.activity.filter(e => kinds.includes(e.kind));
   const end = p.cursor === undefined ? rows.length : Number(p.cursor);
   const start = Math.max(0, end - PAGE);
@@ -476,6 +476,15 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(region('activity').textContent).not.toContain('이전 활동을 읽지 못했습니다.');
     release();
     await waitFor(() => expect(entries()).toHaveLength(6), slow);
+  });
+
+  it('shows a file the server linked as «첨부 추가» with its name under 전체 (#3808 f)', async () => {
+    recOf(ITEM)!.activity.push({ kind: 'attachment', id: 'attachment:f-1', at: tick(), actorId: 'actor-bbbb-2222', attachmentId: 'f-1', fileName: 'rows-0412.csv', sizeBytes: 2048, action: 'attached' });
+    mount();
+    await loaded();
+    await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);
+    const last = entries().at(-1)!;
+    for (const text of ['첨부 추가', 'rows-0412.csv']) expect(last.textContent).toContain(text);
   });
 
   it('offers only the 전체, 댓글 and 이력 filters (no 첨부)', async () => {

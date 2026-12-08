@@ -533,9 +533,10 @@ export type ItemActivityEntry = ActivityEntry & (
   | { kind: 'comment'; body: string; bodyRichContent: ItemCommentDoc; correctsCommentId: string | null }
   | { kind: 'assessment'; axis: AssessmentDimension; from: string; to: string; rationale: string }
   | { kind: 'revision'; revisionNo: number }
+  | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' }
 );
 export const ITEM_ACTIVITY_KINDS_BY_CATEGORY: Readonly<Record<ItemActivityCategory, readonly ItemActivityEntry['kind'][]>> = {
-  comment: ['comment'], history: ['assessment', 'revision'], attachment: [],
+  comment: ['comment'], history: ['assessment', 'revision'], attachment: ['attachment'],
 };
 export type ItemActivityParams = { itemId: string; categories?: ItemActivityCategory[]; cursor?: string; limit?: number };
 export type ItemActivityPage = { rows: ItemActivityEntry[]; olderCursor?: string };
@@ -597,7 +598,8 @@ export const searchEndpointSpecs = [searchEndpoint, searchSuggestEndpoint] as co
 /** Permission of the five item writes (design v0.6 §2.1): Admin, or a Developer with the workspace grant. Not any menu's entry permission, so the app lists it in its vocabulary. */
 export const ITEM_PUBLISH_PERMISSION: Permission = menuPermission('knowledge:item-publish');
 
-export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other'] as const;
+/** `attachment` (#3808 f) points at one of the Item's own files and optional rows; the server checks it on publish, so the hand-typed pointer form does not offer it. */
+export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other', 'attachment'] as const;
 export const ASSESSMENT_DIMENSIONS = ['verification', 'processing'] as const;
 export type EvidenceSourceKind = (typeof EVIDENCE_SOURCE_KINDS)[number];
 export type AssessmentDimension = (typeof ASSESSMENT_DIMENSIONS)[number];
@@ -647,7 +649,17 @@ export const itemComment = defineAction<ItemCommentInput, ItemCommentResult>({
   inputKeys: { id: true, bodyRichContent: true, correctsCommentId: true }, permission: 'platform:view',
   requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint],
 });
-export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, itemSetArchived, itemComment] as const;
+/** Files per `itemAttachFiles` call, the server's `KNOWLEDGE_ITEM_FILES_PER_ATTACH`. */
+export const ITEM_FILES_PER_ATTACH = 10;
+export type ItemAttachFilesInput = { id: string; attachmentIds: string[] };
+export type ItemAttachFilesResult = { id: string; count: number };
+/** Links the caller's data-file uploads to the Item (#3808 f): publish right, no version (an attach never conflicts with an open form). */
+export const itemAttachFiles = defineAction<ItemAttachFilesInput, ItemAttachFilesResult>({
+  id: 'logKnowledge.itemAttachFiles', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
+  inputKeys: { id: true, attachmentIds: true }, permission: ITEM_PUBLISH_PERMISSION,
+  requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint],
+});
+export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, itemSetArchived, itemComment, itemAttachFiles] as const;
 
 // ---- catalog import staging (#1195 a/b, design v0.6 §6.2) -----------------------------------------------------
 // Specs only (no screen, no mock). A menu reaches the server only through `useMenuFetch` and menu actions, so the

@@ -1,4 +1,5 @@
 export { logKnowledgeContribution, type LogKnowledgeDeps } from './catalog-endpoints.js';
+export { knowledgeItemAttachmentParent } from './attachment-parent.js';
 export { toCodeKey } from './domain/code-key.js';
 export { LOG_KNOWLEDGE_ROUTE_PREFIX, importRoutes } from './import-routes.js';
 export { createApplyRunnerPool } from './import-admission.js';

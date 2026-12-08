@@ -5,6 +5,7 @@ Holds only business-system menu Consumer packages: `menus/<system>/<group>/` (tw
 ## Invariants
 
 - **MNU-01** · `menus/log-dev/log-knowledge/src/mock/itemActivity.ts` · Item comment mocks and server actions return the same normalized document, plain text and field errors for the same document input; the server's secret rule (`secret_detected`) is server-only and tested there · check: `pnpm --filter @ap/menu-log-knowledge exec vitest run src/mock/itemActions.test.ts && pnpm --filter @ap/platform-api test:integration src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts`
+  - The Item attach mock (`itemAttachFilesMock`, #3808 f) answers the server's codes for the same input: `id` `not_found`/`archived`, `attachmentIds` `required`/`too_many`/`duplicate`, and `attachmentIds.<i>: invalid` for a file the link refuses (not the caller's data-file upload, already linked, unknown); the upload ids are opaque, so the mock does not ask for a uuid · check: `pnpm --filter @ap/menu-log-knowledge exec vitest run src/mock/__tests__/item-attach-files.test.ts && pnpm --filter @ap/platform-api test:integration src/modules/log-knowledge/__tests__/item-attachments.integration.test.ts`
 
 ## Rules
 

@@ -66,5 +66,5 @@ export const instantText = (iso: string, timeZone?: string): string => formatLis
 export type { ItemTypeCode, ProcessingState, PublicationState, VerificationState };
 
 /** Korean label of an evidence source kind; an unknown kind shows as sent. */
-export const EVIDENCE_KIND_LABEL: Record<EvidenceSourceKind, Text> = { log_file: itemMessages.logFile, spec: modelsMessages.spec, image: itemMessages.image, validation_run: itemMessages.validationRun, other: itemMessages.other };
+export const EVIDENCE_KIND_LABEL: Record<EvidenceSourceKind, Text> = { log_file: itemMessages.logFile, spec: modelsMessages.spec, image: itemMessages.image, validation_run: itemMessages.validationRun, other: itemMessages.other, attachment: itemMessages.attachmentEvidence };
 export const evidenceKindLabel = (kind: string, lang: Lang = 'ko'): string => (EVIDENCE_KIND_LABEL as Record<string, Text>)[kind]?.[lang] ?? kind;

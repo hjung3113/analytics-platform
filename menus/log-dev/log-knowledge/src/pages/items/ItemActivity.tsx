@@ -1,6 +1,6 @@
 import { itemBadgeMessages, itemMessages } from '../../messages';
 import { useState, type ReactNode } from 'react';
-import { ArrowRight, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
+import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
 import { ActivityStream, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
 import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
@@ -11,11 +11,11 @@ import {
 } from '../../endpoints';
 import { stateLabel } from './itemModel';
 
-/** The filters this screen offers. `attachment` is a server category, but files arrive in a later PR: no 첨부 filter until then. */
+/** The filters this screen offers. Attachment entries show under 전체; the 첨부 filter comes with the screen that attaches files (#3808 f2), so it is never an always-empty control. */
 const CATEGORIES = ['all', 'comment', 'history'] as const;
 type Category = (typeof CATEGORIES)[number];
 const CATEGORY_LABEL: Record<Category, Text> = { all: itemMessages.activityAll, comment: itemMessages.activityComment, history: itemMessages.activityHistory };
-const ICON = { comment: MessageSquare, assessment: History, revision: GitCommitHorizontal } as const;
+const ICON = { comment: MessageSquare, assessment: History, revision: GitCommitHorizontal, attachment: File } as const;
 /**
  * One activity read as the SDK walk reads it. The last answer stays while the read runs again (a re-read after a write keeps
  * the rows on screen); a new answer starts the walk again from the first page, so no row between two answers goes missing.
@@ -53,6 +53,7 @@ function EntryContent({ entry }: { entry: ItemActivityEntry }) {
       <p className="whitespace-pre-wrap break-words">{entry.rationale}</p>
     </>;
     case 'revision': return <p className="t-mono">r{entry.revisionNo}</p>;
+    case 'attachment': return <p className="break-words">{entry.fileName}</p>;
   }
 }
 
@@ -61,6 +62,7 @@ function entryTitle(entry: ItemActivityEntry): Text {
     case 'comment': return itemMessages.commentEntry;
     case 'assessment': return itemMessages.assessmentEntry(itemBadgeMessages.axis[entry.axis]);
     case 'revision': return itemMessages.revisionEntry;
+    case 'attachment': return itemMessages.attachmentEntry;
   }
 }
 

@@ -1,6 +1,7 @@
 // Read of the attachments linked to one non-VOC parent (#1451). The owning module has already judged that the actor
 // may read the parent; this only lists, scoped to the workspace by the storage-key prefix (the table has no
-// workspace_id column) and to active rows. No storage key is returned.
+// workspace_id column) and to active rows unless `includeArchived` (a reader that must show a cited file as gone). No
+// storage key is returned.
 
 import { sql } from 'drizzle-orm';
 
@@ -18,11 +19,13 @@ export interface ParentAttachmentRow {
   linkedAt: string;
   sha256: string | null;
   intakeProfile: UploadIntakeProfile;
+  /** Always `false` without `includeArchived`. */
+  archived: boolean;
 }
 
 export async function listAttachmentsByParent(
   db: Db | Tx,
-  input: { workspaceId: string; parentKind: Exclude<AttachmentParentKind, 'voc'>; parentId: string },
+  input: { workspaceId: string; parentKind: Exclude<AttachmentParentKind, 'voc'>; parentId: string; includeArchived?: boolean },
 ): Promise<ParentAttachmentRow[]> {
   const res = await db.execute<{
     id: string;
@@ -33,12 +36,14 @@ export async function listAttachmentsByParent(
     linked_at: Date | string;
     sha256: string | null;
     intake_profile: UploadIntakeProfile;
+    archived: boolean;
   }>(sql`
-    select id, name, size_bytes, mime_type, uploaded_by_actor_id, linked_at, sha256, intake_profile
+    select id, name, size_bytes, mime_type, uploaded_by_actor_id, linked_at, sha256, intake_profile,
+           archived_at is not null as archived
       from voc.voc_attachments
      where parent_kind = ${input.parentKind}
        and parent_id = ${input.parentId}
-       and archived_at is null
+       ${input.includeArchived ? sql`` : sql`and archived_at is null`}
        and storage_key like ${`${input.workspaceId}/%`}
      order by linked_at asc, id asc
   `);
@@ -51,5 +56,6 @@ export async function listAttachmentsByParent(
     linkedAt: (r.linked_at instanceof Date ? r.linked_at : new Date(r.linked_at)).toISOString(),
     sha256: r.sha256,
     intakeProfile: r.intake_profile,
+    archived: r.archived,
   }));
 }

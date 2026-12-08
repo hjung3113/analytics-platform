@@ -2,6 +2,7 @@ import { COMMENT_BODY_MAX } from '@ap/contract-schemas/rich-content';
 import { describe, expect, it } from 'vitest';
 import {
   KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS,
+  KNOWLEDGE_ITEM_FILES_PER_ATTACH,
 } from '@ap/feature-shared';
 
 import {
@@ -13,6 +14,7 @@ import {
   ITEM_ACTIVITY_KINDS_BY_CATEGORY,
   ITEM_ACTIVITY_LIMITS,
   ITEM_COMMENT_BODY_MAX,
+  ITEM_FILES_PER_ATTACH,
   ITEM_PUBLISH_PERMISSION,
   SPEC_FIELD_TYPES as MENU_SPEC_FIELD_TYPES,
   SPEC_PUBLISH_PERMISSION,
@@ -193,6 +195,7 @@ describe('log knowledge item reads vs the server', () => {
     expect(ITEM_ACTIVITY_CATEGORIES).toEqual(KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES);
     expect(ITEM_ACTIVITY_KINDS_BY_CATEGORY).toEqual(KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY);
     expect(ITEM_ACTIVITY_LIMITS).toEqual(KNOWLEDGE_ITEM_ACTIVITY_LIMITS);
+    expect(ITEM_FILES_PER_ATTACH).toBe(KNOWLEDGE_ITEM_FILES_PER_ATTACH);
     expect(ITEM_COMMENT_BODY_MAX).toEqual(COMMENT_BODY_MAX);
   });
 
@@ -260,8 +263,8 @@ describe('log knowledge item writes vs the server', () => {
     expect(ITEM_PUBLISH_PERMISSION).toBe(ITEM_MENU_PERMISSION);
   });
 
-  it('declares the same six writes on the same menu in the same order', () => {
-    expect(serverItemActions).toHaveLength(6);
+  it('declares the same seven writes on the same menu in the same order', () => {
+    expect(serverItemActions).toHaveLength(7);
     expect(itemActionSpecs.map((s) => s.id)).toEqual(serverItemActions.map((a) => a.spec.id));
     itemActionSpecs.forEach((menu, i) => {
       const spec = serverItemActions[i]?.spec;
@@ -279,6 +282,7 @@ describe('log knowledge item writes vs the server', () => {
     const activityId = 'logKnowledge.itemActivity';
     const narrowerInvalidations: Record<string, readonly string[]> = {
       'logKnowledge.itemComment': [activityId],
+      'logKnowledge.itemAttachFiles': [activityId],
       'logKnowledge.itemSetArchived': itemReadIds.filter((id) => id !== activityId),
     };
     for (const menu of itemActionSpecs) {

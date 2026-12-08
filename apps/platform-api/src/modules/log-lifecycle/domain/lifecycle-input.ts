@@ -4,7 +4,7 @@
 // `too_long`, `malformed`; plus `reason: required` when a cancel has no reason.
 
 import { z } from 'zod';
-import { attachmentIdList } from './attachment-ids.js';
+import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 
 import { clearableText, requiredText, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
