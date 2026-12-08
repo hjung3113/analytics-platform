@@ -727,6 +727,7 @@ export const COMPONENTS_MESSAGES = {
   tableFilterPageNames: { ko: '현재 페이지의 이름', en: 'Names on this page' },
   tableFilterSearchValues: { ko: '값 검색', en: 'Search values' },
   tableFilterNoMatchingValues: { ko: '일치하는 값이 없습니다', en: 'No matching values' },
+  tableFilterOptionsForbidden: { ko: '{label} 목록을 볼 권한이 없습니다', en: 'You do not have access to the {label} list' },
   tableFilterOperator: { ko: '연산자', en: 'Operator' },
   tableFilterClearOne: { ko: '{label} 필터 지우기', en: 'Clear {label} filter' },
   tableFilterGroupPinned: { ko: '고정', en: 'Pinned' },

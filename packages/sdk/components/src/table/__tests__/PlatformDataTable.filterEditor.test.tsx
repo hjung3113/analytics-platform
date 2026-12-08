@@ -697,6 +697,27 @@ describe('filter option answers', () => {
     expect.soft(screen.queryByRole('button', { name: '상태 · 권한 없음' })).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '상태 필터' }));
     const dialog = await screen.findByRole('dialog', { name: '상태' });
-    expect(within(dialog).getByText('이 Scope에 접근 권한이 없습니다')).toBeTruthy();
+    // The reader still sees the table: the refusal names the list, not the Scope, and the menu has no 지우기/적용 footer.
+    expect(within(dialog).getByText('상태 목록을 볼 권한이 없습니다')).toBeTruthy();
+    expect(within(dialog).queryByText('이 Scope에 접근 권한이 없습니다')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '적용' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '지우기' })).toBeNull();
+  });
+
+  it('names a refused options list in a pinned field editor without a footer; an active condition still clears from its chip', async () => {
+    const declared = { ...field, optionsAnswer: answer('forbidden') };
+    const active: ColumnFilter = { id: 'kind', op: 'in', value: ['active'] };
+    const onChange = vi.fn();
+    const { container } = render(<Harness filterFields={[declared]} loadPage={makeLoad()} urlState={{ page: null, sorting: [], filters: [active], onChange }} />);
+    await ready();
+    const chip = within(container.querySelector<HTMLElement>('[data-column-filter-chip="kind"]')!);
+    fireEvent.click(chip.getByRole('button', { name: /종류.*사용중/ }));
+    const editor = within(await screen.findByRole('dialog', { name: '종류' }));
+    expect(editor.getByText('종류 목록을 볼 권한이 없습니다')).toBeTruthy();
+    expect(editor.queryByRole('button', { name: '적용' })).toBeNull();
+    expect(editor.queryByRole('button', { name: '지우기' })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    fireEvent.click(chip.getByRole('button', { name: '종류 필터 지우기' }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ filters: [] }), 'user');
   });
 });

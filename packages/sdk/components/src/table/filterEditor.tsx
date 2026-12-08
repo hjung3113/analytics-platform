@@ -7,8 +7,9 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { betweenOrdered, FILTER_OPS_BY_KIND, type ColumnFilter, type ColumnFilterOp, type ColumnFilterSpec, type Text } from '@ap/contracts';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { Button, Checkbox, Input, Label, PopoverContent, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
+import { Ban } from 'lucide-react';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { OutcomeView } from '../StateView';
+import { OutcomeView, StateMessage } from '../StateView';
 import { addDays, inclusiveDay, type FilterLimit } from './columnFilters';
 import { FILTER_OP_LABELS } from './filterOps';
 import { unavailableOptions, type InstantEntry, type ResolvedFilterField } from './filterFields';
@@ -171,7 +172,12 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const word = (op: ColumnFilterOp) => FILTER_OP_LABELS[op][lang];
 
   let value: ReactNode = null;
-  if (unavailable) {
+  // A refused options read names the list it refused: the reader still sees the table, so a Scope-wide refusal would be wrong.
+  const optionsRefused = unavailable?.response.outcome === 'forbidden';
+  if (unavailable && optionsRefused) {
+    value = <StateMessage compact tone="warning" icon={<Ban className="size-4" aria-hidden />} title={m('tableFilterOptionsForbidden', { label: field.label })}
+      correlationId={unavailable.response.correlationId} foldTrace />;
+  } else if (unavailable) {
     value = <OutcomeView response={unavailable.response} onRetry={unavailable.retry} compact>{() => null}</OutcomeView>;
   } else if (hasValue) {
     if (spec.kind === 'text' && !choices) value = <Input data-editor-focus aria-label={m('tableFilterValue')} value={draft.a} onChange={e => patch({ a: e.target.value })} />;
@@ -247,10 +253,11 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
       {value}
       {issue && <p role="alert" data-filter-issue className="text-xs text-text-danger-label">{issue[lang]}</p>}
       {canEdit && refused && <p role="alert" className="text-xs text-text-danger-label">{LIMIT_TEXT[refused][lang]}</p>}
-      <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2">
+      {/* No options to pick when their read is refused: no 지우기/적용 footer (an active condition still clears from its chip). */}
+      {!optionsRefused && <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2">
         <Button type="button" variant="ghost" size="toolbar" onClick={() => onApply(null)}>{t('clear')}</Button>
         <Button type="submit" size="toolbar" disabled={!filter || issue !== null}>{t('apply')}</Button>
-      </div>
+      </div>}
   </form>;
 }
 
