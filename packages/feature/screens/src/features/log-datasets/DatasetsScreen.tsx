@@ -15,9 +15,9 @@ export function DatasetsScreen(props: ScreenProps & { renderList(parts: DatasetL
   const [status, setStatus] = useState('active');
   const [sort, setSort] = useState('updatedAt');
   const searchTerm = q.trim();
-  let emptyMessage: DatasetListParts['emptyMessage'];
-  if (!searchTerm && status === 'all') emptyMessage = { title: tx(m.noneRegisteredTitle), body: tx(m.noneRegisteredBody) };
-  if (!searchTerm && status === 'active') emptyMessage = { title: tx(m.noneActiveTitle), body: tx(m.noneActiveBody) };
+  let emptyCopy: Pick<DatasetListParts, 'emptyText' | 'emptyBody'> | undefined;
+  if (!searchTerm && status === 'all') emptyCopy = { emptyText: tx(m.noneRegisteredTitle), emptyBody: tx(m.noneRegisteredBody) };
+  if (!searchTerm && status === 'active') emptyCopy = { emptyText: tx(m.noneActiveTitle), emptyBody: tx(m.noneActiveBody) };
   const searchInput = <SearchInput className="min-w-0 flex-1" value={q} size="toolbar" onValueChange={v => setQ(v.slice(0, 200))} placeholder={tx(m.searchPlaceholder)} aria-label={tx(m.searchDatasets)} />;
   const choices = <>
     <Choice filter label={tx(m.stateFilter)} value={status} onChange={setStatus} options={[['active', tx(m.state.active)], ['archived', tx(m.state.archived)], ['all', tx(m.allStates)]]} />
@@ -31,7 +31,7 @@ export function DatasetsScreen(props: ScreenProps & { renderList(parts: DatasetL
   const anyModel = tx(m.anyModel);
   const list = props.renderList({
     title: tx(m.listTitle), search, pageControls, preferenceKey: 'log-datasets-list', fill: true,
-    ...(emptyMessage ? { emptyMessage } : {}),
+    ...emptyCopy,
     params: { q: searchTerm || null, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: status === 'all' ? [] : [{ id: 'status', op: 'in', value: [status] }] },
     rowAction: { label: r => tx(m.openName(r.name)), open: r => props.navigate(r.id) }, columns: [
     { id: 'name', header: tx(m.colName), size: 230, sortable: false, cell: r => <div className="flex min-w-0 items-center gap-2">{props.ui.cellLink({ datasetId: r.id, children: r.name })}{r.synthetic ? <StatusBadge tone="neutral">{tx(m.synthetic)}</StatusBadge> : null}</div>, exportValue: r => r.name },

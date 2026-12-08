@@ -11,7 +11,8 @@ export type Column<T> = { id: string; header: string; size?: number; cell(row: T
 export type TableParts<T extends { id: string }> = { title: string; rows: T[]; columns: Column<T>[]; pagination?: ReactNode; summary?: ReactNode; search?: ReactNode; pageControls?: ReactNode; loading?: boolean; /** Identity of the list read (search, filters, sort, page): a change drops rows of the previous read. */ filterKey?: string; rowAction?: { label(row: T): string; open(row: T): void }; fill?: boolean; preferenceKey: string };
 export type DatasetListParts = Omit<TableParts<Dataset>, 'rows' | 'pagination' | 'summary' | 'loading' | 'filterKey'> & {
   params: { q: string | null; sorting: { id: string; desc: boolean }[]; filters: { id: string; op: 'in'; value: string[] }[] };
-  emptyMessage?: { title: string; body?: string };
+  emptyText?: string;
+  emptyBody?: string;
 };
 export type DrawerParts = { title: ReactNode; body: ReactNode; footer?: ReactNode; requestClose(): void; returnFocusRef?: RefObject<HTMLElement | null> | undefined };
 /** `crumbs[].id` is a stable identity the host recognizes without reading display text (`datasets`: the list parent crumb, which the Registry already draws on hidden detail routes). */

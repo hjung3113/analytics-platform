@@ -27,10 +27,10 @@ const rows: ApiResponse<PageResult<Row>> = { outcome: 'ok', assessments: [], tru
 // Empty only while a filter is applied, like a server that matched nothing.
 const makeLoad = (whenUnfiltered: ApiResponse<PageResult<Row>>) => vi.fn(async (q: TableQuery, _s: AbortSignal) => (q.filters?.length ? empty : whenUnfiltered));
 
-function Harness({ loadPage, emptyAction, emptyMessage }: { loadPage: (q: TableQuery, s: AbortSignal) => Promise<ApiResponse<PageResult<Row>>>; emptyAction?: ReactNode; emptyMessage?: { title: string; body?: string } }) {
+function Harness({ loadPage, emptyAction, emptyText, emptyBody, pageSize = 25 }: { loadPage: (q: TableQuery, s: AbortSignal) => Promise<ApiResponse<PageResult<Row>>>; emptyAction?: ReactNode; emptyText?: string; emptyBody?: string; pageSize?: number }) {
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
-    <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={loadPage} emptyAction={emptyAction} emptyMessage={emptyMessage}
-      filterKey="f" preferenceKey="test-empty-default" pageSize={25} height={200} />
+    <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={loadPage} emptyAction={emptyAction} emptyText={emptyText} emptyBody={emptyBody}
+      filterKey="f" preferenceKey="test-empty-default" pageSize={pageSize} height={200} />
   </PlatformProvider></I18nProvider>;
 }
 async function applyText(value: string) {
@@ -58,23 +58,36 @@ describe('PlatformDataTable empty message (#3764)', () => {
   });
 
   it.each([undefined, message.body])('replaces the empty title and displays only the supplied body (%s)', async body => {
-    render(<Harness loadPage={makeLoad(empty)} emptyMessage={{ title: message.title, body }} emptyAction={<button type="button">메뉴 버튼</button>} />);
+    render(<Harness loadPage={makeLoad(empty)} emptyText={message.title} emptyBody={body} emptyAction={<button type="button">메뉴 버튼</button>} />);
     const title = await screen.findByText(message.title);
     expect(title.closest('[role="status"]')).toContainElement(screen.getByRole('button', { name: '메뉴 버튼' }));
     if (body) expect(screen.getByText(body)).toBeVisible();
     expect(screen.queryByText('조건에 맞는 결과가 없습니다')).toBeNull();
     expect(screen.queryByText('조회는 성공했고 결과가 0건입니다.')).toBeNull();
+    expect(screen.queryByRole('button', { name: '기술 정보' })).toBeNull();
   });
 
   it.each(['ok', 'error', 'forbidden'] as const)('keeps the usual loading and %s states', async outcome => {
     let resolve!: (response: ApiResponse<PageResult<Row>>) => void;
-    render(<Harness loadPage={() => new Promise(r => { resolve = r; })} emptyMessage={message} />);
+    render(<Harness loadPage={() => new Promise(r => { resolve = r; })} emptyText={message.title} emptyBody={message.body} />);
     expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
     expect(screen.queryByText(message.title)).toBeNull();
     resolve({ ...rows, outcome, data: outcome === 'ok' ? rows.data : null });
     await screen.findByText({ ok: 'n1', error: '데이터를 불러오지 못했습니다', forbidden: '이 Scope에 접근 권한이 없습니다' }[outcome]);
     expect(screen.queryByText(message.title)).toBeNull();
     expect(screen.queryByText(message.body)).toBeNull();
+  });
+
+  it('hides the declared guidance while refreshing a previously empty page', async () => {
+    const loadPage = vi.fn(async () => empty);
+    loadPage.mockImplementationOnce(async () => empty).mockImplementationOnce(() => new Promise(() => {}));
+    const props = { loadPage, emptyText: message.title, emptyBody: message.body };
+    const { rerender } = render(<Harness {...props} />);
+    await screen.findByText(message.title);
+
+    rerender(<Harness {...props} pageSize={50} />);
+    await screen.findByText('같은 조건으로 갱신 중');
+    expect(screen.queryAllByText(text => text === message.title || text === message.body)).toHaveLength(0);
   });
 });
 afterAll(() => { restoreGeometry(); });

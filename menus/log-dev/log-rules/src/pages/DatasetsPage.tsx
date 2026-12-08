@@ -1,6 +1,6 @@
 import { ExternalLink } from 'lucide-react';
 import { useCallback } from 'react';
-import { AuditTimeline, DataTrustIndicator, DetailDrawer, PlatformDataTable, PlatformPage, RowAction, type TableEmptyMessage, type TableLoadPage } from '@ap/components';
+import { AuditTimeline, DataTrustIndicator, DetailDrawer, PlatformDataTable, PlatformPage, RowAction, type TableLoadPage } from '@ap/components';
 import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useTimeNotation, type PageProps } from '@ap/kernel';
 import { isAnswered, type ApiResponse, type AuditEvent, type PageResult } from '@ap/contracts';
 import { rulesMessages } from '../messages';
@@ -23,11 +23,11 @@ function useAction(name: string): Action {
 }
 const api: DatasetApi = { useRead, useAction };
 type TableSource<T> = { rows: T[]; loading?: boolean; loadPage?: never } | { loadPage: TableLoadPage<T>; rows?: never; loading?: never };
-type DatasetTableProps<T extends { id: string }> = Omit<TableParts<T>, 'rows' | 'loading'> & TableSource<T> & { emptyMessage?: TableEmptyMessage };
-function Table<T extends { id: string }>({ rows, title, columns, pagination, preferenceKey, fill, summary, search, pageControls, rowAction, loading, filterKey, loadPage, emptyMessage }: DatasetTableProps<T>) {
+type DatasetTableProps<T extends { id: string }> = Omit<TableParts<T>, 'rows' | 'loading'> & TableSource<T> & Pick<DatasetListParts, 'emptyText' | 'emptyBody'>;
+function Table<T extends { id: string }>({ rows, title, columns, pagination, preferenceKey, fill, summary, search, pageControls, rowAction, loading, filterKey, loadPage, emptyText, emptyBody }: DatasetTableProps<T>) {
   const { lang } = useI18n();
   const source = loadPage ? { loadPage, pageSize: 25, refreshOn: [datasetEndpoints.datasets] } : { rows, rowsLoading: loading };
-  return <div className={fill ? 'flex min-h-0 min-w-0 flex-1 flex-col [&_[data-table-search]]:max-w-none' : 'grid min-w-0 grid-cols-1'}><PlatformDataTable {...source} title={title} ariaLabel={title} getRowId={r => r.id} columns={columns} filterKey={filterKey} preferenceKey={preferenceKey} fill={fill} search={search} pageControls={pageControls} rowAction={rowAction ? (r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={rowAction.label(r)} text={m.open[lang]} onClick={() => rowAction.open(r)} /> : undefined} externalPagination={pagination ? { summary, controls: pagination } : undefined} emptyMessage={emptyMessage} /></div>;
+  return <div className={fill ? 'flex min-h-0 min-w-0 flex-1 flex-col [&_[data-table-search]]:max-w-none' : 'grid min-w-0 grid-cols-1'}><PlatformDataTable {...source} title={title} ariaLabel={title} getRowId={r => r.id} columns={columns} filterKey={filterKey} preferenceKey={preferenceKey} fill={fill} search={search} pageControls={pageControls} rowAction={rowAction ? (r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={rowAction.label(r)} text={m.open[lang]} onClick={() => rowAction.open(r)} /> : undefined} externalPagination={pagination ? { summary, controls: pagination } : undefined} emptyText={emptyText} emptyBody={emptyBody} /></div>;
 }
 function DatasetListTable({ params, ...parts }: DatasetListParts) {
   const { fetch } = useMenuFetch(datasetEndpoints.datasets);

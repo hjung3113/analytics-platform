@@ -43,7 +43,7 @@ function props(data: Record<string, unknown> = {}, result?: WriteResult) {
   const api: DatasetApi = { useRead: <T,>(name: string, _params: Params, enabled = true) => ({ status: enabled && data[name] ? 'done' : 'loading', data: (enabled ? data[name] : null) as T | null, completedAt: Date.parse(AT), retry: vi.fn() }), useAction: () => ({ pending: false, run: runAction }) };
   const renderList = (parts: DatasetListParts) => {
     const page = data.datasets as Page<Dataset> | undefined;
-    return <>{ui.table({ ...parts, rows: page?.rows ?? [], loading: !page })}{page?.total === 0 && parts.emptyMessage && <div role="status">{parts.emptyMessage.title}<p>{parts.emptyMessage.body}</p></div>}</>;
+    return <>{ui.table({ ...parts, rows: page?.rows ?? [], loading: !page })}{page?.total === 0 && parts.emptyText && <div role="status">{parts.emptyText}{parts.emptyBody && <p>{parts.emptyBody}</p>}</div>}</>;
   };
   return { api, ui, renderList, actorId: 'me', canManage: true, canApprove: true, canRun: true, navigate: vi.fn() } satisfies ScreenProps & { renderList: typeof renderList };
 }
