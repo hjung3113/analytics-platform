@@ -25,5 +25,5 @@ Under `### 기본값`: chart Top N and «기타» (chart §16), export bundle (t
 
 - Every Q is answered by a panel, or the spec says why not.
 - Panels reading the same endpoint with the same grain share `queryInputs` (same-population rule, design doc §5).
-- Close `## P.` before stage 4. When existing SDK pieces cover every panel, write `해당 없음: <reason>` under it. For each «새 부품» shortage, record either the approved workaround as a `P` decision or `- 열린 결정: <question and decision owner>`; an open decision keeps the menu at P.
+- Close `## P.` before stage 4. When existing SDK pieces cover every panel, write `해당 없음: <reason>` under it. For each «새 부품» shortage, run [`menu-panel`](../../menu-panel/SKILL.md); it records the result as a `P` decision, or `- 열린 결정: <question and decision owner>` while the owner gate is open (an open decision keeps the menu at P).
 - `pnpm -s menu:status <spec>`: go on to stage 4 only when it names stage 4 as next.

@@ -51,7 +51,8 @@ context received, gesture) and questions per depth; chart type; lending (accepts
 
 ## P. 패널 만들기
 
-<!-- P: per shortage from §3: SDK (no domain knowledge) or menu-local; new piece or an option on an existing one; declaration API;
+<!-- P: build each shortage with the menu-panel skill (.agents/skills/menu-panel/); a shortage found at stage 4–7 lands here too.
+Per shortage from §3: SDK (no domain knowledge) or menu-local; new piece or an option on an existing one; declaration API;
 owner gate when it is a new exported visual component; how to revert. Record each approved workaround as a P decision.
 Use «- 열린 결정: <question and decision owner>» for each unresolved shortage, or «해당 없음: <reason>» when existing SDK pieces suffice. -->
 
