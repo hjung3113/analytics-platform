@@ -9,10 +9,8 @@ export const MESSAGES = {
   series: { ko: 'Wafer 실행', en: 'Wafer runs' },
   unit: { ko: '건', en: 'runs' },
   description: { ko: '기간 안에 시작해 완료된 Wafer 실행 수입니다. 값이 없는 설비는 수집이 없었습니다(미측정). 합성 데이터입니다.', en: 'Completed Wafer runs started in the period. A bar without a value had no collection (unmeasured). Synthetic data.' },
-  shareCaption: { ko: '{equipment}의 Module별 비율', en: 'Module shares of {equipment}' },
-  moduleColumn: { ko: 'Module', en: 'Module' },
-  runsColumn: { ko: '건수', en: 'Runs' },
-  shareColumn: { ko: '비율', en: 'Share' },
+  runsAndShare: { ko: '건수 · 비율', en: 'Runs · Share' },
   unmeasured: { ko: '미측정', en: 'Unmeasured' },
+  allUnmeasured: { ko: '모든 행이 미측정입니다. 이 기간에 수집된 실행이 없습니다.', en: 'Every row is unmeasured: no runs were collected in this period.' },
   zeroTotalShare: { ko: '전체 0건', en: 'Zero total' },
 } satisfies Record<string, Text>;

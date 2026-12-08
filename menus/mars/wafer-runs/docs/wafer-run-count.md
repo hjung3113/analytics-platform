@@ -113,24 +113,32 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 - **P7** Q3의 Module 비율은 깊이 2에서 막대 아래 작은 읽기 전용 표(`@ap/ui` `Table`: Module, 건수, 비율)로 보인다. 막대 값 라벨에 두 번째 값을 싣는 부품이 없어 우회한 것이다(§P).
   - 이유: 비율은 행 6개 이하의 완전 제공 값이라 Static Table 범위다.
   - 제안: menu-dev walk (agent as developer)
+  - superseded by P13 — 막대 끝에 건수와 비율을 함께 표시할 수 있다.
 - **P8** 드릴 계층은 두 깊이다: 깊이 1은 설비 목록, 깊이 2는 고른 설비의 Module 목록이다. 아래로 넘기는 키는 설비 하나(page 키 `drillEquipment`, 드릴 단계 하나)이고 깊이 2 조회의 입력이다. 두 깊이는 같은 적용 Context를 받는다. 올라가면 `drillEquipment`를 지우고, 전역 Context를 바꾸면 그 키를 지운다(`contextResetKeys`).
   - 이유: 정비는 설비 → Module 순으로 좁힌다(Q2 → Q3).
   - 제안: menu-dev walk (agent as developer)
 - **P9** 드릴 제스처는 막대 더블클릭(키보드 Enter)이고 클릭은 선택만 한다. 깊이 2의 Module 막대는 드릴하지 않는다(가장 아래 단계).
   - 이유: 차트 계약의 드릴 안내와 HW Time과 같은 손동작이다.
   - 제안: menu-dev walk (agent as developer)
-- **P10** 패널 선언: 깊이 1 막대는 조회 입력 = 적용 Context, grain `equipment`, 출력 = 고른 설비 하나(드릴 키 `drillEquipment`). 깊이 2 막대와 표는 조회 입력 = 적용 Context + `drillEquipment`, grain `module`, 출력 없음. 둘 다 늘 쓸 수 있다(`availability` 조건 없음). 화면이 `PanelWorkspace`가 아니라 `DrillLayout`이라 `panels.ts` 선언은 두지 않는다.
+- **P10** 패널 선언: 깊이 1 막대는 조회 입력 = 적용 Context, grain `equipment`, 출력 = 고른 설비 하나(드릴 키 `drillEquipment`). 깊이 2 막대는 조회 입력 = 적용 Context + `drillEquipment`, grain `module`, 출력 없음. 둘 다 늘 쓸 수 있다(`availability` 조건 없음). 화면이 `PanelWorkspace`가 아니라 `DrillLayout`이라 `panels.ts` 선언은 두지 않는다.
   - 이유: 선택이 다음 분석(다음 깊이)의 입력이 되는 곳은 설비 막대 하나다.
   - 제안: menu-dev walk (agent as developer)
 - **P11** 빌려주기와 «종류로 만들기»(`chartFields`)는 해당 없음이다.
   - 이유: 견본 메뉴이고 다른 메뉴가 이 패널을 빌릴 요구가 없다.
   - 제안: menu-dev walk (agent as developer)
+- **P13** Q3의 비율은 깊이 2 Module 막대의 행 라벨에 «건수 · 비율»로 표시한다. 미측정과 전체 0건은 D10의 문구를 쓴다.
+  - 이유: 막대 길이와 같은 줄에서 그 Module의 건수와 설비 전체 대비 비율을 읽을 수 있다.
+  - 제안: menu-panel walk (agent as developer); 팀장 승인 2026-12-08
 
 ## P. 패널 만들기
 
 - **P12** 부족분: 가로 막대 값 라벨이 값 하나(`valueFormat(v)`)만 받아 «건수 · 비율»을 한 막대에 싣지 못한다. 견본은 기존 `Table`로 우회하고(P7) SDK 부품을 만들지 않는다. 만든다면 도메인 지식 없는 SDK 옵션(예: 지점별 보조 라벨)이고 기본 동작은 그대로다.
   - 이유: 우회가 Q3에 답하고, 부품을 만드는 결정은 #3771(패널 만들기 P)과 팀장 몫이다.
   - 제안: menu-dev walk (agent as developer)
+  - superseded by P14 — 범용 행 라벨 옵션으로 부족분을 해결했다.
+- **P14** SDK · `AnalysisChartFrame` 선택 옵션 · `horizontal.rowLabels?: { name: string; text: (category: string) => string | undefined }` · A·B 해당 없음: 기본값을 바꾸지 않는 선택 옵션 · 되돌리기: 견본의 선언과 SDK 옵션을 함께 걷고 P7의 표를 되살린다. 저장 상태나 URL은 이 옵션에 의존하지 않는다.
+  - 제안: menu-panel walk (agent as developer); 팀장 승인 2026-12-08
+  - 이유: 막대 끝 공간과 툴팁·접근 가능한 표·CSV는 Frame이 맡고 메뉴는 범주별 글과 열 이름을 선언한다.
 
 ## 4. 화면 구조
 
@@ -140,7 +148,7 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 - **S2** Page Archetype은 Analysis Workspace(`pageType: 'analysis'`)다.
   - 이유: 조건을 적용해 조회하고 좁혀 들어가는 분석 화면이다.
   - 제안: menu-dev walk (agent as developer)
-- **S3** 깊이를 넘어 배치 하나를 쓴다: 경로 바와 막대 자리는 같고 내용만 바뀐다. 깊이 2에서 비율 표가 막대 아래 붙는다. 후보 화면: `04-screen.html`(선택 `one`).
+- **S3** 깊이를 넘어 배치 하나를 쓴다: 경로 바와 막대 자리는 같고 내용만 바뀐다. 후보 화면: `04-screen.html`(선택 `one`, 깊이 2 행 라벨은 P13).
   - 이유: `DrillLayout`이 깊이마다 본문만 바꾸므로 다시 마운트되는 것은 본문뿐이고, 남길 선택·크기 상태가 없다.
   - 제안: menu-dev walk (agent as developer)
 
@@ -152,7 +160,7 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 
 ### 깊이 2 — Module
 
-- **S5** 본문은 «<설비> · Module별 Wafer 실행 건수» 가로 막대와 그 아래 비율 표(둘 다 12열)다. 적용 Context와 기간은 깊이 1과 같고, 바뀌는 것은 설비 값과 본문뿐이다.
+- **S5** 본문은 «<설비> · Module별 Wafer 실행 건수» 가로 막대(12열 전체)다. 건수와 비율은 P13에 따라 같은 막대에 표시한다. 적용 Context와 기간은 깊이 1과 같고, 바뀌는 것은 설비 값과 본문뿐이다.
   - 이유: Q3에 답하고, 같은 기간·대상에서 좁힌 것임을 경로 바가 보인다.
   - 제안: menu-dev walk (agent as developer)
 
