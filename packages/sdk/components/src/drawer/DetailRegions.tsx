@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import { followScrollOffset, useVisibleAreaHeight } from '../visibleArea';
+import { followScrollOffset, scrollContainerOf, useVisibleAreaHeight } from '../visibleArea';
 
 /** Menus declare content; the SDK owns its width-dependent placement. */
 export interface DetailDrawerRegions {
@@ -41,19 +41,20 @@ export function useDetailReading(): boolean {
  * The regions to keep behind a reading pass: those last drawn outside one, while a pass runs; `null` outside a pass and in a pass that
  * started before any answer. State rather than a ref, because the render that starts the pass reads it.
  */
-function useHeldRegions(regions: DetailDrawerRegions): DetailDrawerRegions | null {
+function useHeldRegions<R extends Pick<DetailDrawerRegions, 'reading'>>(regions: R): R | null {
   const reading = regions.reading === true;
-  const [drawn, setDrawn] = useState<DetailDrawerRegions | null>(reading ? null : regions);
+  const [drawn, setDrawn] = useState<R | null>(reading ? null : regions);
   if (!reading && drawn !== regions) setDrawn(regions);
   return reading ? drawn : null;
 }
 
 /**
  * The page form flows in a page body: the page scrolls body and activity under its sticky head, and the properties column sticks below that
- * chrome. A page has no scroll root of its own to hand a section navigation, so it takes no `navigation`. The drawer form (`DrawerRegions`)
- * stays internal: it needs the `detail-panel` container and bounded height only `DetailDrawer` provides.
+ * chrome. A page has no scroll root of its own to hand a section navigation, so it takes no `navigation`. `reading` works as in the drawer,
+ * with the page's scroll container as the body and activity scroll. The drawer form (`DrawerRegions`) stays internal: it needs the
+ * `detail-panel` container and bounded height only `DetailDrawer` provides.
  */
-type DetailRegionsProps = { regions: Omit<DetailDrawerRegions, 'navigation' | 'reading'> & { navigation?: never; reading?: never } };
+type DetailRegionsProps = { regions: Omit<DetailDrawerRegions, 'navigation'> & { navigation?: never } };
 
 type RegionClasses = { grid: string; body: string; properties: string; activity: string };
 
@@ -87,9 +88,13 @@ export function DetailRegions({ regions }: DetailRegionsProps) {
   const root = useRef<HTMLDivElement>(null);
   const visible = useVisibleAreaHeight(root, declared(regions.properties));
   return <div ref={root} className="@container/detail-panel">
-    <RegionGrid regions={regions} classes={REGION_CLASSES.page} propertiesHeight={visible} />
+    <ReadingScrollKeeper regionsRoot={root} mainOf={scrollContainerOf} reading={regions.reading === true} />
+    <HeldRegions regions={regions} classes={REGION_CLASSES.page} propertiesHeight={visible} />
   </div>;
 }
+
+/** The drawer's main scroll is the root that holds its regions. */
+const ownScroll = (regionsRoot: HTMLElement) => regionsRoot;
 
 /**
  * The main scrollport carries the left track; the properties track sticks inside it and scrolls independently. Size containment supplies its
@@ -98,19 +103,14 @@ export function DetailRegions({ regions }: DetailRegionsProps) {
 export function DrawerRegions({ regions }: { regions: DetailDrawerRegions }) {
   const { t } = useI18n();
   const scrollRoot = useRef<HTMLDivElement | null>(null);
-  const held = useHeldRegions(regions);
   // No token covers size containment or a 100cqh cap: properties use this scrollport's height, not the viewport's.
   return <>
     {regions.navigation && <DeclaredNavigation render={regions.navigation} scrollRoot={scrollRoot} />}
     <div className="min-h-0 flex-1 [container-type:size]">
     <div ref={scrollRoot} role="region" aria-label={t('detailBodyActivity')} tabIndex={0} data-detail-main-scroll
       className="h-full scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0">
-      <ReadingScrollKeeper scrollRoot={scrollRoot} reading={regions.reading === true} />
-      {/* The stand-in in front of the kept regions. The kept grid holds one place in both states, so it never remounts. */}
-      {held && <RegionGrid regions={regions} classes={REGION_CLASSES.drawer} />}
-      <DetailReadingContext.Provider value={held !== null}>
-        <RegionGrid regions={held ?? regions} classes={REGION_CLASSES.drawer} held={held !== null} />
-      </DetailReadingContext.Provider>
+      <ReadingScrollKeeper regionsRoot={scrollRoot} mainOf={ownScroll} reading={regions.reading === true} />
+      <HeldRegions regions={regions} classes={REGION_CLASSES.drawer} />
     </div>
     </div>
   </>;
@@ -129,13 +129,14 @@ const FOLLOW_MS = 1000;
  */
 type Phase = { kind: 'tracking' } | { kind: 'holding' } | { kind: 'restoring'; following: ReadonlyMap<Area, () => void>; stop: () => void };
 
-const propertiesOf = (root: HTMLElement) => root.querySelector<HTMLElement>(':scope > [data-detail-regions] > [data-detail-region="properties"]');
-const areaOf = (root: HTMLElement, area: Area) => (area === 'main' ? root : propertiesOf(root));
+type MainOf = (regionsRoot: HTMLElement) => HTMLElement | null;
+const propertiesOf = (regionsRoot: HTMLElement) => regionsRoot.querySelector<HTMLElement>(':scope > [data-detail-regions] > [data-detail-region="properties"]');
+const areaOf = (regionsRoot: HTMLElement, area: Area, mainOf: MainOf) => (area === 'main' ? mainOf(regionsRoot) : propertiesOf(regionsRoot));
 /** At two columns the properties column scrolls on its own; at one column it is part of the main scroll. */
 const scrollsOnItsOwn = (element: HTMLElement) => /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
 
 /**
- * Keeps the reader's place through a `reading` pass of the drawer regions. Rendered before the grid inside the scroll root, so its layout
+ * Keeps the reader's place through a `reading` pass of the detail regions (both forms). Rendered before the grids, so its layout
  * effect puts the place back before the content's own layout effects run: a control the content focuses on arrival then scrolls from the
  * restored place. Offsets are recorded from scroll events, because by the time the stand-in has committed the browser has already clamped them.
  *
@@ -144,27 +145,35 @@ const scrollsOnItsOwn = (element: HTMLElement) => /(auto|scroll|overlay)/.test(g
  * in it, or on a focus that the content moves into it (the content has chosen what to show there): a focus in the properties column at two
  * columns leaves the main scroll following.
  */
-function ReadingScrollKeeper({ scrollRoot, reading }: { scrollRoot: RefObject<HTMLElement | null>; reading: boolean }) {
+function ReadingScrollKeeper({ regionsRoot, mainOf, reading }: {
+  /** The element whose grids hold the regions: the drawer's scroll root, or the page form's container. */
+  regionsRoot: RefObject<HTMLElement | null>;
+  /** The body and activity scroll: the drawer's own scroll root, or the page's scroll container (`null` when only the window scrolls). */
+  mainOf: MainOf;
+  reading: boolean;
+}) {
   const place = useRef<Offsets>({ main: 0, properties: 0 });
   const phase = useRef<Phase>({ kind: 'tracking' });
   useEffect(() => {
-    // A passive effect: on mount the scroll root's ref is attached only after this component's layout effects.
-    const root = scrollRoot.current;
+    // A passive effect: on mount the regions root's ref is attached only after this component's layout effects.
+    const root = regionsRoot.current;
     if (!root) return;
+    // The main scroll holds the regions, so its capture phase also sees the properties column's own scroll.
+    const scroller = mainOf(root) ?? root;
     const record = () => {
       const current = phase.current;
       if (current.kind === 'holding') return;
       const next = { ...place.current };
-      for (const area of AREAS) if (current.kind !== 'restoring' || !current.following.has(area)) next[area] = areaOf(root, area)?.scrollTop ?? 0;
+      for (const area of AREAS) if (current.kind !== 'restoring' || !current.following.has(area)) next[area] = areaOf(root, area, mainOf)?.scrollTop ?? 0;
       place.current = next;
     };
-    // Scroll does not bubble; the capture phase also sees the properties column's own scroll.
-    root.addEventListener('scroll', record, { capture: true, passive: true });
+    // Scroll does not bubble: listen in the capture phase.
+    scroller.addEventListener('scroll', record, { capture: true, passive: true });
     return () => {
-      root.removeEventListener('scroll', record, { capture: true });
+      scroller.removeEventListener('scroll', record, { capture: true });
       if (phase.current.kind === 'restoring') phase.current.stop();
     };
-  }, [scrollRoot]);
+  }, [regionsRoot, mainOf]);
   useLayoutEffect(() => {
     const current = phase.current;
     if (reading) {
@@ -172,11 +181,11 @@ function ReadingScrollKeeper({ scrollRoot, reading }: { scrollRoot: RefObject<HT
       phase.current = { kind: 'holding' };
       return;
     }
-    const root = scrollRoot.current;
+    const root = regionsRoot.current;
     if (current.kind !== 'holding' || !root) return;
     const targets = new Map<Area, { element: HTMLElement; offset: number }>();
     for (const area of AREAS) {
-      const element = areaOf(root, area);
+      const element = areaOf(root, area, mainOf);
       const offset = place.current[area];
       if (element && offset > 0) targets.set(area, { element, offset });
     }
@@ -211,8 +220,22 @@ function ReadingScrollKeeper({ scrollRoot, reading }: { scrollRoot: RefObject<HT
       following.set(area, followScrollOffset(element, offset, { until: { ms: FOLLOW_MS }, onEnd: () => end(area) }));
     }
     if (following.size === 0) stop();
-  }, [reading, scrollRoot]);
+  }, [reading, regionsRoot, mainOf]);
   return null;
+}
+
+/**
+ * The declared regions, or during a reading pass the declared stand-in in front of the regions drawn before it, kept mounted (see
+ * `DetailDrawerRegions.reading`). The kept grid holds one place in both states, so it never remounts.
+ */
+function HeldRegions({ regions, classes, propertiesHeight }: { regions: Omit<DetailDrawerRegions, 'navigation'>; classes: RegionClasses; propertiesHeight?: number | null }) {
+  const held = useHeldRegions(regions);
+  return <>
+    {held && <RegionGrid regions={regions} classes={classes} propertiesHeight={propertiesHeight} />}
+    <DetailReadingContext.Provider value={held !== null}>
+      <RegionGrid regions={held ?? regions} classes={classes} propertiesHeight={propertiesHeight} held={held !== null} />
+    </DetailReadingContext.Provider>
+  </>;
 }
 
 /**
