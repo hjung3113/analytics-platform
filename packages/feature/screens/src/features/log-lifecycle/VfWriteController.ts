@@ -107,6 +107,15 @@ function withEntry<T>(map: ReadonlyMap<string, T>, itemId: string, value: T | nu
   return next;
 }
 
+export type VfWriteControllerOptions = {
+  api: LifecycleApi; target: VfTarget; sessionGeneration: string; workspaceId: string; epoch: number; onWithdraw(reason: 'hidden'): void;
+  /**
+   * What a saved decision leads to. `scan` (default): the Round panel's next-item scan. `settle`: the receipt only, for a host
+   * without the scanner (a queue drawer, #3809), so the state never waits for a scan that nothing runs.
+   */
+  afterSave?: 'scan' | 'settle';
+};
+
 /**
  * The one owner of a VF target's drafts, item writes, after-save scan state and follow-up writes (ADR-0181, K6, D1),
  * living in the Round workbench like the Gate write owner. One generation = session, Workspace, Round, request, attempt
@@ -115,9 +124,7 @@ function withEntry<T>(map: ReadonlyMap<string, T>, itemId: string, value: T | nu
  * Leaving the Round unmounts this owner, which ends its state by construction. Tab switches, the rule drawer and drawer
  * close/reopen keep the generation.
  */
-export function useVfWriteController({ api, target, sessionGeneration, workspaceId, epoch, onWithdraw }: {
-  api: LifecycleApi; target: VfTarget; sessionGeneration: string; workspaceId: string; epoch: number; onWithdraw(reason: 'hidden'): void;
-}) {
+export function useVfWriteController({ api, target, sessionGeneration, workspaceId, epoch, onWithdraw, afterSave = 'scan' }: VfWriteControllerOptions) {
   const key = JSON.stringify([sessionGeneration, workspaceId, target.roundId, target.requestId, target.attemptId, epoch]);
   const [slot, setSlot] = useState<{ key: string; actions: VfActions } | null>(null);
   const reportActions = useCallback((reported: VfActions) => setSlot({ key, actions: reported }), [key]);
@@ -144,16 +151,10 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     if (result.outcome === 'unknown') { update(forKey, old => ({ ...old, writes: withEntry(old.writes, itemId, { result, submitted }) })); return; }
     if (result.outcome === 'ok') {
       update(forKey, old => {
+        const saved = { ...old, drafts: withEntry(old.drafts, itemId, null), writes: withEntry(old.writes, itemId, null), observed: null, reads: old.reads + 1 };
+        if (afterSave === 'settle') return { ...saved, postSave: { kind: 'settled', itemId, completionValid: false, rescanTried: false } };
         const scanId = old.scanSeq + 1;
-        return {
-          ...old,
-          drafts: withEntry(old.drafts, itemId, null),
-          writes: withEntry(old.writes, itemId, null),
-          scanSeq: scanId,
-          postSave: { kind: 'scanning', fromItemId: itemId, scanId, rescanTried: false },
-          observed: null,
-          reads: old.reads + 1,
-        };
+        return { ...saved, scanSeq: scanId, postSave: { kind: 'scanning', fromItemId: itemId, scanId, rescanTried: false } };
       });
       return;
     }
@@ -244,14 +245,14 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
       // Every answer is kept, also while a scan runs; a scan's end is judged against it (F1).
       const old = !prior.postSave || prior.observed === pendingCount ? prior : { ...prior, observed: pendingCount };
       if (pendingCount <= 0 || old.postSave?.kind !== 'settled') return old;
-      if (inTab && !old.postSave.rescanTried) {
+      if (inTab && !old.postSave.rescanTried && afterSave === 'scan') {
         const scanId = old.scanSeq + 1;
         return { ...old, scanSeq: scanId, postSave: { kind: 'scanning', fromItemId: old.postSave.itemId, scanId, rescanTried: true } };
       }
       if (!old.postSave.completionValid) return old;
       return { ...old, postSave: { ...old.postSave, completionValid: false } };
     });
-  }, [key, update]);
+  }, [key, update, afterSave]);
 
   const scanFound = useCallback((scanId: number, nextItemId: string) => {
     update(key, old => old.postSave?.kind === 'scanning' && old.postSave.scanId === scanId
