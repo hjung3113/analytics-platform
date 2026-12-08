@@ -358,6 +358,61 @@ const unmeasuredSeries: ChartSeries[] = [
 ];
 const allEmptyLabel = '기간 안 수집 없음';
 
+it('shows an outline on the keyboard-focused point picker in forced colors', async () => {
+  const user = userEvent.setup();
+  mount();
+  const picker = screen.getByRole('combobox', { name: '차트 지점 선택' });
+  const previous = screen.getByRole('button', { name: '초기화' });
+  previous.focus();
+  for (let step = 0; step < 12 && document.activeElement !== picker; step++) await user.tab();
+  expect(picker).toHaveFocus();
+  expect(picker.parentElement).toHaveClass('forced-colors:has-focus-visible:outline-2');
+});
+
+it.each(['{Enter}', ' '])('hands focus to the empty plot notice after showing all series (%j)', async key => {
+  const user = userEvent.setup();
+  const view = mount({ allEmptyLabel, series: unmeasuredSeries });
+  await user.click(screen.getByRole('checkbox', { name: 'M1 (s)' }));
+  await user.click(screen.getByRole('checkbox', { name: 'M2 (s)' }));
+  screen.getByRole('button', { name: '모두 보이기' }).focus();
+  await user.keyboard(key);
+  expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
+  const emptyPlot = screen.getByRole('group', { name: allEmptyLabel });
+  expect(within(emptyPlot).getByRole('status')).toHaveTextContent(allEmptyLabel);
+  expect(emptyPlot).toHaveFocus();
+
+  view.update({ series });
+  expect(screen.getByRole('group', { name: '차트 지점' })).toHaveFocus();
+  view.update({ series: unmeasuredSeries });
+  expect(screen.getByRole('group', { name: allEmptyLabel })).toHaveFocus();
+});
+
+it('disables copy and print with a reason while keeping CSV available for an empty plot', async () => {
+  const user = userEvent.setup();
+  const notify = vi.fn();
+  const openPrintWindow = vi.spyOn(window, 'open').mockReturnValue(null);
+  const view = mount({ allEmptyLabel, imageCopy: true, imagePrint: true, exportActions: { exportAllowed: true, notify } });
+  await user.click(screen.getByRole('button', { name: '내보내기' }));
+  const copy = screen.getByRole('button', { name: '이미지 복사' });
+  const print = screen.getByRole('button', { name: '인쇄' });
+  copy.focus();
+  view.update({ series: unmeasuredSeries });
+  expect(copy).toHaveFocus();
+  for (const button of [copy, print]) {
+    expect.soft(button).toHaveAttribute('aria-disabled', 'true');
+    expect.soft(button).toHaveAccessibleDescription(allEmptyLabel);
+    await user.click(button);
+  }
+  expect(notify).not.toHaveBeenCalled();
+  expect(openPrintWindow).not.toHaveBeenCalled();
+  view.update({ series });
+  for (const button of [copy, print]) expect(button).not.toHaveAttribute('aria-disabled', 'true');
+  view.update({ series: unmeasuredSeries });
+  expect(screen.getByRole('button', { name: '내보내기 CSV' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+  expect(vi.mocked(downloadChartCsv).mock.calls.at(-1)?.[2]).toEqual([['PM1', '', ''], ['PM2', '', '']]);
+});
+
 it('keeps plotting all-empty rows by default and announces the opted-in empty state in either orientation', async () => {
   const view = mount({ series: unmeasuredSeries });
   await screen.findByRole('img');

@@ -99,7 +99,7 @@ export function FramePointTools({
 
   return <div className="flex flex-wrap items-center gap-1">
     {/* The native select contributes the width of its longest option. The overlay ellipsizes the closed value without clipping the native option text. */}
-    <div className="grid w-max min-w-0 max-w-72 grid-cols-[minmax(0,1fr)] rounded-md border border-border-control bg-surface-card text-xs has-focus-visible:ring-2 has-focus-visible:ring-focus-ring">
+    <div className="grid w-max min-w-0 max-w-72 grid-cols-[minmax(0,1fr)] rounded-md border border-border-control bg-surface-card text-xs has-focus-visible:ring-2 has-focus-visible:ring-focus-ring forced-colors:has-focus-visible:outline-2 forced-colors:has-focus-visible:outline-offset-2">
       <select aria-label={m('chartSelectPoint')} title={selectedLabel} value={selectedKey} disabled={brushMode || !points.length}
         className="peer col-start-1 row-start-1 min-w-0 appearance-none py-1 pl-2 pr-7 opacity-0" onChange={event => {
           const key = event.target.value;

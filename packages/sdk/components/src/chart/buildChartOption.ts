@@ -44,6 +44,9 @@ const PARTIAL_TOTAL_FONT_STYLE = 'italic';
 const PARTIAL_MARKER = 8;
 /** Upper bound of the category-label allowance in a `containLabel` horizontal grid. */
 const MAX_CATEGORY_ROOM = 160;
+const GRID_LEFT = 52;
+const GRID_RIGHT = 20;
+const AXIS_NAME_GAP = 15;
 /** Histogram numeric axis uses the same sparse tick budget as the frame. */
 export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey }: {
   spec: HistogramSpec; bins: HistogramBin[]; rows: ChartRow[]; countLabel: string; selectedKey?: string;
@@ -318,8 +321,12 @@ function lowerBound(values: readonly number[], target: number) {
   return low;
 }
 
-function timeAxisTicks(series: readonly ChartSeries[], zoom: readonly [number, number], width: number) {
-  const { step, boundaries, calendar } = timeBucketStep(series);
+// ECharts dataZoom rounds percent endpoints to the nearest ordinal index or millisecond.
+function zoomEndpoint(first: number, last: number, percent: number) {
+  return Number((first + (last - first) * (percent / 100)).toFixed(0));
+}
+
+function timeAxisTicks({ step, boundaries, calendar }: TimeBuckets, zoom: readonly [number, number], width: number) {
   if (!boundaries.length) return { axisLabel: { hideOverlap: true } };
   if (step === undefined) {
     const customValues = [boundaries[0]];
@@ -331,8 +338,8 @@ function timeAxisTicks(series: readonly ChartSeries[], zoom: readonly [number, n
   const minStep = span * (zoom[1] - zoom[0]) / 100 * MIN_TICK_PITCH / Math.max(width, 1);
   // Round the window as ECharts' dataZoom does (nearest millisecond, `toFixed(0)`), so the slice and the fallback test see exactly the
   // ticks the engine keeps: no edge bucket is dropped, and no clipped candidate suppresses the fallback.
-  const from = Number((first + span * (zoom[0] / 100)).toFixed(0));
-  const to = Number((first + span * (zoom[1] / 100)).toFixed(0));
+  const from = zoomEndpoint(first, lastAt(boundaries), zoom[0]);
+  const to = zoomEndpoint(first, lastAt(boundaries), zoom[1]);
   const visible = (values: readonly number[]) => values.slice(lowerBound(values, from), lowerBound(values, to + 1));
   let customValues: number[];
   let formatter = '{yyyy}-{MM}-{dd}';
@@ -434,7 +441,28 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     }))
     : labelWidth(`≥ ${formattedTotal(x, t)}`); // Keep the existing gutter when no unit suffix is drawn.
   const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => totalWidth(x, t))) + TOTAL_GAP + PARTIAL_MARKER : 0;
-  const rawGridRight = 20 + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
+  const timeBuckets = xType === 'time' ? timeBucketStep(i.displayed) : undefined;
+  const zoomedAxis = (!horizontal || i.rowPitch === undefined) && (i.zoom[0] !== 0 || i.zoom[1] !== 100);
+  const visibleCategories = zoomedAxis && xType === 'category' ? new Set(categories.slice(
+    zoomEndpoint(0, categories.length - 1, i.zoom[0]), zoomEndpoint(0, categories.length - 1, i.zoom[1]) + 1,
+  )) : undefined;
+  const timeBoundaries = timeBuckets?.boundaries;
+  const timeWindow = zoomedAxis && timeBoundaries?.length
+    ? i.zoom.map(percent => zoomEndpoint(itemAt(timeBoundaries, 0), lastAt(timeBoundaries), percent))
+    : undefined;
+  const inWindow = (x: string) => {
+    if (visibleCategories) return visibleCategories.has(x);
+    if (!timeWindow) return true;
+    const time = toMs(x);
+    return time >= itemAt(timeWindow, 0) && time <= itemAt(timeWindow, 1);
+  };
+  const hasValueOn = (axis: 'left' | 'right') => i.displayed.some(series =>
+    (i.rightAxis ? series.axis ?? 'left' : 'left') === axis
+    && series.points.some(([x, value]) => Number.isFinite(value) && inWindow(x)));
+  const hasVisibleCategoryMark = categoryMarks && [...categoryMarks.byCategory].some(([x, value]) => Number.isFinite(value) && inWindow(x));
+  const valueAxisName = i.percent || hasVisibleCategoryMark || hasValueOn('left') ? i.unit : '';
+  const rightAxisName = i.rightAxis && hasValueOn('right') ? i.rightAxis.unit : '';
+  const rawGridRight = GRID_RIGHT + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
   // Shrink the right totals gutter first when the chart cannot hold it, so `grid.left + grid.right <= chartWidth` holds at any width (#3470).
   const gridRight = groups ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
   // The label columns fit what is left of the chart (#3470); a chart wide enough for both keeps them whole.
@@ -588,10 +616,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** Value labels inside a bar piece: the text token that reads on that fill, on a surface chip when the fill is outside the checked set. */
   const insideLabel = (n: number) => insideLabelStyle(itemAt(palette.segmentText, n), palette.labelSurface);
   const boundExtent = bounds?.extent;
-  // ECharts skips tick labels on blank scales, but still positions the name past the end of the axis.
-  const hasValueOn = (axis: 'left' | 'right') => i.displayed.some(series =>
-    (i.rightAxis ? series.axis ?? 'left' : 'left') === axis && series.points.some(([, value]) => Number.isFinite(value)));
-  const valueAxisName = i.percent || categoryMarkSeries || hasValueOn('left') ? i.unit : '';
   /** A vertical value axis hides the labels that overlap (#3462): its ticks and extent stay ECharts'. */
   const valueAxis = { type: 'value', ...(fitY ? { scale: true } : { min: valueMin }), ...shareAxis, name: valueAxisName, nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
     ...(boundExtent || valueReferences.length ? {
@@ -602,7 +626,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const option = {
     // Row-pitch mode: no containLabel, so the category band is exactly height - top - bottom = rows × pitch and row i starts at top + i × pitch (the reveal maths relies on it).
     grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false } : horizontal && i.rowPitch !== undefined ? { left: rowGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false }
-      : { left: 52, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : {}) },
+      : { left: GRID_LEFT, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : {}) },
     ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: GRID_TOP, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
     tooltip: i.itemTooltipText ? {
       trigger: 'item', ...CHART_TOOLTIP_FIT, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,
@@ -619,10 +643,17 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     xAxis: lanes ? { type: 'value', min: 0, max: lanes.span || undefined, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
       : horizontal ? { type: 'value', min: horizontalMin,
         ...(valueReferences.length ? { max: (extent: { max: number }) => Math.max(extent.max, ...valueReferences) } : {}),
-        ...shareAxis, name: valueAxisName, splitLine: theme.splitLine, ...valueAxisTicks } : xType === 'time'
-      ? { type: 'time', axisLine: theme.axisLine, splitLine: { show: false }, ...timeAxisTicks(i.displayed, i.zoom, plotWidth) }
+        ...shareAxis, name: valueAxisName,
+        // Keep the horizontal end name inside the canvas without moving the ticks or row gutters.
+        ...(i.rowPitch === undefined ? {
+          nameGap: Math.min(AXIS_NAME_GAP, gridRight),
+          nameTextStyle: { align: 'right', verticalAlign: 'bottom' },
+          nameTruncate: { maxWidth: Math.max(0, i.chartWidth - gridRight) },
+        } : {}),
+        splitLine: theme.splitLine, ...valueAxisTicks } : timeBuckets
+      ? { type: 'time', axisLine: theme.axisLine, splitLine: { show: false }, ...timeAxisTicks(timeBuckets, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: theme.axisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
-    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(rowGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(hasValueOn('right') ? i.rightAxis.unit : '')] : valueAxis,
+    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(rowGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: !i.brushMode }],
     // A rowPitch chart is updated in place (`dataZoom: []` merges, #3669), and an update empties the series first, so its bars are drawn
