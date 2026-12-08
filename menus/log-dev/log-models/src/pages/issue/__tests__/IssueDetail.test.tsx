@@ -10,7 +10,7 @@ import { expect, it, vi } from 'vitest';
 import type { ValidationIssueDetail } from '../../../endpoints';
 import { manifests } from '../../../index';
 import { IssueDetail } from '../IssueDetail';
-import type { IssueApi } from '../useIssuePages';
+import type { IssueApi } from '../issueApi';
 
 const ISSUE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const PROJECT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -34,7 +34,7 @@ it('renders a numbered issue with its first Round and activity without a Round h
       : name === 'roundDetail' ? { id: ROUND, projectId: PROJECT, seq: 3 }
       : { rows: [] }) as T | null, retry: vi.fn(),
   });
-  const comments = { busy: false, slot: () => ({ draft: null, reset: 0 }), edit: vi.fn(), submit: vi.fn(), retry: vi.fn() };
+  const comments = { busy: false, state: () => undefined, composer: vi.fn(), run: vi.fn() };
   const registry = createRegistry({
     permissions: [],
     spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그', en: 'Log' }, homeMenuId: 'log-models' }],
@@ -102,7 +102,7 @@ it('names every person in the drawer from one people lookup and falls back for a
     asked.push({ ids, signal });
     return ids.flatMap(id => NAMES[id] ? [{ userId: id, displayName: NAMES[id], affiliation: '' }] : []);
   });
-  const comments = { busy: false, slot: () => ({ draft: null, reset: 0 }), edit: vi.fn(), submit: vi.fn(), retry: vi.fn() };
+  const comments = { busy: false, state: () => undefined, composer: vi.fn(), run: vi.fn() };
   const registry = createRegistry({
     permissions: [],
     spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그', en: 'Log' }, homeMenuId: 'log-models' }],

@@ -1,4 +1,4 @@
-import { ActivityStream, type ActivityStreamEntry } from '@ap/components';
+import { ActivityStream, useCursorWalk, type ActivityStreamEntry } from '@ap/components';
 import { useActorLabels, useI18n } from '@ap/kernel';
 import { RichContentRenderer } from '@ap/ui';
 import { ClipboardList, File, GitBranch, History, MessageSquare, Pencil } from 'lucide-react';
@@ -6,7 +6,7 @@ import { type ReactNode } from 'react';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type ValidationIssueDetail } from '../../endpoints';
 import { ISSUE_STATE_TEXT } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { issueText } from '../../messages';
-import { useIssuePages, type IssueApi } from './useIssuePages';
+import type { IssueApi } from './issueApi';
 
 const CATEGORIES = ['all', ...ACTIVITY_CATEGORIES] as const;
 export type IssueFilter = { category: 'all' | ActivityCategory; change: number };
@@ -56,8 +56,9 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
   const params = { issueId: issue.id, ...(category === 'all' ? {} : { categories: [category] }) };
   const binding = `${epoch}:${category}:${change}`;
   const first = api.useRead<IssueActivityPage>('validationIssueActivity', params, true, binding);
-  const pages = useIssuePages({ api, name: 'validationIssueActivity', params, binding,
-    first, prepend: true, select: page => ({ rows: page.rows, cursor: page.olderCursor }) });
+  const pages = useCursorWalk({ binding, first, newestFirst: true,
+    useNext: cursor => api.useRead<IssueActivityPage>('validationIssueActivity', { ...params, cursor }, cursor !== undefined, binding),
+    select: page => ({ rows: page.rows, cursor: page.olderCursor }) });
   const denied = first.denied || pages.blocked === 'denied';
   const hidden = (first.status === 'done' && first.data === null) || pages.blocked === 'hidden';
   const readable = first.status === 'done' && !denied && !hidden;
