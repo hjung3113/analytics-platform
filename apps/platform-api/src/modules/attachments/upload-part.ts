@@ -4,6 +4,7 @@
 // error body, so the two routes cannot drift apart on what a valid upload is. The `data-file` profile reads the same
 // part shape (`readFilePart`) but streams the part instead of buffering it (`data-file-intake.ts`).
 
+import type { IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
 
 import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
@@ -109,6 +110,34 @@ function assertRouteCap(maxBytes: unknown): void {
   }
 }
 
+/** The parser's error for a body that ended before its closing boundary (`--boundary--`); busboy's Dicer raises it. */
+const UNEXPECTED_END_OF_MULTIPART = 'Unexpected end of multipart data';
+
+/**
+ * #3851: the multipart plugin swallows the parser's "unexpected end" error and ends `req.parts()` as if the body were
+ * complete, so a body cut off after a first part that had already been judged would pass. The plugin creates its parser
+ * and pipes the request into it on the iterator's first step; wrapping `pipe` on this one request until then hears the
+ * parser's own verdict without reading a byte ahead of it. `upload-part-closing-boundary.test.ts` fails if a plugin
+ * upgrade stops piping the request this way.
+ */
+function watchUnexpectedEnd(raw: IncomingMessage): { error: () => Error | undefined; release: () => void } {
+  let error: Error | undefined;
+  const inheritedPipe = !Object.hasOwn(raw, 'pipe');
+  const pipe = raw.pipe;
+  const release = () => {
+    if (inheritedPipe) Reflect.deleteProperty(raw, 'pipe');
+    else raw.pipe = pipe;
+  };
+  raw.pipe = function pipeIntoParser(this: IncomingMessage, parser, options) {
+    release();
+    parser.on('error', (err: unknown) => {
+      if (err instanceof Error && err.message === UNEXPECTED_END_OF_MULTIPART) error = err;
+    });
+    return pipe.call(this, parser, options);
+  } as IncomingMessage['pipe'];
+  return { error: () => error, release };
+}
+
 /**
  * Reads the one `file` part under `maxBytes` (enforced while streaming, so a larger file is never fully buffered).
  * Order, cheapest rejection first: multipart shape, part present, MIME allowlist, filename, size.
@@ -134,6 +163,7 @@ export async function readFilePart<R extends { ok: boolean }>(
   // The parser listens for the request's close/error from the moment it starts; a disconnect that already happened
   // would leave it waiting for an event that never comes, holding the caller's admission slot.
   if (requestAborted(req)) return { ok: false, reason: 'aborted' };
+  const parser = watchUnexpectedEnd(req.raw);
   const parts = (req as unknown as {
     parts: (o: {
       limits: { fileSize: number } & typeof UPLOAD_PARSER_LIMITS;
@@ -172,6 +202,15 @@ export async function readFilePart<R extends { ok: boolean }>(
     // could not be seen, and accepting would make the one-file rule depend on part order.
     if (opts.tolerateTrailingErrors === true && first?.ok && codeOf(err) !== 'FST_FILES_LIMIT') return first;
     return classify(err);
+  } finally {
+    parser.release();
+  }
+  const unexpectedEnd = parser.error();
+  if (unexpectedEnd) {
+    // A body without its closing boundary is malformed, however far the first part got. Legacy `POST /attachments`
+    // keeps a valid first file: the missing boundary comes after it, a trailing error like the ones above.
+    if (opts.tolerateTrailingErrors === true && first?.ok) return first;
+    return { ok: false, reason: 'malformed', err: unexpectedEnd };
   }
   return first ?? { ok: false, reason: 'missing' };
 }
