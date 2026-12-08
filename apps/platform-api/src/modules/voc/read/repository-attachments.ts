@@ -5,6 +5,7 @@ import type { Db } from '../../../db/client.js';
 import { vocs } from '../../../db/schema/voc.js';
 import { sqlUuidArray } from '../../../db/sql-arrays.js';
 import type { Tx } from '../../../db/tx.js';
+import { attachmentArchivedSql } from '../../attachments/index.js';
 import { toDate } from './repository-shared.js';
 
 // ── selectVocAttachments / selectAttachmentsForComments (PLAN-22 §Bug-1) ────
@@ -57,7 +58,7 @@ export async function selectVocAttachments(
       FROM voc.voc_attachments a
       JOIN ${vocs} v ON v.id = a.voc_id AND v.workspace_id = ${workspaceId} AND v.archived_at IS NULL
      WHERE a.voc_id = ${vocId}
-       AND a.archived_at IS NULL
+       AND NOT (${attachmentArchivedSql(sql`a`)})
      ORDER BY a.created_at ASC, a.id ASC
   `);
   return result.rows.map(mapAttachmentRow);
@@ -90,12 +91,12 @@ export async function selectAttachmentsForComments(
   // workspace_id column) without changing the call signature.
   void workspaceId;
   const result = await (db as Db).execute<Record<string, unknown>>(sql`
-    SELECT id, name, size_bytes, mime_type, uploaded_by_actor_id,
-           created_at, linked_at, comment_id
-      FROM voc.voc_attachments
-     WHERE comment_id = ANY(${sqlUuidArray(commentIds)})
-       AND archived_at IS NULL
-     ORDER BY created_at ASC, id ASC
+    SELECT a.id, a.name, a.size_bytes, a.mime_type, a.uploaded_by_actor_id,
+           a.created_at, a.linked_at, a.comment_id
+      FROM voc.voc_attachments a
+     WHERE a.comment_id = ANY(${sqlUuidArray(commentIds)})
+       AND NOT (${attachmentArchivedSql(sql`a`)})
+     ORDER BY a.created_at ASC, a.id ASC
   `);
   for (const raw of result.rows) {
     const cid = raw.comment_id as string;
@@ -119,11 +120,11 @@ export async function selectVocAttachmentCounts(
   const out = new Map<string, number>();
   if (vocIds.length === 0) return out;
   const result = await (db as Db).execute<{ voc_id: string; cnt: string }>(sql`
-    SELECT voc_id, COUNT(*)::text AS cnt
-      FROM voc.voc_attachments
-     WHERE voc_id = ANY(${sqlUuidArray(vocIds)})
-       AND archived_at IS NULL
-     GROUP BY voc_id
+    SELECT a.voc_id, COUNT(*)::text AS cnt
+      FROM voc.voc_attachments a
+     WHERE a.voc_id = ANY(${sqlUuidArray(vocIds)})
+       AND NOT (${attachmentArchivedSql(sql`a`)})
+     GROUP BY a.voc_id
   `);
   for (const row of result.rows) {
     out.set(row.voc_id, Number.parseInt(row.cnt, 10));

@@ -145,7 +145,7 @@ export type IssueActivityEntry = { id: string; at: string; actorId: string } & (
   | ({ kind: 'transition'; from: IssueState; to: IssueState } & TransitionFields)
   | { kind: 'correction'; field: string; body: string; correctsEventId: string | null }
   | { kind: 'occurrence'; roundId: string; attemptId: string | null; ruleResultId: string | null; evidenceCount: number }
-  /** `fileName` is null on every entry of a file whose deletion is recorded; `reason` is set on the `deleted` entry only. */
+  /** `fileName` is null on every entry for an archived file. The `deleted` history entry records the actor, time and reason. */
   | { kind: 'attachment'; attachmentId: string; fileName: string | null; sizeBytes: number; action: 'attached' | 'deleted'; reason: string | null }
 );
 
