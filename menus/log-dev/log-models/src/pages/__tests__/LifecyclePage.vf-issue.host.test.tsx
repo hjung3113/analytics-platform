@@ -230,4 +230,19 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     expect(actions.map(a => a.action)).toEqual(['logLifecycle.vfItemLinkIssue']);
     await waitFor(() => expect(tableReads(queries)).toBeGreaterThan(before));
   });
+
+  it('after a link answered conflict, the other person\'s link the re-read draws does not take focus', async () => {
+    let linkedElsewhere = false;
+    mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', linkedElsewhere ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null })),
+      () => { linkedElsewhere = true; return answer('conflict'); },
+      () => ({ rows: [issueRow] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), 'VI-4');
+    act(() => { button('연결').focus(); button('연결').click(); });
+
+    await waitFor(() => expect(button('VI-4 합성 연결 후보 항목')).toBeTruthy());
+    expect(document.activeElement).not.toBe(button('VI-4 합성 연결 후보 항목'));
+  });
 });

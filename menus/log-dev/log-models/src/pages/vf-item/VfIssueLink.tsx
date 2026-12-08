@@ -58,9 +58,22 @@ const freshOffer = (owner: string): OfferState => ({ owner, open: false, title: 
  * What the row does once, the next time it draws after an answer. A field answer focuses its field (LOG-03 analog). An answer
  * that re-reads the item hides the detail's regions while the re-read loads, which unmounts the row and lets its scroll areas
  * fall back to the top: the row drawn by the new answer restores the offsets taken at submit, and after an `ok` the new link
- * takes focus.
+ * takes focus. The `reread` mark is set at submit, because the row the re-read draws may come before or after the write's
+ * answer reaches `send` (see `settled`).
  */
 type Landing = { kind: 'field'; field: Field } | { kind: 'reread'; tops: readonly number[]; focusLink: boolean };
+type Reread = Extract<Landing, { kind: 'reread' }>;
+
+/**
+ * What the submit's `reread` mark becomes once the answer is known, if the row the re-read drew has not consumed it yet: an
+ * `ok` keeps it, so the new link takes focus; `conflict` and `unknown` still re-read but focus nothing; any other answer
+ * re-reads nothing, so the mark goes, or a later, unrelated re-read would land on it.
+ */
+function settled(mark: Reread, outcome: string): Reread | null {
+  if (outcome === 'ok') return mark;
+  if (rereads(outcome)) return { ...mark, focusLink: false };
+  return null;
+}
 
 /** The areas around a node that scroll by their style, innermost first, whether or not they overflow right now. */
 function scrollAreas(node: Element): HTMLElement[] {
@@ -73,7 +86,7 @@ function scrollAreas(node: Element): HTMLElement[] {
 }
 
 /** Consumes a `reread` landing: the same areas around the newly drawn row get the offsets back, innermost first. */
-function land(landing: RefObject<Landing | null>, node: Element | null): Extract<Landing, { kind: 'reread' }> | null {
+function land(landing: RefObject<Landing | null>, node: Element | null): Reread | null {
   const mark = landing.current;
   if (mark?.kind !== 'reread' || !node) return null;
   landing.current = null;
@@ -108,20 +121,20 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged:
   const busy = state.sending !== null || actions.create.pending || actions.link.pending;
 
   async function send(which: 'create' | 'link', origin: Element, run: () => Promise<WriteResult>) {
-    const tops = scrollAreas(origin).map(area => area.scrollTop);
+    // Set before the write: a re-read can draw the row before this call resumes after its `await`, and must find the mark.
+    const mark: Reread = { kind: 'reread', tops: scrollAreas(origin).map(area => area.scrollTop), focusLink: true };
+    landing.current = mark;
     update({ sending: which, answer: null });
     try {
       const result = await run();
-      // The re-read has already hidden the row here; its answer needs a round trip, so the row it draws finds this mark.
-      if (rereads(result.outcome)) {
-        landing.current = { kind: 'reread', tops, focusLink: result.outcome === 'ok' };
-        onChanged();
-      }
+      if (landing.current === mark) landing.current = settled(mark, result.outcome);
+      if (rereads(result.outcome)) onChanged();
       // A link (`ok`, `conflict`) ends the offer; `unknown` keeps it open with the input, in case the item is still unlinked.
       if (result.outcome === 'ok' || result.outcome === 'conflict') update({ open: false, title: '', issueNo: '' });
       answer(answerOf(result));
     } catch {
-      // A delivery the Kernel rejects (session or host replaced) writes nothing; say the link did not happen.
+      // A delivery the Kernel rejects (session or host replaced) writes nothing and re-reads nothing; say the link did not happen.
+      if (landing.current === mark) landing.current = null;
       answer({ message: vfItemText.linkError });
     } finally {
       update({ sending: null });

@@ -148,8 +148,11 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
     expect(within(property('사람 등록 항목')).queryByRole('textbox', { name: /새 항목 제목/ })).toBeNull();
   });
 
-  it('creates with a title and links an existing item on the unlinked version', async () => {
-    const view = mount(detail(), { issueRights: { create: true, link: true }, actions: { vfItemCreateIssue: async () => ok({ issueId: ISSUE }), vfItemLinkIssue: async () => ok({ issueId: ISSUE }) } });
+  // An `ok` create or link closes the offer and clears its input, so the create and the link each start from a fresh mount.
+  const mountOffer = () => mount(detail(), { issueRights: { create: true, link: true }, actions: { vfItemCreateIssue: async () => ok({ issueId: ISSUE }), vfItemLinkIssue: async () => ok({ issueId: ISSUE }) } });
+
+  it('creates with a title on the unlinked version', async () => {
+    const view = mountOffer();
     const row = () => within(property('사람 등록 항목'));
     fireEvent.click(row().getByRole('button', { name: '사람 등록 항목으로 토론' }));
 
@@ -159,6 +162,12 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
     fireEvent.change(row().getByRole('textbox', { name: /새 항목 제목/ }), { target: { value: '  타이밍 토론  ' } });
     fireEvent.click(row().getByRole('button', { name: '만들어 연결' }));
     await waitFor(() => expect(view.run('vfItemCreateIssue')).toHaveBeenCalledWith({ requestId: ID, itemId: 'VF-002', title: '타이밍 토론' }, { expectedVersion: 'unlinked' }));
+  });
+
+  it('links an existing item on the unlinked version', async () => {
+    const view = mountOffer();
+    const row = () => within(property('사람 등록 항목'));
+    fireEvent.click(row().getByRole('button', { name: '사람 등록 항목으로 토론' }));
 
     fireEvent.change(row().getByRole('textbox', { name: /기존 항목 번호/ }), { target: { value: 'VI-x' } });
     fireEvent.click(row().getByRole('button', { name: '연결' }));
@@ -196,6 +205,29 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
     const rowLink = screen.getByRole('button', { name: '타이밍 토론' });
     fireEvent.click(within(screen.getByRole('dialog', { name: '사람 등록 항목 상세' })).getByRole('button', { name: '항목 닫기' }));
     expect(rowLink).toHaveFocus();
+  });
+
+  it.each([
+    { label: 'a refusal', run: async () => ({ outcome: 'forbidden', data: null, version: null, fieldErrors: [] }), says: '사람 등록 항목을 만들거나 연결할 권한이 없습니다.' },
+    { label: 'a rejected delivery', run: async () => { throw new DOMException('owner gone', 'AbortError'); }, says: '연결하지 못했습니다. 다시 시도해 주세요.' },
+  ])('after $label, which re-reads nothing, a later read that finds the item linked leaves focus where it was', async ({ run, says }) => {
+    let linkedElsewhere = false;
+    mountVfRound({
+      review: () => ({ status: 'done', data: review(detail(linkedElsewhere ? { issueLink: 'visible', validationIssueId: ISSUE } : {})) }),
+      issueRights: { create: false, link: true },
+      actions: { vfItemLinkIssue: run },
+    });
+    const row = () => within(property('사람 등록 항목'));
+    fireEvent.click(row().getByRole('button', { name: '사람 등록 항목으로 토론' }));
+    fireEvent.change(row().getByRole('textbox', { name: /기존 항목 번호/ }), { target: { value: ISSUE } });
+    fireEvent.click(row().getByRole('button', { name: '연결' }));
+    await waitFor(() => expect(row().getByText(says)).toBeVisible());
+
+    // Someone else links the item; the next read of it (here the offer's own redraw, as the fake reads on every render) draws the link.
+    linkedElsewhere = true;
+    fireEvent.click(row().getByRole('button', { name: '사람 등록 항목으로 토론' }));
+    const link = await waitFor(() => row().getByRole('button', { name: '연결된 항목 열기' }));
+    expect(link).not.toHaveFocus();
   });
 
   it('keeps the input and says why when the server refuses the title', async () => {
