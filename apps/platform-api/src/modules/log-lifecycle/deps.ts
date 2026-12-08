@@ -1,4 +1,5 @@
 import type { Db } from '../../db/client.js';
+import type { AttachmentsService } from '../attachments/index.js';
 import type { EntityLinksService } from '../entity-links/index.js';
 import type { KnowledgeLookup } from '../log-knowledge/index.js';
 import type { CheckService } from '../permissions/check-service.js';
@@ -13,4 +14,10 @@ export interface LogLifecycleDeps {
   entityLinks: Pick<EntityLinksService, 'createNoManagedSystemLink'>;
   /** The rule catalog lookup behind the attempt RuleSet link of `requestDetail` (the log-rules `RuleCoveragePort`, injected by the assembly; #1496). */
   ruleCoverage: RuleSetLookup;
+}
+
+/** What the assembly hands `logLifecycleContribution`: the module's deps plus the ports only one of its menu reads calls. */
+export interface LogLifecycleContributionDeps extends LogLifecycleDeps {
+  /** The Attachments preview behind `issueAttachmentPreview` (#3807 c1). */
+  attachmentPreview: Pick<AttachmentsService, 'previewAttachment'>;
 }

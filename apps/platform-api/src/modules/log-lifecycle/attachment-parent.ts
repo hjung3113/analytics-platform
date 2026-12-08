@@ -7,8 +7,8 @@
 // (`lifecycle.round.manage`) is the `roundEvidenceAttach` action's.
 //
 // `validation_issue` (#3807 b, ADR-0182): read right = the right to read the parent issue (`issueVisibleSql`, the rule
-// of `readIssueDetail` and `discussionVisible`) behind `platform:view`. Every read (download; preview from #3807 c1)
-// first writes one body-free `attachment_read` audit row; a file is never returned without it. The write right
+// of `readIssueDetail` and `discussionVisible`) behind `platform:view`. Every read (download; preview, #3807 c1, with its
+// row window) first writes one body-free `attachment_read` audit row; a file is never returned without it. The write right
 // (`lifecycle.issue.contribute`) is the `validationIssueAttachFiles` action's.
 
 import { sql } from 'drizzle-orm';
@@ -43,7 +43,7 @@ export function issueAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
         where i.workspace_id = ${actor.workspace_id}::uuid and i.id = ${row.parent_id}::uuid and ${issueVisibleSql(viewerOf(actor), sql`i`)}`);
       if (!issue.rows.length) throw denied();
     },
-    // The Attachments module's one writer: ids and the way of reading only, never the file name (ATT-04, ATT-12).
+    // The Attachments module's one writer: ids, the way of reading and a preview's row window only, never the file name (ATT-04, ATT-12).
     recordRead: (input) => recordAttachmentRead(deps.db, 'validation_issue', input),
   };
 }
