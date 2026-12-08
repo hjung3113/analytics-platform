@@ -48,7 +48,8 @@ A new business system (space) needs these app edits beyond its menu packages (`m
 3. A space with `feedbackTracking: true` (a Managed System of the feature server):
    - run `pnpm gen:platform-systems` and commit `platform-systems.json` (`src/__tests__/space-systems/platform-systems.test.ts` reports it stale);
    - add its row to `src/dev/mock-space-systems.ts` with a new synthetic v4 uuid (`src/__tests__/space-systems/feature-systems.test.ts` names the missing space).
-4. `src/__tests__/assembly/workspace-assembly.test.tsx` «registers … the decided group order» pins the whole `GROUPS` and `SPACES` order on purpose (the owner decides the composition): update both lists in the same change.
+4. A space none of whose menus sets `requiresScope` declares `scopePresentation: 'hidden'`; otherwise every screen draws an empty «Scope 선택» chip that changes nothing (#3764). A menu's own list-scope control still draws (#1251). `src/__tests__/query/server-conformance.test.ts` «every space with no Scope-requiring menu hides the Scope selector».
+5. `src/__tests__/assembly/workspace-assembly.test.tsx` «registers … the decided group order» pins the whole `GROUPS` and `SPACES` order on purpose (the owner decides the composition): update both lists in the same change.
 
 ## Verification
 
