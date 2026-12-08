@@ -28,7 +28,7 @@ export function encodeCommentCursor(input: { createdAt: string; id: string }): s
   return Buffer.from(JSON.stringify({ createdAt, id: input.id }), 'utf8').toString('base64');
 }
 
-/** A Postgres `timestamptz::text` value (microseconds kept), accepted only when it parses as a time. */
+/** A timestamp string with microseconds kept (`isoInstantSql` output or a Postgres `timestamptz::text` value), accepted only when it parses as a time. */
 export const pgTimestampText = z.string().refine((value) => Number.isFinite(Date.parse(value)));
 
 /**
