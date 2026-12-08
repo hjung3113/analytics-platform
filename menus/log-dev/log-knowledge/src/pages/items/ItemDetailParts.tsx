@@ -23,7 +23,7 @@ function Block({ title, kind, text }: { title: string; kind: 'fact' | 'opinion';
     <h3 className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
       {title}{kind === 'opinion' && <span className="rounded-sm border border-border-default px-1 text-tiny font-normal text-text-muted">{tx(itemMessages.opinion)}</span>}
     </h3>
-    <p className={cn('whitespace-pre-wrap text-sm leading-6', empty ? 'text-text-muted' : 'text-text-primary')}>{empty ? tx(itemMessages.noRecord) : text}</p>
+    <p className={cn('user-text text-sm leading-6', empty ? 'text-text-muted' : 'text-text-primary')}>{empty ? tx(itemMessages.noRecord) : text}</p>
   </section>;
 }
 

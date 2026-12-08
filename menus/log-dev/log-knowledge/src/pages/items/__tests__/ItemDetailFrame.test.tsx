@@ -514,7 +514,8 @@ describe('지식 Item 상세 frame (#3808)', () => {
     mount();
     await loaded();
     const text = await within(region('activity')).findByText('현장 로그에서 확인', {}, slow);
-    expect(text.className).toContain('break-keep');
+    // The SDK's one user-text rule carries `word-break: keep-all` (@ap/ui UI-02), in place of a hand-written `break-keep`.
+    expect(text.className).toContain('user-text');
   });
 
   it('shows a file the server linked as «첨부 추가» with its name under 전체 (#3808 f)', async () => {

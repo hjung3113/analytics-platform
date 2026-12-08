@@ -17,7 +17,7 @@ const proseFields = ['title', 'body', 'expected', 'actual', 'repro'] as const;
 const entryTitle = (entry: IssueActivityEntry) => entry.kind === 'attachment' && entry.action === 'deleted' ? issueText.attachmentDeleted : issueText[entry.kind];
 
 function PlainText({ text }: { text: string }) {
-  return <p className="whitespace-pre-wrap break-words">{text}</p>;
+  return <p className="user-text">{text}</p>;
 }
 
 function ActivityContent({ entry, roundLabels }: { entry: IssueActivityEntry; roundLabels: ReadonlyMap<string, string> }) {

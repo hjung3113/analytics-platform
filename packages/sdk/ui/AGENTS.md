@@ -56,6 +56,7 @@ UI Primitive layer (06 §13) and the design-system CSS. It knows no platform con
 ## Invariants
 
 - **UI-01** · `packages/sdk/ui/src/styles/compat.css` · On every rich surface, in both the editor and the renderer, a long unbroken token (in paragraphs, links and code blocks) wraps inside the content box; the editor rule stays outside every CSS layer · a token that keeps its min-content width widens a detail drawer, and Tiptap's injected unlayered `.ProseMirror` style beats a layered rule · check: `packages/sdk/ui/src/rich-content/__tests__/long-token-wrap.test.tsx`
+- **UI-02** · `packages/sdk/ui/src/styles/compat.css` · Text a person wrote breaks Korean between words: the rich renderer root carries `break-keep`, and plain user text reads through the one `user-text` utility (line breaks kept, `keep-all`, `overflow-wrap: anywhere`), also through a variant · a menu that hand-combines these drifts (a missing `keep-all` splits Korean words mid-syllable) · check: `packages/sdk/ui/src/rich-content/__tests__/user-text.test.tsx`
 
 ## Verification
 

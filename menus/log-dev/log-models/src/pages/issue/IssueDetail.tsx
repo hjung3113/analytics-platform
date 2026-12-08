@@ -72,10 +72,10 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
       body: <div className="grid min-w-0 gap-4">
         <section className="grid gap-2">
           <h3 className="t-section-title">{tx(issueText.body)}</h3>
-          <p className="whitespace-pre-wrap break-words">{readable.body}</p>
+          <p className="user-text">{readable.body}</p>
           <FieldList>
             {(['expected', 'actual', 'repro'] as const).map(field => readable[field] ? <FieldRow key={field} layout="detail" label={tx(issueText[field])}
-              className="[&>dd]:min-w-0 [&>dd]:whitespace-pre-wrap [&>dd]:break-words">{readable[field]}</FieldRow> : null)}
+              className="[&>dd]:min-w-0 [&>dd]:user-text">{readable[field]}</FieldRow> : null)}
           </FieldList>
         </section>
         <IssueOccurrences issue={readable} rows={pages.rows} roundLabels={labels} source={source} hostRoundId={hostRoundId} label={label} />

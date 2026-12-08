@@ -148,7 +148,7 @@ components:
 
 ### Typography roles
 
-[tokens.css](packages/sdk/ui/src/styles/tokens.css)가 크기를, [index.css](packages/sdk/ui/src/styles/index.css)가 역할을 정의한다. 라틴·한글은 `--font-sans`(Inter + Pretendard)를, 기술 문자열은 `--font-mono`를 쓴다. 한국어 UI 문구는 단어 단위로 줄을 바꾼다(`break-keep`, #1167).
+[tokens.css](packages/sdk/ui/src/styles/tokens.css)가 크기를, [index.css](packages/sdk/ui/src/styles/index.css)가 역할을 정의한다. 라틴·한글은 `--font-sans`(Inter + Pretendard)를, 기술 문자열은 `--font-mono`를 쓴다. 한국어 UI 문구는 단어 단위로 줄을 바꾼다(`break-keep`, #1167). 사람이 쓴 평문은 `@ap/ui`의 `user-text`가 줄바꿈 보존·낱말 단위·긴 낱말 줄바꿈을 한 번에 준다([components §13](docs/contract/components.md#richeditor--richcontentrenderer-decided-adr-0127)).
 
 | 역할 | 크기 / 굵기 | 글자색 | 사용 |
 | --- | --- | --- | --- |

@@ -54,7 +54,7 @@ function EntryContent({ entry }: { entry: ItemActivityEntry }) {
         <ArrowRight className="size-3 text-text-muted" aria-label={tx(itemMessages.from)} />
         <span>{stateLabel(entry.axis, entry.to, lang)}</span>
       </p>
-      <p className="whitespace-pre-wrap break-words break-keep">{entry.rationale}</p>
+      <p className="user-text">{entry.rationale}</p>
     </>;
     case 'revision': return <p className="t-mono">r{entry.revisionNo}</p>;
     case 'attachment': return <p className="break-words">{entry.fileName}</p>;

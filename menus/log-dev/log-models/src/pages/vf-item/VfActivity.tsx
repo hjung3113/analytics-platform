@@ -21,7 +21,7 @@ export function VfActivity({ item }: { item: VfDetail }) {
   const entries: ActivityStreamEntry[] = [...item.decisions].sort((a, b) => a.version - b.version).map(entry => ({
     id: entry.decisionId, at: entry.recordedAt, icon: <History aria-hidden />,
     title: tx(vfText.choice[entry.choice]), actor: entry.actor.displayName || actorLabel(entry.actor.id),
-    content: entry.reason ? <p className="whitespace-pre-wrap break-words">{entry.reason}</p> : null,
+    content: entry.reason ? <p className="user-text">{entry.reason}</p> : null,
   }));
   return <div className="grid gap-2">
     <ActivityStream entries={entries} categories={[{ id: CATEGORY, label: tx(vfItemText.historyCategory) }]} category={CATEGORY}
