@@ -1,5 +1,4 @@
 import type { ATTACHMENT_READ_VIAS, RoleLevel } from '@ap/feature-shared';
-import type { Tx } from '../../db/tx.js';
 // Attachment parent kinds and the per-parent read seam (#1451, log-lifecycle design D6).
 //
 // A linked attachment belongs to exactly one parent of a closed kind. The kind decides who may download it: each kind
@@ -39,8 +38,6 @@ export interface AttachmentLinkRow {
 export type AttachmentReadVia = (typeof ATTACHMENT_READ_VIAS)[number];
 
 export interface AttachmentReadInput {
-  /** The caller's transaction; absent = the reader commits its audit row on its own. */
-  tx?: Tx;
   actor: AttachmentActor;
   attachmentId: string;
   row: AttachmentLinkRow;

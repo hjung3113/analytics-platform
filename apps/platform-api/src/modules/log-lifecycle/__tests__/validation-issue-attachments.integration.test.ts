@@ -216,6 +216,16 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
       expect(JSON.stringify(rows)).not.toContain(FILE_NAME);
     });
 
+    it('audits the ids as stored when the caller spells them in uppercase', async () => {
+      const issueId = await newIssue();
+      const id = await upload(writer);
+      const reply = await attach(issueId, [id.toUpperCase()]);
+      expect(reply.answer, JSON.stringify(reply)).toMatchObject({ outcome: 'ok', data: { count: 1 } });
+      expect(await eventsOf([id])).toEqual([{ issue_id: issueId, attachment_id: id, action: 'attached', reason: null, actor_id: writer.id }]);
+      const { rows } = await sql("select detail from core.audit_log where event_type = 'lifecycle.validation_issue.files_attached' and subject_id = $1", [issueId]);
+      expect(rows).toEqual([{ detail: { attachmentIds: [id] } }]);
+    });
+
     it('is refused to a viewer without the issue comment right; nothing links', async () => {
       const issueId = await newIssue();
       const id = await upload(viewer);

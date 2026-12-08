@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { COMMENT_BODY_MAX, normalizeCommentDocument, richContentPlainText } from '@ap/contract-schemas/rich-content';
 import { type TipTapDoc, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { sanitizeTipTap } from '../../../lib/rich-content/sanitize.js';
+import { attachmentIdList } from './attachment-ids.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
 import { looksSecret } from './result-payload.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
@@ -99,14 +100,8 @@ const schemas = {
   linkOccurrence: z.object({ issueId: id, roundId: id, attemptId: id.nullish().transform(v => v ?? null), ruleResultId: id.nullish().transform(v => v ?? null) }).strict()
     .refine(v => !v.ruleResultId || !!v.attemptId, { path: ['attemptId'], message: 'required' }),
   linkEvidence: z.object({ occurrenceId: id, refs: evidence }).strict(),
-  // #3807 b: 1 to VALIDATION_ISSUE_FILES_PER_ATTACH distinct uploads, refused with the codes of `roundEvidenceAttach`.
-  attachFiles: z.object({ issueId: id, attachmentIds: z.array(id) }).strict()
-    .superRefine(({ attachmentIds: ids }, ctx) => {
-      const refuse = (message: string) => ctx.addIssue({ code: 'custom', path: ['attachmentIds'], message });
-      if (ids.length === 0) refuse('required');
-      else if (ids.length > VALIDATION_ISSUE_FILES_PER_ATTACH) refuse('too_many');
-      else if (new Set(ids.map(v => v.toLowerCase())).size !== ids.length) refuse('duplicate');
-    }),
+  // #3807 b: the attach-id rule of `roundEvidenceAttach`, capped at VALIDATION_ISSUE_FILES_PER_ATTACH.
+  attachFiles: z.object({ issueId: id, attachmentIds: attachmentIdList(id, VALIDATION_ISSUE_FILES_PER_ATTACH) }).strict(),
   commentIssue,
   commentRound: z.object({ roundId: id, ...comment }).strict(),
   correctField: z.object({ issueId: id, field: z.enum(VALIDATION_ISSUE_FIELDS), body: z.string(), correctsEventId: id.nullish().transform(v => v ?? null) }).strict()

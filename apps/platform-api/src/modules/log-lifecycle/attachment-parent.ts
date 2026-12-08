@@ -47,7 +47,7 @@ export function issueAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
       if (!issue.rows.length) throw denied();
     },
     // Ids and the way of reading only: the filename can hold PII (ATT-04) and the bytes never enter audit.
-    async recordRead({ tx, actor, attachmentId, row, via }) {
+    async recordRead({ actor, attachmentId, row, via }) {
       if (!row.parent_id) throw denied();
       const entry = {
         workspace_id: actor.workspace_id,
@@ -58,8 +58,8 @@ export function issueAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
         summary: 'attachment read',
         detail: { attachment_id: attachmentId, parent_kind: 'validation_issue', parent_id: row.parent_id, via },
       } as const;
-      if (tx) await audit.record(tx, entry);
-      else await deps.db.transaction(own => audit.record(own, entry));
+      // Its own transaction, committed before any byte is served: a read is recorded even if the transfer then fails.
+      await deps.db.transaction(own => audit.record(own, entry));
     },
   };
 }
