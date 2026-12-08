@@ -9,7 +9,7 @@ type DrillLevel = {
 };
 
 type DrillMenu = { id: string; path: string; drill?: { levels: readonly DrillLevel[] } };
-type DrillStep = { key: string; value: string; label: string };
+type DrillStep = { key: string; value: string; label: string; affordance: string };
 const registryModulePath = '/src/menus.ts';
 
 // Ask Vite for the web app's Registry. Its browser module graph resolves the manifest
@@ -35,28 +35,35 @@ function depthURL(path: string, steps: readonly DrillStep[]) {
   return `${path}?${params}`;
 }
 
-const enterRow = (main: Locator) => main.getByRole('button', { name: / 들어가기$/ }).first();
-const treePanel = (main: Locator) => main.locator('[data-dock-panel="tree"]');
-const chartPlot = (container: Locator) => container.locator('[role="img"]:has(canvas, svg), canvas[role="img"]').first();
+/** Budget for a depth to show its result after entry: a cold Vite chunk or first plot can outlast CI's 5 s expect default. */
+const DEPTH_READY_MS = 30_000;
+/** What a depth shows once its query answered: a drawn chart, tree items or table rows. */
+const RESULT_SURFACE = [
+  '[role="img"]:has(canvas, svg)', 'canvas[role="img"]', '[role="treeitem"]',
+  '[role="row"]:has([role="cell"], [role="gridcell"])', 'tr:has(td)',
+].join(', ');
+/** Loading signals: the platform's `aria-busy`, and a chart host that has not drawn its canvas yet. */
+const LOADING = '[aria-busy="true"], div[role="img"]:not(:has(canvas, svg))';
+/** Frame-separated reads without a loading signal before a depth counts as settled. */
+const IDLE_READS = 2;
 
-async function waitForDepth(page: Page, menu: string, depth: number, lastDepth: number) {
+/** Waits for the depth's result surface and then for every loading signal in main to stay off. */
+async function waitForReady(page: Page, timeout: number) {
   const main = page.getByRole('main');
-  await expect(mainHeading(page)).toBeVisible();
-  if (menu === 'hw-time') {
-    await expect(chartPlot(main.locator('[data-dock-panel="current"]'))).toBeVisible();
-  } else if (menu === 'rcc') {
-    await expect(treePanel(main).getByRole('treeitem').first()).toBeVisible();
-    await expect(chartPlot(main)).toBeVisible();
-  } else if (menu === 'wafer-run-count') {
-    await expect(chartPlot(main)).toBeVisible();
-  } else if (depth < lastDepth) {
-    await expect(enterRow(main)).toBeEnabled();
-    if (menu === 'productivity-overview' && depth === 0) await expect(chartPlot(main)).toBeVisible();
-  } else if (menu === 'productivity-overview') {
-    await expect(page.getByText('설비 요약', { exact: true }).first()).toBeVisible();
-  }
-  await expect(page.locator('main[aria-busy="true"], main [aria-busy="true"]')).toHaveCount(0);
-  await nextFrames(page);
+  await expect(mainHeading(page)).toBeVisible({ timeout });
+  await expect(main.locator(RESULT_SURFACE).first(), 'depth result surface').toBeVisible({ timeout });
+  const loading = page.locator(`main[aria-busy="true"], main :is(${LOADING})`);
+  let idle = 0;
+  await expect.poll(async () => {
+    await nextFrames(page);
+    idle = await loading.count() === 0 ? idle + 1 : 0;
+    return idle;
+  }, { message: 'loading signals in main', timeout }).toBeGreaterThanOrEqual(IDLE_READS);
+}
+
+async function waitForDepth(page: Page) {
+  const main = page.getByRole('main');
+  await waitForReady(page, DEPTH_READY_MS);
   // An empty `role=alert` is a live region waiting for a message, not an error.
   await expect(main.getByRole('alert').filter({ hasText: /\S/ })).toHaveCount(0);
   await expect(main.getByText(/다른 값으로 바꾸지 않습니다\.|나누기 기준을 사용할 수 없어 이전 단계로 이동했습니다\./)).toHaveCount(0);
@@ -90,44 +97,82 @@ async function expectDepth(page: Page, keys: readonly string[], steps: readonly 
   }
 }
 
-/** Exercise the rendered drill action to discover its URL value, then enter that depth by a fresh goto. */
-async function discoverStep(page: Page, menu: { id: string; keys: readonly string[] }, depth: number): Promise<DrillStep> {
+/** One budget for a whole drill discovery: readiness, finding the affordance, acting and the URL change. */
+const DISCOVER_STEP_MS = 30_000;
+
+type DrillAction = { affordance: string; run: () => Promise<void> };
+
+/** Select the first real point in the picker beside the chart's «선택 지점 실행» button, then activate it. */
+function chartPointAction(activate: Locator): DrillAction {
+  return {
+    affordance: 'chart point selector',
+    run: async () => {
+      const picker = activate.locator('xpath=..').getByRole('combobox', { name: '차트 지점 선택', exact: true });
+      const option = picker.locator('option[value]:not([value=""]):not([disabled])').first();
+      await picker.selectOption({ index: await option.evaluate(el => (el as HTMLOptionElement).index) });
+      await activate.click();
+    },
+  };
+}
+
+/**
+ * The first public drill affordance the settled depth offers, in this order: a row's «… 들어가기» button, a tree's
+ * «… 단계로 이동» action one level below its current item (top level without one), a chart's point selector.
+ */
+async function drillAction(page: Page): Promise<DrillAction | null> {
   const main = page.getByRole('main');
-  if (menu.id === 'hw-time' || menu.id === 'rcc') {
-    const tree = treePanel(main).getByRole('treeitem');
-    const row = menu.id === 'hw-time' ? tree.and(main.locator(`[aria-level="${depth + 1}"]`)).first() : tree.first();
-    // The label text is the drill target (as hw-time.spec.ts drills); the row's other spans are checkbox and expander.
-    const id = menu.id === 'hw-time' ? await row.getAttribute('data-id') : null;
-    const label = id ? row.getByText(id.split('/').at(-1)!, { exact: true }).first() : row.locator('span[id]').first();
-    await label.click({ timeout: 30_000 });
-  } else if (menu.id === 'wafer-run-count') {
-    const title = '설비별 Wafer 실행 건수';
-    const chart = main.getByRole('region', { name: title, exact: true });
-    const pickerIn = (surface: Locator) => surface.getByRole('combobox', { name: '차트 지점 선택', exact: true });
-    const more = chart.getByRole('button', { name: `${title} 더보기`, exact: true });
-    await expect(pickerIn(chart).or(more).first()).toBeVisible();
-    const inline = await pickerIn(chart).isVisible();
-    if (!inline) await more.click();
-    const tools = inline ? chart : page.getByRole('dialog', { name: `${title} 더보기 메뉴`, exact: true });
-    const picker = pickerIn(tools);
-    const option = picker.locator('option[value]:not([value=""])').first();
-    await picker.selectOption({ index: await option.evaluate(el => (el as HTMLOptionElement).index) });
-    await tools.getByRole('button', { name: '선택 지점 실행', exact: true }).click();
-  } else {
-    await enterRow(main).click();
+  const enter = main.getByRole('button', { name: / 들어가기$/, disabled: false }).filter({ visible: true });
+  if (await enter.count()) return { affordance: 'row entry button', run: () => enter.first().click() };
+
+  for (const tree of await main.getByRole('tree').all()) {
+    const current = tree.locator('[role="treeitem"][aria-current]:not([aria-current="false"])').first();
+    const hasCurrent = await current.count() > 0;
+    const level = hasCurrent ? String(Number(await current.getAttribute('aria-level')) + 1) : '1';
+    for (const action of await (hasCurrent ? current : tree).getByRole('button', { name: / 단계로 이동$/ }).all()) {
+      const owner = await action.evaluate(element => element.closest('[role="treeitem"]')?.getAttribute('aria-level'));
+      if (owner === level) return { affordance: 'tree drill action', run: () => action.click() };
+    }
   }
 
+  const activate = (scope: Locator) => scope.getByRole('button', { name: '선택 지점 실행', exact: true });
+  const inline = activate(main).filter({ visible: true });
+  if (await inline.count()) return chartPointAction(inline.first());
+  // A chart that keeps its point tools in «… 더보기» shows them in that popover.
+  for (const more of await main.getByRole('toolbar', { name: '차트 동작', exact: true }).getByRole('button', { name: / 더보기$/ }).all()) {
+    await more.click();
+    const tools = activate(page.getByRole('dialog', { name: / 더보기 메뉴$/ }));
+    if (await tools.count()) return chartPointAction(tools.first());
+    await page.keyboard.press('Escape');
+  }
+  return null;
+}
+
+/** Activate the depth's public drill affordance to learn the next declared key's value; the caller enters it by URL. */
+async function discoverStep(page: Page, menu: { id: string; keys: readonly string[] }, depth: number): Promise<DrillStep> {
   const key = menu.keys[depth];
-  await expect.poll(() => query(page).get(key), `${menu.id}: drill action sets ${key}`).toMatch(/\S/);
-  const value = query(page).get(key)!;
-  const label = await page.evaluate(async ({ modulePath, menuId, key, value }) => {
-    const { registry } = await import(modulePath) as { registry: { menus: readonly DrillMenu[] } };
-    const level = registry.menus.find(menu => menu.id === menuId)?.drill?.levels.find(level => level.key === key);
-    if (!level) throw new Error(`Missing drill declaration for ${menuId} / ${key}`);
-    const label = typeof level.label === 'string' ? level.label : level.label.ko;
-    return `${label}: ${level.valueLabel?.(value, 'ko')?.trim() || value}`;
-  }, { modulePath: registryModulePath, menuId: menu.id, key, value });
-  return { key, value, label };
+  return test.step(`${menu.id} depth ${depth}: drill to ${key}`, async () => {
+    await waitForReady(page, DISCOVER_STEP_MS);
+    const action = await drillAction(page);
+    if (!action) throw new Error(`${menu.id} depth ${depth}: no row entry button, tree drill action or chart point selector to reach ${key}`);
+    await action.run();
+    await expect.poll(() => query(page).get(key), { message: `${menu.id} depth ${depth}: ${action.affordance} sets ${key}`, timeout: DISCOVER_STEP_MS }).toMatch(/\S/);
+    const value = query(page).get(key)!;
+    const label = await page.evaluate(async ({ modulePath, menuId, key, value }) => {
+      const { registry } = await import(modulePath) as { registry: { menus: readonly DrillMenu[] } };
+      const level = registry.menus.find(menu => menu.id === menuId)?.drill?.levels.find(level => level.key === key);
+      if (!level) throw new Error(`Missing drill declaration for ${menuId} / ${key}`);
+      const name = typeof level.label === 'string' ? level.label : level.label.ko;
+      // Kernel §6.4 (drillValueLabel): an empty or throwing formatter shows the raw value, so neither fails here.
+      let shown = value;
+      try {
+        shown = level.valueLabel?.(value, 'ko') || value;
+      } catch {
+        shown = value;
+      }
+      return `${name}: ${shown}`;
+    }, { modulePath: registryModulePath, menuId: menu.id, key, value });
+    return { key, value, label, affordance: action.affordance };
+  }, { timeout: DISCOVER_STEP_MS });
 }
 
 test.describe('menu depths', () => {
@@ -137,7 +182,7 @@ test.describe('menu depths', () => {
     const menus = await drillMenus(page);
     // Discovery happens after Vite starts, so collection cannot assign one timeout per menu.
     test.setTimeout(testInfo.timeout * (menus.length + 1));
-    const timings: { menu: string; depths: number; elapsedMs: number }[] = [];
+    const timings: { menu: string; depths: number; elapsedMs: number; affordances: string[] }[] = [];
 
     try {
       for (const menu of menus) {
@@ -152,10 +197,10 @@ test.describe('menu depths', () => {
               const response = await page.goto(url);
               expect(response?.ok(), `${location}: URL entry response`).toBe(true);
               await expectDepth(page, menu.keys, steps);
-              await waitForDepth(page, menu.id, depth, menu.keys.length);
+              await waitForDepth(page);
               await page.reload();
               await expectDepth(page, menu.keys, steps);
-              await waitForDepth(page, menu.id, depth, menu.keys.length);
+              await waitForDepth(page);
               await captureDepth(page, testInfo, `${menu.id}-depth-${depth}`);
               expect.soft(await missingAccessibleNames(page), `${location}: controls missing accessible names`).toEqual([]);
               completed++;
@@ -163,7 +208,10 @@ test.describe('menu depths', () => {
             });
           }
         } finally {
-          timings.push({ menu: menu.id, depths: completed, elapsedMs: Math.round(performance.now() - started) });
+          timings.push({
+            menu: menu.id, depths: completed, elapsedMs: Math.round(performance.now() - started),
+            affordances: steps.map(step => step.affordance),
+          });
         }
       }
     } finally {

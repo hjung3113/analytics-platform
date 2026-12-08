@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, type CDPSession, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 /**
  * Black-box helpers: everything goes through the rendered app and the dev tools, never through @ap/* imports.
@@ -283,51 +283,88 @@ export async function captureDepth(page: Page, testInfo: TestInfo, name: string)
   await testInfo.attach(`evidence:${name}`, { body, contentType: 'image/png' });
 }
 
-const interactiveControlWithoutTabindex = [
+/** Controls that need a name whatever their tabindex: native controls, widgets and the arrow-key items of composite widgets. */
+const namedControl = [
   'button', 'a[href]', 'input:not([type="hidden"])', 'select', 'textarea', 'summary', '[contenteditable="true"]',
   '[role~="button"]', '[role~="link"]', '[role~="textbox"]', '[role~="searchbox"]', '[role~="slider"]',
   '[role~="spinbutton"]', '[role~="combobox"]', '[role~="checkbox"]', '[role~="radio"]', '[role~="switch"]',
   '[role~="tab"]', '[role~="menuitem"]', '[role~="menuitemcheckbox"]', '[role~="menuitemradio"]',
+  '[role~="treeitem"]', '[role~="option"]',
 ].join(', ');
-const interactiveControl = `${interactiveControlWithoutTabindex}, [tabindex]`;
-/** Chromium roles that take no name from content; a focusable one of these is read by its text. */
+/** A `[tabindex]` match only by tabindex is a candidate while it is in the Tab order (tabindex ≥ 0). */
+const candidateSelector = `${namedControl}, [tabindex]`;
+/** Chromium roles that take no name from content; a focusable one of these is read by the text it exposes. */
 const NAMELESS_ROLES = new Set(['generic', 'paragraph', 'none', 'presentation', 'group', 'note']);
+/** One retry when a control is replaced between the CDP reads of one audit (a query finishing mid-read). */
+const AUDIT_ATTEMPTS = 2;
+const AUDIT_OBJECTS = 'accessible-name-audit';
 
-/** Match rendered controls to Chromium's computed accessible names by DOM backend node ID. */
+class ControlsChanged extends Error {}
+
+/** Runs in the page on one candidate: a null selector when it is not audited, else its diagnostic CSS path. */
+function describeCandidate(element: Element, named: string) {
+  if (!element.isConnected) return { connected: false };
+  if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('[inert]')) return { connected: true, selector: null };
+  if (!element.matches(named) && Number(element.getAttribute('tabindex')) < 0) return { connected: true, selector: null };
+  const path: string[] = [];
+  for (let node: Element | null = element; node && node.localName !== 'main'; node = node.parentElement) {
+    const index = Array.from(node.parentElement?.children ?? []).indexOf(node) + 1;
+    path.unshift(`${node.localName}:nth-child(${index})`);
+  }
+  return { connected: true, selector: `main > ${path.join(' > ')}` };
+}
+
+/** Every read of one candidate goes through its CDP node ID; a node that is gone fails as ControlsChanged. */
+async function unnamedCandidate(cdp: CDPSession, nodeId: number): Promise<string | null> {
+  const read = async <T>(send: () => Promise<T>) => {
+    try {
+      return await send();
+    } catch (error) {
+      if (error instanceof Error && /Could not find node|No node with given id/.test(error.message)) throw new ControlsChanged(error.message);
+      throw error;
+    }
+  };
+  const { object } = await read(() => cdp.send('DOM.resolveNode', { nodeId, objectGroup: AUDIT_OBJECTS }));
+  const { result } = await cdp.send('Runtime.callFunctionOn', {
+    objectId: object.objectId, functionDeclaration: `function (named) { return (${describeCandidate})(this, named); }`,
+    arguments: [{ value: namedControl }], returnByValue: true,
+  });
+  const described = result.value as { connected: boolean; selector?: string | null };
+  if (!described.connected) throw new ControlsChanged(`node ${nodeId} left the document`);
+  if (!described.selector) return null;
+  const [{ node }, { nodes }] = await Promise.all([
+    read(() => cdp.send('DOM.describeNode', { nodeId })),
+    read(() => cdp.send('Accessibility.queryAXTree', { nodeId })),
+  ]);
+  const self = nodes.find(ax => ax.backendDOMNodeId === node.backendNodeId);
+  const name = self?.name?.value;
+  if (typeof name === 'string' && name.trim()) return null;
+  // A focusable element with no widget role (a text that opens a tooltip) is announced by its text, but only text the
+  // accessibility tree exposes: hidden and aria-hidden descendants are ignored nodes there.
+  const exposedText = nodes.some(ax => !ax.ignored && ax.role?.value === 'StaticText' && typeof ax.name?.value === 'string' && ax.name.value.trim());
+  if (NAMELESS_ROLES.has(String(self?.role?.value ?? '')) && exposedText) return null;
+  return described.selector;
+}
+
+/** Candidates under main whose Chromium-computed accessible name is empty, as CSS paths. */
 export async function missingAccessibleNames(page: Page) {
   const cdp = await page.context().newCDPSession(page);
   try {
-    const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
-    const { nodeId: main } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'main' });
-    if (!main) throw new Error('Cannot inspect accessible names without main');
-    const [{ nodeIds }, { nodes }, candidates] = await Promise.all([
-      cdp.send('DOM.querySelectorAll', { nodeId: main, selector: interactiveControl }),
-      cdp.send('Accessibility.queryAXTree', { nodeId: main }),
-      page.locator('main').locator(interactiveControl).evaluateAll((elements, nativeControls) => elements.map(element => {
-        if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('[inert]')) return null;
-        if (element.matches('[tabindex]') && Number(element.getAttribute('tabindex')) < 0
-          && !element.matches(nativeControls)) return null;
-        const path: string[] = [];
-        for (let node: Element | null = element; node && node.localName !== 'main'; node = node.parentElement) {
-          const index = Array.from(node.parentElement?.children ?? []).indexOf(node) + 1;
-          path.unshift(`${node.localName}:nth-child(${index})`);
-        }
-        return { selector: `main > ${path.join(' > ')}`, hasText: !!element.textContent?.trim() };
-      }), interactiveControlWithoutTabindex),
-    ]);
-    if (nodeIds.length !== candidates.length) throw new Error('Controls changed during the accessibility audit');
-    const names = new Map(nodes.map(node => [node.backendDOMNodeId, { name: node.name?.value, role: node.role?.value }]));
-    const missing = await Promise.all(nodeIds.map(async (nodeId, index) => {
-      const candidate = candidates[index];
-      if (!candidate) return null;
-      const { node } = await cdp.send('DOM.describeNode', { nodeId });
-      const ax = names.get(node.backendNodeId);
-      if (typeof ax?.name === 'string' && ax.name.trim()) return null;
-      // A focusable element with no widget role (a text that opens a tooltip) is announced by its visible text; Chromium computes no name for it.
-      if (NAMELESS_ROLES.has(String(ax?.role ?? '')) && candidate.hasText) return null;
-      return candidate.selector;
-    }));
-    return missing.filter(selector => selector !== null);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+        const { nodeId: main } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'main' });
+        if (!main) throw new Error('Cannot inspect accessible names without main');
+        const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: main, selector: candidateSelector });
+        const missing = await Promise.all(nodeIds.map(nodeId => unnamedCandidate(cdp, nodeId)));
+        return missing.filter(selector => selector !== null);
+      } catch (error) {
+        if (!(error instanceof ControlsChanged)) throw error;
+        if (attempt === AUDIT_ATTEMPTS) throw new Error(`Controls changed during the accessibility audit on ${AUDIT_ATTEMPTS} reads: ${error.message}`);
+      } finally {
+        await cdp.send('Runtime.releaseObjectGroup', { objectGroup: AUDIT_OBJECTS });
+      }
+    }
   } finally {
     await cdp.detach();
   }
