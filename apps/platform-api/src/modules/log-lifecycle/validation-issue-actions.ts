@@ -20,15 +20,17 @@ export const VALIDATION_ISSUE_PERMISSIONS = [
   { permission: 'lifecycle:issue-link', capability: 'lifecycle.issue.link' },
   { permission: 'lifecycle:issue-triage', capability: 'lifecycle.issue.triage' },
 ] as const;
-const INVALIDATES = ['logLifecycle.validationIssues', 'logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueThread', 'logLifecycle.validationIssueHistory', 'logLifecycle.roundDiscussion'];
+const INVALIDATES = ['logLifecycle.validationIssues', 'logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueThread', 'logLifecycle.validationIssueHistory', 'logLifecycle.validationIssueActivity', 'logLifecycle.roundDiscussion'];
 const operations = {
   validationIssueRegister: 'create', validationIssueComment: 'commentIssue', validationIssueCorrect: 'correctField',
   validationIssueLinkOccurrence: 'linkOccurrence', validationIssueLinkEvidence: 'linkEvidence', roundDiscussionComment: 'commentRound',
+  validationIssueAttachFiles: 'attachFiles',
 } as const satisfies Record<string, ValidationIssueAction>;
 const inputKeys: Record<ValidationIssueAction, string[]> = {
   create: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'],
   commentIssue: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId'], correctField: ['issueId', 'field', 'body', 'correctsEventId'],
   linkOccurrence: ['issueId', 'roundId', 'attemptId', 'ruleResultId'], linkEvidence: ['occurrenceId', 'refs'], commentRound: ['roundId', 'body', 'correctsCommentId'],
+  attachFiles: ['issueId', 'attachmentIds'],
   changeState: ['issueId', 'toState', 'reason', 'assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId'],
 };
 /** Safe target lookup before the capability refusal, including replay: hidden ids are missing for every human. */

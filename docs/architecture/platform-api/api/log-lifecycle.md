@@ -6,7 +6,7 @@ Index and global rules: [03-api-contracts.md](../03-api-contracts.md). This file
 
 Migration 0128 stores neutral `validation_issue` records under a project and first Round, append-only occurrences, evidence references, separate issue / Round comments and field corrections. Same-workspace composite FKs enforce parent ownership down to an optional attempt/rule-result. SQL walls and limits: [database document](../../../../apps/platform-api/docs/04-database-and-migrations.md#human-validation-issues--as-built-storage--api-not-yet-1808-n1).
 
-All eleven surfaces belong to `log-models`, use no Context or Scope and require a human login session. Every API token (including `validation.worker`, `workspace.read` and scope-less tokens) receives `forbidden`. Reads require `platform:view` plus current workspace/project/first-Round visibility; linked occurrences also require their own Round visibility. Missing, foreign or hidden targets return `ok` + `null`, or `{ rows: [] }` for the issue list. Counts/activity exclude hidden objects. Discussion prose grants no Source access: excerpts remain exclusively behind the existing audited `excerpt` read and `lifecycle.excerpt.read`.
+All fourteen surfaces belong to `log-models`, use no Context or Scope and require a human login session. Every API token (including `validation.worker`, `workspace.read` and scope-less tokens) receives `forbidden`. Reads require `platform:view` plus current workspace/project/first-Round visibility; linked occurrences also require their own Round visibility. Missing, foreign or hidden targets return `ok` + `null`, or `{ rows: [] }` for the issue list. Counts/activity exclude hidden objects. Discussion prose grants no Source access: excerpts remain exclusively behind the existing audited `excerpt` read and `lifecycle.excerpt.read`.
 
 #### Immutable Round ownership (#2111)
 
@@ -54,7 +54,7 @@ Omit `categories` for all activity or supply a non-empty list of distinct catego
 | --- | --- |
 | `comment` | `comment` |
 | `history` | `transition`, `correction`, `occurrence` |
-| `attachment` | `attachment` (reserved, returns an empty page when selected alone) |
+| `attachment` | `attachment` |
 
 All entries contain `kind`, `id`, `at` and `actorId`.
 
@@ -66,8 +66,11 @@ All entries contain `kind`, `id`, `at` and `actorId`.
 | `occurrence` | `roundId`, `attemptId` (nullable), `ruleResultId` (nullable), `evidenceCount` at the cutoff. Occurrences from hidden Rounds are omitted. |
 | `attachment` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached` or `deleted`) |
 
-Attachment entries and row references are reserved shapes. This read currently emits no attachment entries and always
-returns `references: []` on comments. `RowReference` contains `attachmentId`, `sha256`, `sheet` (string or null),
+Attachment entries (#3807 b, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)) come from
+`log_lifecycle.validation_issue_attachment_event`: one `attached` entry per file linked by `validationIssueAttachFiles`
+(`actorId` = who attached it), with the file's stored name and size; never its storage key or hash. `deleted` entries
+are written by the admin delete (#3807 h). Row references are a reserved shape: this read always returns
+`references: []` on comments. `RowReference` contains `attachmentId`, `sha256`, `sheet` (string or null),
 `rowFrom`, `rowTo` and `delimiter` (string or null).
 
 ### Actions
@@ -82,9 +85,10 @@ returns `references: []` on comments. `RowReference` contains `attachmentId`, `s
 | `validationIssueLinkOccurrence` | `issueId`, `roundId`, `attemptId?`, `ruleResultId?` | `lifecycle.issue.link` | `linkOccurrence` / `lifecycle.validation_issue.occurrence_linked` |
 | `validationIssueLinkEvidence` | `occurrenceId`, `refs: [{ fileRef, line, fileSha256 }]` | link | `linkEvidence` / `lifecycle.validation_issue.evidence_linked` |
 | `roundDiscussionComment` | `roundId`, `body`, `correctsCommentId?` | contribute | `commentRound` / `lifecycle.round.commented` |
+| `validationIssueAttachFiles` | `issueId`, `attachmentIds` (1–10 distinct ids of the caller's unlinked uploads with a stored SHA-256) | contribute | `attachFiles` / `lifecycle.validation_issue.files_attached` |
 | `validationIssueChangeState` | `issueId`, `toState`, `reason?`, `assigneeActorId?`, `basisCommentId?`, `occurrenceId?`, `duplicateOfIssueId?`; frame `expectedVersion` = current seq | `lifecycle.issue.triage` (+ `lifecycle.gate.decide` and an `internal_member` human for `waived`) | `changeState` / `lifecycle.validation_issue.state_changed` |
 
-Successful action `data`: registration and Round comments return `{ id }`; issue comments and field corrections return `{ id, issueId }`; occurrence links return `{ id, issueId, added }` (`added: false` for an existing tuple); evidence links return `{ id: occurrenceId, issueId, count }`, where count is newly added references. The standard menu-action envelope carries `version: null` and the replay flag. No write response contains prose or evidence locations.
+Successful action `data`: registration and Round comments return `{ id }`; issue comments and field corrections return `{ id, issueId }`; occurrence links return `{ id, issueId, added }` (`added: false` for an existing tuple); evidence links return `{ id: occurrenceId, issueId, count }`, where count is newly added references; file attaches return `{ id: issueId, issueId, count }`. The standard menu-action envelope carries `version: null` and the replay flag. No write response contains prose or evidence locations.
 
 The contribution declares menu permissions `lifecycle:issue-contribute` and `lifecycle:issue-link`. Both capabilities are workspace-only, non-sensitive, session-only explicit grants, with no Admin bypass or default role grant. User recipients are allowed. `lifecycle:issue-triage` (capability `lifecycle.issue.triage`, #1808 H3) has the same metadata but a User recipient is refused (supported-scope policy); `waived` also needs `lifecycle.gate.decide` (Admin bypass as for the Gate) and an `internal_member` actor; the rule lives in `transitionPolicy` only. Neither widens `lifecycle.round.manage` or Source rights. Closed Rounds accept registration and comments. Field corrections require the original reporter; comment corrections require the original author and same-target provenance. Originals remain immutable. Limits/normalization reuse `domain/validation-issue-input.ts` and `validation-issue-limits.ts`: title 200, prose 8,000, comments 4,000 characters; 20 evidence references per occurrence, all within Round samples, supplied hashes preserved. Unknown input keys and status/verdict/opinion/Gate inputs are rejected, never truncated.
 
@@ -114,6 +118,20 @@ The document and derived text stay in the comment row; the audit detail stays id
 | `correctsCommentId` | `malformed` | The supplied non-null correction ID is not a UUID. |
 | `correctsCommentId` | `not_found` | The correction ID does not identify a comment on the same issue in the workspace. |
 | Unexpected input key | `unexpected_field` | The menu dispatcher received an input key outside the action's declared keys. |
+
+#### File evidence (#3807 b)
+
+`validationIssueAttachFiles` links person-attached log files to a visible issue ([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)). It takes the gate of `validationIssueComment`; a hidden, foreign or unknown issue is `404 not_found.record` and nothing links. The link guard is the Attachments module's (`linkAttachments`, parent kind `validation_issue`): each id must be an unlinked, non-archived upload of the caller with a stored SHA-256. One call links every file and writes one `attached` event per file, or links nothing. Its `fieldErrors` with `outcome: 'invalid'`:
+
+| Field path | Code | Trigger |
+| --- | --- | --- |
+| `attachmentIds` | `required` | The list is empty. |
+| `attachmentIds` | `too_many` | More than 10 ids. |
+| `attachmentIds` | `duplicate` | The same id twice (case-insensitive). |
+| `attachmentIds.<i>` | `malformed` | The id is not a UUID. |
+| `attachmentIds.<i>` | `invalid` | The id is unknown, another actor's upload, already linked, archived or has no stored hash; the whole call rolls back. |
+
+A linked file is downloaded through `GET /attachments/:id/download` by any actor who may read the issue ([Attachments](attachments.md)); each download writes one `attachment_read` audit row first (attachment id, issue id, `via`, actor; never the filename).
 
 #### Issue states (#1808 H3)
 

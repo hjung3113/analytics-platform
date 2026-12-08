@@ -4,6 +4,7 @@
 
 import { z } from 'zod';
 
+import { VALIDATION_ISSUE_FILES_PER_ATTACH } from '../validation-issue-limits.js';
 import { VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
@@ -41,6 +42,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.validation_issue.created',
   'lifecycle.validation_issue.occurrence_linked',
   'lifecycle.validation_issue.evidence_linked',
+  'lifecycle.validation_issue.files_attached',
   'lifecycle.validation_issue.commented',
   'lifecycle.validation_issue.field_corrected',
   'lifecycle.validation_issue.state_changed',
@@ -205,6 +207,7 @@ export const lifecycleGateDecidedDetailSchema = z
 const issueCreatedDetail = z.object({ projectId: z.string().uuid(), firstRoundId: z.string().uuid() }).strict();
 const issueOccurrenceDetail = z.object({ occurrenceId: z.string().uuid(), roundId: z.string().uuid() }).strict();
 const issueEvidenceDetail = z.object({ occurrenceId: z.string().uuid(), count: z.number().int().min(1).max(20) }).strict();
+const issueFilesAttachedDetail = z.object({ attachmentIds: z.array(z.string().uuid()).min(1).max(VALIDATION_ISSUE_FILES_PER_ATTACH) }).strict();
 const discussionCommentDetail = z.object({ commentId: z.string().uuid(), correctsCommentId: z.string().uuid().nullable() }).strict();
 // #1808 H3: the one list of validation issue states; platform-api `domain/validation-issue-states.ts` re-exports it as ISSUE_STATES. No reason or comment text.
 export const VALIDATION_ISSUE_STATES = ['reported', 'investigating', 'fix_requested', 'vendor_inquiry', 'on_hold', 'fix_verified', 'by_design', 'waived', 'dismissed'] as const;
@@ -270,6 +273,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.validation_issue.created': issueCreatedDetail,
   'lifecycle.validation_issue.occurrence_linked': issueOccurrenceDetail,
   'lifecycle.validation_issue.evidence_linked': issueEvidenceDetail,
+  'lifecycle.validation_issue.files_attached': issueFilesAttachedDetail,
   'lifecycle.validation_issue.commented': discussionCommentDetail,
   'lifecycle.validation_issue.field_corrected': issueCorrectionDetail,
   'lifecycle.validation_issue.state_changed': issueStateChangedDetail,

@@ -1,4 +1,4 @@
-import type { RoleLevel } from '@ap/feature-shared';
+import type { ATTACHMENT_READ_VIAS, RoleLevel } from '@ap/feature-shared';
 // Attachment parent kinds and the per-parent read seam (#1451, log-lifecycle design D6).
 //
 // A linked attachment belongs to exactly one parent of a closed kind. The kind decides who may download it: each kind
@@ -6,9 +6,13 @@ import type { RoleLevel } from '@ap/feature-shared';
 // kind has no registered reader is never readable, so a new kind cannot widen another kind's access and VOC access
 // never grants another kind's attachments. Unlinked rows (no voc_id, comment_id or parent_id) stay readable by their
 // uploader only; a row with a parent_id but no resolvable kind is denied.
+// `recordRead` (#3807 b, ADR-0182) is optional: a kind that audits every read of its files writes one body-free row per
+// download or preview. It runs after `assertCanRead` allowed the read and before any byte is returned; a kind without
+// the hook (voc, validation_round) is read exactly as before.
 //
 // `voc` is the first parent (its reader is built by `vocAttachmentParent`, behaviour unchanged); `validation_round` is
-// the second, and its reader is injected by the log-lifecycle module through `AttachmentsServiceDeps.parents`.
+// the second and `validation_issue` the third; their readers are injected by the log-lifecycle module through
+// `AttachmentsServiceDeps.parents`.
 
 /** The closed set of parent kinds (also the DB check `voc_attachments_parent_kind_check`). */
 export const ATTACHMENT_PARENT_KINDS = ['voc', 'validation_round', 'validation_issue'] as const;
@@ -30,6 +34,16 @@ export interface AttachmentLinkRow {
   uploaded_by_actor_id: string;
 }
 
+/** How a file is read: the enum of the `attachment_read` audit detail (`@ap/feature-shared`). */
+export type AttachmentReadVia = (typeof ATTACHMENT_READ_VIAS)[number];
+
+export interface AttachmentReadInput {
+  actor: AttachmentActor;
+  attachmentId: string;
+  row: AttachmentLinkRow;
+  via: AttachmentReadVia;
+}
+
 export interface AttachmentParentReader {
   readonly kind: AttachmentParentKind;
   /**
@@ -37,6 +51,11 @@ export interface AttachmentParentReader {
    * gate (storage-key prefix) already ran; a reader still scopes its parent lookup to `actor.workspace_id`.
    */
   assertCanRead(input: { actor: AttachmentActor; row: AttachmentLinkRow }): Promise<void>;
+  /**
+   * Records one read. Called only for a linked row of this kind, after `assertCanRead` resolved. When it throws the
+   * read fails: no file of this kind is returned without its audit row.
+   */
+  recordRead?(input: AttachmentReadInput): Promise<void>;
 }
 
 /**

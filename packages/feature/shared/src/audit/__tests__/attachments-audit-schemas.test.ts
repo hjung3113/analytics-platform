@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { attachmentUploadedDetailSchema } from '../attachments.js';
+import { attachmentReadDetailSchema, attachmentUploadedDetailSchema } from '../attachments.js';
 import { AUDIT_EVENT_TYPES, AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
 
 const U = '01919b8c-0000-7000-8000-000000000001';
@@ -55,5 +55,29 @@ describe('AUDIT_EVENT_TYPES — attachment_uploaded', () => {
 
   it('is registered with attachmentUploadedDetailSchema', () => {
     expect(AUDIT_EVENT_DETAIL_SCHEMAS.attachment_uploaded).toBe(attachmentUploadedDetailSchema);
+  });
+});
+
+// #3807 b (ADR-0182): a read of a person-attached issue file is audited with ids and the way of reading only.
+describe('attachmentReadDetailSchema', () => {
+  const read = { attachment_id: U, parent_kind: 'validation_issue', parent_id: V, via: 'download' };
+
+  it.each(['download', 'preview'])('parses a %s read', (via) => {
+    expect(attachmentReadDetailSchema.parse({ ...read, via })).toEqual({ ...read, via });
+  });
+
+  it.each([
+    ['a filename', { ...read, filename: 'photo.png' }],
+    ['a name', { ...read, name: 'photo.png' }],
+    ['an unknown way of reading', { ...read, via: 'export' }],
+    ['a kind that does not audit reads', { ...read, parent_kind: 'voc' }],
+    ['a missing parent id', { ...read, parent_id: null }],
+  ])('rejects %s', (_label, detail) => {
+    expect(attachmentReadDetailSchema.safeParse(detail).success).toBe(false);
+  });
+
+  it('is registered as attachment_read', () => {
+    expect(AUDIT_EVENT_TYPES).toContain('attachment_read');
+    expect(AUDIT_EVENT_DETAIL_SCHEMAS.attachment_read).toBe(attachmentReadDetailSchema);
   });
 });

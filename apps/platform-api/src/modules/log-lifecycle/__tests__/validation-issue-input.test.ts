@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseValidationIssueInput } from '../domain/validation-issue-input.js';
 import { COMMENT_BODY_MAX } from '@ap/contract-schemas/rich-content';
-import { VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import { VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const issue = { projectId: ID, firstRoundId: ID, title: 'Synthetic observation', body: 'Expected sequence absent' };
@@ -151,5 +151,29 @@ describe('validation issue intake', () => {
     expect(sql.indexOf('ADD CONSTRAINT "validation_round_ownership_uq"')).toBeLessThan(sql.indexOf('ADD CONSTRAINT "validation_issue_first_round_fk"'));
     expect(sql.indexOf('ADD CONSTRAINT "execution_request_ownership_uq"')).toBeLessThan(sql.indexOf('ADD CONSTRAINT "validation_issue_occurrence_request_fk"'));
     expect(L).toMatchObject({ evidencePerOccurrence: 20, pageDefault: 50, pageMax: 100 });
+  });
+});
+
+// #3807 b: the issue file attach input refuses with the field codes of `roundEvidenceAttach`.
+describe('validation issue file attach intake', () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  const codes = (input: unknown) => {
+    const p = parseValidationIssueInput('attachFiles', input);
+    return p.success ? [] : p.error.issues.map(e => `${e.path.join('.')}:${e.code === 'custom' ? e.message : 'malformed'}`);
+  };
+
+  it('accepts 1 to VALIDATION_ISSUE_FILES_PER_ATTACH distinct ids', () => {
+    expect(codes({ issueId: ID, attachmentIds: ids(1) })).toEqual([]);
+    expect(codes({ issueId: ID, attachmentIds: ids(VALIDATION_ISSUE_FILES_PER_ATTACH) })).toEqual([]);
+  });
+
+  it.each([
+    ['no id', { issueId: ID, attachmentIds: [] }, 'attachmentIds:required'],
+    ['one id too many', { issueId: ID, attachmentIds: ids(VALIDATION_ISSUE_FILES_PER_ATTACH + 1) }, 'attachmentIds:too_many'],
+    ['the same id twice in two spellings', { issueId: ID, attachmentIds: [ID, ID.toUpperCase()] }, 'attachmentIds:duplicate'],
+    ['a malformed id', { issueId: ID, attachmentIds: ['nope'] }, 'attachmentIds.0:malformed'],
+    ['an unknown key', { issueId: ID, attachmentIds: ids(1), fileName: 'synthetic.log' }, ':malformed'],
+  ])('refuses %s', (_label, input, code) => {
+    expect(codes(input)).toEqual([code]);
   });
 });

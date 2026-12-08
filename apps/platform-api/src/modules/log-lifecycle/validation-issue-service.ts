@@ -16,6 +16,7 @@ import { sampleSetMisses, evidenceRefTripleKey } from './domain/evidence-ref-int
 import { currentIssueState, judgeTransition } from './domain/validation-issue-states.js';
 import { actorInWorkspace } from './repositories/lifecycle-write.js';
 import { assertCorrection, invalid, issueCommentExists, issueOwner, lastTransition, lockIssueRound, occurrenceAfter, occurrenceOwner, occurrenceRequest, roundOwner, insertOccurrence } from './repositories/validation-issue-write.js';
+import { attachIssueFiles } from './repositories/validation-issue-attachments.js';
 
 const audit = createAuditService();
 const idempotency = createIdempotencyService();
@@ -93,6 +94,12 @@ export function createValidationIssueService(deps: { db: Db }) {
         await tx.insert(validationIssueComments).values({ ...v, id, workspaceId: viewer.workspaceId, authorActorId: viewer.actorId, createdAt: sql`clock_timestamp()` });
         await audit.record(tx, { ...base, event_type: 'lifecycle.validation_issue.commented', subject_type: 'validation_issue', subject_id: v.issueId, summary: 'validation issue comment added', detail: { commentId: id, correctsCommentId: v.correctsCommentId } });
         return { id, issueId: v.issueId };
+      }
+      case 'attachFiles': {
+        const v = parse(action, raw);
+        await attachIssueFiles(tx, viewer, v);
+        await audit.record(tx, { ...base, event_type: 'lifecycle.validation_issue.files_attached', subject_type: 'validation_issue', subject_id: v.issueId, summary: 'validation issue files attached', detail: { attachmentIds: v.attachmentIds } });
+        return { id: v.issueId, issueId: v.issueId, count: v.attachmentIds.length };
       }
       case 'commentRound': {
         const v = parse(action, raw);
