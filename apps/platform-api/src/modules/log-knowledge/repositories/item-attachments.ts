@@ -2,8 +2,6 @@
 // (`linkAttachments`); this module owns the Item's record of it (`knowledge.item_attachment_event`), the publish-time
 // check of an `attachment` evidence pointer (ADR-0109 개정) and the file name and state the evidence read shows.
 
-import { sql } from 'drizzle-orm';
-
 import { itemAttachmentEvents } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
 import { LinkAttachmentsRejected, linkAttachments, listAttachmentsByParent } from '../../attachments/index.js';
@@ -75,16 +73,17 @@ export interface EvidenceFile {
 
 /**
  * The name and state of the Item's files that `attachment` pointers name, keyed by attachment id. Only files linked to
- * this Item are read (the caller has judged the Item visible); a pointer whose file is not among them is shown as deleted.
- * A read join beside the event table's FK, never the storage key or the hash.
+ * this Item in the workspace are read, archived ones included (the caller has judged the Item visible); a pointer whose
+ * file is not among them is shown as deleted. Read through the Attachments barrel, never the storage key or the hash.
  */
-export async function evidenceFiles(tx: Tx, itemId: string, attachmentIds: readonly string[]): Promise<Map<string, EvidenceFile>> {
+export async function evidenceFiles(
+  tx: Tx,
+  workspaceId: string,
+  itemId: string,
+  attachmentIds: readonly string[],
+): Promise<Map<string, EvidenceFile>> {
   if (attachmentIds.length === 0) return new Map();
-  const { rows } = await tx.execute<{ id: string; name: string; deleted: boolean }>(sql`
-    select id::text as id, name, archived_at is not null as deleted
-      from voc.voc_attachments
-     where parent_kind = 'knowledge_item' and parent_id = ${itemId}::uuid
-       and id in (${sql.join(attachmentIds.map((id) => sql`${id}::uuid`), sql`, `)})
-  `);
-  return new Map(rows.map((row) => [row.id, { fileName: row.name, deleted: row.deleted }]));
+  const cited = new Set(attachmentIds);
+  const files = await listAttachmentsByParent(tx, { workspaceId, parentKind: 'knowledge_item', parentId: itemId, includeArchived: true });
+  return new Map(files.filter((file) => cited.has(file.id)).map((file) => [file.id, { fileName: file.name, deleted: file.archived }]));
 }

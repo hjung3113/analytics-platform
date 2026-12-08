@@ -255,7 +255,7 @@ export async function getItemDetail(
       ),
     )
     .orderBy(asc(itemRevisionEvidence.ordinal));
-  const files = await evidenceFiles(tx, itemId, evidence.flatMap((e) => (e.sourceKind === 'attachment' ? [e.sourceRef] : [])));
+  const files = await evidenceFiles(tx, workspaceId, itemId, evidence.flatMap((e) => (e.sourceKind === 'attachment' ? [e.sourceRef] : [])));
   const revisions = await tx
     .select({
       revisionNo: r.revisionNo,

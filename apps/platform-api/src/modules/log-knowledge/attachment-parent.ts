@@ -9,13 +9,10 @@
 import { sql } from 'drizzle-orm';
 
 import { HttpError } from '../../lib/errors.js';
-import type { AttachmentParentReader } from '../attachments/index.js';
-import { createAuditService } from '../core/audit/audit-service.js';
+import { type AttachmentParentReader, recordAttachmentRead } from '../attachments/index.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { viewerOf, visibleItemSql } from './repositories/access-visibility.js';
-
-const audit = createAuditService();
 
 export function knowledgeItemAttachmentParent(deps: Pick<LogKnowledgeDeps, 'db' | 'checkService'>): AttachmentParentReader {
   const denied = () => new HttpError('permission.denied', 'attachment not accessible to caller');
@@ -29,20 +26,7 @@ export function knowledgeItemAttachmentParent(deps: Pick<LogKnowledgeDeps, 'db' 
       );
       if (rows[0]?.visible !== true) throw denied();
     },
-    // Ids and the way of reading only: the filename can hold PII (ATT-04) and the bytes never enter audit.
-    async recordRead({ actor, attachmentId, row, via }) {
-      if (!row.parent_id) throw denied();
-      const entry = {
-        workspace_id: actor.workspace_id,
-        actor_id: actor.actor_id,
-        event_type: 'attachment_read',
-        subject_type: 'attachment',
-        subject_id: attachmentId,
-        summary: 'attachment read',
-        detail: { attachment_id: attachmentId, parent_kind: 'knowledge_item', parent_id: row.parent_id, via },
-      } as const;
-      // Its own transaction, committed before any byte is served: a read is recorded even if the transfer then fails.
-      await deps.db.transaction((own) => audit.record(own, entry));
-    },
+    // The Attachments module's one writer: ids and the way of reading only, never the file name (ATT-04, ATT-12).
+    recordRead: (input) => recordAttachmentRead(deps.db, 'knowledge_item', input),
   };
 }

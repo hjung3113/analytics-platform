@@ -74,7 +74,7 @@ describe('logKnowledge.itemAttachFiles (mock)', () => {
     expect(await attach(a, { id: '00000005-0000-4000-8000-0000000000ff', attachmentIds: [file] })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'not_found' }] });
     expect(await attach(a, { id: ITEM, attachmentIds: [] })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['attachmentIds'], code: 'required' }] });
     expect(await attach(a, { id: ITEM, attachmentIds: [file, file] })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['attachmentIds'], code: 'duplicate' }] });
-    expect(await attach(a, { id: ITEM, attachmentIds: Array.from({ length: 11 }, () => file) })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['attachmentIds'], code: 'too_long' }] });
+    expect(await attach(a, { id: ITEM, attachmentIds: Array.from({ length: 11 }, () => file) })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['attachmentIds'], code: 'too_many' }] });
   });
 
   it('is refused for a caller without the publish right', async () => {

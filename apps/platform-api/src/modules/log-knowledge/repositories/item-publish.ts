@@ -123,13 +123,16 @@ export async function publishRevise(
   prefix: readonly string[] = [],
 ): Promise<ItemRow> {
   const ws = actor.workspace_id;
-  const evidenceErrors = await attachmentEvidenceErrors(tx, ws, before.id, input.evidence, prefix);
-  if (evidenceErrors.length > 0) throw new MenuActionInvalidError(evidenceErrors);
   const judged =
     input.subjects === undefined
       ? null
       : await judgeSubjects(tx, ws, (await ownerModelOf(tx, ws, before.id)) ?? '', input.subjects);
-  if (judged && judged.errors.length > 0) throw new MenuActionInvalidError(prefixed(prefix, judged.errors));
+  // One answer for both: the pointer check and the subject judgement do not depend on each other.
+  const errors = [
+    ...(await attachmentEvidenceErrors(tx, ws, before.id, input.evidence, prefix)),
+    ...(judged ? prefixed(prefix, judged.errors) : []),
+  ];
+  if (errors.length > 0) throw new MenuActionInvalidError(errors);
   const item = await appendRevision(tx, ws, actor.actor_id, before, input.content, input.changeNote, input.evidence);
   if (judged) await insertSubjects(tx, ws, item.id, item.latestRevisionNo, judged.rows);
   else await carrySubjects(tx, ws, item.id, before.latestRevisionNo, item.latestRevisionNo);

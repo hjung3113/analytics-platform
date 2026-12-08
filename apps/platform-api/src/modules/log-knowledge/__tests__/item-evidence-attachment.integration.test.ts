@@ -56,11 +56,11 @@ describe.skipIf(!runIntegration)('지식 Item evidence pointer kind attachment (
     return { id, cookie, csrf: res.json<{ csrfToken: string }>().csrfToken };
   }
 
-  async function act<T = unknown>(action: string, input: Record<string, unknown>, expectedVersion?: string): Promise<Answer<T>> {
+  async function act<T = unknown>(action: string, input: Record<string, unknown>, expectedVersion?: string, who: Person = admin): Promise<Answer<T>> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
-      headers: { cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      headers: { cookie: who.cookie, 'x-csrf-token': who.csrf },
       payload: { action: `logKnowledge.${action}`, context: {}, input, expectedVersion, idempotencyKey: randomUUID() },
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -132,6 +132,24 @@ describe.skipIf(!runIntegration)('지식 Item evidence pointer kind attachment (
 
   afterAll(async () => {
     if (migrate) {
+      // draft_review and draft_revision refuse DELETE for every role: lift their triggers inside the cleanup transaction.
+      const client = await migrate.pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('alter table knowledge.draft_review disable trigger draft_review_append_only');
+        await client.query('alter table knowledge.draft_revision disable trigger draft_revision_append_only');
+        await client.query('delete from knowledge.draft_review where reviewer_actor_id = any($1)', [actors]);
+        await client.query('delete from knowledge.draft_revision where author_actor_id = any($1)', [actors]);
+        await client.query('alter table knowledge.draft_review enable trigger draft_review_append_only');
+        await client.query('alter table knowledge.draft_revision enable trigger draft_revision_append_only');
+        await client.query('delete from knowledge.draft where created_by = any($1)', [actors]);
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      } finally {
+        client.release();
+      }
       const owned = '(select id from knowledge.knowledge_item where created_by = any($1))';
       await sql('delete from voc.voc_attachments where id = any($1)', [attachments]);
       for (const table of ['item_assessment_event', 'item_revision_evidence', 'item_revision_subject', 'item_event_relation_record', 'knowledge_item_revision']) {
@@ -198,6 +216,33 @@ describe.skipIf(!runIntegration)('지식 Item evidence pointer kind attachment (
     const source = await seedItem();
     const derived = await act('itemDerive', { sourceItemId: source, sourceRevisionNo: 1, ownerModelId: modelId, ...content, evidence: [pointer(id)] });
     expect(fieldCodes(derived)).toEqual(['evidence:unexpected_field']);
+  });
+
+  it('answers the pointer and the subjects in one refusal on revise', async () => {
+    const itemId = await seedItem();
+    const foreign = await file(await seedItem());
+    const subjects = [{ modelId: randomUUID(), targetKind: 'module', target: { module: 'PM' } }];
+    const answer = await act('itemRevise', { id: itemId, ...content, evidence: [pointer(foreign)], subjects, changeNote: 'Both wrong' }, (await detail(itemId)).item.version);
+    const codes = fieldCodes(answer);
+    expect(answer.outcome).toBe('invalid');
+    expect(codes).toContain('evidence.0.sourceRef:attachment_not_on_item');
+    expect(codes.some((code) => code.startsWith('subjects.'))).toBe(true);
+    expect(await revisionCount(itemId)).toBe(1);
+  });
+
+  it('checks a draft approval the same way: a revise draft citing another Item’s file is refused under proposal.*', async () => {
+    const itemId = await seedItem();
+    const foreign = await file(await seedItem());
+    const reviewer = await person('admin');
+    const proposal = { ...content, changeNote: 'Cite the measurement', evidence: [pointer(foreign)] };
+    const created = await act<{ id: string }>('draftCreate', { proposalType: 'revise', targetItemId: itemId, proposal });
+    expect(created.outcome, JSON.stringify(created)).toBe('ok');
+    const draftId = defined(created.data).id;
+    const submitted = await act<{ payloadDigest: string }>('draftSubmit', { id: draftId }, defined(created.version));
+    expect(submitted.outcome, JSON.stringify(submitted)).toBe('ok');
+    const approved = await act('draftApprove', { id: draftId, approvedDigest: defined(submitted.data).payloadDigest, expectedItemVersion: 1 }, defined(submitted.version), reviewer);
+    expect(fieldCodes(approved)).toEqual(['proposal.evidence.0.sourceRef:attachment_not_on_item']);
+    expect(await revisionCount(itemId)).toBe(1);
   });
 
   it('leaves the other kinds as before: a free-text pointer publishes without a file check', async () => {

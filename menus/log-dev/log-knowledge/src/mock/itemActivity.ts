@@ -124,7 +124,7 @@ function validateAttach(input: ItemAttachFilesInput): FieldError[] {
   else if (!isUuid(input.id)) errors.push(field('id', 'malformed'));
   const ids = input.attachmentIds;
   if (!Array.isArray(ids) || ids.length === 0) errors.push(field('attachmentIds', 'required'));
-  else if (ids.length > ITEM_FILES_PER_ATTACH) errors.push(field('attachmentIds', 'too_long'));
+  else if (ids.length > ITEM_FILES_PER_ATTACH) errors.push(field('attachmentIds', 'too_many'));
   else {
     // The upload port's ids are opaque (the mock store's are not uuids): a non-empty string, compared as given.
     ids.forEach((id, i) => { if (typeof id !== 'string' || id === '') errors.push({ path: ['attachmentIds', String(i)], code: 'malformed' }); });

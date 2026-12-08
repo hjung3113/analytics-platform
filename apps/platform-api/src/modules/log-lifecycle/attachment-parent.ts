@@ -13,15 +13,12 @@
 
 import { sql } from 'drizzle-orm';
 import { HttpError } from '../../lib/errors.js';
-import type { AttachmentParentReader } from '../attachments/index.js';
-import { createAuditService } from '../core/audit/audit-service.js';
+import { type AttachmentParentReader, recordAttachmentRead } from '../attachments/index.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { roundInWorkspace } from './repositories/lifecycle-read.js';
 import { issueVisibleSql } from './repositories/validation-issue-read.js';
-
-const audit = createAuditService();
 
 export function roundAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'checkService'>): AttachmentParentReader {
   const denied = () => new HttpError('permission.denied', 'attachment not accessible to caller');
@@ -46,20 +43,7 @@ export function issueAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
         where i.workspace_id = ${actor.workspace_id}::uuid and i.id = ${row.parent_id}::uuid and ${issueVisibleSql(viewerOf(actor), sql`i`)}`);
       if (!issue.rows.length) throw denied();
     },
-    // Ids and the way of reading only: the filename can hold PII (ATT-04) and the bytes never enter audit.
-    async recordRead({ actor, attachmentId, row, via }) {
-      if (!row.parent_id) throw denied();
-      const entry = {
-        workspace_id: actor.workspace_id,
-        actor_id: actor.actor_id,
-        event_type: 'attachment_read',
-        subject_type: 'attachment',
-        subject_id: attachmentId,
-        summary: 'attachment read',
-        detail: { attachment_id: attachmentId, parent_kind: 'validation_issue', parent_id: row.parent_id, via },
-      } as const;
-      // Its own transaction, committed before any byte is served: a read is recorded even if the transfer then fails.
-      await deps.db.transaction(own => audit.record(own, entry));
-    },
+    // The Attachments module's one writer: ids and the way of reading only, never the file name (ATT-04, ATT-12).
+    recordRead: (input) => recordAttachmentRead(deps.db, 'validation_issue', input),
   };
 }
