@@ -125,7 +125,12 @@ describe('merged issue activity', () => {
     const history = read('validationIssueActivity', { issueId, categories: ['history'] }) as { rows: { kind: string }[] };
     expect(history.rows.map(row => row.kind)).toContain('occurrence');
     expect(history.rows.map(row => row.kind)).not.toContain('comment');
-    expect(read('validationIssueActivity', { issueId, categories: ['attachment'] })).toEqual({ rows: [] });
+    // The seeded item has one file attached and one attached then deleted (Q34); attachments stay out of the history category.
+    const attachments = read('validationIssueActivity', { issueId, categories: ['attachment'] }) as IssueActivityPage;
+    expect(attachments.rows.map(row => row.kind === 'attachment' ? [row.action, row.fileName] : row.kind)).toEqual([
+      ['attached', 'synthetic-sample-01.log'], ['attached', 'synthetic-sample-02.log'], ['deleted', 'synthetic-sample-02.log'],
+    ]);
+    expect(history.rows.map(row => row.kind)).not.toContain('attachment');
     expect(read('validationIssueActivity', { issueId: fixtureId(999) })).toBeNull();
   });
 
@@ -207,6 +212,13 @@ describe('issue state change (#3763f)', () => {
     const newest = read('validationIssueActivity', { issueId, limit: 1 }) as IssueActivityPage;
     expect(newest.rows).toMatchObject([{ kind: 'transition', from: 'investigating', to: 'fix_requested', reason: '설비사 수정 필요', assigneeActorId: 'admin' }]);
     expect((read('validationIssues', { roundId: ROUND_ID }) as CursorPage<ValidationIssueRow>).rows[0]?.lastActivityAt).toBe(newest.rows[0]?.at);
+  });
+
+  it('gives each list row its number, current state and assignee', async () => {
+    const row = () => (read('validationIssues', { roundId: ROUND_ID }) as CursorPage<ValidationIssueRow>).rows.find(r => r.id === issueId);
+    expect(row()).toMatchObject({ displayNo: 1, state: 'reported', assigneeActorId: null });
+    expect(await change({ toState: 'investigating', assigneeActorId: 'engineer' }, '0')).toMatchObject({ outcome: 'ok' });
+    expect(row()).toMatchObject({ displayNo: 1, state: 'investigating', assigneeActorId: 'engineer' });
   });
 
   it('answers conflict with the current version on a stale stateVersion and writes nothing', async () => {

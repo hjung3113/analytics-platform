@@ -1,23 +1,26 @@
 import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
 import { PlatformLink, useI18n, usePlatform } from '@ap/kernel';
-import { Button, StatusBadge } from '@ap/ui';
-import { useRef, useState } from 'react';
+import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
+import { useRef, useState, type ReactNode } from 'react';
 import { CircleAlert } from 'lucide-react';
-import type { Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { ISSUE_STATE_TEXT, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { isUuid, type Round, type ValidationIssueDetail } from '../../endpoints';
-import { issueStateText, issueText } from '../../messages';
+import { issueText } from '../../messages';
 import { IssueActivity, type IssueFilter } from './IssueActivity';
 import { IssueComposer, type IssueComments } from './IssueComposer';
 import { IssueOccurrences } from './IssueOccurrences';
+import { IssueStateControl, type IssueStateIssue } from './IssueState';
 import { issueActor, roundLabel } from './issueDisplay';
 import { useIssuePages, type IssueApi } from './useIssuePages';
 
 type IssueDetailParts = Parameters<NonNullable<Presentation['issueDetail']>>[0];
 type Props = IssueDetailParts & {
   api: IssueApi; actorId: string; canContribute: boolean; comments: IssueComments; epoch: number;
+  /** `validationIssueChangeState`, given only to a holder of `lifecycle:issue-triage`; absent, the state is read-only. */
+  triage?: Action | undefined;
 };
 
-export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContribute, comments, epoch, source, hostRoundId, returnFocusRef, onClose }: Props) {
+export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContribute, comments, epoch, triage, source, hostRoundId, returnFocusRef, onClose }: Props) {
   const { lang, tx } = useI18n();
   const { linkTo, route } = usePlatform();
   const commentFocus = useRef<HTMLElement | null>(null);
@@ -33,6 +36,13 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
     accept: data => data.id === issueId && data.projectId === issue?.projectId,
   });
   const readable = issue && !pages.blocked ? issue : null;
+  // The state control outlives the re-read a write causes (a protected read shows nothing while it loads): the last readable
+  // state keeps it mounted, hidden, until the new answer arrives. Any other outcome (denied, hidden, failed) drops it.
+  const [held, setHeld] = useState<IssueStateIssue | null>(null);
+  const reloading = !readable && detail.status === 'loading' && held?.id === issueId;
+  if (readable && held !== readable) setHeld(readable);
+  else if (!readable && !reloading && held !== null) setHeld(null);
+  const stateIssue = readable ?? (reloading ? held : null);
   const firstRound = api.useRead<Round>('roundDetail', { roundId: readable?.firstRoundId }, !!readable && isUuid(readable.firstRoundId), String(epoch));
   const rounds = api.useRead<{ rows: Round[] }>('rounds', { projectId: readable?.projectId }, !!readable && isUuid(readable.projectId), String(epoch));
   const checkedRound = firstRound.status === 'done' && !firstRound.denied && firstRound.data && readable
@@ -42,6 +52,27 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
     .map(round => [round.id, roundLabel(round.seq)]));
   if (checkedRound) labels.set(checkedRound.id, roundLabel(checkedRound.seq));
 
+  const occurrenceChoices = {
+    rows: pages.rows, roundLabels: labels, loading: pages.loading,
+    more: pages.cursor && !pages.error ? pages.load : undefined,
+  };
+  // Without the triage right or a move the server allows, the state is read-only text.
+  let stateCell: ReactNode = null;
+  if (stateIssue && triage && stateIssue.allowedTransitions.length > 0) {
+    stateCell = <IssueStateControl api={api} issue={stateIssue} action={triage} actorId={actorId} binding={String(epoch)} occurrences={occurrenceChoices} hidden={!readable} />;
+  } else if (readable) {
+    stateCell = <StatusBadge tone="neutral" dot>{tx(ISSUE_STATE_TEXT[readable.state])}</StatusBadge>;
+  }
+  // One element tree in both branches, so a reload keeps the state cell (and its control) at the same place. The SDK label–value
+  // list (owner 2026-12-08); `property` keeps a 120px label so the value, and the state form in it, keeps the 18rem track's width.
+  const properties = (rest: ReactNode) => <section className="grid gap-2" hidden={!readable}>
+    <h3 className="t-section-title">{tx(issueText.properties)}</h3>
+    <FieldList>
+      <FieldRow layout="property" label={tx(issueText.state)}>{stateCell}</FieldRow>
+      {rest}
+    </FieldList>
+  </section>;
+
   let regions;
   if (readable) {
     const count = new Set(pages.rows.filter(row => row.roundId !== readable.firstRoundId).map(row => row.roundId)).size;
@@ -50,12 +81,10 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
         <section className="grid gap-2">
           <h3 className="t-section-title">{tx(issueText.body)}</h3>
           <p className="whitespace-pre-wrap break-words">{readable.body}</p>
-          <dl className="grid gap-2">
-            {(['expected', 'actual', 'repro'] as const).map(field => readable[field] ? <div key={field} className="grid grid-cols-3 gap-2">
-              <dt className="t-caption">{tx(issueText[field])}</dt>
-              <dd className="col-span-2 whitespace-pre-wrap break-words">{readable[field]}</dd>
-            </div> : null)}
-          </dl>
+          <FieldList>
+            {(['expected', 'actual', 'repro'] as const).map(field => readable[field] ? <FieldRow key={field} layout="detail" label={tx(issueText[field])}
+              className="[&>dd]:min-w-0 [&>dd]:whitespace-pre-wrap [&>dd]:break-words">{readable[field]}</FieldRow> : null)}
+          </FieldList>
         </section>
         <IssueOccurrences issue={readable} rows={pages.rows} roundLabels={labels} source={source} hostRoundId={hostRoundId} actorId={actorId} />
         {pages.error ? <div className="flex items-center gap-2">
@@ -64,23 +93,19 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
         </div> : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
       </div>,
-      properties: <section className="grid gap-2">
-        <h3 className="t-section-title">{tx(issueText.properties)}</h3>
-        <dl className="grid grid-cols-2 items-baseline gap-2 text-sm">
-          <dt className="t-caption">{tx(issueText.state)}</dt>
-          <dd><StatusBadge tone="neutral" dot>{tx(issueStateText[readable.state])}</StatusBadge></dd>
-          <dt className="t-caption">{tx(issueText.assignee)}</dt>
-          <dd><StatusBadge tone="neutral">{readable.assigneeActorId ? issueActor(readable.assigneeActorId, actorId, lang) : tx(issueText.unassigned)}</StatusBadge></dd>
-          <dt className="t-caption">Round</dt>
-          <dd>{checkedRound ? <PlatformLink className="text-accent-primary hover:underline" href={linkTo('log-model-round', { params: { projectId: readable.projectId, roundId: checkedRound.id }, returnTo: true })}>{roundLabel(checkedRound.seq)}</PlatformLink>
-            : <span className="t-caption">{tx(issueText.roundUnavailable)}</span>}</dd>
-          <dt className="t-caption">{tx(issueText.reporter)}</dt>
-          <dd>{issueActor(readable.reporterActorId, actorId, lang)}</dd>
-          {!pages.cursor && count > 0 ? <><dt className="t-caption">{tx(issueText.recurrence)}</dt><dd>{tx(issueText.recurrenceCount(count))}</dd></> : null}
-        </dl>
-      </section>,
+      properties: properties(<>
+          <FieldRow layout="property" label={tx(issueText.assignee)}>
+            <StatusBadge tone="neutral">{readable.assigneeActorId ? issueActor(readable.assigneeActorId, actorId, lang) : tx(issueText.unassigned)}</StatusBadge>
+          </FieldRow>
+          <FieldRow layout="property" label="Round">{checkedRound ? <PlatformLink className="text-accent-primary hover:underline" href={linkTo('log-model-round', { params: { projectId: readable.projectId, roundId: checkedRound.id }, returnTo: true })}>{roundLabel(checkedRound.seq)}</PlatformLink>
+            : <span className="t-caption">{tx(issueText.roundUnavailable)}</span>}</FieldRow>
+          <FieldRow layout="property" label={tx(issueText.reporter)}>{issueActor(readable.reporterActorId, actorId, lang)}</FieldRow>
+          {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}
+        </>),
       activity: <IssueActivity api={api} issue={readable} actorId={actorId} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
-        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} refreshFocus={commentFocus} /> : null} />,
+        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} refreshFocus={commentFocus} />
+          // Without the comment right the composer's place says why, instead of leaving a silent gap.
+          : <p className="t-caption">{tx(issueText.sendDenied)}</p>} />,
     };
   } else {
     const denied = detail.denied || pages.blocked === 'denied';
@@ -88,7 +113,8 @@ export function IssueDetail({ api, issueId, expectedProjectId, actorId, canContr
     const message = denied ? issueText.issueDenied : failed ? issueText.issueError : mismatch ? issueText.wrongProjectIssue : issueText.issueEmpty;
     regions = { body: detail.status === 'loading' ? <LoadingBlock rows={2} height={56} />
       : <StateMessage compact tone={denied || failed ? 'danger' : 'neutral'} icon={<CircleAlert aria-hidden />}
-        title={tx(message)} action={failed ? <Button size="sm" variant="outline" onClick={detail.retry}>{tx(issueText.retry)}</Button> : undefined} /> };
+        title={tx(message)} action={failed ? <Button size="sm" variant="outline" onClick={detail.retry}>{tx(issueText.retry)}</Button> : undefined} />,
+      ...(stateIssue ? { properties: properties(null) } : {}) };
   }
 
   return <DetailDrawer identity={issueId} title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}

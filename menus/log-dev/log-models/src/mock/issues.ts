@@ -16,17 +16,26 @@ type Transition = NonNullable<ValidationIssueDetail['lastTransition']> & { issue
 /** Stored evidence keeps its insert time so a page can apply the snapshot cutoff, as the server does; it is stripped on output. */
 type StoredOccurrence = Omit<IssueOccurrence, 'evidence'> & { issueId: string; evidence: (IssueOccurrence['evidence'][number] & { createdAt: string })[] };
 type Comment = DiscussionComment & { target: string; bodyRichContent?: TipTapDoc };
+/** An attach or delete event of a person-attached file (#3807 b), with the file's name and size as the server joins them. */
+type AttachmentEvent = Omit<Extract<IssueActivityEntry, { kind: 'attachment' }>, 'kind' | 'at'> & { issueId: string; createdAt: string };
 /** COPY of `VALIDATION_ISSUE_LIMITS` (`@ap/feature-shared`; `evidence` = `evidencePerOccurrence`): menus may not import feature packages. Pinned by `packages/feature/shared/src/__tests__/validation-issue-limits.test.ts`. */
 const LIMIT = { title: 200, body: 8000, reason: 4000, evidence: 20, pageDefault: 50, pageMax: 100 } as const;
 const at = new Date('2026-11-07T00:40:00Z').toISOString();
 const ISSUE_ID = fixtureId(1808501);
-const store = { issues: [] as Issue[], occurrences: [] as StoredOccurrence[], comments: [] as Comment[], events: [] as (IssueHistoryEvent & { issueId: string })[], transitions: [] as Transition[] };
+const store = { issues: [] as Issue[], occurrences: [] as StoredOccurrence[], comments: [] as Comment[], events: [] as (IssueHistoryEvent & { issueId: string })[], transitions: [] as Transition[], attachments: [] as AttachmentEvent[] };
 function seed() {
   store.issues = [{ displayNo: 1, id: ISSUE_ID, projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: '종료 이벤트 순서 확인 필요', body: '합성 설명: 샘플 1의 종료 이벤트가 시작보다 먼저 보입니다.', expected: null, actual: null, repro: null, reporterActorId: fixtureId(41), createdAt: at }];
   store.occurrences = [{ id: fixtureId(1808601), issueId: ISSUE_ID, roundId: ROUND_ID, attemptId: ATTEMPT_ID, ruleResultId: fixtureId(501), linkerActorId: fixtureId(41), createdAt: at, evidence: [{ fileRef: 's3://synthetic/sample-01.log', line: 184, fileSha256: 'a'.repeat(64), createdAt: at }] }, { id: fixtureId(1808602), issueId: ISSUE_ID, roundId: RECURRING_ROUND_ID, attemptId: null, ruleResultId: null, linkerActorId: fixtureId(41), createdAt: '2026-11-07T00:45:00.000Z', evidence: [] }];
   store.comments = [{ id: fixtureId(1808701), target: `issue:${ISSUE_ID}`, authorActorId: fixtureId(41), body: '합성 댓글: 다음 Round에서 다시 확인합니다.', correctsCommentId: null, createdAt: at }, { id: fixtureId(1808702), target: `round:${ROUND_ID}`, authorActorId: fixtureId(41), body: '합성 Round 의견: 샘플 구성은 확인했습니다.', correctsCommentId: null, createdAt: at }];
   store.events = [{ id: fixtureId(1808801), issueId: ISSUE_ID, kind: 'field_corrected', field: 'body', body: store.issues[0]!.body, correctsEventId: null, actorId: fixtureId(41), createdAt: '2026-11-07T00:42:00.000Z' }];
   store.transitions = [];
+  // One file still attached and one attached then deleted, so the activity shows both attachment entries.
+  const attached = { issueId: ISSUE_ID, actorId: fixtureId(41), sizeBytes: 2048 };
+  store.attachments = [
+    { ...attached, id: fixtureId(1808901), attachmentId: fixtureId(1808911), fileName: 'synthetic-sample-01.log', action: 'attached', createdAt: '2026-11-07T00:43:00.000Z' },
+    { ...attached, id: fixtureId(1808902), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', action: 'attached', createdAt: '2026-11-07T00:43:30.000Z' },
+    { ...attached, id: fixtureId(1808903), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', action: 'deleted', createdAt: '2026-11-07T00:44:00.000Z' },
+  ];
 }
 seed();
 export const resetIssues = seed;
@@ -80,7 +89,8 @@ function row(issue: Issue, snapshot: string): ValidationIssueRow {
   const comments = store.comments.filter(c => c.target === `issue:${issue.id}` && seen(c));
   const times = [issue.createdAt, ...occ.map(o => o.createdAt), ...occ.flatMap(o => o.evidence.filter(seen).map(e => e.createdAt)), ...comments.map(c => c.createdAt), ...store.events.filter(e => e.issueId === issue.id && seen(e)).map(e => e.createdAt), ...store.transitions.filter(t => t.issueId === issue.id && seen(t)).map(t => t.createdAt)];
   const lastActivityAt = times.reduce((a, b) => ms(b) > ms(a) ? b : a);
-  return { id: issue.id, projectId: issue.projectId, firstRoundId: issue.firstRoundId, title: issue.title, reporterActorId: issue.reporterActorId, createdAt: issue.createdAt, lastActivityAt, commentCount: comments.length, occurrenceCount: occ.length, roundCount: new Set(occ.map(o => o.roundId)).size };
+  const head = store.transitions.filter(t => t.issueId === issue.id && seen(t)).at(-1);
+  return { id: issue.id, displayNo: issue.displayNo, state: head?.toState ?? 'reported', assigneeActorId: head?.assigneeActorId ?? null, projectId: issue.projectId, firstRoundId: issue.firstRoundId, title: issue.title, reporterActorId: issue.reporterActorId, createdAt: issue.createdAt, lastActivityAt, commentCount: comments.length, occurrenceCount: occ.length, roundCount: new Set(occ.map(o => o.roundId)).size };
 }
 const strip = <T extends { issueId?: string; target?: string }>(value: T) => { const { issueId: _issueId, target: _target, ...rest } = value; return rest; };
 const issueOf = (input: Params) => {
@@ -187,6 +197,11 @@ function activityPage(issue: Issue, params: Params, actor: string, rounds: Round
         entries.push({ kind: 'occurrence', id: o.id, actorId: o.linkerActorId, at: o.createdAt, createdAt: o.createdAt,
           roundId: o.roundId, attemptId: o.attemptId, ruleResultId: o.ruleResultId, evidenceCount: o.evidence.filter(seen).length });
       }
+    }
+    if (includes('attachment')) for (const a of store.attachments) {
+      if (a.issueId !== issue.id || !seen(a)) continue;
+      const { issueId: _issueId, createdAt, ...event } = a;
+      entries.push({ kind: 'attachment', ...event, at: createdAt, createdAt });
     }
     return entries;
   }, entry => entry.at, entry => `${entry.id}:${activityRank[entry.kind]}`);

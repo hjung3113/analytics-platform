@@ -1,5 +1,5 @@
 import type { TipTapDoc } from '@ap/ui';
-import type { ValidationIssueDetail as LegacyIssueDetail } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
 
@@ -108,8 +108,7 @@ export type { TipTapDoc };
 /** Wire contract mirrored from the server-owned validation-issue activity declaration. */
 export const ACTIVITY_CATEGORIES = ['comment', 'history', 'attachment'] as const;
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
-export type IssueState = 'reported' | 'investigating' | 'fix_requested' | 'vendor_inquiry' | 'on_hold'
-  | 'fix_verified' | 'by_design' | 'waived' | 'dismissed';
+export type IssueState = ValidationIssueState;
 
 type TransitionFields = {
   reason: string | null;

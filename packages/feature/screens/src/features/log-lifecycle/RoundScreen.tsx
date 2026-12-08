@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
 import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem } from '@ap/ui';
-import { RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionEvidence, type OpinionScale, type Page, type Project, type ReadState, type RequestRow, type RoundDetail, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
-import { IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, type DiscussionController } from './Discussion';
+import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionEvidence, type OpinionScale, type Page, type Project, type ReadState, type RequestRow, type RoundDetail, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
+import { actorLabel, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
 import { useGateController, GatePanel } from './GatePanel';
 import { LifecycleForm } from './forms';
@@ -26,7 +26,10 @@ const RULE_COL_SIZE = {
   ko: { rule: 300, result: 100, observed: 210, opinion: 100 },
   en: { rule: 220, result: 136, observed: 158, opinion: 116 },
 } as const;
-const DEFECT_COL_SIZE = { ko: { comments: 90, occurrences: 120 }, en: { comments: 108, occurrences: 248 } } as const;
+const DEFECT_COL_SIZE = { ko: { no: 72, state: 96, assignee: 110, comments: 90, occurrences: 120 }, en: { no: 72, state: 128, assignee: 120, comments: 108, occurrences: 248 } } as const;
+/** Wire values become display text only through these checks: an unknown state or a malformed number reads as such. */
+const issueStateText = (state: string) => Object.hasOwn(ISSUE_STATE_TEXT, state) ? ISSUE_STATE_TEXT[state as keyof typeof ISSUE_STATE_TEXT] : roundText.unknownState;
+const issueNo = (displayNo: number) => Number.isSafeInteger(displayNo) && displayNo > 0 ? `VI-${displayNo}` : '';
 
 function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenProps, 'api' | 'ui'> & { ruleResultId: string; evidenceIndex: number; onClose(): void }) {
   const { tx } = useHostText();
@@ -237,14 +240,17 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const defectHandlers = useRef(openDefect);
   useLayoutEffect(() => { defectHandlers.current = openDefect; });
   const defectColumns = useMemo<TableParts<ValidationIssueRow>['columns']>(() => [
+          { id: 'no', header: roundText.colIssueNo[lang], size: DEFECT_COL_SIZE[lang].no, sortable: false, cell: d => <span className="font-mono">{issueNo(d.displayNo)}</span>, exportValue: d => issueNo(d.displayNo) },
           { id: 'title', header: roundText.colIssueDetail[lang], size: 300, sortable: false, cell: d => <Button variant="link" size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" ref={node => {
             // A protected list refresh replaces the button even when the same item stays open.
             if (node && issueOpenerId.current === d.id) issueReturnFocusRef.current = node;
           }} onClick={event => defectHandlers.current(d.id, event.currentTarget)}>{d.title}</Button> },
+          { id: 'state', header: roundText.colIssueState[lang], size: DEFECT_COL_SIZE[lang].state, sortable: false, cell: d => issueStateText(d.state)[lang] },
+          { id: 'assignee', header: roundText.colAssignee[lang], size: DEFECT_COL_SIZE[lang].assignee, sortable: false, cell: d => d.assigneeActorId ? actorLabel(d.assigneeActorId, props.actorId, lang) : sharedText.none[lang] },
           { id: 'comments', header: roundText.colComments[lang], size: DEFECT_COL_SIZE[lang].comments, sortable: false, cell: d => sharedText.itemCount(d.commentCount)[lang] },
           { id: 'occurrences', header: roundText.colOccurrences[lang], size: DEFECT_COL_SIZE[lang].occurrences, sortable: false, cell: d => d.occurrenceCount ? roundText.occurrenceSummary(d.occurrenceCount, d.roundCount)[lang] : roundText.noLinks[lang] },
           { id: 'activity', header: roundText.colLastActivity[lang], size: 140, sortable: false, cell: d => <FeatureTimestamp at={d.lastActivityAt} notation="list" /> },
-        ], [lang]);
+        ], [lang, props.actorId]);
   const resultsVisible = view === 'verify';
   const canShowGate = props.canGate === true;
   const overlay = registering || closing || issueComposing;
