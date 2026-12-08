@@ -1,8 +1,9 @@
 import { ReadView, StateBadge } from './presentation';
 import { IssueCount } from './Discussion';
 import { STATE_TEXT, type LifecycleApi, type Page, type RequestDetail, type RequestRow, type RoundDetail } from './contracts';
-import { sharedText, useLifecycleI18n } from './messages';
+import { sharedText } from './messages';
 import { roundText } from './Round.messages';
+import { useHostText } from '../../lib/host/host-text';
 
 /** The server's decisive attempt is Round-wide, including results from an older request. */
 export function decisiveReference(round: RoundDetail): { requestId: string; attemptId: string } | null {
@@ -29,7 +30,7 @@ export function RoundSummaryCell({ api, roundId, field }: { api: LifecycleApi; r
   return <ReadView query={round}>{data => <RoundSummaryValue api={api} round={data} field={field} />}</ReadView>;
 }
 function RoundSummaryValue({ api, round, field }: { api: LifecycleApi; round: RoundDetail; field: 'execution' | 'verdict' | 'counts' }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const { latest, latestAttempt, latestDetail, request, attempt } = useRoundExecution(api, round);
   if (field === 'execution') return <ReadView query={latest}>{data => data.rows.length ? <ReadView query={latestDetail}>{() => <span className="text-xs">{latestAttempt ? tx(roundText.attemptPrefix(latestAttempt.attemptNo)) : ''}<StateBadge value={data.rows[0]?.state} /></span>}</ReadView> : <span className="text-xs">{tx(STATE_TEXT.none ?? sharedText.noVerdict)}</span>}</ReadView>;
   return <ReadView query={latest}>{data => data.rows.length === 0 ? field === 'verdict' ? <span className="text-xs">{tx(roundText.noAttemptSummary)}</span> : <span className="text-xs">{tx(roundText.noRuleResultsSummary)} / <IssueCount /></span> : <ReadView query={request}>{() => field === 'verdict' ? attempt ? <span className="text-xs">{tx(roundText.attemptPrefix(attempt.attemptNo))}<StateBadge value={attempt.verdict} /></span> : <span className="text-xs">{tx(roundText.noAttemptSummary)}</span> : <span className="text-xs">{attempt ? tx(roundText.roundCountsSummary(attempt.attemptNo, attempt.ruleCount, attempt.counts.FAIL ?? 0, attempt.counts.NOT_CHECKED ?? 0)) : tx(roundText.noRuleResultsSummary)} / <IssueCount /></span>}</ReadView>}</ReadView>;

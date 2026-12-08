@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { ApiResponse, PageResult, Text } from '@ap/contracts';
-import { useI18n, useMenuFetch } from '@ap/kernel';
+import { useI18n, useMenuFetch, type Key } from '@ap/kernel';
 import { Button, Combobox, DirtyConfirmation, FieldLabel, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { ITEM_LIMITS, EVIDENCE_SOURCE_KINDS, modelsEndpoint, softwareVersionsEndpoint, type CatalogPageParams, type EvidenceSourceKind } from '../../endpoints';
 import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
@@ -42,31 +42,31 @@ function useChosenOption(endpoint: typeof modelsEndpoint | typeof softwareVersio
 
 /** The menu owns failed-read recovery; Combobox owns paging controls. */
 function PickerPaging({ picker, label }: { picker: Pick<ReturnType<typeof useOptionPicker>, 'failed' | 'retry'>; label: Text }) {
-  const { tx } = useI18n();
-  if (picker.failed) return <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{tx(itemMessages.optionLoadFailed(label))}</span><Button type="button" size="sm" variant="ghost" onClick={picker.retry}>{tx(commonMessages.retry)}</Button></div>;
+  const { t, tx } = useI18n();
+  if (picker.failed) return <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{tx(itemMessages.optionLoadFailed(label))}</span><Button type="button" size="sm" variant="ghost" onClick={picker.retry}>{t('retry')}</Button></div>;
   return null;
 }
 
 type PickerShared = { id: string; invalid: boolean; describedBy: string | undefined };
 function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared & { value: string; onChange: (value: string) => void }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const picker = useOptionPicker(modelsEndpoint);
   const { known, remember } = useChosenOption(modelsEndpoint, value, picker.options);
   return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.modelOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.model)))} searchPlaceholder={tx(modelsMessages.searchPlaceholder)} listboxLabel={tx(modelsMessages.list)}
-    emptyText={picker.loading ? tx(commonMessages.loading) : picker.failed ? tx(catalogMessages.loadFailed) : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} />
+    emptyText={picker.loading ? t('loading') : picker.failed ? tx(catalogMessages.loadFailed) : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} />
     <PickerPaging picker={picker} label={commonMessages.model} /></>;
 }
 /** Active SW versions of one model; keyed by the model by the caller, so a model change starts a fresh list. */
 function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: PickerShared & { modelId: string; value: string; onChange: (value: string) => void }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const picker = useOptionPicker(softwareVersionsEndpoint, true, [{ id: 'modelId', op: 'in', value: [modelId] }]);
   const { known, remember } = useChosenOption(softwareVersionsEndpoint, value, picker.options);
   return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.softwareOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.swVersion)))} searchPlaceholder={tx(itemMessages.searchVersions)} listboxLabel={tx(modelsMessages.swList)}
-    emptyText={picker.loading ? tx(commonMessages.loading) : picker.failed ? tx(catalogMessages.loadFailed) : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} />
+    emptyText={picker.loading ? t('loading') : picker.failed ? tx(catalogMessages.loadFailed) : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} />
     <PickerPaging picker={picker} label={commonMessages.swVersion} /></>;
 }
 
@@ -133,11 +133,11 @@ export function useSyncedVersion(live: string) {
 /** Another way out of a drawer than closing it (a tab that unmounts the form, a view that replaces the drawer), with its own question. */
 export type GuardedLeave = { run: () => void; title: string; message: string; confirmLabel: string };
 
-/** Copy Item drawers pass in while callers outside the Item screens keep the Korean defaults. */
-export const closeGuardCopy = (tx: (text: Text) => string) => ({
+/** The guard's copy in the user's language; the Item drawers and the catalog drawer pass it to `useCloseGuard`. */
+export const closeGuardCopy = (t: (key: Key) => string, tx: (text: Text) => string) => ({
   title: tx(catalogMessages.closeTitle),
   message: tx(catalogMessages.closeMessage),
-  confirmLabel: tx(commonMessages.close),
+  confirmLabel: t('close'),
   cancelLabel: tx(catalogMessages.keepEditing),
 });
 
@@ -148,11 +148,6 @@ export const closeGuardCopy = (tx: (text: Text) => string) => ({
  */
 export function useCloseGuard(onClose: () => void, copy: {
   title: string; message: string; confirmLabel: string; cancelLabel: string;
-} = {
-  title: catalogMessages.closeTitle.ko,
-  message: catalogMessages.closeMessage.ko,
-  confirmLabel: commonMessages.close.ko,
-  cancelLabel: catalogMessages.keepEditing.ko,
 }) {
   const dirty = useRef(false);
   const [isDirty, setDirty] = useState(false);

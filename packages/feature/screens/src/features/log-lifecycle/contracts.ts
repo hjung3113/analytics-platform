@@ -1,22 +1,22 @@
 import type { ReactNode, RefObject } from 'react';
 import type { VfReference } from './VfReview.types';
+import type { HostText } from '../../lib/host/host-text';
 
-export type LifecycleText = { readonly ko: string; readonly en: string };
-const koOf = (map: Record<string, LifecycleText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
+const koOf = (map: Record<string, HostText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
-export const STAGE_TEXT: Record<string, LifecycleText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
+export const STAGE_TEXT: Record<string, HostText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
 export const STAGE_LABEL: Record<string, string> = koOf(STAGE_TEXT);
-export const STATE_TEXT: Record<string, LifecycleText> = {
+export const STATE_TEXT: Record<string, HostText> = {
   queued: { ko: '요청 대기', en: 'Queued' }, claimed: { ko: '실행 중', en: 'Running' }, succeeded: { ko: '결과 저장 완료', en: 'Results saved' }, failed: { ko: '실행 실패', en: 'Failed' },
   cancelled: { ko: '취소됨', en: 'Cancelled' }, expired: { ko: '만료', en: 'Expired' }, running: { ko: '실행 중', en: 'Running' }, lease_expired: { ko: 'lease 만료', en: 'Lease expired' },
   pass: { ko: '통과', en: 'Pass' }, fail: { ko: '실패', en: 'Fail' }, incomplete: { ko: '불완전', en: 'Incomplete' }, none: { ko: '검증 전', en: 'Not validated' },
   PASS: { ko: '통과', en: 'Pass' }, FAIL: { ko: '실패', en: 'Fail' }, WARN: { ko: '경고', en: 'Warn' }, ERROR: { ko: '오류', en: 'Error' }, NOT_CHECKED: { ko: '미검증', en: 'Not checked' }, SKIPPED: { ko: '건너뜀', en: 'Skipped' }, NOT_APPLICABLE: { ko: '해당 없음', en: 'Not applicable' },
 };
 export const STATE_LABEL: Record<string, string> = koOf(STATE_TEXT);
-export const GATE_TEXT: Record<string, LifecycleText> = { approved: { ko: '승인', en: 'Approved' }, rejected: { ko: '거절', en: 'Rejected' }, exception: { ko: '예외', en: 'Exception' }, none: { ko: '미결정', en: 'Undecided' } };
+export const GATE_TEXT: Record<string, HostText> = { approved: { ko: '승인', en: 'Approved' }, rejected: { ko: '거절', en: 'Rejected' }, exception: { ko: '예외', en: 'Exception' }, none: { ko: '미결정', en: 'Undecided' } };
 export const GATE_LABEL: Record<string, string> = koOf(GATE_TEXT);
 export const RESULT_ORDER = ['FAIL', 'ERROR', 'WARN', 'NOT_CHECKED', 'SKIPPED', 'PASS', 'NOT_APPLICABLE'] as const;
-export const REASON_TEXT: Record<string, LifecycleText> = {
+export const REASON_TEXT: Record<string, HostText> = {
   session_required: { ko: 'Gate 결정은 로그인한 사람만 기록할 수 있습니다.', en: 'Only a signed-in user can record a Gate decision.' },
   permission_denied: { ko: 'Gate 결정 권한이 없습니다. 관리자에게 요청해 주세요.', en: 'You do not have permission to decide Gates. Ask an administrator for access.' },
   project_not_open: { ko: '개발 건이 완료되거나 취소되어 결정할 수 없습니다.', en: 'Cannot decide because the development project is completed or cancelled.' },

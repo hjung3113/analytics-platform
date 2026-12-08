@@ -57,7 +57,7 @@ function ChangeList({ rows, software, canWrite, navigate }: { rows: SpecChangeRo
 }
 /** Owner-confirmed variant A: one hidden detail route, with the timeline in a tab. */
 export default function SpecScreen({ params }: PageProps) {
-  const { tx, lang } = useI18n(), { can, pageParam, setPage, linkTo } = usePlatform();
+  const { t, tx, lang } = useI18n(), { can, pageParam, setPage, linkTo } = usePlatform();
   const modelId = params.modelId ?? '', softwareId = pageParam('software'), tab = pageParam('tab') ?? 'spec', drawer = pageParam('drawer'), change = pageParam('change'), revision = pageParam('revision');
   const keys = usePageKeyRules(RULES), enabled = isUuid(modelId) && !keys.invalid;
   const [epoch, setEpoch] = useState(0), [conceptEpoch, setConceptEpoch] = useState(0), [revisionPage, setRevisionPage] = useState(0);
@@ -150,7 +150,7 @@ export default function SpecScreen({ params }: PageProps) {
   </Tabs>;
   else if (!spec.response) content = <StateMessage icon={<Loader2 aria-hidden />} title={tx(specMessages.loadingSpecification)} />;
   else if (spec.response.outcome === 'forbidden') content = <StateMessage icon={<LockKeyhole aria-hidden />} title={tx(specMessages.specReadDenied)} />;
-  else if (!isAnswered(spec.response.outcome)) content = <StateMessage icon={<ServerCrash aria-hidden />} title={tx(specMessages.couldNotLoadSpecification)} tone="danger" correlationId={spec.response.correlationId} action={<Button size="sm" variant="secondary" onClick={spec.refetch}>{tx(commonMessages.retry)}</Button>} />;
+  else if (!isAnswered(spec.response.outcome)) content = <StateMessage icon={<ServerCrash aria-hidden />} title={tx(specMessages.couldNotLoadSpecification)} tone="danger" correlationId={spec.response.correlationId} action={<Button size="sm" variant="secondary" onClick={spec.refetch}>{t('retry')}</Button>} />;
   else content = <Tabs value={tab} onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
     {tabsList}
     <TabsContent value="spec">{current ? <SpecBody spec={current} modelId={modelId} freshness={freshness} onOpenEvent={id => navigate({ drawer: 'event', event: id, change: null })} conceptCounts={conceptReady ? conceptCounts : undefined} /> : <StateMessage icon={<Inbox aria-hidden />} title={tx(specMessages.noReleasedModelSpecification)} body={tx(specMessages.firstSpecExplanation)} action={canWrite && <Button onClick={openDraft}>{tx(specMessages.createFirstSpecification)}</Button>} />}</TabsContent>
@@ -180,7 +180,7 @@ export default function SpecScreen({ params }: PageProps) {
       {enabled && !editingDraft && eventOpen && current && <EventDrawer spec={current} modelId={modelId} identity={eventKey} rows={mappingRows} count={conceptReady ? conceptCounts.get(eventKey)?.proposed ?? 0 : boundedCount === 0 ? 0 : null} reload={reloadConcepts} onClose={close} connectedChanges={<QueryView widgetName={tx(specMessages.connectedChanges)} query={eventChanges}>{data => <ConnectedChanges rows={data.rows} spec={current} identity={eventKey} onChange={id => navigate({ tab: 'changes', event: null, review: null, drawer: canWrite ? 'retire' : null, change: id })} />}</QueryView>} />}
       {enabled && drawer === 'add' && canWrite && current && <ChangeDrawer key={`add:${discardEpoch}`} modelId={modelId} software={software} selectedSoftware={softwareId} mode="add" onClose={close} onDirtyChange={onDirtyChange} />}
       {enabled && (drawer === 'retire' || drawer === 'confirm') && canWrite && <QueryView widgetName={tx(specMessages.changeDetail)} query={allChanges}>{() => changeRow ? <ChangeDrawer key={`${drawer}:${change}:${discardEpoch}`} modelId={modelId} software={software} selectedSoftware={softwareId} row={changeRow} mode={drawer} onClose={close} onDirtyChange={onDirtyChange} /> : <p role="status">{tx(specMessages.changeNotFound)}</p>}</QueryView>}
-      {leavePatch && <Dialog open onOpenChange={value => { if (!value) setLeavePatch(null); }}><DialogContent closeLabel={tx(commonMessages.close)}>
+      {leavePatch && <Dialog open onOpenChange={value => { if (!value) setLeavePatch(null); }}><DialogContent closeLabel={t('close')}>
         <DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.navigatingAwayDiscardsYourEdits)}</DialogDescription></DialogHeader>
         <DialogFooter><Button variant="secondary" onClick={() => setLeavePatch(null)}>{tx(specMessages.keepEditing)}</Button><Button onClick={discardAndLeave}>{tx(specMessages.discardAndLeave)}</Button></DialogFooter>
       </DialogContent></Dialog>}

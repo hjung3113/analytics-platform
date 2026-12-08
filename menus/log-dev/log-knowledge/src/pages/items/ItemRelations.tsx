@@ -78,7 +78,7 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
 }
 
 export function ItemRelations({ modelId, softwareId, ...props }: Omit<Parameters<typeof RelationEditor>[0], 'options' | 'specReady'> & { modelId: string; softwareId?: string }) {
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const query = useMenuQuery(modelSpecEndpoint, { modelId, ...(softwareId ? { softwareId } : {}) }, !!modelId);
   const response = query.response, malformed = !!response?.data && (!Array.isArray(response.data.events) || !Array.isArray(response.data.modules));
   const ready = !!response && isAnswered(response.outcome) && !malformed;
@@ -86,6 +86,6 @@ export function ItemRelations({ modelId, softwareId, ...props }: Omit<Parameters
   const options = data ? eventsOf(data).map(eventIdentity) : [];
   return <><RelationEditor {...props} options={options} specReady={ready} />
     {!!modelId && !response && <p role="status" className="text-xs text-text-secondary">{tx(itemMessages.loadingEventKeys)}</p>}
-    {response && !ready && <div className="flex items-center gap-2 text-xs text-text-secondary"><span>{tx(itemMessages.eventKeysFailed)}</span><Button type="button" size="sm" variant="ghost" onClick={query.refetch}>{tx(commonMessages.retry)}</Button></div>}
+    {response && !ready && <div className="flex items-center gap-2 text-xs text-text-secondary"><span>{tx(itemMessages.eventKeysFailed)}</span><Button type="button" size="sm" variant="ghost" onClick={query.refetch}>{t('retry')}</Button></div>}
   </>;
 }

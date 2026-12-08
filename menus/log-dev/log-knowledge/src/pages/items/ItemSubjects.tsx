@@ -38,7 +38,7 @@ export function SubjectChips({ subjects }: { subjects: readonly ItemSubject[] | 
 }
 export function SubjectPicker({ modelId, picks, onChange, disabled = false, subjects }: { modelId: string; picks: SubjectPick[]; onChange: (picks: SubjectPick[]) => void; disabled?: boolean; subjects?: readonly ItemSubject[] }) {
   const { can } = usePlatform(), uid = useId();
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const allowed = can(ITEM_PUBLISH_PERMISSION), query = useSubjectPickerSpec(modelId, allowed);
   const [search, setSearch] = useState('');
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
@@ -82,7 +82,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
       : !modelId ? <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.selectOwnerFirst)}</p>
       : !response ? <p role="status">{tx(itemMessages.loadingTargets)}</p>
       : response.outcome === 'forbidden' ? <p role="status">{tx(itemMessages.specPermission)}</p>
-      : malformed || !isAnswered(response.outcome) ? <div role="alert"><p>{tx(itemMessages.targetLoadFailed)}</p><Button type="button" size="sm" variant="secondary" onClick={query.refetch}>{tx(commonMessages.retry)}</Button></div>
+      : malformed || !isAnswered(response.outcome) ? <div role="alert"><p>{tx(itemMessages.targetLoadFailed)}</p><Button type="button" size="sm" variant="secondary" onClick={query.refetch}>{t('retry')}</Button></div>
       : !spec ? <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.noReleasedSpec)}</p>
       : <><label htmlFor={`${uid}-search`} className="text-sm">{tx(itemMessages.searchTargets)}</label><Input id={`${uid}-search`} value={search} onChange={e => setSearch(e.target.value)} disabled={disabled} />
         <div className="max-h-64 overflow-auto">{tree.length ? branch(tree) : <p role="status" className="text-sm text-text-muted">{tx(itemMessages.noSearchResults)}</p>}</div></>}

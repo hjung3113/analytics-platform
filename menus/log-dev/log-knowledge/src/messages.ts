@@ -13,12 +13,8 @@ type Count = (count: number) => Text;
 const lowerFirst = (text: string): string => ( /^[A-Z][A-Z]/.test(text) ? text : `${text.charAt(0).toLowerCase()}${text.slice(1)}`);
 
 export const commonMessages = {
-  loading: { ko: '불러오는 중…', en: 'Loading…' },
-  retry: { ko: '다시 시도', en: 'Retry' },
-  cancel: { ko: '취소', en: 'Cancel' },
   save: { ko: '저장', en: 'Save' },
   saving: { ko: '저장 중…', en: 'Saving…' },
-  close: { ko: '닫기', en: 'Close' },
   invalid: { ko: '입력을 확인해 주세요.', en: 'Check the input.' },
   info: { ko: '정보', en: 'Info' },
   active: { ko: '활성', en: 'Active' },
@@ -1054,5 +1050,5 @@ export const importMessages = {
     en: `Import up to ${formatNumber(count, 'en')} ${count === 1 ? 'row' : 'rows'} at a time. Paste smaller batches.`,
   }),
   skipRow: (row: number): Text => ({ ko: `${row}행 건너뛰기`, en: `Skip row ${row}` }),
-  cancelled: { ko: commonMessages.cancel.ko, en: 'Canceled' },
+  cancelled: { ko: '취소', en: 'Canceled' },
 } as const;

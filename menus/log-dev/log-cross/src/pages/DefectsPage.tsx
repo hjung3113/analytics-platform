@@ -113,7 +113,7 @@ const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requ
 
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const m = useMessages(messages);
   const title = m('title');
   const [filters, setFilters] = useState(initialFilters);
@@ -300,14 +300,14 @@ export default function DefectsPage(_props: PageProps) {
   );
 
   function renderContent() {
-    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{m('loading')}</p>;
+    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>;
     if (list.status === 'error') {
       return (
         <Callout
           size="compact"
           tone="red"
           title={m('loadError')}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{m('retry')}</Button>}
+          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{t('retry')}</Button>}
         >
           {null}
         </Callout>
@@ -477,7 +477,7 @@ export default function DefectsPage(_props: PageProps) {
           size="compact"
           tone="red"
           title={m('denied')}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{m('retry')}</Button>}
+          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{t('retry')}</Button>}
         >
           {null}
         </Callout>

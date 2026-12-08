@@ -9,12 +9,12 @@ import { Pager, SpecField, SpecSelect } from './SpecControls';
 import { useConceptActions, useConceptMappings, useSpecSubjectItems } from './useConceptData';
 import { isAnswered, type Text } from '@ap/contracts';
 export function EventRelatedItems({ modelId, identity }: { modelId: string; identity: string }) {
-  const { tx } = useI18n(), { linkTo } = usePlatform(), [page, setPage] = useState(0), query = useSpecSubjectItems(modelId, identity, true, page);
+  const { t, tx } = useI18n(), { linkTo } = usePlatform(), [page, setPage] = useState(0), query = useSpecSubjectItems(modelId, identity, true, page);
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
   return <section className="grid gap-2"><h3 className="font-semibold">{tx(specMessages.relatedItems)}</h3>
     {!response ? <p role="status">{tx(specMessages.loadingRelatedItems)}</p>
       : response.outcome === 'forbidden' ? <p role="status">{tx(specMessages.relatedItemsPermissionDenied)}</p>
-      : !isAnswered(response.outcome) ? <div role="alert"><p>{tx(specMessages.couldNotLoadRelatedItems)}</p><Button size="sm" variant="secondary" onClick={query.refetch}>{tx(commonMessages.retry)}</Button></div>
+      : !isAnswered(response.outcome) ? <div role="alert"><p>{tx(specMessages.couldNotLoadRelatedItems)}</p><Button size="sm" variant="secondary" onClick={query.refetch}>{t('retry')}</Button></div>
       : !data?.rows.length ? <p role="status" className="text-text-secondary">{tx(specMessages.noRelatedItems)}</p>
       : <><ul className="grid gap-2">{data.rows.map(item => <li key={item.id} className="grid justify-items-start gap-1"><PlatformLink href={linkTo('log-knowledge-item', { params: { itemId: item.id } })}>KI-{item.itemNo} · {item.title}</PlatformLink><span className="text-xs text-text-secondary">{tx(SUBJECT_RELATION_LABEL[item.subjectRelation])}</span></li>)}</ul>{data.total > 200 && <Pager page={page} size={200} total={data.total} onChange={setPage} />}</>}
   </section>;
@@ -43,7 +43,7 @@ export function EventConceptProposer({ modelId, identity, rows, reload, open, on
       <SpecSelect label={tx(specMessages.conceptRelation)} value={relation} options={Object.entries(CONCEPT_RELATION_LABEL).map(([value, label]) => ({ value, label: tx(label) }))} onChange={value => setRelation(value as ConceptRelation)} disabled={actions.pending} />
       {conflict && <div className="text-sm"><Button size="sm" variant="secondary" onClick={() => { reload(); setConflict(false); }}>{tx(specMessages.reloadLatest)}</Button></div>}
       <div className="flex gap-2"><Button size="sm" disabled={actions.pending || !actions.ready || conflict} onClick={() => void propose()}>{actions.pending ? tx(commonMessages.saving) : tx(specMessages.addProposal)}</Button>
-      <Button size="sm" variant="secondary" disabled={actions.pending} onClick={() => { setErrors({}); onClose(); }}>{tx(commonMessages.cancel)}</Button></div>
+      <Button size="sm" variant="secondary" disabled={actions.pending} onClick={() => { setErrors({}); onClose(); }}>{t('cancel')}</Button></div>
     </section>}
   </div>;
 }

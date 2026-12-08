@@ -1,5 +1,5 @@
-import type { LifecycleText } from './contracts';
-import { countedNoun, sharedText } from './messages';
+import { sharedText } from './messages';
+import { countedNoun, type HostText } from '../../lib/host/host-text';
 
 /** Attempt-diagnostic copy; API-provided text is rendered literally. */
 export const diagnosticMessages = {
@@ -25,9 +25,9 @@ export const diagnosticMessages = {
   emptyFilter: { ko: '이 규칙에 연결된 진단이 없습니다', en: 'No diagnostics linked to this rule' },
   yes: { ko: '예', en: 'Yes' }, no: { ko: '아니오', en: 'No' }, expand: { ko: '셀 전체 보기', en: 'Expand cell' }, collapse: { ko: '셀 접기', en: 'Collapse cell' },
   allTables: { ko: '전체 표 보기', en: 'Show all tables' }, selectedTable: { ko: '선택한 표', en: 'Selected table' },
-} as const satisfies Record<string, LifecycleText>;
+} as const satisfies Record<string, HostText>;
 
-export function diagnosticRowCount(counts: readonly number[]): LifecycleText {
+export function diagnosticRowCount(counts: readonly number[]): HostText {
   const text = counts.join('/');
   return { ko: `${text} 행`, en: `${text} ${countedNoun(counts.length === 1 ? (counts[0] ?? 0) : 0, 'row')}` };
 }

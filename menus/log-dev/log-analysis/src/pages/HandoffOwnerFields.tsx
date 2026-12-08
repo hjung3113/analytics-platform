@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useMessages } from '@ap/kernel';
+import { useI18n, useMessages } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { handoffModelsEndpoint, handoffSoftwareEndpoint, type HandoffModel } from '../endpoints';
 import { EXPLORER_MESSAGES } from '../messages';
@@ -16,6 +16,7 @@ function useRequiredPicker(id: string) {
 /** Menu-local domain picker: mirrors ItemFormParts without importing another menu. */
 export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: { uid: string; value: HandoffOwner; onChange: (patch: Partial<HandoffOwner>) => void; disabled: boolean; errors: { model?: string; software?: string } }) {
   const t = useMessages(EXPLORER_MESSAGES);
+  const { t: kt } = useI18n();
   useRequiredPicker(`${uid}-model`);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -37,9 +38,9 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
       </RadioGroup>
       <Combobox id={`${uid}-model`} aria-invalid={!!errors.model} aria-describedby={`${uid}-owner-hint${errors.model ? ` ${uid}-model-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : id} value={value.modelId || null} disabled={disabled} filterOptions={false}
         onChange={modelId => { setPicked(options.find(row => row.value === modelId) ?? null); onChange({ modelId, softwareId: '' }); }}
-        onSearchChange={q => { setSearch(q); setPage(0); setOptions([]); }} placeholder={t('selectModelPlaceholder')} searchPlaceholder={t('searchModelPlaceholder')} listboxLabel={t('modelListAria')} emptyText={models.loading ? t('loadingEllipsis') : t('noResults')} loading={models.loading} hasMore={hasMore} onLoadMore={() => setPage(n => n + 1)} moreLabel={t('loadMoreModels')} />
+        onSearchChange={q => { setSearch(q); setPage(0); setOptions([]); }} placeholder={t('selectModelPlaceholder')} searchPlaceholder={t('searchModelPlaceholder')} listboxLabel={t('modelListAria')} emptyText={models.loading ? kt('loading') : t('noResults')} loading={models.loading} hasMore={hasMore} onLoadMore={() => setPage(n => n + 1)} moreLabel={t('loadMoreModels')} />
       {errors.model && <p id={`${uid}-model-error`} className="text-xs text-text-danger-label">{errors.model}</p>}
-      {models.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('modelListLoadFailed')}</span><Button type="button" variant="ghost" size="sm" onClick={models.retry}>{t('retry')}</Button></div>}
+      {models.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('modelListLoadFailed')}</span><Button type="button" variant="ghost" size="sm" onClick={models.retry}>{kt('retry')}</Button></div>}
       {value.ownerKind === 'software' && <SoftwarePicker key={value.modelId} id={`${uid}-software`} hintId={`${uid}-owner-hint`} error={errors.software} modelId={value.modelId} value={value.softwareId} disabled={disabled} onChange={softwareId => onChange({ softwareId })} />}
     </div>
     <p id={`${uid}-owner-hint`} className="text-xs text-text-muted">{t('ownerTargetHint')}</p>
@@ -48,6 +49,7 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
 
 function SoftwarePicker({ id, modelId, value, disabled, onChange, hintId, error }: { id: string; modelId: string; value: string; disabled: boolean; onChange: (id: string) => void; hintId: string; error: string | undefined }) {
   const t = useMessages(EXPLORER_MESSAGES);
+  const { t: kt } = useI18n();
   useRequiredPicker(id);
   const read = useSourceRead(handoffSoftwareEndpoint, { modelId }, modelId !== '');
   const [search, setSearch] = useState('');
@@ -60,8 +62,8 @@ function SoftwarePicker({ id, modelId, value, disabled, onChange, hintId, error 
     <Label htmlFor={id} className="sr-only">{t('ownerSoftware')}</Label>
     <Combobox id={id} aria-invalid={!!error} aria-describedby={`${hintId}${error ? ` ${id}-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : id} value={value || null} disabled={disabled || !modelId} filterOptions={false}
       onChange={next => { setPicked(options.find(row => row.value === next) ?? null); onChange(next); }} onSearchChange={q => { setSearch(q); setLimit(20); }}
-      placeholder={t('selectSoftwarePlaceholder')} searchPlaceholder={t('searchVersionPlaceholder')} listboxLabel={t('softwareListAria')} emptyText={read.loading ? t('loadingEllipsis') : t('noActiveSoftware')} loading={read.loading} hasMore={matches.length > limit} onLoadMore={() => setLimit(n => n + 20)} moreLabel={t('loadMoreSoftware')} />
+      placeholder={t('selectSoftwarePlaceholder')} searchPlaceholder={t('searchVersionPlaceholder')} listboxLabel={t('softwareListAria')} emptyText={read.loading ? kt('loading') : t('noActiveSoftware')} loading={read.loading} hasMore={matches.length > limit} onLoadMore={() => setLimit(n => n + 20)} moreLabel={t('loadMoreSoftware')} />
     {error && <p id={`${id}-error`} className="text-xs text-text-danger-label">{error}</p>}
-    {read.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('softwareListLoadFailed')}</span><Button type="button" size="sm" variant="ghost" onClick={read.retry}>{t('retry')}</Button></div>}
+    {read.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('softwareListLoadFailed')}</span><Button type="button" size="sm" variant="ghost" onClick={read.retry}>{kt('retry')}</Button></div>}
   </>;
 }

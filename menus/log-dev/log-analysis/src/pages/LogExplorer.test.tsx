@@ -137,6 +137,10 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     expect(await screen.findByText('시퀀스 미지원')).toBeTruthy();
     expect(screen.queryByRole('img', { name: /시퀀스/ })).toBeNull();
   });
+  it('shows the Kernel loading word while a source read is pending (#3761)', async () => {
+    pause = true; mount();
+    expect(await screen.findByText('불러오는 중…')).toBeTruthy();
+  });
   it('aborts an in-flight source read and discards a late reply after cancellation', async () => {
     pause = true; mount();
     fireEvent.click(await screen.findByRole('button', { name: '조회 취소' }));

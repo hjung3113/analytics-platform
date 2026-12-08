@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, Card, Checkbox, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
-import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type LifecycleText, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
+import { type Action, type CursorPage, type DiscussionComment, type IssueHistoryEvent, type IssueOccurrence, type LifecycleApi, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueDetail, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
-import { formText, sharedText, useLifecycleI18n } from './messages';
+import { formText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
+import { useHostText, type HostText } from '../../lib/host/host-text';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
@@ -99,14 +100,14 @@ export type DiscussionController = ReturnType<typeof useDiscussionController>;
  * supplies an ACL-filtered count the header says the total is unavailable (C7, blocker for N2).
  */
 export const ISSUE_TOTAL_UNAVAILABLE = sharedText.issueTotalUnavailable.ko;
-export function IssueCount() { const { tx } = useLifecycleI18n(); return <span>{tx(sharedText.issueTotalUnavailable)}</span>; }
+export function IssueCount() { const { tx } = useHostText(); return <span>{tx(sharedText.issueTotalUnavailable)}</span>; }
 
 /**
  * Plain-text composer: the count stays visible and marks oversize input at once; the form refuses blank or oversize input on
  * submit (#2574), with the error tied to the control and focus on the first one. Input is never truncated.
  */
 function TextField({ id, label, value, limit, multiline = true, required = false, disabled, error, onChange, footerAction }: { id: string; label: string; value: string; limit: number; multiline?: boolean; required?: boolean; disabled: boolean; error?: string | undefined; onChange(value: string): void; footerAction?: ReactNode }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const n = length(value);
   const over = n > limit;
   const countId = footerAction ? `${id}-hint` : undefined;
@@ -126,7 +127,7 @@ const textError = (value: string | undefined, limit: number, required: string | 
 /** A pending send or an answer awaiting the same-request retry locks the draft so a new key cannot duplicate it. */
 const lockedBy = (result: WriteResult | null, pending: boolean) => pending || !!result?.retry;
 function WriteFeedback({ controller, slotKey }: { controller: DiscussionController; slotKey: string }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const { result } = controller.slot(slotKey);
   if (!result || result.outcome === 'ok') return null;
   const busy = controller.busy(slotKey);
@@ -134,7 +135,7 @@ function WriteFeedback({ controller, slotKey }: { controller: DiscussionControll
 }
 
 export function CommentComposer({ controller, slotKey, action, input, label, disabled = false }: { controller: DiscussionController; slotKey: string; action: 'validationIssueComment' | 'roundDiscussionComment'; input: Params; label: string; disabled?: boolean }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const { draft, result } = controller.slot(slotKey);
   const pending = controller.pending(action);
@@ -169,7 +170,7 @@ function useRefreshed(completedAt: number | null | undefined, onRefresh: () => v
  * (C2). A failed later page (expired or refused cursor) offers a restart from the first page instead of the same cursor.
  */
 function FeedPage<T extends { id: string }, D>({ api, name, params, cursor, last, select, render, empty, onMore, onRestart }: { api: LifecycleApi; name: string; params: Params; cursor: string | undefined; last: boolean; select(data: D): CursorPage<T>; render(row: T): ReactNode; empty: string; onMore(cursor: string): void; onRestart(): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const query = api.useRead<D>(name, { ...params, ...(cursor ? { cursor } : {}), limit: ISSUE_LIMITS.pageDefault });
   useRefreshed(query.completedAt, onRestart);
   if (cursor && query.status === 'error') return <li className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">{tx(discussionText.nextPageError)}</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRestart}>{tx(discussionText.restartFirstPage)}</Button></li>;
@@ -183,7 +184,7 @@ export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, n
 }
 /** One page of the Round's issue table; a page answered again is a new snapshot, so the table returns to its first page (C2). */
 export function IssueTablePage({ api, roundId, cursor, onRefresh, pageControls, description, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}) });
   useRefreshed(query.completedAt, onRefresh);
   const data = query.data;
@@ -203,13 +204,13 @@ export function IssueTablePage({ api, roundId, cursor, onRefresh, pageControls, 
   </Card>;
 }
 function CommentItem({ comment, actorId }: { comment: DiscussionComment; actorId: string }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   return <article className="grid gap-1 border-b border-border-subtle pb-2 text-sm"><p className="text-xs text-text-secondary">{actorLabel(comment.authorActorId, actorId, lang)} · <FeatureTimestamp at={comment.createdAt} notation="feed" />{comment.correctsCommentId ? tx(discussionText.correctsComment) : ''}</p><p className="whitespace-pre-wrap break-words">{comment.body}</p></article>;
 }
 
 /** Round-wide conversation: its own target and list, never issue comments and never their counts. */
 export function RoundDiscussion({ api, round, actorId, canContribute, controller }: { api: LifecycleApi; round: RoundDetail; actorId: string; canContribute: boolean; controller: DiscussionController }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   return <Section title={tx(discussionText.roundDiscussionTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
     <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem comment={c} actorId={actorId} />} />
     {canContribute ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} action="roundDiscussionComment" input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} /> : null}
@@ -217,7 +218,7 @@ export function RoundDiscussion({ api, round, actorId, canContribute, controller
 }
 
 function EvidenceLocations({ occurrence, round, onOpenSource }: { occurrence: IssueOccurrence; round: RoundDetail; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   if (occurrence.evidence.length === 0) return <p className="text-xs text-text-secondary">{tx(discussionText.noLinkedEvidence)}</p>;
   return <ul className="grid gap-1 text-xs">{occurrence.evidence.map(e => {
     const file = occurrence.roundId === round.id ? round.sampleSet.files.find(f => f.fileRef === e.fileRef) : undefined;
@@ -225,10 +226,10 @@ function EvidenceLocations({ occurrence, round, onOpenSource }: { occurrence: Is
     return <li key={`${e.fileRef}:${e.line}:${e.fileSha256}`} className="flex flex-wrap items-center gap-2"><span className="break-all font-mono">{e.fileRef}:{e.line}</span>{mismatch ? <span className="text-text-warning-label">{tx(discussionText.hashMismatch)}</span> : null}{onOpenSource && file && !mismatch ? <Button variant="link" size="toolbar" onClick={() => onOpenSource(file.order, e.line)}>{tx(sharedText.openSource)}</Button> : <span className="text-text-muted">{occurrence.roundId === round.id ? tx(sharedText.sourceUnavailable) : tx(discussionText.otherRoundEvidence)}</span>}</li>;
   })}</ul>;
 }
-const FIELD_TEXT: Record<string, LifecycleText> = { title: sharedText.title, body: sharedText.description, expected: sharedText.expected, actual: sharedText.actual, repro: sharedText.repro };
+const FIELD_TEXT: Record<string, HostText> = { title: sharedText.title, body: sharedText.description, expected: sharedText.expected, actual: sharedText.actual, repro: sharedText.repro };
 /** The issue drawer body: description, reference-only occurrences, its own thread and correction history. */
 export function IssueDetailBody({ api, round, issue, actorId, canContribute, controller, onOpenSource }: { api: LifecycleApi; round: RoundDetail; issue: ValidationIssueDetail; actorId: string; canContribute: boolean; controller: DiscussionController; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   return <div className="grid min-w-0 gap-4 break-keep">
     <p className="text-xs text-text-secondary">{tx(discussionText.reportedBy(actorLabel(issue.reporterActorId, actorId, lang)))}<FeatureTimestamp at={issue.createdAt} notation="feed" />{tx(issue.firstRoundId === round.id ? discussionText.reportedThisRound : discussionText.reportedOtherRound)}</p>
     <dl className="grid gap-2 text-sm"><dt className="font-semibold">{tx(sharedText.description)}</dt><dd className="whitespace-pre-wrap break-words">{issue.body}</dd>{(['expected', 'actual', 'repro'] as const).map(key => issue[key] ? <div key={key} className="contents"><dt className="font-semibold">{FIELD_TEXT[key] ? tx(FIELD_TEXT[key]) : key}</dt><dd className="whitespace-pre-wrap break-words">{issue[key]}</dd></div> : null)}</dl>
@@ -241,7 +242,7 @@ export function IssueDetailBody({ api, round, issue, actorId, canContribute, con
   </div>;
 }
 export function IssueDrawer({ api, ui, round, issueId, actorId, canContribute, controller, returnFocusRef, onClose, onOpenSource }: Pick<ScreenProps, 'api' | 'ui'> & { round: RoundDetail; issueId: string; actorId: string; canContribute: boolean; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onOpenSource?: ((order: number, line: number) => void) | undefined }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', { issueId, limit: ISSUE_LIMITS.pageDefault });
   const title = detail.status === 'done' && detail.data?.projectId === round.projectId ? detail.data.title : tx(discussionText.issueDetailFallback);
   return ui.drawer({ title, subtitle: tx(discussionText.issueSubtitle(round.seq)), returnFocusRef, requestClose: onClose, body: <ReadView query={detail} empty={tx(discussionText.issueEmpty)}>{issue => issue.projectId !== round.projectId ? <p role="alert" className="text-sm">{tx(discussionText.wrongProjectIssue)}</p> : <IssueDetailBody api={api} round={round} issue={issue} actorId={actorId} canContribute={canContribute} controller={controller} onOpenSource={onOpenSource} />}</ReadView> });
@@ -249,7 +250,7 @@ export function IssueDrawer({ api, ui, round, issueId, actorId, canContribute, c
 
 /** Registration without a rule: title and free description (optional expected/actual/repro). Saved → its thread opens. */
 export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, onSaved }: Pick<ScreenProps, 'ui'> & { round: RoundDetail; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onSaved(issueId: string): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const key = `register:${round.id}`;
   const { draft, result } = controller.slot(key);
@@ -287,7 +288,7 @@ export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, 
  * an earlier Round can recur here (C5); the table and header stay Round-scoped.
  */
 export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue }: { api: LifecycleApi; round: RoundDetail; attemptId: string; rule: RuleResult; controller: DiscussionController; onOpenIssue(issueId: string): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const key = `link:${rule.id}`;
   const evidenceKey = `${key}:evidence`;
