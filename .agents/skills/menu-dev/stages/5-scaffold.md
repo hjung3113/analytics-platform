@@ -8,7 +8,7 @@ Show one list built from the spec: group (new or existing, §0), menu id, ko/en 
 
 ## Generate
 
-- **New group:** add its `GROUPS` row above `// </gen:menu-groups>` in `apps/platform-web/src/menus.ts` (the generator refuses a group not there; a new space also follows `apps/platform-web/AGENTS.md` «Adding a space»). Run `pnpm gen:menu <group> --menu <id> --label-ko <ko> --label-en <en> --page-type <archetype> --dry-run`, show the person the file list, then run it without `--dry-run` and `pnpm install`. It writes the package with its tests under `src/__tests__/`, the app wiring and the CODEOWNERS line, and keeps the spec's `docs/` folder.
+- **New group:** add its `GROUPS` row above `// </gen:menu-groups>` in `apps/platform-web/src/menus.ts` (the generator refuses a group not there; a new space also follows `apps/platform-web/AGENTS.md` «Adding a space», and a new permission is declared as [`menus/AGENTS.md`](../../../../menus/AGENTS.md) «New group package» says). Run `pnpm gen:menu <group> --menu <id> --label-ko <ko> --label-en <en> --page-type <archetype> --dry-run`, show the person the file list, then run it without `--dry-run` and `pnpm install`. It writes the package with its tests under `src/__tests__/`, the app wiring and the CODEOWNERS line, and keeps the spec's `docs/` folder.
 - **Existing group:** add the manifest entry, endpoints and mock to that package by hand; no generator.
 
 ## Mock realism — the one decision (D)
@@ -25,7 +25,7 @@ Prefill from stage 1 data preparation (columns, ranges, distributions, cardinali
 
 - `@ap/ui` in the package `dependencies` when a panel imports it, then `pnpm install`.
 - `changes/<issue>.md` in the package (`menus/AGENTS.md`).
-- One sample in `ENDPOINT_PARAMS` (`apps/platform-web/src/__tests__/declarations/endpoint-samples.ts`) per endpoint with `paramKeys`; conformance and the declaration checks read it.
+- One sample in `ENDPOINT_PARAMS` (`apps/platform-web/src/__tests__/declarations/endpoint-samples.ts`) per endpoint with `paramKeys`, and an entry in its `sampleContext` when the endpoint needs Context beyond `SAMPLE_CONTEXT`; conformance and the declaration checks read it.
 - The new group in the group-order pin of `apps/platform-web/src/__tests__/assembly/workspace-assembly.test.tsx`.
 - A menu the real server has no data for (a mock-only sample): its binding joins `MOCK_ONLY_GROUPS` in `apps/platform-web/src/menus.ts`.
 - `pnpm --filter @ap/contract-schemas gen:endpoints`, which rewrites `packages/sdk/contract-schemas/endpoints.json`.
