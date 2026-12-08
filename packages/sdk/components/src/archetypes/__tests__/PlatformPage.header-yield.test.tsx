@@ -4,7 +4,7 @@ import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, PlatformLink, createRegistry, usePlatform } from '@ap/kernel';
 import { DataTrustIndicator } from '../../state/DataTrustIndicator';
-import { PlatformPage } from '../PlatformPage';
+import { PlatformPage, PlatformPageTitleLead } from '../PlatformPage';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId, type PlatformAdapter, type Trust } from '@ap/contracts';
 import { itemAt } from '../../itemAt';
@@ -197,6 +197,47 @@ describe('page header yield order (#303)', () => {
 
     const more = screen.getByRole('button', { name: '더보기' });
     expect(header.contains(more)).toBe(true);
+  });
+  it.each([
+    { description: true, trust: false, badge: false },
+    { description: true, trust: true, badge: false },
+    { description: true, trust: true, badge: true },
+  ])('yields description=$description, trust=$trust, badge=$badge to fit the title lead (#3764)', async expected => {
+    const widths = headerWidths();
+    const constrainedWidth = 1150; // Above every fixed threshold.
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const description = '폭을 먼저 양보하는 설명';
+    const scopeName = 'MEM · 메모리';
+    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰' });
+    const visibleStages = () => ({
+      description: screen.queryByRole('button', { name: description }) !== null,
+      trust: trustButton().querySelector('[data-trust-summary-details]')!.classList.contains('sr-only'),
+      badge: within(trustButton()).queryByText('잠정') === null,
+    });
+    const chipWidth = 64;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(chipWidth);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (!this.matches('[data-title-lead] .truncate') || this.getBoundingClientRect().width > constrainedWidth) return chipWidth;
+      const stages = visibleStages();
+      const fits = (!expected.description || stages.description) && (!expected.trust || stages.trust) && (!expected.badge || stages.badge);
+      return fits ? chipWidth : chipWidth + 24;
+    });
+    render(<PlatformPageTitleLead.Provider value={<button type="button"><span className="truncate">{scopeName}</span></button>}>
+      {page(vi.fn())}
+    </PlatformPageTitleLead.Provider>);
+    await screen.findByText('page body');
+
+    const open = { description: false, trust: false, badge: false };
+    expect(visibleStages()).toEqual(open);
+    widths.set(constrainedWidth);
+    expect(visibleStages()).toEqual(expected);
+    const label = screen.getByText(scopeName);
+    expect(label.scrollWidth).toBe(label.clientWidth);
+
+    widths.set(constrainedWidth + 32);
+    expect(visibleStages()).toEqual(expected);
+    widths.set(constrainedWidth + 33);
+    expect(visibleStages()).toEqual(open);
   });
   it('yields mixed and provisional badges together after description and summary', async () => {
     const widths = headerWidths();

@@ -17,8 +17,8 @@ export const openHeaderYield: HeaderYieldState = {
 };
 
 /**
- * Yield order description → Data Trust summary → provisional badge (ADR-0035). `overflow` is the header's own
- * `scrollWidth > clientWidth` after the previous state rendered: while it is true the next open stage closes.
+ * Yield order description → Data Trust summary → provisional badge (ADR-0035). `overflow` measures the header
+ * and title lead after the previous state rendered: while it is true the next open stage closes.
  * A stage that overflow closed stays closed until the width is `YIELD_SLACK` above where it overflowed, so a
  * width on the boundary cannot flip it on every measure.
  */
