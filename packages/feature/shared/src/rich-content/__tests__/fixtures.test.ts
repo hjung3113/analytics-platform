@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import {
   invalidDocs,
+  FEATURE_SURFACES,
   RICH_CONTENT_ERROR_CODES,
-  SHARED_SURFACES,
   validDocs,
   type RichContentErrorCode,
 } from '../index.js';
+
+// The feature surfaces plus the SDK `comment` surface the server composes with them.
+const SHARED_SURFACES = [...FEATURE_SURFACES, 'comment'] as const;
 
 describe('shared rich-content fixture corpus', () => {
   it('exports valid and invalid docs for every rich-content surface', () => {
