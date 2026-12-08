@@ -20,7 +20,8 @@ import {
 import { currentVfReviewSnapshot } from './repositories/vf-review-snapshots.js';
 import { VF_FOLLOWUP_REQUEST_PERMISSION } from './vf-followup-actions.js';
 import { VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
-import { createVfReviewCursorCodec, VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
+import { createSealedCursor } from '../../lib/cursor/sealed-cursor.js';
+import { VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
@@ -51,7 +52,7 @@ async function permissionFlags(deps: LogLifecycleDeps, tx: Tx, actor: PlatformAc
 }
 
 export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaration {
-  const cursors = createVfReviewCursorCodec(vfReviewCursorSchema);
+  const cursors = createSealedCursor(vfReviewCursorSchema);
   return {
     spec: {
       id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', paramKeys: Object.keys(querySchema.shape),

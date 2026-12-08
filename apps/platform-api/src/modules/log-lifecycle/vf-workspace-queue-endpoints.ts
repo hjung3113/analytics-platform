@@ -15,7 +15,8 @@ import {
   type WorkspaceVfDecisionRow, type WorkspaceVfItemClassification, type WorkspaceVfTip,
 } from './repositories/vf-review-read.js';
 import { VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
-import { createVfReviewCursorCodec, VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
+import { createSealedCursor } from '../../lib/cursor/sealed-cursor.js';
+import { VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
@@ -51,7 +52,7 @@ export class VfQueueInvariantError extends Error {
 }
 
 type Cursor = z.infer<typeof timedCursorSchema>;
-type CursorCodec = ReturnType<typeof createVfReviewCursorCodec<Cursor>>;
+type CursorCodec = ReturnType<typeof createSealedCursor<Cursor>>;
 type RowKey = Omit<Cursor['after'], 'time'>;
 type TimedRow<Row extends RowKey> = { row: Row; time: number };
 
@@ -115,7 +116,7 @@ function queueEndpoint<Shape extends z.ZodRawShape>(
 }
 
 function vfDefectsEndpoint(deps: LogLifecycleDeps) {
-  const cursors = createVfReviewCursorCodec(timedCursorSchema);
+  const cursors = createSealedCursor(timedCursorSchema);
   return queueEndpoint(deps, 'logLifecycle.vfDefects', 'log-defects', defectsSchema, async (tx, viewer, params) => {
     const { modelId, period, order, limit, cursor, reconfirmCursor } = params;
     const scope = [viewer.workspaceId, viewer.actorId, modelId ?? null, period, order, limit];
@@ -206,7 +207,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
 }
 
 function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
-  const cursors = createVfReviewCursorCodec(timedCursorSchema);
+  const cursors = createSealedCursor(timedCursorSchema);
   return queueEndpoint(deps, 'logLifecycle.vfMyQueue', 'log-my-queue', myQueueSchema, async (tx, viewer, params) => {
     const { cursor, order, limit } = params;
     const binding = ['vfMyQueue', viewer.workspaceId, viewer.actorId, order, limit];
