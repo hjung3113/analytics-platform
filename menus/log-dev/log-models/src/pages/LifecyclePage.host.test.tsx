@@ -1183,18 +1183,20 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     } finally { extraRead = null; }
   });
 
-  it('C5 announces a definite comment field error through one live region', async () => {
+  it.each([
+    ['comment field invalid', 'invalid', [{ path: ['bodyRichContent'], code: 'too_long' }]],
+    ['non-field invalid', 'invalid', [{ path: ['issueId'], code: 'not_found' }]],
+    ['error', 'error', []],
+    ['forbidden', 'forbidden', []],
+  ] as const)('C5 announces a definite %s answer to a direct send through one live region', async (_label, outcome, fieldErrors) => {
     try {
       const t = mountCommentReview();
       await startCommentReview(t);
-      await act(async () => t.sent[0]!.resolve({
-        ...response('invalid', null, 'field-rejection'), fieldErrors: [{ path: ['bodyRichContent'], code: 'too_long' }],
-      }));
-      await waitFor(() => {
-        const notices = [...dialog().querySelectorAll('[role="alert"], [role="status"], [aria-live]')]
-          .filter(node => node.textContent === '댓글이 글자 수 제한을 넘었습니다.');
-        expect(notices).toHaveLength(1);
-      });
+      await act(async () => t.sent[0]!.resolve({ ...response(outcome, null, `direct-${outcome}`), fieldErrors: [...fieldErrors] }));
+      await waitFor(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toBeTruthy());
+      const message = dialog().querySelector('[role="alert"]')!.textContent;
+      const notices = [...dialog().querySelectorAll('[role="alert"], [role="status"], [aria-live]')].filter(node => node.textContent === message);
+      expect(notices).toHaveLength(1);
       expect(commentBox().textContent).toBe('재시도할 댓글');
     } finally { extraRead = null; }
   });

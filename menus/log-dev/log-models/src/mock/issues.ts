@@ -142,16 +142,18 @@ export function readIssues(name: string, p: Params, actor: string, rounds: Round
   return { ...issue, occurrences: pageOf(p, `occurrences|${issue.id}`, actor, 'asc', snapshot => store.occurrences.filter(o => o.issueId === issue.id && until(snapshot)(o)).map(o => ({ ...strip(o), evidence: o.evidence.filter(until(snapshot)).map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256 })) })), byTime) };
 }
 
+/** A rich comment goes through the server's own check (`@ap/contracts`): surface `comment` nodes and marks, safe text, plain-text length. */
+const richComment = (input: Params) => Object.hasOwn(input, 'bodyRichContent') ? normalizeCommentDocument(input.bodyRichContent) : undefined;
+function commentErrors(input: Params, rich: ReturnType<typeof richComment>): FieldError[] {
+  if (!rich) return prose(input, 'body', COMMENT_BODY_MAX, true);
+  if (Object.hasOwn(input, 'body')) return [field('bodyRichContent', 'mutually_exclusive')];
+  return rich.ok ? [] : [field(rich.field, rich.code)];
+}
 export const ISSUE_ACTIONS = new Set(['validationIssueRegister', 'validationIssueComment', 'validationIssueCorrect', 'validationIssueLinkOccurrence', 'validationIssueLinkEvidence', 'roundDiscussionComment']);
 export function validateIssueAction(name: string, input: Params): FieldError[] {
   if (name === 'validationIssueRegister') return [...prose(input, 'title', LIMIT.title, true), ...prose(input, 'body', LIMIT.body, true), ...['expected', 'actual', 'repro'].flatMap(k => prose(input, k, LIMIT.body, false))];
-  if (name === 'validationIssueComment' && Object.hasOwn(input, 'bodyRichContent')) {
-    if (Object.hasOwn(input, 'body')) return [field('bodyRichContent', 'mutually_exclusive')];
-    // The server's own check (`@ap/contracts`): surface `comment` nodes and marks, safe text, plain-text length.
-    const result = normalizeCommentDocument(input.bodyRichContent);
-    return result.ok ? [] : [field(result.field, result.code)];
-  }
-  if (name === 'validationIssueComment' || name === 'roundDiscussionComment') return prose(input, 'body', COMMENT_BODY_MAX, true);
+  if (name === 'validationIssueComment') return commentErrors(input, richComment(input));
+  if (name === 'roundDiscussionComment') return prose(input, 'body', COMMENT_BODY_MAX, true);
   if (name === 'validationIssueCorrect') return [...(['title', 'body', 'expected', 'actual', 'repro'].includes(String(input.field)) ? [] : [field('field', 'malformed')]), ...prose(input, 'body', input.field === 'title' ? LIMIT.title : LIMIT.body, input.field === 'title' || input.field === 'body')];
   if (name === 'validationIssueLinkOccurrence') return input.ruleResultId && !input.attemptId ? [field('attemptId', 'required')] : [];
   if (name === 'validationIssueLinkEvidence') return !Array.isArray(input.refs) || input.refs.length === 0 ? [field('refs', 'required')] : input.refs.length > LIMIT.evidence ? [field('refs', 'too_long')] : [];
@@ -190,12 +192,11 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
   const issue = store.issues.find(i => i.id === issueId);
   if (!issue) throw new MockActionInvalid([field('issueId', 'not_found')]);
   if (name === 'validationIssueComment') {
-    const errors = validateIssueAction(name, input);
+    const rich = richComment(input);
+    const errors = commentErrors(input, rich);
     if (errors.length) throw new MockActionInvalid(errors);
-    const rich = Object.hasOwn(input, 'bodyRichContent') ? normalizeCommentDocument(input.bodyRichContent) : undefined;
-    if (rich && !rich.ok) throw new MockActionInvalid([field(rich.field, rich.code)]);
     const c: Comment = { id: crypto.randomUUID(), target: `issue:${issue.id}`, authorActorId: actor,
-      body: rich ? rich.body : text('body') ?? '', ...(rich ? { bodyRichContent: rich.bodyRichContent as TipTapDoc } : {}),
+      body: rich?.ok ? rich.body : text('body') ?? '', ...(rich?.ok ? { bodyRichContent: rich.bodyRichContent as TipTapDoc } : {}),
       correctsCommentId: (input.correctsCommentId as string | undefined) ?? null, createdAt: now() };
     store.comments.push(c);
     return { data: { id: c.id, issueId: issue.id }, version: null };

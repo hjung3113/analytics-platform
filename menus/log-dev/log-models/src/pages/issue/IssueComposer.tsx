@@ -98,9 +98,10 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
   const uncertain = send?.status === 'uncertain' ? send : previous;
   const result = send?.status === 'answered' ? send.result : uncertain?.result;
   const pending = comments.busy || send?.status === 'pending';
-  const sdkFieldError = send?.status === 'answered' && send.via === 'submit' && send.result.outcome === 'invalid'
-    && commentFieldError(send.result);
-  const showStatus = result && result.outcome !== 'ok' && !sdkFieldError;
+  // A definite answer to a direct send is announced by the SDK composer's own alert (its `onSubmit` error); the menu's
+  // status line is only for an unconfirmed send and for retry answers, so no answer is read twice.
+  const sdkAnnounced = send?.status === 'answered' && send.via === 'submit';
+  const showStatus = result && result.outcome !== 'ok' && !sdkAnnounced;
   // A write can recreate the protected activity region while the drawer itself stays open.
   useLayoutEffect(() => {
     const node = root.current;
