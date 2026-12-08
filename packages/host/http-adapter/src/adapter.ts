@@ -33,7 +33,7 @@ import type {
   UploadFileProfile,
   UsageSummary,
 } from '@ap/contracts';
-import { clientCorrelationId, isRecord, dataFileExtension, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
+import { clientCorrelationId, isRecord, dataFileExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
 import type { SessionStore } from './session/session.js';
 import { abortError, type Transport } from './calls/transport.js';
@@ -190,9 +190,11 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
   };
 }
 
-/** Client deadlines scale with the profile's body cap. The server still limits receipt of the body to 30 s. */
+/**
+ * Client deadline of a default-profile upload. The server still limits receipt of the body to 30 s. A `data-file` upload
+ * waits the contract's `DATA_FILE_UPLOAD_TIMEOUT_MS`, the number the server's body budget for that route derives from.
+ */
 const UPLOAD_TIMEOUT_MS = 120_000;
-const DATA_FILE_UPLOAD_TIMEOUT_MS = 2 * UPLOAD_TIMEOUT_MS;
 
 function invalidUpload(code: 'too_large' | 'unsupported_type'): ActionResponse<UploadedFile> {
   return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code }], replayed: false, correlationId: clientCorrelationId() };

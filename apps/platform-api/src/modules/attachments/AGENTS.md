@@ -39,6 +39,7 @@ It implements Core's attachment governance (`apps/platform-api/docs/02-domain-mo
 - The purge job claims old unlinked rows by locking, re-checking, and setting `archived_at` in a short transaction before deleting storage; the link guard rejects claimed rows; storage failures retain the claim for retry. Only still-claimed, unlinked rows are deleted.
 - `linkAttachments` and the purge job treat a row as unlinked only when `voc_id`, `comment_id` and `parent_id` are all NULL; leaving `parent_id` out of the purge predicate deletes linked non-VOC evidence.
 - `listAttachmentsByParent` (`repo-read.ts`, barrel) lists a non-VOC parent's active attachments for the workspace (`includeArchived` adds archived ones with `archived: true`, for a reader that shows a cited file as gone); the caller has already judged read access to the parent.
+- The `data-file` route's body is bounded by its own budget, `DATA_FILE_BODY_TIMEOUT_MS` (225 s: the contract's 240 s `DATA_FILE_UPLOAD_TIMEOUT_MS`, the client's wait, less 15 s for the answer to reach the client), declared as `config.requestBodyTimeoutMs`; every other route, `POST /attachments` and `POST /api/v1/platform/files` included, keeps `HTTP_REQUEST_TIMEOUT_MS` (30 s, `lib/request-body-timeout.ts`; #3807, rq12 Q49). Pinned by `apps/platform-api/src/modules/platform-port/__tests__/platform-files-route.test.ts` and `apps/platform-api/src/lib/__tests__/request-body-timeout.test.ts`.
 
 ## Verification
 

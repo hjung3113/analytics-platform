@@ -891,7 +891,7 @@ a request can hold a connection or wait for one. Operator pools (`seed`, migrati
 | `DB_STATEMENT_TIMEOUT_MS` | 15000 | Session `statement_timeout` (SQLSTATE `57014`) |
 | `DB_LOCK_TIMEOUT_MS` | 5000 | Session `lock_timeout` (`55P03`) |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | 30000 | Session `idle_in_transaction_session_timeout` (`25P03`) |
-| `HTTP_REQUEST_TIMEOUT_MS` | 30000 | Fastify `requestTimeout` (time to receive a complete request) |
+| `HTTP_REQUEST_TIMEOUT_MS` | 30000 | Time to receive the headers (`headersTimeout`) and then the body of a request (`lib/request-body-timeout.ts`); the data-file upload route has its own 225 s body budget (#3807) and Fastify `requestTimeout` is the larger of the two |
 
 - The session timeouts are pg client options on the pool, so the self-approval pool (`server.ts`, built from
   `dbHandle.pool.options`) inherits them; it overrides only `max` and the acquire timeout.
