@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
-function isScrollable(element: Element): boolean {
+/** Whether `element` scrolls on its own vertically (its computed `overflow-y`). */
+export function isScrollable(element: Element): boolean {
   return /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
 }
 

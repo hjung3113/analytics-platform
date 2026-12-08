@@ -3,7 +3,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformOptional } from '@ap/kernel/host';
 import { cn, TransientOverlayScope } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { followScrollOffset, scrollContainerOf, useVisibleAreaHeight, type FollowEnd } from '../visibleArea';
+import { followScrollOffset, isScrollable, scrollContainerOf, useVisibleAreaHeight, type FollowEnd } from '../visibleArea';
 
 /** Menus declare content; the SDK owns its width-dependent placement. */
 export interface DetailDrawerRegions {
@@ -140,14 +140,12 @@ type Phase = { kind: 'tracking' } | { kind: 'holding' } | { kind: 'restoring'; f
 type MainOf = (regionsRoot: HTMLElement) => HTMLElement | null;
 const propertiesOf = (regionsRoot: HTMLElement) => regionsRoot.querySelector<HTMLElement>(':scope > [data-detail-regions] > [data-detail-region="properties"]');
 const areaOf = (regionsRoot: HTMLElement, area: Area, mainOf: MainOf) => (area === 'main' ? mainOf(regionsRoot) : propertiesOf(regionsRoot));
-/** At two columns the properties column scrolls on its own; at one column it is part of the main scroll. */
-const scrollsOnItsOwn = (element: HTMLElement) => /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
 /** The element with focus inside `area`'s own scroll (not inside a properties column that scrolls on its own within the main scroll). */
 function focusedIn(area: Area, element: HTMLElement, regionsRoot: HTMLElement): HTMLElement | null {
   const active = element.ownerDocument.activeElement;
   if (!(active instanceof HTMLElement) || active === element || !element.contains(active)) return null;
   const properties = propertiesOf(regionsRoot);
-  const inOwnProperties = !!properties && properties.contains(active) && scrollsOnItsOwn(properties);
+  const inOwnProperties = !!properties && properties.contains(active) && isScrollable(properties);
   return (area === 'properties') === inOwnProperties ? active : null;
 }
 
