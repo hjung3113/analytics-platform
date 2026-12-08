@@ -164,7 +164,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
             <button type="button" aria-label={m('operationsHomeDismissForThisVisit')} className="grid size-6 place-items-center rounded-xs text-text-muted hover:bg-surface-card"
               onClick={() => dismissNotice(notice.id)}><X className="size-3.5" aria-hidden /></button>
           </div>)}
-        {notices.response && notices.response.outcome !== 'ok' && <QueryView widgetName={m('operationsHomeNotices2')} hideWidgetName query={notices} compact>{() => null}</QueryView>}
+        {notices.response && notices.response.outcome !== 'ok' && <QueryView widgetName={m('operationsHomeNotices2')} hideWidgetName query={notices} emptyText={m('operationsHomeNoNotices')} compact>{() => null}</QueryView>}
       </section>
     </div>
   </PlatformPage>;

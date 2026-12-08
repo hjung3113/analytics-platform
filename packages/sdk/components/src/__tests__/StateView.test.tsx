@@ -389,3 +389,42 @@ describe('error card trace number and folded technical info (#1940)', () => {
     expect(within(alert).getByRole('note', { name: '서버 세부' })).toHaveTextContent('boom');
   });
 });
+
+describe('declared empty text (#3772)', () => {
+  const empty = (assessments: ApiResponse<unknown>['assessments'] = []): QueryState<unknown> =>
+    ({ ...query(), response: { outcome: 'empty', data: null, assessments, trust: null, correlationId: 'c-empty' } });
+
+  it('shows the read’s own sentence alone, without the generic body or the trace', () => {
+    render(<I18nProvider><QueryView query={empty()} widgetName="공지" hideWidgetName emptyText="새 공지가 없습니다." compact>{() => null}</QueryView></I18nProvider>);
+    const state = screen.getByRole('group', { name: '공지' });
+    expect(within(state).getByText('새 공지가 없습니다.')).toBeVisible();
+    expect(state).not.toHaveTextContent('조건에 맞는 결과가 없습니다');
+    expect(state).not.toHaveTextContent('조회는 성공했고');
+    expect(within(state).queryByRole('button', { name: '기술 정보' })).toBeNull();
+  });
+
+  it('keeps the generic empty state when no sentence is declared', () => {
+    render(<I18nProvider><QueryView query={empty()} widgetName="공지" hideWidgetName compact>{() => null}</QueryView></I18nProvider>);
+    const state = screen.getByRole('group', { name: '공지' });
+    expect(state).toHaveTextContent('조건에 맞는 결과가 없습니다');
+    expect(within(state).getByRole('button', { name: '기술 정보' })).toBeVisible();
+  });
+
+  it('lets a cause the source confirmed win over the declared sentence', () => {
+    render(<I18nProvider><QueryView query={empty([{ kind: 'collection', state: 'confirmed', explainsEmpty: true, detail: '수집 전입니다.' } as ApiResponse<unknown>['assessments'][number]])}
+      widgetName="공지" hideWidgetName emptyText="새 공지가 없습니다." compact>{() => null}</QueryView></I18nProvider>);
+    const state = screen.getByRole('group', { name: '공지' });
+    expect(state).toHaveTextContent('아직 수집되지 않았습니다');
+    expect(state).not.toHaveTextContent('새 공지가 없습니다.');
+  });
+
+  it('keeps a declared empty out of a shared banner', () => {
+    render(<I18nProvider><OutcomeScope><OutcomeBanners compact />
+      <QueryView query={empty()} widgetName="공지" emptyText="새 공지가 없습니다.">{() => null}</QueryView>
+      <QueryView query={empty()} widgetName="일정" emptyText="예정된 일정이 없습니다.">{() => null}</QueryView>
+    </OutcomeScope></I18nProvider>);
+    expect(screen.queryByRole('group', { name: '위젯 상태 요약' })).toBeNull();
+    expect(screen.getByText('새 공지가 없습니다.')).toBeVisible();
+    expect(screen.getByText('예정된 일정이 없습니다.')).toBeVisible();
+  });
+});

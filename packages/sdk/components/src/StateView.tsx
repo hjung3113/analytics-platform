@@ -5,6 +5,7 @@ import { useQueryBarStatus, useRequestContextEditor } from './filters/QueryBarSt
 import { useOutcomeRecovery } from './state/OutcomeActions';
 import { QueryRefreshNotice } from './state/QueryRefreshNotice';
 import { QueryPanel, type QueryPanelOptions } from './state/QueryPanel';
+import { emptyCauses } from './state/emptyCause';
 import { classifyOutcome, outcomeDiagnostic, outcomeIsBlocked, outcomePresentation, outcomeTone } from './state/outcomePresentation';
 import { HelpCircle } from 'lucide-react';
 import { useContext, useId, useState, type ReactNode } from 'react';
@@ -108,8 +109,8 @@ export function LoadingBlock({ rows = 3, height = 96, className }: { rows?: numb
 }
 
 /** Maps the exclusive outcome to the §19 taxonomy. Only `ok` renders children. Package-internal (not re-exported by `index.ts`): QueryView and PlatformDataTable draw their outcome through it. */
-export function OutcomeContent<T>({ response, onRetry, emptyAction, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, children }: {
-  response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; compact?: boolean; children: (data: T) => ReactNode; grouped?: boolean; bannerId?: string; widgetName?: string; hideWidgetName?: boolean;
+export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, children }: {
+  response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; emptyText?: string; compact?: boolean; children: (data: T) => ReactNode; grouped?: boolean; bannerId?: string; widgetName?: string; hideWidgetName?: boolean;
   busy?: boolean; current?: boolean;
 }) {
   const i18n = useI18n();
@@ -119,6 +120,12 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, compact, gro
   if (response.outcome === 'ok') return <>{children(response.data as T)}</>;
   const detail = outcomeDiagnostic(response);
   const state = outcomePresentation(response, i18n);
+  // A read that declares what its zero rows mean shows that sentence alone: no generic body, no trace (06 §19). A confirmed cause still wins.
+  if (state && emptyText && response.outcome === 'empty' && !emptyCauses(response).length) {
+    return <OutcomeStateMessage widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
+      icon={<state.Icon className={icon} aria-hidden />} title={emptyText}
+      body={recovery.evidence && <p className="break-words">{recovery.evidence}</p>} action={recovery.action} />;
+  }
   if (!state) return <OutcomeStateMessage compact={compact} widgetName={widgetName} hideWidgetName={hideWidgetName}
     icon={<HelpCircle className={icon} aria-hidden />} title={t('stateUnknown')} body={t('stateUnknownBody')} detail={detail}
     correlationId={detail ? response.correlationId : undefined} />;
@@ -130,15 +137,24 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, compact, gro
 }
 
 /** Standalone outcome API: it never registers with an OutcomeScope. QueryView and PlatformDataTable register their results and draw the grouped state through `OutcomeContent`. */
-export function OutcomeView<T>({ response, onRetry, emptyAction, compact, children }: {
+export function OutcomeView<T>({ response, onRetry, emptyAction, emptyText, compact, children }: {
   response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; compact?: boolean; children: (data: T) => ReactNode;
+  /** The read's own sentence for its zero rows (for example «새 공지가 없습니다.»). Omitted: the generic empty state. */
+  emptyText?: string;
 }) {
-  return <OutcomeContent response={response} onRetry={onRetry} emptyAction={emptyAction} compact={compact}>{children}</OutcomeContent>;
+  return <OutcomeContent response={response} onRetry={onRetry} emptyAction={emptyAction} emptyText={emptyText} compact={compact}>{children}</OutcomeContent>;
 }
 
 /** Query boundary: first load → skeleton; same-Context refresh → keep data + label; otherwise outcome taxonomy. */
-export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, emptyAction, compact, widgetName, hideWidgetName, fill, refreshNotice = 'visible', panel }: {
+export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, emptyAction, emptyText, compact, widgetName, hideWidgetName, fill, refreshNotice = 'visible', panel }: {
   query: QueryState<T>; children: (data: T, response: ApiResponse<T>, result: { stale: boolean }) => ReactNode; skeletonRows?: number; skeletonHeight?: number; emptyAction?: ReactNode; compact?: boolean; widgetName?: string; hideWidgetName?: boolean;
+  /**
+   * The read's own sentence for an answered zero-row result, for a read whose zero rows are a normal state rather than
+   * a narrowed query (for example «새 공지가 없습니다.»). It replaces the generic title and body, drops the folded trace
+   * and keeps the result out of a shared banner. A cause the source confirmed still wins. Omitted: the generic empty state.
+   * A declared `panel` draws its zero rows itself and takes `panel.emptyNote` instead.
+   */
+  emptyText?: string;
   /** The wrapper takes the parent's height (`flex min-h-0 flex-1 flex-col`) so a `size="fill"` chart inside has a bounded parent, as it does in a workspace panel. */
   fill?: boolean;
   /** Hide a duplicate refresh notice while retaining the result's aria-busy state and stale tint. */
@@ -151,7 +167,8 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const chart = analysisSection?.kind === 'chart';
   // In a workspace panel the wrapper takes the panel's height so a `size="fill"` chart inside has a bounded parent.
   const inPanel = useInWorkspacePanel();
-  const { grouped, bannerId } = useSharedOutcomeNotice(panel || query.showingPrevious ? null : query.response, query.refetch, widgetName, query.status);
+  const ownEmpty = !!emptyText && query.response?.outcome === 'empty';
+  const { grouped, bannerId } = useSharedOutcomeNotice(panel || query.showingPrevious || ownEmpty ? null : query.response, query.refetch, widgetName, query.status);
   const barStatus = useQueryBarStatus();
   const requestEditor = useRequestContextEditor();
   const actionable = query.missing.some(item => barStatus?.conditionEditorKeys?.includes(item.key) || (item.key === 'time' && barStatus?.periodAwaitingApply));
@@ -176,7 +193,7 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const refreshingLabel = t(query.showingPrevious ? 'refreshingPrevious' : 'refreshing');
   const showingPrevious = query.status === 'refreshing' && query.showingPrevious === true;
   const noticeVisible = query.status === 'refreshing' && !grouped && refreshNotice === 'visible';
-  const content = <OutcomeContent grouped={grouped} bannerId={bannerId} busy={query.status === 'refreshing'} current={!showingPrevious} widgetName={widgetName} hideWidgetName={hideWidgetName} response={response} onRetry={query.refetch} emptyAction={emptyAction} compact={compact}>{data => children(data, response, { stale: showingPrevious })}</OutcomeContent>;
+  const content = <OutcomeContent grouped={grouped} bannerId={bannerId} busy={query.status === 'refreshing'} current={!showingPrevious} widgetName={widgetName} hideWidgetName={hideWidgetName} response={response} onRetry={query.refetch} emptyAction={emptyAction} emptyText={emptyText} compact={compact}>{data => children(data, response, { stale: showingPrevious })}</OutcomeContent>;
   return <div aria-busy={query.status === 'refreshing'} className={cn('relative', query.showingPrevious !== undefined && 'isolate', inPanel && 'h-full min-h-0', (fill || (inPanel && query.showingPrevious !== undefined)) && 'flex min-h-0 flex-1 flex-col', chart && 'row-span-2', chart && response.outcome === 'ok' && 'grid grid-rows-subgrid gap-y-0', analysisSection && response.outcome !== 'ok' && 'pr-12')}>
     {/* One band over the result's bottom edge, only while refreshing (#2381): it takes no layout space, so nothing moves. */}
     {noticeVisible && <QueryRefreshNotice label={refreshingLabel} />}

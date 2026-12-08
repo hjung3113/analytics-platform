@@ -209,7 +209,8 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   // Fit the table in the remaining panel height when a summary notice is present.
   return <div className={linked && showLevelNotice ? 'flex h-full min-h-0 flex-col' : 'contents'}>
     {summary && <p className="t-caption text-text-secondary">{summary}</p>}
-    {showLevelNotice && <div>
+    {/* Inset like the embedded table toolbar (px-2) so the notice's name lines up with the tab and the table. */}
+    {showLevelNotice && <div className="px-2 pt-2">
       <QueryView query={levelQ} widgetName={m('tablePageLevelSummary')} compact>{() => null}</QueryView>
     </div>}
     {focusKeys.invalid ? <PageKeyWarning sentences={focusKeys.sentences} onRecover={focusKeys.recover} /> : <>

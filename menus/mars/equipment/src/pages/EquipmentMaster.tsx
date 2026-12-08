@@ -95,7 +95,7 @@ export default function EquipmentMaster() {
       table={tableInvalid ? <TableUrlWarning search={search} sentences={invalidTableSentences} recoverKeys={recoverKeys} cause={cause} /> :
     <div ref={list} role="group" aria-label={m('equipmentMasterEquipmentList')} tabIndex={-1} className="rounded-lg focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
     {makers.response && makers.response.outcome !== 'ok' &&
-      <QueryView query={makers} widgetName={m('equipmentMasterMakerOptions')} compact>{() => null}</QueryView>}
+      <QueryView query={makers} widgetName={m('equipmentMasterMakerOptions')} emptyText={m('equipmentMasterNoMakers')} compact>{() => null}</QueryView>}
     <PlatformDataTable<Equipment>
       title={m('equipmentMasterEquipmentList')} ariaLabel={m('equipmentMasterEquipmentMasterList')}
       subtitle={m('equipmentMasterCheckRowsToExportOrOpenThem')}

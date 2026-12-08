@@ -79,6 +79,10 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
 
     const notice = tablePanel.getByRole('group', { name: '단계 요약', exact: true });
     await expect(notice.getByText('조건에 맞는 결과가 없습니다', { exact: true })).toBeVisible();
+    // The notice's name sits inside the panel like the table toolbar, not on the panel's left edge.
+    const panelX = (await tablePanel.boundingBox())!.x;
+    const nameX = (await notice.getByText('단계 요약', { exact: true }).boundingBox())!.x;
+    expect(nameX - panelX).toBeGreaterThanOrEqual(8);
     await expect(tablePanel.getByLabel('스크롤 가능한 행 영역').getByRole('row').nth(2)).toBeInViewport();
     const table = tablePanel.getByRole('region', { name: 'HW Time 동작시간 표', exact: true });
     await expect.poll(async () => {

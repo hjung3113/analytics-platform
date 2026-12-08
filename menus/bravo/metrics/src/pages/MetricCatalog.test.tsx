@@ -81,7 +81,6 @@ describe('metric catalog count under a failed list query (UXA-4)', () => {
 });
 
 it.each([
-  ['empty', '조건에 맞는 결과가 없습니다'],
   ['too_large', '조회 범위가 너무 큽니다'],
   ['forbidden', '이 Scope에 접근 권한이 없습니다'],
 ] as const)('shows the %s outcome for the catalog count independently of the paged table', async (outcome, title) => {
@@ -94,7 +93,21 @@ it.each([
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><MetricCatalogPage params={{}} /></PlatformProvider></I18nProvider>);
   const notice = within(await screen.findByRole('region', { name: '지표 수' }));
   expect(notice.getByRole('status').textContent).toContain(title);
-  if (outcome !== 'empty') expect(notice.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  expect(notice.queryByRole('button', { name: '다시 시도' })).toBeNull();
+});
+
+it('counts an answered empty catalog as zero metrics and says so in its own words', async () => {
+  window.history.replaceState(null, '', '/metrics');
+  const base = fixture();
+  const adapter = { ...base, menuQuery: (request: MenuQuery, signal?: AbortSignal): Promise<ApiResponse<unknown>> =>
+    request.endpoint === 'metrics.catalog.list'
+      ? Promise.resolve({ outcome: 'empty', data: null, assessments: [{ kind: 'processing_delay', state: 'clear' }], trust: null, correlationId: 'fixture' })
+      : base.menuQuery(request, signal) };
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><MetricCatalogPage params={{}} /></PlatformProvider></I18nProvider>);
+  expect(await screen.findByText(/합성 0건/)).toBeTruthy();
+  const status = within(screen.getByRole('region', { name: '지표 수' })).getByRole('status');
+  expect(status.textContent).toContain('등록된 지표가 없습니다.');
+  expect(status.textContent).not.toContain('조건에 맞는 결과가 없습니다');
 });
 
 describe('catalog count and paged table outcomes', () => {

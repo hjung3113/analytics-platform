@@ -46,7 +46,7 @@ const pageQueries = () => queries.filter(q => q.endpoint === 'equipment.master.p
 const lastPageParams = () => pageQueries().at(-1)!.params as Record<string, unknown>;
 
 it.each([
-  ['empty', '조건에 맞는 결과가 없습니다'],
+  ['empty', '선택한 범위에 설비사가 없습니다.'],
   ['too_large', '조회 범위가 너무 큽니다'],
   ['forbidden', '이 Scope에 접근 권한이 없습니다'],
 ] as const)('shows the %s outcome for Maker options and keeps the equipment table available', async (outcome, title) => {
@@ -56,6 +56,7 @@ it.each([
   render(<I18nProvider><PlatformProvider adapter={refusedMakers} registry={registry}><DetailPanelSlotProvider><EquipmentMaster /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
   const notice = within(await screen.findByRole('group', { name: '설비사 옵션' }));
   expect(notice.getByRole('status').textContent).toContain(title);
+  if (outcome === 'empty') expect(notice.getByRole('status').textContent).not.toContain('조건에 맞는 결과가 없습니다');
   if (outcome !== 'empty') expect(notice.queryByRole('button', { name: '다시 시도' })).toBeNull();
   expect(await screen.findByRole('table', { name: '설비 마스터 목록' })).toBeTruthy();
 });

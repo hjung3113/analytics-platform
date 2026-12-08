@@ -521,7 +521,7 @@ const equipmentAxes = [
   { id: 'model', label: { ko: 'Model', en: 'Model' }, membershipHistory: false, dependsOn: 'maker' },
 ];
 
-it('shows the empty result in the home notices section', async () => {
+it('shows the notices’ own empty sentence in the home notices section', async () => {
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
   const session = testSession(BOTH);
   const adapter = testAdapter({
@@ -530,7 +530,10 @@ it('shows the empty result in the home notices section', async () => {
   });
   render(<I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter} registry={registry}><OperationsHome /></PlatformProvider></I18nProvider>);
   const notices = within(screen.getByRole('region', { name: '공지' }));
-  expect((await notices.findByRole('status')).textContent).toContain('조건에 맞는 결과가 없습니다');
+  const status = await notices.findByRole('status');
+  expect(status.textContent).toContain('새 공지가 없습니다.');
+  expect(status.textContent).not.toContain('조건에 맞는 결과가 없습니다');
+  expect(within(status).queryByRole('button', { name: '기술 정보' })).toBeNull();
 });
 
 
