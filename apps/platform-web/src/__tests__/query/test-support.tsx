@@ -584,6 +584,9 @@ export function surveyMenus({ takes, minCovered }: { takes: (family: string) => 
     const foreign = [...answered].filter(id => !owned.has(id)).sort();
     expect(foreign, 'A screen in this survey file read endpoints another survey file owns: survey both families in one file').toEqual([]);
     const ranFullSurvey = surveyedMenus.size === fileMenus.length;
+    // Before each file keeps its own declarations: a declared ID no endpoint registers (deleted or misspelled) belongs to no file.
+    const unregistered = unreachableEndpointGroups.flatMap(({ ids }) => ids.filter(id => !endpointIds.has(id))).sort();
+    expect(unregistered, 'Remove unreachable declarations for deleted or misspelled endpoints').toEqual([]);
     if (ranFullSurvey) {
       expect(covered.size).toBeGreaterThanOrEqual(minCovered);
       const declared = unreachableEndpointGroups.flatMap(({ reason, ids }) => {
