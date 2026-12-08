@@ -15,6 +15,7 @@ import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import type { StorageReadRange } from '../../../lib/storage/index.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
+import { createPreviewResumeCodec } from '../../attachments/preview-resume.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
@@ -69,8 +70,8 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` } });
     return { id, cookie: session, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
-  async function preview(params: Record<string, unknown>, who: Person = viewer): Promise<Answer> {
-    const res = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: cookie(who), payload: { endpoint: ENDPOINT, context: {}, params } });
+  async function preview(params: Record<string, unknown>, who: Person = viewer, server: FastifyInstance = app): Promise<Answer> {
+    const res = await server.inject({ method: 'POST', url: '/api/v1/menu-query', headers: cookie(who), payload: { endpoint: ENDPOINT, context: {}, params } });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
   }
@@ -197,6 +198,33 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
       { key, range: { start: offset } },
     ]);
     expect((await readAudits(fileId)).map(audit => audit.detail.window)).toEqual([{ from: 1, limit: 2 }, { from: 3, limit: 2 }]);
+  });
+
+  it('signs the continuation with ATTACHMENT_PREVIEW_RESUME_KEY and never with the IdP client secret (rq16 Q64)', async () => {
+    const { issueId, fileId } = await issueWithFile();
+    const params = { ...window(issueId, fileId), limit: 2 };
+    const file = { attachmentId: fileId, sha256: H('c'), size: Buffer.byteLength(CSV) };
+    const idpSecret = 'synthetic-idp-client-secret-not-an-app-key';
+    const resumeKey = 'synthetic-preview-resume-key-0123456789';
+    const { ATTACHMENT_PREVIEW_RESUME_KEY: _fromEnvironment, ...base } = loadConfig();
+    // The token a server assembled from this config hands out, read through its own menu-query.
+    const continuation = async (config: ReturnType<typeof loadConfig>) => {
+      const server = await buildServer({ config, dbHandle: db, storage });
+      try {
+        await server.ready();
+        const data = attachmentPreviewSchema.parse((await preview(params, viewer, server)).data);
+        if (data.format !== 'text' || !data.resume || data.nextFrom === null) throw new Error('expected a text continuation');
+        return { from: data.nextFrom, resume: data.resume, delimiter: 'comma' as const };
+      } finally {
+        await server.close();
+      }
+    };
+
+    const keyed = await continuation({ ...base, OIDC_CLIENT_SECRET: idpSecret, ATTACHMENT_PREVIEW_RESUME_KEY: resumeKey });
+    expect(createPreviewResumeCodec(resumeKey).decode(file, keyed)).not.toBeNull();
+    expect(createPreviewResumeCodec(idpSecret).decode(file, keyed)).toBeNull();
+    const unkeyed = await continuation({ ...base, OIDC_CLIENT_SECRET: idpSecret });
+    expect(createPreviewResumeCodec(idpSecret).decode(file, unkeyed)).toBeNull();
   });
 
   it('writes exactly one body-free attachment_read row per preview, with the window and before any byte is read', async () => {
