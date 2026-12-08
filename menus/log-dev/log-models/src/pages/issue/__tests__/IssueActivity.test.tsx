@@ -56,8 +56,9 @@ it.each([
     const items = [...container.querySelectorAll('li')].map(node => node.textContent ?? '');
     expect(items).toHaveLength(expected.length);
     expected.forEach(([title, text], index) => {
-      expect(items[index]!.startsWith(title) && !items[index]!.startsWith(`${title} `)).toBe(true);
-      expect(items[index]!.endsWith(text)).toBe(true);
+      const item = items[index]!;
+      expect(item.startsWith(title) && !item.startsWith(`${title} `), `«${item}» has the heading «${title}»`).toBe(true);
+      expect(item.endsWith(text), `«${item}» ends with «${text}»`).toBe(true);
     });
   } finally {
     act(() => root.unmount());
