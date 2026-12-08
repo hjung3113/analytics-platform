@@ -18,7 +18,7 @@ const detail: ItemDetailData = {
   revision: { revisionNo: 1, title: 'Log delay', typeCode: 'anomaly', observation: 'The log arrived late.', expected: null, analysisOpinion: null, improvement: null, changeNote: null, publishedBy: 'admin', publishedAt: at, evidence: [{ ordinal: 1, sourceKind: 'log_file', sourceOwner: 'MX-100', sourceRef: 'a.log', sourceVersion: null, contentHash: null, locator: 'L2', note: null }] },
   revisions: [{ revisionNo: 1, title: 'Log delay', publishedBy: 'admin', publishedAt: at, changeNote: null }],
   assessments: [{ id, dimension: 'verification', priorState: 'not_checked', newState: 'observed', rationale: 'Reproduced twice', actorId: 'admin', observedAt: at, basedOnRevisionNo: 1 }],
-  links: [], subjects: [], relations: [],
+  links: [], subjects: [], relations: [], files: [],
 };
 const permissions = [CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION];
 const registry = knowledgeRegistry(permissions, { homeMenuId: 'log-knowledge-items', description: { ko: '목적', en: 'Purpose' } });

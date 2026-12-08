@@ -11,10 +11,14 @@ import {
 } from '../../endpoints';
 import { stateLabel } from './itemModel';
 
-/** The filters this screen offers. Attachment entries show under 전체; the 첨부 filter comes with the screen that attaches files (#3808 f2), so it is never an always-empty control. */
-const CATEGORIES = ['all', 'comment', 'history'] as const;
+/**
+ * The filters this screen offers. 첨부 is offered only while the Item has a file (the caller's `hasFiles`, #3808 f2), so it is never an
+ * always-empty control; attachment entries always show under 전체.
+ */
+const CATEGORIES = ['all', 'comment', 'history', 'attachment'] as const;
+const WITHOUT_FILES: readonly Category[] = ['all', 'comment', 'history'];
 type Category = (typeof CATEGORIES)[number];
-const CATEGORY_LABEL: Record<Category, Text> = { all: itemMessages.activityAll, comment: itemMessages.activityComment, history: itemMessages.activityHistory };
+const CATEGORY_LABEL: Record<Category, Text> = { all: itemMessages.activityAll, comment: itemMessages.activityComment, history: itemMessages.activityHistory, attachment: itemMessages.activityAttachment };
 const ICON = { comment: MessageSquare, assessment: History, revision: GitCommitHorizontal, attachment: File } as const;
 /**
  * One activity read as the SDK walk reads it. The last answer stays while the read runs again (a re-read after a write keeps
@@ -101,13 +105,16 @@ function ItemComposer({ itemId }: { itemId: string }) {
 }
 
 /**
- * One activity stream of the Item (#3808): comments, assessment changes and Revision publishes, oldest first, older pages on request.
- * Every reader may comment; an archived Item and a caller without the comment right get the reason instead of the composer.
+ * One activity stream of the Item (#3808): comments, assessment changes, Revision publishes and attached files, oldest first, older
+ * pages on request. Every reader may comment; an archived Item and a caller without the comment right get the reason instead of the composer.
  */
-export function ItemActivity({ item }: { item: ItemDetail['item'] }) {
+export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; hasFiles: boolean }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
-  const [category, setCategory] = useState<Category>('all');
+  const offered = hasFiles ? CATEGORIES : WITHOUT_FILES;
+  const [picked, setCategory] = useState<Category>('all');
+  // A pick the Item no longer offers (its last file left) reads as 전체.
+  const category = offered.includes(picked) ? picked : 'all';
   const pages = useActivityPages({ itemId: item.id, ...(category === 'all' ? {} : { categories: [category] }) });
   const { response } = pages;
   const denied = response?.outcome === 'forbidden' || pages.blocked === 'denied';
@@ -134,8 +141,8 @@ export function ItemActivity({ item }: { item: ItemDetail['item'] }) {
       actor: <span title={entry.actorId}>{label(entry.actorId)}</span>, content: <EntryContent entry={entry} />,
     };
   });
-  return <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}
-    category={category} onCategoryChange={id => { const next = CATEGORIES.find(candidate => candidate === id); if (next) setCategory(next); }}
+  return <ActivityStream entries={entries} categories={offered.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}
+    category={category} onCategoryChange={id => { const next = offered.find(candidate => candidate === id); if (next) setCategory(next); }}
     hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
     onLoadOlder={pages.error ? pages.retry : pages.load}
     status={status} onRetry={pages.restart} emptyText={tx(emptyText)} composer={denied || hidden ? null : composer} />;

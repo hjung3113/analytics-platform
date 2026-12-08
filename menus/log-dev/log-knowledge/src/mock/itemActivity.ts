@@ -51,7 +51,16 @@ export const itemActivityMock = defineMockEndpoint(itemActivityEndpoint, {
     const kinds = (categories ?? ITEM_ACTIVITY_CATEGORIES).flatMap((category) => ITEM_ACTIVITY_KINDS_BY_CATEGORY[category]);
     const entries: ItemActivityEntry[] = [
       ...item.comments,
-      ...item.attachments,
+      ...item.attachments.map((file) => ({
+        kind: 'attachment' as const,
+        id: `attachment:${file.attachmentId}`,
+        at: file.at,
+        actorId: file.actorId,
+        attachmentId: file.attachmentId,
+        fileName: file.fileName,
+        sizeBytes: file.sizeBytes,
+        action: 'attached' as const,
+      })),
       ...item.assessments.map((assessment) => ({
         kind: 'assessment' as const,
         id: `assessment:${assessment.id}`,
@@ -146,10 +155,7 @@ export const itemAttachFilesMock = defineMockAction(itemAttachFiles, {
     if (refused.length) throw new MockActionInvalid(refused);
     const at = new Date().toISOString();
     for (const file of files) {
-      item.attachments.push({
-        id: `attachment:${file!.id}`, kind: 'attachment', at, actorId: actor,
-        attachmentId: file!.id, fileName: file!.name, sizeBytes: file!.size, action: 'attached',
-      });
+      item.attachments.push({ attachmentId: file!.id, fileName: file!.name, sizeBytes: file!.size, sha256: file!.sha256!, actorId: actor, at });
     }
     return { data: { id: item.id, count: files.length }, version: null };
   },

@@ -66,6 +66,7 @@ function detailOf(r: Rec, revisionNo?: number): ItemDetailData | null {
   return {
     subjects: [],
     relations: [],
+    files: [],
     item: { ...rowOf(r), version: String(r.version), createdBy: 'actor-aaaa-1111', createdAt: r.createdAt }, revision: rev,
     revisions: [...r.revisions].reverse().map(x => ({ revisionNo: x.revisionNo, title: x.title, publishedBy: x.publishedBy, publishedAt: x.publishedAt, changeNote: x.changeNote })),
     assessments: [...r.assessments].reverse(), links: r.links,
@@ -961,6 +962,68 @@ describe('an evidence kind outside the declared list', () => {
     submit('새 리비전 저장');
     await waitFor(() => expect(writes).toHaveLength(1), slow);
     expect(input().evidence).toMatchObject([{ sourceKind: 'spec' }]);
+  });
+});
+
+describe('a carried Item file pointer on revise (#3808 f2)', () => {
+  const FILE = '0000000a-0000-4000-8000-000000000001', HASH = 'ab'.repeat(32);
+  const LOG_ROW = { ordinal: 1, sourceKind: 'log_file', sourceOwner: 'MARS', sourceRef: 'logs/a.log', sourceVersion: null, contentHash: null, locator: null, note: null };
+  const fileRow = (deleted: boolean) => ({ ordinal: 2, sourceKind: 'attachment', sourceOwner: 'platform', sourceRef: FILE, sourceVersion: null, contentHash: HASH, locator: 'Sheet1!3-7', note: '압력 급변', fileName: 'chamber-rows.csv', deleted });
+  const SENT = { sourceKind: 'attachment', sourceOwner: 'platform', sourceRef: FILE, sourceVersion: null, contentHash: HASH, locator: 'Sheet1!3-7', note: '압력 급변' };
+  const openRevise = async () => {
+    mountDetail(ITEM(1), '&drawer=revise');
+    await screen.findByRole('heading', { name: '기술 Item 수정' }, slow);
+    type(/^변경 사유/, '파일 근거 확인');
+  };
+  const fileField = () => field(/^Item 첨부 파일/) as HTMLInputElement;
+  const LEFT = '이 파일은 Item에 더 이상 없습니다. 이 근거 행을 지워야 발행할 수 있습니다.';
+
+  it('shows the cited file and rows read-only, keeps its kind, and sends the row unchanged', async () => {
+    store[0]!.revisions.at(-1)!.evidence = [LOG_ROW, fileRow(false)];
+    await openRevise();
+    expect(fileField().readOnly).toBe(true);
+    expect(fileField().value).toBe('chamber-rows.csv');
+    expect(within(drawer()).getByText('Sheet1 · 3–7행')).toBeTruthy();
+    expect(within(drawer()).queryByDisplayValue(HASH)).toBeNull();
+    submit('새 리비전 저장');
+    await waitFor(() => expect(writes).toHaveLength(1), slow);
+    expect(input().evidence).toEqual([expect.objectContaining({ sourceKind: 'log_file' }), SENT]);
+  });
+
+  it('names a file that left the Item on its row before any write, focuses it, and publishes once the row is removed', async () => {
+    store[0]!.revisions.at(-1)!.evidence = [fileRow(true)];
+    await openRevise();
+    expect(fileField().value).toBe('삭제된 파일');
+    expect(within(drawer()).queryByDisplayValue('chamber-rows.csv')).toBeNull();
+    submit('새 리비전 저장');
+    const message = await within(drawer()).findByText(LEFT, {}, slow);
+    expect(writes).toHaveLength(0);
+    await waitFor(() => expect(document.activeElement).toBe(fileField()));
+    expect(fileField().getAttribute('aria-describedby')).toBe(message.id);
+    fireEvent.click(within(drawer()).getByRole('button', { name: '근거 1 빼기' }));
+    expect(within(drawer()).queryByText(LEFT)).toBeNull();
+    submit('새 리비전 저장');
+    await waitFor(() => expect(writes).toHaveLength(1), slow);
+    expect(input()).toMatchObject({ changeNote: '파일 근거 확인', evidence: [] });
+  });
+
+  it.each([
+    ['sourceRef', 'attachment_not_on_item'],
+    ['contentHash', 'hash_mismatch'],
+  ])('puts the server’s %s %s on that row, keeps the form and the other input, and drops it with the row', async (path, code) => {
+    store[0]!.revisions.at(-1)!.evidence = [fileRow(false), LOG_ROW];
+    await openRevise();
+    nextError = { outcome: 'invalid', fieldErrors: [{ path: ['evidence', '0', path], code }] };
+    submit('새 리비전 저장');
+    expect(await within(drawer()).findByText(LEFT, {}, slow)).toBeTruthy();
+    expect((field(/^변경 사유/) as HTMLInputElement).value).toBe('파일 근거 확인');
+    expect(url().get('drawer')).toBe('revise');
+    fireEvent.click(within(drawer()).getByRole('button', { name: '근거 1 빼기' }));
+    // The message leaves with its row instead of moving onto the row that is now first.
+    expect(within(drawer()).queryByText(LEFT)).toBeNull();
+    submit('새 리비전 저장');
+    await waitFor(() => expect(writes).toHaveLength(2), slow);
+    expect(input().evidence).toEqual([expect.objectContaining({ sourceKind: 'log_file', sourceRef: 'logs/a.log' })]);
   });
 });
 

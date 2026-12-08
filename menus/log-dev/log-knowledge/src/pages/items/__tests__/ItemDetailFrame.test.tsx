@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import type { ActionResponse, ApiResponse, FieldError, MenuAction, MenuQuery } from '@ap/contracts';
-import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, type ItemActivityEntry, type ItemActivityParams, type ItemDetail as ItemDetailData, type ItemRevision } from '../../../endpoints';
+import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, type ItemActivityEntry, type ItemActivityParams, type ItemDetail as ItemDetailData, type ItemFile, type ItemRevision } from '../../../endpoints';
 import ItemDetail from '../ItemDetail';
 import { detailSection, knowledgeRegistry, property, treeWith } from '../../test-support';
 
@@ -22,6 +22,8 @@ const done = (data: unknown, version: string | null): ActionResponse<never> => (
 const uuid = (n: number) => `00000006-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 const ITEM = uuid(1), ARCHIVED = uuid(2), LINKED = uuid(3);
 const owner = { kind: 'model' as const, modelId: 'm-a100', modelName: 'Alpha 100' };
+const FILE_A: ItemFile = { id: '0000000a-0000-4000-8000-000000000001', fileName: 'chamber-rows.csv', sizeBytes: 18_432, uploadedBy: 'actor-bbbb-2222', uploadedAt: '2026-11-01T08:00:00.000Z' };
+const FILE_B: ItemFile = { id: '0000000a-0000-4000-8000-000000000002', fileName: 'handoff-trace.log', sizeBytes: 5_120, uploadedBy: 'actor-aaaa-1111', uploadedAt: '2026-11-01T08:30:00.000Z' };
 /** The fixture server pages activity by this many rows, so a short history already has an older page. */
 const PAGE = 4;
 let clock = 0;
@@ -29,6 +31,8 @@ const tick = () => new Date(Date.UTC(2026, 10, 1, 9, 0, 0) + (clock += 60_000)).
 type Rec = {
   id: string; itemNo: number; version: number; verification: string; processing: string; publication: 'published' | 'archived';
   revisions: ItemRevision[]; activity: ItemActivityEntry[];
+  /** The Item's files (#3808 f); none unless a test adds them. */
+  files?: ItemFile[];
 };
 const revision = (n: number): ItemRevision => ({
   revisionNo: n, title: n === 1 ? '챔버 압력 로그 지연' : '챔버 압력 로그 지연 (보완)', typeCode: 'anomaly', observation: `관찰 r${n}`, expected: '기대 기준',
@@ -77,6 +81,7 @@ function detailOf(r: Rec, revisionNo?: number): ItemDetailData | null {
     links: r.id === ITEM ? [{ kind: 'related', direction: 'outgoing', itemId: LINKED, itemNo: 3, title: '연결된 사례', owner, sourceRevisionNo: null }] : [],
     subjects: [],
     relations: [{ ordinal: 1, kind: 'observed', source: 'PM/START', predicate: 'before', target: 'PM/END', resolved: true, sourceLabel: null, targetLabel: null }],
+    files: r.files ?? [],
   };
 }
 const KINDS = { comment: ['comment'], history: ['assessment', 'revision'], attachment: ['attachment'] } as const;
@@ -485,6 +490,59 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);
     const last = entries().at(-1)!;
     for (const text of ['첨부 추가', 'rows-0412.csv']) expect(last.textContent).toContain(text);
+  });
+
+  it('offers 전체, 댓글, 이력 and 첨부 for an Item with a file, and 첨부 lists only the file entries (#3808 f2)', async () => {
+    const rec = recOf(ITEM)!;
+    rec.files = [FILE_A];
+    rec.activity.push({ kind: 'attachment', id: `attachment:${FILE_A.id}`, at: tick(), actorId: FILE_A.uploadedBy, attachmentId: FILE_A.id, fileName: FILE_A.fileName, sizeBytes: FILE_A.sizeBytes, action: 'attached' });
+    mount();
+    await loaded();
+    const filter = await within(region('activity')).findByRole('radiogroup', { name: '활동 필터' }, slow);
+    expect(within(filter).getAllByRole('radio').map(r => r.textContent)).toEqual(['전체', '댓글', '이력', '첨부']);
+    fireEvent.click(within(filter).getByRole('radio', { name: '첨부' }));
+    await waitFor(() => expect(entries()).toHaveLength(1), slow);
+    expect(entries()[0]!.textContent).toContain('첨부 추가');
+    expect(entries()[0]!.textContent).toContain(FILE_A.fileName);
+    expect(queries.filter(q => q.endpoint === 'logKnowledge.itemActivity').at(-1)!.params).toMatchObject({ categories: ['attachment'] });
+  });
+
+  it('lists the Item’s files in «첨부» right after 근거: name, time and uploader, never a hash or key (#3808 f2)', async () => {
+    recOf(ITEM)!.files = [FILE_A, FILE_B];
+    mount();
+    await loaded();
+    const files = detailSection('첨부');
+    expect(files.querySelector('h3')!.textContent).toBe('첨부2');
+    const rows = within(files).getAllByRole('listitem');
+    expect(rows.map(row => row.firstElementChild!.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
+    expect(rows[0]!.querySelector(`[title="${FILE_A.uploadedBy}"]`)).not.toBeNull();
+    expect(rows[0]!.textContent).toMatch(/\d/);
+    expect(detailSection('근거').compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(files.compareDocumentPosition(detailSection('대상')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('has no «첨부» region for an Item without a file (never an always-empty control)', async () => {
+    mount();
+    await loaded();
+    expect(detailSection('근거')).toBeTruthy();
+    expect(within(document.querySelector<HTMLElement>('[data-detail-region="body"]')!).queryByRole('region', { name: '첨부' })).toBeNull();
+  });
+
+  it('shows an attachment evidence row as the file and its rows; a file no longer on the Item is «삭제된 파일», unnamed (#3808 f2)', async () => {
+    const latest = recOf(ITEM)!.revisions.at(-1)!;
+    latest.evidence = [
+      { ordinal: 1, sourceKind: 'attachment', sourceOwner: 'platform', sourceRef: FILE_A.id, sourceVersion: null, contentHash: 'ab'.repeat(32), locator: 'Sheet1!3-7', note: '압력 급변', fileName: FILE_A.fileName, deleted: false },
+      { ordinal: 2, sourceKind: 'attachment', sourceOwner: 'platform', sourceRef: FILE_B.id, sourceVersion: null, contentHash: 'cd'.repeat(32), locator: '3', note: null, fileName: 'gone-rows.csv', deleted: true },
+    ];
+    mount();
+    await loaded();
+    const [cited, gone] = within(detailSection('근거')).getAllByRole('listitem');
+    const pairs = (row: HTMLElement) => within(row).getAllByRole('term').map(term => [term.textContent, term.nextElementSibling!.textContent]);
+    expect(pairs(cited!)).toEqual([['파일', FILE_A.fileName], ['행', 'Sheet1 · 3–7행'], ['메모', '압력 급변']]);
+    expect(pairs(gone!)).toEqual([['파일', '삭제된 파일'], ['행', '3행']]);
+    expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
+    expect(detailSection('근거').textContent).not.toContain('ab'.repeat(32));
+    expect(detailSection('근거').textContent).not.toContain(FILE_A.id);
   });
 
   it('offers only the 전체, 댓글 and 이력 filters (no 첨부)', async () => {

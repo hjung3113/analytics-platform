@@ -146,6 +146,21 @@ const validate = (op: keyof typeof SHAPE, state?: (input: Input) => FieldError[]
   return shape.length > 0 || !state ? shape : state(input);
 };
 const archivedState = (input: Input): FieldError[] => (itemById(input.id)?.publicationState === 'archived' ? [err(['id'], 'archived')] : []);
+/**
+ * The server's publish check of every `attachment` pointer (#3808 f, `attachmentEvidenceErrors`): it names a file of this Item (`rec`;
+ * none for an Item not yet created) whose SHA-256 is its `contentHash`. The pointer's value rules (owner, row span) are not mirrored here.
+ */
+function attachmentEvidenceErrors(rec: ItemRec | undefined, evidence: unknown): FieldError[] {
+  const hashOf = new Map((rec?.attachments ?? []).map(file => [file.attachmentId, file.sha256]));
+  return (Array.isArray(evidence) ? (evidence as Input[]) : []).flatMap((e, i): FieldError[] => {
+    if (e.sourceKind !== 'attachment') return [];
+    // The mock's upload ids are opaque (not uuids), so the reference is compared as given.
+    const ref = typeof e.sourceRef === 'string' ? e.sourceRef.trim() : '';
+    if (!hashOf.has(ref)) return [err(['evidence', String(i), 'sourceRef'], 'attachment_not_on_item')];
+    const hash = typeof e.contentHash === 'string' ? e.contentHash.trim().toLowerCase() : null;
+    return hashOf.get(ref) === hash ? [] : [err(['evidence', String(i), 'contentHash'], 'hash_mismatch')];
+  });
+}
 
 const currentVersion = ({ input }: { input: Input }): string | null => {
   const rec = itemById(input.id);
@@ -174,7 +189,7 @@ const done = (rec: ItemRec, extra: Input = {}) => ({ data: { id: rec.id, itemNo:
 
 export const itemActionsMock: readonly AnyMockAction[] = [
   defineMockAction(itemCreate, {
-    validate: validate('create', ownerStateErrors),
+    validate: validate('create', input => [...ownerStateErrors(input), ...attachmentEvidenceErrors(undefined, input.evidence)]),
     handle: ({ input, actor }: { input: Input; actor: string }) => {
       const owner = ownerOfInput(input);
       const rec = insertItem(actor, owner, contentOf(input), evidenceOf(input.evidence), subjectsOf(itemModelId({ ownerModelId: owner.modelId, ownerSoftwareId: owner.softwareId }), input) ?? []);
@@ -183,7 +198,7 @@ export const itemActionsMock: readonly AnyMockAction[] = [
     },
   }),
   defineMockAction(itemRevise, {
-    version: currentVersion, validate: validate('revise', archivedState),
+    version: currentVersion, validate: validate('revise', input => [...archivedState(input), ...attachmentEvidenceErrors(itemById(input.id), input.evidence)]),
     handle: ({ input, actor }: { input: Input; actor: string }) => {
       const before = itemById(input.id)!;
       const rec = appendRevision(actor, before, contentOf(input), (input.changeNote as string).trim(), evidenceOf(input.evidence), subjectsOf(itemModelId(before), input));

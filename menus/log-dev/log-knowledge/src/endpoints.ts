@@ -459,7 +459,14 @@ export type ItemRow = {
 export type ItemEvidence = {
   ordinal: number; sourceKind: string; sourceOwner: string; sourceRef: string; sourceVersion: string | null;
   contentHash: string | null; locator: string | null; note: string | null;
-};
+} & Partial<EvidenceFile>;
+/**
+ * What `itemDetail` adds to an `attachment` pointer (#3808 f): the file's name while it is an active file of the Item; once it is
+ * not (`deleted`), the name is shown no more, and a pointer naming no file of the Item has `fileName: null`.
+ */
+export type EvidenceFile = { fileName: string | null; deleted: boolean };
+/** One active file of the Item (#3808 f), oldest first; `uploadedAt` is when it joined the Item. Never the storage key or the hash. */
+export type ItemFile = { id: string; fileName: string; sizeBytes: number; uploadedBy: string; uploadedAt: string };
 export type ItemRevision = {
   revisionNo: number; title: string; typeCode: ItemTypeCode; observation: string | null; expected: string | null;
   analysisOpinion: string | null; improvement: string | null; changeNote: string | null; publishedBy: string; publishedAt: string;
@@ -483,6 +490,8 @@ export type ItemDetail = {
   subjects: ItemSubject[];
   /** The Event relation records of the shown revision; empty for an item without any. */
   relations: ItemRelation[];
+  /** The Item's active files (#3808 f), whatever Revision is shown. */
+  files: ItemFile[];
 };
 
 export const ITEM_SORT_IDS = ['itemNo', 'title', 'updatedAt'] as const;

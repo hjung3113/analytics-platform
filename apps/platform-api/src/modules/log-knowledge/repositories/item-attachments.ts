@@ -1,6 +1,6 @@
 // 지식 Item files (#3808 f): attachments with parent kind `knowledge_item`. The link itself is the Attachments module's
 // (`linkAttachments`); this module owns the Item's record of it (`knowledge.item_attachment_event`), the publish-time
-// check of an `attachment` evidence pointer (ADR-0109 개정) and the file name and state the evidence read shows.
+// check of an `attachment` evidence pointer (ADR-0109 개정), and the detail's file list and the file name and state its evidence rows show.
 
 import { itemAttachmentEvents } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
@@ -71,19 +71,35 @@ export interface EvidenceFile {
   deleted: boolean;
 }
 
+/** One active file of the Item as `itemDetail` lists it (#3808 f2): `uploadedAt` is when it joined the Item. Never the storage key or the hash. */
+export interface ItemFile {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+  uploadedBy: string;
+  uploadedAt: string;
+}
+
+export interface ItemFiles {
+  /** The Item's active files, oldest first (`itemDetail.files`). */
+  active: ItemFile[];
+  /** Name and state of every file linked to the Item, archived ones included, keyed by attachment id: what an `attachment` pointer shows. */
+  byId: Map<string, EvidenceFile>;
+}
+
 /**
- * The name and state of the Item's files that `attachment` pointers name, keyed by attachment id. Only files linked to
- * this Item in the workspace are read, archived ones included (the caller has judged the Item visible); a pointer whose
- * file is not among them is shown as deleted. Read through the Attachments barrel, never the storage key or the hash.
+ * The Item's files in one read through the Attachments barrel (`includeArchived`): the active ones for the detail's list, and the name
+ * and state of each for the evidence rows. Only files linked to this Item in the workspace are read (the caller has judged the Item
+ * visible; an archived Item still has its files); a pointer whose file is not among them is the caller's «not on the Item». The
+ * uploader of a `knowledge_item` file is always the actor who linked it (`linkAttachments` takes only the caller's own uploads), and
+ * its link time is when it joined the Item, the same instant as its `attached` event.
  */
-export async function evidenceFiles(
-  tx: Tx,
-  workspaceId: string,
-  itemId: string,
-  attachmentIds: readonly string[],
-): Promise<Map<string, EvidenceFile>> {
-  if (attachmentIds.length === 0) return new Map();
-  const cited = new Set(attachmentIds);
+export async function readItemFiles(tx: Tx, workspaceId: string, itemId: string): Promise<ItemFiles> {
   const files = await listAttachmentsByParent(tx, { workspaceId, parentKind: 'knowledge_item', parentId: itemId, includeArchived: true });
-  return new Map(files.filter((file) => cited.has(file.id)).map((file) => [file.id, { fileName: file.name, deleted: file.archived }]));
+  return {
+    active: files.filter((file) => !file.archived).map((file) => ({
+      id: file.id, fileName: file.name, sizeBytes: file.sizeBytes, uploadedBy: file.uploadedByActorId, uploadedAt: file.linkedAt,
+    })),
+    byId: new Map(files.map((file) => [file.id, { fileName: file.name, deleted: file.archived }])),
+  };
 }

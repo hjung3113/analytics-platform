@@ -840,6 +840,18 @@ export const itemMessages = {
   activityAll: { ko: '전체', en: 'All' },
   activityComment: { ko: '댓글', en: 'Comments' },
   activityHistory: { ko: '이력', en: 'History' },
+  activityAttachment: { ko: '첨부', en: 'Files' },
+  /** The «첨부» region of the Item body (#3808 f): the Item's active files. */
+  itemFiles: { ko: '첨부', en: 'Files' },
+  /** A cited file that is no longer the Item's: never named (#3807 issue side, same words). */
+  deletedFile: { ko: '삭제된 파일', en: 'Deleted file' },
+  evidenceFile: { ko: '파일', en: 'File' },
+  evidenceRows: { ko: '행', en: 'Rows' },
+  /** A row span of an `attachment` pointer: `from`–`to` (or one row) of an optional sheet. */
+  rowSpan: (from: number, to: number): Text => (from === to ? { ko: `${from}행`, en: `row ${from}` } : { ko: `${from}–${to}행`, en: `rows ${from}–${to}` }),
+  sheetRows: (sheet: string, rows: Text): Text => ({ ko: `${sheet} · ${rows.ko}`, en: `${sheet} · ${rows.en}` }),
+  /** A carried `attachment` pointer whose file left the Item: before submit, and for the server's `attachment_not_on_item` / `hash_mismatch`. */
+  fileLeftItem: { ko: '이 파일은 Item에 더 이상 없습니다. 이 근거 행을 지워야 발행할 수 있습니다.', en: 'This file is no longer on the Item. Remove this evidence row to publish.' },
   activityEmpty: { ko: '표시할 활동이 없습니다.', en: 'No activity to display.' },
   activityHidden: { ko: '이 Item의 활동을 찾을 수 없거나 읽을 수 없습니다.', en: 'Activity for this Item was not found or cannot be read.' },
   activityDenied: { ko: '이 Item의 활동을 읽을 권한이 없습니다.', en: 'You do not have permission to read this Item’s activity.' },
