@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events';
 import { createWriteStream } from 'node:fs';
-import { mkdtemp, open, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { finished, type Readable, Transform } from 'node:stream';
@@ -22,6 +22,8 @@ const COMPRESSED_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file'];
 const PREVIEW_XLSX_MAX_CONCURRENT = 2;
 const SPOOL_BUFFER_BYTES = 256 * 1024;
 const SOURCE_CLOSE_POLL_MS = 10;
+const TEMP_DIR_PREFIX = 'ap-preview-xlsx-';
+const TEMP_DIR_STALE_AGE_MS = 10 * 60_000;
 const TEMP_REMOVE_ATTEMPTS = 3;
 const TEMP_REMOVE_BACKOFF_MS = 10;
 // The archive can use 64 MiB. Its derived shared-string files share the remaining 256 MiB.
@@ -80,35 +82,36 @@ export function createXlsxPreviewAdmission(limit: number) {
 }
 
 const processAdmission = createXlsxPreviewAdmission(PREVIEW_XLSX_MAX_CONCURRENT);
+let tempSweepStarted = false;
 
 function ownSource(stream: Readable) {
   const failure = new AbortController();
   const onError = (error: unknown) => failure.abort(error);
   stream.on('error', onError);
   if (stream.errored) onError(stream.errored);
-  return {
-    stream,
-    failure: failure.signal,
-    async close() {
-      stream.destroy();
-      let confirmClosed!: () => void;
-      const closed = new Promise<void>(resolve => { confirmClosed = resolve; });
-      function checkClosed() {
-        if (stream.closed) confirmClosed();
-      }
-      // End-of-stream can settle before destruction completes. Conversely, an
-      // asynchronous destroy with emitClose disabled may have no terminal event.
-      const stopObserving = finished(stream, { error: false }, checkClosed);
-      const poll = stream.closed ? undefined : setInterval(checkClosed, SOURCE_CLOSE_POLL_MS);
-      try {
-        await closed;
-      } finally {
-        clearInterval(poll);
-        stopObserving();
-        stream.off('error', onError);
-      }
-    },
-  };
+  let closing: Promise<void> | undefined;
+
+  async function waitForClose() {
+    stream.destroy();
+    let confirmClosed!: () => void;
+    const closed = new Promise<void>(resolve => { confirmClosed = resolve; });
+    function checkClosed() {
+      if (stream.closed) confirmClosed();
+    }
+    // End-of-stream can settle before destruction completes. Conversely, an
+    // asynchronous destroy with emitClose disabled may have no terminal event.
+    const stopObserving = finished(stream, { error: false }, checkClosed);
+    const poll = stream.closed ? undefined : setInterval(checkClosed, SOURCE_CLOSE_POLL_MS);
+    try {
+      await closed;
+    } finally {
+      clearInterval(poll);
+      stopObserving();
+      stream.off('error', onError);
+    }
+  }
+
+  return { stream, failure: failure.signal, close: () => closing ??= waitForClose() };
 }
 
 function openBeforeAbort(openSource: OpenSource, signal: AbortSignal): Promise<ReturnType<typeof ownSource> | null> {
@@ -165,6 +168,29 @@ async function spool(source: ReturnType<typeof ownSource>, archive: string, ceil
   return size;
 }
 
+function logRemovalFailure(logError: XlsxPreviewInput['logError'], dir: string, error: unknown) {
+  logError?.('attachments: XLSX preview temp directory removal failed', { dir, code: errorFields(error).err_code });
+}
+
+async function sweepStaleTempDirs(logError: XlsxPreviewInput['logError']): Promise<void> {
+  const root = tmpdir();
+  const staleBefore = Date.now() - TEMP_DIR_STALE_AGE_MS;
+  for (const name of await readdir(root)) {
+    if (!name.startsWith(TEMP_DIR_PREFIX)) continue;
+    const dir = join(root, name);
+    const entry = await lstat(dir).catch(() => {
+      // A directory can disappear during the scan. Skip entries whose age cannot be confirmed.
+      return undefined;
+    });
+    if (!entry?.isDirectory() || entry.mtimeMs >= staleBefore) continue;
+    try {
+      await rm(dir, { recursive: true, force: true });
+    } catch (error) {
+      logRemovalFailure(logError, dir, error);
+    }
+  }
+}
+
 async function removeTempDir(dir: string, logError: XlsxPreviewInput['logError']): Promise<void> {
   for (let attempt = 1; attempt <= TEMP_REMOVE_ATTEMPTS; attempt++) {
     try {
@@ -172,7 +198,7 @@ async function removeTempDir(dir: string, logError: XlsxPreviewInput['logError']
       return;
     } catch (error) {
       if (attempt === TEMP_REMOVE_ATTEMPTS) {
-        logError?.('attachments: XLSX preview temp directory removal failed', { dir, code: errorFields(error).err_code });
+        logRemovalFailure(logError, dir, error);
         return;
       }
       await delay(TEMP_REMOVE_BACKOFF_MS * attempt);
@@ -189,6 +215,12 @@ export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewO
   const timer = setTimeout(() => deadline.abort(), budgetMs);
   if (budgetMs <= 0) deadline.abort();
   const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal;
+  if (!tempSweepStarted) {
+    tempSweepStarted = true;
+    void sweepStaleTempDirs(input.logError).catch(() => {
+      // A failed scan of leftovers cannot affect the current preview.
+    });
+  }
   let dir: string | undefined;
   let release: (() => void) | undefined;
   let written = 0;
@@ -204,13 +236,15 @@ export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewO
     if (!source) return { ok: false, code: 'preview.not_found' };
     signal.throwIfAborted();
     source.failure.throwIfAborted();
-    dir = await mkdtemp(join(tmpdir(), 'ap-preview-xlsx-'));
+    dir = await mkdtemp(join(tmpdir(), TEMP_DIR_PREFIX));
     source.failure.throwIfAborted();
     signal.throwIfAborted();
     const archive = join(dir, 'archive');
     const size = await spool(source, archive, limits.compressedBytes, countWrite, signal);
     const result = await readWorkbook(archive, size, dir, window, limits, countWrite, signal);
+    await source.close();
     signal.throwIfAborted();
+    source.failure.throwIfAborted();
     return { ok: true, window: result };
   } catch (error) {
     caller?.throwIfAborted();

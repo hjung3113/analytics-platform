@@ -1,5 +1,6 @@
 import { once } from 'node:events';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, open, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { createInflateRaw } from 'node:zlib';
@@ -25,6 +26,8 @@ vi.mock('node:fs/promises', async importOriginal => {
       temps.push({ path });
       return path;
     }),
+    open: vi.fn(real.open),
+    readdir: vi.fn(real.readdir),
     rm: vi.fn(async (path: string, options?: Parameters<typeof real.rm>[1]) => {
       const temp = temps.find(item => item.path === path);
       if (temp) {
@@ -33,6 +36,11 @@ vi.mock('node:fs/promises', async importOriginal => {
       await real.rm(path, options);
     }),
   };
+});
+
+vi.mock('node:os', async importOriginal => {
+  const real = await importOriginal<typeof import('node:os')>();
+  return { ...real, tmpdir: vi.fn(real.tmpdir) };
 });
 
 vi.mock('node:zlib', async importOriginal => {
@@ -364,6 +372,74 @@ describe('XLSX preview resource guards', () => {
     }
     expect(source.closed).toBe(true);
   }, 1000);
+
+  it('maps a delayed source teardown error after reading a valid workbook', async () => {
+    const bytes = await simpleWorkbook();
+    const workbookClosed = deferred<undefined>();
+    const failure = new XlsxRefusal('preview.unsupported');
+    const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    vi.mocked(open).mockImplementationOnce(async (...args) => {
+      const file = await real.open(...args);
+      vi.spyOn(file, Symbol.asyncDispose).mockImplementation(async () => {
+        await file.close();
+        setImmediate(() => workbookClosed.resolve(undefined));
+      });
+      return file;
+    });
+    const source = new Readable({
+      read() {
+        this.push(bytes);
+        this.push(null);
+      },
+      destroy(_error, callback) {
+        void workbookClosed.promise.then(() => callback(failure));
+      },
+    });
+    expect(await previewXlsx({ source, window })).toEqual({ ok: false, code: 'preview.unsupported' });
+    expect(source.readableEnded).toBe(true);
+    expect(source.closed).toBe(true);
+  }, 800);
+
+  it('sweeps stale XLSX directories once on first use without delaying the preview', async () => {
+    const { tmpdir: realTmpdir } = await vi.importActual<typeof import('node:os')>('node:os');
+    const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const root = await real.mkdtemp(join(realTmpdir(), 'xlsx-sweep-test-'));
+    const stale = join(root, 'ap-preview-xlsx-stale');
+    const fresh = join(root, 'ap-preview-xlsx-fresh');
+    const unrelated = join(root, 'other-stale');
+    const listing = deferred<undefined>();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const tempRoot = vi.mocked(tmpdir).mockReturnValue(root);
+    const list = vi.mocked(readdir).mockClear();
+    list.mockImplementationOnce(async (...args) => {
+      await listing.promise;
+      return real.readdir(...args);
+    });
+    try {
+      for (const dir of [stale, fresh, unrelated]) await real.mkdir(dir);
+      const old = new Date(now - 11 * 60_000);
+      await real.utimes(stale, old, old);
+      await real.utimes(unrelated, old, old);
+      vi.resetModules();
+      const { previewXlsx: firstUse } = await import('../preview-xlsx.js');
+      const input = { openSource: async () => null, window };
+      await expect(firstUse(input)).resolves.toEqual({ ok: false, code: 'preview.not_found' });
+      await expect(real.stat(stale)).resolves.toBeDefined();
+      listing.resolve(undefined);
+      await vi.waitFor(() => expect(real.stat(stale)).rejects.toMatchObject({ code: 'ENOENT' }), { interval: 5, timeout: 250 });
+      await expect(real.stat(fresh)).resolves.toBeDefined();
+      await expect(real.stat(unrelated)).resolves.toBeDefined();
+      await expect(firstUse(input)).resolves.toEqual({ ok: false, code: 'preview.not_found' });
+      expect(list).toHaveBeenCalledTimes(1);
+    } finally {
+      listing.resolve(undefined);
+      list.mockReset();
+      tempRoot.mockReset();
+      clock.mockRestore();
+      await real.rm(root, { recursive: true, force: true });
+    }
+  }, 800);
 
   it('times out when the source silently destroys itself mid-copy and admits the next waiter', async () => {
     const admission = createXlsxPreviewAdmission(1);
