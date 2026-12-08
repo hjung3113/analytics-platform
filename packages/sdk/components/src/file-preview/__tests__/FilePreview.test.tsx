@@ -488,8 +488,8 @@ describe('FilePreview review regressions', () => {
       expect(sourceLines.textContent).toBe(multiline);
       expect(value.closest('td')).toHaveAccessibleName(long);
       const trigger = screen.getByRole('button', { name: long });
-      act(() => rowButton(1).focus());
-      await user.tab();
+      act(() => rowButton(2).focus());
+      await user.keyboard('{ArrowRight}');
       expect(trigger).toHaveFocus();
       await user.keyboard('{Enter}');
       const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
@@ -525,6 +525,85 @@ describe('FilePreview review regressions', () => {
         'max-w-(--radix-popover-content-available-width)',
         'overflow-auto',
       );
+    } finally {
+      scrollWidth.mockRestore();
+    }
+  });
+
+  it('tabs through the remembered row and reaches its clipped cells with arrow keys', async () => {
+    const user = userEvent.setup();
+    const long = (row: number, column: number) => `${row}:${column} ${'long value '.repeat(40).trimEnd()}`;
+    const result = textWindow([1, 2, 3, 4]);
+    for (const row of result.rows) row.cells = [long(row.row, 1), long(row.row, 2)];
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.matches('span') && this.textContent?.includes('long value') ? 400 : 0;
+    });
+    try {
+      mount(async () => result, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
+      const first = await screen.findByRole('button', { name: long(3, 1) });
+      const second = screen.getByRole('button', { name: long(3, 2) });
+      await user.click(rowButton(2));
+      await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+      expect(rowButton(3)).toHaveFocus();
+      const cite = screen.getByRole('button', { name: '인용' });
+      await user.tab();
+      expect(cite).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(rowButton(3)).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(screen.getByRole('combobox', { name: '구분자' })).toHaveFocus();
+      await user.tab();
+      expect(rowButton(3)).toHaveFocus();
+
+      await user.keyboard('{ArrowRight}');
+      expect(first).toHaveFocus();
+      await user.keyboard('{ArrowRight}');
+      expect(second).toHaveFocus();
+      await user.keyboard(' ');
+      const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
+      expect(fullValue).toHaveTextContent(long(3, 2));
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(second).toHaveFocus());
+      await user.keyboard('{ArrowLeft}{ArrowLeft}');
+      expect(rowButton(3)).toHaveFocus();
+      expect(rowButton(3)).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      scrollWidth.mockRestore();
+    }
+  });
+
+  it.each([false, true])('closes a full value scrolled into overscan (selectable: %s)', async selectable => {
+    const user = userEvent.setup();
+    const long = '0123456789'.repeat(200);
+    const result = textWindow(Array.from({ length: 30 }, (_, index) => index + 1));
+    result.rows[1]!.cells = [long];
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    try {
+      mount(async () => result, selectable ? { rowPicking: { maxRows: 10, onCite: vi.fn() } } : undefined);
+      const trigger = await screen.findByRole('button', { name: long });
+      const region = screen.getByRole('region', { name: '파일 행' });
+      scrollPreview(region, 0, result.rows.length);
+      Object.defineProperty(region, 'clientWidth', { configurable: true, value: 500 });
+      vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 240));
+      const header = screen.getByRole('row', { name: '1 Value 1' }).closest('thead')!;
+      vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 500, 24));
+      const focusTarget = selectable ? rowButton(1) : region;
+      if (selectable) vi.spyOn(focusTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 48, 24));
+      vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(() => new DOMRect(48, 124 - region.scrollTop, 400, 24));
+      await user.click(trigger);
+      const fullValue = await screen.findByRole('dialog', { name: '셀 전체 값' });
+      expect(fullValue).toHaveFocus();
+      scrollPreview(region, 12, result.rows.length);
+      expect(fullValue).toBeInTheDocument();
+      // JSDOM does not scroll on wheel. Dispatch the scroll with the wheel's resulting offset.
+      fireEvent.wheel(region, { deltaY: 156 });
+      scrollPreview(region, 168, result.rows.length);
+      expect(trigger).toBeInTheDocument();
+      await waitFor(() => expect(fullValue).not.toBeInTheDocument());
+      await waitFor(() => expect(focusTarget).toHaveFocus());
+      expect(region.scrollTop).toBe(168);
     } finally {
       scrollWidth.mockRestore();
     }

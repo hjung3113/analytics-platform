@@ -1,7 +1,7 @@
 import { useMessages } from '@ap/kernel';
 import { cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
 import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { FILE_PREVIEW_MESSAGES } from './messages';
 import { selectedBounds, type RowSelection } from './rowRange';
 import { pageAt, type PreviewPage, type PreviewRow } from './usePreviewWindows';
@@ -32,6 +32,8 @@ const INITIAL_VIEWPORT = { width: 0, height: 20 * ESTIMATED_ROW_HEIGHT };
 const MAX_PINNED_ROW_HEIGHT = 4 * ESTIMATED_ROW_HEIGHT;
 const MIN_ROW_NUMBER_DIGITS = 4;
 const LATER_COLUMN_CH = 12;
+const VALUE_TRIGGER = 'button[data-preview-value]';
+const ROW_BUTTON = 'button[data-source-row]';
 
 function rowNumberWidth(digits: number) {
   // Include px-2 on both sides and the gutter's right border.
@@ -70,26 +72,98 @@ function spacer(key: number, height: number) {
   return <tr key={`space-${key}`} aria-hidden="true" style={{ height }} />;
 }
 
-const PreviewCell = memo(function PreviewCell({ value, fullValueLabel, dialog }: {
+function visibleGridBounds(grid: HTMLDivElement) {
+  const { left, top } = grid.getBoundingClientRect();
+  const x = left + grid.clientLeft;
+  const y = top + grid.clientTop;
+  return {
+    left: x, top: y, right: x + grid.clientWidth, bottom: y + grid.clientHeight,
+    bodyTop: Math.max(y, grid.querySelector('thead')?.getBoundingClientRect().bottom ?? y),
+  };
+}
+
+function isVisibleInGrid(button: HTMLButtonElement, bounds: ReturnType<typeof visibleGridBounds>) {
+  const row = button.closest('tr');
+  const top = row?.closest('thead') ? bounds.top : bounds.bodyTop;
+  const gutter = button.matches(VALUE_TRIGGER) ? row?.cells[0]?.getBoundingClientRect().right : undefined;
+  const left = Math.max(bounds.left, gutter ?? bounds.left);
+  const rect = button.getBoundingClientRect();
+  return rect.bottom > top && rect.top < bounds.bottom && rect.right > left && rect.left < bounds.right;
+}
+
+function moveBetweenValues(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  const row = event.currentTarget.closest('tr');
+  if (!row) return;
+  const stops = Array.from(row.querySelectorAll<HTMLButtonElement>(`${ROW_BUTTON}, ${VALUE_TRIGGER}`));
+  const next = stops[stops.indexOf(event.currentTarget) + (event.key === 'ArrowRight' ? 1 : -1)];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
+type PreviewCellProps = {
   value: string;
   fullValueLabel: string;
   dialog: HTMLDivElement | null;
-}) {
+  viewport: RefObject<HTMLDivElement | null>;
+  selectable: boolean;
+};
+
+function ClippedValue({ value, fullValueLabel, dialog, viewport, selectable, children }: PreviewCellProps & { children: ReactNode }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const restoreFocusIn = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const grid = viewport.current;
+    const trigger = triggerRef.current;
+    if (!open || !grid || !trigger) return;
+    const closeIfHidden = (event: Event) => {
+      if (event.target !== grid || isVisibleInGrid(trigger, visibleGridBounds(grid))) return;
+      restoreFocusIn.current = grid;
+      setOpen(false);
+    };
+    // Capture the scroll before the virtualizer can remove the anchor row.
+    grid.addEventListener('scroll', closeIfHidden, { capture: true, passive: true });
+    return () => grid.removeEventListener('scroll', closeIfHidden, { capture: true });
+  }, [open, viewport]);
+
+  function returnAfterScroll(event: Event) {
+    const grid = restoreFocusIn.current;
+    if (!grid) return;
+    restoreFocusIn.current = null;
+    event.preventDefault();
+    if (!grid.isConnected) return;
+    const bounds = visibleGridBounds(grid);
+    const stop = grid.querySelector<HTMLButtonElement>(`${ROW_BUTTON}[tabindex="0"]`);
+    const target = stop && isVisibleInGrid(stop, bounds) ? stop
+      : Array.from(grid.querySelectorAll<HTMLButtonElement>(ROW_BUTTON)).find(button => isVisibleInGrid(button, bounds));
+    (target ?? grid).focus({ preventScroll: true });
+  }
+
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild>
+      <button ref={triggerRef} type="button" data-preview-value="" tabIndex={selectable ? -1 : undefined}
+        onKeyDown={selectable ? moveBetweenValues : undefined}
+        className="block w-full cursor-pointer text-left hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">
+        {children}
+      </button>
+    </PopoverTrigger>
+    <PopoverContent aria-label={fullValueLabel} align="start" collisionBoundary={dialog} sticky="always" tabIndex={0}
+      onCloseAutoFocus={returnAfterScroll}
+      className="max-h-(--radix-popover-content-available-height) w-96 max-w-(--radix-popover-content-available-width) overflow-auto">
+      <div className="t-mono whitespace-pre-wrap wrap-anywhere">{value}</div>
+    </PopoverContent>
+  </Popover>;
+}
+
+const PreviewCell = memo(function PreviewCell({ value, ...popover }: PreviewCellProps) {
   const textRef = useRef<HTMLSpanElement>(null);
   const clipped = useIsTruncated(textRef);
   const text = <span ref={textRef} className="block overflow-hidden text-ellipsis whitespace-pre">{value}</span>;
   return <td className="t-mono px-2 py-1 align-top">
-    {clipped ? <Popover>
-      <PopoverTrigger asChild>
-        <button type="button" className="block w-full cursor-pointer text-left hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">
-          {text}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent aria-label={fullValueLabel} align="start" collisionBoundary={dialog} sticky="always" tabIndex={0}
-        className="max-h-(--radix-popover-content-available-height) w-96 max-w-(--radix-popover-content-available-width) overflow-auto">
-        <div className="t-mono whitespace-pre-wrap wrap-anywhere">{value}</div>
-      </PopoverContent>
-    </Popover> : text}
+    {clipped ? <ClippedValue value={value} {...popover}>{text}</ClippedValue> : text}
   </td>;
 });
 
@@ -231,6 +305,10 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, revealRow, ha
   }, [hasNext, onNext, rows.count, phase]);
 
   function moveFocus(event: KeyboardEvent<HTMLButtonElement>, index: number, from: number) {
+    if (event.key === 'ArrowRight') {
+      moveBetweenValues(event);
+      return;
+    }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     const next = index + (event.key === 'ArrowDown' ? 1 : -1);
@@ -267,7 +345,8 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, revealRow, ha
             selected ? 'font-semibold text-accent-primary' : 'text-text-muted')}
         >{row}</button> : <span className="t-mono block min-h-6 px-2 py-1 text-text-muted">{row}</span>}
       </th>
-      {cells.map((value, column) => <PreviewCell key={column} value={value} fullValueLabel={fullValueLabel} dialog={dialog} />)}
+      {cells.map((value, column) => <PreviewCell key={column} value={value} fullValueLabel={fullValueLabel} dialog={dialog}
+        viewport={viewport} selectable={!!onPick} />)}
     </tr>;
   }
 
@@ -283,7 +362,7 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, revealRow, ha
   if (totalHeight > end) body.push(spacer(rows.count, totalHeight - end));
 
   return <div
-    ref={viewport} role="region" aria-label={m('rows')} tabIndex={onPick ? undefined : 0}
+    ref={viewport} role="region" aria-label={m('rows')} tabIndex={onPick ? -1 : 0}
     className="@container min-h-0 overflow-auto rounded-md border border-border-subtle [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:outline-focus-ring"
     // eslint-disable-next-line shadcn/no-inline-styles -- native focus scrolling needs the measured sticky band height
     style={{ scrollPaddingTop: pinnedHeight }}
