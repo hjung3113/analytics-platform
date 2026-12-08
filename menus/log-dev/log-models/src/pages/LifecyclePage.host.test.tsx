@@ -922,6 +922,10 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       expect(dialog().textContent).toContain('다른 Round 근거');
       expect(dialog().textContent).not.toContain('Round 재발');
       expect([...dialog().querySelectorAll('button')].filter(node => node.textContent === '원본에서 보기')).toHaveLength(1);
+      // An action is a one-line bordered button, never a bare text link (lead.md §Screen check 6).
+      const openSource = button('원본에서 보기', dialog());
+      expect(openSource.classList.contains('border')).toBe(true);
+      expect(openSource.classList.contains('underline-offset-4')).toBe(false);
       click(button('발생 더 보기', dialog()));
       await waitFor(() => expect(dialog().textContent).toContain('2개 Round 재발'));
       expect(dialog().textContent).toContain('Round 확인 불가');

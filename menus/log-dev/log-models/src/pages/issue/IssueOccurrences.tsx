@@ -21,7 +21,7 @@ function EvidenceLocations({ occurrence, source, hostRoundId }: {
       : issueText.otherRoundEvidence;
     return <li key={`${ref.fileRef}:${ref.line}:${ref.fileSha256}`} className="flex flex-wrap items-center gap-2">
       <span className="break-all font-mono">{ref.fileRef}:{ref.line}</span>
-      {host && file ? <Button variant="link" size="sm" onClick={() => host.open(file.order, ref.line)}>{tx(issueText.openSource)}</Button>
+      {host && file ? <Button variant="outline" size="sm" onClick={() => host.open(file.order, ref.line)}>{tx(issueText.openSource)}</Button>
         : <span className="t-caption">{tx(files.length ? issueText.hashMismatch : unavailable)}</span>}
     </li>;
   })}</ul>;
