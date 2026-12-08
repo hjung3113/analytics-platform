@@ -40,6 +40,12 @@ export type MockEndpoint<P, T> = {
    * permission and data — like an unknown params key, a bad value is a malformed request, not an empty answer.
    */
   validate?: (input: { context: GlobalContext; params: P }) => string | null;
+  /**
+   * A well-formed answer for a request whose seeded answer is empty (`isEmpty`), served in its place only by an adapter created
+   * with `probeSamples: true`. An outcome check compares a forced outcome with this answer; a dev server never opts in, so the
+   * seed stays what a person sees. Same input as `handle`.
+   */
+  probeSample?: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId }) => T;
 };
 
 export const defineMockEndpoint = <P, T>(
@@ -88,7 +94,7 @@ export async function serveEndpoint(
   endpoints: ReadonlyMap<string, AnyMockEndpoint>,
   req: unknown,
   signal?: AbortSignal,
-  opts?: { role?: RoleId; latency?: number; endpointOutcomes?: ReadonlyMap<string, EndpointOutcome> },
+  opts?: { role?: RoleId; latency?: number; endpointOutcomes?: ReadonlyMap<string, EndpointOutcome>; probeSamples?: boolean },
 ): Promise<ApiResponse<unknown>> {
   if (!isPlainObject(req)) return requestError('request must be a plain object');
 
@@ -175,7 +181,11 @@ export async function serveEndpoint(
       isEmpty: endpoint.isEmpty,
       provisionalOf: endpoint.provisional ? data => endpoint.provisional!({ data, params: req.params, context: global }) : undefined,
       responseMetadata: endpoint.responseMetadata,
-      compute: ({ equipment, role }) => endpoint.handle({ equipment, context: global, params: req.params, actor: role }),
+      compute: ({ equipment, role }) => {
+        const input = { equipment, context: global, params: req.params, actor: role };
+        const data = endpoint.handle(input);
+        return opts?.probeSamples && endpoint.probeSample && endpoint.isEmpty?.(data) ? endpoint.probeSample(input) : data;
+      },
     });
   } catch (error) {
     // Cancellation is control flow for callers; malformed applied Context is a request error.

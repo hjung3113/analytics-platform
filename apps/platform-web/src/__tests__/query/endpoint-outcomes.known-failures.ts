@@ -140,6 +140,4 @@ export const knownFailures: readonly KnownFailure[] = [
   ['log-validation-requests', 'logLifecycle.queueStatus', 'forbidden', 'menu-forbidden', 'generic-error'],
   ['log-validation-requests', 'logLifecycle.requests', 'forbidden', 'endpoint', 'generic-error'],
   ['log-validation-requests', 'logLifecycle.requests', 'forbidden', 'menu-forbidden', 'generic-error'],
-  // lane node 3772g
-  ['eqv-onboarding', 'eqv.baselineInventory', 'empty', 'endpoint', 'unchanged'],
 ];

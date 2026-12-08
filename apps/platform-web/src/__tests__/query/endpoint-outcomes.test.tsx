@@ -175,6 +175,8 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
   const adapter = createMockAdapter({
     endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES,
     auditEvents: MOCK_AUDIT_EVENTS, people: MOCK_DIRECTORY, latency: 0, endpointOutcomes,
+    // A read whose seed answers empty compares a forced empty with its declared sample, not with the same empty screen.
+    probeSamples: true,
   });
   const received = new Map<string, Set<string>>();
   const pending = new Set<Promise<unknown>>();

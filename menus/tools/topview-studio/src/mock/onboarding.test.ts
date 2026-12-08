@@ -7,6 +7,7 @@ import {
 } from '../endpoints';
 import { resetOnboardingMock, setSampleWindowImport, topviewOnboardingMockActions, topviewStudioActionsMock, topviewStudioMock, type SampleWindowImportHooks } from './index';
 import { flattenRules } from './onboarding-actions';
+import { onboarding } from './onboarding-store';
 
 /** Mirror the two manifests in '../index.ts' (importing it from `src/mock/**` is lint-banned); change them together. */
 const base = { group: groupId('topviewStudio'), description: { ko: 'd', en: 'd' }, permission: STUDIO_VIEW_PERMISSION, requiresScope: false, context: contextCapabilities(), features: NO_FEATURES };
@@ -70,6 +71,16 @@ describe('onboarding mock reads', () => {
     const read = await data<{ layoutRevision: string | null; publishedAt: string; document: { hash: string } }>('eqv.mappingVersion', { equipmentId: 'eqsynth01', hash });
     expect(Object.keys(read).sort()).toEqual(['document', 'layoutRevision', 'publishedAt']);
     expect(read.document.hash).toBe(hash);
+  });
+
+  it('answers the seeded published Mapping Version with no Baseline (empty); only a probe-sample adapter answers it with the latest active window Inventory', async () => {
+    const { document } = await data<{ document: { bindings: { mappingHash: string }[] } }>('eqv.bindings', { equipmentId: 'eqsynth01' });
+    const mappingHash = document.bindings.at(-1)!.mappingHash;
+    expect(await query('eqv.baselineInventory', { equipmentId: 'eqsynth01', mappingHash })).toMatchObject({ outcome: 'empty', data: null });
+    const probe = createMockAdapter({ endpoints: [...topviewStudioMock], registry: { menus }, permissions, probeSamples: true });
+    const read = (params: Record<string, unknown>) => probe.menuQuery({ endpoint: 'eqv.baselineInventory', context: {}, params });
+    expect(await read({ equipmentId: 'eqsynth01', mappingHash })).toMatchObject({ outcome: 'ok', data: { document: onboarding().inventories.get(G1) } });
+    expect(await read({ equipmentId: 'eqsynth01', mappingHash: `sha256:${'0'.repeat(64)}` })).toMatchObject({ outcome: 'empty', data: null });
   });
 });
 

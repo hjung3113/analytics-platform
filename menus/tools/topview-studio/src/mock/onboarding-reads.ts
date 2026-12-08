@@ -71,6 +71,14 @@ export const onboardingReadsMock: readonly AnyMockEndpoint[] = [
       const found = onboarding().baselines.get(`${params.equipmentId}/${params.mappingHash}`);
       return found ? { document: structuredClone(found) } : null;
     },
+    // The seed's published `eqsynth01` has no stored Baseline (Drift unknown). An outcome check needs a Baseline to compare with:
+    // for a Mapping Version the equipment published, the Inventory of its latest active window, as publishMapping would store it.
+    probeSample: ({ params }) => {
+      if (!onboarding().mappings.get(params.equipmentId)?.has(params.mappingHash)) return null;
+      const latest = [...(onboarding().windows.get(params.equipmentId) ?? [])].filter((w) => w.state === 'active').sort((a, b) => (a.from < b.from ? 1 : -1))[0];
+      const inventory = latest && onboarding().inventories.get(hexOf(latest.hash));
+      return inventory ? { document: structuredClone(inventory) } : null;
+    },
   }),
   defineMockEndpoint(fleetEndpoint, {
     mart: false,
