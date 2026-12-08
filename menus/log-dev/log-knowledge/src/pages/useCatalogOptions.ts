@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useI18n, useMenuFetch, useMenuQuery, type Lang } from '@ap/kernel';
-import type { ColumnFilter } from '@ap/contracts';
+import { useI18n, useMenuFetch, useMenuQuery, type Lang, type QueryState } from '@ap/kernel';
+import type { ColumnFilter, PageResult, Text } from '@ap/contracts';
 import { modelsEndpoint, processesEndpoint, softwareVersionsEndpoint, vendorsEndpoint, type CatalogPageParams, type ModelRow, type ProcessRow, type VendorRow } from '../endpoints';
 import { isAnswered } from '@ap/contracts';
 import { catalogMessages, commonMessages } from '../messages';
@@ -32,8 +32,9 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
   const rememberLinkLabel = useCallback((id: string, label: string) => {
     labels.set(id, label);
   }, [labels]);
-  const reads = [{ label: commonMessages.vendor, enabled: need.vendors, query: vendors }, { label: commonMessages.process, enabled: need.processes, query: processes }, { label: commonMessages.model, enabled: need.models, query: models }];
-  const failures = reads.filter(r => r.enabled && r.query.response && !['ok', 'empty'].includes(r.query.response.outcome));
+  const reads: { label: Text; enabled: boolean; query: QueryState<PageResult<NamedCatalogRow>> }[] = [{ label: commonMessages.vendor, enabled: need.vendors, query: vendors }, { label: commonMessages.process, enabled: need.processes, query: processes }, { label: commonMessages.model, enabled: need.models, query: models }];
+  const notices = reads.filter(r => r.enabled && r.query.response && r.query.response.outcome !== 'ok');
+  const failed = notices.filter(r => r.query.response?.outcome !== 'empty').map(r => r.label.ko);
   const result = useMemo(() => ({
     vendors: toOptions(vendorRows, lang), processes: toOptions(processRows, lang), models: toOptions(modelRows, lang),
     loading: (need.vendors && !vendors.response) || (need.processes && !processes.response) || (need.models && !models.response),
@@ -43,7 +44,7 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
       labels.set(id, { id, name, code, active });
     }
   }, [vendorRows, processRows, modelRows, labels]);
-  return { ...result, labels, rememberLinkLabel, failed: failures.map(r => r.label.ko), failures };
+  return { ...result, labels, rememberLinkLabel, failed, notices };
 }
 
 type Endpoint = typeof vendorsEndpoint | typeof processesEndpoint | typeof modelsEndpoint | typeof softwareVersionsEndpoint;

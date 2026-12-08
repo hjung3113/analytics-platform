@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CatalogPageParams } from '../endpoints';
 import type { EndpointSpec } from '@ap/contracts';
-import type { QueryState } from '@ap/kernel';
 import { useI18n, useMenuQuery, usePlatform } from '@ap/kernel';
 import { ManagementLayout, PageKeyWarning, QueryView, PlatformPage, usePageKeyRules } from '@ap/components';
 import { Button, Tabs, TabsList, TabsTrigger } from '@ap/ui';
@@ -20,11 +19,30 @@ const RULES = [
 ];
 const COUNT_PARAMS = { q: null, page: 0, pageSize: 1, sorting: [] };
 const TOTAL_ENDPOINTS = { vendor: vendorsEndpoint, process: processesEndpoint, model: modelsEndpoint, software: softwareVersionsEndpoint };
-function CatalogTotal({ kind }: { kind: CatalogKind }) {
+function useCatalogTotal(kind: CatalogKind) {
   const spec = TOTAL_ENDPOINTS[kind] as unknown as EndpointSpec<CatalogPageParams, { total: number }>;
-  const query = useMenuQuery(spec, COUNT_PARAMS);
-  const total = query.response && ['ok', 'empty'].includes(query.response.outcome) ? query.response.data?.total : undefined;
-  return total === undefined ? null : <span className="tabular ml-1.5 text-text-muted">{total}</span>;
+  return useMenuQuery(spec, COUNT_PARAMS);
+}
+
+function CatalogTabs({ kind, onChange }: { kind: CatalogKind; onChange: (next: string) => void }) {
+  const { tx } = useI18n();
+  const totals = { vendor: useCatalogTotal('vendor'), process: useCatalogTotal('process'), model: useCatalogTotal('model'), software: useCatalogTotal('software') };
+  return <>
+    <Tabs value={kind} onValueChange={onChange}>
+      <TabsList aria-label={tx(c.tabList)}>
+        {CATALOG_TABS.map(id => {
+          const response = totals[id].response;
+          const total = response?.outcome === 'ok' ? response.data?.total : undefined;
+          return <TabsTrigger key={id} value={id}>{tx(TAB_LABEL_TEXT[id])}{total !== undefined && <span className="tabular ml-1.5 text-text-muted">{total}</span>}</TabsTrigger>;
+        })}
+      </TabsList>
+    </Tabs>
+    {CATALOG_TABS.map(id => {
+      const query = totals[id];
+      return query.response && query.response.outcome !== 'ok' &&
+        <QueryView key={id} query={query} widgetName={tx(TAB_LABEL_TEXT[id])} emptyText={tx(c.noCatalogEntries)} compact>{() => null}</QueryView>;
+    })}
+  </>;
 }
 
 // One number per catalog mount, for the kept-page key (#2380).
@@ -68,12 +86,8 @@ export default function CatalogManagement() {
   }, [rawTab, hasFilter, rawQ, setPage]);
 
   const body = keys.invalid || kind === null ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 *:min-w-0">
-    <Tabs value={kind} onValueChange={next => { if (isCatalogTab(next)) setPage(tabPatch({ tab: next, filter: defaultFilterParams() })); }}>
-      <TabsList aria-label={tx(c.tabList)}>
-        {CATALOG_TABS.map(id => <TabsTrigger key={id} value={id}>{tx(TAB_LABEL_TEXT[id])}<CatalogTotal key={revision} kind={id} /></TabsTrigger>)}
-      </TabsList>
-    </Tabs>
-    {options.failures.map(({ label, query }) => <QueryView key={label.ko} query={query as QueryState<unknown>} widgetName={tx(c.filterOptionsOf(tx(label)))} compact>{() => null}</QueryView>)}
+    <CatalogTabs key={revision} kind={kind} onChange={next => { if (isCatalogTab(next)) setPage(tabPatch({ tab: next, filter: defaultFilterParams() })); }} />
+    {options.notices.map(({ label, query }) => <QueryView key={label.ko} query={query} widgetName={tx(c.filterOptionsOf(tx(label)))} emptyText={tx(c.noFilterOptions)} compact>{() => null}</QueryView>)}
     <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={focus} rowsRef={rowsRef} options={options} labels={options.labels} rememberLinkLabel={options.rememberLinkLabel} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
   </div>;
   return <PlatformPage description={tx(c.description)}
