@@ -475,3 +475,26 @@ describe('people names and the assignee picker (3763i)', () => {
     expect(cells('이름 없는 담당')).toContain('사용자 dddddddd');
   });
 });
+
+describe('a typed state change is not dropped silently (rq11b Q45)', () => {
+  it.each(['취소', 'Escape'] as const)('%s asks before discarding the chosen move and its reason; «계속 작성» keeps them, «버리기» closes', async how => {
+    mount();
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    type(field('결정 사유'), '버리지 말아야 할 사유');
+    const leave = () => how === '취소'
+      ? click(button('취소', find('form', properties())))
+      : act(() => { field('결정 사유').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    leave();
+    await waitFor(() => expect(document.body.textContent).toContain('작성 중인 상태 변경을 버릴까요?'));
+    click(button('계속 작성'));
+    await waitFor(() => expect(document.body.textContent).not.toContain('작성 중인 상태 변경을 버릴까요?'));
+    expect(field('결정 사유').value).toBe('버리지 말아야 할 사유');
+
+    leave();
+    await waitFor(() => expect(button('버리기')).toBeTruthy());
+    click(button('버리기'));
+    await waitFor(() => expect(properties().querySelector('form')).toBeNull());
+  });
+});

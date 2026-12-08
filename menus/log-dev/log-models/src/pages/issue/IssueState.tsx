@@ -257,6 +257,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
 
   return <div ref={root}>
     <StatusChangeControl key={issue.id} current={{ label: hidden ? '' : tx(ISSUE_STATE_TEXT[issue.state]), tone: STATE_TONE }}
-      targets={targets} onSubmit={submit} messages={{ conflict: tx(issueText.stateConflict) }} />
+      // A typed state change is not lost by accident: 취소, Escape or the trigger asks first, as on the knowledge Item (rq11b Q45).
+      targets={targets} onSubmit={submit} messages={{ conflict: tx(issueText.stateConflict) }} confirmDiscard />
   </div>;
 }
