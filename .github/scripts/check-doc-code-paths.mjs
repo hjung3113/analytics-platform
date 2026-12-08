@@ -79,7 +79,8 @@ export function findMissing(documents, exists) {
 
 export const REVIEW_SECTION_MAX_LINES = 25;
 export const RULE_ID = /[A-Z][A-Z0-9]*-\d{2,}/;
-const RULE_CANDIDATE = /^- \*\*[^*\s]*-\d[^*\s]*\*\*/;
+// A rule-shaped start: a bold token with a dash and a digit. The closing `**` is not required, so a half-written rule still fails.
+const RULE_CANDIDATE = /^- \*\*[^*\s]*-\d/;
 const RULE = new RegExp(`^- \\*\\*(${RULE_ID.source})\\*\\* · \`([^\`]+)\` · (.+?) · check: \`([^\`]+)\`\\s*$`);
 
 /** Broken `## Invariants` rules in folder guides (`AGENTS.md`): format, duplicate IDs, missing paths, section length. */
@@ -237,6 +238,8 @@ function selfTest() {
   assert(missedIds.length === 0, `malformed rule IDs were skipped: ${missedIds.join(', ')}`);
   assert(ruleIdProblems.every(({ problem }) => problem.includes('[A-Z][A-Z0-9]*-\\d{2,}')), 'malformed rule IDs report the allowed grammar');
   assert(ruleIdProblems.length === malformedIds.length, 'a valid rule and a bold free-text bullet pass');
+  const unclosed = findRuleProblems([{ file: 'menus/spec/AGENTS.md', text: ['## Invariants', '- **MSP3-01 · `packages/sdk/a.ts` · an invariant · check: `pnpm test`'].join('\n') }], (target) => rulesPresent.has(target));
+  assert(unclosed.length === 1 && unclosed[0].line === 2 && unclosed[0].problem.startsWith('broken rule line'), 'a rule ID without its closing ** fails');
   const collectedIds = guideRules([ruleIdGuide]).map(({ id }) => id);
   assert(collectedIds.length === 1 && collectedIds[0] === 'MSP2-01', 'rule collection includes only the valid rule');
   const long = ['## Invariants', ...Array.from({ length: REVIEW_SECTION_MAX_LINES + 1 }, (_, i) => `line ${i}`)].join('\n');
