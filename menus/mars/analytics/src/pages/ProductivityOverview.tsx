@@ -373,7 +373,7 @@ export default function ProductivityOverview(_: PageProps) {
                     </TableRow></TableHeader>
                     <TableBody>
                       {sorted.map(r => <TableRow key={r.key}>
-                        <TableCell><span className="t-mono">{r.key}</span></TableCell>
+                        <TableCell><span className="t-mono whitespace-nowrap">{r.key}</span></TableCell>
                         <TableCell align="end">{n1(r.occupiedHours)} h</TableCell>
                         <TableCell align="end">{n1(r.observableHours)} h</TableCell>
                         <TableCell align="end">{pct(r) === null ? m('productivityTableUnknown') : `${n1(pct(r)!)}%`}</TableCell>

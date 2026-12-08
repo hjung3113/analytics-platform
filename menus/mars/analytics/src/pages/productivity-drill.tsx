@@ -55,7 +55,7 @@ function StgroupTable({ ko, rows, onEnter, n1, ni }: { ko: boolean; rows: DrillS
     <Th align="end">{m('productivityDrillJobs')}</Th>
     <Th><span className="sr-only">{m('productivityDrillEnter2')}</span></Th>
   </>, rows.map(row => <TableRow key={row.stgroup}>
-    <TableCell><span className="t-mono">{row.stgroup}</span></TableCell>
+    <TableCell><span className="t-mono whitespace-nowrap">{row.stgroup}</span></TableCell>
     <TableCell align="end">{ni(row.equipmentCount)}</TableCell>
     <TableCell align="end">{pctHint(ko, row.occupancyPct, n1)}</TableCell>
     <TableCell align="end">{ni(row.jobs)}</TableCell>
@@ -80,7 +80,7 @@ function EquipmentTable({ ko, rows, current, onEnter, n1, ni }: {
           drawn out of the text flow so the current row's ID keeps its column alignment. */}
       <TableCell className="relative">
         {isCurrent && <span aria-hidden className="absolute left-0 inset-y-1 w-0.5 rounded-full bg-accent-primary" />}
-        <span className={cn('t-mono', isCurrent && 'font-medium')}>{row.equipmentId}</span>
+        <span className={cn('t-mono whitespace-nowrap', isCurrent && 'font-medium')}>{row.equipmentId}</span>
       </TableCell>
       <TableCell align="end">{pctHint(ko, row.occupancyPct, n1)}</TableCell>
       <TableCell align="end">{ni(row.jobs)}</TableCell>
