@@ -23,6 +23,16 @@ export const itemCommentDocuments = [
     saved: { body: limitText, bodyRichContent: rich(limitText) },
   },
   {
+    name: 'control characters of an ANSI-coloured log line',
+    input: rich('\u001b[31mFAIL\u001b[0m step 3'),
+    saved: { body: '[31mFAIL[0m step 3', bodyRichContent: rich('[31mFAIL[0m step 3') },
+  },
+  {
+    name: 'NUL inside the text',
+    input: rich('Evi\u0000dence'),
+    error: { path: ['bodyRichContent'], code: 'malformed' },
+  },
+  {
     name: '4001 Unicode code points',
     input: rich(limitText + 'x'),
     error: { path: ['body'], code: 'too_long' },

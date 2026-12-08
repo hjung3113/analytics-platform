@@ -144,7 +144,9 @@ An archived Item returns `outcome: invalid` with `id: archived`.
 Visibility is checked again on replay. A replay whose Item became hidden returns `not_found` without the previous response.
 
 The `comment` rich-content surface validates the document. Its plain-text projection is stored verbatim and must contain
-1–4,000 Unicode code points. A correction appends a row whose optional `correctsCommentId` points to the same actor's comment
+1–4,000 Unicode code points. The server's secret rule (`lib/rich-content/comment-secret.ts`, the same as
+`validationIssueComment`) refuses a match in the plain text before or after control characters are dropped
+(`body: secret_detected`) or in any string of the stored document (`bodyRichContent: secret_detected`). A correction appends a row whose optional `correctsCommentId` points to the same actor's comment
 on the same Item. A missing or ineligible target produces `correctsCommentId: not_found`.
 
 `knowledge.item_comment` uses `clock_timestamp()` for creation time and gives the runtime role SELECT and INSERT.

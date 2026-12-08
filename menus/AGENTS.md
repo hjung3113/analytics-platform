@@ -4,7 +4,7 @@ Holds only business-system menu Consumer packages: `menus/<system>/<group>/` (tw
 
 ## Invariants
 
-- **MNU-01** · `menus/log-dev/log-knowledge/src/mock/itemActivity.ts` · Item comment mocks and server actions return the same normalized document, plain text and field errors for the same document input · check: `pnpm --filter @ap/menu-log-knowledge exec vitest run src/mock/itemActions.test.ts && pnpm --filter @ap/platform-api test:integration src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts`
+- **MNU-01** · `menus/log-dev/log-knowledge/src/mock/itemActivity.ts` · Item comment mocks and server actions return the same normalized document, plain text and field errors for the same document input; the server's secret rule (`secret_detected`) is server-only and tested there · check: `pnpm --filter @ap/menu-log-knowledge exec vitest run src/mock/itemActions.test.ts && pnpm --filter @ap/platform-api test:integration src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts`
 
 ## Rules
 

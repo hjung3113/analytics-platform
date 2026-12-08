@@ -1,5 +1,5 @@
 {
-  "total": 44,
+  "total": 43,
   "pairs": [
     "apps/platform-api/src/modules/dashboard/area-report.ts -> permissions/read-utility",
     "apps/platform-api/src/modules/dashboard/jobs/index.ts -> surveys/recovery-presentation",
@@ -21,7 +21,6 @@
     "apps/platform-api/src/modules/log-knowledge/import-routes.ts -> platform-port/transport",
     "apps/platform-api/src/modules/log-lifecycle/worker-routes.ts -> api-tokens/gate",
     "apps/platform-api/src/modules/log-lifecycle/worker-routes.ts -> api-tokens/request-state",
-    "apps/platform-api/src/modules/log-rules/domain/secret-patterns.ts -> api-tokens/token-format",
     "apps/platform-api/src/modules/log-rules/report-route.ts -> api-tokens/gate",
     "apps/platform-api/src/modules/managed-systems/managed-system-service.ts -> analytics-areas/analytics-area-service",
     "apps/platform-api/src/modules/menu-dispatch/routes.ts -> api-tokens/gate",

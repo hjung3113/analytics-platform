@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 
 import { z } from 'zod';
 
+import { cleanText } from '../../../lib/secret-text.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { RULE_RESULTS, type RuleResultValue } from './verdict.js';
 
@@ -49,33 +50,10 @@ export interface ParsedResult {
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
-// Refused anywhere in a text field: the platform is the last line of defence, masking is the worker's job.
-const SECRET_PATTERNS: readonly RegExp[] = [
-  /\bap_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}/,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bgh[pousr]_[A-Za-z0-9]{30,}/,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
-  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/i,
-  /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*[:=]\s*\S{6,}/i,
-];
-export const looksSecret = (text: string): boolean => SECRET_PATTERNS.some((p) => p.test(text));
-
-// eslint-disable-next-line no-control-regex -- the point of the check: strip C0 / DEL / C1 controls
-const CONTROL_ANY = /[\u0000-\u001f\u007f-\u009f]/g;
+// Secrets are refused anywhere in a text field (`lib/secret-text.ts`): the platform is the last line of defence, masking
+// is the worker's job.
 // eslint-disable-next-line no-control-regex -- excerpts keep tab and line feed
 const CONTROL_KEEP_WS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
-export const oneLine = (s: string): string => s.replace(CONTROL_ANY, '').trim();
-/**
- * Worker text with control characters removed by `clean` (one line by default), and whether it holds a secret as sent or
- * as cleaned: removing a control character can split a pattern (`Bearer\r<token>` matches only as sent) or join one
- * (`ap_…\u0000…` only after).
- */
-export function cleanText(raw: string, clean: (s: string) => string = oneLine): { text: string; secret: boolean } {
-  const text = clean(raw);
-  return { text, secret: looksSecret(raw) || looksSecret(text) };
-}
 const multiLine = (s: string): string => s.replace(CONTROL_KEEP_WS, '');
 const chars = (s: string): number => [...s].length;
 

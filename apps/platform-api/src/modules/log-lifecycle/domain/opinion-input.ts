@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
-import { cleanText, oneLine } from './result-payload.js';
+import { cleanText, oneLine } from '../../../lib/secret-text.js';
 
 export const OPINION_NOTE_MAX = 1000;
 export const OPINION_TEXT_MAX = 200;

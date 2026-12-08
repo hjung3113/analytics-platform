@@ -177,6 +177,22 @@ describe.skipIf(!runIntegration)('knowledge Item comments and activity', () => {
     }
   });
 
+  // Server-only (the mock has no secret rule): the same refusal as a validation issue comment on the `comment` surface.
+  it.each([
+    ['a token in the text', rich('Bearer abcdefghijklmnopqrstuvwxyz123456'), 'body'],
+    ['a token joined by a carriage return the normalizer drops', rich('Bearer\rabcdefghijklmnopqrstuvwxyz123456'), 'body'],
+    ['a token in a link href', {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Reference', marks: [{ type: 'link', attrs: { href: 'https://example.test/?api_key=synthetic123456' } }] }] }],
+    }, 'bodyRichContent'],
+  ])('refuses %s and stores nothing', async (_name, input, field) => {
+    const id = await seedItem();
+    const answer = await act(reader, 'itemComment', { id, bodyRichContent: input });
+    expect(answer).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: [field], code: 'secret_detected' }] });
+    const { rows } = await runtime.pool.query('select count(*)::int as n from knowledge.item_comment where item_id = $1', [id]);
+    expect(rows[0].n).toBe(0);
+  });
+
   it('refuses 4001 plain characters', async () => {
     const id = await seedItem();
     const answer = await act(reader, 'itemComment', { id, bodyRichContent: rich('x'.repeat(4001)) });
