@@ -240,6 +240,25 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(rationale().value).toBe('쓰다 만 사유');
   });
 
+  it('a typed rationale asks before 취소 discards it; «계속 작성» keeps it', async () => {
+    mount();
+    await loaded();
+    openVerification('검증됨');
+    const typed = rationale();
+    fireEvent.change(typed, { target: { value: '쓰다 만 사유' } });
+    const cancel = within(controlOf('검증 상태 변경')).getByRole('button', { name: '취소' });
+    fireEvent.click(cancel);
+    expect(await screen.findByRole('alertdialog', { name: '작성 중인 상태 변경을 버릴까요?' })).toBeTruthy();
+    expect(typed.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(rationale().value).toBe('쓰다 만 사유');
+    fireEvent.click(cancel);
+    fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(trigger('검증 상태 변경').getAttribute('aria-expanded')).toBe('false'));
+    expect(writes).toHaveLength(0);
+  });
+
   it('disables both controls with the reason while an older Revision is shown', async () => {
     mount(ITEM, '&rev=1');
     expect(await screen.findByText(/이전 리비전 r1을 보고 있습니다/, {}, slow)).toBeTruthy();

@@ -1,5 +1,5 @@
 import { catalogMessages, itemBadgeMessages, itemMessages } from '../../messages';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useI18n, useMenuAction, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { StatusChangeControl, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { FormField, Textarea } from '@ap/ui';
@@ -31,7 +31,7 @@ function AssessFields({ api, refusal }: { api: StatusChangeFields; refusal: stri
 /**
  * 판단 변경 of one axis (#1197 s3b, #3808): the states other than the current one, each with the rationale field, written with the shown
  * Item version. `reloading`: the shown version is not confirmed current (re-read pending or failed), so a send answers `conflict` unwritten.
- * `autoOpen` opens the control once (the old `drawer=assess` link).
+ * `autoOpen` opens the control at mount (the old `drawer=assess` link); closing a typed draft asks first.
  */
 export function AssessControl({ axis, item, disabledReason, reloading, onConflict, autoOpen = false }: {
   axis: AssessmentDimension; item: ItemDetail['item']; disabledReason: string | undefined; reloading: boolean; onConflict: () => void; autoOpen?: boolean;
@@ -39,13 +39,8 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
   const { lang, tx } = useI18n();
   const { toast } = usePlatform();
   const assess = useMenuAction(itemAssess);
-  const root = useRef<HTMLDivElement>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const renderFields = (api: StatusChangeFields) => <AssessFields api={api} refusal={refusal} />;
-  // The SDK control has no open prop; its trigger is the one closed disclosure button inside it.
-  useEffect(() => {
-    if (autoOpen) root.current?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click();
-  }, [autoOpen]);
   const current = axis === 'verification' ? item.verificationState : item.processingState;
   const targets: StatusChangeTarget[] = STATES[axis].filter(state => state !== current)
     .map(state => ({ id: state, label: stateLabel(axis, state, lang), tone: TONE[axis][state] ?? 'neutral', reason: 'forbidden', renderFields }));
@@ -78,8 +73,7 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
     }
   }
 
-  return <div ref={root}>
-    <StatusChangeControl current={{ label: `${tx(itemBadgeMessages.axis[axis])} · ${stateLabel(axis, current, lang)}`, tone: TONE[axis][current] ?? 'neutral' }}
-      triggerLabel={tx(TRIGGER[axis])} targets={targets} onSubmit={submit} disabled={disabledReason !== undefined} disabledReason={disabledReason} />
-  </div>;
+  return <StatusChangeControl current={{ label: `${tx(itemBadgeMessages.axis[axis])} · ${stateLabel(axis, current, lang)}`, tone: TONE[axis][current] ?? 'neutral' }}
+    triggerLabel={tx(TRIGGER[axis])} targets={targets} onSubmit={submit} disabled={disabledReason !== undefined} disabledReason={disabledReason}
+    defaultOpen={autoOpen} confirmDiscard />;
 }
