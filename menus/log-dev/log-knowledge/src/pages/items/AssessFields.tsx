@@ -12,6 +12,12 @@ const STATES: Record<AssessmentDimension, readonly string[]> = { verification: V
 const TRIGGER = { verification: itemMessages.changeVerification, processing: itemMessages.changeProcessing } as const;
 const KNOWN = ['dimension', 'newState', 'rationale'] as const;
 const RATIONALE = 'rationale';
+/**
+ * Why a send came back unwritten as the control's `conflict` notice (its only unwritten answer): `changed` is the server's refusal for a
+ * newer version, `waiting` the menu's own gate while the shown version is not confirmed current. The menu words each; neither asks for a refresh.
+ */
+type Unwritten = 'changed' | 'waiting';
+const UNWRITTEN_TEXT = { changed: itemMessages.assessConflict, waiting: itemMessages.assessWaitLatest } as const;
 
 /**
  * The rationale of one assessment choice: required, at most `ITEM_LIMITS.rationale` code points; typed text holds the address.
@@ -30,7 +36,7 @@ function AssessFields({ api, refusal }: { api: StatusChangeFields; refusal: stri
 
 /**
  * 판단 변경 of one axis (#1197 s3b, #3808): the states other than the current one, each with the rationale field, written with the shown
- * Item version. `reloading`: the shown version is not confirmed current (re-read pending or failed), so a send answers `conflict` unwritten.
+ * Item version. `reloading`: the shown version is not confirmed current (re-read pending or failed), so a send waits unwritten.
  * `autoOpen` opens the control at mount (the old `drawer=assess` link); closing a typed draft asks first.
  */
 export function AssessControl({ axis, item, disabledReason, reloading, onConflict, autoOpen = false }: {
@@ -40,6 +46,7 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
   const { toast } = usePlatform();
   const assess = useMenuAction(itemAssess);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [unwritten, setUnwritten] = useState<Unwritten>('changed');
   const renderFields = (api: StatusChangeFields) => <AssessFields api={api} refusal={refusal} />;
   const current = axis === 'verification' ? item.verificationState : item.processingState;
   const targets: StatusChangeTarget[] = STATES[axis].filter(state => state !== current)
@@ -52,13 +59,17 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
       setRefusal(local);
       return { fieldErrors: { [RATIONALE]: itemErrorText(local, lang) } };
     }
-    if (reloading) return 'conflict';
+    if (reloading) {
+      setUnwritten('waiting');
+      return 'conflict';
+    }
     const result = await assess.run({ id: item.id, dimension: axis, newState, rationale }, { expectedVersion: item.version });
     switch (result.outcome) {
       case 'ok':
         toast(tx(itemMessages.assessmentChanged));
         return 'ok';
       case 'conflict':
+        setUnwritten('changed');
         onConflict();
         return 'conflict';
       case 'invalid': {
@@ -75,5 +86,5 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
 
   return <StatusChangeControl current={{ label: `${tx(itemBadgeMessages.axis[axis])} · ${stateLabel(axis, current, lang)}`, tone: TONE[axis][current] ?? 'neutral' }}
     triggerLabel={tx(TRIGGER[axis])} targets={targets} onSubmit={submit} disabled={disabledReason !== undefined} disabledReason={disabledReason}
-    defaultOpen={autoOpen} confirmDiscard />;
+    messages={{ conflict: tx(UNWRITTEN_TEXT[unwritten]) }} defaultOpen={autoOpen} confirmDiscard />;
 }

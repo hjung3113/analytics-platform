@@ -48,9 +48,14 @@ const declared = (node: ReactNode) => node !== undefined && node !== null && nod
 /**
  * Body, properties and activity of one detail. DOM and keyboard order stay body → properties → activity at every width; from 60rem of the
  * `detail-panel` container the properties take an 18rem right track that sticks and scrolls on its own, without reparenting or a second copy.
+ * The page scrolls the left track under its sticky head; the properties cap is what the user sees of the page's scroll container below that chrome.
  */
 export function DetailRegions({ regions }: DetailRegionsProps) {
-  return <PageRegions regions={regions} />;
+  const root = useRef<HTMLDivElement>(null);
+  const visible = useVisibleAreaHeight(root, declared(regions.properties));
+  return <div ref={root} className="@container/detail-panel">
+    <RegionGrid regions={regions} classes={REGION_CLASSES.page} propertiesHeight={visible} />
+  </div>;
 }
 
 /**
@@ -70,15 +75,6 @@ export function DrawerRegions({ regions }: { regions: DetailDrawerRegions }) {
     </div>
     </div>
   </>;
-}
-
-/** The page scrolls the left track under its sticky head; the properties cap is what the user sees of the page's scroll container below that chrome. */
-function PageRegions({ regions }: { regions: Omit<DetailDrawerRegions, 'navigation'> }) {
-  const root = useRef<HTMLDivElement>(null);
-  const visible = useVisibleAreaHeight(root, declared(regions.properties));
-  return <div ref={root} className="@container/detail-panel">
-    <RegionGrid regions={regions} classes={REGION_CLASSES.page} propertiesHeight={visible} />
-  </div>;
 }
 
 /** `propertiesHeight`: the page form's measured cap for the sticky properties column; the drawer caps it in CSS (100cqh). */

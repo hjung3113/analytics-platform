@@ -9,7 +9,7 @@ import { CATALOG_MANAGE_PERMISSION, type AssessmentDimension, type ItemActivityE
 import ModelProfile from '../models/ModelProfile';
 import ItemDetail from './ItemDetail';
 import ItemList from './ItemList';
-import { knowledgeRegistry, treeWith } from '../test-support';
+import { activityEntries, detailSection, findDetailSection, knowledgeRegistry, treeWith } from '../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage', 'knowledge:item-publish'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
 const user = { id: 'admin', name: 'admin', title: { ko: '관리자', en: 'Admin' } };
@@ -205,9 +205,6 @@ const pick = async (comboboxIndex: number, name: string | RegExp) => {
 
 const DRAWER_TITLES = ['기술 Item 수정', '판단 변경', '관련 Item으로 신규 작성'];
 const WRITE_ACTIONS = /^(보관|보관 해제|판단 변경|관련 Item으로 신규 작성|새 리비전|검증 상태 변경|처리 상태 변경)$/;
-/** A value of the properties list by its label (#3808: the 연결 Item and 리비전 sections became rows of the SDK label–value list). */
-const property = (label: string) => screen.getAllByRole('term').find(term => term.textContent === label)!.nextElementSibling as HTMLElement;
-const findProperty = (label: string) => waitFor(() => property(label), slow);
 /** The 검증 상태 control of the properties column (#3808: the inline state-change control replaced the assessment drawer). */
 const control = () => screen.getByRole('group', { name: '검증 상태 변경' });
 const findControl = () => waitFor(() => control(), slow);
@@ -217,7 +214,6 @@ const choose = (target = '검증됨') => fireEvent.click(within(control()).getBy
 const sendAssess = (target = '검증됨') => fireEvent.click(within(control()).getByRole('button', { name: target }));
 const openAssess = async (target = '검증됨') => { fireEvent.click(await screen.findByRole('button', { name: '검증 상태 변경' }, slow)); choose(target); };
 const settled = () => waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull(), slow);
-const activityEntries = () => within(document.querySelector<HTMLElement>('[data-detail-region="activity"]')!).getAllByRole('listitem');
 
 describe('write controls follow the publish right', () => {
   it('a viewer sees no write affordance on the list, the detail (header, ⋯ menu, drawer URLs) or the profile', async () => {
@@ -472,7 +468,7 @@ describe('Item 상세 수정 (revise)', () => {
     expect(input()).toMatchObject({ id: ITEM(1), title: '챔버 압력 로그 지연 (3차)', changeNote: '재현 조건 추가' });
     await waitFor(() => expect(url().get('drawer')).toBeNull(), slow);
     expect(await screen.findByRole('heading', { level: 1, name: '챔버 압력 로그 지연 (3차)' }, slow)).toBeTruthy();
-    const list = within(property('리비전'));
+    const list = within(detailSection('리비전'));
     expect(list.getAllByRole('button').map(b => b.textContent)).toEqual([expect.stringContaining('r3'), expect.stringContaining('r2'), expect.stringContaining('r1')]);
   });
 
@@ -495,7 +491,7 @@ describe('Item 상세 수정 (revise)', () => {
     await waitFor(() => expect(writes).toHaveLength(1), slow);
     expect(lastWrite()?.expectedVersion).toBe('1');
     await waitFor(() => { expect(url().get('rev')).toBeNull(); expect(url().get('drawer')).toBeNull(); }, slow);
-    const list = within(await findProperty('리비전'));
+    const list = within(await findDetailSection('리비전'));
     expect(await list.findByRole('button', { name: /r1/ }, slow)).toBeTruthy();
     expect(list.getByRole('button', { name: /r3/ })).toBeTruthy();
   });
@@ -567,7 +563,9 @@ describe('판단 변경 (assess)', () => {
 
 describe('assessment conflict reload (#2109)', () => {
   const rationale = '충돌 뒤에도 남겨야 할 사유';
-  const conflictText = '다른 사람이 먼저 상태를 바꿨습니다. 새로 고친 뒤 다시 시도하세요.';
+  // The menu's own wording (#3808 C2): the detail is already read again, so neither text asks for a page refresh.
+  const conflictText = '이 Item이 그 사이 바뀌어 보내지 않았습니다. 다시 불러온 최신 상태를 확인한 뒤 다시 보내 주세요.';
+  const waitText = '최신 상태를 아직 불러오지 못해 보내지 않았습니다. 불러온 뒤 다시 보내 주세요.';
   const failedText = '데이터를 불러오지 못했습니다';
   let reloadFails = false;
   /** A conflict on the first send; `beforeSend` shapes the automatic re-read the conflict starts. */
@@ -597,7 +595,7 @@ describe('assessment conflict reload (#2109)', () => {
       sendAssess();
       await rtlAct(async () => {});
       expect(writes).toHaveLength(1);
-      expect(within(control()).getByText(conflictText)).toBeTruthy();
+      expect(within(control()).getByText(waitText)).toBeTruthy();
     } finally { await rtlAct(async () => { release(); }); }
     await settled();
     expect(reason().value).toBe(rationale);
@@ -632,7 +630,7 @@ describe('assessment conflict reload (#2109)', () => {
     await conflict(advance);
     await settled();
     // No input is edited after the re-read; another Revision is a move of the address.
-    fireEvent.click(within(property('리비전')).getByRole('button', { name: /r1/ }));
+    fireEvent.click(within(detailSection('리비전')).getByRole('button', { name: /r1/ }));
     await rtlAct(async () => {});
     expect(url().get('rev')).toBeNull();
     expect(reason().value).toBe(rationale);
@@ -653,7 +651,7 @@ describe('assessment conflict reload (#2109)', () => {
   it('keeps the detail and dirty rationale when another revision is requested during a conflict reload', async () => {
     let release = () => {};
     await conflict(() => { holdDetail = new Promise<void>(resolve => { release = resolve; }); advance(); });
-    fireEvent.click(within(property('리비전')).getByRole('button', { name: /r1/ }));
+    fireEvent.click(within(detailSection('리비전')).getByRole('button', { name: /r1/ }));
     expect(url().get('rev')).toBeNull();
     await rtlAct(async () => { release(); });
     await settled();
@@ -665,7 +663,6 @@ describe('assessment conflict reload (#2109)', () => {
     await conflict(() => { reloadFails = true; });
     await screen.findByText(failedText, {}, slow);
     expect(screen.queryByRole('button', { name: '수정' })).toBeNull();
-    expect((screen.getByRole('button', { name: '새 리비전' }) as HTMLButtonElement).disabled).toBe(true);
     rtlAct(() => {
       window.history.pushState(null, '', `${window.location.pathname}?v=1&drawer=revise`);
       window.dispatchEvent(new PopStateEvent('popstate'));
@@ -679,7 +676,7 @@ describe('assessment conflict reload (#2109)', () => {
     mountDetail(ITEM(1));
     await openAssess();
     typeReason(rationale);
-    fireEvent.click(within(await findProperty('리비전')).getByRole('button', { name: /r1/ }));
+    fireEvent.click(within(await findDetailSection('리비전')).getByRole('button', { name: /r1/ }));
     await rtlAct(async () => {});
     expect(url().get('rev')).toBeNull();
     expect(screen.queryByText(/이전 리비전 r1을 보고 있습니다/)).toBeNull();
@@ -713,7 +710,7 @@ describe('관련 Item으로 신규 작성 (derive)', () => {
     expect(screen.getAllByText(/미확인/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/열림/).length).toBeGreaterThan(0);
     expect(screen.getByText('등록된 근거 없음')).toBeTruthy();
-    const source = within(property('연결 Item'));
+    const source = within(detailSection('연결 Item'));
     expect(source.getByText(/파생 원본/)).toBeTruthy();
     expect(source.getByRole('link', { name: 'KI-1' }).getAttribute('href')).toContain(ITEM(1));
   });
@@ -856,7 +853,7 @@ describe('closing a drawer with unsaved input asks first', () => {
     mountDetail(ITEM(1));
     await openAssess();
     typeReason('쓰다 만 사유');
-    fireEvent.click(within(await findProperty('리비전')).getByRole('button', { name: /r1/ }));
+    fireEvent.click(within(await findDetailSection('리비전')).getByRole('button', { name: /r1/ }));
     await rtlAct(async () => {});
     expect(url().get('rev')).toBeNull();
     expect(reason().value).toBe('쓰다 만 사유');
@@ -983,7 +980,7 @@ describe('쓰기는 불러온 리비전 기준으로만 (#1365 F5)', () => {
 
   it('while another revision loads the previous one is shown: every write control is disabled with a reason, and they work again once it arrives', async () => {
     mountDetail(ITEM(1));
-    const list = await findProperty('리비전');
+    const list = await findDetailSection('리비전');
     const release = hold();
     fireEvent.click(within(list).getByRole('button', { name: /r1/ }));
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('rev')).toBe('1'));
@@ -991,7 +988,7 @@ describe('쓰기는 불러온 리비전 기준으로만 (#1365 F5)', () => {
     expect(screen.queryByRole('button', { name: /검증 상태 변경|처리 상태 변경/ })).toBeNull();
     expect(screen.getAllByText(/선택한 리비전을 불러오는 중/)).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-    for (const name of ['새 리비전', '관련 Item으로 신규 작성', '수정']) {
+    for (const name of ['관련 Item으로 신규 작성', '수정']) {
       const button = screen.getByRole('button', { name }) as HTMLButtonElement;
       expect(button.disabled).toBe(true);
       expect(button.title).toContain('불러오는 중');

@@ -103,9 +103,13 @@ function useSendErrorText() {
 
 type Retry = () => Promise<ActionResult<ItemCommentResult>>;
 
+/** Retry answers that still leave the first send unconfirmed: the same request may not have reached the server (an `error` or a rejected retry). */
+const STILL_UNCONFIRMED: readonly string[] = ['unknown', 'error'];
+
 /**
- * Comment composer of one Item. An unconfirmed send (`unknown`) locks the draft until the same request is sent again, so a retry never
- * posts the comment twice; a definite answer is announced by the SDK composer's own alert.
+ * Comment composer of one Item. An unconfirmed send (`unknown`) locks the draft until the same request is sent again and answered for
+ * certain, so the draft never goes out under a new key and a comment is never posted twice (as log-models `IssueComposer`); a definite
+ * answer to the first send is announced by the SDK composer's own alert.
  */
 function ItemComposer({ itemId }: { itemId: string }) {
   const { tx } = useI18n();
@@ -129,11 +133,13 @@ function ItemComposer({ itemId }: { itemId: string }) {
     return { error: sendError(result) };
   }
   async function retry(pending: { retry: Retry }) {
+    // A rejected retry (released screen, changed session generation) is no answer: the first send stays unconfirmed.
     const result = await pending.retry().catch(() => null);
     if (result?.outcome === 'ok') { setUncertain(null); setGeneration(n => n + 1); posted(); return; }
-    if (result?.outcome === 'unknown') return;
+    // Still unconfirmed: the lock reason keeps saying so and the retry stays offered.
+    if (result === null || STILL_UNCONFIRMED.includes(result.outcome)) return;
     setUncertain(null);
-    setRetryError(result ? sendError(result) : tx(itemMessages.commentError));
+    setRetryError(sendError(result));
   }
 
   return <div className="grid gap-2">

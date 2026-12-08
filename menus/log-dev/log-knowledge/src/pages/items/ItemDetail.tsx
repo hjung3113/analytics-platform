@@ -8,9 +8,10 @@ import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
 import { itemWriteDraftKey, ItemWriteDrawer, useItemWriteDraft, type ItemWriteTarget } from './ItemWriteDrawer';
-import { EvidenceList, ItemBodyBlocks, Section } from './ItemDetailParts';
+import { EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
 import { ItemActivity } from './ItemActivity';
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
+import { SubjectChips } from './ItemSubjects';
 import { isRevisionParam, itemNoLabel, revisionOf, shortActor } from './itemModel';
 
 /** `assess` is the former assessment drawer's linkable value (#3808): it opens the 검증 상태 control and leaves the address. */
@@ -41,7 +42,10 @@ function Header({ detail, viewing }: { detail: ItemDetailData; viewing: number }
   </header>;
 }
 
-/** The body region: the viewed Revision's blocks and its evidence. Owner, type and the state axes live in the properties column. */
+/**
+ * The body region: the viewed Revision's blocks, its evidence, then the Item's lists (subjects, links, Revisions; picking one sets `?rev=`).
+ * The single values (owner, type, the state axes) live in the properties column.
+ */
 function Body({ detail }: { detail: ItemDetailData }) {
   const { tx } = useI18n();
   const { setPage } = usePlatform();
@@ -57,6 +61,12 @@ function Body({ detail }: { detail: ItemDetailData }) {
     </div>}
     <ItemBodyBlocks revision={revision} />
     <Section title={tx(commonMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
+    <Section title={tx(itemMessages.target)} count={detail.subjects.length}><SubjectChips subjects={detail.subjects} /></Section>
+    <Section title={tx(itemMessages.linkedItems)} count={detail.links.length}><LinkList links={detail.links} /></Section>
+    <Section title={tx(itemMessages.revision)} count={detail.revisions.length}>
+      <RevisionList revisions={detail.revisions} latest={item.latestRevisionNo} viewing={viewing}
+        onSelect={n => setPage({ rev: n === item.latestRevisionNo ? null : String(n) })} />
+    </Section>
   </div>;
 }
 
@@ -118,8 +128,8 @@ function WriteDrawerOwner({
 }
 
 /**
- * 기술 Item 상세 (#1197 s2, #3808 owner-confirmed variant A) on the SDK detail regions: the viewed Revision's blocks and evidence as the body,
- * the properties list with the publisher's actions beside it, one activity stream below. `rev` re-reads an older revision; `null` data is not-found.
+ * 기술 Item 상세 (#1197 s2, #3808 owner-confirmed variant A) on the SDK detail regions: the viewed Revision's blocks, evidence and the Item's
+ * lists as the body, the single-value properties (the state rows hold the publisher's controls) beside it, one activity stream below. `rev` re-reads an older revision; `null` data is not-found.
  */
 export default function ItemDetail({ params }: PageProps) {
   const { adapter, revision, user } = usePlatform();
@@ -180,7 +190,6 @@ function ItemDetailScreen({ params }: PageProps) {
   }, [assessLink, answered, setPage]);
   const write: PropertiesWrite | null = hasPublishRight && shown && shown.item.publicationState !== 'archived' ? {
     waitingReason,
-    reviseReason: waitingReason ?? (live ? undefined : t('stateError')),
     // Not confirmed current: being read again (after a conflict), or only kept after a failed re-read.
     reloading: query.status !== 'done' || !live,
     onConflict: query.refetch,

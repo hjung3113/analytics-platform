@@ -7,7 +7,7 @@ import { testAdapter, testSession } from '@ap/kernel/testing';
 import type { ActionResponse, ApiResponse, FieldError, MenuAction, MenuQuery } from '@ap/contracts';
 import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, type ItemActivityEntry, type ItemActivityParams, type ItemDetail as ItemDetailData, type ItemRevision } from '../../../endpoints';
 import ItemDetail from '../ItemDetail';
-import { knowledgeRegistry, treeWith } from '../../test-support';
+import { detailSection, knowledgeRegistry, property, treeWith } from '../../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage', 'knowledge:item-publish'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
 const user = { id: 'actor-reader-1', name: 'reader', title: { ko: '사용자', en: 'User' } };
@@ -39,7 +39,9 @@ const doc = (text: string) => ({ type: 'doc', content: [{ type: 'paragraph', con
 let store: Rec[] = [];
 let writes: MenuAction[] = [];
 let queries: MenuQuery[] = [];
-let nextError: { outcome: 'invalid'; fieldErrors: FieldError[] } | { outcome: 'unknown' } | null = null;
+let nextError: { outcome: 'invalid'; fieldErrors: FieldError[] } | { outcome: 'unknown' | 'error' } | null = null;
+/** While set, every detail read waits for it (a re-read still running). */
+let holdDetail: Promise<void> | null = null;
 /** The next cursor read answers `cursor_invalid` (expired, or another server instance). */
 let rejectCursor = false;
 function seed() {
@@ -106,7 +108,7 @@ const adapter = testAdapter({
   menuQuery: async (req: MenuQuery) => {
     queries.push(req);
     const p = req.params as ItemActivityParams & { revisionNo?: number };
-    if (req.endpoint === 'logKnowledge.itemDetail') { const r = recOf(p.itemId); return ok(r ? detailOf(r, p.revisionNo) : null); }
+    if (req.endpoint === 'logKnowledge.itemDetail') { if (holdDetail) await holdDetail; const r = recOf(p.itemId); return ok(r ? detailOf(r, p.revisionNo) : null); }
     if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && rejectCursor) {
       rejectCursor = false;
       return { ...ok(null), outcome: 'error', message: 'cursor_invalid' } as ApiResponse<never>;
@@ -119,7 +121,7 @@ const adapter = testAdapter({
 });
 
 let restoreGeometry: () => void;
-beforeEach(() => { seed(); writes = []; queries = []; nextError = null; rejectCursor = false; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
+beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); });
 
 function mount(itemId = ITEM, search = '') {
@@ -127,6 +129,9 @@ function mount(itemId = ITEM, search = '') {
   render(treeWith({ registry, adapter, ui: <ItemDetail params={{ itemId }} />, slot: true, slotLabel: '상세 패널' }));
 }
 const slow = { timeout: 8000 };
+/** The menu's own conflict and wait answers of a state control (#3808 C2): the detail is re-read already, so neither asks for a refresh. */
+const CONFLICT_TEXT = '이 Item이 그 사이 바뀌어 보내지 않았습니다. 다시 불러온 최신 상태를 확인한 뒤 다시 보내 주세요.';
+const WAIT_TEXT = '최신 상태를 아직 불러오지 못해 보내지 않았습니다. 불러온 뒤 다시 보내 주세요.';
 vi.setConfig({ testTimeout: 30000 });
 const url = () => new URLSearchParams(window.location.search);
 const region = (name: 'properties' | 'activity') => document.querySelector<HTMLElement>(`[data-detail-region="${name}"]`)!;
@@ -157,11 +162,12 @@ async function comment(text: string) {
 }
 
 describe('지식 Item 상세 frame (#3808)', () => {
-  it('declares the page regions and lists the properties in order with the SDK label–value list', async () => {
+  it('declares the page regions: single-value properties beside the body, whose sections hold the lists', async () => {
     mount();
     await loaded();
+    // Lead capture review (#3808 L1): the properties column holds only the single-value rows.
     const terms = within(region('properties')).getAllByRole('term').map(term => term.textContent);
-    expect(terms).toEqual(['소유', '유형', '발행', '검증 상태', '처리 상태', '대상', '연결 Item', '리비전']);
+    expect(terms).toEqual(['소유', '유형', '발행', '검증 상태', '처리 상태']);
     const values = within(region('properties')).getAllByRole('definition');
     expect(values[0]!.textContent).toContain('Alpha 100');
     expect(values[1]!.textContent).toBe('이상 사례');
@@ -169,34 +175,56 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(values[2]!.textContent).toContain('r2');
     expect(values[3]!.textContent).toContain('관찰됨');
     expect(values[4]!.textContent).toContain('열림');
-    expect(values[5]!.textContent).toContain('연결된 대상이 없습니다.');
-    expect(within(values[6]!).getByRole('link', { name: 'KI-3' })).toBeTruthy();
-    expect(within(values[7]!).getAllByRole('button').map(b => b.textContent)).toEqual([expect.stringContaining('r2'), expect.stringContaining('r1')]);
-    // Body: the viewed Revision's blocks and its evidence; relations stay unrendered.
+    // Body: the viewed Revision's blocks, then 근거, 대상, 연결 Item and 리비전 as titled sections; relations stay unrendered.
     const body = document.querySelector<HTMLElement>('[data-detail-region="body"]')!;
     expect(within(body).getByRole('region', { name: '관찰 사실' })).toBeTruthy();
-    expect(within(body).getByRole('region', { name: '근거' }).textContent).toContain('MARS');
+    expect(detailSection('근거').textContent).toContain('MARS');
+    expect(detailSection('대상').textContent).toContain('연결된 대상이 없습니다.');
+    expect(within(detailSection('연결 Item')).getByRole('link', { name: 'KI-3' })).toBeTruthy();
+    expect(within(detailSection('리비전')).getAllByRole('button').map(b => b.textContent)).toEqual([expect.stringContaining('r2'), expect.stringContaining('r1')]);
+    const order = ['개선 방향', '근거', '대상', '연결 Item', '리비전'].map(name => detailSection(name));
+    for (const [index, section] of order.slice(1).entries()) expect(order[index]!.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(document.body.textContent).not.toContain('PM/START');
-    // The publisher's action slot under the list.
-    expect(within(region('properties')).getByRole('button', { name: '새 리비전' })).toBeTruthy();
-    expect(trigger('검증 상태 변경')).toBeTruthy();
-    expect(trigger('처리 상태 변경')).toBeTruthy();
+    // Each state control sits in its own row.
+    expect(property('검증 상태').contains(trigger('검증 상태 변경'))).toBe(true);
+    expect(property('처리 상태').contains(trigger('처리 상태 변경'))).toBe(true);
   });
 
-  it('«새 리비전» opens the existing revise drawer through the address', async () => {
+  it('the header «수정» is the one edit entry: no «새 리비전», and 수정 opens the revise drawer through the address', async () => {
     mount();
     await loaded();
-    fireEvent.click(within(region('properties')).getByRole('button', { name: '새 리비전' }));
+    expect(screen.queryByRole('button', { name: '새 리비전' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '수정' }));
     await waitFor(() => expect(url().get('drawer')).toBe('revise'));
     expect(await screen.findByRole('heading', { name: '기술 Item 수정' }, slow)).toBeTruthy();
   });
 
-  it('a reader sees the properties but no state controls and no 새 리비전', async () => {
+  it('a reader sees the properties with plain state badges but no state controls and no 새 리비전', async () => {
     session = reader;
     mount();
     await loaded();
-    expect(within(region('properties')).getAllByRole('term')).toHaveLength(8);
+    expect(within(region('properties')).getAllByRole('term')).toHaveLength(5);
+    expect(property('검증 상태').textContent).toContain('관찰됨');
+    expect(property('처리 상태').textContent).toContain('열림');
     expect(within(region('properties')).queryByRole('button', { name: /새 리비전|검증 상태 변경|처리 상태 변경/ })).toBeNull();
+  });
+
+  it.each([
+    ['a publisher', publisher, ITEM, 1],
+    ['a reader', reader, ITEM, 0],
+    ['a publisher on an archived Item', publisher, ARCHIVED, 0],
+  ] as const)('shows each state once in its row for %s: the control or the plain badge, nothing beside it', async (_who, who, itemId, controls) => {
+    session = who;
+    mount(itemId);
+    await screen.findByRole('heading', { level: 1 }, slow);
+    await waitFor(() => expect(within(region('properties')).getAllByRole('term')).toHaveLength(5), slow);
+    const verification = itemId === ITEM ? '관찰됨' : '미확인';
+    expect(within(property('검증 상태')).getAllByText(new RegExp(verification))).toHaveLength(1);
+    expect(within(property('처리 상태')).getAllByText(/열림/)).toHaveLength(1);
+    expect(within(region('properties')).getAllByText(new RegExp(verification))).toHaveLength(1);
+    expect(within(region('properties')).getAllByText(/열림/)).toHaveLength(1);
+    expect(within(property('검증 상태')).queryAllByRole('button', { name: '검증 상태 변경' })).toHaveLength(controls);
+    expect(within(property('처리 상태')).queryAllByRole('button', { name: '처리 상태 변경' })).toHaveLength(controls);
   });
 
   it('drawer=assess opens the 검증 상태 control and leaves the address, without a page-key warning', async () => {
@@ -234,7 +262,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await loaded();
     openVerification('검증됨');
     fireEvent.change(rationale(), { target: { value: '쓰다 만 사유' } });
-    fireEvent.click(within(region('properties')).getByRole('button', { name: /r1/ }));
+    fireEvent.click(within(detailSection('리비전')).getByRole('button', { name: /r1/ }));
     await act(async () => {});
     expect(url().get('rev')).toBeNull();
     expect(rationale().value).toBe('쓰다 만 사유');
@@ -274,13 +302,41 @@ describe('지식 Item 상세 frame (#3808)', () => {
     recOf(ITEM)!.version = 2;
     const reads = detailReads().length;
     send('검증됨');
-    expect(await within(controlOf('검증 상태 변경')).findByText('다른 사람이 먼저 상태를 바꿨습니다. 새로 고친 뒤 다시 시도하세요.', {}, slow)).toBeTruthy();
+    expect(await within(controlOf('검증 상태 변경')).findByText(CONFLICT_TEXT, {}, slow)).toBeTruthy();
     await waitFor(() => expect(detailReads().length).toBeGreaterThan(reads), slow);
     expect(rationale().value).toBe('충돌 뒤에도 남길 사유');
     await act(async () => {});
     send('검증됨');
     await waitFor(() => expect(writes).toHaveLength(2), slow);
     expect(writes[1]).toMatchObject({ action: 'logKnowledge.itemAssess', expectedVersion: '2', input: { rationale: '충돌 뒤에도 남길 사유' } });
+  });
+
+  it('a send while the detail is still re-read after the user\'s own change waits without blaming anyone, then writes the new version', async () => {
+    mount();
+    await loaded();
+    fireEvent.click(trigger('처리 상태 변경'));
+    const processing = controlOf('처리 상태 변경');
+    fireEvent.click(within(processing).getByRole('radio', { name: '조사 중' }));
+    fireEvent.change(within(processing).getByRole('textbox', { name: /^사유/ }), { target: { value: '원인 조사 시작' } });
+    let release = () => {};
+    holdDetail = new Promise<void>(resolve => { release = resolve; });
+    const reads = detailReads().length;
+    fireEvent.click(within(processing).getByRole('button', { name: '조사 중' }));
+    // The own change is answered and its re-read of the detail has started (held).
+    await waitFor(() => expect(detailReads().length).toBeGreaterThan(reads), slow);
+    try {
+      openVerification('검증됨');
+      fireEvent.change(rationale(), { target: { value: '두 번째 설비에서도 재현' } });
+      send('검증됨');
+      expect(await within(controlOf('검증 상태 변경')).findByText(WAIT_TEXT, {}, slow)).toBeTruthy();
+      expect(controlOf('검증 상태 변경').textContent).not.toContain('다른 사람');
+      expect(writes).toHaveLength(1);
+    } finally { await act(async () => { release(); }); }
+    await waitFor(() => expect(property('처리 상태').textContent).toContain('조사 중'), slow);
+    expect(rationale().value).toBe('두 번째 설비에서도 재현');
+    send('검증됨');
+    await waitFor(() => expect(writes).toHaveLength(2), slow);
+    expect(writes[1]).toMatchObject({ action: 'logKnowledge.itemAssess', expectedVersion: '2', input: { dimension: 'verification', newState: 'verified' } });
   });
 
   it('a state change shows in properties and as the last activity entry without a reload', async () => {
@@ -321,6 +377,29 @@ describe('지식 Item 상세 frame (#3808)', () => {
     nextError = { outcome: 'invalid', fieldErrors: [{ path: [field], code }] };
     await comment('토큰 붙여넣음');
     expect(await within(region('activity')).findByText(text, undefined, slow)).toBeTruthy();
+  });
+
+  it('keeps an unconfirmed comment locked when «같은 요청 다시 보내기» ends in error, so it never goes out under a new key', async () => {
+    mount();
+    await loaded();
+    await waitFor(() => expect(entries()).toHaveLength(3), slow);
+    nextError = { outcome: 'unknown' };
+    await comment('확인 안 된 댓글');
+    const retry = await within(region('activity')).findByRole('button', { name: '같은 요청 다시 보내기' }, slow);
+    const post = () => within(region('activity')).getByRole('button', { name: '댓글 남기기' });
+    expect(post().hasAttribute('disabled')).toBe(true);
+    nextError = { outcome: 'error' };
+    fireEvent.click(retry);
+    await waitFor(() => expect(writes).toHaveLength(2), slow);
+    await act(async () => {});
+    expect(within(region('activity')).getByRole('button', { name: '같은 요청 다시 보내기' })).toBeTruthy();
+    expect(post().hasAttribute('disabled')).toBe(true);
+    // The kept request goes out again under its first key, and only then the composer clears.
+    const key = writes[0]!.idempotencyKey;
+    fireEvent.click(within(region('activity')).getByRole('button', { name: '같은 요청 다시 보내기' }));
+    await waitFor(() => expect(entries().at(-1)!.textContent).toContain('확인 안 된 댓글'), slow);
+    expect(writes.filter(write => write.action === 'logKnowledge.itemComment').every(write => write.idempotencyKey === key)).toBe(true);
+    await waitFor(() => expect(within(region('activity')).queryByRole('button', { name: '같은 요청 다시 보내기' })).toBeNull(), slow);
   });
 
   it('pages older activity in front of the first page, oldest first', async () => {

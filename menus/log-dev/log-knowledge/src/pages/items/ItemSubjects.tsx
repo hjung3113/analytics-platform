@@ -26,7 +26,7 @@ export function SubjectChips({ subjects }: { subjects: readonly ItemSubject[] | 
   const { linkTo, location } = usePlatform();
   const { tx } = useI18n();
   const chips = subjectChips(subjects);
-  // The properties list's «대상» row labels this list, so it carries no heading of its own.
+  // The detail body's «대상» section labels this list, so it carries no heading of its own.
   return chips.length === 0 ? <p className="text-sm text-text-muted">{tx(itemMessages.noTargets)}</p> : <ul className="grid gap-2">{chips.map(c => {
       const href = c.link ? linkTo(c.link.menuId, { params: c.link.params, page: c.link.page }) : null;
       // Raw module keys can contain #. A document link through the injected browser boundary (base path) preserves them when the SPA guard refuses them.

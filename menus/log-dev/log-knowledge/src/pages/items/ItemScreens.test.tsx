@@ -7,7 +7,7 @@ import { encodeFilterParams, type ApiResponse, type ColumnFilter, type MenuQuery
 import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, type AssessmentDimension, type ItemActivityEntry, type ItemActivityPage, type ItemAssessment, type ItemDetail as ItemDetailData, type ItemRevision, type ItemRow } from '../../endpoints';
 import ItemDetail from './ItemDetail';
 import ItemList from './ItemList';
-import { knowledgeRegistry, mountWith } from '../test-support';
+import { activityEntries, findDetailSection, knowledgeRegistry, mountWith, property } from '../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
 const assessmentRegistry = knowledgeRegistry(['knowledge:catalog-manage', ITEM_PUBLISH_PERMISSION], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
@@ -136,10 +136,6 @@ const lastFilters = () => (tableReads().at(-1)?.params as { filters?: ColumnFilt
 const detailReads = () => queries.filter(q => q.endpoint === 'logKnowledge.itemDetail');
 const slow = { timeout: 8000 };
 vi.setConfig({ testTimeout: 20000 });
-/** A value of the properties list by its label (#3808: the 연결 Item and 리비전 sections became rows of the SDK label–value list). */
-const property = (label: string) => screen.getAllByRole('term').find(term => term.textContent === label)!.nextElementSibling as HTMLElement;
-const findProperty = (label: string) => waitFor(() => property(label), slow);
-const activityEntries = () => within(document.querySelector<HTMLElement>('[data-detail-region="activity"]')!).getAllByRole('listitem');
 
 describe('전체 기술 Item list', () => {
   it('a bare address opens with 발행 상태 = 발행됨 in the address and on the wire', async () => {
@@ -250,13 +246,13 @@ describe('기술 Item detail', () => {
 
   it('links both directions: 이 Item에서 파생 on the original, 파생 원본 on the derived item', async () => {
     mountDetail(idOf(1));
-    const links = await findProperty('연결 Item');
+    const links = await findDetailSection('연결 Item');
     expect(links.textContent).toContain('이 Item에서 파생');
     expect(within(links).getByRole('link', { name: 'KI-5' }).getAttribute('href')).toContain(`/log-knowledge-item/${idOf(5)}`);
     cleanup();
     mountDetail(idOf(5));
     await screen.findByRole('heading', { level: 1, name: '파생된 SW 사례' }, slow);
-    const derived = await findProperty('연결 Item');
+    const derived = await findDetailSection('연결 Item');
     expect(derived.textContent).toContain('파생 원본');
     expect(derived.textContent).toContain('r2');
     expect(within(derived).getByRole('link', { name: 'KI-1' }).getAttribute('href')).toContain(`/log-knowledge-item/${idOf(1)}`);
@@ -306,7 +302,7 @@ describe('기술 Item detail', () => {
   it('selecting a revision writes ?rev= and marks the current one', async () => {
     mountDetail(idOf(1));
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
-    const list = await findProperty('리비전');
+    const list = await findDetailSection('리비전');
     expect(list.textContent).toContain('현재');
     expect(within(list).getByRole('button', { name: /r3/ }).getAttribute('aria-current')).toBe('true');
     fireEvent.click(within(list).getByRole('button', { name: /r2/ }));
@@ -338,19 +334,16 @@ describe('기술 Item detail', () => {
   it('renders no write control (writes are node s3)', async () => {
     mountDetail(idOf(1));
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
-    expect(screen.queryByRole('button', { name: /수정|판단 변경|보관|신규 작성|근거 추가/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /수정|판단 변경|검증 상태 변경|처리 상태 변경|보관|신규 작성|근거 추가/ })).toBeNull();
   });
 
-  it('puts assessment under the state rows of the properties for publishers and returns focus after closing', async () => {
+  it('puts assessment in the state rows of the properties for publishers and returns focus after closing', async () => {
     mountDetail(idOf(1), '', true, true);
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
-    const properties = document.querySelector<HTMLElement>('[data-detail-region="properties"]')!;
-    const action = within(properties).getByRole('button', { name: '검증 상태 변경' });
-    expect(within(properties).getByRole('button', { name: '처리 상태 변경' })).toBeTruthy();
-    const list = properties.querySelector('dl')!;
-    expect(list.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(list).getByText('기술 검증')).toBeTruthy();
-    expect(within(list).getByText('처리')).toBeTruthy();
+    const action = within(property('검증 상태')).getByRole('button', { name: '검증 상태 변경' });
+    expect(within(property('처리 상태')).getByRole('button', { name: '처리 상태 변경' })).toBeTruthy();
+    expect(property('검증 상태').textContent).toContain('기술 검증');
+    expect(property('처리 상태').textContent).toContain('처리');
     fireEvent.click(action);
     const control = await screen.findByRole('group', { name: '검증 상태 변경' });
     fireEvent.click(within(control).getByRole('button', { name: '취소' }));
@@ -388,7 +381,7 @@ describe('기술 Item 상세 keeps the previous revision while another loads (#1
   it('picking an older revision keeps the shown revision with the refreshing label and no skeleton, then shows the picked one', async () => {
     mountDetail(idOf(1));
     expect(await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow)).toBeTruthy();
-    const list = await findProperty('리비전');
+    const list = await findDetailSection('리비전');
     let release = () => {};
     holdDetail = new Promise<void>(resolve => { release = resolve; });
     fireEvent.click(within(list).getByRole('button', { name: /r2/ }));
