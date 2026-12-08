@@ -281,6 +281,33 @@ describe('StatusChangeControl confirmDiscard and the address (rq12 Q48)', () => 
     expect(address()).toBe(OTHER_ROW);
   });
 
+  it('does not ask while a submit is in flight, as 취소 and Escape do not', async () => {
+    let resolve!: (result: StatusChangeResult) => void;
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>(() => new Promise((settle) => { resolve = settle; }));
+    const { user } = renderInPlatform({ confirmDiscard: true, onSubmit });
+    await openTarget(user, 'Accept');
+    await user.type(reasonField(), 'Sent reason');
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    expect(leaveQuestion()).toBeNull();
+    expect(address()).toBe(OTHER_ROW);
+    await act(async () => resolve('ok'));
+  });
+
+  it('releases the guard after a successful submit', async () => {
+    const { user } = renderInPlatform({ confirmDiscard: true });
+    await openTarget(user, 'Accept');
+    await user.type(reasonField(), 'Accepted reason');
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(panel()).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    expect(leaveQuestion()).toBeNull();
+    expect(address()).toBe(OTHER_ROW);
+  });
+
   it('without the prop, an address change never asks', async () => {
     const { user } = renderInPlatform();
     await openTarget(user, 'Accept');

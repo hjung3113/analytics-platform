@@ -57,8 +57,8 @@ export interface StatusChangeControlProps {
   defaultOpen?: boolean;
   /**
    * 취소, Escape and the open trigger ask before they discard a chosen target and its values, and so does leaving the address (the Kernel's
-   * unsaved-edit guard, `leaves: 'address'`); confirming the leave discards them. Withdrawing the target or disabling the control still
-   * discards at once.
+   * unsaved-edit guard, `leaves: 'address'`, which also covers a reload or closing the tab); confirming the leave discards them. A submit in
+   * flight asks for none of these. Withdrawing the target or disabling the control still discards at once.
    */
   confirmDiscard?: boolean;
 }
@@ -240,7 +240,8 @@ export function StatusChangeControl({
   else if (selection && !target) dispatch({ type: 'withdraw' });
   const { values, feedback } = panel ?? CHOOSING;
   const ime = useImeEnterGuard();
-  useUnsavedGuard(confirmDiscard && panel !== null && hasInput(panel), { leaves: 'address', onDiscard: () => dispatch({ type: 'left' }) });
+  // Like 취소 and Escape, the guard does not ask while a submit is in flight.
+  useUnsavedGuard(confirmDiscard && !locked && panel !== null && hasInput(panel), { leaves: 'address', onDiscard: () => dispatch({ type: 'left' }) });
 
   useLayoutEffect(() => {
     const control = controlRef.current;
