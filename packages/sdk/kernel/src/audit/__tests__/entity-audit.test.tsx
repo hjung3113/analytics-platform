@@ -1,5 +1,5 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { Suspense, use, useState } from 'react';
 import { groupId, spaceId, type ApiResponse, type AuditEvent, type EntityAuditPage, type EntityAuditRequest, type PlatformAdapter, type Session } from '@ap/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
@@ -42,16 +42,21 @@ function fixture(handler: Handler) {
   return { adapter, requests, switchTo: (key: keyof typeof sessions) => { current = sessions[key]; listeners.forEach(l => l()); } };
 }
 
-type Seen = { more: ReturnType<typeof useEntityAudit>['timeline']['more']; refetch: () => void };
+type Seen = {
+  more: ReturnType<typeof useEntityAudit>['timeline']['more'];
+  refetch: () => void;
+  query: ReturnType<typeof useEntityAudit>['query'];
+};
 function Probe({ id = 'm', onSeen }: { id?: string; onSeen: (s: Seen) => void }) {
   const [, force] = useState(0);
   const { query, timeline } = useEntityAudit({ type: 'metric', id, scopeId: null });
-  onSeen({ more: timeline.more, refetch: query.refetch });
+  onSeen({ more: timeline.more, refetch: query.refetch, query });
   return <>
     <p data-testid="events">{timeline.events.map(e => e.id).join(',')}</p>
     <p data-testid="status">{timeline.more.status}</p>
     <p data-testid="added">{timeline.more.last ? `${timeline.more.last.seq}/${timeline.more.last.added}/${timeline.more.last.firstId}` : '-'}</p>
     <p data-testid="error">{timeline.more.error ? `${timeline.more.error.outcome}:${timeline.more.error.message}` : '-'}</p>
+    <p data-testid="first">{query.response?.data?.events.map(e => e.id).join(',') ?? '-'}</p>
     <button type="button" data-testid="rerender" onClick={() => force(n => n + 1)}>r</button>
   </>;
 }
@@ -71,6 +76,16 @@ const PAGES: Record<string, EntityAuditPage> = {
   c2: { events: [ev('e1', 1)], nextCursor: null },
 };
 const paged: Handler = async req => ok(PAGES[req.cursor ?? 'first']!);
+
+function mountPeers(f: ReturnType<typeof fixture>) {
+  let a!: Seen;
+  let b!: Seen;
+  render(<I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}>
+    <section aria-label="First reader"><Probe onSeen={s => { a = s; }} /></section>
+    <section aria-label="Second reader"><Probe onSeen={s => { b = s; }} /></section>
+  </PlatformProvider></I18nProvider>);
+  return { a: () => a, b: () => b, peer: within(screen.getByRole('region', { name: 'Second reader' })) };
+}
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); vi.unstubAllGlobals(); });
@@ -165,6 +180,191 @@ describe('useEntityAudit (ADR-0085)', () => {
     expect(text('error')).toBe('forbidden:No permission');
     act(() => m.seen().more.load()); await flush();
     expect(f.requests).toHaveLength(2);
+  });
+
+  it('drops every page already read, the first included, when a later page is forbidden', async () => {
+    const f = fixture(async req => req.cursor === 'c2' ? fail('forbidden', 'No permission') : ok(PAGES[req.cursor ?? 'first']!));
+    const m = mount(f);
+    await flush();
+    act(() => m.seen().more.load()); await flush();
+    expect(text('events')).toBe('e5,e4,e3,e2');
+    act(() => m.seen().more.load()); await flush();
+    expect(text('error')).toBe('forbidden:No permission');
+    expect(text('events')).toBe('');
+  });
+
+  it('keeps a denial through a pending first-page refetch and reopens only on a fresh success', async () => {
+    let release!: (r: ApiResponse<EntityAuditPage>) => void;
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return fail('forbidden', 'No permission');
+      if (call === 1) return ok(PAGES.first!);
+      return new Promise(resolve => { release = resolve; });
+    });
+    const m = mount(f);
+    await flush();
+    act(() => m.seen().more.load()); await flush();
+    expect(text('events')).toBe('');
+    expect(text('first')).toBe('');
+    act(() => m.seen().refetch()); await flush();
+    expect(f.requests.filter(r => r.req.cursor === undefined)).toHaveLength(2);
+    expect(text('events')).toBe('');
+    expect(text('first')).toBe('');
+    expect(text('error')).toBe('forbidden:No permission');
+    await act(async () => { release(ok(PAGES.first!)); }); await flush();
+    expect(text('events')).toBe('e5,e4');
+    expect(text('error')).toBe('-');
+  });
+
+  it('shows a successful recovery that settles while the Provider is hidden by Suspense', async () => {
+    let finishRecovery!: (response: ApiResponse<EntityAuditPage>) => void;
+    const recovery = new Promise<ApiResponse<EntityAuditPage>>(resolve => { finishRecovery = resolve; });
+    let reveal!: () => void;
+    const waitingForReveal = new Promise<void>(resolve => { reveal = resolve; });
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return fail('forbidden', 'No permission');
+      return call === 1 ? ok(PAGES.first!) : recovery;
+    });
+    let seen!: Seen;
+    function Suspend({ waiting }: { waiting: boolean }) {
+      if (waiting) use(waitingForReveal);
+      return null;
+    }
+    const tree = (waiting: boolean) => <Suspense fallback={<p>Waiting for reveal</p>}>
+      <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}>
+        <Probe onSeen={value => { seen = value; }} /><Suspend waiting={waiting} />
+      </PlatformProvider></I18nProvider>
+    </Suspense>;
+    const { rerender } = render(tree(false));
+    await flush();
+    act(() => seen.more.load()); await flush();
+    expect(text('error')).toBe('forbidden:No permission');
+    act(() => seen.refetch()); await flush();
+    expect(f.requests.map(({ req }) => req.cursor)).toEqual([undefined, 'c1', undefined]);
+
+    await act(async () => { rerender(tree(true)); });
+    expect(screen.getByText('Waiting for reveal')).toBeVisible();
+    await act(async () => { finishRecovery(ok({ events: [ev('fresh', 6)] })); });
+    await flush();
+    expect(screen.getByText('Waiting for reveal')).toBeVisible();
+    await act(async () => { reveal(); });
+
+    expect(screen.queryByText('Waiting for reveal')).toBeNull();
+    expect(f.requests).toHaveLength(3);
+    expect(text('events')).toBe('fresh');
+    expect(text('first')).toBe('fresh');
+    expect(text('error')).toBe('-');
+  });
+
+  it('does not let a load captured before the denial clear it', async () => {
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return call === 2 ? fail('forbidden', 'No permission') : ok(PAGES.c1!);
+      return call === 1 ? ok(PAGES.first!) : new Promise(() => undefined);
+    });
+    const m = mount(f);
+    await flush();
+    const stale = m.seen().more.load;
+    act(() => stale()); await flush();
+    expect(text('events')).toBe('');
+    act(() => stale()); await flush();
+    expect(text('events')).toBe('');
+    expect(text('status')).toBe('error');
+  });
+
+  it('does not hand a denied first page to the next reader of the same key', async () => {
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return fail('forbidden', 'No permission');
+      return call === 1 ? ok(PAGES.first!) : new Promise(() => undefined);
+    });
+    let seen!: Seen;
+    function Toggle() {
+      const [shown, setShown] = useState(true);
+      return <>
+        <button type="button" data-testid="toggle" onClick={() => setShown(v => !v)}>t</button>
+        {shown && <Probe onSeen={s => { seen = s; }} />}
+      </>;
+    }
+    render(<I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}><Toggle /></PlatformProvider></I18nProvider>);
+    await flush();
+    act(() => seen.more.load()); await flush();
+    expect(text('events')).toBe('');
+    act(() => screen.getByTestId('toggle').click());
+    act(() => screen.getByTestId('toggle').click());
+    await flush();
+    expect(text('events')).toBe('');
+    expect(text('first')).toBe('-');
+  });
+
+  it('keeps A denied after switching to pending B and back to pending A', async () => {
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return fail('forbidden', 'No permission');
+      return call === 1 ? ok(PAGES.first!) : new Promise(() => undefined);
+    });
+    const m = mount(f, 'a');
+    await flush();
+    act(() => m.seen().more.load()); await flush();
+    m.rerender('b'); await flush();
+    expect(text('error')).toBe('-');
+    m.rerender('a'); await flush();
+    expect(f.requests.map(r => [r.req.id, r.req.cursor])).toEqual([['a', undefined], ['a', 'c1'], ['b', undefined], ['a', undefined]]);
+    expect(text('events')).toBe('');
+    expect(text('first')).not.toContain('e5');
+    expect(text('error')).toBe('forbidden:No permission');
+  });
+
+  it('keeps the mask after query.cancel pauses a pending first-page refetch', async () => {
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return fail('forbidden', 'No permission');
+      return call === 1 ? ok(PAGES.first!) : new Promise(() => undefined);
+    });
+    const m = mount(f);
+    await flush();
+    act(() => m.seen().more.load()); await flush();
+    act(() => m.seen().refetch()); await flush();
+    expect(text('events')).toBe('');
+    act(() => m.seen().query.cancel!()); await flush();
+    expect(f.requests[2]?.signal?.aborted).toBe(true);
+    expect(text('events')).toBe('');
+    expect(text('first')).not.toContain('e5');
+    expect(text('error')).toBe('forbidden:No permission');
+  });
+
+  it('masks both results in a mounted peer and blocks its captured load', async () => {
+    const f = fixture(async req => req.cursor ? fail('forbidden', 'No permission') : ok(PAGES.first!));
+    const m = mountPeers(f);
+    await flush();
+    const stale = m.b().more.load;
+    expect(m.peer.getByTestId('events')).toHaveTextContent('e5,e4');
+    act(() => m.a().more.load()); await flush();
+    expect(m.peer.getByTestId('events')).toBeEmptyDOMElement();
+    expect(m.peer.getByTestId('first')).not.toHaveTextContent('e5');
+    expect(m.peer.getByTestId('error')).toHaveTextContent('forbidden:No permission');
+    act(() => stale()); await flush();
+    expect(f.requests).toHaveLength(2);
+  });
+
+  it('withholds previousResult through a failed first-page refetch and restores rows after a successful retry', async () => {
+    let finishRefetch!: (response: ApiResponse<EntityAuditPage>) => void;
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor === 'c2') return fail('forbidden', 'No permission');
+      if (call === 4) return new Promise(resolve => { finishRefetch = resolve; });
+      return ok(PAGES[req.cursor ?? 'first']!);
+    });
+    const m = mountPeers(f);
+    await flush();
+    act(() => m.a().more.load()); await flush();
+    act(() => m.a().more.load()); await flush();
+    act(() => m.b().refetch()); await flush();
+    expect(f.requests.map(r => r.req.cursor)).toEqual([undefined, 'c1', 'c2', undefined]);
+    await act(async () => { finishRefetch(fail('error', 'Unavailable')); }); await flush();
+    expect(m.b().query.response?.outcome).toBe('error');
+    expect(m.b().query.previousResult).toBeUndefined();
+    expect(m.a().query.previousResult).toBeUndefined();
+    expect(m.peer.getByTestId('events')).toBeEmptyDOMElement();
+    expect(m.peer.getByTestId('error')).toHaveTextContent('forbidden:No permission');
+    act(() => m.b().refetch()); await flush();
+    expect(m.peer.getByTestId('events')).toHaveTextContent('e5,e4');
+    expect(m.b().query.response?.data?.events.map(e => e.id)).toEqual(['e5', 'e4']);
+    expect(m.a().query.response?.data?.events.map(e => e.id)).toEqual(['e5', 'e4']);
   });
 
   it('errors instead of advancing when nextCursor repeats the cursor it was sent or one already seen', async () => {

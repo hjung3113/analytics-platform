@@ -10,7 +10,7 @@ import type { MenuEntry, Registry } from '../registry/registry';
 import { stripReturnToFromUrl } from '../links/return-to';
 import { createSavedViewChanges } from '../saved-view/my-menus';
 import { createRefreshEpochs } from '../query/refresh-epochs';
-import { createQueryClient, invalidateEndpoints, removeOtherGenerations, startQueryEngine, type QueryEngine } from '../query/query-engine';
+import { commitQueryEngine, createQueryClient, createQueryEngine, invalidateEndpoints, startQueryEngine } from '../query/query-engine';
 import { CUSTOM_GROUP_AXIS, menuPermissions, type AddressMode, type AddressStateStore, type EquipmentAxisDescriptor, type JsonValue, type ModuleScopedId, type PeopleSearch, type Permission, type PlatformAdapter, type QueryHistoryStore, type SavedViewStore, type ShareSnapshotStore, type SpaceDef, type SpaceId } from '@ap/contracts';
 import type { PlatformSlots, Recent, Toast, ToastOptions } from './types';
 import { PreferenceContext, usePreferenceState } from './preferenceContext';
@@ -107,8 +107,10 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   const sessionDrafts = heldDrafts.gen === gen ? heldDrafts : createSessionDraftStore(userId, gen, heldDrafts);
   // Render-phase state adjustment: another user gets an empty map before descendants render, without mutating refs or old maps.
   if (heldDrafts !== sessionDrafts) setHeldDrafts(sessionDrafts);
-  const queryEngine = useMemo((): QueryEngine => ({ client: queryClient, gen }), [queryClient, gen]);
-  useLayoutEffect(() => { removeOtherGenerations(queryClient, gen); }, [queryClient, gen]);
+  const [heldQueryEngine, setQueryEngine] = useState(() => createQueryEngine(queryClient, gen));
+  const queryEngine = heldQueryEngine.gen === gen ? heldQueryEngine : createQueryEngine(queryClient, gen);
+  if (heldQueryEngine !== queryEngine) setQueryEngine(queryEngine);
+  useLayoutEffect(() => { commitQueryEngine(queryEngine); }, [queryEngine]);
   useEffect(() => startQueryEngine(queryClient), [queryClient]);
   const can = useCallback((p: Permission | ModuleScopedId) => user.permissions.includes(p), [user]);
   // Space entry gate (06 §9.1): a space without permission is open to every signed-in user.
