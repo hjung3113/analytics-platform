@@ -2,6 +2,13 @@
 
 The app assembles the platform packages (dev and tests inject the mock adapter). Menu screens live in [`menus/*/*`](../../menus/AGENTS.md) and [`platform/*`](../../platform/AGENTS.md) packages; the app only assembles (root `AGENTS.md`).
 
+## Invariants
+
+- **APP-01** · `apps/platform-web/src/__tests__/declarations/messages.test.ts` · Discover and validate the exported runtime dictionaries of registered menu and platform packages so a missing translation cannot escape through a module name · check: `apps/platform-web/src/__tests__/declarations/messages.test.ts`
+- **APP-02** · `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts` · Declare any response-specific equipment ID fields and check those IDs against the Scope master in a successful sample · check: `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts`
+- **APP-03** · `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts` · Require an answered sample for every Scope-bound endpoint and name the menu and endpoint when the default and applied samples are refused · check: `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts`
+- **APP-04** · `apps/platform-web/src/__tests__/declarations/required-context.test.tsx` · An auto-querying screen sends no request with required Context missing and sends the request on the same screen with that Context present · check: `apps/platform-web/src/__tests__/declarations/required-context.test.tsx`
+
 ## Rules
 
 - Write menu screens by [README "페이지 작성 가이드"](README.md#페이지-작성-가이드-consumer-규칙), the source. Summary: top-level `PlatformPage`; menu data via `useMenuQuery(endpoint, params)` + `QueryView` (only the operations console's Kernel store queries use `usePlatformQuery`, ADR-0019); navigation via `linkTo()`; page state only through registered `pageKeys`.

@@ -48,6 +48,7 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
       const name = tx(itemMessages.relationNumber(index + 1)), error = errors[`relations.${index}`];
       const collapseLabel = tx(itemMessages.collapseInput);
       const editing = expanded === index || !!error, unknown = specReady ? [...new Set([row.source, row.target].filter(key => key && !options.includes(key)))] : [];
+      const target = row.target || 'Event B';
       return <fieldset key={index} data-relation-index={index} aria-label={name} className="min-w-0 rounded-md border border-border-subtle bg-surface-card p-3">
         <legend className="flex items-center gap-2 px-1 text-xs font-semibold text-text-secondary">
           {name}<Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${name} ${tx(itemMessages.remove)}`} onClick={() => remove(index)}><X className="size-3.5" aria-hidden /></Button>
@@ -65,7 +66,8 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
         </div> : <div className="flex min-w-0 items-center gap-2"><div className="grid min-w-0 flex-1 gap-1">
           <div><StatusBadge tone={row.kind === 'expected' ? 'warning' : 'neutral'}>{row.kind === 'expected' ? tx(itemMessages.expectedRelation) : tx(itemMessages.observed)}</StatusBadge></div>
           <p className="text-xs text-text-secondary"><span className="t-mono break-all">{row.source || 'Event A'}</span>{tx(itemMessages.relationConnector(row.predicate))}
-            <span className="inline-block max-w-full break-all"><span className="t-mono">{row.target || 'Event B'}</span>{tx(itemMessages.relationTargetSuffix)}</span>{tx(itemMessages.relationOrderSuffix(row.predicate))}
+            {/* Both translations start with the target, which keeps its own monospace span. */}
+            <span className="inline-block max-w-full break-all"><span className="t-mono">{target}</span>{tx(itemMessages.relationTarget(target)).slice(target.length)}</span>{tx(itemMessages.relationOrderSuffix(row.predicate))}
           </p>
         </div><Button type="button" data-relation-edit size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${name} ${tx(catalogMessages.edit)}`} aria-expanded={false} onClick={() => { focusRequest.current = { index }; setExpanded(index); }}><Pencil className="size-3.5" aria-hidden /></Button></div>}
         {unknown.length > 0 && <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-text-secondary"><StatusBadge tone="warning">{tx(itemMessages.eventMissing)}</StatusBadge>{unknown.map(key => <span key={key} className="t-mono break-all">{key}</span>)}</p>}
