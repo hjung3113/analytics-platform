@@ -20,7 +20,10 @@ export type HostAssemblyOutcome = HostAssembly | { redirect: string } | { screen
 export type HostAssemblyInput = {
   registry: Registry;
   basePath: string;
-  /** Synchronously unmounts the app after a confirmed session loss and before any pre-login acknowledgement. Optional so an assembly input built without it (an older Host, a test) still type-checks; the Host always passes it. */
+  /**
+   * Outside a React render or commit, synchronously unmounts the app. Call after capturing the return address and drafts, before login UI or navigation.
+   * If an effect observes the loss, schedule the entire sequence in a microtask after the commit. The Host always passes this optional field.
+   */
   retireApp?: () => void;
 };
 

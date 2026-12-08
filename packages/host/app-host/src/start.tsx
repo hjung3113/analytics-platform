@@ -43,13 +43,18 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
       try {
         const registry = buildRegistry(options.declarations);
         return { registry, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/', retireApp }) };
+      } catch (error) {
+        if (!retired) throw error;
+        // The retiring session already owns the next screen. Its late bootstrap failure is obsolete.
+        return undefined;
       } finally {
         // Settled either way (a synchronous throw included): the pending screen must never paint over what renders next.
         clearTimeout(pending);
       }
     };
-    const { registry, outcome } = await settle();
-    if (retired) return;
+    const settled = await settle();
+    if (retired || settled === undefined) return;
+    const { registry, outcome } = settled;
     if ('redirect' in outcome) {
       // A redirect leaves the root empty, also when the pending screen already showed.
       if (pendingShown) render(null);

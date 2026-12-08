@@ -22,7 +22,7 @@ const subscribeRetired = (listener: () => void): (() => void) => {
 };
 const readRetired = (): number | null => retiredEpoch;
 
-/** Host-confirmed loss can reach the assembly before a feature request reports a 401. */
+/** Retires the matching feature generation on adapter-confirmed loss or a feature 401. */
 export function retireFeatureSession(adapter: PlatformAdapter): void {
   const ready = lastReady;
   if (ready === null || ready.adapter !== adapter || retiredEpoch === ready.epoch) return;
@@ -45,9 +45,9 @@ const sameIdentity = (a: SessionIdentity, b: SessionIdentity): boolean => a.leng
  * For reads outside React Query's configured client (the space-links transport): called when a request STARTS, with the host session identity it runs under;
  * the returned function is called by the transport only for a 401 on a request that was NOT aborted. The app aborts a request the moment the host session
  * changes (the store starts in a layout effect), so a non-aborted request is a current-host request. With an identity: if it is the generation the feature
- * session is configured for, the shared unauthorized handling runs (retire subtrees, clear the cache, then the host redirect); otherwise there is no feature
- * generation to retire (no feature hook mounted for this session) and only the host's own `onSessionLost` runs. Without an identity (a read made under a
- * mounted feature session) it binds to the epoch current at start.
+ * session is configured for, shared unauthorized handling runs. The bridge retires before notifying a legacy callback, while an assembly may own both steps.
+ * With no matching feature generation, only the host's `onSessionLost` runs. Without an identity (a read made under a mounted feature session), the reporter
+ * binds to the epoch current at start.
  */
 export function unauthorizedReporter(api: { onSessionLost: () => void }, identity?: SessionIdentity): () => void {
   const boundEpoch = active?.epoch ?? null;
@@ -95,9 +95,11 @@ export function useFeatureSession(): FeatureSession {
       beginSessionDraftOwner(userId);
     }
     const epoch = lastReady.epoch;
+    const { onSessionLost } = api;
+    const assemblyRetires = 'retiresFeatureSession' in onSessionLost && onSessionLost.retiresFeatureSession === true;
     const fire = () => {
       if (lastReady?.epoch !== epoch) return;
-      retireFeatureSession(adapter);
+      if (!assemblyRetires) retireFeatureSession(adapter);
       api.onSessionLost();
     };
     active = { epoch, fire };

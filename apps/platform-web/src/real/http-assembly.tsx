@@ -4,7 +4,7 @@ import { createBasePathLocation, usePlatform } from '@ap/kernel';
 import { clearAddressStateCache, retireAddressStateSession } from '@ap/kernel/host';
 import { Alert, AlertDescription, AlertTitle, Button, AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction } from '@ap/ui';
 import { StartupPending, type HostAssemblyInput } from '@ap/app-host';
-import { fetchSpaceLinks, retireFeatureSession } from '@ap/feature-bridge';
+import { fetchSpaceLinks, retireFeatureSession, type FeatureApi } from '@ap/feature-bridge';
 import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
 import { FEATURE_API_PREFIX } from '../../scripts/real-dev-proxy.ts';
 import type { AssemblyOutcome, CreateAssembly } from '#platform-assembly';
@@ -157,9 +157,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
   return async ({ basePath = '/', retireApp } = {}) => {
     let ready: Extract<BootstrapResult, { kind: 'ready' }> | undefined;
     let redirecting = false;
-    const onSessionLost = () => {
-      if (redirecting) return;
-      redirecting = true;
+    const leaveSession = () => {
       const target = where();
       const actor = ready?.adapter.session().user.id;
       const href = ready && actor !== undefined ? retireAddressStateSession(ready.addressStates, actor) : undefined;
@@ -175,6 +173,13 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
       if (typeof destination === 'string') window.location.replace(destination);
       else void destination.then(href => window.location.replace(href));
     };
+    const onSessionLost = () => {
+      if (redirecting) return;
+      redirecting = true;
+      // Leave any React commit before retiring the root and starting the notice or navigation.
+      if (retireApp) queueMicrotask(leaveSession);
+      else leaveSession();
+    };
     const result = await bootstrap({ onSessionLost });
     if (result.kind === 'ready') {
       // startAppHost awaits this outcome before creating the router; normal route/Scope checks read the restored URL.
@@ -183,7 +188,10 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
       const invalidation = createEndpointInvalidation();
       const adapter = withNoticeInvalidation(result.adapter, invalidation);
       ready = { ...result, adapter };
-      const featureApi = { basePath: FEATURE_API_PREFIX, onSessionLost };
+      const featureApi: FeatureApi = {
+        basePath: FEATURE_API_PREFIX,
+        onSessionLost: Object.assign(onSessionLost, { retiresFeatureSession: true } as const),
+      };
       // Space → system links (#1289 node j): read with the same feature API the bridge screens use; `main.tsx` loads it once per session.
       return { adapter, topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, addressMode: platformAddressMode(), addressStates: result.addressStates, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
     }
@@ -194,7 +202,7 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
 }
 
 /** The space-links source: passes the store's abort signal and session identity to the transport so a 401 binds to the session it started under. */
-const createSpaceSystemsSource = (featureApi: { basePath: string; onSessionLost: () => void }) =>
+const createSpaceSystemsSource = (featureApi: FeatureApi) =>
   (signal?: AbortSignal, identity?: readonly unknown[]) => fetchSpaceLinks(featureApi, signal, identity);
 
 export const createAssembly: CreateAssembly = createRealAssembly({ bootstrap: bootstrapHttpAdapter, where: () => window.location });
