@@ -384,7 +384,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
               onTabChange={(next) => setActiveTab(next as MilestoneTab)}
               action={
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <div className="relative w-28 min-w-0">
+                  <div className="relative w-36 min-w-0">
                     <Search
                       className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
                       aria-hidden="true"

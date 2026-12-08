@@ -8,6 +8,7 @@ import {
   test,
   waitForFoRead,
 } from './support';
+import { expectPlaceholderFits } from '../tests/placeholder-fit';
 
 test.describe('기능 실서버 브리지 화면 (06 §9.1·§22)', () => {
   test('공간 대시보드는 실제 요약과 열린 요청 결과를 표시한다', async ({ page }, testInfo) => {
@@ -86,6 +87,37 @@ test.describe('기능 실서버 브리지 화면 (06 §9.1·§22)', () => {
 
 // Mock assembly intentionally has no feature API. This checks the real VOC consumer
 // through the existing authenticated assembly, using only public HTTP and UI.
+test.describe('마일스톤 목록 검색칸 (#3764)', () => {
+  test('1440에서 상세를 열기 전과 연 뒤 모두 검색 placeholder가 잘리지 않는다', async ({ page }, testInfo) => {
+    const systemResponse = await page.request.post('/api/features/managed-systems', {
+      headers: { 'Idempotency-Key': randomUUID() },
+      data: { slug: `milestone-search-${randomUUID()}`, name: 'Milestone search verification' },
+    });
+    expect(systemResponse.status()).toBe(201);
+    const system = await systemResponse.json() as { id: string };
+    const created = await page.request.post('/api/features/milestones', {
+      headers: { 'Idempotency-Key': randomUUID() },
+      data: { title: '검색칸 폭 검증 마일스톤', why: '검색칸 placeholder 폭 검증', primary_managed_system_id: system.id, start_date: '2026-10-01', target_date: '2026-12-31' },
+    });
+    expect(created.status()).toBe(201);
+    const milestone = await created.json() as { id: string };
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const list = waitForFoRead(page, '/milestones');
+    await page.goto('/flow/milestones');
+    await expectSuccessfulFoReads([list]);
+    const search = page.getByRole('textbox', { name: '마일스톤 검색' });
+    await expect(search).toHaveAttribute('placeholder', '마일스톤 검색…');
+    await expectPlaceholderFits(search);
+
+    // The detail slot narrows the list column; the search yields width first, so this is the tighter case.
+    await page.goto(`/flow/milestones?focus=${milestone.id}`);
+    await expect(page.getByRole('dialog', { name: '검색칸 폭 검증 마일스톤' })).toBeVisible();
+    await expectPlaceholderFits(search);
+    await evidence(page, testInfo, 'real-milestones-search-detail-open');
+  });
+});
+
 test.describe('VOC 처리함 상세 폭별 배치 (06 §13, #1530)', () => {
   test('도킹은 한 열, 1440·1280 크게 보기는 18rem 속성 열과 독립 스크롤이다', async ({ page }, testInfo) => {
     const systemResponse = await page.request.post('/api/features/managed-systems', {
