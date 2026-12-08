@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId, type MenuView } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, usePlatform, useQueryDraft } from '@ap/kernel';
+import { I18nProvider, PlatformLink, PlatformProvider, createRegistry, usePlatform, useQueryDraft } from '@ap/kernel';
 import { SavedViewPreview } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '@ap/kernel/testing';
 import { PanelAddMenu, PanelWorkspace, PageFilterBar, PlatformPage, StatCard, type PlatformPageProps } from '@ap/components';
@@ -59,6 +59,66 @@ beforeEach(() => {
   });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('keeps menu arrival focus on the title when a missing target opens the query popover', async () => {
+  const configurationId = 'configuration';
+  const home = {
+    id: 'home', primary: true, path: '/', group: groupId('overview'),
+    label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House,
+    permission: 'platform:view' as const, context: noContext, features, pageType: 'overview' as const, pageKeys: [], requiresScope: false,
+  };
+  const registry = createRegistry({
+    spaces: [testSpace()],
+    groups: [{ id: home.group, space: spaceId('mars'), label: home.label, icon: House }],
+    menus: [home, {
+      ...home, id: configurationId, primary: false, path: '/configuration',
+      label: { ko: 'Configuration', en: 'Configuration' }, pageType: 'analysis', requiresScope: true,
+      context: { ...noContext, time: 'apply', roomNames: 'apply' },
+      query: { mode: 'apply', required: { anyContext: ['roomNames'] } },
+    }],
+  });
+  function RoutedPage() {
+    const { route } = usePlatform();
+    return route?.menu.id === configurationId
+      ? <PlatformPage layout="fill" primaryAction={<PlatformLink href="/">Home</PlatformLink>}><Workspace /></PlatformPage>
+      : <PlatformLink href={`/configuration${period}&scopeId=MEM`}>Configuration</PlatformLink>;
+  }
+  const session = testSession(['platform:view'], { scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 }] });
+  const adapter = testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: ['PHOTO'] }) });
+  window.history.replaceState(null, '', '/');
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} slots={{ contextBar: <GlobalContextBar /> }}>
+    <RoutedPage />
+  </PlatformProvider></I18nProvider>);
+
+  fireEvent.click(screen.getByRole('link', { name: 'Configuration' }));
+  const popover = await screen.findByRole('dialog', { name: '조회 조건' });
+  expect(within(popover).getByLabelText('시작일')).toHaveValue('2026-09-25');
+  expect(within(popover).getByRole('button', { name: '대상을 선택하세요' })).toBeVisible();
+  expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
+  await userEvent.tab();
+  expect(screen.getByRole('button', { name: '즐겨찾기에 추가' })).toHaveFocus();
+  expect(popover).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('link', { name: 'Home' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Configuration' }));
+  const reopened = await screen.findByRole('dialog', { name: '조회 조건' });
+  expect(within(reopened).getByRole('button', { name: '대상을 선택하세요' })).toBeVisible();
+  expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
+});
+
+it.each(['click', 'keyboard'] as const)('focuses the first field when the user opens the query popover by %s', async method => {
+  mount();
+  const user = userEvent.setup();
+  const handle = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  if (method === 'click') {
+    fireEvent.click(handle);
+  } else {
+    handle.focus();
+    await user.keyboard('{Enter}');
+  }
+  const popover = await screen.findByRole('dialog', { name: '조회 조건' });
+  expect(within(popover).getByLabelText('시작일')).toHaveFocus();
+});
 
 it('puts applied query conditions, page conditions and workspace commands in one line', async () => {
   mount();

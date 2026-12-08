@@ -88,6 +88,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const [viewAvailable, setViewAvailable] = useState(false);
   const closeTool = useCallback(() => setTool(null), []);
   const focusOnOpen = useRef<'first' | 'period' | null>(null);
+  const openedByRequest = useRef(false);
   const focusedApply = useRef<HTMLButtonElement | null>(null);
   const [targetRequest, setTargetRequest] = useState<TargetPickerRequest>();
   const clearTargetRequest = useCallback(() => setTargetRequest(undefined), []);
@@ -106,6 +107,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const focusPin = useRef(false);
   const collapsed = useRef(false); // Close autofocus runs after the surface unmounts.
   const [pagePinTarget, setPagePinTarget] = useState<HTMLDivElement | null>(null);
+  const [popoverSurface, setPopoverSurface] = useState<HTMLDivElement | null>(null);
   const queryOpener = useRef<HTMLButtonElement | null>(null);
   const interactedOutside = useRef(false);
   const pinTrigger = useRef<HTMLButtonElement>(null);
@@ -166,12 +168,20 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     if (workspace && expanded) {
       if (pinned && focusPin.current && !editor.current?.contains(document.activeElement)) pinTrigger.current?.focus({ preventScroll: true });
       focusPin.current = false;
-      if (inline) focusOnOpen.current = null;
+      if (inline) {
+        focusOnOpen.current = null;
+      } else if (popoverSurface?.isConnected && popoverSurface.contains(editorHost)) {
+        // The host may already have restored focus, in which case Radix skips mount autofocus.
+        const target = focusOnOpen.current;
+        focusOnOpen.current = null;
+        const active = document.activeElement;
+        if (target && (active === pinTrigger.current || !popoverSurface.contains(active))) focusEditor(target);
+      }
       return;
     }
     if (expanded && focusOnOpen.current) focusEditor(focusOnOpen.current);
     focusOnOpen.current = null;
-  }, [expanded, focusEditor, inline, pinned, workspace]);
+  }, [editorHost, expanded, focusEditor, inline, pinned, popoverSurface, workspace]);
   useLayoutEffect(() => {
     const previous = focusedApply.current;
     if (!expanded && previous) {
@@ -185,6 +195,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   };
   const toggle = (open: boolean) => {
     focusOnOpen.current = open ? 'first' : null;
+    openedByRequest.current = open;
     setChoice(open);
     if (!board) collapsePreference.toggle(!open);
     if (!open) {
@@ -252,7 +263,9 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   useReportQueryBarStatus({ folded: !expanded, editing, reasonKeys: workspace && !expanded ? [] : reasons.map(r => r.key), conditionEditorKeys, periodAwaitingApply });
   // The page-condition layer's «조회 조건에서 바꾸기»: open the editor when folded, else move focus into it.
   const requestEditor = (request?: TargetPickerRequest) => {
+    if (!expanded) openedByRequest.current = true;
     if (workspace && !expanded) {
+      focusOnOpen.current = 'first';
       queryOpener.current = request?.opener instanceof HTMLButtonElement ? request.opener : null;
       interactedOutside.current = false;
     }
@@ -315,7 +328,11 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   }}>
     <Button ref={pinTrigger} data-query-editor-pin type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={pinLabel} onClick={event => {
       // The movable host restores its focused control after adoption. Move off the pin before unpinning.
-      if (pinned && document.activeElement === event.currentTarget) focusEditor('first');
+      if (pinned) {
+        if (document.activeElement === event.currentTarget) focusEditor('first');
+        focusOnOpen.current = 'first';
+        openedByRequest.current = true;
+      }
       focusPin.current = !pinned;
       setWorkspaceSurface(pinned ? 'popover' : 'pinned');
     }}>
@@ -431,7 +448,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     return <>
       <section role="region" aria-label={region} data-query-bar data-query-bar-collapsed data-canvas-band
         className={cn('sticky z-20 min-w-0 bg-surface-band', shareStickyTop ?? 'top-12.5')}>
-        <Popover open={popoverOpen} onOpenChange={open => { if (!open) toggle(false); }}>
+        <Popover modal={false} open={popoverOpen} onOpenChange={open => { if (!open) toggle(false); }}>
           <WorkspaceQueryBarRow line={{
             query: chips, queryOpen: expanded, queryEditorId: editorId, chip: CONDITION_CHIP,
             onQueryChip: event => toggleFrom(event.currentTarget),
@@ -448,19 +465,25 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             pinnedTarget: pagePinTarget,
             selection: <AnalysisSelectionChipZone workspace fallbackFocus={disclosure} />,
           }} />
-          <PopoverContent id={editorId} align="start" aria-label={region}
+          <PopoverContent ref={setPopoverSurface} id={editorId} align="start" aria-label={region}
             className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto"
-            onOpenAutoFocus={event => {
-              event.preventDefault();
-              if (document.activeElement === pinTrigger.current || !editor.current?.contains(document.activeElement)) focusEditor(focusOnOpen.current ?? 'first');
-              focusOnOpen.current = null;
-            }}
+            onOpenAutoFocus={event => event.preventDefault()}
             onInteractOutside={event => {
               if (event.defaultPrevented) return;
               // Radix reports the original pointer event at click time. Portalled children still pass through capture.
               const original = event.detail.originalEvent;
-              if (ownedEvents.has(original) || scopeSelectorEvents.has(original) || (event.target instanceof Node && queryOpener.current?.contains(event.target))) event.preventDefault();
-              else interactedOutside.current = true;
+              const target = event.target;
+              if (ownedEvents.has(original) || scopeSelectorEvents.has(original)
+                || (target instanceof Node && (queryOpener.current?.contains(target) || disclosure.current?.contains(target)))) {
+                event.preventDefault();
+                return;
+              }
+              interactedOutside.current = true;
+              if (original.type === 'focusin' && !touched && !openedByRequest.current) {
+                // Tabbing past an untouched automatic open dismisses it for this visit.
+                event.preventDefault();
+                setChoice(false);
+              }
             }}
             onCloseAutoFocus={event => {
               event.preventDefault();
