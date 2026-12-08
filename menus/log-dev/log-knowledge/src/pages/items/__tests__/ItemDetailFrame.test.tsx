@@ -507,6 +507,44 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(queries.filter(q => q.endpoint === 'logKnowledge.itemActivity').at(-1)!.params).toMatchObject({ categories: ['attachment'] });
   });
 
+  describe('file names and sizes (#3808 f2a2)', () => {
+    const citing = () => {
+      const rec = recOf(ITEM)!;
+      rec.files = [FILE_A, FILE_B];
+      rec.revisions.at(-1)!.evidence = [
+        { ordinal: 1, sourceKind: 'attachment', sourceOwner: 'platform', sourceRef: FILE_A.id, sourceVersion: null, contentHash: 'ab'.repeat(32), locator: '3-7', note: null, fileName: FILE_A.fileName, deleted: false },
+        { ordinal: 2, sourceKind: 'attachment', sourceOwner: 'platform', sourceRef: FILE_B.id, sourceVersion: null, contentHash: 'cd'.repeat(32), locator: '3', note: null, fileName: 'gone-rows.csv', deleted: true },
+      ];
+    };
+    const links = (name: string) => within(detailSection(name)).queryAllByRole('link');
+
+    it('links each file name with the adapter’s download href, in «첨부» and on the cited evidence row, never for a gone file', async () => {
+      citing();
+      const downloads = { ...adapter, fileDownloadHref: (id: string) => `/download/${id}` };
+      window.history.replaceState(null, '', `/log/knowledge/items/${ITEM}?v=1`);
+      render(treeWith({ registry, adapter: downloads, ui: <ItemDetail params={{ itemId: ITEM }} />, slot: true, slotLabel: '상세 패널' }));
+      await loaded();
+      expect(links('첨부').map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+        [FILE_A.fileName, `/download/${FILE_A.id}`], [FILE_B.fileName, `/download/${FILE_B.id}`],
+      ]);
+      expect(links('근거').map(link => [link.textContent, link.getAttribute('href')])).toEqual([[FILE_A.fileName, `/download/${FILE_A.id}`]]);
+      expect(detailSection('근거').textContent).toContain('삭제된 파일');
+      expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
+    });
+
+    it('shows the names as plain text where the adapter hands out no download, and each file’s size', async () => {
+      citing();
+      mount();
+      await loaded();
+      expect(links('첨부')).toEqual([]);
+      expect(links('근거')).toEqual([]);
+      expect(detailSection('근거').textContent).toContain(FILE_A.fileName);
+      const rows = within(detailSection('첨부')).getAllByRole('listitem');
+      expect(rows[0]!.textContent).toContain('18.0 KB');
+      expect(rows[1]!.textContent).toContain('5.0 KB');
+    });
+  });
+
   it('lists the Item’s files in «첨부» right after 근거: name, time and uploader, never a hash or key (#3808 f2)', async () => {
     recOf(ITEM)!.files = [FILE_A, FILE_B];
     mount();

@@ -93,6 +93,7 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   const [supports] = useState(createSupportRegistry);
   const { adapter, user, revision } = app.pub;
   const drafts = useMemo(() => createSessionDraftStore(user.id, String(revision)), [user.id, revision]);
+  // Reads stay as the adapter has them, `fileDownloadHref` too: a download link reads a file the server judges per request (#3808).
   const previewAdapter = useMemo(() => readOnly ? {
     ...adapter, menuAction: refuseAction, saveNotice: refuseAction, deleteNotice: refuseAction,
     uploadFile: adapter.uploadFile && refuseAction, saveAnnotation: refuseWrite, deleteAnnotation: refuseWrite,

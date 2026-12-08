@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react';
 import { commonMessages, itemMessages, modelsMessages } from '../../messages';
-import { useActorLabels, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
+import { formatFileSize, useActorLabels, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import type { ItemDetail, ItemEvidence, ItemFile, ItemLinkRow } from '../../endpoints';
 import { OwnerChip } from './ItemBadges';
@@ -37,14 +38,29 @@ export function ItemBodyBlocks({ revision }: { revision: ItemDetail['revision'] 
 
 const EVIDENCE_COLUMNS = { ko: 'grid-cols-[3rem_minmax(0,1fr)]', en: 'grid-cols-[4.5rem_minmax(0,1fr)]' } as const;
 
+/**
+ * A file's name: a download link where this environment hands one out (the adapter's `fileDownloadHref`, judged and audited by
+ * the server on each request), plain text where it does not (the mock) or for an id it does not take.
+ */
+function FileName({ id, name, className }: { id: string; name: string; className?: string }) {
+  const { adapter } = usePlatform();
+  const href = adapter.fileDownloadHref?.(id) ?? null;
+  if (href === null) return <span className={className} title={name}>{name}</span>;
+  return <a href={href} download={name} title={name} className={cn(className, 'text-accent-primary hover:underline')}>{name}</a>;
+}
+
 export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }) {
   const { lang, tx } = useI18n();
   if (evidence.length === 0) return <p className="rounded-md bg-surface-sunken p-3 text-sm text-text-secondary">{tx(itemMessages.noEvidence)}</p>;
   // An `attachment` pointer (#3808 f) names the Item's file and its rows instead of owner, reference and hash; a gone file is not named.
-  const attachmentRows = (e: ItemEvidence): [string, string | null, boolean?][] => [
-    [tx(itemMessages.evidenceFile), citedFileName(e) ?? tx(itemMessages.deletedFile)], [tx(itemMessages.evidenceRows), e.locator === null ? null : rowsText(e.locator, tx)], [tx(commonMessages.note), e.note],
+  const fileCell = (e: ItemEvidence): ReactNode => {
+    const name = citedFileName(e);
+    return name === null ? tx(itemMessages.deletedFile) : <FileName id={e.sourceRef} name={name} />;
+  };
+  const attachmentRows = (e: ItemEvidence): [string, ReactNode, boolean?][] => [
+    [tx(itemMessages.evidenceFile), fileCell(e)], [tx(itemMessages.evidenceRows), e.locator === null ? null : rowsText(e.locator, tx)], [tx(commonMessages.note), e.note],
   ];
-  const rows = (e: ItemEvidence): [string, string | null, boolean?][] => e.sourceKind === 'attachment' ? attachmentRows(e) : [
+  const rows = (e: ItemEvidence): [string, ReactNode, boolean?][] => e.sourceKind === 'attachment' ? attachmentRows(e) : [
     [tx(itemMessages.source), e.sourceOwner], [tx(itemMessages.reference), e.sourceRef, true], [tx(modelsMessages.version), e.sourceVersion], [tx(itemMessages.hash), e.contentHash, true], [tx(itemMessages.location), e.locator, true], [tx(commonMessages.note), e.note],
   ];
   return <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{evidence.map(e => <li key={e.ordinal} className="grid gap-1 rounded-md border border-border-subtle p-2.5 text-sm">
@@ -58,15 +74,14 @@ export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }
 }
 
 /**
- * The Item's files (#3808 f), oldest first: name, then when and by whom it joined the Item (the screen's one people lookup).
- * The name is not a download link yet and the size is not shown: no SDK piece a menu may import builds an attachment download
- * href or words a byte size (reported for #3808 f2; a menu does not copy either).
+ * The Item's files (#3808 f), oldest first: the name (a download link where the environment hands one out), then its size and when
+ * and by whom it joined the Item (the screen's one people lookup).
  */
 export function FileList({ files }: { files: readonly ItemFile[] }) {
   const label = useActorLabels(files.map(f => f.uploadedBy));
   return <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{files.map(f => <li key={f.id} className="grid gap-0.5 text-sm">
-    <span className="truncate text-text-primary" title={f.fileName}>{f.fileName}</span>
-    <span className="tabular text-xs text-text-muted">{instantText(f.uploadedAt)} · <span title={f.uploadedBy}>{label(f.uploadedBy)}</span></span>
+    <FileName id={f.id} name={f.fileName} className="truncate text-text-primary" />
+    <span className="tabular text-xs text-text-muted">{formatFileSize(f.sizeBytes)} · {instantText(f.uploadedAt)} · <span title={f.uploadedBy}>{label(f.uploadedBy)}</span></span>
   </li>)}</ul>;
 }
 

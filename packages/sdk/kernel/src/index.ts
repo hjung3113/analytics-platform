@@ -5,6 +5,7 @@ export type { AnalysisSelectionAvailability, AnalysisSelectionCompare } from './
 export type { AddressTransition } from './platform/contexts';
 export { contractErrorSentence, errorGuidance, formatText, I18nProvider, invalidValueSentence, objectParticle, parseFixedEquipmentLimit, queryMissingSentence, topicParticle, useI18n, useMessages, type ErrorGuidance, type Key, type Lang, type Text, type TextParams } from './i18n';
 export { formatFeedTime, formatListTime, formatSummaryTime, type TimeNotationOptions } from './notation/time';
+export { formatFileSize } from './notation/size';
 export { useTimeNotation, type TimeNotation } from './notation/useTimeNotation';
 export { classifyMetricInit, type MetricInit } from './registry/metric-init';
 export type { CarryProof } from './platform/return-origin';
