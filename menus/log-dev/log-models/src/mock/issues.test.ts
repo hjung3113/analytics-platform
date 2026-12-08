@@ -126,9 +126,11 @@ describe('merged issue activity', () => {
     expect(history.rows.map(row => row.kind)).toContain('occurrence');
     expect(history.rows.map(row => row.kind)).not.toContain('comment');
     // The seeded item has one file attached and one attached then deleted (Q34); attachments stay out of the history category.
+    // #3807 (lead decision): as the server, a file whose deletion is recorded is named on none of its entries, and its
+    // `deleted` entry carries the reason.
     const attachments = read('validationIssueActivity', { issueId, categories: ['attachment'] }) as IssueActivityPage;
-    expect(attachments.rows.map(row => row.kind === 'attachment' ? [row.action, row.fileName] : row.kind)).toEqual([
-      ['attached', 'synthetic-sample-01.log'], ['attached', 'synthetic-sample-02.log'], ['deleted', 'synthetic-sample-02.log'],
+    expect(attachments.rows.map(row => row.kind === 'attachment' ? [row.action, row.fileName, row.reason] : row.kind)).toEqual([
+      ['attached', 'synthetic-sample-01.log', null], ['attached', null, null], ['deleted', null, '합성 사유: 다른 항목에 잘못 올린 파일'],
     ]);
     expect(history.rows.map(row => row.kind)).not.toContain('attachment');
     expect(read('validationIssueActivity', { issueId: fixtureId(999) })).toBeNull();

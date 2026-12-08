@@ -68,12 +68,15 @@ All entries contain `kind`, `id`, `at` and `actorId`.
 | `transition` | `from`, `to`, `reason`, `assigneeActorId`, `basisCommentId`, `occurrenceId`, `duplicateOfIssueId` (all except `from` and `to` are nullable). Hidden citations are null. Basis comments inherit the issue's visibility. |
 | `correction` | `field`, `body`, `correctsEventId` (nullable) |
 | `occurrence` | `roundId`, `attemptId` (nullable), `ruleResultId` (nullable), `evidenceCount` at the cutoff. Occurrences from hidden Rounds are omitted. |
-| `attachment` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached` or `deleted`) |
+| `attachment` | `attachmentId`, `fileName` (nullable), `sizeBytes`, `action` (`attached` or `deleted`), `reason` (nullable) |
 
 Attachment entries (#3807 b, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)) come from
 `log_lifecycle.validation_issue_attachment_event`: one `attached` entry per file linked by `validationIssueAttachFiles`
 (`actorId` = who attached it), with the file's stored name and size; never its storage key or hash. `deleted` entries
-are written by the admin delete (#3807 h). Row references are a reserved shape: this read always returns
+are written by the admin delete (#3807 h) and carry the deletion `reason`; `reason` is null on `attached` entries. A
+file with a `deleted` entry is named on none of its entries: `fileName` is null on both its `attached` and its
+`deleted` entry, because a name can hold personal data (ATT-04) and the delete exists for wrongly uploaded or
+sensitive files. `sizeBytes` stays. Row references are a reserved shape: this read always returns
 `references: []` on comments. `RowReference` contains `attachmentId`, `sha256`, `sheet` (string or null),
 `rowFrom`, `rowTo` and `delimiter` (string or null).
 

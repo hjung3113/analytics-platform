@@ -58,6 +58,8 @@ export const issueText = {
   history: { ko: '이력', en: 'History' },
   attachment: { ko: '첨부', en: 'Attachment' },
   attachmentDeleted: { ko: '첨부 삭제', en: 'Attachment deleted' },
+  deletedFile: { ko: '삭제된 파일', en: 'Deleted file' },
+  deletedFileReason: (reason: string) => ({ ko: `삭제된 파일 · ${reason}`, en: `Deleted file · ${reason}` }),
   transition: { ko: '상태 변경', en: 'State change' },
   correction: { ko: '정정', en: 'Correction' },
   occurrence: { ko: '발생 연결', en: 'Occurrence linked' },

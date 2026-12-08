@@ -36,7 +36,10 @@ function ActivityContent({ entry, roundLabels }: { entry: IssueActivityEntry; ro
       return <><p className="t-caption">{field ? tx(issueText[field]) : entry.field}</p><PlainText text={entry.body} /></>;
     }
     case 'occurrence': return <p>{roundLabels.get(entry.roundId) ?? tx(issueText.roundUnavailable)}</p>;
-    case 'attachment': return <PlainText text={entry.fileName} />;
+    // A deleted file is named on none of its entries (`fileName: null`); its `deleted` entry carries the reason.
+    case 'attachment': return <PlainText text={entry.action === 'deleted'
+      ? tx(entry.reason ? issueText.deletedFileReason(entry.reason) : issueText.deletedFile)
+      : entry.fileName ?? tx(issueText.deletedFile)} />;
   }
 }
 

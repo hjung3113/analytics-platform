@@ -26,7 +26,8 @@ export type ValidationIssueActivityEntry = ActivityEntry & (
   | { kind: 'transition'; from: IssueState; to: IssueState; reason: string | null; assigneeActorId: string | null; basisCommentId: string | null; occurrenceId: string | null; duplicateOfIssueId: string | null }
   | { kind: 'correction'; field: string; body: string; correctsEventId: string | null }
   | { kind: 'occurrence'; roundId: string; attemptId: string | null; ruleResultId: string | null; evidenceCount: number }
-  | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' | 'deleted' }
+  /** `fileName` is null on every entry of a file whose deletion is recorded; `reason` is set on the `deleted` entry only. */
+  | { kind: 'attachment'; attachmentId: string; fileName: string | null; sizeBytes: number; action: 'attached' | 'deleted'; reason: string | null }
 );
 
 export const VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY: Readonly<Record<ValidationIssueActivityCategory, readonly ValidationIssueActivityEntry['kind'][]>> = {

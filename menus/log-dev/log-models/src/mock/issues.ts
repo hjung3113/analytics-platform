@@ -29,12 +29,13 @@ function seed() {
   store.comments = [{ id: fixtureId(1808701), target: `issue:${ISSUE_ID}`, authorActorId: fixtureId(41), body: '합성 댓글: 다음 Round에서 다시 확인합니다.', correctsCommentId: null, createdAt: at }, { id: fixtureId(1808702), target: `round:${ROUND_ID}`, authorActorId: fixtureId(41), body: '합성 Round 의견: 샘플 구성은 확인했습니다.', correctsCommentId: null, createdAt: at }];
   store.events = [{ id: fixtureId(1808801), issueId: ISSUE_ID, kind: 'field_corrected', field: 'body', body: store.issues[0]!.body, correctsEventId: null, actorId: fixtureId(41), createdAt: '2026-11-07T00:42:00.000Z' }];
   store.transitions = [];
-  // One file still attached and one attached then deleted, so the activity shows both attachment entries.
-  const attached = { issueId: ISSUE_ID, actorId: fixtureId(41), sizeBytes: 2048 };
+  // One file still attached and one attached then deleted, so the activity shows both attachment entries; the deleted
+  // one is named on none of its entries (as the server) and its `deleted` entry carries the reason.
+  const attached = { issueId: ISSUE_ID, actorId: fixtureId(41), sizeBytes: 2048, reason: null };
   store.attachments = [
     { ...attached, id: fixtureId(1808901), attachmentId: fixtureId(1808911), fileName: 'synthetic-sample-01.log', action: 'attached', createdAt: '2026-11-07T00:43:00.000Z' },
     { ...attached, id: fixtureId(1808902), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', action: 'attached', createdAt: '2026-11-07T00:43:30.000Z' },
-    { ...attached, id: fixtureId(1808903), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', action: 'deleted', createdAt: '2026-11-07T00:44:00.000Z' },
+    { ...attached, id: fixtureId(1808903), attachmentId: fixtureId(1808912), fileName: 'synthetic-sample-02.log', action: 'deleted', reason: '합성 사유: 다른 항목에 잘못 올린 파일', createdAt: '2026-11-07T00:44:00.000Z' },
   ];
 }
 seed();
@@ -198,10 +199,12 @@ function activityPage(issue: Issue, params: Params, actor: string, rounds: Round
           roundId: o.roundId, attemptId: o.attemptId, ruleResultId: o.ruleResultId, evidenceCount: o.evidence.filter(seen).length });
       }
     }
+    // As the server: a file whose deletion is recorded is named on none of its entries; `deleted` carries the reason.
     if (includes('attachment')) for (const a of store.attachments) {
       if (a.issueId !== issue.id || !seen(a)) continue;
       const { issueId: _issueId, createdAt, ...event } = a;
-      entries.push({ kind: 'attachment', ...event, at: createdAt, createdAt });
+      const deleted = store.attachments.some(d => d.attachmentId === a.attachmentId && d.action === 'deleted');
+      entries.push({ kind: 'attachment', ...event, fileName: deleted ? null : a.fileName, at: createdAt, createdAt });
     }
     return entries;
   }, entry => entry.at, entry => `${entry.id}:${activityRank[entry.kind]}`);
