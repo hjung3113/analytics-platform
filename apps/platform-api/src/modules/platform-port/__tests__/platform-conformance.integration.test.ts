@@ -151,7 +151,6 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
   serverSpec('logKnowledge.accessRules', 'log-knowledge-access', 'knowledge:access-manage', ['targetKind', 'targetId', 'page', 'pageSize']),
   serverSpec('logKnowledge.searchIndexStatus', 'log-knowledge-access', 'knowledge:access-manage', []),
   serverSpec('logExplorer.evidenceLinks', 'log-explorer', 'platform:view', ['fileRef', 'line', 'fileSha256', 'page', 'pageSize']),
-  serverSpec('logLifecycle.validationIssueActivity', 'log-models', 'platform:view', ['issueId', 'categories', 'cursor', 'limit']),
   serverSpec('logExplorer.usage', 'log-explorer', 'console:access', ['day']),
 ];
 /** Reads only an admin session passes (`console:access` is the workspace-admin rule); the pool's developers cannot. */

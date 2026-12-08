@@ -1,3 +1,5 @@
+import type { TipTapDoc } from '@ap/ui';
+import type { ValidationIssueDetail as LegacyIssueDetail } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
 
@@ -21,7 +23,7 @@ export function isDiagnosticSelection(value: string) {
 type Params = Record<string, unknown>;
 const keys = (names: string[]) => Object.fromEntries(names.map(n => [n, true as const]));
 const reads = {
-  validationIssues: ['projectId', 'roundId', 'states', 'cursor', 'limit'], validationIssueDetail: ['issueId', 'cursor', 'limit'], validationIssueThread: ['issueId', 'cursor', 'limit'], validationIssueHistory: ['issueId', 'of', 'cursor', 'limit'], roundDiscussion: ['roundId', 'cursor', 'limit'],
+  validationIssues: ['projectId', 'roundId', 'states', 'cursor', 'limit'], validationIssueDetail: ['issueId', 'cursor', 'limit'], validationIssueActivity: ['issueId', 'categories', 'cursor', 'limit'], validationIssueThread: ['issueId', 'cursor', 'limit'], validationIssueHistory: ['issueId', 'of', 'cursor', 'limit'], roundDiscussion: ['roundId', 'cursor', 'limit'],
   hierarchy: ['op', 'parentId', 'nodeId', 'query', 'cursor', 'limit'],
   models: ['q', 'page', 'pageSize', 'sorting', 'filters', 'includeClosedProjects'], projectDetail: ['projectId'], projectEvents: ['projectId', 'page', 'pageSize'], rounds: ['projectId'], roundDetail: ['roundId'], roundEvidence: ['roundId'],
   diagnostics: ['attemptId', 'ruleResultId', 'page', 'pageSize'], diagnosticItem: ['attemptId', 'producer', 'itemKey', 'tableKey', 'rowOffset'],
@@ -41,7 +43,7 @@ const actionInputs: Record<string, string[]> = {
 export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(Object.entries(actionInputs).map(([name, input]) => [name, defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: name.startsWith('request') ? 'log-validation-requests' : 'log-models', permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE, requiresScope: false, inputKeys: keys(input), concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version', invalidates: Object.values(endpoints).filter(e => e.id !== 'logLifecycle.excerpt' && e.menuId === (name.startsWith('request') ? 'log-validation-requests' : 'log-models')) })]));
 /** Human validation record writes (#1808 N2): concurrency `none`, invalidating only the five discussion reads. */
 const issueInputs: Record<string, string[]> = {
-  validationIssueRegister: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'], validationIssueComment: ['issueId', 'body', 'correctsCommentId'], validationIssueCorrect: ['issueId', 'field', 'body', 'correctsEventId'],
+  validationIssueRegister: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'], validationIssueComment: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId'], validationIssueCorrect: ['issueId', 'field', 'body', 'correctsEventId'],
   validationIssueLinkOccurrence: ['issueId', 'roundId', 'attemptId', 'ruleResultId'], validationIssueLinkEvidence: ['occurrenceId', 'refs'], roundDiscussionComment: ['roundId', 'body', 'correctsCommentId'],
 };
 /** The read endpoint `name`; a name outside `reads` is a programming error, so it fails at module load instead of later. */
@@ -50,7 +52,7 @@ export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
   if (spec === undefined) throw new Error(`log-models has no read endpoint ${name}`);
   return spec;
 }
-const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueThread', 'validationIssueHistory', 'roundDiscussion'].map(endpointNamed);
+const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'validationIssueThread', 'validationIssueHistory', 'roundDiscussion'].map(endpointNamed);
 for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
 export const VF_BINDING_KEYS = ['verdictRevision', 'snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const;
 const vfInputs = {
@@ -79,7 +81,7 @@ for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actio
 });
 export const endpointSpecs = Object.values(endpoints);
 
-export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
+export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
 export {
   VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfException,
   type VfFollowup, type VfFrozenDecision,
@@ -94,3 +96,57 @@ export type VfRow = ScreenVfRow & { issueLink: VfIssueLink };
 export type VfDetail = ScreenVfDetail & { issueLink: VfIssueLink };
 export type VfReview = Omit<ScreenVfReview, 'rows' | 'selected'> & { rows: VfRow[]; selected: VfDetail | null };
 
+export type { TipTapDoc };
+
+/** Wire contract mirrored from the server-owned validation-issue activity declaration. */
+export const ACTIVITY_CATEGORIES = ['comment', 'history', 'attachment'] as const;
+export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
+export type IssueState = 'reported' | 'investigating' | 'fix_requested' | 'vendor_inquiry' | 'on_hold'
+  | 'fix_verified' | 'by_design' | 'waived' | 'dismissed';
+
+type TransitionFields = {
+  reason: string | null;
+  assigneeActorId: string | null;
+  basisCommentId: string | null;
+  occurrenceId: string | null;
+  duplicateOfIssueId: string | null;
+};
+
+export type ValidationIssueDetail = LegacyIssueDetail & {
+  displayNo: number;
+  state: IssueState;
+  assigneeActorId: string | null;
+  stateVersion: string;
+  lastTransition: (TransitionFields & {
+    id: string;
+    seq: number;
+    fromState: IssueState;
+    toState: IssueState;
+    actorId: string;
+    createdAt: string;
+  }) | null;
+  allowedTransitions: {
+    toState: IssueState;
+    requirements: Record<keyof TransitionFields, 'required' | 'optional' | 'forbidden'>;
+  }[];
+};
+
+type RowReference = {
+  attachmentId: string;
+  sha256: string;
+  sheet: string | null;
+  rowFrom: number;
+  rowTo: number;
+  delimiter: string | null;
+};
+
+export type IssueActivityEntry = { id: string; at: string; actorId: string } & (
+  | { kind: 'comment'; body: string; bodyRichContent: TipTapDoc | null; correctsCommentId: string | null; references: RowReference[] }
+  | ({ kind: 'transition'; from: IssueState; to: IssueState } & TransitionFields)
+  | { kind: 'correction'; field: string; body: string; correctsEventId: string | null }
+  | { kind: 'occurrence'; roundId: string; attemptId: string | null; ruleResultId: string | null; evidenceCount: number }
+  | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' | 'deleted' }
+);
+
+export type IssueActivityPage = { rows: IssueActivityEntry[]; olderCursor?: string };
+export type ValidationIssueActivityResponse = IssueActivityPage | null;

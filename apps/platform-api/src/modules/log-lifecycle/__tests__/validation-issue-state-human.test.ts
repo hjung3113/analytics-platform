@@ -57,3 +57,12 @@ describe('validationIssueChangeState human-only waived', () => {
     expect(await action.authorize(actor, tx, input('on_hold'))).toBe(true);
   });
 });
+
+it('refreshes merged activity after every validation issue write', () => {
+  const deps = trap('deps') as LogLifecycleDeps;
+  const declarations = validationIssueActions(deps);
+  expect(declarations.map(({ spec }) => spec.id)).toContain('logLifecycle.validationIssueChangeState');
+  for (const { spec } of declarations) {
+    expect(spec.invalidates, spec.id).toContain('logLifecycle.validationIssueActivity');
+  }
+});

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyGlobal } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, ATTEMPT_ID, PROJECT_ID, ROUND_ID, REQUEST_ID, fixtureId, resetLifecycle } from './index';
 import type { RoleId } from '@ap/mock-server';
-import type { CursorPage, DiscussionComment, RequestDetail, RoundDetail, ValidationIssueDetail, ValidationIssueRow } from '../endpoints';
+import type { CursorPage, DiscussionComment, IssueActivityPage, RequestDetail, RoundDetail, ValidationIssueDetail, ValidationIssueRow } from '../endpoints';
 
 type Params = Record<string, unknown>;
 const endpoint = (name: string) => logLifecycleMock.find(e => e.spec.id === `logLifecycle.${name}`)!;
@@ -95,5 +95,82 @@ describe('synthetic human validation records (#1808)', () => {
     write('roundDiscussionComment', { roundId: ROUND_ID, body: '의견' });
     expect(JSON.stringify([read('roundDetail', { roundId: ROUND_ID }), read('requestDetail', { requestId: REQUEST_ID }), read('ruleResults', { attemptId: ATTEMPT_ID })])).toBe(before);
     expect((read('validationIssueDetail', { issueId: id }) as ValidationIssueDetail).occurrences.rows).toHaveLength(1);
+  });
+});
+
+describe('merged issue activity', () => {
+  const issueId = fixtureId(1808501);
+  it('pages newest windows in ascending order and binds its cursor', () => {
+    write('validationIssueComment', { issueId, body: 'Middle comment' });
+    write('validationIssueComment', { issueId, body: 'Newest comment' });
+    const first = read('validationIssueActivity', { issueId, categories: ['comment'], limit: 2 }) as { rows: { body: string }[]; olderCursor: string };
+    expect(first.rows.map(row => row.body)).toEqual(['Middle comment', 'Newest comment']);
+    expect(first.olderCursor).toBeTruthy();
+    write('validationIssueComment', { issueId, body: 'Written after cutoff' });
+    const older = read('validationIssueActivity', { issueId, categories: ['comment'], limit: 2, cursor: first.olderCursor });
+    expect(older).toEqual({ rows: [expect.objectContaining({ kind: 'comment', body: expect.stringContaining('합성 댓글') })] });
+    expect(() => read('validationIssueActivity', { issueId, limit: 2, cursor: first.olderCursor })).toThrow('cursor_invalid');
+    expect(() => read('validationIssueActivity', { issueId, categories: ['comment'], limit: 2, cursor: first.olderCursor }, 'engineer')).toThrow('cursor_invalid');
+    expect(() => read('validationIssueActivity', { issueId, categories: ['comment'], limit: 1, cursor: first.olderCursor })).toThrow('cursor_invalid');
+  });
+
+  it('distinguishes history, attachments and an unreadable issue', () => {
+    const all = read('validationIssueActivity', { issueId });
+    expect(all).toMatchObject({ rows: expect.arrayContaining([expect.objectContaining({ kind: 'comment' }), expect.objectContaining({ kind: 'occurrence' })]) });
+    const history = read('validationIssueActivity', { issueId, categories: ['history'] }) as { rows: { kind: string }[] };
+    expect(history.rows.map(row => row.kind)).toContain('occurrence');
+    expect(history.rows.map(row => row.kind)).not.toContain('comment');
+    expect(read('validationIssueActivity', { issueId, categories: ['attachment'] })).toEqual({ rows: [] });
+    expect(read('validationIssueActivity', { issueId: fixtureId(999) })).toBeNull();
+  });
+
+  it('stores the rich comment and exposes derived plain text to legacy thread callers', () => {
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Synthetic bold comment', marks: [{ type: 'bold' }] }] }] };
+    const input = { issueId, bodyRichContent: doc };
+    expect(action('validationIssueComment').validate?.({ ...input, body: 'ambiguous' }))
+      .toEqual([{ path: ['bodyRichContent'], code: 'mutually_exclusive' }]);
+    expect(action('validationIssueComment').validate?.(input)).toEqual([]);
+    write('validationIssueComment', input);
+    const activity = read('validationIssueActivity', { issueId, categories: ['comment'] }) as IssueActivityPage;
+    expect(activity.rows.at(-1)).toMatchObject({ kind: 'comment', body: 'Synthetic bold comment', bodyRichContent: doc });
+    const thread = read('validationIssueThread', { issueId }) as CursorPage<DiscussionComment>;
+    expect(thread.rows.at(-1)).toMatchObject({ body: 'Synthetic bold comment' });
+    expect(thread.rows.at(-1)).not.toHaveProperty('bodyRichContent');
+    expect(JSON.stringify(read('roundDiscussion', { roundId: ROUND_ID }))).not.toContain('Synthetic bold comment');
+  });
+
+  it('C3 rejects a rich comment the server refuses (a mention on the comment surface) and stores nothing', () => {
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Synthetic note ' }, { type: 'mention', attrs: { id: fixtureId(41), label: 'Synthetic actor' } }] }] };
+    const input = { issueId, bodyRichContent: doc };
+    const before = (read('validationIssueActivity', { issueId, categories: ['comment'] }) as IssueActivityPage).rows.length;
+    expect(action('validationIssueComment').validate?.(input)).toEqual([{ path: ['bodyRichContent'], code: 'disallowed_node' }]);
+    expect(() => write('validationIssueComment', input)).toThrow();
+    expect((read('validationIssueActivity', { issueId, categories: ['comment'] }) as IssueActivityPage).rows).toHaveLength(before);
+  });
+
+  function registerCaseFixture() {
+    const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    const { id } = write('validationIssueRegister', { projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: 'Case', body: 'Description' }).data as { id: string };
+    uuid.mockRestore();
+    return id;
+  }
+
+  it('C2 reads the canonical issue for mixed-case UUID input', () => {
+    const id = registerCaseFixture();
+    expect(read('validationIssueDetail', { issueId: id.toUpperCase() })).toMatchObject({ id });
+  });
+
+  it('C2 writes to the canonical issue for mixed-case UUID input', () => {
+    const id = registerCaseFixture();
+    expect(write('validationIssueComment', { issueId: id.toUpperCase(), body: 'Mixed-case target' }).data).toMatchObject({ issueId: id });
+    expect(read('validationIssueActivity', { issueId: id })).toMatchObject({
+      rows: expect.arrayContaining([expect.objectContaining({ body: 'Mixed-case target' })]),
+    });
+  });
+
+  it('assigns a stable number and default state to seeded and registered items', () => {
+    expect(read('validationIssueDetail', { issueId })).toMatchObject({ displayNo: 1, state: 'reported', stateVersion: '0', assigneeActorId: null });
+    const { id } = write('validationIssueRegister', { projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: 'Next item', body: 'Description' }).data as { id: string };
+    expect(read('validationIssueDetail', { issueId: id })).toMatchObject({ displayNo: 2, state: 'reported', lastTransition: null, allowedTransitions: [], occurrences: { rows: [] } });
   });
 });

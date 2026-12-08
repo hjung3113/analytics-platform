@@ -1,5 +1,6 @@
 import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RichCommentComposer, type RichCommentComposerProps } from '../../index';
@@ -13,13 +14,22 @@ function renderComposer(options: Partial<RichCommentComposerProps> = {}) {
   const onSubmit = vi.fn<RichCommentComposerProps['onSubmit']>().mockResolvedValue('ok');
   return {
     onSubmit,
-    ...render(<RichCommentComposer surface="comment" ariaLabel="Comment" limit={20}
+    ...render(<RichCommentComposer surface="comment" label="Comment" limit={20}
       submitLabel="Send" onSubmit={onSubmit} {...options} />, { wrapper: I18nProvider }),
   };
 }
 
 function findEditor() {
   return screen.findByRole('textbox', { name: 'Comment' });
+}
+
+function stubSelectionGeometry() {
+  const createRange = document.createRange.bind(document);
+  // ProseMirror measures the restored selection in a focused editor.
+  vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+    getClientRects: () => [],
+    getBoundingClientRect: () => new DOMRect(),
+  }));
 }
 
 function paste(editor: HTMLElement, content: Record<string, string>) {
@@ -54,6 +64,42 @@ describe('RichCommentComposer', () => {
     expect.soft(screen.getByRole('textbox', { name: 'Custom tool' })).toHaveFocus();
   });
 
+  it.each(['ok', { error: 'Try again' }] as const)('keeps keyboard focus through a button send (%j)', async result => {
+    stubSelectionGeometry();
+    const user = userEvent.setup();
+    let finish!: (value: typeof result) => void;
+    renderComposer({
+      initialDraft: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Ready to send' }] }] },
+      onSubmit: () => new Promise(resolve => { finish = resolve; }),
+    });
+    const editor = await findEditor();
+    editor.focus();
+    await user.tab();
+    const send = submitButton();
+    expect(send).toHaveFocus();
+    await user.click(send);
+    expect.soft(send).toBeEnabled();
+    expect.soft(send).toHaveAttribute('aria-disabled', 'true');
+    expect(send).toHaveFocus();
+
+    await act(async () => { finish(result); });
+    if (result === 'ok') {
+      const newEditor = await findEditor();
+      expect(newEditor).not.toBe(editor);
+      expect(newEditor).toHaveFocus();
+    } else {
+      expect(screen.getByRole('alert')).toHaveTextContent(result.error);
+      expect(send).toHaveFocus();
+    }
+  });
+
+  it('uses the public label for the visible title and editor name', async () => {
+    render(<RichCommentComposer surface="comment" label="Write a reply" limit={20}
+      submitLabel="Send" onSubmit={async () => 'ok'} />, { wrapper: I18nProvider });
+    expect(screen.getByText('Write a reply')).toBeVisible();
+    expect(await screen.findByRole('textbox', { name: 'Write a reply' })).toBeVisible();
+  });
+
   it('submits the rich doc once, locks editing while pending and clears on success', async () => {
     const { onSubmit } = renderComposer();
     let finish: (value: 'ok') => void = () => {};
@@ -71,7 +117,8 @@ describe('RichCommentComposer', () => {
       }],
     });
     expect(submitButton()).toHaveAttribute('aria-busy', 'true');
-    expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toBeEnabled();
+    expect(submitButton()).toHaveAttribute('aria-disabled', 'true');
     await waitFor(() => expect(editor).toHaveAttribute('contenteditable', 'false'));
     fireEvent.click(submitButton());
     expect(onSubmit).toHaveBeenCalledOnce();
@@ -82,6 +129,52 @@ describe('RichCommentComposer', () => {
     expect(editor).toHaveAttribute('contenteditable', 'true');
     expect(submitButton()).not.toHaveAttribute('aria-busy');
     expect(screen.getByText('0 / 20')).toBeInTheDocument();
+  });
+
+  it('restores the last reported draft on a fresh mount', async () => {
+    const onDraftChange = vi.fn<NonNullable<RichCommentComposerProps['onDraftChange']>>();
+    const original = renderComposer({ onDraftChange });
+    paste(await findEditor(), { 'text/html': '<p><strong>saved draft</strong></p>' });
+    const draft = onDraftChange.mock.lastCall?.[0];
+    expect(draft).toMatchObject({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'saved draft', marks: [{ type: 'bold' }] }] }],
+    });
+    original.unmount();
+
+    renderComposer({ initialDraft: draft ?? null });
+    expect((await findEditor()).querySelector('strong')).toHaveTextContent('saved draft');
+    expect(submitButton()).toBeEnabled();
+  });
+
+  it('reports a cleared draft only after a successful send', async () => {
+    const onDraftChange = vi.fn<NonNullable<RichCommentComposerProps['onDraftChange']>>();
+    const { onSubmit } = renderComposer({ onDraftChange });
+    onSubmit.mockResolvedValueOnce({ error: 'Try again' });
+    paste(await findEditor(), { 'text/plain': 'retained draft' });
+    expect(onDraftChange).toHaveBeenCalledOnce();
+    fireEvent.click(submitButton());
+    await screen.findByRole('alert');
+    expect(onDraftChange).toHaveBeenCalledOnce();
+
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith(null));
+    expect(onDraftChange).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { name: 'supplementary characters', text: '😀'.repeat(4000) },
+    { name: 'combining marks', text: `😀${'e\u0301'.repeat(1999)}x` },
+  ])('counts $name as code points at the 4,000-character boundary', async ({ text }) => {
+    const { onSubmit } = renderComposer({ limit: 4000 });
+    const editor = await findEditor();
+    paste(editor, { 'text/plain': text });
+    expect(screen.getByText('4000 / 4000')).toBeInTheDocument();
+    expect(submitButton()).toBeEnabled();
+    paste(editor, { 'text/plain': 'x' });
+    expect(screen.getByText('4001 / 4000')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -215,12 +308,7 @@ describe('RichCommentComposer', () => {
     const nextEditor = await findEditor();
     expect(nextEditor).toHaveFocus();
     expect(nextEditor.textContent).toBe('');
-    const createRange = document.createRange.bind(document);
-    // ProseMirror measures the restored selection in a focused editor.
-    vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
-      getClientRects: () => [],
-      getBoundingClientRect: () => new DOMRect(),
-    }));
+    stubSelectionGeometry();
     fireEvent.keyDown(nextEditor, { key: 'z', code: 'KeyZ', ctrlKey: true });
     expect(nextEditor.textContent).toBe('');
     expect(submitButton()).toBeDisabled();
@@ -250,6 +338,7 @@ describe('RichCommentComposer', () => {
 
     const nextEditor = await findEditor();
     expect(nextEditor.textContent).toBe('');
+    stubSelectionGeometry();
     fireEvent.keyDown(nextEditor, { key: 'z', code: 'KeyZ', ctrlKey: true });
     expect(nextEditor.textContent).toBe('');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();

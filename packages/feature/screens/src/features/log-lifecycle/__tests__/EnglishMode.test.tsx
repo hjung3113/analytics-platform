@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
-import type { Attempt, DiagnosticItem, DiagnosticList, GateDecision, LifecycleApi, Model, Project, QueueStatus, ReadState, RequestDetail, RequestRow, Round, RoundDetail, RuleResult, ScreenProps, ValidationIssueDetail, ValidationIssueRow } from '../contracts';
+import type { Attempt, DiagnosticItem, DiagnosticList, GateDecision, LifecycleApi, Model, Project, QueueStatus, ReadState, RequestDetail, RequestRow, Round, RoundDetail, RuleResult, ScreenProps, ValidationIssueRow } from '../contracts';
 import { LifecycleForm } from '../forms';
 import { GatePanel } from '../GatePanel';
 import { ModelsScreen } from '../ModelsScreen';
@@ -35,7 +35,9 @@ const rounds: Round[] = [{ id: ID, projectId: ID, seq: 3, stage: 'alpha', status
 
 function makeProps(data: Record<string, unknown>): ScreenProps {
   const api: LifecycleApi = { useRead: <T,>(name: string): ReadState<T> => ({ status: 'done', data: (data[name] ?? null) as T | null, retry: vi.fn() }), useAction: () => ({ pending: false, run: vi.fn() }) };
-  return { api, ui: fakeUi({ sourceView: () => <p>Source view</p>, drawer: p => createPortal(<section role="dialog" aria-labelledby="test-drawer-title"><h2 id="test-drawer-title">{p.title}</h2>{p.subtitle}{p.body}<button type="button" onClick={p.requestClose}>Close</button></section>, document.body) }), canProject: true, canRound: true, actorId: ID, setSelection: vi.fn() };
+  return { api, ui: fakeUi({ sourceView: () => <p>Source view</p>, issueDetail: parts => <section role="dialog" aria-label="Item detail">
+    <span>{parts.issueId}</span><button type="button" onClick={parts.onClose}>Close</button>
+  </section>, drawer: p => createPortal(<section role="dialog" aria-labelledby="test-drawer-title"><h2 id="test-drawer-title">{p.title}</h2>{p.subtitle}{p.body}<button type="button" onClick={p.requestClose}>Close</button></section>, document.body) }), canProject: true, canRound: true, actorId: ID, setSelection: vi.fn() };
 }
 
 function assertNoHangulUi() {
@@ -190,7 +192,6 @@ const bRequest: RequestDetail = { ...requestRow, state: 'succeeded', attempts: [
 const bRound: RoundDetail = { ...roundDetail, sampleSet: { sourceOwner: 'team', files: [{ fileRef: 'sample.log', order: 1, sha256: SHA }] }, gateDecisions: [bDecision], gateAvailability: { targetStage: 'beta', projectVersion: '7', reasons: ['verdict_not_pass'], decisions: { approved: { allowed: false, reasons: ['verdict_not_pass'] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: { decisiveAttemptId: 'a1', attempts: [{ attemptId: 'a1', requestId: ID, attemptNo: 1, verdict: 'fail', ruleSetRevision: 'r1', endedAt: AT }], specPin: { revisionId: 'spec-1', changeSetDigest: SHA }, sampleManifestDigest: SHA, evidenceLinks: [{ attachmentId: 'att-1', linkedAt: AT }] } } };
 const bRule: RuleResult = { id: 'r1', ruleId: 'SYN-R001', result: 'FAIL', required: true, expected: 'Match', observed: 'Mismatch', evidence: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA, hasExcerpt: true }], hasExcerpt: true, opinion: { grade: { key: 'g1', label: 'G1' }, mark: null, hasNote: true, at: AT, count: 2 } };
 const bIssueRow: ValidationIssueRow = { id: ID_2, projectId: ID, firstRoundId: ID, title: 'Sample issue', reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 1, occurrenceCount: 1, roundCount: 1 };
-const bIssueDetail: ValidationIssueDetail = { ...bIssueRow, body: 'Issue body', expected: 'Exp', actual: 'Act', repro: 'Repro', occurrences: { rows: [{ id: 'occ-1', roundId: ID, attemptId: 'a1', ruleResultId: 'r1', linkerActorId: ID, createdAt: AT, evidence: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA }] }] } };
 const bDiagList: DiagnosticList = { access: 'granted', documents: [{ producer: 'prod-1', producerVersion: '1.0', schemaVersion: 1, itemCount: 1, createdAt: AT }], rows: [{ producer: 'prod-1', itemKey: 'diag-1', origin: 'rule', ruleResultId: 'r1', bodyState: 'live', title: 'Timing diff', evidenceCount: 1, tableCount: 1, rowCounts: [1] }], total: 1 };
 const bDiagItem: DiagnosticItem = { producer: 'prod-1', itemKey: 'diag-1', origin: 'rule', ruleResultId: 'r1', bodyState: 'live', title: 'Timing diff', explanation: 'Explanation text', evidenceRefs: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA }], tables: [{ tableKey: 't1', title: 'Table 1', columns: [{ key: 'c1', label: 'Col 1', type: 'string' }], totalRows: 1, rowOffset: 0, rows: [{ c1: 'val' }] }] };
 
@@ -202,9 +203,7 @@ function makeRoundData(): Record<string, unknown> {
     opinions: { rows: [{ id: 'op1', itemKey: 'SYN-R001', grade: { key: 'g1', label: 'G1' }, mark: null, at: AT, ruleResultId: 'r1', note: 'Query note', evidence: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA }], inputRevision: 'r1', producer: 'p1', author: { id: ID, displayName: '김개발' } }], total: 1 },
     evidenceStates: { rows: [{ ruleResultId: 'r1', evidenceIndex: 0, evidenceRef: { fileRef: 'sample.log', line: 10, fileSha256: SHA }, excerptState: 'not_loaded', sourceState: 'not_checked' }] },
     excerpt: { deleted: false, excerpt: 'log line 10' },
-    validationIssues: { rows: [bIssueRow] }, validationIssueDetail: bIssueDetail,
-    validationIssueThread: { rows: [{ id: 'c1', authorActorId: ID, body: 'Thread note', correctsCommentId: null, createdAt: AT }] },
-    validationIssueHistory: { rows: [{ id: 'h1', kind: 'field_corrected', field: 'body', body: 'Updated body', correctsEventId: null, actorId: ID, createdAt: AT }] },
+    validationIssues: { rows: [bIssueRow] },
     roundDiscussion: { rows: [{ id: 'd1', authorActorId: ID, body: 'Round note', correctsCommentId: null, createdAt: AT }] },
     diagnostics: bDiagList, diagnosticItem: { item: bDiagItem },
   };
@@ -289,8 +288,7 @@ describe('Scope B screens in English mode (#3722)', () => {
     await user.click(screen.getByRole('button', { name: 'Close' }));
 
     await user.click(screen.getByRole('button', { name: 'Sample issue' }));
-    expect(screen.getByRole('dialog', { name: /Sample issue/ })).toBeTruthy();
-    expect(screen.getByRole('list', { name: 'Occurrences · Linked evidence' })).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: 'Item detail' })).getByText(ID_2)).toBeTruthy();
     assertNoHangulUi();
     await user.click(screen.getByRole('button', { name: 'Close' }));
 

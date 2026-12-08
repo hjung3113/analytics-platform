@@ -4,6 +4,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider, useI18n } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { ActivityStream } from '../../activity/ActivityStream';
 import { DetailDrawer } from '../DetailDrawer';
 
 function Host() { const slot = useDetailPanelSlotHost(); return <aside ref={slot.ref} />; }
@@ -44,6 +45,18 @@ it.each(['ko', 'en'] as const)('declares body, properties, activity in DOM order
   expect(properties).not.toHaveClass('overflow-auto');
   expect(document.querySelector('[data-detail-region="body"]')).toHaveClass('px-5');
   expect(grid.querySelector('[data-detail-reading-column]')).toBeNull();
+});
+
+it('exposes one Activity landmark and keeps the heading and list distinct', () => {
+  const activity = <ActivityStream entries={[{
+    id: 'one', at: '2026-12-07T00:10:00Z', icon: null, title: 'Comment', actor: 'Reader', content: 'Example',
+  }]} categories={[{ id: 'all', label: 'All' }]} category="all" onCategoryChange={() => {}}
+    hasOlder={false} loadingOlder={false} onLoadOlder={() => {}}
+    status="ready" onRetry={() => {}} emptyText="No activity" />;
+  render(<Fixture lang="en" tabs={[{ id: 'main', label: 'Main', regions: { body: 'Body', activity } }]} />);
+  expect(screen.getAllByRole('region', { name: 'Activity' })).toHaveLength(1);
+  expect(screen.getByRole('heading', { name: 'Activity' })).toBeVisible();
+  expect(screen.getByRole('list')).not.toHaveAccessibleName('Activity');
 });
 
 it.each([

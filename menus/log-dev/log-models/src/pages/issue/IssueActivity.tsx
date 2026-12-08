@@ -1,0 +1,80 @@
+import { ActivityStream, type ActivityStreamEntry } from '@ap/components';
+import { useI18n } from '@ap/kernel';
+import { RichContentRenderer } from '@ap/ui';
+import { ClipboardList, File, GitBranch, History, MessageSquare, Pencil } from 'lucide-react';
+import { type ReactNode } from 'react';
+import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type ValidationIssueDetail } from '../../endpoints';
+import { issueStateText, issueText } from '../../messages';
+import { issueActor, issueInstant } from './issueDisplay';
+import { useIssuePages, type IssueApi } from './useIssuePages';
+
+const CATEGORIES = ['all', ...ACTIVITY_CATEGORIES] as const;
+export type IssueFilter = { category: 'all' | ActivityCategory; change: number };
+const icon = { comment: MessageSquare, transition: History, correction: Pencil, occurrence: GitBranch, attachment: File };
+const proseFields = ['title', 'body', 'expected', 'actual', 'repro'] as const;
+
+function PlainText({ text }: { text: string }) {
+  return <p className="whitespace-pre-wrap break-words">{text}</p>;
+}
+
+function ActivityContent({ entry, roundLabels }: { entry: IssueActivityEntry; roundLabels: ReadonlyMap<string, string> }) {
+  const { tx } = useI18n();
+  switch (entry.kind) {
+    case 'comment': return entry.bodyRichContent
+      ? <RichContentRenderer doc={entry.bodyRichContent} mode="internal" surface="comment" />
+      : <PlainText text={entry.body} />;
+    case 'transition': return <>
+      <p>{tx(issueStateText[entry.from])} → {tx(issueStateText[entry.to])}</p>
+      {entry.reason ? <PlainText text={entry.reason} /> : null}
+    </>;
+    case 'correction': {
+      const field = proseFields.find(key => key === entry.field);
+      return <><p className="t-caption">{field ? tx(issueText[field]) : entry.field}</p><PlainText text={entry.body} /></>;
+    }
+    case 'occurrence': return <p>{roundLabels.get(entry.roundId) ?? tx(issueText.roundUnavailable)}</p>;
+    case 'attachment': return <PlainText text={entry.fileName} />;
+  }
+}
+
+export function IssueActivity({ api, issue, actorId, roundLabels, epoch, composer, filter, setFilter }: {
+  api: IssueApi; issue: ValidationIssueDetail; actorId: string; roundLabels: ReadonlyMap<string, string>;
+  epoch: number; composer: ReactNode; filter: IssueFilter; setFilter(filter: IssueFilter): void;
+}) {
+  const { lang, tx } = useI18n();
+  const { category, change } = filter;
+  const params = { issueId: issue.id, ...(category === 'all' ? {} : { categories: [category] }) };
+  const binding = `${epoch}:${category}:${change}`;
+  const first = api.useRead<IssueActivityPage>('validationIssueActivity', params, true, binding);
+  const pages = useIssuePages({ api, name: 'validationIssueActivity', params, binding,
+    first, prepend: true, select: page => ({ rows: page.rows, cursor: page.olderCursor }) });
+  const denied = first.denied || pages.blocked === 'denied';
+  const hidden = (first.status === 'done' && first.data === null) || pages.blocked === 'hidden';
+  const readable = first.status === 'done' && !denied && !hidden;
+  const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
+    const Icon = icon[entry.kind];
+    return {
+      id: `${entry.kind}:${entry.id}`, at: issueInstant(entry.at), icon: <Icon aria-hidden />,
+      actor: issueActor(entry.actorId, actorId, lang), title: tx(issueText[entry.kind]),
+      content: <ActivityContent entry={entry} roundLabels={roundLabels} />,
+    };
+  });
+  if (readable && !pages.cursor && (category === 'all' || category === 'history')) {
+    entries.unshift({
+      id: `registered:${issue.id}`, at: issueInstant(issue.createdAt), icon: <ClipboardList aria-hidden />,
+      actor: issueActor(issue.reporterActorId, actorId, lang), title: tx(issueText.registered), content: null,
+    });
+  }
+
+  const activityStatus = denied || hidden || readable ? 'ready' : first.status === 'error' ? 'error' : 'loading';
+  const emptyMessage = denied ? issueText.activityDenied : hidden ? issueText.activityHidden : issueText.activityEmpty;
+  return <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(issueText[id]) }))}
+    category={category} onCategoryChange={id => {
+      const next = CATEGORIES.find(candidate => candidate === id);
+      if (next && next !== category) setFilter({ category: next, change: change + 1 });
+    }}
+    hasOlder={!!pages.cursor} loadingOlder={pages.loading}
+    olderError={pages.error ? tx(issueText.activityOlderError) : undefined}
+    onLoadOlder={pages.error ? pages.retry : pages.load}
+    status={activityStatus} onRetry={pages.restart} emptyText={tx(emptyMessage)}
+    composer={denied || hidden ? null : composer} />
+}

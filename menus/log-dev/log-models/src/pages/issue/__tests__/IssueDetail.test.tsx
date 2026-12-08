@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import { groupId, spaceId } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { Cpu } from 'lucide-react';
+import { act, createRef } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import type { ValidationIssueDetail } from '../../../endpoints';
+import { manifests } from '../../../index';
+import { IssueDetail } from '../IssueDetail';
+import type { IssueApi } from '../useIssuePages';
+
+const ISSUE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const PROJECT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const ROUND = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const ACTOR = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+function DetailHost() {
+  const slot = useDetailPanelSlotHost();
+  return <aside ref={slot.ref} />;
+}
+
+it('renders a numbered issue with its first Round and activity without a Round host', async () => {
+  const issue: ValidationIssueDetail = {
+    id: ISSUE, projectId: PROJECT, firstRoundId: ROUND, title: 'Synthetic issue', body: 'Synthetic description',
+    expected: 'Expected result', actual: null, repro: null, reporterActorId: ACTOR, createdAt: '2026-01-02T00:00:00Z',
+    displayNo: 12, state: 'investigating', assigneeActorId: null, lastTransition: null, stateVersion: '0',
+    allowedTransitions: [], occurrences: { rows: [] },
+  };
+  const useRead: IssueApi['useRead'] = <T,>(name: string, _params: Record<string, unknown>, enabled = true) => ({
+    status: 'done', data: (!enabled ? null : name === 'validationIssueDetail' ? issue
+      : name === 'roundDetail' ? { id: ROUND, projectId: PROJECT, seq: 3 }
+      : { rows: [] }) as T | null, retry: vi.fn(),
+  });
+  const comments = { busy: false, slot: () => ({ draft: null, reset: 0 }), edit: vi.fn(), submit: vi.fn(), retry: vi.fn() };
+  const registry = createRegistry({
+    permissions: [],
+    spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그', en: 'Log' }, homeMenuId: 'log-models' }],
+    groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
+    menus: manifests,
+  });
+  const session = testSession(['platform:view'], { user: { id: ACTOR } });
+  const adapter = testAdapter({ session: () => session });
+  const preferences = memoryStorage();
+  preferences.setItem('platform:lang', 'en');
+  vi.stubGlobal('localStorage', preferences);
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.history.replaceState(null, '', '/logDev/log-models?v=1');
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>
+        <IssueDetail issueId={ISSUE} returnFocusRef={createRef()} onClose={vi.fn()}
+          api={{ useRead }} actorId={ACTOR} canContribute={false} comments={comments} epoch={0} />
+        <DetailHost />
+      </DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+      await settleQueries();
+    });
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('VI-12 Synthetic issue');
+    expect(dialog?.textContent).toContain('Synthetic description');
+    expect(dialog?.textContent).toContain('Expected result');
+    expect(dialog?.textContent).toContain('Investigating');
+    expect(dialog?.textContent).toContain('R-3 · First observed');
+    expect(dialog?.querySelector('a[href*="log-model-round"]')?.textContent).toBe('R-3');
+    expect(dialog?.querySelector('[aria-label="Activity"]')?.textContent).toContain('Item registered');
+    expect(dialog?.querySelector('[aria-label="Copy link"], [contenteditable="true"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

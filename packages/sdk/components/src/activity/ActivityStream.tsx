@@ -2,7 +2,7 @@ import type { Text } from '@ap/contracts';
 import { formatFeedTime, useI18n, useMessages } from '@ap/kernel';
 import { Button, ToggleGroup, ToggleGroupItem } from '@ap/ui';
 import { CircleAlert, Loader2 } from 'lucide-react';
-import { Component, createRef, useId, type ReactNode } from 'react';
+import { Component, createRef, type ReactNode } from 'react';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -28,6 +28,7 @@ export interface ActivityStreamProps {
   onCategoryChange: (id: string) => void;
   hasOlder: boolean;
   loadingOlder: boolean;
+  olderError?: string;
   onLoadOlder: () => void;
   status: 'loading' | 'error' | 'ready';
   onRetry: () => void;
@@ -36,10 +37,9 @@ export interface ActivityStreamProps {
 }
 
 type ActivityEntriesProps = Pick<ActivityStreamProps,
-  'entries' | 'category' | 'hasOlder' | 'loadingOlder' | 'onLoadOlder' | 'emptyText'> & {
+  'entries' | 'category' | 'hasOlder' | 'loadingOlder' | 'olderError' | 'onLoadOlder' | 'emptyText'> & {
   lang: keyof Text;
   olderLabel: string;
-  headingId: string;
 };
 
 type PrependSnapshot = {
@@ -100,9 +100,9 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
   }
 
   render() {
-    const { entries, hasOlder, loadingOlder, onLoadOlder, emptyText, lang, olderLabel, headingId } = this.props;
+    const { entries, hasOlder, loadingOlder, olderError, onLoadOlder, emptyText, lang, olderLabel } = this.props;
     return <>
-      {hasOlder && <div className="flex justify-center">
+      {hasOlder && <div className="flex flex-wrap items-center justify-center gap-2">
         <Button ref={this.older} type="button" size="sm" variant="outline" aria-busy={loadingOlder || undefined}
           aria-disabled={loadingOlder || undefined} className="aria-disabled:opacity-50"
           onClick={event => {
@@ -113,10 +113,11 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
           {loadingOlder && <Loader2 className="size-4 animate-spin" aria-hidden />}
           {olderLabel}
         </Button>
+        {olderError && <p role="alert" className="t-caption break-keep text-text-danger-label">{olderError}</p>}
       </div>}
       {entries.length === 0
         ? <p role="status" className="t-caption">{emptyText}</p>
-        : <ol ref={this.list} role="list" aria-labelledby={headingId} className="divide-y divide-border-subtle border-t border-border-subtle">
+        : <ol ref={this.list} role="list" className="divide-y divide-border-subtle border-t border-border-subtle">
           {entries.map(entry => {
             const at = formatFeedTime(entry.at, lang);
             return <li key={entry.id} tabIndex={-1}
@@ -145,11 +146,10 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
 export function ActivityStream({ categories, onCategoryChange, status, onRetry, composer, ...listProps }: ActivityStreamProps) {
   const { lang, t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
-  const headingId = useId();
 
-  return <section aria-labelledby={headingId} className="space-y-2.5">
+  return <div className="space-y-2.5">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h3 id={headingId} className="t-section-title">{m('activityTitle')}</h3>
+      <h3 className="t-section-title">{m('activityTitle')}</h3>
       <ToggleGroup type="single" role="radiogroup" aria-label={m('activityFilter')}
         value={listProps.category} orientation="horizontal" appearance="filter" size="sm" className="ml-auto"
         onValueChange={id => { if (id !== '') onCategoryChange(id); }}>
@@ -160,6 +160,6 @@ export function ActivityStream({ categories, onCategoryChange, status, onRetry, 
     {status === 'loading' && <LoadingBlock rows={2} height={56} />}
     {status === 'error' && <StateMessage compact tone="danger" icon={<CircleAlert className="size-4" aria-hidden />}
       title={m('activityLoadError')} action={<Button type="button" size="sm" variant="outline" onClick={onRetry}>{t('retry')}</Button>} />}
-    {status === 'ready' && <ActivityEntries {...listProps} lang={lang} headingId={headingId} olderLabel={m('activityLoadOlder')} />}
-  </section>;
+    {status === 'ready' && <ActivityEntries {...listProps} lang={lang} olderLabel={m('activityLoadOlder')} />}
+  </div>;
 }
