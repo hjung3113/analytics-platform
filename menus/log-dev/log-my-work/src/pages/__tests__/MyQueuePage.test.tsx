@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu, Inbox } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, type MenuEntry } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, type AccessRequestSlot, type AccessRequestState, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import {
@@ -143,9 +143,9 @@ afterEach(() => {
 
 function createHarness(
   handler: (q: MenuQuery<Record<string, unknown>>) => Promise<ApiResponse<never>> | ApiResponse<never>,
-  options: { includeRoundMenu?: boolean; roundPermission?: Permission; permissions?: Permission[] } = {},
+  options: { includeRoundMenu?: boolean; roundPermission?: Permission; permissions?: Permission[]; accessRequest?: AccessRequestSlot } = {},
 ) {
-  const { includeRoundMenu = true, roundPermission = 'platform:view', permissions = ['platform:view'] } = options;
+  const { includeRoundMenu = true, roundPermission = 'platform:view', permissions = ['platform:view'], accessRequest } = options;
   const menus: MenuEntry[] = [
     ...manifests,
     ...(includeRoundMenu ? [modelsMenu, roundMenu(roundPermission)] : []),
@@ -181,7 +181,7 @@ function createHarness(
     window.history.replaceState(null, '', '/log/my-queue?v=1');
     act(() => root.render(
       <I18nProvider>
-        <PlatformProvider adapter={adapter} registry={registry}>
+        <PlatformProvider adapter={adapter} registry={registry} slots={accessRequest ? { accessRequest } : undefined}>
           <RefreshDriver />
           {mounted ? <MyQueuePage params={{}} /> : null}
         </PlatformProvider>
@@ -451,7 +451,8 @@ describe('MyQueuePage', () => {
     expect(document.body.textContent).toContain('내가 결정할 수 있는 로그 검증 항목');
     expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
     // #3728: a denial is a neutral notice; asking again cannot change the answer, so there is no retry.
-    expect(document.querySelector('[role="status"]')?.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.');
+    expect([...document.querySelectorAll('h2')].map(heading => heading.textContent)).toContain('로그 검증 항목 결정 권한이 없습니다.');
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('‘로그 검증 항목 결정’ 권한을 요청해 주세요.');
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(document.body.textContent).not.toContain('다시 시도');
 
@@ -480,8 +481,42 @@ describe('MyQueuePage', () => {
     expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
 
     // #3728: the notice offers no retry. A later read needs a new access (another session or Scope) or a fresh mount of the page.
-    expect(document.querySelector('[role="status"]')?.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.');
+    expect([...document.querySelectorAll('h2')].map(heading => heading.textContent)).toContain('로그 검증 항목 결정 권한이 없습니다.');
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('‘로그 검증 항목 결정’ 권한을 요청해 주세요.');
     expect(document.body.textContent).not.toContain('다시 시도');
+  });
+
+  // L-03 (#3764): the denial offers what the shell's menu denial offers — the app's form link for this menu (the app fills the
+  // declared decide capability and the return address), busy while the read checks and absent with a reason when it failed.
+  describe('with the app request slot', () => {
+    const FORM = '/permission-requests?v=1&capability=lifecycle.item.decide&returnTo=%2Flog-dev%2Flog-my-queue';
+    const targets: unknown[] = [];
+    const slotWith = (state: AccessRequestState): AccessRequestSlot => ({
+      Pending: ({ target, children }) => { targets.push(target); return <>{children(state)}</>; },
+      // The real slot draws no dialog for a permission target.
+      Dialog: () => null,
+    });
+    beforeEach(() => { targets.length = 0; });
+
+    it('links to the prefilled request form for this menu and asks for the request', async () => {
+      createHarness(() => forbidden, { accessRequest: slotWith({ pending: false, statusHref: null, requestHref: FORM }) });
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
+      expect(targets.at(-1)).toEqual({ kind: 'permission', permission: 'platform:view' });
+      const request = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(link => link.textContent === '권한 요청');
+      expect(request?.getAttribute('href')).toBe(FORM);
+      expect(document.querySelector('[role="status"]')?.textContent).toContain('‘로그 검증 항목 결정’ 권한을 요청하세요.');
+      expect(document.querySelector('[role="status"]')?.textContent).not.toContain('관리자에게');
+    });
+
+    it('says the request state could not be read and offers retry, with no request that leads nowhere', async () => {
+      const retry = vi.fn();
+      createHarness(() => forbidden, { accessRequest: slotWith({ pending: null, statusHref: null, read: 'error', retry }) });
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
+      expect([...document.querySelectorAll('a, button')].filter(node => node.textContent === '권한 요청')).toEqual([]);
+      expect(document.querySelector('[role="status"]')?.textContent).toContain('요청 상태를 확인하지 못했습니다.');
+      click(button('다시 시도'));
+      expect(retry).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('never replays a cached page offline when paging back and reads afresh on reconnect', async () => {

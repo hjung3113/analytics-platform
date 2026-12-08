@@ -57,7 +57,7 @@ export type { TableFilterDeclaration, TableFilterColumnProps } from './table/use
 export { useClearFiltersAction } from './table/useClearFiltersAction';
 export type { ClearFiltersActionOptions } from './table/useClearFiltersAction';
 export { RecoverButton } from './state/RecoverButton';
-export { AccessRequestEntry, scopeRequestTarget, useScopeAccessRequest } from './state/AccessRequestEntry';
+export { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot, useScopeAccessRequest, type AccessRequestEntryRead } from './state/AccessRequestEntry';
 export { useAccessRequestRead, useAccessRequestState } from './state/useAccessRequestState';
 export { focusPageFallback } from './state/pageFocus';
 export { useCursorWalk, type CursorWalk, type CursorWalkOptions, type CursorWalkPage, type CursorWalkRead } from './state/useCursorWalk';
