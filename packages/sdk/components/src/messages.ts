@@ -627,6 +627,7 @@ export const COMPONENTS_MESSAGES = {
   tableSummaryCount: { ko: '{total}건', en: '{total} results' },
   tableSummaryOutOfRange: { ko: '{total}건 · {pages}페이지', en: '{total} results · {pages} pages' },
   tableSummaryPage: { ko: '{total}건 · {page}/{pages} 페이지', en: '{total} results · page {page}/{pages}' },
+  tableSummaryPageOne: { ko: '{total}건 · {page}/{pages} 페이지', en: '{total} result · page {page}/{pages}' },
   tableSelectedExcluded: { ko: '전체 {total}행 중 {excluded}행 제외', en: '{excluded} of {total} rows excluded' },
   tableSelectedAll: { ko: '전체 {total}행 선택', en: 'All {total} rows selected' },
   tableSelectedCount: { ko: '{count}행 선택', en: '{count} selected' },

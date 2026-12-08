@@ -439,7 +439,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   });
   // The table's result joins the page's OutcomeScope like a QueryView does; the toolbar <h2> already names it, so the grouped state hides the name line (§306).
   const emptyText = loading ? undefined : p.emptyText;
-  const ownEmpty = hasDeclaredEmptyText(shown, emptyText);
+  const ownEmpty = hasDeclaredEmptyText(shown, p.emptyText);
   const { grouped: groupedOutcome, bannerId: outcomeBannerId } = useSharedOutcomeNotice(ownEmpty ? null : shown, retry, p.ariaLabel, loading ? (shown ? 'refreshing' : 'loading') : 'done');
   const selectionState = useTableSelection<T>({ enabled: selectable, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok' }, tableContext.selection);
   const { selectedIds, rowSelection: effectiveSelection } = selectionState;
@@ -625,7 +625,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       const total = formatNumber(data.total, lang);
       if (p.compact && pageCount === 1) resultSummary = m('tableSummaryCount', { total });
       else if (outOfRange) resultSummary = m('tableSummaryOutOfRange', { total, pages: pageCount });
-      else resultSummary = m('tableSummaryPage', { total, page: shownPage + 1, pages: pageCount });
+      else resultSummary = m(data.total === 1 ? 'tableSummaryPageOne' : 'tableSummaryPage', { total, page: shownPage + 1, pages: pageCount });
     }
   }
   const resultCount = <span ref={countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && 'ml-auto')}>{resultSummary}</span>;
