@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'r
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { fetchPermissionRequestsMine, isRequestablePermissionState, meBridgeQueryOptions, meCanOpenGrantedScreen, managedSystemsCatalogQuery, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey } from '@ap/feature-screens/global-screens/core';
+import { fetchPermissionRequestsMine, isCapability, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
 import { isReachable } from './feature/reachable';
 import { featureQueryClient, useFeatureSession } from './feature/session';
@@ -56,11 +56,11 @@ function ScopePending({ target, children }: { target: Exclude<PermissionRequestT
 function MenuPending({ permission, children }: { permission: string; children: (state: AccessRequestState) => ReactNode }) {
   const { registry, resolveLink, route } = usePlatform();
   const declaration = route?.menu.requiredCapability;
-  if (permission === 'features:access' && declaration?.requestOnMenuDenial !== undefined) {
+  if (declaration?.requestOnMenuDenial !== undefined && permission === route?.menu.permission) {
     return <CapabilityPending capability={declaration.id} copy={declaration.requestOnMenuDenial}>{children}</CapabilityPending>;
   }
   const link = permission !== 'features:access' && !NOT_REQUESTABLE_PERMISSIONS.has(permission)
-    && isReachable(registry, { menuId: STATUS_MENU_ID }) ? resolveLink(STATUS_MENU_ID) : null;
+    && isReachable(registry, { menuId: STATUS_MENU_ID }) ? resolveLink(STATUS_MENU_ID, { returnTo: true }) : null;
   const href = link?.allowed ? link.href : null;
   return <>{children({ pending: null, statusHref: href, requestHref: href })}</>;
 }
@@ -91,18 +91,24 @@ function CapabilityPending({ capability, copy, children }: {
   const ready = session.status === 'ready';
   const meOptions = meBridgeQueryOptions();
   const me = useQuery({ ...meOptions, enabled: ready, retry: false }, featureQueryClient);
-  const enabled = ready && me.isSuccess && meCanOpenGrantedScreen(capability, me.data.actor.role_level);
-  const managedSystem = pageParam('managedSystem');
+  const platformCapability = isCapability(capability) ? capability : null;
+  const systemScope = platformCapability === null ? 'none' : managedSystemScopeOf(platformCapability) ?? 'none';
+  const takesSystem = systemScope !== 'none';
+  const role = me.data?.actor.role_level;
+  const enabled = ready && me.isSuccess && role !== undefined && meCanOpenGrantedScreen(capability, role)
+    && (platformCapability === null || roleLevelMayHold(platformCapability, role));
+  const managedSystem = takesSystem ? pageParam('managedSystem') : null;
+  const systemsEnabled = enabled && takesSystem;
   const systemsOptions = managedSystemsCatalogQuery();
-  const systems = useQuery({ ...systemsOptions, enabled, retry: false }, featureQueryClient);
-  const activeSystems = enabled ? systems.data?.items.filter(item => item.archived_at === null) ?? [] : [];
+  const systems = useQuery({ ...systemsOptions, enabled: systemsEnabled, retry: false }, featureQueryClient);
+  const activeSystems = systemsEnabled ? systems.data?.items.filter(item => item.archived_at === null) ?? [] : [];
   const platformSystem = activeSystems.find(item => item.external_key === 'platform');
   const selected = activeSystems.find(item => item.id === managedSystem)
     ?? (managedSystem === null || managedSystem === 'all' ? platformSystem : undefined);
   const checkOptions = permissionCheckQueryOptions({ capability, ...(selected ? { managedSystemId: selected.id } : {}) });
-  const checkEnabled = enabled && selected !== undefined;
+  const checkEnabled = enabled && (!takesSystem || selected !== undefined);
   const check = useQuery({ ...checkOptions, enabled: checkEnabled }, featureQueryClient);
-  const current = enabled && selected !== undefined && check.isSuccess && !check.isFetching && !check.data.decision.allow
+  const current = checkEnabled && check.isSuccess && !check.isFetching && !check.data.decision.allow
     ? check.data.state
     : null;
   const pending = current === null ? null : current === 'pending_request';
@@ -113,7 +119,7 @@ function CapabilityPending({ capability, copy, children }: {
     enabled: requestable,
     retry: false,
   }, featureQueryClient);
-  const systemsRead = requestRead({ enabled, hasData: systems.data !== undefined, isError: systems.isError, fetchStatus: systems.fetchStatus });
+  const systemsRead = requestRead({ enabled: systemsEnabled, hasData: systems.data !== undefined, isError: systems.isError, fetchStatus: systems.fetchStatus });
   const permissionRead = requestRead({ enabled: checkEnabled, hasData: check.data !== undefined && !check.isFetching, isError: check.isError, fetchStatus: check.fetchStatus });
   const historyRead = requestRead({ enabled: requestable, hasData: mine.data !== undefined && !mine.isFetching, isError: mine.isError, fetchStatus: mine.fetchStatus });
   const roleRead = requestRead({ enabled: ready, hasData: me.data !== undefined, isError: me.isError, fetchStatus: me.fetchStatus });
@@ -136,12 +142,11 @@ function CapabilityPending({ capability, copy, children }: {
   const reachable = isReachable(registry, { menuId: STATUS_MENU_ID });
   const link = reachable ? resolveLink(STATUS_MENU_ID) : null;
   const statusHref = link?.allowed ? link.href : null;
-  const missing = {
-    permission: ready && me.isSuccess && !enabled ? copy.roleRequired[lang] : copy.label[lang],
-    ...(selected ? { system: selected.name } : {}),
-  };
+  const requirement = ready && me.isSuccess && !enabled
+    ? { requiredRole: copy.roleRequired[lang] }
+    : { missing: { permission: copy.label[lang], ...(selected ? { system: selected.name } : {}) } };
   if (read !== undefined) {
-    return <>{children({ pending: null, statusHref: null, missing, read, readKey, retry })}</>;
+    return <>{children({ pending: null, statusHref: null, ...requirement, read, readKey, retry })}</>;
   }
   const progress = requestable && mine.isSuccess ? permissionRequestProgress(
     mine.data.requests, capability, selected?.id, { pending: false },
@@ -153,7 +158,7 @@ function CapabilityPending({ capability, copy, children }: {
   return <>{children({
     pending, readKey, statusHref: enabled ? statusHref : null, requestHref: requestLink?.allowed ? requestLink.href : null,
     approvedPartial: progress === 'approved-partial',
-    missing,
+    ...requirement,
   })}</>;
 }
 

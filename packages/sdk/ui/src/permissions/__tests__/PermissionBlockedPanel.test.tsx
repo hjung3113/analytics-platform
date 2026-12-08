@@ -283,6 +283,16 @@ describe('PermissionBlockedPanel request flow', () => {
   });
 });
 
+it.each([
+  ['ko', '필요한 역할', 'Developer 이상'],
+  ['en', 'Required role', 'Developer or higher'],
+] as const)('labels a role requirement in the %s card', (lang, label, role) => {
+  render(<PermissionBlockedPanel layout="card" state="blocked_not_requestable" category="Finding" lang={lang} requiredRole={role} />);
+  expect(screen.getByText(label)).toBeInTheDocument();
+  expect(screen.getByText(role)).toBeInTheDocument();
+  expect(screen.queryByText(/^(필요한 권한|Required access)$/)).not.toBeInTheDocument();
+});
+
 it('keeps the card callback and exit in the same row and ignores the exit in the default panel', () => {
   const onRequestAccess = vi.fn();
   const props = { state: 'request_access', category: 'Finding', onRequestAccess, exitAction: <button type="button">Go to Home</button> } as const;

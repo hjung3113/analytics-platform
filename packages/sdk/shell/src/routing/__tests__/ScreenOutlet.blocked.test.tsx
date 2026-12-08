@@ -387,6 +387,24 @@ describe('Kernel blocked screens: next actions (#1940)', () => {
     expect(window.location.pathname + window.location.search).toBe('/mars/home?v=1');
   });
 
+  it.each([
+    ['role requirement', { requiredRole: 'Developer 이상' }, '이 화면은 권한 요청으로 열 수 없습니다. 역할 변경은 관리자에게 문의하세요.'],
+    ['server refusal', { missing: { permission: 'Finding 조회' } }, '관리자에게 요청하세요.'],
+  ] as const)('explains a %s with Home as the only action', (_case, requirement, explanation) => {
+    const Pending: AccessRequestSlot['Pending'] = ({ children }) => <>{children({
+      pending: null, statusHref: null, requestHref: null, ...requirement,
+    })}</>;
+    mountWith('/mars/equipment?v=1', { accessRequest: { ...slot, Pending } });
+    const main = within(screen.getByRole('main'));
+    expect(main.getByRole('status')).toHaveTextContent(explanation);
+    if ('requiredRole' in requirement) {
+      expect(main.getByText('필요한 역할')).toBeVisible();
+      expect(main.getByText(requirement.requiredRole)).toBeVisible();
+    }
+    expect(main.getAllByRole('link')).toEqual([main.getByRole('link', { name: '홈으로' })]);
+    expect(main.queryByRole('button', { name: '권한 요청' })).toBeNull();
+  });
+
   it('says a request is needed, not «관리자에게 요청하세요», when the menu card offers 권한 요청', () => {
     const Pending: AccessRequestSlot['Pending'] = ({ children }) => <>{children({
       pending: false, statusHref: null, requestHref: '/permission-requests?new=1',
