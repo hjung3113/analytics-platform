@@ -1,7 +1,7 @@
-import { DetailDrawer, LoadingBlock, StateMessage, useCursorWalk } from '@ap/components';
+import { DetailDrawer, LoadingBlock, StateMessage, useCursorWalk, type DetailDrawerRegions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, useActorLabels, useI18n, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
-import { useRef, useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { CircleAlert } from 'lucide-react';
 import { ISSUE_STATE_TEXT, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { isUuid, type Round, type ValidationIssueDetail } from '../../endpoints';
@@ -9,7 +9,7 @@ import { issueText } from '../../messages';
 import { IssueActivity, type IssueFilter } from './IssueActivity';
 import { IssueComposer, type IssueComments } from './IssueComposer';
 import { IssueOccurrences } from './IssueOccurrences';
-import { IssueStateControl, type IssueStateIssue } from './IssueState';
+import { IssueStateControl } from './IssueState';
 import { roundLabel } from './issueDisplay';
 import type { IssueApi } from './issueApi';
 
@@ -32,7 +32,6 @@ export function IssueDetail(props: Props) {
 function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, epoch, triage, source, hostRoundId, returnFocusRef, onClose }: Props) {
   const { tx } = useI18n();
   const { linkTo, route } = usePlatform();
-  const commentFocus = useRef<HTMLElement | null>(null);
   const params = { issueId };
   const [filter, setFilter] = useState<IssueFilter>({ category: 'all', change: 0 });
   const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', params);
@@ -48,15 +47,6 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   });
   const readable = issue && !pages.blocked ? issue : null;
   const label = useActorLabels(readable ? [readable.reporterActorId, ...(readable.assigneeActorId ? [readable.assigneeActorId] : []), ...pages.rows.map(row => row.linkerActorId)] : []);
-  // The state control outlives the re-read a write causes (a protected read shows nothing while it loads): the last readable
-  // state keeps it mounted, hidden, until the new answer arrives (LOG-09). Only a mounted control is held; a viewer without
-  // one sees the normal loading. Any other outcome (denied, hidden, failed) drops it.
-  const [held, setHeld] = useState<IssueStateIssue | null>(null);
-  const holdable = readable && triage && readable.allowedTransitions.length > 0 ? readable : null;
-  const reloading = !readable && detail.status === 'loading' && held?.id === issueId;
-  if (holdable && held !== holdable) setHeld(holdable);
-  else if (!holdable && !reloading && held !== null) setHeld(null);
-  const stateIssue = readable ?? (reloading ? held : null);
   const firstRound = api.useRead<Round>('roundDetail', { roundId: readable?.firstRoundId }, !!readable && isUuid(readable.firstRoundId), String(epoch));
   const rounds = api.useRead<{ rows: Round[] }>('rounds', { projectId: readable?.projectId }, !!readable && isUuid(readable.projectId), String(epoch));
   const checkedRound = firstRound.status === 'done' && !firstRound.denied && firstRound.data && readable
@@ -70,26 +60,14 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     rows: pages.rows, roundLabels: labels, loading: pages.loading,
     more: pages.cursor && !pages.error ? pages.load : undefined,
   };
-  // Without the triage right or a move the server allows, the state is read-only text.
-  let stateCell: ReactNode = null;
-  if (stateIssue && triage && stateIssue.allowedTransitions.length > 0) {
-    stateCell = <IssueStateControl api={api} issue={stateIssue} action={triage} actorId={actorId} binding={String(epoch)} occurrences={occurrenceChoices} hidden={!readable} />;
-  } else if (readable) {
-    stateCell = <StatusBadge tone="neutral" dot>{tx(ISSUE_STATE_TEXT[readable.state])}</StatusBadge>;
-  }
-  // One element tree in both branches, so a reload keeps the state cell (and its control) at the same place. The SDK label–value
-  // list (owner 2026-12-08); `property` keeps a 120px label so the value, and the state form in it, keeps the 18rem track's width.
-  const properties = (rest: ReactNode) => <section className="grid gap-2" hidden={!readable}>
-    <h3 className="t-section-title">{tx(issueText.properties)}</h3>
-    <FieldList>
-      <FieldRow layout="property" label={tx(issueText.state)}>{stateCell}</FieldRow>
-      {rest}
-    </FieldList>
-  </section>;
 
-  let regions;
+  let regions: DetailDrawerRegions;
   if (readable) {
     const count = new Set(pages.rows.filter(row => row.roundId !== readable.firstRoundId).map(row => row.roundId)).size;
+    // Without the triage right or a move the server allows, the state is read-only text.
+    const stateCell = triage && readable.allowedTransitions.length > 0
+      ? <IssueStateControl api={api} issue={readable} action={triage} actorId={actorId} binding={String(epoch)} occurrences={occurrenceChoices} />
+      : <StatusBadge tone="neutral" dot>{tx(ISSUE_STATE_TEXT[readable.state])}</StatusBadge>;
     regions = {
       body: <div className="grid min-w-0 gap-4">
         <section className="grid gap-2">
@@ -107,7 +85,12 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
         </div> : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
       </div>,
-      properties: properties(<>
+      // The SDK label–value list (owner 2026-12-08); `property` keeps a 120px label so the value, and the state form in it, keeps
+      // the 18rem track's width.
+      properties: <section className="grid gap-2">
+        <h3 className="t-section-title">{tx(issueText.properties)}</h3>
+        <FieldList>
+          <FieldRow layout="property" label={tx(issueText.state)}>{stateCell}</FieldRow>
           <FieldRow layout="property" label={tx(issueText.assignee)}>
             <StatusBadge tone="neutral">{readable.assigneeActorId ? label(readable.assigneeActorId) : tx(issueText.unassigned)}</StatusBadge>
           </FieldRow>
@@ -115,9 +98,10 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
             : <span className="t-caption">{tx(issueText.roundUnavailable)}</span>}</FieldRow>
           <FieldRow layout="property" label={tx(issueText.reporter)}>{label(readable.reporterActorId)}</FieldRow>
           {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}
-        </>),
+        </FieldList>
+      </section>,
       activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
-        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} refreshFocus={commentFocus} />
+        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} />
           // Without the comment right the composer's place says why, instead of leaving a silent gap.
           : <p className="t-caption">{tx(issueText.sendDenied)}</p>} />,
     };
@@ -128,8 +112,8 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     regions = { body: detail.status === 'loading' ? <LoadingBlock rows={2} height={56} />
       : <StateMessage compact tone={denied || failed ? 'danger' : 'neutral'} icon={<CircleAlert aria-hidden />}
         title={tx(message)} action={failed ? <Button size="sm" variant="outline" onClick={detail.retry}>{tx(issueText.retry)}</Button> : undefined} />,
-      ...(stateIssue ? { properties: properties(null) } : {}),
-      // A re-read after a write shows loading in place of the item: the drawer keeps the reader's place and puts it back after.
+      // A protected read shows nothing while it loads. The drawer keeps the item it drew behind the loading, hidden, so a state
+      // change or comment being typed survives the re-read another write causes, and keeps the reader's place (LOG-09, CMP-14).
       reading: detail.status === 'loading' };
   }
 

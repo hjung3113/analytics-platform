@@ -258,16 +258,17 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     server.detailGate = new Promise(done => { release = done; });
     click(button('조사 중', find('form', properties())));
 
-    // LOG-09: while the re-read is pending, the held control is hidden and nothing of the prior answer shows.
-    await waitFor(() => expect(find('section', properties()).hidden).toBe(true));
+    // LOG-09 (SDK CMP-14): while the re-read is pending, the drawer keeps the control mounted but hidden, and nothing of the
+    // prior answer shows in any region.
+    await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
     expect(find('form', properties())).toBeTruthy();
     expect(find('[tabindex="-1"]', properties()).textContent).toBe('');
-    const shown = visibleText(properties());
+    const shown = visibleText(find('[data-detail-main-scroll]'));
     for (const prior of ['등록', '조사 중', '현재 담당', '사용자 cccccccc']) expect(shown).not.toContain(prior);
     server.detailGate = null;
     await act(async () => release());
 
-    await waitFor(() => expect(find('section', properties()).hidden).toBe(false));
+    await waitFor(() => expect(properties().closest('[hidden]')).toBeNull());
     // The menu's own conflict text: the item was already re-read, so it never asks for a refresh.
     await waitFor(() => expect(properties().textContent).toContain('다른 곳에서 이 항목이 바뀌어 최신 상태를 다시 읽었습니다. 확인한 뒤 다시 보내 주세요.'));
     expect(properties().textContent).not.toContain('새로 고친 뒤');
@@ -307,14 +308,14 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     try {
       click(submit);
       await waitFor(() => expect(server.actions).toHaveLength(1));
-      await waitFor(() => expect(find('section', properties()).hidden).toBe(true));
+      await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
       await act(async () => { await settleQueries(); });
       // Focus has left the hidden control (the drawer parks it elsewhere) by the time the control settles.
       expect(properties().contains(document.activeElement)).toBe(false);
       server.detailGate = null;
       await act(async () => release());
       await waitFor(() => {
-        expect(find('section', properties()).hidden).toBe(false);
+        expect(properties().closest('[hidden]')).toBeNull();
         expect(document.activeElement).toBe(button(focusedName, properties()));
       });
     } finally { fixup.disconnect(); }
@@ -333,18 +334,74 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     click(button('댓글 남기기', find('[data-detail-region="activity"]')));
     await waitFor(() => expect(server.actions).toHaveLength(1));
     await waitFor(() => expect(document.querySelector('[role="dialog"] [data-detail-region="body"]')?.textContent).not.toContain('합성 설명'));
-    expect(document.querySelector('[data-detail-region="properties"]')).toBeNull();
+    // The drawer keeps every viewer's regions behind the loading (SDK `regions.reading`), hidden: no 속성 region shows.
+    expect([...document.querySelectorAll('[data-detail-region="properties"]')].filter(node => !node.closest('[hidden]'))).toEqual([]);
+    expect(visibleText(find('[data-detail-main-scroll]'))).not.toContain('합성 설명');
     server.detailGate = null;
     await act(async () => release());
     await waitFor(() => expect(properties().textContent).toContain('등록'));
   });
 
+  it('keeps a state change being typed through the re-read another write causes, hidden meanwhile (SDK regions.reading)', async () => {
+    const server = mount();
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    await waitFor(() => expect(radio('나', properties())).toBeTruthy());
+    choose(radio('나', properties()));
+    type(field('결정 사유'), '댓글 뒤에도 남을 사유');
+    let release!: () => void;
+    server.detailGate = new Promise(done => { release = done; });
+    // A comment re-reads the detail while the state change is still being written.
+    pasteComment('합성 댓글');
+    click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+    await waitFor(() => expect(server.actions).toHaveLength(1));
+    await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
+    expect(visibleText(find('[data-detail-main-scroll]'))).not.toContain('합성 설명');
+    server.detailGate = null;
+    await act(async () => release());
+
+    await waitFor(() => expect(properties().closest('[hidden]')).toBeNull());
+    expect(field('결정 사유').value).toBe('댓글 뒤에도 남을 사유');
+    expect(radio('조사 중', properties()).getAttribute('aria-checked')).toBe('true');
+    expect(radio('나', properties()).getAttribute('aria-checked')).toBe('true');
+    expect(server.actions.map(action => action.action)).toEqual(['logLifecycle.validationIssueComment']);
+  });
+
+  it('gives the comment editor focus back once the activity shows again after the re-read its send causes', async () => {
+    const server = mount({ permissions: [ISSUE_CONTRIBUTE] });
+    const editor = () => find('[role="textbox"][aria-label="댓글 작성"]');
+    const activity = () => find('[data-detail-region="activity"]');
+    await waitFor(() => expect(editor()).toBeTruthy());
+    pasteComment('합성 댓글');
+    const send = button('댓글 남기기', activity());
+    act(() => send.focus());
+    const fixup = focusFixup();
+    // The detail re-read answers only when the test releases it: the activity stays hidden until then.
+    let release!: () => void;
+    server.detailGate = new Promise(done => { release = done; });
+    try {
+      click(send);
+      await waitFor(() => expect(server.actions).toHaveLength(1));
+      await waitFor(() => expect(activity().closest('[hidden]')).not.toBeNull());
+      await act(async () => { await settleQueries(); });
+      expect(activity().contains(document.activeElement)).toBe(false);
+      server.detailGate = null;
+      await act(async () => release());
+      await waitFor(() => {
+        expect(activity().closest('[hidden]')).toBeNull();
+        expect(document.activeElement).toBe(editor());
+      });
+    } finally { fixup.disconnect(); }
+  });
+
   it('keeps the reader\'s place in the detail through the re-read a write causes (SDK regions.reading)', async () => {
-    // jsdom has no layout: the body scroll's room is 900 while it shows the item and 0 while the loading stands in, and an
-    // offset beyond the room is clamped for good when read, as a browser does on layout.
+    // jsdom has no layout: the body scroll's room is 900 while it shows the item and 0 while the loading stands in (the item
+    // kept behind it is hidden, so it takes no room), and an offset beyond the room is clamped for good when read, as a
+    // browser does on layout.
     const offsets = new Map<Element, number>();
     const mainScroll = () => find('[data-detail-main-scroll]');
-    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && element.textContent?.includes('합성 설명') ? 900 : 0);
+    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && visibleText(element).includes('합성 설명') ? 900 : 0);
     const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
     Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
       get(this: HTMLElement) { return read(this); },
@@ -357,13 +414,13 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       server.detailGate = new Promise(done => { release = done; });
       pasteComment('합성 댓글');
       click(button('댓글 남기기', find('[data-detail-region="activity"]')));
-      await waitFor(() => expect(mainScroll().textContent).not.toContain('합성 설명'));
+      await waitFor(() => expect(visibleText(mainScroll())).not.toContain('합성 설명'));
       // The browser clamps the offset to the loading's room and reports it.
       act(() => { mainScroll().dispatchEvent(new Event('scroll')); });
       expect(mainScroll().scrollTop).toBe(0);
       server.detailGate = null;
       await act(async () => release());
-      await waitFor(() => expect(mainScroll().textContent).toContain('합성 설명'));
+      await waitFor(() => expect(visibleText(mainScroll())).toContain('합성 설명'));
       expect(mainScroll().scrollTop).toBe(600);
     } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
   });
