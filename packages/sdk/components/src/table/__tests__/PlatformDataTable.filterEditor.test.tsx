@@ -705,7 +705,8 @@ describe('filter option answers', () => {
   });
 
   it('names a refused options list in a pinned field editor without a footer; an active condition still clears from its chip', async () => {
-    const declared = { ...field, optionsAnswer: answer('forbidden') };
+    const refused = answer('forbidden');
+    const declared = { ...field, optionsAnswer: { ...refused, response: { ...refused.response, correlationId: 'trace-filter-1' } } };
     const active: ColumnFilter = { id: 'kind', op: 'in', value: ['active'] };
     const onChange = vi.fn();
     const { container } = render(<Harness filterFields={[declared]} loadPage={makeLoad()} urlState={{ page: null, sorting: [], filters: [active], onChange }} />);
@@ -714,6 +715,11 @@ describe('filter option answers', () => {
     fireEvent.click(chip.getByRole('button', { name: /종류.*사용중/ }));
     const editor = within(await screen.findByRole('dialog', { name: '종류' }));
     expect(editor.getByText('종류 목록을 볼 권한이 없습니다')).toBeTruthy();
+    // The trace number stays folded under 기술 정보 until opened.
+    const trace = declared.optionsAnswer.response.correlationId;
+    expect(editor.queryByText(new RegExp(trace))).toBeNull();
+    fireEvent.click(editor.getByRole('button', { name: '기술 정보' }));
+    expect(editor.getByText(new RegExp(trace))).toBeTruthy();
     expect(editor.queryByRole('button', { name: '적용' })).toBeNull();
     expect(editor.queryByRole('button', { name: '지우기' })).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });

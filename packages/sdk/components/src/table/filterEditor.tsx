@@ -7,9 +7,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { betweenOrdered, FILTER_OPS_BY_KIND, type ColumnFilter, type ColumnFilterOp, type ColumnFilterSpec, type Text } from '@ap/contracts';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { Button, Checkbox, Input, Label, PopoverContent, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
-import { Ban } from 'lucide-react';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { OutcomeView, StateMessage } from '../StateView';
+import { OutcomeContent, OutcomeView } from '../StateView';
 import { addDays, inclusiveDay, type FilterLimit } from './columnFilters';
 import { FILTER_OP_LABELS } from './filterOps';
 import { unavailableOptions, type InstantEntry, type ResolvedFilterField } from './filterFields';
@@ -175,8 +174,8 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   // A refused options read names the list it refused: the reader still sees the table, so a Scope-wide refusal would be wrong.
   const optionsRefused = unavailable?.response.outcome === 'forbidden';
   if (unavailable && optionsRefused) {
-    value = <StateMessage compact tone="warning" icon={<Ban className="size-4" aria-hidden />} title={m('tableFilterOptionsForbidden', { label: field.label })}
-      correlationId={unavailable.response.correlationId} foldTrace />;
+    // The shared outcome path keeps the recovery the server confirmed (a request for the denied site or room); only the words name the list.
+    value = <OutcomeContent response={unavailable.response} onRetry={unavailable.retry} compact title={m('tableFilterOptionsForbidden', { label: field.label })} body={null} foldTrace>{() => null}</OutcomeContent>;
   } else if (unavailable) {
     value = <OutcomeView response={unavailable.response} onRetry={unavailable.retry} compact>{() => null}</OutcomeView>;
   } else if (hasValue) {
