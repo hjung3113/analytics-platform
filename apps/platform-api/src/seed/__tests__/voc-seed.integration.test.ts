@@ -11,10 +11,12 @@ import { sql } from 'drizzle-orm';
 
 import { loadConfig } from '../../config.js';
 import { type DbHandle, createDb } from '../../db/client.js';
+import { hashToken } from '../../lib/token-hash.js';
 import { buildServer } from '../../server.js';
 import { loginAs, SESSION_COOKIE_NAME } from '../../test-support/auth.js';
 import { defined } from '../../test-support/defined.js';
 import { paragraphDoc } from '../../test-support/rich-content-fixtures.js';
+import { cleanupSeededWorkspace, runSeedInWorkspace } from '../../test-support/seeded-workspace.js';
 import { runSeed } from '../index.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -31,14 +33,33 @@ if (!runIntegration) {
 
 describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
   let handle: DbHandle;
+  const sessionIds: string[] = [];
 
   beforeAll(() => {
     handle = createDb(APP_URL);
   });
 
   afterAll(async () => {
-    if (handle) await handle.pool.end();
+    try {
+      if (sessionIds.length > 0) {
+        const migrate = createDb(MIGRATE_URL);
+        try {
+          await migrate.pool.query('delete from core.sessions where id=any($1::text[])', [sessionIds]);
+        } finally {
+          await migrate.close();
+        }
+      }
+    } finally {
+      if (handle) await handle.pool.end();
+    }
   });
+
+  async function loginAsAdmin(app: Awaited<ReturnType<typeof buildServer>>) {
+    const cookie = await loginAs(app, 'mock-admin-1');
+    const sessionId = hashToken(cookie);
+    sessionIds.push(sessionId);
+    return { cookie, sessionId };
+  }
 
   it('produces identical VOC ids on two consecutive runSeed() calls', async () => {
     await runSeed(handle);
@@ -267,7 +288,7 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
     }
   }
 
-  it('C1 preserves scope, repairs the Reporter Reply, and keeps the Cluster member visible', async () => {
+  it('preserves scope, repairs the Reporter Reply, and keeps the Cluster member visible', async () => {
     const voc = await seedVoc();
     const migrate = createDb(MIGRATE_URL);
     const app = await buildServer({ config: loadConfig(), dbHandle: handle });
@@ -283,7 +304,7 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
     )).rows[0], 'alternate Managed System');
     try {
       await withPreviewCluster(voc.id, async (clusterId) => {
-        const cookie = await loginAs(app, 'mock-admin-1');
+        const { cookie } = await loginAsAdmin(app);
         const readCluster = () => app.inject({
           method: 'GET',
           url: `/voc-clusters/${clusterId}`,
@@ -324,14 +345,23 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
     }
   });
 
-  it('C2 preserves the status established by a posted Public Update', async () => {
+  it('preserves the status established by a posted Public Update', async () => {
     const voc = await seedVoc();
     const app = await buildServer({ config: loadConfig(), dbHandle: handle });
     const migrate = createDb(MIGRATE_URL);
     const key = randomUUID();
     let updateId: string | undefined;
+    let createdStatusAuditIds: string[] = [];
     try {
-      const cookie = await loginAs(app, 'mock-admin-1');
+      const { cookie, sessionId } = await loginAsAdmin(app);
+      const readStatusAuditIds = async () => (await migrate.pool.query<{ id: string }>(
+        `select id from core.audit_log
+         where workspace_id=$1 and subject_type='voc' and subject_id=$2
+           and actor_id=(select actor_id from core.sessions where id=$3)
+           and event_type='reporter_facing_status_changed' and detail->>'from'='received' and detail->>'to'='reviewing'`,
+        [WORKSPACE_ID, voc.id, sessionId],
+      )).rows.map(({ id }) => id);
+      const preexistingStatusAuditIds = new Set(await readStatusAuditIds());
       const posted = await app.inject({
         method: 'POST',
         url: `/vocs/${voc.id}/public-updates`,
@@ -349,6 +379,7 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
       expect(posted.statusCode).toBe(201);
       const body = posted.json<{ public_update: { id: string }; voc: { reporter_facing_status: string } }>();
       updateId = body.public_update.id;
+      createdStatusAuditIds = (await readStatusAuditIds()).filter((id) => !preexistingStatusAuditIds.has(id));
       expect(body.voc.reporter_facing_status).toBe('reviewing');
 
       await runSeed(handle);
@@ -372,12 +403,17 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
           await migrate.pool.query('delete from voc.voc_public_updates where id=$1', [updateId]);
           await migrate.pool.query(
             `delete from core.audit_log where subject_id=$1 and
-             (detail->>'public_update_id'=$2 or
-              (event_type='reporter_facing_status_changed' and detail->>'from'='received' and detail->>'to'='reviewing'))`,
+             ((event_type='public_update_created' and detail->>'public_update_id'=$2) or id=any($3::uuid[]))`,
+            [voc.id, updateId, createdStatusAuditIds],
+          );
+          await migrate.pool.query(
+            `delete from core.notifications where subject_id=$1 and event_type='voc.public_update_posted'
+             and detail->>'public_update_id'=$2`,
             [voc.id, updateId],
           );
           await handle.pool.query("update voc.vocs set reporter_facing_status='received' where id=$1", [voc.id]);
         }
+        await migrate.pool.query('delete from core.idempotency_keys where key=$1', [key]);
       } finally {
         await app.close();
         await migrate.close();
@@ -385,7 +421,7 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
     }
   });
 
-  it('C3 retains a retired fixture referenced by a Cluster and refreshes current fixtures', async () => {
+  it('retains a retired fixture referenced by a Cluster and refreshes current fixtures', async () => {
     const voc = await seedVoc();
     const retiredId = randomUUID();
     const migrate = createDb(MIGRATE_URL);
@@ -421,7 +457,7 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
     }
   });
 
-  it('C4 clears a stored permission envelope when the current fixture omits a decision', async () => {
+  it('clears a stored permission envelope when the current fixture omits a decision', async () => {
     const voc = await seedVoc();
     try {
       const stale = await handle.pool.query(
@@ -445,7 +481,7 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
     }
   });
 
-  it('C5 counts only inserts on a partial replay and a complete replay', async () => {
+  it('counts only inserts on a partial replay and a complete replay', async () => {
     const voc = await seedVoc();
     const migrate = createDb(MIGRATE_URL);
     try {
@@ -457,5 +493,85 @@ describe.skipIf(!runIntegration)('Slice 3 seed determinism + coverage', () => {
 
     expect(await runSeed(handle)).toMatchObject({ vocsInserted: 0, conversationRowsInserted: 1 });
     expect(await runSeed(handle)).toMatchObject({ vocsInserted: 0, conversationRowsInserted: 0 });
+  });
+
+  it('keeps legacy fixture and conversation IDs while repairing one missing conversation row', async () => {
+    const workspaceId = randomUUID();
+    const legacyVocId = randomUUID();
+    const publicUpdateId = randomUUID();
+    const reporterReplyId = randomUUID();
+    const migrate = createDb(MIGRATE_URL);
+    const replay = () => runSeedInWorkspace(handle, workspaceId, 'core');
+    try {
+      await replay();
+      const canonical = defined((await migrate.pool.query<{ id: string }>(
+        `update voc.vocs set display_id='VOC-SEED-99'
+         where workspace_id=$1 and display_id='VOC-SEED-01' returning id`,
+        [workspaceId],
+      )).rows[0], 'canonical VOC-SEED-01');
+
+      // Model data from before UUID normalization, retaining the original seed bodies.
+      await migrate.pool.query(
+        `insert into voc.vocs
+         (id,workspace_id,display_id,primary_managed_system_id,analytics_area_id,reporter_id,title,description_rich_content,source_context)
+         select $1,workspace_id,'VOC-SEED-01',primary_managed_system_id,analytics_area_id,reporter_id,title,description_rich_content,source_context
+         from voc.vocs where id=$2`,
+        [legacyVocId, canonical.id],
+      );
+      await migrate.pool.query(
+        `insert into voc.voc_public_updates
+         (id,voc_id,actor_id,body_rich_content,reporter_facing_status_before,reporter_facing_status_after)
+         select $1,$2,actor_id,body_rich_content,reporter_facing_status_before,reporter_facing_status_after
+         from voc.voc_public_updates where voc_id=$3`,
+        [publicUpdateId, legacyVocId, canonical.id],
+      );
+      await migrate.pool.query(
+        `insert into voc.voc_reporter_replies (id,voc_id,actor_id,body_rich_content)
+         select $1,$2,actor_id,body_rich_content from voc.voc_reporter_replies where voc_id=$3`,
+        [reporterReplyId, legacyVocId, canonical.id],
+      );
+      await migrate.pool.query('delete from voc.vocs where id=$1', [canonical.id]);
+
+      await withPreviewCluster(legacyVocId, async (clusterId) => {
+        const readFixture = async () => defined((await handle.pool.query<{
+          id: string;
+          member: boolean;
+          public_updates: string[];
+          reporter_replies: string[];
+          internal_comments: string[];
+        }>(
+          `select v.id,
+                  exists(select 1 from voc_cluster.voc_cluster_members m where m.voc_id=v.id and m.cluster_id=$2) member,
+                  array(select id from voc.voc_public_updates where voc_id=v.id order by id) public_updates,
+                  array(select id from voc.voc_reporter_replies where voc_id=v.id order by id) reporter_replies,
+                  array(select id from voc.voc_internal_comments where voc_id=v.id order by id) internal_comments
+           from voc.vocs v where v.workspace_id=$1 and v.display_id='VOC-SEED-01'`,
+          [workspaceId, clusterId],
+        )).rows[0], 'legacy VOC-SEED-01');
+        const original = {
+          id: legacyVocId,
+          member: true,
+          public_updates: [publicUpdateId],
+          reporter_replies: [reporterReplyId],
+        };
+        expect(legacyVocId).not.toBe(canonical.id);
+        expect(await readFixture()).toEqual({ ...original, internal_comments: [] });
+
+        const repaired = await replay();
+        const after = await readFixture();
+        expect(after).toMatchObject(original);
+        expect(after.internal_comments).toHaveLength(1);
+        expect(repaired).toMatchObject({ vocsInserted: 0, conversationRowsInserted: 1 });
+
+        expect(await replay()).toMatchObject({ vocsInserted: 0, conversationRowsInserted: 0 });
+        expect(await readFixture()).toEqual(after);
+      });
+    } finally {
+      try {
+        await cleanupSeededWorkspace(migrate, workspaceId);
+      } finally {
+        await migrate.close();
+      }
+    }
   });
 });
