@@ -3,7 +3,8 @@ import { Button, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmi
 import { randomUuidV4 } from '../../lib/api/idempotency';
 import type { Model, Params, ScreenProps, WriteResult } from './contracts';
 import { Choice, writeFailure, WriteError } from './presentation';
-import { formText, sharedText, useLifecycleI18n } from './messages';
+import { formText, sharedText } from './messages';
+import { useHostText } from '../../lib/host/host-text';
 
 /** Field values keyed like the controls that show their errors; sample rows use `sampleKey`. */
 type LifecycleFields = Record<string, string>;
@@ -28,7 +29,7 @@ function validateLifecycle(name: string, fields: LifecycleFields, sampleIds: rea
 
 /** Form lifetime is keyed by subject/action by the caller; failed and conflicting writes retain the draft. */
 export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const action = api.useAction(name);
   const [values, setValues] = useState(initial);

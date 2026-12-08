@@ -7,9 +7,9 @@ import { ReadView, WriteError } from './presentation';
 import { VfConflictOnlyDrawer, VfDecisionBadges, VfReviewDrawer } from './VfReviewDrawer';
 import { followupBlockedReasons, VfFollowupSection } from './VfFollowupSection';
 import { postSaveItemId, type VfPostSave, type VfWriteController } from './VfWriteController';
-import { useLifecycleI18n } from './messages';
 import { vfText } from './VfReview.messages';
 import { VF_EXCEPTIONS, type VfException, type VfFilter, type VfOverview, type VfReview, type VfRow, type VfTarget } from './VfReview.types';
+import { useHostText } from '../../lib/host/host-text';
 
 const VF_REVIEW_PAGE_SIZE = 25;
 const VF_PENDING_SCAN_LIMIT = 100;
@@ -104,7 +104,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   onItem(id: string): void; onOpenRule(id: string): void;
   onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock): void;
 }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const [browse, setBrowse] = useState<Browse>(() => ({ itemId, filter: itemId ? 'pending' : 'all', exceptions: [], cursors: [], read: 0 }));
   // A newly linked item restarts on «결정 필요»; opening one from the table sets `itemId` first and keeps the browse.
   if (browse.itemId !== itemId) setBrowse({ itemId, filter: itemId ? 'pending' : browse.filter, exceptions: [], cursors: [], read: browse.read + 1 });
@@ -307,7 +307,7 @@ function VfListRead({ api, params, paged, generation, onAnswer, onWithdraw, onRe
 
 /** What the tab shows once a target is withdrawn; retry starts a new epoch of reads. */
 export function VfWithdrawn({ reason, retry }: { reason: VfBlock; retry(): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   if (reason === 'denied') return <ReadView query={{ status: 'error', denied: true, data: null, retry }}>{() => null}</ReadView>;
   return <div className="grid justify-items-start gap-2">
     <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p>
@@ -355,7 +355,7 @@ function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpe
   onRetryScan(): void;
   onRequestApply(trigger: HTMLElement): void;
 }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   if (!postSave || postSaveItemId(postSave) !== itemId) return null;
   switch (postSave.kind) {
     case 'scanning':
@@ -406,7 +406,7 @@ function SelectedVfReview({ api, ui, target, writes, itemId, roundSeq, attemptNo
   opener: RefObject<HTMLElement | null>; onClose(): void; onOpenRule(id: string): void;
   onRequestApply(trigger: HTMLElement): void; onWithdraw(reason: VfBlock): void;
 }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const { reads, deleteDraft, observeRead } = writes;
   const [read, setRead] = useState<DetailRead | null>(null);
   const [kept, setKept] = useState(false);

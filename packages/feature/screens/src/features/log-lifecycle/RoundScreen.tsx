@@ -14,12 +14,13 @@ import { useRoundExecution } from './RoundExecution';
 import { RuleEvidence } from './EvidenceRows';
 import { Diagnostics } from './Diagnostics';
 import { diagnosticMessages } from './Diagnostics.messages';
-import { projectText, requestsText, sharedText, useLifecycleI18n } from './messages';
+import { projectText, requestsText, sharedText } from './messages';
 import { roundText } from './Round.messages';
 import { VfReviewPanel, VfWithdrawn, overviewOf, useVfAccess, withdrawal } from './VfReviewPanel';
 import { useVfWriteController } from './VfWriteController';
 import { vfText } from './VfReview.messages';
 import type { VfOverview, VfReview } from './VfReview.types';
+import { useHostText } from '../../lib/host/host-text';
 
 const RULE_COL_SIZE = {
   ko: { rule: 300, result: 100, observed: 210, opinion: 100 },
@@ -28,7 +29,7 @@ const RULE_COL_SIZE = {
 const DEFECT_COL_SIZE = { ko: { comments: 90, occurrences: 120 }, en: { comments: 108, occurrences: 248 } } as const;
 
 function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenProps, 'api' | 'ui'> & { ruleResultId: string; evidenceIndex: number; onClose(): void }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   // Only mounted after the person's explicit read; every mount starts a fresh read with no prior answer. A deleted excerpt has no
   // authoritative cause (admin deletion and retention purge answer alike, R3), so it reads as an unknown state, never as «expired».
   const q = api.useRead<{ deleted: boolean; excerpt: string | null }>('excerpt', { ruleResultId, evidenceIndex });
@@ -37,7 +38,7 @@ function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenP
 /** The compact table omits repeated sentences; the detail retains the complete server text. */
 function observationSummary(value: string | null, fallback: string) { return value ? [...new Set(value.split(/(?<=[.!?])\s+/u))].join(' ') : fallback; }
 function RuleTable(props: ScreenProps & { round: RoundDetail; attempt: Attempt; requestId: string; result: string; onResultChange(value: string): void; required: boolean; sort: string; detailVisible: boolean; discussion: DiscussionController; onOpenIssue(issueId: string): void; onRulesLoaded(attemptId: string, rules: RuleResult[]): void; onOpenDiagnostic(ruleResultId: string): void; onOpenDetail(): void; onOpenSource?: (order: number, line: number) => void }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const { api, ui, round, attempt, result, required, sort, onRulesLoaded } = props;
   const [page, setPage] = usePageValue(props, 'rulesPage', 0);
   const [item, setItem] = usePageValue(props, 'rule', '', ['issue']);
@@ -100,7 +101,7 @@ function RuleTable(props: ScreenProps & { round: RoundDetail; attempt: Attempt; 
 /** The existing contract has no UUID filter/detail read: scan unfiltered pages only for an explicit selection.
  * This query is independent of the table's page, result and opinion filters, including on URL reload. */
 function SelectedRuleDetail({ api, ui, round, attempt, item, returnFocusRef, onClose, onExcerpt, onOpinion, onOpenSource, onOpenDiagnostic, link }: Pick<ScreenProps, 'api' | 'ui'> & { round: RoundDetail; attempt: Attempt; item: string; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onExcerpt(id: string, index: number): void; onOpinion(key: string): void; onOpenDiagnostic(ruleResultId: string): void; onOpenSource?: ((order: number, line: number) => void) | undefined; /** Present only with `lifecycle:issue-link`. */ link?: { controller: DiscussionController; onOpenIssue(issueId: string): void } }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const [page, setPage] = useState(0);
   const query = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: attempt.id, page, pageSize: 25, sorting: [{ id: 'ruleId', desc: false }] });
   const selectedRule = query.data?.rows.find(row => row.id === item);
@@ -113,7 +114,7 @@ export function RoundScreen(props: ScreenProps & { roundId: string; project: Pro
 }
 /** One page owner for the whole project read, so arrival focus survives loading and error states. */
 export function RoundFrame(props: ScreenProps & { roundId: string; projectId: string; projectQuery: ReadState<Project> }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId });
   const project = props.projectQuery.data;
   const [gateOpen, setGateOpen] = useState(false);
@@ -130,7 +131,7 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   return props.ui.page({ title: tx(roundText.roundTitle(project?.model?.code ?? tx(projectText.unknownModel), round.data?.seq)), description: view === 'source' && round.data ? tx(roundText.sourceInfo(round.data.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: () => { setView('verify'); setGateOpen(true); } } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children: <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r => r.projectId !== p.id ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : <RoundWorkbench {...props} view={view} setView={setView} vfItem={vfItem} setVfItem={setVfItem} gateOpen={gateOpen} setGateOpen={setGateOpen} returnFocusRef={returnFocusRef} project={p} round={r} completedAt={round.completedAt ?? null} />}</ReadView>}</ReadView> });
 }
 function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Project; completedAt: number | null; view: string; setView(value: string): void; vfItem: string; setVfItem(value: string): void; gateOpen: boolean; setGateOpen(value: boolean): void; returnFocusRef: RefObject<HTMLElement | null> }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const { api, ui, round: r, canRound, gateOpen, setGateOpen, returnFocusRef, project, view, setView } = props;
   const fill = view === 'diagnostics' || view === 'source' || view === 'vf-review';
   const [page, setPage] = usePageValue(props, 'requestsPage', 0);

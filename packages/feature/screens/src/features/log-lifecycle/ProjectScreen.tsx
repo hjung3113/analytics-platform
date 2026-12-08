@@ -2,13 +2,14 @@ import { useLifecycleNavigate } from './host';
 import { usePageValue } from './usePageValue';
 import { useRef, useState } from 'react';
 import { Button, FieldList, FieldRow, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
-import { STAGE_TEXT, type LifecycleText, type Params, type Page, type Project, type ProjectEvent, type Round, type ScreenProps } from './contracts';
+import { STAGE_TEXT, type Params, type Page, type Project, type ProjectEvent, type Round, type ScreenProps } from './contracts';
 import { GateBadge, Pager, ReadView, Section, StageBadge, StageStepper } from './presentation';
 import { LifecycleForm } from './forms';
 import { RoundFrame } from './RoundScreen';
 import { RoundSummaryCell } from './RoundExecution';
-import { projectText, sharedText, useLifecycleI18n } from './messages';
+import { projectText, sharedText } from './messages';
 import type { PageAction } from './contracts';
+import { useHostText, type HostText } from '../../lib/host/host-text';
 
 const PROJECT_ROUND_COL_SIZE = {
   round: 96, execution: 136, verdict: 132, counts: 132, gate: 132,
@@ -20,7 +21,7 @@ type ProjectForm = { initial: Params } & (
   | { name: 'projectUpdate' | 'projectReopen'; version: string }
 );
 
-function projectFormTitle(tx: (text: LifecycleText) => string, form: ProjectForm): string {
+function projectFormTitle(tx: (text: HostText) => string, form: ProjectForm): string {
   switch (form.name) {
     case 'roundOpen': return tx(projectText.roundOpen);
     case 'projectUpdate': return tx(projectText.projectUpdate);
@@ -35,7 +36,7 @@ function projectFormTitle(tx: (text: LifecycleText) => string, form: ProjectForm
 }
 
 export function ProjectScreen(props: ScreenProps & { projectId: string; roundId?: string }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const { api, ui, projectId, roundId, canProject, canRound } = props;
   const navigate = useLifecycleNavigate();
   const project = api.useRead<Project>('projectDetail', { projectId });

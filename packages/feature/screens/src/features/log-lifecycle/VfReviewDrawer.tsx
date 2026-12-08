@@ -4,9 +4,10 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { WriteResult } from './contracts';
 import { Disclosure, WriteError } from './presentation';
 import { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError } from './VfReviewConflict';
-import { sharedText, useLifecycleI18n } from './messages';
+import { sharedText } from './messages';
 import { vfText } from './VfReview.messages';
 import { VF_CHOICES, type VfBinding, type VfChoice, type VfConflictCode, type VfDecision, type VfDetail, type VfDraft, type VfRow } from './VfReview.types';
+import { useHostText } from '../../lib/host/host-text';
 
 function activeConflict(item: VfDetail, draft: VfDraft | undefined): VfConflictCode | null {
   if (!draft) return null;
@@ -32,7 +33,7 @@ function conflictTitle(code: VfConflictCode, latest: VfDecision | null, lang: 'k
 }
 
 export function VfDecisionBadges({ item }: { item: VfRow }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   const decision = item.currentDecision ?? item.previousDecision;
   // A decision kept from an earlier binding (stale or missing item) reads as previous, as in the approved #3417 v2 prototype.
   const previous = !item.currentDecision;
@@ -45,7 +46,7 @@ export function VfDecisionBadges({ item }: { item: VfRow }) {
 }
 
 function DecisionRecord({ decision, reason }: { decision: VfDecision; reason: string | null }) {
-  const { tx } = useLifecycleI18n();
+  const { tx } = useHostText();
   return <FieldList layout="inline">
     <FieldRow label={tx(vfText.decidedBy)}>{decision.actor.displayName || '—'}</FieldRow>
     <FieldRow label={tx(vfText.decidedAt)}><FeatureTimestamp at={decision.recordedAt} notation="summary" /></FieldRow>
@@ -56,7 +57,7 @@ function DecisionRecord({ decision, reason }: { decision: VfDecision; reason: st
 export function VfConflictOnlyDrawer({ itemId, conflict, draft, onDismiss }: {
   itemId: string; conflict: VfConflictCode; draft: VfDraft; onDismiss(): void;
 }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const choiceLabel = draft.choice ? tx(vfText.choice[draft.choice]) : tx(vfText.none);
   return <div className="grid min-w-0 gap-4 break-keep" data-testid="vf-review-drawer" data-vf-item={itemId}>
     <h3 className="break-all font-mono text-sm font-semibold">{itemId}</h3>
@@ -85,7 +86,7 @@ export function VfReviewDrawer({ item, ruleLabels, onOpenRule, canDecide = false
   onSubmit?: VfReviewDrawerSubmit | undefined;
   onRetryWrite?(): void;
 }) {
-  const { lang, tx } = useLifecycleI18n();
+  const { lang, tx } = useHostText();
   const [checked, setChecked] = useState(false);
   const formId = useId();
   const ime = useImeEnterGuard();
