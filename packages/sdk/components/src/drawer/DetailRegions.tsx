@@ -1,7 +1,9 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
-import { useI18n } from '@ap/kernel';
+import { useI18n, useMessages } from '@ap/kernel';
+import { useHostPlatformOptional } from '@ap/kernel/host';
 import { cn, TransientOverlayScope } from '@ap/ui';
-import { followScrollOffset, scrollContainerOf, useVisibleAreaHeight } from '../visibleArea';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { followScrollOffset, scrollContainerOf, useVisibleAreaHeight, type FollowEnd } from '../visibleArea';
 
 /** Menus declare content; the SDK owns its width-dependent placement. */
 export interface DetailDrawerRegions {
@@ -150,8 +152,10 @@ export const DetailPartsContext = createContext<LoadingParts | null>(null);
 /**
  * A part of the detail regions that reads on its own after the detail (an activity stream, a list that pages in) reports while it loads.
  * After a `reading` pass the reader's place lands only once the content has arrived, so the drawer or page keeps following that place,
- * without spending its time bound, until every such part has answered. Outside detail regions it does nothing; inside a `DetailDrawer`
- * opened within another detail it reports to that drawer's regions only. `ActivityStream` reports its own loading.
+ * without spending its time bound, until every such part has answered or 30 s have passed on the clock since the restore started. If the
+ * place is still out of reach after that, the shell's status notice says once that it could not be restored. Outside detail regions it
+ * does nothing; inside a `DetailDrawer` opened within another detail it reports to that drawer's regions only. `ActivityStream` reports
+ * its own loading.
  */
 export function useDetailPartLoading(loading: boolean): void {
   const parts = useContext(DetailPartsContext);
@@ -190,6 +194,11 @@ function ReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: {
 }) {
   const place = useRef<Offsets>({ main: 0, properties: 0 });
   const phase = useRef<Phase>({ kind: 'tracking' });
+  const platform = useHostPlatformOptional();
+  const m = useMessages(COMPONENTS_MESSAGES);
+  // The shell's status notice, read when a restore gives up (the effect keeps no stale copy of it).
+  const notice = useRef<() => void>(() => undefined);
+  useLayoutEffect(() => { notice.current = () => platform?.toast(m('detailPlaceNotRestored')); });
   useEffect(() => {
     // A passive effect: on mount the regions root's ref is attached only after this component's layout effects.
     const root = regionsRoot.current;
@@ -239,8 +248,17 @@ function ReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: {
     };
     phase.current = { kind: 'restoring', following, stop };
     const arriving = () => parts.size > 0;
+    // Said once per restore: the wait for arriving content ran out and an area is still short of the reader's place.
+    let gaveUp = false;
+    const ended = (area: Area, { reached, waitedOut }: FollowEnd) => {
+      end(area);
+      if (waitedOut && !reached && !gaveUp) {
+        gaveUp = true;
+        notice.current();
+      }
+    };
     for (const [area, { element, offset }] of targets) {
-      following.set(area, followScrollOffset(element, offset, { until: { ms: FOLLOW_MS }, waitWhile: arriving, onEnd: () => end(area) }));
+      following.set(area, followScrollOffset(element, offset, { until: { ms: FOLLOW_MS }, waitWhile: arriving, onEnd: result => ended(area, result) }));
     }
     if (following.size === 0) stop();
   }, [reading, regionsRoot, mainOf, parts]);

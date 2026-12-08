@@ -14,7 +14,7 @@ function clamped(initialRoom: number) {
 const frames = (count: number) => { for (let i = 0; i < count; i += 1) vi.advanceTimersByTime(17); };
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] }); });
-afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 it.each([
   ['start', 0],
@@ -45,8 +45,12 @@ it('calls onEnd once when the follow ends by itself, and never after the caller 
   expect(onStoppedEnd).not.toHaveBeenCalled();
 });
 
-/** rAF driven by hand: each `frame(at)` runs the callbacks queued so far with the timestamp `at`, as a browser does after a stall. */
+/**
+ * rAF driven by hand: each `frame(at)` runs the callbacks queued so far with the timestamp `at`, as a browser does after a stall. The clock
+ * (`performance.now`) reads 0 when a follow starts, so frame timestamps are measured from it.
+ */
 function handFrames() {
+  vi.spyOn(performance, 'now').mockReturnValue(0);
   let queue: FrameRequestCallback[] = [];
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { queue.push(callback); return queue.length; });
   vi.stubGlobal('cancelAnimationFrame', () => { queue = []; });
@@ -139,5 +143,24 @@ it('does not spend a time window while content is still arriving, and still ends
     never.grow(900);
     frame(32_050);
     expect(never.element.scrollTop).toBe(200);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each([100, 1000])('ends the wait on the clock, 30 s after the follow started, at %i ms between frames; then its 1 s of frames runs', gap => {
+  const frame = handFrames();
+  try {
+    const { element, grow } = clamped(200);
+    const onEnd = vi.fn();
+    followScrollOffset(element, 600, { until: { ms: 1000 }, waitWhile: () => true, onEnd });
+    let at = 0;
+    for (; at < 30_000; at += gap) frame(at);
+    expect(onEnd).not.toHaveBeenCalled();
+    // From the deadline the 1 s budget counts clipped frames (at most 50 ms each): 21 frames end it.
+    for (let i = 0; i < 21; i += 1, at += gap) frame(at);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith({ reached: false, waitedOut: true });
+    grow(900);
+    frame(at);
+    expect(element.scrollTop).toBe(200);
   } finally { vi.unstubAllGlobals(); }
 });
