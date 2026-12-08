@@ -593,7 +593,7 @@ function ClusterRow({
       selected={selected}
       density="default"
       onClick={onClick}
-      badges={<ClusterStatusBadge status={cluster.status} surface="list" />}
+      badges={<ClusterStatusBadge status={cluster.status} />}
       meta={
         <>
           <span>VOC {memberCount}개</span>

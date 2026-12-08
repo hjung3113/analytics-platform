@@ -228,7 +228,7 @@ export function useClusterDetailParts({
             <section data-anchor="overview" className="flex flex-col gap-3">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <ClusterStatusBadge status={data.status} surface="detail" />
+                  <ClusterStatusBadge status={data.status} />
                   {data.severity && (
                     <SeverityBadge
                       severity={data.severity}

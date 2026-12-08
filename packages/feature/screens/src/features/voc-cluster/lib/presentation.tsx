@@ -4,26 +4,17 @@
 
 import type * as React from 'react';
 
-import { OutlineBadge } from '../../../ui/index';
+import { LifecycleStatusBadge } from '../../../ui/badges/LifecycleStatusBadge';
 
 export function clusterStatusLabel(status: string): string {
   return status === 'confirmed' ? '확정' : '초안';
 }
 
-export function ClusterStatusBadge({
-  status,
-  surface,
-}: {
-  status: string;
-  surface: 'list' | 'detail';
-}): React.ReactElement {
+/** Same lifecycle badge as Milestone and Survey (#3764 C-10): a draft cluster is not confirmed yet. */
+export function ClusterStatusBadge({ status }: { status: string }): React.ReactElement {
   return (
-    <OutlineBadge
-      data-testid={
-        surface === 'detail' ? 'cluster-detail-status-badge' : `cluster-status-badge-${status}`
-      }
-    >
+    <LifecycleStatusBadge tone={status === 'confirmed' ? 'internal-done' : 'internal-todo'}>
       {clusterStatusLabel(status)}
-    </OutlineBadge>
+    </LifecycleStatusBadge>
   );
 }
