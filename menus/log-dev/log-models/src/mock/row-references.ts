@@ -16,6 +16,10 @@ const ROW_MAX = 2_147_483_647;
 /** Any 8-4-4-4-12 hex id, as the server's `z.string().uuid()` accepts. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
+/** As the server: a sheet name with a control character or a lone surrogate is malformed. */
+const CONTROL = /\p{Cc}/u;
+/** An unpaired UTF-16 surrogate (the packages target ES2023, so `String.prototype.isWellFormed` is not typed). */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const KEYS = ['attachmentId', 'sha256', 'sheet', 'rowFrom', 'rowTo', 'delimiter'] as const;
 
 const fieldAt = (path: (string | number)[], code: string): FieldError => ({ path: ['references', ...path.map(String)], code });
@@ -29,7 +33,7 @@ function citationErrors(value: unknown, i: number): FieldError[] {
   const errors: FieldError[] = [];
   if (typeof ref.attachmentId !== 'string' || !UUID.test(ref.attachmentId)) errors.push(fieldAt([i, 'attachmentId'], 'malformed'));
   if (typeof ref.sha256 !== 'string' || !SHA256.test(ref.sha256)) errors.push(fieldAt([i, 'sha256'], 'malformed'));
-  if (ref.sheet !== null && (typeof ref.sheet !== 'string' || ref.sheet.length === 0)) errors.push(fieldAt([i, 'sheet'], 'malformed'));
+  if (ref.sheet !== null && (typeof ref.sheet !== 'string' || ref.sheet.length === 0 || CONTROL.test(ref.sheet) || LONE_SURROGATE.test(ref.sheet))) errors.push(fieldAt([i, 'sheet'], 'malformed'));
   if (!isRow(ref.rowFrom)) errors.push(fieldAt([i, 'rowFrom'], 'malformed'));
   if (!isRow(ref.rowTo)) errors.push(fieldAt([i, 'rowTo'], 'malformed'));
   if (ref.delimiter !== null && !isDelimiter(ref.delimiter)) errors.push(fieldAt([i, 'delimiter'], 'malformed'));

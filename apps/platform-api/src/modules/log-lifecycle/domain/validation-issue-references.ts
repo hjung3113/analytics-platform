@@ -8,6 +8,9 @@ const SHA256 = /^[0-9a-f]{64}$/;
 /** Rows are stored as Postgres `integer`: a larger row number is malformed input, not a database error. */
 const ROW_MAX = 2_147_483_647;
 const row = z.number().int().min(1).max(ROW_MAX);
+const CONTROL = /\p{Cc}/u;
+/** An unpaired UTF-16 surrogate (the packages target ES2023, so `String.prototype.isWellFormed` is not typed). */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /**
  * One citation. A type error is `malformed` (the service maps every non-custom issue to it); the bounds are named codes.
@@ -23,6 +26,8 @@ const rowReference = z.object({
   delimiter: z.enum(ATTACHMENT_PREVIEW_DELIMITERS).nullable(),
 }).strict().superRefine((ref, ctx) => {
   const refuse = (path: keyof RowReference, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+  // A sheet name is XML text: no control character (NUL cannot be stored) and no lone surrogate (it would read back as U+FFFD).
+  if (ref.sheet !== null && (CONTROL.test(ref.sheet) || LONE_SURROGATE.test(ref.sheet))) refuse('sheet', 'malformed');
   if (ref.sheet !== null && [...ref.sheet].length > ATTACHMENT_PREVIEW_SHEET_NAME_MAX) refuse('sheet', 'too_long');
   if (ref.sheet !== null && ref.delimiter !== null) refuse('delimiter', 'forbidden');
   if (ref.sheet === null && ref.delimiter === null) refuse('delimiter', 'required');

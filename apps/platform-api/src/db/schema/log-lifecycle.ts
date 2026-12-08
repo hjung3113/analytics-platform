@@ -825,6 +825,8 @@ export const validationIssueCommentReferences = logLifecycleSchema.table('valida
     formatCheck: check('validation_issue_comment_reference_format_check', sql`(${t.sheet} is null) <> (${t.delimiter} is null)
       and (${t.sheet} is null or char_length(${t.sheet}) between 1 and ${sql.raw(String(COMMENT_REFERENCE_SQL.sheetMax))})
       and (${t.delimiter} is null or ${t.delimiter} in ${sql.raw(COMMENT_REFERENCE_SQL.delimiters)})`),
+    // The FK to voc_attachments is checked on every attachment row delete (the unlinked-upload purge); index its column.
+    attachmentIdx: index('validation_issue_comment_reference_attachment_idx').on(t.attachmentId),
   }));
 
 // Same list and order as ISSUE_STATES in modules/log-lifecycle/domain/validation-issue-states.ts (drift test).

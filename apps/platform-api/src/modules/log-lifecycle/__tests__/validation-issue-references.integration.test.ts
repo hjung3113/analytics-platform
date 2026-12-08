@@ -234,6 +234,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue commen
     ['an unknown file id', async () => [textRef(randomUUID())], 'references.0.attachmentId:not_found'],
     ['a wrong sha256', async (issueId) => [textRef(await attached(issueId), [1, 1], H('e'))], 'references.0.sha256:mismatch'],
     ['a sheet of 129 characters', async (issueId) => [{ ...textRef(await attached(issueId)), sheet: 'S'.repeat(129), delimiter: null }], 'references.0.sheet:too_long'],
+    ['a sheet with a NUL', async (issueId) => [{ ...textRef(await attached(issueId)), sheet: 'Sheet\u00001', delimiter: null }], 'references.0.sheet:malformed'],
     ['an unknown delimiter', async (issueId) => [{ ...textRef(await attached(issueId)), delimiter: 'semicolon' }], 'references.0.delimiter:malformed'],
     ['both a sheet and a delimiter', async (issueId) => [{ ...textRef(await attached(issueId)), sheet: 'Sheet 1' }], 'references.0.delimiter:forbidden'],
     ['rowFrom > rowTo', async (issueId) => [textRef(await attached(issueId), [5, 4])], 'references.0.rowTo:before_row_from'],

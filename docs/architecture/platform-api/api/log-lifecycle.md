@@ -146,7 +146,7 @@ Any refusal writes no comment. `fieldErrors` with `outcome: 'invalid'`:
 | Field path | Code | Trigger |
 | --- | --- | --- |
 | `references` | `too_many` | More than 10 citations. |
-| `references`, `references.<i>`, `references.<i>.<field>` | `malformed` | Not a list, not an object, an unknown key, a missing field, an id that is not a UUID, a hash that is not 64 lowercase hex, an empty sheet, a delimiter outside the preview's set, or a row that is not an integer from 1 to 2,147,483,647. |
+| `references`, `references.<i>`, `references.<i>.<field>` | `malformed` | Not a list, not an object, an unknown key, a missing field, an id that is not a UUID, a hash that is not 64 lowercase hex, an empty sheet, a sheet with a control character or a lone surrogate, a delimiter outside the preview's set, or a row that is not an integer from 1 to 2,147,483,647. |
 | `references.<i>.sheet` | `too_long` | The sheet name exceeds 128 code points. |
 | `references.<i>.delimiter` | `forbidden` | Both `sheet` and `delimiter` are set. |
 | `references.<i>.delimiter` | `required` | Neither `sheet` nor `delimiter` is set. |

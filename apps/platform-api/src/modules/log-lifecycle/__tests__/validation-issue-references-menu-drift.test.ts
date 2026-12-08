@@ -35,6 +35,8 @@ describe('the log-models copy of the comment row reference rules', () => {
     ['the most citations', Array.from({ length: perComment }, () => text)],
     ['a sheet over the bound', [{ ...text, sheet: 'S'.repeat(ATTACHMENT_PREVIEW_SHEET_NAME_MAX + 1), delimiter: null }]],
     ['an empty sheet', [{ ...text, sheet: '', delimiter: null }]],
+    ['a sheet with a NUL', [{ ...text, sheet: 'Sheet\u00001', delimiter: null }]],
+    ['a sheet with a lone surrogate', [{ ...text, sheet: 'Sheet \uD800', delimiter: null }]],
     ['an unknown delimiter', [{ ...text, delimiter: 'semicolon' }]],
     ['a sheet with a delimiter', [{ ...text, sheet: 'Sheet 1' }]],
     ['neither sheet nor delimiter', [{ ...text, delimiter: null }]],

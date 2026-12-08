@@ -36,11 +36,15 @@ describe('comment row references: input', () => {
   it('accepts the bounds themselves', () => {
     expect(codes([{ ...sheet, sheet: 'S'.repeat(ATTACHMENT_PREVIEW_SHEET_NAME_MAX), rowFrom: 1, rowTo: rowSpan }])).toEqual([]);
     expect(codes(Array.from({ length: perComment }, () => text))).toEqual([]);
+    expect(codes([{ ...sheet, sheet: 'Sheet \u{1F4C8} 한글' }])).toEqual([]); // a surrogate pair is not a lone surrogate
   });
 
   it.each<[string, unknown, string[]]>([
     ['a sheet over the preview bound', [{ ...sheet, sheet: 'S'.repeat(ATTACHMENT_PREVIEW_SHEET_NAME_MAX + 1) }], ['0.sheet:too_long']],
     ['an empty sheet', [{ ...sheet, sheet: '' }], ['0.sheet:malformed']],
+    ['a sheet with a NUL', [{ ...sheet, sheet: 'Sheet\u00001' }], ['0.sheet:malformed']],
+    ['a sheet with another control character', [{ ...sheet, sheet: 'Sheet\u001b1' }], ['0.sheet:malformed']],
+    ['a sheet with a lone surrogate', [{ ...sheet, sheet: 'Sheet \uD800' }], ['0.sheet:malformed']],
     ['a delimiter outside the preview contract', [{ ...text, delimiter: 'semicolon' }], ['0.delimiter:malformed']],
     ['a sheet with a delimiter', [{ ...sheet, delimiter: 'tab' }], ['0.delimiter:forbidden']],
     ['neither sheet nor delimiter', [{ ...text, delimiter: null }], ['0.delimiter:required']],
