@@ -47,6 +47,16 @@ const registry = createRegistry({
       drill: { levels: [level('drillRoom', '공정', 'Process'), level('drillStgroup', 'StGroup', 'StGroup')], resetKeys: ['row'] },
     }),
     entry({
+      id: 'overlays', path: '/overlays',
+      pageKeys: [...drillKeys, 'focus', 'inspector', 'panelOption', 'panelSelection'],
+      hiddenPageKeys: ['panelOption'],
+      contextResetKeys: [...drillKeys, 'inspector'],
+      drill: {
+        levels: [level('drillRoom', '공정', 'Process'), level('drillStgroup', 'StGroup', 'StGroup'), level('drillEquipment', '설비', 'Equipment')],
+        resetKeys: ['panelSelection'],
+      },
+    }),
+    entry({
       id: 'labeled', path: '/labeled', pageKeys: [...drillKeys], contextResetKeys: [...drillKeys],
       drill: { levels: [
         { ...level('drillRoom', '공정', 'Process'), valueLabel: (value, lang) => `${lang}: ${value}` },
@@ -426,6 +436,54 @@ describe('drill.resetKeys (06 §6.4)', () => {
     mount('/mars/rows?v=1&scopeId=MEM&drillRoom=PHOTO&row=r1');
     act(() => { screen.getByRole('button', { name: 'scope' }).click(); });
     expect(url()).toBe('/mars/rows?v=1&scopeId=FDRY&row=r1');
+  });
+});
+
+describe('overlay keys across drill depths (06 §6.4)', () => {
+  it('keeps unrelated overlays on entry, one step up and a breadcrumb jump, and applies only the matching reset rule', () => {
+    mount('/mars/overlays?v=1&scopeId=MEM&focus=item&inspector=layout');
+    act(() => { host!.setPage({ panelOption: 'compact', panelSelection: 'summary-row' }); });
+    const expectAddress = (params: Record<string, string>) => {
+      expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ v: '1', focus: 'item', ...params });
+      expect(host!.pageParam('panelOption')).toBe('compact');
+    };
+
+    act(() => { drill!.enter('drillRoom', 'PHOTO'); });
+    expectAddress({ scopeId: 'MEM', inspector: 'layout', drillRoom: 'PHOTO' });
+    act(() => { drill!.enter('drillStgroup', 'A'); });
+    act(() => { host!.setPage({ panelSelection: 'group-row' }); });
+    act(() => { drill!.goTo(1); });
+    expectAddress({ scopeId: 'MEM', inspector: 'layout', drillRoom: 'PHOTO' });
+
+    act(() => { drill!.enter('drillStgroup', 'A'); });
+    act(() => { drill!.enter('drillEquipment', 'E'); });
+    act(() => { host!.setPage({ panelSelection: 'equipment-row' }); });
+    expectAddress({ scopeId: 'MEM', inspector: 'layout', drillRoom: 'PHOTO', drillStgroup: 'A', drillEquipment: 'E', panelSelection: 'equipment-row' });
+    act(() => { drill!.goTo(1); });
+    expectAddress({ scopeId: 'MEM', inspector: 'layout', drillRoom: 'PHOTO' });
+
+    act(() => { host!.setPage({ panelSelection: 'process-row' }); });
+    act(() => { screen.getByRole('button', { name: 'scope' }).click(); });
+    expectAddress({ scopeId: 'FDRY', panelSelection: 'process-row' });
+  });
+
+  it('honors explicit null and empty overlay writes, including a reset-key value supplied in the drill patch', () => {
+    mount('/mars/overlays?v=1&drillRoom=PHOTO&focus=item&inspector=layout&panelSelection=process-row');
+    act(() => { host!.setPage({ panelOption: 'compact' }); });
+    expect(host!.pageParam('panelOption')).toBe('compact');
+
+    act(() => { host!.setPage({ drillStgroup: 'A', focus: null, panelOption: '', panelSelection: 'group-row' }); });
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({
+      v: '1', drillRoom: 'PHOTO', drillStgroup: 'A', inspector: 'layout', panelSelection: 'group-row',
+    });
+    expect(host!.pageParam('focus')).toBeNull();
+    expect(host!.pageParam('panelOption')).toBeNull();
+
+    act(() => { drill!.goTo(1); });
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({
+      v: '1', drillRoom: 'PHOTO', inspector: 'layout',
+    });
+    expect(host!.pageParam('panelOption')).toBeNull();
   });
 });
 
