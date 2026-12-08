@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Clock3, Inbox, LockKeyhole } from 'lucide-react';
-import { PlatformDataTable, PlatformPage, StateMessage, type PlatformColumn } from '@ap/components';
+import { PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
   PlatformLink,
   useI18n,
@@ -30,7 +30,7 @@ import {
   type VfMyQueueRow,
   type VfWaitingReason,
 } from '../endpoints';
-import { useVfItemDrawer, type VfItemRows } from './useVfItemDrawer';
+import { useVfItemDrawer } from './useVfItemDrawer';
 
 const ROUND_MENU = 'log-model-round';
 const PAGE_LIMIT = 50;
@@ -105,7 +105,7 @@ export default function MyQueuePage(_props: PageProps) {
   const cursor = list.cursor.queue;
   const answered = list.status === 'answered' ? list.data : null;
   const listSettled = list.status !== 'loading' && list.status !== 'idle';
-  const vfRows = useMemo<VfItemRows | null>(
+  const vfRows = useMemo<InPlaceDetailRows | null>(
     () => (listSettled ? { queue: answered?.rows.map(rowId) ?? [] } : null),
     [listSettled, answered],
   );
@@ -134,7 +134,7 @@ export default function MyQueuePage(_props: PageProps) {
     });
     if (!(link.kind === 'link' && link.allowed)) return label;
     const control = target === 'item'
-      ? itemControl('queue', { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
+      ? itemControl('queue', rowId(row), { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
       : {};
     return <PlatformLink className={linkClass} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
   }, [resolveLink, itemControl]);
@@ -274,7 +274,7 @@ export default function MyQueuePage(_props: PageProps) {
           body={m('deniedBody')}
         />
       ) : (
-        <div ref={vfItem.rootRef} className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
+        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
           {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
           {renderContent()}
         </div>

@@ -122,7 +122,8 @@ export type VfWriteControllerOptions = {
  * and access epoch; every read withdrawal bumps the access epoch in the transition that hides VF. A new generation starts
  * empty, and an answer sent in an earlier one is dropped, so it can never recreate a draft, conflict, receipt or write state.
  * Leaving the Round unmounts this owner, which ends its state by construction. Tab switches, the rule drawer and drawer
- * close/reopen keep the generation.
+ * close/reopen keep the generation. A queue host (#3809) mounts it with `afterSave: 'settle'` for the queue page's lifetime
+ * instead: leaving the queue page ends it, and a saved decision shows its receipt without the next-item scan.
  */
 export function useVfWriteController({ api, target, sessionGeneration, workspaceId, epoch, onWithdraw, afterSave = 'scan' }: VfWriteControllerOptions) {
   const key = JSON.stringify([sessionGeneration, workspaceId, target.roundId, target.requestId, target.attemptId, epoch]);

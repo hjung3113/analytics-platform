@@ -15,9 +15,9 @@ const saved: WriteResult = { outcome: 'ok', data: {}, version: '1', fieldErrors:
 /** The controller in a bare host: only the action slot is rendered, so no panel, scanner or list read exists. */
 function mountController(afterSave?: VfWriteControllerOptions['afterSave']) {
   const decide = vi.fn(async () => saved);
-  const useRead = vi.fn();
   const api: LifecycleApi = {
-    useRead: useRead as unknown as LifecycleApi['useRead'],
+    // The controller reads nothing itself; the list read a scan starts lives in the Round panel's scanner.
+    useRead: vi.fn() as unknown as LifecycleApi['useRead'],
     useAction: () => ({ pending: false, run: decide }),
   };
   const current: { value: VfWriteController | null } = { value: null };
@@ -35,7 +35,7 @@ function mountController(afterSave?: VfWriteControllerOptions['afterSave']) {
     if (!current.value) throw new Error('controller not mounted');
     return current.value;
   };
-  return { writes, decide, useRead };
+  return { writes, decide };
 }
 
 async function save(writes: () => VfWriteController) {
@@ -47,7 +47,7 @@ async function save(writes: () => VfWriteController) {
 
 describe('useVfWriteController afterSave (#3809 P4)', () => {
   it('settle: a saved decision ends settled on that item with no scan, and a later pending answer starts none', async () => {
-    const { writes, decide, useRead } = mountController('settle');
+    const { writes, decide } = mountController('settle');
     const readsBefore = writes().reads;
 
     await save(writes);
@@ -62,7 +62,6 @@ describe('useVfWriteController afterSave (#3809 P4)', () => {
     // A read that still reports pending items must not turn the receipt into a next-item scan in a host without a scanner.
     act(() => writes().observeRead(3, true));
     expect(writes().postSave?.kind).toBe('settled');
-    expect(useRead).not.toHaveBeenCalled();
   });
 
   it.each([

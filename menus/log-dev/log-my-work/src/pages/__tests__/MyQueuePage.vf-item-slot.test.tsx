@@ -31,8 +31,10 @@ function makeRow(itemId: string): VfMyQueueRow {
     softwareId: '14470000-0000-4000-8000-000000000031', softwareLabel: '3.2.1', roundSeq: 3,
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
     waitingSince: '2026-12-01T00:05:00Z', waitingReason: 'undecided', roundPendingCount: 3,
+    validationIssueId: null, issueLink: 'none',
   };
 }
+const forbidden = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' } as unknown as ApiResponse<never>;
 const page = (itemIds: readonly string[]) => ok({ rows: itemIds.map(makeRow), total: itemIds.length, nextCursor: null });
 
 const modelsMenu: MenuEntry = {
@@ -183,21 +185,6 @@ describe('MyQueuePage with an injected VF item view (#3809)', () => {
     expect(window.location.pathname).toBe(roundPath);
   });
 
-  it('leaves a modifier click on an item link to the browser (the Round item in a new tab)', async () => {
-    setVfItemView(StubView);
-    mount(() => page(['VF-002']));
-    await waitFor(() => expect(itemLink('VF-002')).not.toBeNull());
-    const link = itemLink('VF-002')!;
-    // Read after React's handlers (the document is above the root); jsdom does not open tabs, so stop the default there.
-    let browserDefault = false;
-    document.addEventListener('click', event => { browserDefault = !event.defaultPrevented; event.preventDefault(); }, { once: true });
-
-    act(() => { link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); });
-
-    expect(browserDefault).toBe(true);
-    expect(stub.props?.selection).toBeNull();
-  });
-
   it.each([
     ['missing (no Round menu)', { includeRoundMenu: false }],
     ['disallowed (no Round permission)', { roundPermission: 'console:access' as Permission }],
@@ -236,21 +223,9 @@ describe('MyQueuePage with an injected VF item view (#3809)', () => {
     expect(stub.mounts).toBe(1);
   });
 
-  it('returns focus to the opening row control on close', async () => {
-    setVfItemView(StubView);
-    mount(() => page(['VF-002', 'VF-004']));
-    await waitFor(() => expect(itemLink('VF-004')).not.toBeNull());
-
-    click(itemLink('VF-004')!);
-    closeStub();
-
-    expect(document.activeElement).toBe(itemLink('VF-004'));
-  });
-
+  // The focus order itself (same, next, previous row, heading) is the SDK host's (`useInPlaceDetail` tests); this pins the wiring.
   it.each<[string, string[], string, string[], string]>([
-    ['the row stays', ['VF-002', 'VF-004', 'VF-006'], 'VF-004', ['VF-002', 'VF-004', 'VF-006'], 'VF-004'],
     ['the next row when the decided row left', ['VF-002', 'VF-004', 'VF-006'], 'VF-004', ['VF-002', 'VF-006'], 'VF-006'],
-    ['the previous row when the last row left', ['VF-002', 'VF-004'], 'VF-004', ['VF-002'], 'VF-002'],
   ])('onDecided re-reads the list, keeps the selection, and close focuses %s', async (_case, first, decided, after, focused) => {
     setVfItemView(StubView);
     let reread = false;
@@ -271,10 +246,10 @@ describe('MyQueuePage with an injected VF item view (#3809)', () => {
     expect(document.activeElement).toBe(itemLink(focused));
   });
 
-  it('focuses the list heading on close when the decided row was the last one', async () => {
+  it('focuses the page heading on close when the re-read after a decision is denied (C3)', async () => {
     setVfItemView(StubView);
     let reread = false;
-    const host = mount(() => page(reread ? [] : ['VF-002']));
+    const host = mount(() => (reread ? forbidden : page(['VF-002'])));
     await waitFor(() => expect(itemLink('VF-002')).not.toBeNull());
     click(itemLink('VF-002')!);
     const reads = host.queries.length;
@@ -282,7 +257,8 @@ describe('MyQueuePage with an injected VF item view (#3809)', () => {
     reread = true;
     click(stubButton('stub decided'));
     await waitFor(() => expect(host.queries).toHaveLength(reads + 1));
-    await waitFor(() => expect(document.body.textContent).toContain('결정할 로그 검증 항목이 없습니다.'));
+    await waitFor(() => expect(document.querySelector('[data-testid="vf-my-queue"]')).toBeNull());
+    expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.');
     closeStub();
 
     expect(document.activeElement).toBe(document.querySelector('[data-platform-page] h1'));

@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
-import { PlatformDataTable, PlatformPage, StateMessage, type PlatformColumn } from '@ap/components';
+import { PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
   PlatformLink,
   usePlatform,
@@ -34,7 +34,7 @@ import {
   type VfQueueRowBase,
   type VfReconfirmRow,
 } from '../endpoints';
-import { useVfItemDrawer, type VfItemRows } from './useVfItemDrawer';
+import { useVfItemDrawer } from './useVfItemDrawer';
 
 const ROUND_MENU = 'log-model-round';
 const PAGE_LIMIT = 50;
@@ -134,7 +134,7 @@ export default function DefectsPage(_props: PageProps) {
   const filtered = filters.modelId !== null || filters.period !== 'all';
   const answered = list.status === 'answered' ? list.data : null;
   const listSettled = list.status !== 'loading' && list.status !== 'idle';
-  const vfRows = useMemo<VfItemRows | null>(() => {
+  const vfRows = useMemo<InPlaceDetailRows | null>(() => {
     if (!listSettled) return null;
     const reconfirm = answered?.reconfirm.rows.map(rowId) ?? [];
     return { defects: answered?.rows.map(rowId) ?? [], reconfirm, reconfirmSummary: reconfirm };
@@ -161,7 +161,7 @@ export default function DefectsPage(_props: PageProps) {
     });
     if (!(link.kind === 'link' && link.allowed)) return label;
     const control = target === 'item'
-      ? itemControl(itemScope, { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
+      ? itemControl(itemScope, rowId(row), { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
       : {};
     return <PlatformLink className={linkClass} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
   }, [resolveLink, itemControl]);
@@ -496,7 +496,7 @@ export default function DefectsPage(_props: PageProps) {
           {null}
         </Callout>
       ) : (
-        <div ref={vfItem.rootRef} className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
+        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
           {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
           {renderContent()}
         </div>

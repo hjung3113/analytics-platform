@@ -31,7 +31,7 @@ const base = (itemId: string) => ({
   modelId: '14470000-0000-4000-8000-000000000001', modelCode: 'ETCH-300',
   softwareId: '14470000-0000-4000-8000-000000000031', softwareLabel: '3.2.1', roundSeq: 3,
   itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
-  reason: '두 이벤트의 순서가 명세와 다릅니다.', validationIssueId: null,
+  reason: '두 이벤트의 순서가 명세와 다릅니다.', validationIssueId: null, issueLink: 'none',
 } as const);
 const decision = { decisionId: '14470000-0000-4000-8000-000000342651', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '검토자 A' }, recordedAt: '2026-12-01T00:20:00Z' } as const;
 const defect = (itemId: string, overrides: Partial<VfDefectRow> = {}): VfDefectRow => ({ ...base(itemId), applyState: 'applied', confirmation: decision, ...overrides });
@@ -238,6 +238,7 @@ describe('DefectsPage with an injected VF item view (#3809)', () => {
     expect(stub.mounts).toBe(1);
   });
 
+  // The focus order itself is the SDK host's (`useInPlaceDetail` tests); these pin the list names and the re-read wiring.
   it('returns focus to the control that opened the drawer, not the same row in another list', async () => {
     setVfItemView(StubView);
     mount(() => page([defect('VF-001')], [reconfirm('VF-004')]));
@@ -269,28 +270,5 @@ describe('DefectsPage with an injected VF item view (#3809)', () => {
     closeStub();
 
     expect(document.activeElement).toBe(itemLink('reconfirm', 'VF-006'));
-  });
-
-  it.each([
-    ['a row that took its place', page([defect('VF-002')]), () => itemLink('defects', 'VF-002')],
-    ['the page heading when its list emptied', page([], [reconfirm('VF-004')]), () => document.querySelector('[data-platform-page] h1')],
-  ] as const)('close after the only row of its list left focuses %s', async (_case, after, focused) => {
-    setVfItemView(StubView);
-    let reread = false;
-    const host = mount(() => (reread ? after : page([defect('VF-001')])));
-    await waitFor(() => expect(itemLink('defects', 'VF-001')).not.toBeNull());
-    click(itemLink('defects', 'VF-001')!);
-    const reads = host.queries.length;
-
-    reread = true;
-    click(stubButton('stub decided'));
-    await waitFor(() => expect(host.queries).toHaveLength(reads + 1));
-    // The re-read has answered: no loading line, and the decided row is gone.
-    await waitFor(() => expect(document.querySelector('[data-testid="vf-defects-queue"] p[role="status"]')).toBeNull());
-    expect(itemLink('defects', 'VF-001')).toBeNull();
-    await waitFor(() => expect(focused()).not.toBeNull());
-    closeStub();
-
-    expect(document.activeElement).toBe(focused());
   });
 });
