@@ -1,38 +1,16 @@
 // SpreadsheetML metadata and one sheet window. Shared strings use a disk index so the unselected strings
 // do not accumulate in heap. Offsets and string bytes stay in the reader's owned directory.
-import { createReadStream } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { posix } from 'node:path';
 import { TextDecoder } from 'node:util';
 
 import { ATTACHMENT_PREVIEW_SHEET_NAME_MAX, attachmentPreviewSchema } from '@ap/contract-schemas';
+import { SaxesParser, type SaxesTagNS as XmlTag } from 'saxes';
 import { z } from 'zod/v4';
 
 import { PREVIEW_MAX_CELL_CHARS, PREVIEW_MAX_COLUMNS, type WindowCollector } from './preview-window.js';
+import { xmlTokenGuard } from './preview-xlsx-token.js';
 import { XlsxRefusal, invalidXlsx } from './preview-xlsx-zip.js';
-
-interface XmlAttribute { uri: string; local: string; value: string }
-interface XmlTag { uri: string; local: string; attributes: Record<string, XmlAttribute> }
-interface XmlEvents {
-  opentag: XmlTag;
-  closetag: XmlTag;
-  text: string;
-  cdata: string;
-  doctype: string;
-  error: Error;
-}
-interface SaxParser {
-  on<K extends keyof XmlEvents>(event: K, handle: (value: XmlEvents[K]) => void): void;
-  write(text: string): void;
-  close(): void;
-}
-
-// ExcelJS 4.4 already ships saxes 5. Resolve the public parser from its owning package under pnpm.
-const requireHere = createRequire(import.meta.url);
-const { SaxesParser } = createRequire(requireHere.resolve('exceljs'))('saxes') as {
-  SaxesParser: new (options: { xmlns: boolean }) => SaxParser;
-};
 
 const workbookSheetList = attachmentPreviewSchema.options.find(option => option.shape.format.value === 'sheet')?.shape.sheets;
 const WORKBOOK_SHEETS_MAX = workbookSheetList && z.toJSONSchema(workbookSheetList).maxItems;
@@ -47,7 +25,6 @@ const OFFICE_REL_NAMESPACES = new Set([
   'http://purl.oclc.org/ooxml/officeDocument/relationships',
 ]);
 const PACKAGE_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
-const XML_CHUNK_BYTES = 32 * 1024;
 const XML_MAX_DEPTH = 256;
 const CELL_CAPTURE_CHARS = PREVIEW_MAX_CELL_CHARS + 1;
 const SHARED_INDEX_BYTES = 8;
@@ -66,7 +43,10 @@ function xmlEncoding(head: Buffer): string {
   return 'utf-8';
 }
 
-async function readXml(path: string, signal: AbortSignal, visit: (event: XmlEvent) => void, afterChunk?: () => Promise<void>) {
+type XmlSource = AsyncIterable<Buffer>;
+class WindowComplete extends Error {}
+
+async function readXml(source: XmlSource, signal: AbortSignal, visit: (event: XmlEvent) => void, afterChunk?: () => Promise<void>) {
   const stack: XmlTag[] = [];
   const parser = new SaxesParser({ xmlns: true });
   parser.on('opentag', tag => {
@@ -84,31 +64,44 @@ async function readXml(path: string, signal: AbortSignal, visit: (event: XmlEven
   parser.on('doctype', invalidXlsx);
   parser.on('error', invalidXlsx);
 
+  const guard = xmlTokenGuard();
   let decoder: TextDecoder | undefined;
+  let prefix: Buffer | undefined;
   function decode(chunk: Buffer, { stream }: { stream: boolean }) {
-    decoder ??= new TextDecoder(xmlEncoding(chunk), { fatal: true });
+    const bytes = prefix ? Buffer.concat([prefix, chunk]) : chunk;
+    if (!decoder) {
+      if (bytes.length < 2 && stream) {
+        prefix = bytes;
+        return '';
+      }
+      decoder = new TextDecoder(xmlEncoding(bytes), { fatal: true });
+      prefix = undefined;
+    }
     try {
-      return decoder.decode(chunk, { stream });
+      return decoder.decode(bytes, { stream });
     } catch {
       // XML with an invalid byte sequence cannot supply stored cell text reliably.
       return invalidXlsx();
     }
   }
-  const source = createReadStream(path, { signal, highWaterMark: XML_CHUNK_BYTES });
-  const closed = new Promise<void>(resolve => source.once('close', resolve));
-  try {
-    for await (const chunk of source as AsyncIterable<Buffer>) {
-      signal.throwIfAborted();
-      parser.write(decode(chunk, { stream: true }));
+
+  let complete = false;
+  async function parse(text: string, { end }: { end: boolean }) {
+    try {
+      parser.write(guard(text, end));
+      if (end) parser.close();
       await afterChunk?.();
+    } catch (error) {
+      if (!(error instanceof WindowComplete)) throw error;
+      // Inflation owns the stream and still counts and checks the remaining bytes.
+      complete = true;
     }
-    parser.write(decode(Buffer.alloc(0), { stream: false }));
-    parser.close();
-    await afterChunk?.();
-  } finally {
-    source.destroy();
-    await closed;
   }
+  for await (const chunk of source) {
+    signal.throwIfAborted();
+    if (!complete) await parse(decode(chunk, { stream: true }), { end: false });
+  }
+  if (!complete) await parse(decode(Buffer.alloc(0), { stream: false }), { end: true });
 }
 
 function isSheetTag(tag: XmlTag | undefined, name: string): boolean {
@@ -121,10 +114,10 @@ function attr(tag: XmlTag, name: string): string | undefined {
 
 interface WorkbookTab { name: string; relation: string }
 
-export async function workbookTabs(path: string, signal: AbortSignal): Promise<WorkbookTab[]> {
+export async function workbookTabs(xml: XmlSource, signal: AbortSignal): Promise<WorkbookTab[]> {
   const tabs: WorkbookTab[] = [];
   const names = new Set<string>();
-  await readXml(path, signal, event => {
+  await readXml(xml, signal, event => {
     if (event.kind !== 'open') return;
     const { tag, stack } = event;
     if (stack.length === 1 && !isSheetTag(tag, 'workbook')) invalidXlsx();
@@ -155,10 +148,10 @@ function workbookTarget(tag: XmlTag): string {
   return path;
 }
 
-export async function workbookParts(path: string, selected: WorkbookTab, signal: AbortSignal) {
+export async function workbookParts(xml: XmlSource, selected: WorkbookTab, signal: AbortSignal) {
   let worksheet: string | undefined;
   let strings: string | undefined;
-  await readXml(path, signal, event => {
+  await readXml(xml, signal, event => {
     if (event.kind !== 'open') return;
     const { tag, stack } = event;
     if (stack.length === 1 && (tag.local !== 'Relationships' || tag.uri !== PACKAGE_RELS)) invalidXlsx();
@@ -188,12 +181,13 @@ function appendText(current: string, text: string): string {
 }
 
 export async function indexSharedStrings(input: {
-  xml: string;
+  xml: XmlSource;
   index: FileHandle;
   data: FileHandle;
+  countWrite: (bytes: number) => void;
   signal: AbortSignal;
 }): Promise<number> {
-  const { xml, index, data, signal } = input;
+  const { xml, index, data, countWrite, signal } = input;
   let text = '';
   let count = 0;
   let offset = 0;
@@ -209,6 +203,7 @@ export async function indexSharedStrings(input: {
       const pointer = Buffer.allocUnsafe(SHARED_INDEX_BYTES);
       pointer.writeUInt32LE(offset, 0);
       pointer.writeUInt32LE(value.length, 4);
+      countWrite(pointer.length + value.length);
       indexBatch.push(pointer);
       if (value.length) dataBatch.push(value);
       offset += value.length;
@@ -253,10 +248,9 @@ function cellColumn(ref: string | undefined, previous: number, row: number): num
 
 interface Cell { text: string; shared: boolean }
 interface Row { row: number; cells: (Cell | undefined)[] }
-class WindowComplete extends Error {}
 
 export async function readWorksheet(input: {
-  xml: string;
+  xml: XmlSource;
   from: number;
   window: WindowCollector;
   signal: AbortSignal;
@@ -293,45 +287,41 @@ export async function readWorksheet(input: {
     }
     rows.length = 0;
   }
-  try {
-    await readXml(xml, signal, event => {
-      const { stack } = event;
-      if (event.kind === 'open' && stack.length === 1 && !isSheetTag(event.tag, 'worksheet')) invalidXlsx();
-      if (!isSheetTag(stack[1], 'sheetData') || !isSheetTag(stack[2], 'row')) return;
-      if (event.kind === 'open' && stack.length === 3) {
-        const raw = attr(event.tag, 'r');
-        const next = raw === undefined ? rowNumber + 1 : Number(raw);
-        if (!Number.isInteger(next) || next <= rowNumber || next > MAX_SHEET_ROW) invalidXlsx();
-        rowNumber = next;
-        if (next < from) return;
-        if (window.full) {
-          window.endBefore(next);
-          throw new WindowComplete();
-        }
-        row = { row: next, cells: [] };
-        column = 0;
+  await readXml(xml, signal, event => {
+    const { stack } = event;
+    if (event.kind === 'open' && stack.length === 1 && !isSheetTag(event.tag, 'worksheet')) invalidXlsx();
+    if (!isSheetTag(stack[1], 'sheetData') || !isSheetTag(stack[2], 'row')) return;
+    if (event.kind === 'open' && stack.length === 3) {
+      const raw = attr(event.tag, 'r');
+      const next = raw === undefined ? rowNumber + 1 : Number(raw);
+      if (!Number.isInteger(next) || next <= rowNumber || next > MAX_SHEET_ROW) invalidXlsx();
+      rowNumber = next;
+      if (next < from) return;
+      if (window.full) {
+        window.endBefore(next);
+        throw new WindowComplete();
       }
-      if (!row) return;
-      if (isSheetTag(stack[3], 'c')) {
-        if (event.kind === 'open' && stack.length === 4) {
-          column = cellColumn(attr(event.tag, 'r'), column, row.row);
-          const type = attr(event.tag, 't');
-          inline = type === 'inlineStr';
-          cell = column <= PREVIEW_MAX_COLUMNS ? { text: '', shared: type === 's' } : undefined;
-          row.cells[Math.min(column, PREVIEW_MAX_COLUMNS + 1) - 1] = cell;
-        }
-        if (event.kind === 'text' && cell) {
-          const value = stack.length === 5 && isSheetTag(stack[4], 'v');
-          const inlineText = inline && isSheetTag(stack[4], 'is') && inStringText(stack, 5);
-          if (value || inlineText) cell.text = appendText(cell.text, event.text);
-        }
+      row = { row: next, cells: [] };
+      column = 0;
+    }
+    if (!row) return;
+    if (isSheetTag(stack[3], 'c')) {
+      if (event.kind === 'open' && stack.length === 4) {
+        column = cellColumn(attr(event.tag, 'r'), column, row.row);
+        const type = attr(event.tag, 't');
+        inline = type === 'inlineStr';
+        cell = column <= PREVIEW_MAX_COLUMNS ? { text: '', shared: type === 's' } : undefined;
+        row.cells[Math.min(column, PREVIEW_MAX_COLUMNS + 1) - 1] = cell;
       }
-      if (event.kind === 'close' && stack.length === 3) {
-        rows.push(row);
-        row = undefined;
+      if (event.kind === 'text' && cell) {
+        const value = stack.length === 5 && isSheetTag(stack[4], 'v');
+        const inlineText = inline && isSheetTag(stack[4], 'is') && inStringText(stack, 5);
+        if (value || inlineText) cell.text = appendText(cell.text, event.text);
       }
-    }, collectRows);
-  } catch (error) {
-    if (!(error instanceof WindowComplete)) throw error;
-  }
+    }
+    if (event.kind === 'close' && stack.length === 3) {
+      rows.push(row);
+      row = undefined;
+    }
+  }, collectRows);
 }

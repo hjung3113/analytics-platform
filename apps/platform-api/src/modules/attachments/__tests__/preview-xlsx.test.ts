@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 
 import { defined } from '../../../test-support/defined.js';
-import { previewXlsx } from '../preview-xlsx.js';
-import { sharedStrings, sheet, workbookZip, zipBytes } from './fixtures/preview-xlsx/workbook.js';
+import { createXlsxPreviewAdmission, previewXlsx } from '../preview-xlsx.js';
+import { XlsxRefusal } from '../preview-xlsx-zip.js';
+import { overlappingZip, withZip64Directory, sharedStrings, sheet, workbookZip, zipBytes } from './fixtures/preview-xlsx/workbook.js';
 
 const temps: { path: string; sizes?: Record<string, number> }[] = [];
 
@@ -45,6 +46,12 @@ const maxSheets = defined(z.toJSONSchema(sheetContract.shape.sheets).maxItems);
 const window = { from: 1, limit: 500 };
 const read = (bytes: Buffer, input: Partial<Omit<Parameters<typeof previewXlsx>[0], 'source'>> = {}) =>
   previewXlsx({ source: Readable.from([bytes]), window, ...input });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 
 async function simpleWorkbook(): Promise<Buffer> {
   return zipBytes(workbookZip(['First']).file(first, sheet('<row r="1"><c r="A1"><v>9</v></c></row>')));
@@ -149,14 +156,13 @@ describe('XLSX attachment preview', () => {
     expect(createInflateRaw).not.toHaveBeenCalled();
   });
 
-  it('counts actual entry output before writing any byte beyond the per-entry budget', async () => {
+  it('counts actual entry output before passing bytes beyond the per-entry budget to the XML reader', async () => {
     const entryBytes = 20_000;
     const zip = workbookZip(['First']).file(first, sheet(`<row><c t="inlineStr"><is><t>${'x'.repeat(100_000)}</t></is></c></row>`));
     const bytes = await zipBytes(zip);
     understateEntry(bytes, first);
     expect(await read(bytes, { limits: { entryBytes } })).toEqual({ ok: false, code: 'preview.too_large' });
-    expect(temps[0]?.sizes?.sheet).toBeGreaterThan(0);
-    expect(temps[0]?.sizes?.sheet).toBeLessThanOrEqual(entryBytes);
+    expect(temps[0]?.sizes).toEqual({ archive: bytes.length });
   });
 
   it('counts aggregate output even in entries outside the sheet window', async () => {
@@ -169,8 +175,7 @@ describe('XLSX attachment preview', () => {
     expect(await read(bytes, { limits: { entryBytes: 28_000, totalBytes } })).toEqual({ ok: false, code: 'preview.too_large' });
     const { archive, ...inflated } = defined(temps[0]?.sizes);
     expect(archive).toBe(bytes.length);
-    expect(inflated.sheet).toBeGreaterThan(0);
-    expect(Object.values(inflated).reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(totalBytes - 40_000);
+    expect(inflated).toEqual({});
   });
 
   it('removes the owned directory after success', async () => {
@@ -198,6 +203,166 @@ describe('XLSX attachment preview', () => {
     const source = new Readable({ read() { controller.abort(reason); } });
     await expect(previewXlsx({ source, window, signal: controller.signal })).rejects.toBe(reason);
     expect(source.destroyed).toBe(true);
+    expect(temps).toHaveLength(1);
+  });
+});
+
+describe('XLSX preview resource guards', () => {
+  it.each([
+    ['text', (value: string) => `<row><c t="inlineStr"><is><t>${value}</t></is></c></row>`],
+    ['attribute', (value: string) => `<row ignored="${value}"/>`],
+    ['CDATA', (value: string) => `<row><c t="inlineStr"><is><t><![CDATA[${value}]]></t></is></c></row>`],
+  ] as const)('refuses a giant XML %s construct', async (kind, wrap) => {
+    const fragment = kind === 'text' ? 'x' : 'x>';
+    const xml = sheet(wrap(fragment.repeat((8 * 1024 * 1024) / fragment.length)));
+    expect(await read(await zipBytes(workbookZip(['First']).file(first, xml)))).toEqual({ ok: false, code: 'preview.too_large' });
+    expect(temps).toHaveLength(1);
+  }, 20_000);
+
+  it.each([
+    ['record count', 4096, 'entry'],
+    ['name bytes', 18, 'x'.repeat(60_000)],
+  ] as const)('bounds ZIP directory %s before inflating', async (_limit, count, prefix) => {
+    const zip = workbookZip(['First']).file(first, sheet(''));
+    for (let i = 0; i < count; i++) zip.file(`${prefix}-${i}`, '');
+    const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+    expect(await read(bytes)).toEqual({ ok: false, code: 'preview.too_large' });
+    expect(createInflateRaw).not.toHaveBeenCalled();
+    expect(temps).toHaveLength(1);
+  }, 20_000);
+
+  it('maps the first source error during directory setup and waits for source close', async () => {
+    const failure = new XlsxRefusal('preview.unsupported');
+    const create = defined(vi.mocked(mkdtemp).getMockImplementation());
+    const closing = deferred<undefined>();
+    const emitted = deferred<undefined>();
+    let reachedSetupFailure = false;
+    const source = new Readable({
+      read() {},
+      destroy(error, callback) {
+        void closing.promise.then(() => callback(error));
+      },
+    });
+    vi.mocked(mkdtemp).mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      try {
+        source.emit('error', failure);
+        reachedSetupFailure = true;
+        throw new Error('directory setup failed');
+      } finally {
+        emitted.resolve(undefined);
+      }
+    });
+    let settled = false;
+    const result = previewXlsx({ source, window }).finally(() => { settled = true; });
+    // Observe the failure immediately even when the guard is mutated away.
+    void result.catch(() => {});
+    try {
+      await Promise.race([emitted.promise, result]);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(settled).toBe(false);
+      expect(reachedSetupFailure).toBe(true);
+    } finally {
+      closing.resolve(undefined);
+      vi.mocked(mkdtemp).mockImplementation(create);
+    }
+    expect(await result).toEqual({ ok: false, code: 'preview.unsupported' });
+    expect(source.closed).toBe(true);
+  });
+
+  it('cleans the delayed directory when its source has already failed', async () => {
+    const failure = new XlsxRefusal('preview.unsupported');
+    const create = defined(vi.mocked(mkdtemp).getMockImplementation());
+    const source = new Readable({ read() {} });
+    vi.mocked(mkdtemp).mockImplementationOnce(async prefix => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      source.emit('error', failure);
+      return create(prefix);
+    });
+    expect(await previewXlsx({ source, window })).toEqual({ ok: false, code: 'preview.unsupported' });
+    expect(temps).toHaveLength(1);
+  });
+
+  it('times out waiting for a preview slot and makes the slot available after cancellation', async () => {
+    const admission = createXlsxPreviewAdmission(1);
+    const started = deferred<undefined>();
+    const cancel = new AbortController();
+    const reason = new Error('release the first slot');
+    const held = previewXlsx({
+      source: new Readable({ read() { started.resolve(undefined); } }), window, admission, signal: cancel.signal,
+    });
+    const heldCheck = expect(held).rejects.toBe(reason);
+    let waiting: ReturnType<typeof read> | undefined;
+    try {
+      await started.promise;
+      const bytes = await simpleWorkbook();
+      expect(await read(bytes, { admission, budgetMs: 50 })).toEqual({ ok: false, code: 'preview.timeout' });
+      waiting = read(bytes, { admission });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(temps).toHaveLength(1);
+    } finally {
+      cancel.abort(reason);
+      await heldCheck;
+      await waiting;
+    }
+    expect(await waiting).toMatchObject({ ok: true });
+    expect(temps).toHaveLength(2);
+  });
+
+  it('includes the storage open in the deadline and closes a late source', async () => {
+    const opened = deferred<Readable>();
+    const source = new Readable({ read() {} });
+    try {
+      expect(await previewXlsx({ openSource: () => opened.promise, window, budgetMs: 30 })).toEqual({ ok: false, code: 'preview.timeout' });
+      expect(temps).toHaveLength(0);
+      opened.resolve(source);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(source.closed).toBe(true);
+    } finally {
+      opened.resolve(source);
+      source.destroy();
+    }
+  });
+
+  it('counts worksheet output after the requested window is complete', async () => {
+    const zip = workbookZip(['First']).file(first, sheet(
+      '<row r="1"/><row r="2"/>' + `<row r="3"><c><v>${'x'.repeat(1024 * 1024)}</v></c></row>`,
+    ));
+    expect(await read(await zipBytes(zip), { window: { from: 1, limit: 1 }, limits: { entryBytes: 512 * 1024 } }))
+      .toEqual({ ok: false, code: 'preview.too_large' });
+    expect(temps).toHaveLength(1);
+  });
+
+  it('counts both sidecars of the shared-string index against the temp write budget', async () => {
+    const bytes = await zipBytes(workbookZip(['First'], { shared: true })
+      .file('xl/sharedStrings.xml', sharedStrings(`<si><t>${'x'.repeat(2000)}</t></si>`))
+      .file(first, sheet('<row><c t="s"><v>0</v></c></row>')));
+    expect(await read(bytes, { limits: { writeBytes: bytes.length + 4008 } })).toMatchObject({ ok: true });
+    expect(await read(bytes, { limits: { writeBytes: bytes.length + 4007 } })).toEqual({ ok: false, code: 'preview.too_large' });
+    expect(temps).toHaveLength(2);
+  });
+
+  it('accepts a ZIP64 workbook and refuses an out-of-file ZIP64 directory offset', async () => {
+    const zip64 = withZip64Directory(await simpleWorkbook());
+    expect(await read(zip64)).toMatchObject({ ok: true, window: { rows: [{ row: 1, cells: ['9'] }] } });
+    const zip64End = zip64.length - 22 - 20 - 56;
+    zip64.writeBigUInt64LE(BigInt(zip64.length + 1), zip64End + 48);
+    expect(await read(zip64)).toEqual({ ok: false, code: 'preview.unsupported' });
+    expect(temps).toHaveLength(2);
+  });
+
+  it('refuses overlapping local entry ranges before inflating the workbook', async () => {
+    const inner = await zipBytes(workbookZip(['First']).file(first, sheet('')));
+    const overlap = await overlappingZip(inner);
+    expect(await read(overlap)).toEqual({ ok: false, code: 'preview.unsupported' });
+    expect(createInflateRaw).not.toHaveBeenCalled();
+    expect(temps).toHaveLength(1);
+  });
+
+  it('refuses a path-like ZIP name before inflating the workbook', async () => {
+    const zip = workbookZip(['First']).file(first, sheet('')).file('../x', 'ignored', { createFolders: false });
+    expect(await read(await zipBytes(zip))).toEqual({ ok: false, code: 'preview.unsupported' });
+    expect(createInflateRaw).not.toHaveBeenCalled();
     expect(temps).toHaveLength(1);
   });
 });

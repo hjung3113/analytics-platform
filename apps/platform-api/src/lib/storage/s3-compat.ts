@@ -150,10 +150,11 @@ export class S3CompatStorageBackend implements StorageBackend {
     }
   }
 
-  async get(key: string): Promise<StorageGetResult> {
+  async get(key: string, options?: { signal: AbortSignal }): Promise<StorageGetResult> {
     try {
       const out = await this.#client.send(
         new GetObjectCommand({ Bucket: this.#bucket, Key: key }),
+        options && { abortSignal: options.signal },
       );
       const body = out.Body;
       if (!body) {

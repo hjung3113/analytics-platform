@@ -48,6 +48,7 @@ import {
 } from './parent-kinds.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { isTextPreviewExtension, previewText } from './preview-text.js';
+import { PREVIEW_BUDGET_MS } from './preview-window.js';
 import { previewXlsx } from './preview-xlsx.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
@@ -309,9 +310,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
   // The object of a stored row: `StorageUnavailableError` → `storage.unavailable` (502); `null` when the bytes are gone
   // (a stale row: NoSuchKey / NotFound), which each read answers as its own not-found.
-  async function getStoredObject(storageKey: string): Promise<StorageGetResult | null> {
+  async function getStoredObject(storageKey: string, signal?: AbortSignal): Promise<StorageGetResult | null> {
     try {
-      return await deps.storage.get(storageKey);
+      return signal ? await deps.storage.get(storageKey, { signal }) : await deps.storage.get(storageKey);
     } catch (err) {
       if (err instanceof StorageUnavailableError) {
         throw new HttpError('storage.unavailable', err.message);
@@ -494,6 +495,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // judges and audits the read with its window (`admitRead`, ATT-12) before the bytes are fetched; a refused read throws
   // as on download, a failed audit fails the preview. Only then choose the reader by extension and require the hash the answer names.
   async function previewAttachment(input: PreviewAttachmentInput): Promise<PreviewAttachmentResult> {
+    const deadline = performance.now() + PREVIEW_BUDGET_MS;
     const { actor, request, parent } = input;
     const rows = await deps.db.execute<{
       id: string;
@@ -522,10 +524,19 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
     const extension = dataFileExtension(row.name);
     if (!row.sha256 || !extension || (extension !== '.xlsx' && !isTextPreviewExtension(extension))) return { ok: false, code: 'preview.unsupported' };
-    const got = await getStoredObject(row.storage_key);
-    if (!got) return { ok: false, code: 'preview.not_found' };
-    const readerInput = { source: got.stream, window: request, ...(input.signal ? { signal: input.signal } : {}) };
-    const read = extension === '.xlsx' ? await previewXlsx(readerInput) : await previewText({ ...readerInput, extension });
+    const readerInput = { window: request, ...(input.signal ? { signal: input.signal } : {}) };
+    let read: Awaited<ReturnType<typeof previewText | typeof previewXlsx>>;
+    if (extension === '.xlsx') {
+      read = await previewXlsx({
+        ...readerInput,
+        budgetMs: deadline - performance.now(),
+        openSource: async signal => (await getStoredObject(row.storage_key, signal))?.stream ?? null,
+      });
+    } else {
+      const got = await getStoredObject(row.storage_key);
+      if (!got) return { ok: false, code: 'preview.not_found' };
+      read = await previewText({ ...readerInput, source: got.stream, extension });
+    }
     if (!read.ok) return read;
     return { ok: true, preview: { attachmentId: row.id, sha256: row.sha256, ...read.window } };
   }

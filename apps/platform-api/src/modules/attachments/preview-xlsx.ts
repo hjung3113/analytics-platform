@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events';
 import { createWriteStream } from 'node:fs';
 import { mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,66 +16,173 @@ import { XlsxRefusal, invalidXlsx, zipEntries, zipInflater } from './preview-xls
 const WORKBOOK_XML = 'xl/workbook.xml';
 const WORKBOOK_RELS = 'xl/_rels/workbook.xml.rels';
 const COMPRESSED_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file'];
-interface XlsxLimits { compressedBytes: number; entryBytes: number; totalBytes: number }
+const PREVIEW_XLSX_MAX_CONCURRENT = 2;
+const SPOOL_BUFFER_BYTES = 256 * 1024;
+// The archive can use 64 MiB. Its derived shared-string files share the remaining 256 MiB.
+const PREVIEW_XLSX_MAX_WRITE_BYTES = 5 * COMPRESSED_MAX_BYTES;
+interface XlsxLimits { compressedBytes: number; entryBytes: number; totalBytes: number; writeBytes: number }
 
 const DEFAULT_LIMITS: XlsxLimits = {
   compressedBytes: COMPRESSED_MAX_BYTES,
   entryBytes: 4 * COMPRESSED_MAX_BYTES,
   totalBytes: 8 * COMPRESSED_MAX_BYTES,
+  writeBytes: PREVIEW_XLSX_MAX_WRITE_BYTES,
 };
 
 type SheetWindow = Omit<Extract<AttachmentPreview, { format: 'sheet' }>, 'attachmentId' | 'sha256'>;
 type XlsxPreviewOutcome = { ok: true; window: SheetWindow } | { ok: false; code: AttachmentPreviewErrorCode };
 
-interface XlsxPreviewInput {
-  /** Owned by the reader and destroyed on every exit. */
-  source: Readable;
+type OpenSource = (signal: AbortSignal) => Promise<Readable | null>;
+type XlsxPreviewInput = ({ source: Readable } | { openSource: OpenSource }) & {
   window: Pick<AttachmentPreviewRequest, 'sheet' | 'from' | 'limit'>;
   budgetMs?: number;
   signal?: AbortSignal;
   limits?: Partial<XlsxLimits>;
+  admission?: ReturnType<typeof createXlsxPreviewAdmission>;
+};
+
+export function createXlsxPreviewAdmission(limit: number) {
+  let active = 0;
+  const waiters = new Set<() => void>();
+  function release() {
+    const next = waiters.values().next().value;
+    if (next) next();
+    else active--;
+  }
+  return {
+    async acquire(signal: AbortSignal): Promise<() => void> {
+      signal.throwIfAborted();
+      if (active < limit) {
+        active++;
+        return release;
+      }
+      return new Promise((resolve, reject) => {
+        const grant = () => {
+          waiters.delete(grant);
+          abort[Symbol.dispose]();
+          resolve(release);
+        };
+        const abort = addAbortListener(signal, () => {
+          waiters.delete(grant);
+          reject(signal.reason);
+        });
+        waiters.add(grant);
+      });
+    },
+  };
 }
 
-async function spool(source: Readable, archive: string, ceiling: number, signal: AbortSignal): Promise<number> {
+const processAdmission = createXlsxPreviewAdmission(PREVIEW_XLSX_MAX_CONCURRENT);
+
+function ownSource(stream: Readable) {
+  const failure = new AbortController();
+  const onError = (error: unknown) => failure.abort(error);
+  stream.on('error', onError);
+  if (stream.errored) onError(stream.errored);
+  const closed = new Promise<void>(resolve => {
+    // `closed` may already be set while Node has the error and close events queued.
+    if (stream.closed) setImmediate(resolve);
+    else stream.once('close', resolve);
+  });
+  return {
+    stream,
+    failure: failure.signal,
+    async close() {
+      stream.destroy();
+      await closed;
+      stream.off('error', onError);
+    },
+  };
+}
+
+function openBeforeAbort(openSource: OpenSource, signal: AbortSignal): Promise<ReturnType<typeof ownSource> | null> {
+  return new Promise((resolve, reject) => {
+    const abort = addAbortListener(signal, () => reject(signal.reason));
+    void Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return openSource(signal);
+    }).then(async stream => {
+      abort[Symbol.dispose]();
+      const source = stream && ownSource(stream);
+      if (signal.aborted) {
+        reject(signal.reason);
+        await source?.close();
+      } else {
+        resolve(source);
+      }
+    }, error => {
+      abort[Symbol.dispose]();
+      reject(error);
+    });
+  });
+}
+
+async function spool(source: Readable, archive: string, ceiling: number, countWrite: (bytes: number) => void, signal: AbortSignal): Promise<number> {
   let size = 0;
   const count = new Transform({
+    highWaterMark: SPOOL_BUFFER_BYTES,
     transform(chunk: Buffer, _encoding, callback) {
       size += chunk.length;
-      if (size > ceiling) {
-        callback(new XlsxRefusal('preview.too_large'));
+      try {
+        if (size > ceiling) throw new XlsxRefusal('preview.too_large');
+        countWrite(chunk.length);
+      } catch (error) {
+        callback(error as Error);
         return;
       }
       callback(null, chunk);
     },
   });
-  await pipeline(source, count, createWriteStream(archive, { flags: 'wx' }), { signal });
+  await pipeline(source, count, createWriteStream(archive, { flags: 'wx', highWaterMark: SPOOL_BUFFER_BYTES }), { signal });
   return size;
 }
 
 export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewOutcome> {
-  const { source, window, signal: caller } = input;
+  let source = 'source' in input ? ownSource(input.source) : null;
+  const { window, signal: caller, admission = processAdmission } = input;
   const limits = { ...DEFAULT_LIMITS, ...input.limits };
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), input.budgetMs ?? PREVIEW_BUDGET_MS);
+  const budgetMs = input.budgetMs ?? PREVIEW_BUDGET_MS;
+  const timer = setTimeout(() => deadline.abort(), budgetMs);
+  if (budgetMs <= 0) deadline.abort();
   const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal;
   let dir: string | undefined;
+  let release: (() => void) | undefined;
+  let written = 0;
+  function countWrite(bytes: number) {
+    written += bytes;
+    if (written > limits.writeBytes) throw new XlsxRefusal('preview.too_large');
+  }
   try {
+    const queued = source ? AbortSignal.any([signal, source.failure]) : signal;
+    release = await admission.acquire(queued);
     signal.throwIfAborted();
+    if ('openSource' in input) source = await openBeforeAbort(input.openSource, signal);
+    if (!source) return { ok: false, code: 'preview.not_found' };
+    signal.throwIfAborted();
+    source.failure.throwIfAborted();
     dir = await mkdtemp(join(tmpdir(), 'ap-preview-xlsx-'));
+    source.failure.throwIfAborted();
+    signal.throwIfAborted();
     const archive = join(dir, 'archive');
-    const size = await spool(source, archive, limits.compressedBytes, signal);
-    const result = await readWorkbook(archive, size, dir, window, limits, signal);
+    const size = await spool(source.stream, archive, limits.compressedBytes, countWrite, signal);
+    const result = await readWorkbook(archive, size, dir, window, limits, countWrite, signal);
     signal.throwIfAborted();
     return { ok: true, window: result };
   } catch (error) {
     caller?.throwIfAborted();
     if (deadline.signal.aborted) return { ok: false, code: 'preview.timeout' };
-    if (error instanceof XlsxRefusal) return { ok: false, code: error.code };
-    throw error;
+    const failure: unknown = source?.failure.aborted ? source.failure.reason : error;
+    if (failure instanceof XlsxRefusal) return { ok: false, code: failure.code };
+    throw failure;
   } finally {
     clearTimeout(timer);
-    source.destroy();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    try {
+      await source?.close();
+      if (dir) await rm(dir, { recursive: true, force: true });
+    } finally {
+      release?.();
+    }
   }
 }
 
@@ -84,46 +192,45 @@ async function readWorkbook(
   dir: string,
   requested: XlsxPreviewInput['window'],
   limits: XlsxLimits,
+  countWrite: (bytes: number) => void,
   signal: AbortSignal,
 ): Promise<SheetWindow> {
   await using file = await open(archive, 'r');
-  const { entries, dataEnd } = await zipEntries(file, size, signal);
-  const inflate = zipInflater({ archive, file, dataEnd, signal, ...limits });
+  const entries = await zipEntries(file, size, signal);
+  const inflate = zipInflater({ archive, signal, ...limits });
   const workbook = entries.get(WORKBOOK_XML);
   if (!workbook) invalidXlsx();
-  const workbookPath = join(dir, 'workbook');
-  await inflate(workbook, workbookPath);
-  const tabs = await workbookTabs(workbookPath, signal);
+  const tabs = await inflate(workbook, xml => workbookTabs(xml, signal));
+  if (!tabs) invalidXlsx();
   const chosen = requested.sheet === undefined ? tabs[0] : tabs.find(tab => tab.name === requested.sheet);
   if (!chosen) throw new XlsxRefusal('preview.not_found');
 
   const rels = entries.get(WORKBOOK_RELS);
   if (!rels) invalidXlsx();
-  const relsPath = join(dir, 'rels');
-  await inflate(rels, relsPath);
-  const { worksheet, strings } = await workbookParts(relsPath, chosen, signal);
+  const parts = await inflate(rels, xml => workbookParts(xml, chosen, signal));
+  if (!parts) invalidXlsx();
+  const { worksheet, strings } = parts;
   const isWorkbookPart = (name: string) => name === WORKBOOK_XML || name === WORKBOOK_RELS;
-  if (!entries.has(worksheet) || isWorkbookPart(worksheet) || worksheet === strings) invalidXlsx();
-  if (strings && (!entries.has(strings) || isWorkbookPart(strings))) invalidXlsx();
-  const sheetPath = join(dir, 'sheet');
-  const stringsPath = join(dir, 'strings');
+  const sheet = entries.get(worksheet);
+  if (!sheet || isWorkbookPart(worksheet) || worksheet === strings) invalidXlsx();
+  const stringsEntry = strings === undefined ? undefined : entries.get(strings);
+  if (strings !== undefined && (!stringsEntry || isWorkbookPart(strings))) invalidXlsx();
+
   for (const [name, entry] of entries) {
-    if (isWorkbookPart(name)) continue;
-    let destination: string | undefined;
-    if (name === worksheet) destination = sheetPath;
-    if (name === strings) destination = stringsPath;
-    await inflate(entry, destination);
+    if (!isWorkbookPart(name) && name !== worksheet && name !== strings) await inflate(entry);
   }
 
-  const collector = windowCollector(requested);
-  const sheetInput = { xml: sheetPath, from: requested.from, window: collector, signal };
-  if (strings) {
+  const window = windowCollector(requested);
+  const sheetInput = { from: requested.from, window, signal };
+  if (stringsEntry) {
     await using index = await open(join(dir, 'index'), 'wx+');
     await using data = await open(join(dir, 'values'), 'wx+');
-    const count = await indexSharedStrings({ xml: stringsPath, index, data, signal });
-    await readWorksheet({ ...sheetInput, lookup: sharedStringLookup(index, data, count) });
+    const count = await inflate(stringsEntry, xml => indexSharedStrings({ xml, index, data, countWrite, signal }));
+    if (count === undefined) invalidXlsx();
+    const lookup = sharedStringLookup(index, data, count);
+    await inflate(sheet, xml => readWorksheet({ ...sheetInput, xml, lookup }));
   } else {
-    await readWorksheet(sheetInput);
+    await inflate(sheet, xml => readWorksheet({ ...sheetInput, xml }));
   }
-  return { format: 'sheet', sheet: chosen.name, sheets: tabs.map(({ name }) => ({ name })), encoding: null, delimiter: null, ...collector.result() };
+  return { format: 'sheet', sheet: chosen.name, sheets: tabs.map(({ name }) => ({ name })), encoding: null, delimiter: null, ...window.result() };
 }
