@@ -4,7 +4,7 @@ Configuration packages shared by workspace packages. Hold no runtime code.
 
 ## Invariants
 
-- **MENU-SPEC-01** · `tooling/scripts/menu-spec-status.mjs` · Interpret a list-wide `확인:` source only under `### 기본값` in sections 2 and 3. Report it as a format error at its path and line everywhere else · check: `node tooling/scripts/menu-spec-status.mjs --self-test`
+- **MSP-01** · `tooling/scripts/menu-spec-status.mjs` · Interpret a list-wide `확인:` source only under `### 기본값` in sections 2 and 3. Report it as a format error at its path and line everywhere else · check: `node tooling/scripts/menu-spec-status.mjs --self-test`
 
 ## Rules
 
