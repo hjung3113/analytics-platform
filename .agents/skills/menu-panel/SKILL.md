@@ -32,7 +32,7 @@ Ask each as: the question in one sentence, 2–3 options, your recommendation fi
 3. **Declaration API** (P): draft it and show it — name, type, doc comment, what absent means. The menu declares what differs (labels, levels, gesture); the SDK acts ([ADR-0063](../../../docs/adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md)). Absent = today's behaviour, so existing consumers are untouched. Text the piece shows gets an accessible name. A limit the SDK imposes needs a reason the contract states (security, data integrity, accessibility).
 4. **Owner gates** (P), two separate checks; both rules live in root [`AGENTS.md`](../../../AGENTS.md) §UI and [`PROFILE.md`](../../conductor/PROFILE.md) §Owner gates, so cite them, do not restate them:
    - The piece: test A or B → the owner picks from a prototype first. An additive option with an unchanged default passes neither; say so in one line.
-   - The menu: adopting the piece changes how a product menu presents its information (which panels, what shows on or beside a chart, density) → the menu look gate: 2–3 variants and the owner's pick before step 4. A sample menu follows whoever owns its scope (the lead may exempt it); record who exempted it.
+   - The menu: adopting the piece changes how a menu presents its information (which panels, what shows on or beside a chart, density) → the menu look gate: 2–3 variants and the owner's pick before step 4. Its scope is the one root `AGENTS.md` and `PROFILE.md` define; a decision about one menu applies to that menu only, as its spec records it.
    - Either gate open → keep the `- 열린 결정:` line, name the owner as decision owner, and stop here until answered.
 5. **Revert note** (P): one line — what removing it takes (the option and its consumers) and whether anything stored or linkable (URL keys, saved views) depends on it.
 
@@ -53,4 +53,4 @@ Replace the workaround with the piece. A workaround decision gets `  - supersede
 
 1. Under `## P.`, one decision per shortage: `- **P<n>** <where> · <option or new piece> · <API in one line> · <gate result> · 되돌리기: <revert note>`, with its source and `이유:` lines. Delete the `- 열린 결정:` line it answers.
 2. `pnpm -s menu:status <spec>` exits 0 and no longer names P (unless another shortage is open).
-3. Tell the person the stage to go back to (the `복귀 단계` of the line you deleted) and continue there with [`menu-dev`](../menu-dev/SKILL.md).
+3. Read the `복귀 단계` from the line you just deleted (before deleting it) and hand over to that stage's file in [`menu-dev`](../menu-dev/SKILL.md) directly; do not route by `menu:status` here, because it names P while another shortage stays open, or a later stage when the return stage's section is already filled. Another shortage still open and answerable → run this skill for it first, then return.

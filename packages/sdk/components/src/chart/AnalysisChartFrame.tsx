@@ -901,7 +901,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       rowAxisFontSize,
       tooltipSeriesUnit: liveTooltipSeriesUnit,
       tooltipRowName: liveTooltipRowName,
-      ...(plotRowLabels ? { tooltipRowLabel: liveTooltipRowLabel } : {}),
+      // Always the live reader: labels declared later must reach a held drawing's first formatter (#3771).
+      tooltipRowLabel: liveTooltipRowLabel,
       palette: resolveChartPalette(plotSeries),
     });
   }, [plotEmpty, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);

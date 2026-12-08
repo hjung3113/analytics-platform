@@ -110,6 +110,7 @@ export function checkSpec(text) {
   let decision = null;
   let order = -1;
   let proposals = 0;
+  const returnStages = [];
 
   const closeDecision = () => {
     if (!decision) return;
@@ -157,6 +158,8 @@ export function checkSpec(text) {
     if (stage === 'P' && /^- 열린 결정:\s*\S/.test(raw)) {
       closeDecision();
       section.hasOpenDecision = true;
+      const back = /· 복귀 단계 (\S+)\s*$/.exec(raw);
+      if (back) returnStages.push(back[1]);
       return;
     }
     const heading3 = /^### (.*)$/.exec(raw);
@@ -264,11 +267,14 @@ export function checkSpec(text) {
     const section = sections.get(stage.token);
     return !section?.filled || section.hasOpenDecision || erred.has(stage.token);
   }) ?? null;
-  return { errors, empty, malformed: [...STAGES, APPENDIX].map((s) => s.token).filter((token) => erred.has(token)), next, proposals };
+  // The earliest stage any open shortage returns to: where the person continues while P waits for answers (menu-panel §0).
+  const returnStage = STAGES.find((stage) => returnStages.includes(stage.token))?.token ?? null;
+  return { errors, empty, malformed: [...STAGES, APPENDIX].map((s) => s.token).filter((token) => erred.has(token)), next, proposals, returnStage };
 }
 
 export function summaryLine(path, result) {
-  const next = result.next ? `다음 단계 ${result.next.token} ${result.next.title}` : '다음 단계 없음(모든 단계 채움)';
+  const back = result.next?.token === 'P' && result.returnStage ? ` (복귀 단계 ${result.returnStage})` : '';
+  const next = result.next ? `다음 단계 ${result.next.token} ${result.next.title}${back}` : '다음 단계 없음(모든 단계 채움)';
   const empty = result.empty.length ? `빈 절 ${result.empty.join(',')}` : '빈 절 없음';
   const malformed = result.errors.length ? `형식 오류 ${result.errors.length}(${result.malformed.join(',')})` : '형식 오류 0';
   return `${path}: ${next} · ${empty} · ${malformed} · 제안 ${result.proposals}`;
@@ -432,6 +438,9 @@ function selfTest() {
   checks.push(['proposal count', proposalCount === 2, `expected 2, got ${proposalCount}`]);
   const line = summaryLine('x.md', checkSpec(spec({ 3: emptyLayers, 5: '' })));
   checks.push(['summary line', line === 'x.md: 다음 단계 3 패널 정의 · 빈 절 3,5 · 형식 오류 0 · 제안 1', `got «${line}»`]);
+  // An open shortage names where P returns, so another session hands back to that stage instead of routing by the next empty section (#3771).
+  const waiting = summaryLine('x.md', checkSpec(spec({ P: `${filled.P}\n- 열린 결정: 막대 끝 글 옵션 — 소유자 · 복귀 단계 6\n- 열린 결정: 표 열 고정 — 팀장 · 복귀 단계 4` })));
+  checks.push(['summary line names the lowest return stage of open shortages', waiting.startsWith('x.md: 다음 단계 P 패널 만들기 (복귀 단계 4) · '), `got «${waiting}»`]);
   const appendixLine = summaryLine('x.md', checkSpec(spec({}, '\n## 부록. 게시 후 URL 항목\n\n해당 없음: 게시 전\n\n## 열린 질문\n')));
   checks.push(['unknown section after the appendix is labelled 부록', appendixLine.endsWith('형식 오류 1(부록) · 제안 2'), `got «${appendixLine}»`]);
 

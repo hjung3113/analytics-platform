@@ -134,3 +134,16 @@ it('fits both gutters of a fixed-pitch chart with a bar-end label into a narrow 
   const { left, right } = grid(option);
   expect(left + right).toBeLessThanOrEqual(150);
 });
+
+it.each([
+  { width: 150, text: () => undefined, why: 'every declared text is undefined' },
+  { width: 150, text: () => 'Long text', why: 'a long text' },
+  { width: 16, text: () => 'Long text', why: 'a chart narrower than the default right gutter' },
+])('keeps both fixed-pitch gutters within $width px and the plot at its minimum when it can ($why) (#3771)', ({ width, text }) => {
+  setChartTextMeasurer(() => 1000);
+  const byCategory = new Map(['R1', 'R2', 'R3', 'R4'].flatMap(row => { const value = text(); return value === undefined ? [] : [[row, value] as [string, string]]; }));
+  const option = build({ stacked: false, valueLabels: undefined, chartWidth: width, rowLabelWidth: 140, rowLabels: { name: 'Runs and share', byCategory } });
+  const { left, right } = grid(option);
+  expect(left + right).toBeLessThanOrEqual(width);
+  if (width - 20 >= 32 + 28) expect(width - left - right, 'the plot keeps its minimum width').toBeGreaterThanOrEqual(32);
+});

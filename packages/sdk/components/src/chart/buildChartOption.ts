@@ -19,7 +19,7 @@ import type { ChartSeries } from './AnalysisChartFrame';
 import { chartPointKey, statusBorderColor, statusColor, statusKey, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { escapeHtml } from './chartText';
 import { barStatusBackingSeries } from './chartStatusBacking';
-import { groupedRowText, MIN_PLOT_WIDTH, rowGroupLayout, rowGroupSeries, rowLabel, rowLabelSeries, type ChartRowGroups } from './chartRowGroups';
+import { groupedRowText, MIN_LABEL_TEXT, MIN_PLOT_WIDTH, rowGroupLayout, rowGroupSeries, rowLabel, rowLabelSeries, type ChartRowGroups } from './chartRowGroups';
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
 import { helperSeriesId } from './helperSeriesId';
 import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
@@ -504,11 +504,14 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const labelWidthBudget = Math.max(0, i.chartWidth - baseGridRight - leftNeed - MIN_PLOT_WIDTH - anchorRoom);
   const labelWidthOnCanvas = Math.min(fullLabelWidth, labelWidthBudget);
   const rawGridRight = baseGridRight + (labelWidthOnCanvas > 0 ? labelWidthOnCanvas + anchorRoom : 0);
+  // A declared row-label column on a fixed-pitch chart fits both gutters into the chart, whether or not any text is drawn (#3771):
+  // the right gutter first, then the row column down to its floor, then the minimum plot. Without the declaration, as before.
+  const fitsPitchGutters = !!i.rowLabels && horizontal && i.rowPitch !== undefined && !groups;
   // Shrink the right totals gutter first when the chart cannot hold it, so `grid.left + grid.right <= chartWidth` holds at any width (#3470).
-  const gridRight = groups ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
-  // With declared bar-end text a fixed-pitch row column also gives way, so both gutters fit the chart (#3771). Without it, as before.
-  const pitchGutter = rowLabelFont && horizontal && i.rowPitch !== undefined && !groups
-    ? Math.min(rowGutter, Math.max(0, Math.floor(i.chartWidth - gridRight))) : rowGutter;
+  const gridRight = groups || fitsPitchGutters ? Math.min(rawGridRight, Math.max(0, i.chartWidth)) : rawGridRight;
+  const pitchRoom = Math.max(0, Math.floor(i.chartWidth - gridRight));
+  const pitchGutter = fitsPitchGutters
+    ? Math.min(rowGutter, Math.max(Math.min(pitchRoom, MIN_LABEL_TEXT), pitchRoom - MIN_PLOT_WIDTH)) : rowGutter;
   // The label columns fit what is left of the chart (#3470); a chart wide enough for both keeps them whole.
   const groupLayout = groups ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight }, { label: axisLabel, font: measuredAxisFont!, active }) : undefined;
   const xValue = (x: string) => (xType === 'time' ? toMs(x) : x);
