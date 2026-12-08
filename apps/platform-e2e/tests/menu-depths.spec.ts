@@ -137,9 +137,10 @@ const ACT_MS = 5_000;
 
 /**
  * What acting on a candidate did: `activated` ran its drill; `touched` changed the page without running one (a picked point whose run
- * button stayed disabled), so the depth is restored before the next; `untouched` left the page as it was.
+ * button stayed disabled) and `no point` opened a «더보기» popover whose picker has nothing to pick, so the depth is restored before
+ * the next for both; `untouched` left the page as it was.
  */
-type ActResult = 'activated' | 'touched' | 'untouched';
+type ActResult = 'activated' | 'touched' | 'no point' | 'untouched';
 
 /** One public drill affordance. `id` (kind, accessible name, occurrence over the whole list) finds it again after the depth is restored. */
 type DrillCandidate = { id: string; affordance: string; act: () => Promise<ActResult> };
@@ -216,7 +217,11 @@ async function drillCandidates(page: Page): Promise<DrillCandidate[]> {
   await add('chart point selector', main.getByRole('toolbar', { name: '차트 동작', exact: true }).getByRole('button', { name: / 더보기$/ }), async more => {
     await more.click();
     const region = pointRegions(page, page.getByRole('dialog', { name: / 더보기 메뉴$/ })).first();
-    if (await region.count()) return actOnPoint(page, region);
+    if (await region.count()) {
+      const result = await actOnPoint(page, region);
+      // The popover stays open over an empty picker: that is a change, which the URL restore undoes.
+      return result === 'untouched' ? 'no point' : result;
+    }
     // Only the popover opened: closing it leaves the depth as it was.
     await page.keyboard.press('Escape');
     return 'untouched';
@@ -224,7 +229,10 @@ async function drillCandidates(page: Page): Promise<DrillCandidate[]> {
   return candidates;
 }
 
-type ActOutcome = 'advanced' | 'moved elsewhere' | 'no change' | 'picked a point, run stayed disabled';
+type ActOutcome = 'advanced' | 'moved elsewhere' | 'no change' | 'picked a point, run stayed disabled' | 'no selectable point in the popover';
+
+/** Why a candidate that changed the page without running a drill missed. */
+const UNRUN_MISS = { touched: 'picked a point, run stayed disabled', 'no point': 'no selectable point in the popover' } as const;
 
 /**
  * Waits for an acted affordance to write the next declared key while the path and earlier keys stay. When the next level declares
@@ -262,7 +270,7 @@ async function discoverStep(page: Page, menu: DepthMenu, steps: readonly DrillSt
       tried.add(candidate.id);
       const result = await candidate.act();
       if (result === 'untouched') continue;
-      const outcome = result === 'activated' ? await actOutcome(page, menu, steps, before) : 'picked a point, run stayed disabled';
+      const outcome = result === 'activated' ? await actOutcome(page, menu, steps, before) : UNRUN_MISS[result];
       if (outcome === 'advanced') return { key, ...await stepLabel(page, menu.id, key), affordance: candidate.affordance };
       misses.push(`${candidate.id}: ${outcome}`);
       // Whatever the miss changed (URL, picked point, open popover), the next candidate starts from the depth as entered.
