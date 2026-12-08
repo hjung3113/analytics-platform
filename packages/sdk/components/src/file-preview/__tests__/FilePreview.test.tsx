@@ -480,7 +480,8 @@ describe('FilePreview review regressions', () => {
     });
     try {
       mount(async () => result, { rowPicking: { maxRows: 10, onCite: vi.fn() } });
-      const value = await screen.findByText(long);
+      // The visible text, not the value button's screen-reader copy.
+      const value = await screen.findByText(long, { ignore: 'script, style, .sr-only' });
       expect(value).toHaveClass('whitespace-pre');
       expect(value).not.toHaveClass('whitespace-break-spaces');
       const sourceLines = screen.getByText('First source line Second source line');
@@ -581,6 +582,36 @@ describe('FilePreview review regressions', () => {
       await screen.findByRole('dialog', { name: '셀 전체 값' });
       // Floating UI watches the anchor's element for resizes (and its ancestors for scrolls and layout shifts).
       await waitFor(() => expect(observed).toContain(trigger));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps observing the live text when a clipped cell gains its value button and popover anchor', async () => {
+    const observed: Element[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      observe(target: Element) { observed.push(target); }
+      unobserve() {}
+      disconnect() {}
+    });
+    const long = '0123456789'.repeat(200);
+    const result = textWindow([1, 2]);
+    result.rows[1]!.cells = [long];
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    try {
+      mount(async () => result);
+      await screen.findByRole('button', { name: long });
+      // Let the popover register its anchor (a passive effect that re-renders the trigger).
+      await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+      // A desktop ResizeObserver reports a detached node as 0 × 0, which would unclip the cell and remount the
+      // button in a loop: the clipped text the hook watches must be the one on the page.
+      const watchedText = observed.filter(element => element.tagName === 'SPAN' && element.textContent === long);
+      expect(watchedText.length).toBeGreaterThan(0);
+      for (const element of watchedText) expect(element.isConnected).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: long }));
+      expect(await screen.findByRole('dialog', { name: '셀 전체 값' })).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

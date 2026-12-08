@@ -93,7 +93,7 @@ type PreviewCellProps = {
   selectable: boolean;
 };
 
-function ClippedValue({ value, fullValueLabel, dialog, selectable, children }: PreviewCellProps & { children: ReactNode }) {
+function ClippedValue({ value, fullValueLabel, dialog, selectable }: PreviewCellProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Read on every placement update, so a resized viewport keeps the anchor inside the visible grid.
@@ -106,8 +106,8 @@ function ClippedValue({ value, fullValueLabel, dialog, selectable, children }: P
     <PopoverTrigger asChild>
       <button ref={triggerRef} type="button" data-preview-value="" tabIndex={selectable ? -1 : undefined}
         onKeyDown={selectable ? moveBetweenValues : undefined}
-        className="block w-full cursor-pointer text-left hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">
-        {children}
+        className="absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">
+        <span className="sr-only">{value}</span>
       </button>
     </PopoverTrigger>
     <PopoverContent aria-label={fullValueLabel} align="start" collisionBoundary={dialog} sticky="always" tabIndex={0}
@@ -120,9 +120,12 @@ function ClippedValue({ value, fullValueLabel, dialog, selectable, children }: P
 const PreviewCell = memo(function PreviewCell({ value, ...popover }: PreviewCellProps) {
   const textRef = useRef<HTMLSpanElement>(null);
   const clipped = useIsTruncated(textRef);
-  const text = <span ref={textRef} className="block overflow-hidden text-ellipsis whitespace-pre">{value}</span>;
-  return <td className="t-mono px-2 py-1 align-top">
-    {clipped ? <ClippedValue value={value} {...popover}>{text}</ClippedValue> : text}
+  // The measured text stays a direct child of the cell. The value button is a sibling laid over the cell: Radix
+  // re-renders its trigger when the popover's anchor registers, and a measured node inside that trigger would be
+  // replaced under the ResizeObserver, read 0 × 0 as detached, unclip the cell and remount the button in a loop.
+  return <td className={cn('t-mono relative px-2 py-1 align-top', clipped && 'has-[>button:hover]:underline')}>
+    <span ref={textRef} aria-hidden={clipped || undefined} className="block overflow-hidden text-ellipsis whitespace-pre">{value}</span>
+    {clipped && <ClippedValue value={value} {...popover} />}
   </td>;
 });
 
