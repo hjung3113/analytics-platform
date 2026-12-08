@@ -272,7 +272,7 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
       await expect(link([id], { kind: 'validation_issue', issueId: randomUUID() })).rejects.toMatchObject({ reason: 'wrong_intake' });
     });
 
-    it('reads default for a row stored without a profile (rows from before migration 0155)', async () => {
+    it('reads default for a row stored without a profile (rows from before migration 0158)', async () => {
       expect(await profileOf(await seed())).toBe('default');
     });
 

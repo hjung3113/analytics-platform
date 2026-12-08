@@ -89,7 +89,7 @@ are written by the admin delete (#3807 h). Row references are a reserved shape: 
 | `validationIssueLinkOccurrence` | `issueId`, `roundId`, `attemptId?`, `ruleResultId?` | `lifecycle.issue.link` | `linkOccurrence` / `lifecycle.validation_issue.occurrence_linked` |
 | `validationIssueLinkEvidence` | `occurrenceId`, `refs: [{ fileRef, line, fileSha256 }]` | link | `linkEvidence` / `lifecycle.validation_issue.evidence_linked` |
 | `roundDiscussionComment` | `roundId`, `body`, `correctsCommentId?` | contribute | `commentRound` / `lifecycle.round.commented` |
-| `validationIssueAttachFiles` | `issueId`, `attachmentIds` (1–10 distinct ids of the caller's unlinked uploads with a stored SHA-256) | contribute | `attachFiles` / `lifecycle.validation_issue.files_attached` |
+| `validationIssueAttachFiles` | `issueId`, `attachmentIds` (1–10 distinct ids of the caller's unlinked uploads stored by the data-file intake) | contribute | `attachFiles` / `lifecycle.validation_issue.files_attached` |
 | `validationIssueChangeState` | `issueId`, `toState`, `reason?`, `assigneeActorId?`, `basisCommentId?`, `occurrenceId?`, `duplicateOfIssueId?`; frame `expectedVersion` = current seq | `lifecycle.issue.triage` (+ `lifecycle.gate.decide` and an `internal_member` human for `waived`) | `changeState` / `lifecycle.validation_issue.state_changed` |
 
 Successful action `data`: registration and Round comments return `{ id }`; issue comments and field corrections return `{ id, issueId }`; occurrence links return `{ id, issueId, added }` (`added: false` for an existing tuple); evidence links return `{ id: occurrenceId, issueId, count }`, where count is newly added references; file attaches return `{ id: issueId, issueId, count }`. The standard menu-action envelope carries `version: null` and the replay flag. No write response contains prose or evidence locations.
@@ -127,7 +127,7 @@ A VF item opens its discussion on an issue through `vfItemCreateIssue` and `vfIt
 
 #### File evidence (#3807 b)
 
-`validationIssueAttachFiles` links person-attached log files to a visible issue ([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)). It takes the gate of `validationIssueComment`; a hidden, foreign or unknown issue is `404 not_found.record` and nothing links. The link guard is the Attachments module's (`linkAttachments`, parent kind `validation_issue`): each id must be an unlinked, non-archived upload of the caller with a stored SHA-256. One call links every file and writes one `attached` event per file, or links nothing. Its `fieldErrors` with `outcome: 'invalid'`:
+`validationIssueAttachFiles` links person-attached log files to a visible issue ([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)). It takes the gate of `validationIssueComment`; a hidden, foreign or unknown issue is `404 not_found.record` and nothing links. The link guard is the Attachments module's (`linkAttachments`, parent kind `validation_issue`): each id must be an unlinked, non-archived upload of the caller stored by the data-file intake (`intake_profile = 'data-file'`, [Attachments](attachments.md)). One call links every file and writes one `attached` event per file, or links nothing. Its `fieldErrors` with `outcome: 'invalid'`:
 
 | Field path | Code | Trigger |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ A VF item opens its discussion on an issue through `vfItemCreateIssue` and `vfIt
 | `attachmentIds` | `too_many` | More than 10 ids. |
 | `attachmentIds` | `duplicate` | The same id twice (case-insensitive). |
 | `attachmentIds.<i>` | `malformed` | The id is not a UUID. |
-| `attachmentIds.<i>` | `invalid` | The id is unknown, another actor's upload, already linked, archived or has no stored hash; the whole call rolls back. |
+| `attachmentIds.<i>` | `invalid` | The id is unknown, another actor's upload, already linked, archived or was not stored by the data-file intake; the whole call rolls back. |
 
 A linked file is downloaded through `GET /attachments/:id/download` by any actor who may read the issue ([Attachments](attachments.md)); each download writes one `attachment_read` audit row first (attachment id, issue id, `via`, actor; never the filename).
 

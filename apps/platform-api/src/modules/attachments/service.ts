@@ -196,10 +196,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     filename: string;
     idempotencyKey: string;
     requestHash: string;
-    sha256?: string;
-    /** The profile whose type and content judgment this upload passed; `data-file` requires `sha256` (DB CHECK). */
-    intakeProfile?: UploadIntakeProfile;
-  }): Promise<{ status: number; body: AttachmentEnvelope; replayed: boolean }> {
+  } & (
+    /** The profile whose type and content judgment this upload passed; `data-file` always carries its hash (DB CHECK). */
+    | { intakeProfile?: Exclude<UploadIntakeProfile, 'data-file'>; sha256?: string }
+    | { intakeProfile: Extract<UploadIntakeProfile, 'data-file'>; sha256: string }
+  )): Promise<{ status: number; body: AttachmentEnvelope; replayed: boolean }> {
     const { actor, bytes, mimeType, filename, idempotencyKey, requestHash } = args;
     const attachmentId = randomUUID();
     const storageKey = `${actor.workspace_id}/${attachmentId}/${filename}`;

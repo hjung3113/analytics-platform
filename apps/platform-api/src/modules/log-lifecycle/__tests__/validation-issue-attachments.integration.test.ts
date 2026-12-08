@@ -204,7 +204,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
   });
 
   describe('attach', () => {
-    it('links the caller’s hashed uploads and writes one attached event per file, audited by ids only', async () => {
+    it('links the caller’s data-file uploads and writes one attached event per file, audited by ids only', async () => {
       const issueId = await newIssue();
       const files = [await upload(writer), await upload(writer)];
       const reply = await attach(issueId, files);
