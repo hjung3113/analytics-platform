@@ -102,8 +102,14 @@ export function createMockAdapter(o: {
    * the same list to its saved-view store's `seed.directory`, so search and lookup name a person alike.
    */
   people?: readonly DirectoryPerson[];
+  /**
+   * Serve each endpoint's `probeSample` in place of a seeded empty answer. Only for an outcome check that needs a non-empty
+   * control; default false, so a dev or demo server shows the seed as it is.
+   */
+  probeSamples?: boolean;
 }): PlatformAdapter {
   const endpointOutcomes = new Map(o.endpointOutcomes);
+  const probeSamples = o.probeSamples === true;
   if (o.latency !== undefined && !(Number.isFinite(o.latency) && o.latency >= 0)) throw new MockRegistrationError('latency must be a finite number ≥ 0');
   setAdapterLatency(o.latency);
   // #1863: the annotation policy is this adapter's own, captured at creation — creating another assembly must
@@ -125,6 +131,7 @@ export function createMockAdapter(o: {
   for (const endpoint of o.endpoints) {
     const { spec } = endpoint;
     if (endpoints.has(spec.id)) throw new MockRegistrationError(`endpoint ${spec.id}: duplicate id`);
+    if (endpoint.probeSample && !endpoint.isEmpty) throw new MockRegistrationError(`endpoint ${spec.id}: probeSample needs isEmpty`);
 
     const owner = o.registry.menus.find(menu => menu.id === spec.menuId);
     if (!owner) throw new MockRegistrationError(`endpoint ${spec.id}: menu ${spec.menuId} is not registered`);
@@ -237,7 +244,7 @@ export function createMockAdapter(o: {
     },
     subscribe: subscribeServer,
     getEntity: (ref, signal) => getEntity(ref, signal),
-    menuQuery: (req, signal) => serveEndpoint(endpoints, req, signal, { endpointOutcomes }),
+    menuQuery: (req, signal) => serveEndpoint(endpoints, req, signal, { endpointOutcomes, probeSamples }),
     menuAction: (req, signal) => serveAction(actions, req, signal),
     // opts (test role pin, latency) stay server-side: the adapter passes the port arguments only.
     auditTrail: (query, signal) => auditTrail(query, signal, { seeds }),
