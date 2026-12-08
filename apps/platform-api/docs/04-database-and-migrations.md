@@ -592,6 +592,11 @@ The seed is a separate, idempotent command (`pnpm --filter @ap/platform-api db:s
 - SEED_MODE=personas or scale: mock-admin-2, mock-user-2, mock-developer-1, mock-developer-2, and permission grants for the two developers (including a revocable workspace-wide `eqv.view` menu capability grant for `mock-developer-1`, #3443)
 ```
 
+Core and personas match current VOC fixtures by workspace and display ID. Reruns refresh fixture titles and
+permission envelopes, fill missing seed conversation rows, and preserve VOC scope and workflow state. Retired
+fixtures and their display IDs remain reserved. Start with a fresh throwaway database when a preview needs the
+exact current fixture set.
+
 Core/personas modes do not seed Findings, Evidence Highlights, Task Requests, Tasks, Surveys, or Dashboard rows.
 
 - `SEED_MODE=bootstrap` creates only the Workspace (`WORKSPACE_ID`, `WORKSPACE_NAME`) and the `system` Actor: no mock actors, Managed Systems, Analytics Areas, team, VOCs or knowledge fixtures. It is idempotent. Operator data uses only `bootstrap`; `core`, `personas` and `scale` are for development, test and preview databases. The first admin is then promoted with the `set-actor-role` CLI ([first-admin-bootstrap.md](../../../ops/platform-api/docs/release/first-admin-bootstrap.md)).

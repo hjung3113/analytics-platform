@@ -23,7 +23,7 @@ describe.skipIf(!runIntegration)('seed idempotency', () => {
     await handle?.close();
   });
 
-  it('second runSeed() invocation inserts zero Slice 1/2 rows; Slice 3 always delete-and-recreates', async () => {
+  it('second runSeed() invocation inserts no baseline VOCs or conversation rows', async () => {
     // Pre-condition: the workspace + three baseline actors are present from
     // the `pnpm db:seed` run that happens before integration tests.
     const before = await handle.pool.query<{ count: string }>(
@@ -40,12 +40,10 @@ describe.skipIf(!runIntegration)('seed idempotency', () => {
     expect(result.managedSystemsInserted).toBe(0);
     expect(result.analyticsAreasInserted).toBe(0);
 
-    // Slice 3 uses delete-and-recreate idempotency: counts are always 12/36/2
-    // because every run deletes seed rows then reinserts them. Determinism is
-    // verified by stable UUIDs (see voc-seed.integration.test.ts), not by
-    // zero-insertion counting.
-    expect(result.vocsInserted).toBe(12);
-    expect(result.conversationRowsInserted).toBe(36);
+    // Retained VOC and conversation rows are not new inserts. Permission
+    // fixtures are replaced, so their inserts are counted on every run.
+    expect(result.vocsInserted).toBe(0);
+    expect(result.conversationRowsInserted).toBe(0);
     expect(result.permissionFixturesInserted).toBe(2);
 
     const after = await handle.pool.query<{ count: string }>(
