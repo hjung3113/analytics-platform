@@ -18,6 +18,12 @@ export const DATA_FILE_MIME_TYPES = {
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 } as const satisfies Record<(typeof DATA_FILE_EXTENSIONS)[number], string>;
 
+/**
+ * Whole-request budget of a `data-file` upload (240 s): how long the client waits for the answer. The server's body budget
+ * for that route and the edge's proxy timeouts derive from this one number (#3807, rq12 Q49).
+ */
+export const DATA_FILE_UPLOAD_TIMEOUT_MS = 240_000;
+
 /** How many leading bytes the content check reads (64 KiB); a streaming server holds them back until they are judged. */
 export const DATA_FILE_SNIFF_BYTES = 65_536;
 /** The zip local-file header signature `PK\x03\x04` every `.xlsx` starts with. */

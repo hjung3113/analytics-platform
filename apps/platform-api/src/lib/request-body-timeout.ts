@@ -11,6 +11,8 @@
 // When the budget is spent and the body has not fully arrived, the request is cut the way Node's own `requestTimeout`
 // cuts it: a 408 through the server's `clientError` handler (Fastify's writes the 408 and destroys the socket), or only
 // the socket destroyed once an answer has started. The timer ends with the request (`end` or `close`).
+// A route budget above the server's `requestTimeout` (the backstop) would be cut by Node first, without a word: such a
+// route fails to register, so the server does not start.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
@@ -57,6 +59,15 @@ export function installRequestBodyTimeout(app: FastifyInstance, { defaultMs }: R
     arm(req, res, performance.now(), defaultMs);
     req.once('end', () => disarm(req));
     req.once('close', () => disarm(req));
+  });
+
+  app.addHook('onRoute', (route) => {
+    const routeBudgetMs = route.config?.requestBodyTimeoutMs;
+    if (routeBudgetMs !== undefined && server.requestTimeout > 0 && routeBudgetMs > server.requestTimeout) {
+      throw new Error(
+        `${route.method} ${route.url}: requestBodyTimeoutMs ${routeBudgetMs} exceeds the server's requestTimeout ${server.requestTimeout}, which would cut it first`,
+      );
+    }
   });
 
   app.addHook('onRequest', (request, reply, done) => {

@@ -10,7 +10,7 @@ import cookiePlugin from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
 import FormData from 'form-data';
-import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas';
+import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas/data-file-policy';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { HttpError } from '../../../lib/errors.js';

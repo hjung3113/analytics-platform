@@ -192,7 +192,7 @@ GET /api/v1/platform/bootstrap
   - **25초 이하, 대상의 판정 제한(leg별 `deadlineMs`):** 코어가 연결기를 부를 때마다 남은 마감에서 2초를 뺀 값을 준다. 대상 쪽 수단으로 걸린다(`postgres`는 읽기 전용 트랜잭션의 `SET LOCAL statement_timeout` + 취소, 풀 대기도 포함). 넘으면 코어가 200 `timeout` envelope를 낸다. 남은 시간이 2초 이하이면 대상을 부르지 않고 같은 판정이다.
   - 대상(사내 DB·API)은 시간 값을 따로 정하지 않는다. 문장 시간 제한은 코어가 건다. 프록시 read timeout(60초)은 [#151] 몫이다.
 - **서버 쿼리 타임아웃**: 서버는 자기 예산(예: 25초 — 클라이언트 30초보다 짧게 해서 서버 판정이 먼저 오게)을 넘기면 200 + `timeout` envelope로 답하고 DB 쿼리를 취소한다 [백엔드]. 프록시 read timeout은 둘보다 길게(예: 60초) [#151].
-- **`data-file` 올리기는 예산이 따로다(#3807, rq12 Q49):** 클라이언트는 계약의 숫자 하나 `DATA_FILE_UPLOAD_TIMEOUT_MS`(240초, `@ap/contracts`·`@ap/contract-schemas`)만큼 기다리고, 서버는 그 경로의 본문만 15초 짧게(225초) 받으며, edge는 그 경로에서만 프록시 시간 제한을 250초로 둔다. 다른 요청의 본문은 그대로 `HTTP_REQUEST_TIMEOUT_MS`(30초) 안에 와야 한다.
+- **`data-file` 올리기는 예산이 따로다(#3807, rq12 Q49):** 클라이언트는 계약의 숫자 하나 `DATA_FILE_UPLOAD_TIMEOUT_MS`(240초, `@ap/contracts`의 data-file 정책, 서버는 `@ap/contract-schemas/data-file-policy`로 같은 파일을 읽는다)만큼 기다리고, 서버는 그 경로의 본문만 15초 짧게(225초) 받으며, edge는 그 경로에서만 프록시 시간 제한을 250초로 둔다. 다른 요청의 본문은 그대로 `HTTP_REQUEST_TIMEOUT_MS`(30초) 안에 와야 한다.
 - 클라이언트 중단 시 서버는 연결 끊김을 감지하면 쿼리를 취소해도 된다(선택) [백엔드].
 - fire-and-forget는 `signal`이 없다 — 어댑터가 짧은 타임아웃(예: 10초)만 건다.
 - **[제안] `recordUsage`는 `fetch(..., { keepalive: true })`로 보낸다.** Kernel은 `visibilitychange: hidden`에서 dwell을 보내는데, 탭을 닫거나 이동하면 일반 `fetch`는 취소된다. `keepalive`는 본문 64KB 한도 안에서 헤더(`X-CSRF-Token`)를 쓸 수 있다. `sendBeacon`은 CSRF 헤더를 붙일 수 없어 쓰지 않는다.

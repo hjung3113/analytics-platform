@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas';
+import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas/data-file-policy';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 
 import { HttpError } from '../../lib/errors.js';

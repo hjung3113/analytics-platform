@@ -39,14 +39,9 @@ export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-fil
 /** Default upload limit (32 MiB). */
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
 export type UploadFileProfile = keyof typeof UPLOAD_FILE_MAX_BYTES_BY_PROFILE;
-/**
- * Whole-request budget of a `data-file` upload (240 s): how long the client waits for the answer. The server's body budget
- * for that route and the edge's proxy timeouts derive from this one number (#3807, rq12 Q49).
- */
-export const DATA_FILE_UPLOAD_TIMEOUT_MS = 240_000;
 
 /** The data-file type rule lives in its own import-free module, which the core server runs through a contract-schemas leaf. */
-export { DATA_FILE_EXTENSIONS, DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension } from './data-file-policy.js';
+export { DATA_FILE_EXTENSIONS, DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, DATA_FILE_UPLOAD_TIMEOUT_MS, dataFileContentMismatch, dataFileExtension } from './data-file-policy.js';
 
 /** The default profile requires a declared MIME. Data-file may omit it: the server checks extension and content. */
 export type UploadFileInput = { file: Blob; name: string; idempotencyKey: string; profile?: UploadFileProfile };

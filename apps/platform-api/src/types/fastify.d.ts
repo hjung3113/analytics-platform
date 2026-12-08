@@ -26,7 +26,7 @@ declare module 'fastify' {
     authInHandler?: boolean;
     /**
      * #3807: this route's request-body budget in ms, replacing the server's `HTTP_REQUEST_TIMEOUT_MS` (lib/request-body-timeout.ts).
-     * Keep it at or below the server's `requestTimeout`, which is the backstop for every route.
+     * At most the server's `requestTimeout`, the backstop for every route: a route above it fails to register.
      */
     requestBodyTimeoutMs?: number;
   }

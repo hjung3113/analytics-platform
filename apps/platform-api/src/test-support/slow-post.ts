@@ -15,6 +15,8 @@ export interface SlowPostOptions {
 export interface SlowPostExchange {
   /** The status line the server answered, if any. */
   status: string | undefined;
+  /** Every status line the server wrote on the connection, in order: one answer per request, never a second one. */
+  statuses: string[];
   /** Time from the end of the headers to the connection closing. */
   closedAfterMs: number;
   /** Body bytes written before the connection closed. */
@@ -39,7 +41,7 @@ export function sendSlowPost(port: number, path: string, options: SlowPostOption
     socket.on('close', () => {
       clearInterval(ticker);
       clearTimeout(giveUp);
-      resolve({ status: received ? received.split('\r\n')[0] : undefined, closedAfterMs: Date.now() - started, bytesSent });
+      resolve({ status: received ? received.split('\r\n')[0] : undefined, statuses: received.match(/^HTTP\/1\.1 \d{3}[^\r\n]*/gm) ?? [], closedAfterMs: Date.now() - started, bytesSent });
     });
     socket.on('connect', () => {
       socket.write(

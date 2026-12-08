@@ -4,6 +4,7 @@
 
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -27,6 +28,11 @@ const liveTimers = (): number => process.getActiveResourcesInfo().filter((name) 
 describe('installRequestBodyTimeout (#3807 rq12 Q49)', () => {
   let app: FastifyInstance;
   let port: number;
+  /**
+   * Connections on which the server was asked for the 408 (`clientError`). A set: Node raises the same error once more
+   * when Fastify's handler destroys the socket with it.
+   */
+  const timeoutAnswersAsked = new Set<Duplex>();
 
   beforeAll(async () => {
     // `requestTimeout: 0` turns Node's own whole-request timeout off: any cut below is the module's.
@@ -34,6 +40,9 @@ describe('installRequestBodyTimeout (#3807 rq12 Q49)', () => {
     installRequestBodyTimeout(app, { defaultMs: DEFAULT_MS });
     app.post('/ordinary', async (req) => ({ length: String(req.body).length }));
     app.post('/long', { config: { requestBodyTimeoutMs: LONG_MS } }, async (req) => ({ length: String(req.body).length }));
+    app.server.on('clientError', (err: NodeJS.ErrnoException, socket: Duplex) => {
+      if (err.code === 'ERR_HTTP_REQUEST_TIMEOUT') timeoutAnswersAsked.add(socket);
+    });
     await app.listen({ port: 0, host: '127.0.0.1' });
     port = (app.server.address() as AddressInfo).port;
   });
@@ -60,15 +69,29 @@ describe('installRequestBodyTimeout (#3807 rq12 Q49)', () => {
   }, 15_000);
 
   it.each([
-    ['an unmatched path (the not-found handler)', '/missing'],
-    ['a path the router refuses as a bad URL (no Fastify hook runs)', '/%zz'],
-  ])('closes the connection of %s at the default budget', async (_label, path) => {
-    // The answer (404 or 400) goes out at once and Node keeps reading the unread body; on a keep-alive connection, without
-    // a budget, the connection stays open for as long as the client trickles bytes.
+    ['an unmatched path (the not-found handler reads the body first)', '/missing', 'HTTP/1.1 408 Request Timeout', 1],
+    ['a path the router refuses as a bad URL (no Fastify hook runs)', '/%zz', 'HTTP/1.1 400 Bad Request', 0],
+  ])('closes the connection of %s at the default budget, after its one answer', async (_label, path, answer, asked) => {
+    // Fastify's not-found route parses the body like any route, so the budget cuts it with the 408. The bad URL's 400 goes
+    // out at once and Node keeps reading the unread body; on a keep-alive connection, without a budget, the connection
+    // stays open for as long as the client trickles bytes, and the budget then only closes it.
+    timeoutAnswersAsked.clear();
     const exchange = await slowPost(port, path, { keepAlive: true });
+    // One answer per request: once an answer went out the budget only closes the socket, and never asks for the 408 (Node
+    // closes such a connection after its answer, so a second answer would not show on the wire; the request for one does).
+    expect(exchange.statuses).toEqual([answer]);
+    expect(timeoutAnswersAsked.size).toBe(asked);
     expect(exchange.bytesSent).toBeLessThan(SLOW_BYTES);
     expect(exchange.closedAfterMs).toBeLessThan(CLIENT_GIVE_UP_MS / 2);
   }, 10_000);
+
+  it('refuses a route whose budget is above the server backstop, which would cut it first', () => {
+    const backstopped = Fastify({ requestTimeout: 1_000 });
+    installRequestBodyTimeout(backstopped, { defaultMs: DEFAULT_MS });
+    backstopped.post('/within', { config: { requestBodyTimeoutMs: 1_000 } }, async () => ({}));
+    expect(() => backstopped.post('/beyond', { config: { requestBodyTimeoutMs: 2_000 } }, async () => ({})))
+      .toThrow(/POST \/beyond: requestBodyTimeoutMs 2000 exceeds the server's requestTimeout 1000/);
+  });
 
   it('leaves a fast request untouched and no timer behind', async () => {
     const before = liveTimers();

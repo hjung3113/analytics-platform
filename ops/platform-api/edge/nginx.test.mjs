@@ -60,11 +60,11 @@ test('edge: the data-file upload route alone accepts 66m (64 MiB + overhead) and
 });
 
 test('edge: only the data-file upload route waits longer than the client budget DATA_FILE_UPLOAD_TIMEOUT_MS (#3807)', () => {
-  const ports = readFileSync(
-    fileURLToPath(new URL('../../../packages/sdk/contract-schemas/src/service-ports.ts', import.meta.url)),
+  const policy = readFileSync(
+    fileURLToPath(new URL('../../../packages/sdk/contracts/src/adapter/data-file-policy.ts', import.meta.url)),
     'utf8',
   );
-  const clientSeconds = Number(ports.match(/export const DATA_FILE_UPLOAD_TIMEOUT_MS = ([\d_]+);/)?.[1].replaceAll('_', '')) / 1000;
+  const clientSeconds = Number(policy.match(/export const DATA_FILE_UPLOAD_TIMEOUT_MS = ([\d_]+);/)?.[1].replaceAll('_', '')) / 1000;
   assert.ok(clientSeconds > 0, 'DATA_FILE_UPLOAD_TIMEOUT_MS found');
   const byHeader = Object.fromEntries(locations());
   for (const name of ['proxy_read_timeout', 'proxy_send_timeout']) {

@@ -17,11 +17,6 @@ export const PEOPLE_LOOKUP_MAX = 200;
 /** Same per-profile limits as @ap/contracts. This package has no runtime dependency on it. */
 export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864 } as const;
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
-/**
- * Whole-request budget of a `data-file` upload (240 s, same as @ap/contracts): how long the client waits for the answer.
- * The server's body budget for that route and the edge's proxy timeouts derive from this one number (#3807, rq12 Q49).
- */
-export const DATA_FILE_UPLOAD_TIMEOUT_MS = 240_000;
 export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$';
 
 /** UTF-8 byte length of the JSON text of a value (a lone surrogate counts as its 3-byte replacement). */
