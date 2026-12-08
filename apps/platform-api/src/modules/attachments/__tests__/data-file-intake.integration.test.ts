@@ -256,7 +256,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('POST /api/v1/platform/f
         'malformed',
       ],
       ['a body cut after the first part, with no closing boundary, as malformed', (b: string) => `--${b}\r\n`, 'malformed'],
-    ])('refuses %s and deletes the stored first part', async (_label, rest, code) => {
+    ])('refuses %s and leaves nothing of the first part stored', async (_label, rest, code) => {
       const filename = `${tag}-${randomUUID().slice(0, 6)}.csv`;
       const boundary = `----dfi${randomUUID().replace(/-/g, '')}`;
       const first = fileField(boundary, filename, 'a,b\n1,2\n');
