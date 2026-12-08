@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
-import { looksSecret } from './result-payload.js';
+import { looksSecret } from '../../../lib/secret-text.js';
 
 export const DIAGNOSTIC_TOTAL_BYTES = 512 * 1024;
 export const DIAGNOSTIC_PRODUCERS = 4;

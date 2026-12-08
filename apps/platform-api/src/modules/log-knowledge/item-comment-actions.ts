@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { actors } from '../../db/schema/core.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
+import { commentSecretField } from '../../lib/rich-content/comment-secret.js';
 import { uuid } from '../../lib/input/fields.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { MenuActionInvalidError, type FieldError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
@@ -27,6 +28,9 @@ function parseComment(input: Record<string, unknown>) {
   const { id, correctsCommentId, bodyRichContent: raw } = result.data;
   const document = normalizeCommentDocument(raw);
   if (!document.ok) throw invalid(document.field, document.code);
+  // The same secret rule as a validation issue comment on the `comment` surface (LLC-15).
+  const secretField = commentSecretField(raw, document);
+  if (secretField) throw invalid(secretField, 'secret_detected');
   return { id, body: document.body, bodyRichContent: document.bodyRichContent, correctsCommentId: correctsCommentId ?? null };
 }
 

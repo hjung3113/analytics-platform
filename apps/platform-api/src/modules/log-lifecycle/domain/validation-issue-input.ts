@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { COMMENT_BODY_MAX, normalizeCommentDocument, richContentPlainText } from '@ap/contract-schemas/rich-content';
+import { COMMENT_BODY_MAX, normalizeCommentDocument } from '@ap/contract-schemas/rich-content';
 import { type TipTapDoc, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
-import { sanitizeTipTap } from '../../../lib/rich-content/sanitize.js';
+import { commentSecretField } from '../../../lib/rich-content/comment-secret.js';
 import { attachmentIdList } from './attachment-ids.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
-import { cleanText, looksSecret } from './result-payload.js';
+import { cleanText, looksSecret } from '../../../lib/secret-text.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
 
 // Same normalisation as opinion-input: title is one line; prose keeps LF and TAB.
@@ -28,14 +28,6 @@ const optionalBody = prose(L.body, false).nullish().transform(v => v || null);
 const commentBody = prose(COMMENT_BODY_MAX, true);
 const optionalId = id.nullish().transform(v => v ?? null);
 const comment = { body: commentBody, correctsCommentId: optionalId };
-
-// Walk the bounded, canonical document including marks and attribute values. NUL and lone surrogates are already
-// refused by `normalizeCommentDocument`.
-function documentHasSecret(value: unknown): boolean {
-  if (typeof value === 'string') return looksSecret(value);
-  if (!value || typeof value !== 'object') return false;
-  return (Object.values(value) as unknown[]).some(documentHasSecret);
-}
 
 const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent: z.unknown(), correctsCommentId: optionalId }).strict()
   .transform(({ issueId, body, bodyRichContent, correctsCommentId }, ctx) => {
@@ -64,18 +56,10 @@ const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent:
       ctx.addIssue({ code: 'custom', path: [normalized.field], message: normalized.code });
       return z.NEVER;
     }
-    // A secret split across formatted text nodes shows only in the joined plain text. Check the text before and after
-    // the normalizer drops control characters: `Bearer\r<token>` matches only before (LLC-15). The text before comes
-    // from the sanitized document, never the raw input: the sanitizer drops shapes (a nested non-array `content`) that an
-    // unbounded walk of the raw value would follow.
-    const sanitized = sanitizeTipTap({ surface: 'comment', doc: bodyRichContent });
-    const rawText = sanitized.ok ? richContentPlainText(sanitized.doc) : '';
-    if (looksSecret(rawText) || looksSecret(normalized.body)) {
-      ctx.addIssue({ code: 'custom', path: ['body'], message: 'secret_detected' });
-      return z.NEVER;
-    }
-    if (documentHasSecret(normalized.bodyRichContent)) {
-      ctx.addIssue({ code: 'custom', path: richPath, message: 'secret_detected' });
+    // The comment secret rule (LLC-15): plain text before and after controls are dropped, and every document string.
+    const secretField = commentSecretField(bodyRichContent, normalized);
+    if (secretField) {
+      ctx.addIssue({ code: 'custom', path: [secretField], message: 'secret_detected' });
       return z.NEVER;
     }
     const doc: TipTapDoc = normalized.bodyRichContent;
