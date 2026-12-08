@@ -221,6 +221,23 @@ describe('AuditTimeline older pages (ADR-0085)', () => {
     expect(document.activeElement).toBe(region);
   });
 
+  it('does not move focus on a second denial if the new paging button never held focus', () => {
+    const view = mount(FIRST, more());
+    const firstButton = screen.getByRole('button', { name: BUTTON });
+    firstButton.focus();
+    const denied = more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } });
+    again(view, [], denied);
+    expect(screen.getByRole('status')).toHaveFocus();
+    again(view, FIRST, more());
+    expect(screen.getByRole('button', { name: BUTTON })).not.toBe(firstButton);
+    const row = screen.getAllByRole('listitem')[0]!;
+    row.focus();
+    row.blur();
+    expect(document.body).toHaveFocus();
+    again(view, [], denied);
+    expect(document.body).toHaveFocus();
+  });
+
   it('says the denial in English under the en language', () => {
     vi.stubGlobal('localStorage', { getItem: () => 'en', setItem: () => undefined });
     try {

@@ -41,24 +41,26 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   const captionRef = useRef<HTMLParagraphElement>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
-  // Whether focus is on the button, kept by events: when the load ends the list the button is gone before the effect runs.
-  const buttonFocused = useRef(false);
+  // Remember which button held focus so its removal can hand focus to the result.
+  const buttonFocused = useRef<HTMLButtonElement | null>(null);
   const last = more?.last ?? null;
-  // After a load succeeds, focus moves to the first appended change — only if the user was still on the button (06 §26).
-  useEffect(() => {
-    if (!last) return;
-    const button = buttonRef.current;
-    if (button ? document.activeElement !== button : !buttonFocused.current) return;
-    (last.firstId ? itemRefs.current.get(last.firstId) : captionRef.current)?.focus();
-  }, [last]);
   // Withdrawn access shows no change already read, whatever `events` the caller still holds.
   const forbidden = more?.status === 'error' && more.error?.outcome === 'forbidden';
-  // The paging button that held focus is gone with the denial: focus moves to the notice, unless it moved on already.
+  const showsButton = !forbidden && events.length > 0 && more !== undefined && more.status !== 'end';
   useEffect(() => {
-    if (!forbidden || !buttonFocused.current) return;
-    const active = noticeRef.current?.ownerDocument.activeElement;
-    if (!active || active === active.ownerDocument.body) noticeRef.current?.focus();
-  }, [forbidden]);
+    const button = buttonRef.current;
+    if (showsButton) {
+      if (!button || button.ownerDocument.activeElement !== button) return;
+    } else {
+      const focusedButton = buttonFocused.current;
+      buttonFocused.current = null;
+      if (!focusedButton) return;
+      const { activeElement, body } = focusedButton.ownerDocument;
+      if (activeElement && activeElement !== body) return;
+    }
+    if (forbidden) noticeRef.current?.focus();
+    else if (last) (last.firstId ? itemRefs.current.get(last.firstId) : captionRef.current)?.focus();
+  }, [forbidden, last, showsButton]);
   // Same three slots as the paging markup below, so the status region stays mounted and announces the denial; it is the
   // visible notice too, and the focus target.
   if (forbidden) return <div className="space-y-3">
@@ -111,12 +113,12 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
       : <div className="space-y-2">
         <Button ref={buttonRef} type="button" variant="secondary" size="sm" className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           aria-disabled={loading || undefined} aria-busy={loading || undefined}
-          onFocus={() => { buttonFocused.current = true; }}
+          onFocus={event => { buttonFocused.current = event.currentTarget; }}
           onBlur={event => {
             const node = event.currentTarget;
-            // A blur caused by removing the button leaves it disconnected, and a restore can focus it again; only a real departure clears the flag.
-            if (event.relatedTarget === null) releaseFocusLater(node, () => { buttonFocused.current = false; });
-            else buttonFocused.current = false;
+            if (event.relatedTarget === null) {
+              releaseFocusLater(node, () => { if (buttonFocused.current === node) buttonFocused.current = null; });
+            } else if (buttonFocused.current === node) buttonFocused.current = null;
           }}
           onClick={() => { if (!loading) more.load(); }}>
           {loading ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : failed ? <RotateCw className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}

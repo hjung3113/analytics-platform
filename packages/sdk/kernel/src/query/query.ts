@@ -11,7 +11,7 @@ import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectCont
 import { customGroupItemId, customGroupReadState, expandCustomGroups } from '../saved-view/expand-custom-groups';
 import { readEquipmentFacts } from '../scope/equipment-facts-cache';
 import { readCustomGroupList } from '../saved-view/custom-group-list-cache';
-import type { QueryEngine } from './query-engine';
+import type { QueryAnswer, QueryEngine, ReadResult } from './query-engine';
 import { useCursorPages, type CursorMore, type CursorMoreError, type CursorMoreLast, type CursorMoreStatus, type FirstPage } from '../audit/cursor-pages';
 
 /**
@@ -83,8 +83,6 @@ function errorEnvelope(error: unknown): ApiResponse<never> {
     ...(isTransientReadError(error) ? { recovery: { retryable: true } } : {}) };
 }
 
-type ReadResult<T> = { response: ApiResponse<T>; notSent?: true };
-type QueryAnswer<T> = ReadResult<T> & { request: number };
 type Accepted<T> = { key: string; scope: string; answer: QueryAnswer<T>; at: number; params: unknown };
 
 function discardsPrevious(answer: ReadResult<unknown>): boolean {
@@ -137,7 +135,7 @@ function useRefreshEpoch(refreshEpoch: number, refetch: () => void): void {
  * lets an enabled hook keep its last accepted `ok`/`empty` result as `refreshing` while a key that differs only in page inputs
  * loads; the kept result keeps its own `completedAt`, and any reply of the new key (also an error) replaces it.
  */
-function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params: unknown; requestReady: boolean }): QueryState<T> {
+function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number }): QueryState<T> {
   const { client, gen } = useQueryEngine();
   const isIdle = idle !== null;
   const [kind, ...rest] = parts;
@@ -176,17 +174,18 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const [accepted, setAccepted] = useState<Accepted<T> | null>(null);
   const answer = query.data;
   const fresh = answer !== undefined && answer.request > discardThrough;
+  const auditBoundary = options?.discardAuditResultsThrough ?? 0;
   const revoked = ready && fresh && discardsPrevious(answer);
-  const live = fresh && (active || revoked)
+  const live = fresh && answer.request > auditBoundary && (active || revoked)
     ? { key: hash, scope: scopeHash, answer, at: query.dataUpdatedAt, params: options?.params } : null;
   if (live && (accepted?.key !== hash || accepted.scope !== live.scope || accepted.answer !== live.answer || accepted.at !== live.at)) setAccepted(live);
   else if (!live && accepted && (isIdle || reopened || options?.requestReady === false)) setAccepted(null);
-  const same = !isIdle && !reopened && options?.requestReady !== false && accepted?.key === hash ? accepted : null;
+  const same = !isIdle && !reopened && options?.requestReady !== false && accepted?.key === hash && accepted.answer.request > auditBoundary ? accepted : null;
   const kept = !live && !same && !reopened && keepScope && active && accepted && accepted.scope === scopeHash && isAnswered(accepted.answer.response.outcome) ? accepted : null;
   const shown = live ?? same ?? kept;
 
   const [lastSuccess, setLastSuccess] = useState<Accepted<T> | null>(null);
-  const prior = ready && !reopened && lastSuccess && (keepScope ? lastSuccess.scope === scopeHash : lastSuccess.key === hash) ? lastSuccess : null;
+  const prior = ready && !reopened && lastSuccess && lastSuccess.answer.request > auditBoundary && (keepScope ? lastSuccess.scope === scopeHash : lastSuccess.key === hash) ? lastSuccess : null;
   if (live?.answer.response.outcome === 'ok') {
     if (prior?.at !== live.at || prior.key !== live.key || prior.answer !== live.answer) setLastSuccess(live);
   } else if (lastSuccess && (!prior || revoked)) setLastSuccess(null);
@@ -248,12 +247,16 @@ export type AuditMoreLast = CursorMoreLast;
  */
 export function useEntityAudit(ref: EntityRef, enabled = true): { query: QueryState<EntityAuditPage>; timeline: { events: readonly AuditEvent[]; more: AuditMore } } {
   const { adapter } = useHostPlatform();
-  const { client, gen } = useQueryEngine();
-  const query = useQueryLifecycle<EntityAuditPage>(['audit', ref], async signal => ({ response: await adapter.entityAudit({ type: ref.type, id: ref.id, scopeId: ref.scopeId }, signal) }), enabled, 0, null);
+  const { client, gen, auditReads } = useQueryEngine();
+  const hash = jsonHash(['audit', gen, ref, false]);
+  const getAuditRead = useCallback(() => auditReads.get(hash), [auditReads, hash]);
+  const auditRead = useSyncExternalStore(auditReads.subscribe, getAuditRead, getAuditRead);
+  const withdrawn = auditRead?.status === 'denied' ? auditRead : undefined;
+  const discardAuditResultsThrough = auditRead?.status === 'reopened' ? auditRead.after : undefined;
+  const query = useQueryLifecycle<EntityAuditPage>(['audit', ref], async signal => ({ response: await adapter.entityAudit({ type: ref.type, id: ref.id, scopeId: ref.scopeId }, signal) }), enabled, 0, null, undefined, { discardAuditResultsThrough });
   // The read generation of the first page: bumped whenever a first-page read starts (the cache event of the key's fetch
   // action, which no batching can swallow), so the appended pages belong to one read even when the adapter answers a
   // refetch with the very same response object.
-  const hash = jsonHash(['audit', gen, ref, false]);
   const [read, setRead] = useState({ hash, n: 0 });
   // A new identity (ref, session generation) is a new read too; the cache event covers the reads of the same identity.
   let current = read;
@@ -263,35 +266,26 @@ export function useEntityAudit(ref: EntityRef, enabled = true): { query: QuerySt
     if (event.type === 'updated' && event.action.type === 'fetch' && event.query.queryHash === hash) setRead(prev => ({ ...prev, n: prev.n + 1 }));
   }), [client, hash]);
   const { response, status } = query;
-  const first = useMemo<FirstPage<AuditEvent> | null>(() => response && {
+  const first = useMemo<FirstPage<AuditEvent> | null>(() => !withdrawn && response ? {
     key: generation,
     settled: status === 'done',
     items: response.outcome === 'ok' ? response.data?.events ?? [] : [],
     nextCursor: response.outcome === 'ok' ? response.data?.nextCursor ?? null : null,
-  }, [response, status, generation]);
+  } : null, [withdrawn, response, status, generation]);
+  const canLoad = useCallback(() => getAuditRead() === auditRead, [getAuditRead, auditRead]);
+  const onForbidden = useCallback((error: AuditMoreError) => {
+    auditReads.deny(hash, lastRequest, error);
+  }, [auditReads, hash]);
   const { items, more } = useCursorPages<AuditEvent>(
     first,
     async (cursor, signal) => {
       const next = await adapter.entityAudit({ type: ref.type, id: ref.id, scopeId: ref.scopeId, cursor }, signal);
       return { ...next, data: next.data && { items: next.data.events, nextCursor: next.data.nextCursor } };
     },
-    { id: event => event.id, order: compareAuditEvents },
+    { id: event => event.id, order: compareAuditEvents, canLoad, onForbidden },
   );
-  // A later page refused as `forbidden` means access was withdrawn (the server re-checks the entity gate on every page).
-  // The denial sticks to this identity until a first-page read started after it answers `ok`: a pending or failed
-  // refetch, the previous success kept by the query, or a load captured before the denial never shows a read page again.
-  // The shared first-page entry is dropped (no read now), so the next reader of the same key (a remount) asks the server again.
-  const [denied, setDenied] = useState<{ hash: string; after: number; error: AuditMoreError } | null>(null);
-  if (more.error?.outcome === 'forbidden' && denied?.hash !== hash) setDenied({ hash, after: generation, error: more.error });
-  const reopened = denied?.hash === hash && first !== null && first.settled && first.key > denied.after && response?.outcome === 'ok';
-  if (denied && (denied.hash !== hash || reopened)) setDenied(null);
-  const withdrawn = denied?.hash === hash && !reopened ? denied : null;
-  const withdrawnKey = withdrawn ? hash : null;
-  useEffect(() => {
-    if (withdrawnKey !== null) client.removeQueries({ predicate: entry => entry.queryHash === withdrawnKey });
-  }, [withdrawnKey, client]);
   const timeline = useMemo(() => withdrawn
-    ? { events: [], more: { status: 'error' as const, load: () => undefined, error: withdrawn.error, last: null } }
+    ? { events: [], more: withdrawn.more }
     : { events: items, more }, [withdrawn, items, more]);
   const shownQuery = useMemo<QueryState<EntityAuditPage>>(() => withdrawn
     ? { ...query, response: query.response && { ...query.response, data: query.response.data && { events: [], nextCursor: null } }, previousResult: undefined }
