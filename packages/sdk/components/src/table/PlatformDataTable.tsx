@@ -128,6 +128,8 @@ export type PlatformColumn<T> = {
   filterChoices?: (rows: readonly T[]) => ExactTextFilterChoices;
   /** Display/entry only, `instant` filters: the time zone and precision of the editor's date-time inputs (`InstantEntry`). Default: browser zone, minutes. */
   filterEntry?: InstantEntry;
+  /** Options read for this column's filter. See `TableFilterField.optionsAnswer`. */
+  filterOptionsAnswer?: TableFilterField['optionsAnswer'];
   /**
    * Opt-in row groups (#556d, ADR-0104): the toolbar offers 「그룹」 with this column; choosing it sends `groupBy: <id>` to `loadPage`,
    * and the server answers rows ordered by group plus `groups` describing the whole filtered result. The id is the server field.

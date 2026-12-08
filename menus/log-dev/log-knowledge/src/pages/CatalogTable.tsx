@@ -10,7 +10,7 @@ import {
 } from '../endpoints';
 import { childLink, chosenIds, isRowMuted, softwareSummary, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, commonMessages as k, TAB_LABEL_TEXT } from '../messages';
-import { toOption, type NamedCatalogRow, type Option } from './useCatalogOptions';
+import { toOption, type NamedCatalogRow, type Option, type useCatalogOptions } from './useCatalogOptions';
 
 /**
  * «수정일» is a date-only column of a server instant: the date part of the Kernel list notation (`YYYY-MM-DD HH:mm`, viewer zone,
@@ -49,6 +49,18 @@ export function filterSpecsFor(
   return specs;
 }
 
+type CatalogOptions = Pick<ReturnType<typeof useCatalogOptions>, 'vendors' | 'processes' | 'models' | 'answers'>;
+const OPTION_FIELD_IDS = ['vendorId', 'processes', 'modelId'] as const;
+
+/** Turn the ID specs and their matching reads into the catalog's pinned fields. */
+export function catalogOptionFields(specs: Record<string, ColumnFilterSpec>, answers: CatalogOptions['answers']): TableFilterField[] {
+  return OPTION_FIELD_IDS.flatMap((id, i) => {
+    const spec = specs[id];
+    const optionsAnswer = answers[id];
+    return spec ? [{ id, label: FIELD_NAME[id], spec, pinned: i + 2, ...(optionsAnswer ? { optionsAnswer } : {}) }] : [];
+  });
+}
+
 function Count({ n, label, text, onOpen }: { n: number; label: string; text?: string; onOpen: () => void }) {
   return <span className="tabular"><Button type="button" variant="link" size="sm" aria-label={label} onClick={onOpen}>{text ?? n}</Button></span>;
 }
@@ -59,7 +71,7 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
   onImport?: (() => void) | undefined;
   /** Rows of the pages this tab has read, by id: the drawer opens a row from here before it asks the server. */
   rowsRef: RefObject<Map<string, CatalogRow>>;
-  options: { vendors: Option[]; processes: Option[]; models: Option[] };
+  options: CatalogOptions;
   /** Names seen so far by id, for chosen filter values the bounded option list lacks. */
   labels: ReadonlyMap<string, string | NamedCatalogRow>;
   rememberLinkLabel: (id: string, label: string) => void;
@@ -118,10 +130,7 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
     return [{ ...code, id: 'versionLabel' }, status, name, updated];
   }, [kind, specs, setPage, rememberLinkLabel, tx, lang, statusText]);
 
-  const fields = useMemo<TableFilterField[]>(() => (['vendorId', 'processes', 'modelId'] as const).flatMap((id, i) => {
-    const spec = specs[id];
-    return spec ? [{ id, label: FIELD_NAME[id], spec, pinned: i + 2 }] : [];
-  }), [specs]);
+  const fields = useMemo(() => catalogOptionFields(specs, options.answers), [specs, options.answers]);
 
   if (invalid) return <TableUrlWarning search={importAction ? <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{searchInput}</div>{importAction}</div> : searchInput} sentences={sentences} recoverKeys={recoverKeys} cause={cause} />;
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<GroupedPageResult<CatalogRow>>> => {

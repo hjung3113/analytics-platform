@@ -87,7 +87,6 @@ export default function CatalogManagement() {
 
   const body = keys.invalid || kind === null ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 *:min-w-0">
     <CatalogTabs key={revision} kind={kind} onChange={next => { if (isCatalogTab(next)) setPage(tabPatch({ tab: next, filter: defaultFilterParams() })); }} />
-    {options.notices.map(({ label, query }) => <QueryView key={label.ko} query={query} widgetName={tx(c.filterOptionsOf(tx(label)))} emptyText={tx(c.noFilterOptions)} compact>{() => null}</QueryView>)}
     <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={focus} rowsRef={rowsRef} options={options} labels={options.labels} rememberLinkLabel={options.rememberLinkLabel} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
   </div>;
   return <PlatformPage description={tx(c.description)}

@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type { ApiResponse, GroupedPageResult, TableQuery } from '@ap/contracts';
 import { PlatformLink, useI18n, useMenuFetch, usePlatform } from '@ap/kernel';
-import { ManagementLayout, PlatformDataTable, PlatformPage, QueryView, RowAction, TableUrlWarning, encodeTableSort, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
+import { ManagementLayout, PlatformDataTable, PlatformPage, RowAction, TableUrlWarning, encodeTableSort, useTableUrlState, type PlatformColumn } from '@ap/components';
 import { Button, SearchInput, StatusBadge } from '@ap/ui';
 import { CATALOG_MANAGE_PERMISSION, MODEL_SORT_IDS, exploreModelsEndpoint, type CatalogPageParams, type ExploreModelRow } from '../../endpoints';
 import { chosenIds, defaultFilterParams, isRowMuted } from '../catalogModel';
-import { filterSpecsFor } from '../CatalogTable';
+import { catalogOptionFields, filterSpecsFor } from '../CatalogTable';
 import { useCatalogOptions } from '../useCatalogOptions';
 import { DEFAULT_SORT, instantText, splitProcesses, statusText } from './modelPresentation';
-import { catalogMessages as c, commonMessages, commonMessages as k, modelsMessages as m } from '../../messages';
+import { commonMessages, commonMessages as k, modelsMessages as m } from '../../messages';
 
 // The English labels need room for the sort/filter controls at the initial table widths (#3761).
 const COLUMN_WIDTHS = {
@@ -74,17 +74,13 @@ export default function ModelExplore() {
     { id: 'updatedAt', header: tx(m.lastChanged), size: 176, cell: r => <span className="tabular">{instantText(r.updatedAt)}</span> },
   ], [specs, linkTo, tx, lang, fieldName.active]);
 
-  const fields = useMemo<TableFilterField[]>(() => (['vendorId', 'processes'] as const).flatMap((id, i) => {
-    const spec = specs[id];
-    return spec ? [{ id, label: FIELD_NAME[id], spec, pinned: i + 2 }] : [];
-  }), [specs]);
+  const fields = useMemo(() => catalogOptionFields(specs, options.answers), [specs, options.answers]);
 
   if (invalid) return <PlatformPage description={tx(m.browserDescription)}><TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} /></PlatformPage>;
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<GroupedPageResult<ExploreModelRow>>> =>
     pages.fetch({ q: q === '' ? null : q, ...query, sorting: query.sorting.length > 0 ? query.sorting : [DEFAULT_SORT] }, signal);
   return <PlatformPage description={tx(m.browserDescription)}
     primaryAction={can(CATALOG_MANAGE_PERMISSION) && <Button asChild><PlatformLink href={linkTo('log-knowledge-catalog', { page: { tab: 'model', filter: defaultFilterParams() } })}>{tx(m.registerModel)}</PlatformLink></Button>}>
-    {options.notices.map(({ label, query }) => <QueryView key={label.ko} query={query} widgetName={tx(c.filterOptionsOf(tx(label)))} emptyText={tx(c.noFilterOptions)} compact>{() => null}</QueryView>)}
     <ManagementLayout table={<PlatformDataTable<ExploreModelRow>
       title={tx(m.list)} ariaLabel={tx(m.list)} columns={columns} getRowId={r => r.id} filterKey={q} preferenceKey="log-knowledge-models:v1" pageSize={25}
       urlState={urlState} loadPage={loadPage} search={search} filterFields={fields} isRowMuted={isRowMuted}
