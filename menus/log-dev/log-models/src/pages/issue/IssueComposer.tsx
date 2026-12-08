@@ -1,10 +1,11 @@
+import { COMMENT_BODY_MAX } from '@ap/contracts';
 import { RichCommentComposer } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { Loader2 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { LifecycleApi } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { ISSUE_COMMENT_LIMIT, type TipTapDoc } from '../../endpoints';
+import type { TipTapDoc } from '../../endpoints';
 import { issueText } from '../../messages';
 
 type Result = Awaited<ReturnType<ReturnType<LifecycleApi['useAction']>['run']>>;
@@ -139,7 +140,7 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
 
   return <div ref={root} className="grid gap-2">
     <RichCommentComposer key={`${issueId}:${slot.reset}`} surface="comment" label={tx(issueText.commentEditor)}
-      placeholder={tx(issueText.commentPlaceholder)} limit={ISSUE_COMMENT_LIMIT} submitLabel={tx(issueText.postComment)}
+      placeholder={tx(issueText.commentPlaceholder)} limit={COMMENT_BODY_MAX} submitLabel={tx(issueText.postComment)}
       disabled={pending || !!uncertain} disabledReason={pending || uncertain ? tx(uncertain ? issueText.unknownSend : issueText.sending) : undefined}
       initialDraft={slot.draft} onDraftChange={doc => {
         if (doc !== null) sending.current = false;

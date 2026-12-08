@@ -143,4 +143,3 @@ export type IssueActivityEntry = { id: string; at: string; actorId: string } & (
 
 export type IssueActivityPage = { rows: IssueActivityEntry[]; olderCursor?: string };
 export type ValidationIssueActivityResponse = IssueActivityPage | null;
-export const ISSUE_COMMENT_LIMIT = 4000;
