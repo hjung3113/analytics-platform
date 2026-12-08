@@ -81,7 +81,7 @@ export type HostSeam = HostPermissionLinks & {
     /**
      * Instant inputs (`datetime-local`, `YYYY-MM-DDTHH:mm`) in the zone `list` renders in; the host builds it from the SDK
      * zoned-instant helpers, which refuse a DST gap or fold instead of moving or guessing (components §15, #2587).
-     * Absent = the screen falls back to the list fallback's fixed +09:00.
+     * Absent = legacy inputs use fixed +09:00.
      */
     input?: {
       /** The local minute of a zoned instant, or null when it cannot be shown. */

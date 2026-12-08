@@ -359,7 +359,11 @@ describe('설문 participation page', () => {
       screen.getByText('응답할 설문에 참여하고 내가 제출한 응답을 확인합니다.'),
     ).toBeInTheDocument();
     expect(screen.getByText('내 응답 이력')).toBeInTheDocument();
-    expect(screen.getByText('제출 2026. 7. 21.')).toBeInTheDocument();
+    const submittedAt = '2026-07-21T00:00:00.000Z';
+    const stamp = await screen.findByText(`feed:${submittedAt}`, { selector: 'time' });
+    expect(stamp).toHaveAttribute('title', `title:${submittedAt}`);
+    expect(stamp).toHaveAttribute('datetime', submittedAt);
+    expect(stamp.parentElement).toHaveTextContent(`제출 feed:${submittedAt}`);
   });
 
   it('shows loading states for both participation regions', async () => {

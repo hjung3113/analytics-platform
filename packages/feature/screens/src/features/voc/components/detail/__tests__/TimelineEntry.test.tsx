@@ -15,11 +15,8 @@ vi.mock('@ap/ui', async (importOriginal) => {
     RichContentRenderer: () => <div data-testid="rce" />,
   };
 });
-vi.mock('../../../../../lib/format/datetime', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../../lib/format/datetime')>()),
-  formatRelativeTime: () => '방금 전',
-}));
 
+import { MenuQueryHost } from '../../../../../lib/host/MenuQueryHost';
 import { useMeBridge } from '../../../../../lib/api/me';
 import type { ConversationEntry } from '@ap/feature-shared';
 import { TimelineEntry } from '../TimelineEntry';
@@ -39,6 +36,19 @@ const BASE: Omit<ConversationEntry, 'kind' | 'visibility'> = {
 };
 
 describe('<TimelineEntry>', () => {
+  it('uses the host feed notation for the timestamp and its title', () => {
+    const entry = <TimelineEntry entry={{ ...BASE, kind: 'public_update', visibility: 'public' }} />;
+    const { rerender } = render(entry);
+    const timestamp = screen.getByText(`feed:${BASE.created_at}`, { selector: 'time' });
+    expect(timestamp).toHaveAttribute('datetime', BASE.created_at);
+    expect(timestamp).toHaveAttribute('title', `title:${BASE.created_at}`);
+
+    rerender(<MenuQueryHost>{entry}</MenuQueryHost>);
+    const unavailable = screen.getByText('—', { selector: 'time' });
+    expect(unavailable).toHaveAttribute('datetime', BASE.created_at);
+    expect(unavailable).not.toHaveAttribute('title');
+  });
+
   it('renders "담당자 답변" kind chip', () => {
     const entry: ConversationEntry = { ...BASE, kind: 'public_update', visibility: 'public' };
     render(<TimelineEntry entry={entry} />);

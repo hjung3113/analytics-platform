@@ -7,7 +7,7 @@ import { useDepartmentRules } from '../../../lib/api/department-rules';
 import { isApiPathId } from '../../../lib/api/path';
 import { DEPARTMENT_RULE_COPY as COPY } from '../../../lib/copy/department-rules';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
-import { formatDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import { useHostSeam } from '../../../lib/host/host-seam';
@@ -82,7 +82,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
       key={rule.id} title={rule.department}
       selected={rule.id === selected?.id}
       meta={`${rule.group_name} · ${departmentRuleScopeLabel(rule, systemNames)}`}
-      trailing={<span className="text-xs text-text-secondary">{creators.get(rule.created_by_actor_id) ?? COPY.actorUnavailable} · {formatDate(rule.created_at)}</span>}
+      trailing={<span className="text-xs text-text-secondary">{creators.get(rule.created_by_actor_id) ?? COPY.actorUnavailable} · <FeatureTimestamp at={rule.created_at} notation="list" /></span>}
       onClick={() => { setCreating(false); write(() => ({ selected: rule.id })); }}
     />)}
   </section>;

@@ -1,5 +1,6 @@
 import { GLOSSARY } from '../../../../lib/copy/glossary';
-import { formatDate, formatDateOnly } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
+import { formatDateOnly } from '../../../../lib/format/datetime';
 import type { MilestoneDetailDto } from '@ap/feature-shared';
 import { FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 
@@ -77,7 +78,7 @@ export function MilestonePropertiesPresenter({
         </span>
       </FieldRow>
       <FieldRow label="생성일" layout="property">
-        {formatDate(milestone.created_at)}
+        <FeatureTimestamp at={milestone.created_at} notation="summary" />
       </FieldRow>
     </div>
   );

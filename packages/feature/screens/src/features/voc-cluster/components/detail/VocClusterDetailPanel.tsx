@@ -35,7 +35,7 @@ import {
 import { VOC_CLUSTER_GROUPING_REASON_LABEL } from '../../../../lib/copy/voc-cluster';
 import { useManagedSystem } from '../../../../lib/cross-system/useManagedSystem';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
-import { formatShortDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { DetailParts } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { HostLink, useHostNavigate, useHostSeam, useHostTitle } from '../../../../lib/host/host-seam';
@@ -475,7 +475,7 @@ export function useClusterDetailParts({
               </FieldRow>
               <FieldRow label="확정일" inset="none">
                 <span data-testid="cluster-detail-confirmed-at">
-                  {data.confirmed_at ? formatShortDate(data.confirmed_at) : '대기 중'}
+                  {data.confirmed_at ? <FeatureTimestamp at={data.confirmed_at} notation="summary" /> : '대기 중'}
                 </span>
               </FieldRow>
             </section>

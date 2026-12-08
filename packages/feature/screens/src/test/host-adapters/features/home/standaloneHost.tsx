@@ -3,6 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 
 import type { HostLinkProps, HostSeam } from '../../../../lib/host/host-seam';
+import { testTime } from '../../../test-support/time';
 import { sonnerDismiss, sonnerNotify } from '../../lib/host/sonner-notify';
 import { InternalLink } from '../../lib/router/InternalLink';
 
@@ -52,4 +53,5 @@ export const standaloneDashboardHost: HostSeam = {
   notify: sonnerNotify,
   dismiss: sonnerDismiss,
   useHere: useDashboardHere,
+  time: testTime,
 };

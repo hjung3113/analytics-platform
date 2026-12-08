@@ -444,7 +444,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
             {history.map(entry => <li key={entry.followupId} className="flex flex-wrap items-center gap-1.5">
               <span>{tx(vfText.requestKind[entry.kind])}</span>
               <VfFollowupStateBadge entry={entry} />
-              <span className="text-text-secondary">{entry.requestedByActorId} · <FeatureTimestamp at={entry.createdAt} notation="summary" /></span>
+              <span className="text-text-secondary">{entry.requestedByActorId} · <FeatureTimestamp at={entry.createdAt} notation="feed" /></span>
               {entry.late ? <span className="text-xs text-text-secondary">{tx(vfText.late)}</span> : null}
               {entry.state === 'failed' && entry.failureCode ? <span className="font-mono text-xs text-text-danger-label">{tx(vfText.failureCode(entry.failureCode))}</span> : null}
               <VfReportControl reportRef={entry.reportRef} isApplySucceeded={entry.kind === 'apply' && entry.state === 'succeeded'} resolveVfReport={resolveVfReport} />

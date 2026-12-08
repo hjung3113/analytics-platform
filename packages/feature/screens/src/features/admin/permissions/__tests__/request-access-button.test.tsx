@@ -493,7 +493,7 @@ describe('<RequestAccessButton>', () => {
     expect(screen.getByText('만료일')).toBeInTheDocument();
     expect(screen.getByText('검토 중')).toBeInTheDocument();
     expect(screen.queryByText('pending')).not.toBeInTheDocument();
-    expect(screen.getByText(/8월 3일/)).toHaveAttribute('datetime', CREATED_AT);
+    expect(screen.getByText(`summary:${CREATED_AT}`)).toHaveAttribute('datetime', CREATED_AT);
     expect(screen.queryByText(CREATED_AT)).not.toBeInTheDocument();
   });
 

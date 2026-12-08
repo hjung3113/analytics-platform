@@ -7,7 +7,7 @@ import {
   SURVEY_PARTICIPATION_COPY,
   respondentIdentityNotice,
 } from '../../../../lib/copy/survey-participation';
-import { formatDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { HostLink } from '../../../../lib/host/host-seam';
 import {
   type AnswerableSurveysResponse,
@@ -182,7 +182,7 @@ function AnswerableSurveysRegion({
                 <span className="mt-1 block text-xs text-text-muted">
                   {survey.display_id} · {SURVEY_TYPE_LABELS[survey.type]} ·{' '}
                   {SURVEY_PARTICIPATION_COPY.questionCount(survey.question_count)} ·{' '}
-                  {formatDate(survey.opened_at)}
+                  <FeatureTimestamp at={survey.opened_at} notation="list" />
                 </span>
               </HostLink>
               <Button asChild variant="primary" size="sm">
@@ -264,7 +264,7 @@ function SurveyResponseHistoryRegion({
               {response.survey_title}
             </span>
             <span className="mt-1 block text-xs text-text-muted">
-              제출 {formatDate(response.submitted_at)}
+              제출 <FeatureTimestamp at={response.submitted_at} notation="feed" />
             </span>
           </li>
         ))}

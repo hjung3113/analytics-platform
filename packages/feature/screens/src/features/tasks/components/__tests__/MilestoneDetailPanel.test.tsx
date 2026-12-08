@@ -574,7 +574,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     const row = (await screen.findByRole('heading', { name: 'Task' })).closest(
       '[data-anchor="tasks"]',
     );
-    await waitFor(() => expect(row).toHaveTextContent('업데이트 2026. 7. 21.'));
+    await waitFor(() => expect(row).toHaveTextContent('업데이트 list:2026-07-21T08:10:00.000Z'));
   });
 
   it('renders no Add task control in the Task section', async () => {

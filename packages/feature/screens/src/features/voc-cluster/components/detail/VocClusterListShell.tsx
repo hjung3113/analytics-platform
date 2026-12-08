@@ -24,7 +24,7 @@ import {
   useScopedEmptyListPermission,
   type ScopedEmptyListPermission,
 } from '../../../../lib/cross-system/useListDenial';
-import { formatShortDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import {
   Button,
   ListShell,
@@ -598,7 +598,7 @@ function ClusterRow({
         <>
           <span>VOC {memberCount}개</span>
           {dot()}
-          <span>{formatShortDate(cluster.created_at)}</span>
+          <span><FeatureTimestamp at={cluster.created_at} notation="list" /></span>
         </>
       }
     />
