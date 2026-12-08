@@ -16,7 +16,7 @@ export function DatasetsScreen(props: ScreenProps) {
   const [status, setStatus] = useState('active');
   const [sort, setSort] = useState('updatedAt');
   const query = props.api.useRead<Page<Dataset>>('datasets', { q: q || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: status === 'all' ? [] : [{ id: 'status', op: 'in', value: [status] }] });
-  const searchInput = <SearchInput className="min-w-0 flex-1" value={q} size="toolbar" onValueChange={v => { setQ(v.slice(0, 200)); setPage(0); }} placeholder={tx(m.searchPlaceholder)} aria-label={tx(m.searchDatasets)} />;
+  const searchInput = <SearchInput className="min-w-0 flex-1" value={q} onValueChange={v => { setQ(v.slice(0, 200)); setPage(0); }} placeholder={tx(m.searchPlaceholder)} aria-label={tx(m.searchDatasets)} />;
   const choices = <>
     <Choice filter label={tx(m.stateFilter)} value={status} onChange={v => { setStatus(v); setPage(0); }} options={['active', 'archived', 'all'].map(v => [v, v === 'active' ? tx(m.state.active) : v === 'archived' ? tx(m.state.archived) : tx(m.allStates)])} />
     <Choice filter label={tx(m.sort)} value={sort} onChange={v => { setSort(v); setPage(0); }} options={[['updatedAt', tx(m.sortUpdated)], ['name', tx(m.sortName)]]} />
