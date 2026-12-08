@@ -109,7 +109,9 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, compact, gro
     widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
     icon={<state.Icon className={icon} aria-hidden />} title={state.title} tone={outcomeTone(response)}
     body={<>{state.body}{recovery.evidence && <p className="mt-1 break-words">{recovery.evidence}</p>}</>}
-    action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} />;
+    action={grouped ? undefined : recovery.action} detail={detail}
+    // A successful empty result is not a failure: its trace number under «결과가 없습니다» read as an error (#3764 UX-02, 06 §19).
+    correlationId={response.outcome === 'empty' ? undefined : response.correlationId} />;
 }
 
 /** Standalone outcome API: it never registers with an OutcomeScope. QueryView and PlatformDataTable register their results and draw the grouped state through `OutcomeContent`. */

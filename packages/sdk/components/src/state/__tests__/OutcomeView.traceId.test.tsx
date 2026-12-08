@@ -1,0 +1,29 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import { House } from 'lucide-react';
+import { afterEach, expect, it } from 'vitest';
+import { groupId, spaceId, type ApiResponse } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { noContext, testAdapter, testSpace } from '@ap/kernel/testing';
+import { OutcomeView } from '../../StateView';
+
+afterEach(cleanup);
+
+const registry = createRegistry({
+  spaces: [testSpace()],
+  groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+  menus: [{ id: 'home', primary: true, group: groupId('overview'), path: '/', label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' },
+    icon: House, permission: 'platform:view', requiresScope: false, context: noContext,
+    features: { export: false, annotate: false, compare: false, savedView: false }, pageType: 'analysis', query: { mode: 'live' as const }, pageKeys: [] }],
+});
+const view = (response: ApiResponse<string[]>) => <I18nProvider><PlatformProvider adapter={testAdapter()} registry={registry}>
+  <OutcomeView response={response} onRetry={() => {}}>{rows => <p>{rows.join(',')}</p>}</OutcomeView>
+</PlatformProvider></I18nProvider>;
+
+// #3764 UX-02: a successful query with zero rows showed «추적 번호: client-…» under «결과가 없습니다», which reads as an error.
+it('hides the trace number on a successful empty result and keeps it on a failure', () => {
+  render(view({ outcome: 'empty', data: [], assessments: [], trust: null, correlationId: 'client-empty-trace' }));
+  expect(screen.queryByText(/client-empty-trace/)).toBeNull();
+  cleanup();
+  render(view({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'client-error-trace' }));
+  expect(screen.getByText(/client-error-trace/)).toBeTruthy();
+});
