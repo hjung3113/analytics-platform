@@ -561,6 +561,31 @@ describe('FilePreview review regressions', () => {
     expect(trigger).toHaveFocus();
   });
 
+  it('keeps an open full value following its cell when the cell resizes or moves', async () => {
+    const observed: Element[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      observe(target: Element) { observed.push(target); }
+      unobserve() {}
+      disconnect() {}
+    });
+    const long = '0123456789'.repeat(200);
+    const result = textWindow([1, 2]);
+    result.rows[1]!.cells = [long];
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === long ? 2000 : 0;
+    });
+    try {
+      mount(async () => result);
+      const trigger = await screen.findByRole('button', { name: long });
+      fireEvent.click(trigger);
+      await screen.findByRole('dialog', { name: '셀 전체 값' });
+      // Floating UI watches the anchor's element for resizes (and its ancestors for scrolls and layout shifts).
+      await waitFor(() => expect(observed).toContain(trigger));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('tabs through the remembered row and reaches its clipped cells with arrow keys', async () => {
     const user = userEvent.setup();
     const long = (row: number, column: number) => `${row}:${column} ${'long value '.repeat(40).trimEnd()}`;

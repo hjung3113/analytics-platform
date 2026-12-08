@@ -5,6 +5,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Keybo
 import { FILE_PREVIEW_MESSAGES } from './messages';
 import { selectedBounds, type RowSelection } from './rowRange';
 import { pageAt, type PreviewPage, type PreviewRow } from './usePreviewWindows';
+import { visiblePartAnchor } from './visibleAnchor';
 
 type PreviewRows = {
   count: number;
@@ -35,7 +36,6 @@ const MIN_ROW_NUMBER_DIGITS = 4;
 const LATER_COLUMN_CH = 12;
 const VALUE_TRIGGER = 'button[data-preview-value]';
 const ROW_BUTTON = 'button[data-source-row]';
-const GRID_SCROLLER = '[data-preview-grid]';
 
 function rowNumberWidth(digits: number) {
   // Include px-2 on both sides and the gutter's right border.
@@ -74,25 +74,6 @@ function spacer(key: number, height: number) {
   return <tr key={`space-${key}`} aria-hidden="true" style={{ height }} />;
 }
 
-/**
- * Where a full value anchors: the cell itself when the grid shows all of it, otherwise the top edge of its visible part.
- * A cell of many source lines can be taller than the grid; anchoring to the whole cell would place the popover past
- * the dialog on both sides.
- */
-function visibleAnchorRect(trigger: HTMLElement | null): DOMRect {
-  if (!trigger) return new DOMRect();
-  const rect = trigger.getBoundingClientRect();
-  const grid = trigger.closest<HTMLElement>(GRID_SCROLLER);
-  if (!grid) return rect;
-  const view = grid.getBoundingClientRect();
-  const top = view.top + grid.clientTop;
-  const bottom = top + grid.clientHeight;
-  if (rect.top >= top && rect.bottom <= bottom) return rect;
-  const left = Math.max(rect.left, view.left + grid.clientLeft);
-  const right = Math.min(rect.right, view.left + grid.clientLeft + grid.clientWidth);
-  return new DOMRect(left, Math.min(Math.max(rect.top, top), bottom), Math.max(0, right - left), 0);
-}
-
 function moveBetweenValues(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -116,7 +97,7 @@ function ClippedValue({ value, fullValueLabel, dialog, selectable, children }: P
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Read on every placement update, so a resized viewport keeps the anchor inside the visible grid.
-  const anchor = useRef({ getBoundingClientRect: () => visibleAnchorRect(triggerRef.current) });
+  const anchor = useRef(visiblePartAnchor(() => triggerRef.current));
 
   // Modal: while a full value is open the grid behind it cannot scroll or take pointer input, so the anchor never
   // scrolls away under the popover. Escape or an outside click closes it and focus returns to the visible cell.
