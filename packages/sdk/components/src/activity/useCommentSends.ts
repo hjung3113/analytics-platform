@@ -23,7 +23,7 @@ export type CommentSend<R extends CommentSendResult> =
   | { status: 'sending'; previous?: Unconfirmed<R> | undefined }
   | Unconfirmed<R>
   | { status: 'answered'; result: R; via: 'submit' | 'retry' };
-type Unconfirmed<R> = { status: 'unconfirmed'; result: R; replay: () => Promise<R> };
+type Unconfirmed<R> = { status: 'unconfirmed'; result: R; replay: () => Promise<R>; via: 'submit' | 'retry' };
 type Slot<R extends CommentSendResult> = { draft: TipTapDoc | null; send?: CommentSend<R> | undefined; reset: number };
 
 export type CommentSendsOptions<R extends CommentSendResult> = {
@@ -77,7 +77,7 @@ export function useCommentSends<R extends CommentSendResult>({ errorText, onPost
       }
       const replay = retry?.replay ?? (result.retry as (() => Promise<R>) | undefined);
       const unconfirmed = result.outcome === 'unknown' || (retry && STILL_UNCONFIRMED.includes(result.outcome));
-      patch(key, current => ({ ...current, send: unconfirmed && replay ? { status: 'unconfirmed', result, replay } : { status: 'answered', result, via } }));
+      patch(key, current => ({ ...current, send: unconfirmed && replay ? { status: 'unconfirmed', result, replay, via } : { status: 'answered', result, via } }));
       return { error: result.outcome === 'unknown' ? m('commentUnconfirmed') : errorText(result) };
     } catch {
       // The Kernel rejects delivery when the originating session or host is replaced: no answer, so nothing changes.
@@ -104,7 +104,10 @@ export function useCommentSends<R extends CommentSendResult>({ errorText, onPost
       const sendState = current.send;
       const previous = sendState?.status === 'sending' ? sendState.previous : undefined;
       const unconfirmed = sendState?.status === 'unconfirmed' ? sendState : previous;
-      const replayAnswer = sendState?.status === 'answered' && sendState.via === 'retry' && sendState.result.outcome !== 'ok' ? sendState.result : undefined;
+      // A replay's own answer is announced here (the composer's alert belongs to the direct send): a refusal, or a replay
+      // that again got no answer.
+      const replayAnswer = (sendState?.status === 'answered' || sendState?.status === 'unconfirmed') && sendState.via === 'retry'
+        && sendState.result.outcome !== 'ok' ? sendState.result : undefined;
       // While unconfirmed the composer itself says why (`unconfirmed`); otherwise another send in flight locks it.
       const disabledReason = !unconfirmed && busy ? m('commentSending') : undefined;
       return {

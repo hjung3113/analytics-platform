@@ -30,9 +30,10 @@ export type CursorWalkOptions<D, T> = {
   accept?(data: D): boolean;
   /** The pages come newest first (an activity stream read backwards): rows are returned oldest first. */
   newestFirst?: boolean;
-  /** The failed answer's code for a cursor the server no longer accepts. Default `cursor_invalid`. */
-  invalidCursorCode?: string;
 };
+
+/** The failed answer's code for a cursor the server no longer accepts. */
+const INVALID_CURSOR = 'cursor_invalid';
 
 export type CursorWalk<T> = {
   /** The first page and every later page read so far, in reading order (oldest first with `newestFirst`). */
@@ -61,14 +62,14 @@ const start = <T>(binding: unknown): Walk<T> => ({ binding, pages: [] });
  * Domain-blind: rows, cursors and the read hook are the menu's.
  */
 export function useCursorWalk<D, T>({
-  binding, first, useNext, select, accept, newestFirst = false, invalidCursorCode = 'cursor_invalid',
+  binding, first, useNext, select, accept, newestFirst = false,
 }: CursorWalkOptions<D, T>): CursorWalk<T> {
   const [stored, setWalk] = useState<Walk<T>>(() => start(binding));
   const readable = first.status === 'done' && !first.denied && first.data !== null;
   const walk = Object.is(stored.binding, binding) && readable ? stored : start<T>(binding);
   const next = useNext(walk.request);
   const retryFirst = first.retry;
-  const invalidCursor = walk.request !== undefined && next.status === 'error' && next.code === invalidCursorCode;
+  const invalidCursor = walk.request !== undefined && next.status === 'error' && next.code === INVALID_CURSOR;
   useLayoutEffect(() => {
     if (!invalidCursor) return;
     setWalk(start(binding));

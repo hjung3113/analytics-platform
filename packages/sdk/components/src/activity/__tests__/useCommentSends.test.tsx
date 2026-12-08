@@ -36,7 +36,28 @@ async function type(target: string, text: string) {
 const send = (target: string) => fireEvent.click(screen.getByRole('button', { name: `Send ${target}` }));
 const retryButton = () => screen.queryByRole('button', { name: '같은 요청 다시 보내기' });
 
+function Remountable({ shown, run, beforeSend }: { shown: boolean; run: () => Promise<CommentSendResult>; beforeSend: () => void }) {
+  const sends = useCommentSends({ errorText: () => 'refused' });
+  const { key, props } = sends.composer('a', run, { beforeSend });
+  return shown ? <RichCommentComposer key={key} {...props} surface="comment" label="Comment a" limit={50} submitLabel="Send a" /> : null;
+}
+
 describe('useCommentSends with RichCommentComposer', () => {
+  it('keeps the draft and the unconfirmed send when the composer unmounts and mounts again, and runs beforeSend first', async () => {
+    const order: string[] = [];
+    const run = vi.fn(() => { order.push('run'); return Promise.resolve(answer('unknown', () => Promise.resolve(answer('ok')))); });
+    const beforeSend = vi.fn(() => { order.push('before'); });
+    const view = render(<Remountable shown run={run} beforeSend={beforeSend} />, { wrapper: I18nProvider });
+    await type('a', 'kept');
+    send('a');
+    await waitFor(() => expect(retryButton()).toBeTruthy());
+    expect(order).toEqual(['before', 'run']);
+    view.rerender(<Remountable shown={false} run={run} beforeSend={beforeSend} />);
+    view.rerender(<Remountable shown run={run} beforeSend={beforeSend} />);
+    expect((await screen.findByRole('textbox', { name: 'Comment a' })).textContent).toBe('kept');
+    expect(retryButton()).toBeTruthy();
+  });
+
   it('locks an unconfirmed send and replays only the same request until a definite answer', async () => {
     const t = setup();
     const editor = await type('a', 'first');
@@ -52,8 +73,10 @@ describe('useCommentSends with RichCommentComposer', () => {
     replay.mockResolvedValueOnce(answer('error'));
     fireEvent.click(retryButton()!);
     await waitFor(() => expect(replay).toHaveBeenCalledTimes(1));
-    // A replay that fails again is still no answer: the draft stays locked and only the replay is offered.
+    // A replay that fails again is still no answer: the draft stays locked and only the replay is offered, and the
+    // failed replay says so.
     await waitFor(() => expect(retryButton()).toBeEnabled());
+    expect(screen.getByRole('status')).toHaveTextContent('refused error');
     expect(editor.getAttribute('contenteditable')).toBe('false');
     replay.mockResolvedValueOnce(answer('ok'));
     fireEvent.click(retryButton()!);

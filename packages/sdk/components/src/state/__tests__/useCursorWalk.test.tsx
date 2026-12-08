@@ -43,6 +43,33 @@ describe('useCursorWalk', () => {
     expect(t.result.current).toMatchObject({ blocked, rows: [], loading: false, error: false });
   });
 
+  it('ends the walk as hidden when a later page is refused by accept', () => {
+    const asked: (string | undefined)[] = [];
+    const first = done({ rows: ['c'], older: 'p2' });
+    const { result } = renderHook(() => useCursorWalk<Page, string>({
+      binding: 'all', first, select: page => ({ rows: page.rows, cursor: page.older }), accept: page => !page.rows.includes('other'),
+      useNext: cursor => { asked.push(cursor); return cursor === undefined ? { status: 'loading', data: null, retry: vi.fn() } : done({ rows: ['other'] }); },
+    }));
+    act(() => result.current.load());
+    expect(result.current).toMatchObject({ blocked: 'hidden', rows: [] });
+  });
+
+  it('restart drops the later pages and reads the first page again', () => {
+    const first = done({ rows: ['c'], older: 'p2' });
+    const t = setup(first, { p2: done({ rows: ['a'] }) });
+    act(() => t.result.current.load());
+    expect(t.result.current.rows).toEqual(['a', 'c']);
+    act(() => t.result.current.restart());
+    expect(first.retry).toHaveBeenCalledTimes(1);
+    expect(t.result.current.rows).toEqual(['c']);
+  });
+
+  it('shows nothing while the first page is unreadable', () => {
+    const t = setup(done({ rows: ['c'], older: 'p2' }), { p2: done({ rows: ['a'] }) });
+    t.rerender({ binding: 'all', first: done(null, { denied: true }) });
+    expect(t.result.current).toMatchObject({ rows: [], cursor: undefined });
+  });
+
   it('starts again from the first page when the cursor is no longer accepted', () => {
     const first = done({ rows: ['c'], older: 'p2' });
     const t = setup(first, { p2: { status: 'error', data: null, code: 'cursor_invalid', retry: vi.fn() } });

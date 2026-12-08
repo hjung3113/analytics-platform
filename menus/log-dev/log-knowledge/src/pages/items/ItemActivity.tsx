@@ -22,7 +22,8 @@ const ICON = { comment: MessageSquare, assessment: History, revision: GitCommitH
  */
 function walkRead(query: QueryState<ItemActivityPage | null>): CursorWalkRead<ItemActivityPage> {
   const response = query.response;
-  if (!response) return { status: 'loading', data: null, retry: query.refetch };
+  // A failed answer read again is loading, not still failed; a readable answer stays while it is read again.
+  if (!response || (query.status === 'refreshing' && response.outcome !== 'ok')) return { status: 'loading', data: null, retry: query.refetch };
   if (response.outcome === 'forbidden') return { status: 'done', data: null, denied: true, retry: query.refetch };
   if (response.outcome === 'ok') return { status: 'done', data: response.data ?? null, retry: query.refetch };
   return { status: 'error', data: null, code: response.message, retry: query.refetch };
