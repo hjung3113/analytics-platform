@@ -24,7 +24,8 @@
       "type": "string",
       "enum": [
         "utf-8",
-        "cp949"
+        "cp949",
+        "utf-8-bom"
       ]
     },
     "delimiter": {

@@ -1,7 +1,9 @@
 // Attachment parent kinds and link guards (#1451, #3807) against a throwaway Postgres.
-// Issue and hash cases require migration 0154.
+// Issue and hash cases require migration 0154; intake profile cases require 0158.
 
 import { createHash, randomUUID } from 'node:crypto';
+
+import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -139,6 +141,7 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
       idempotencyKey: randomUUID(),
       requestHash: sha256,
       sha256,
+      intakeProfile: 'data-file',
     });
     const stored = await handle.pool.query('select sha256 from voc.voc_attachments where id = $1', [id]);
     expect(stored.rows).toEqual([{ sha256 }]);
@@ -152,13 +155,13 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
     expect(listed.map((attachment) => ({ id: attachment.id, sha256: attachment.sha256 }))).toEqual([{ id, sha256 }]);
   });
 
-  it('refuses an unhashed issue attachment and rolls back an earlier link in the batch', async () => {
+  it('refuses an unhashed default-intake issue attachment and rolls back an earlier link in the batch', async () => {
     const hashed = await seed();
     const unhashed = await seed();
-    await handle.pool.query('update voc.voc_attachments set sha256 = $2 where id = $1', [hashed, 'a'.repeat(64)]);
+    await handle.pool.query("update voc.voc_attachments set sha256 = $2, intake_profile = 'data-file' where id = $1", [hashed, 'a'.repeat(64)]);
 
     await expect(link([hashed, unhashed], { kind: 'validation_issue', issueId: randomUUID() })).rejects.toMatchObject({
-      index: 1, attachmentId: unhashed, reason: 'no_hash',
+      index: 1, attachmentId: unhashed, reason: 'wrong_intake',
     });
     expect(await row(hashed)).toMatchObject({ parent_kind: null, parent_id: null, linked_at: null });
   });
@@ -180,9 +183,9 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
     await expect(link([atCap], parents[kind])).resolves.toMatchObject([{ id: atCap }]);
   });
 
-  it('links a hashed evidence file over the default intake cap to a validation issue (64 MiB log evidence)', async () => {
+  it('links a hashed evidence file over the default intake cap to a validation issue (64 MiB data file)', async () => {
     const big = await seed();
-    await handle.pool.query('update voc.voc_attachments set size_bytes = $2, sha256 = $3 where id = $1', [big, 64 * 1024 * 1024, 'b'.repeat(64)]);
+    await handle.pool.query("update voc.voc_attachments set size_bytes = $2, sha256 = $3, intake_profile = 'data-file' where id = $1", [big, 64 * 1024 * 1024, 'b'.repeat(64)]);
     const issueId = randomUUID();
     await expect(link([big], { kind: 'validation_issue', issueId })).resolves.toMatchObject([{ id: big }]);
     expect(await row(big)).toMatchObject({ parent_kind: 'validation_issue', parent_id: issueId });
@@ -211,5 +214,99 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
     await expect(handle.pool.query(
       'update voc.voc_attachments set sha256 = $2 where id = $1', [id, hash],
     )).rejects.toMatchObject({ code: '23514', constraint: 'voc_attachments_sha256_check' });
+  });
+
+  // Q17 (#3807, migration 0158): the intake pins its profile; a hash alone never makes a file issue evidence.
+  describe('intake profile', () => {
+    const dataFile = async (): Promise<string> => {
+      const id = await seed();
+      await handle.pool.query("update voc.voc_attachments set sha256 = $2, intake_profile = 'data-file' where id = $1", [id, 'c'.repeat(64)]);
+      return id;
+    };
+    const profileOf = async (id: string) =>
+      (await handle.pool.query('select intake_profile from voc.voc_attachments where id = $1', [id])).rows[0]?.intake_profile as string;
+
+    it('refuses a hashed default-intake row for a validation issue and rolls back an earlier link in the batch', async () => {
+      const linkable = await dataFile();
+      const hashedDefault = await seed();
+      await handle.pool.query('update voc.voc_attachments set sha256 = $2 where id = $1', [hashedDefault, 'd'.repeat(64)]);
+
+      await expect(link([linkable, hashedDefault], { kind: 'validation_issue', issueId: randomUUID() })).rejects.toMatchObject({
+        index: 1, attachmentId: hashedDefault, reason: 'wrong_intake',
+      });
+      expect(await row(linkable)).toMatchObject({ parent_kind: null, parent_id: null, linked_at: null });
+      expect(await row(hashedDefault)).toMatchObject({ parent_kind: null, parent_id: null, linked_at: null });
+    });
+
+    it('stores default when the upload command is given a hash but no profile, and the issue link refuses it', async () => {
+      const service = createAttachmentsService({
+        storage: {
+          async put({ key }) {
+            keys.push(key);
+            return { key };
+          },
+          async get() { throw new Error('unexpected download'); },
+          async delete() {},
+          async exists() { return false; },
+        },
+        auditService: createAuditService(),
+        idempotencyService: createIdempotencyService(),
+        db: handle.db,
+        vocReadService: {
+          async getVocDetail() { throw new Error('unexpected VOC read'); },
+          async canReadConversationEntry() { throw new Error('unexpected conversation read'); },
+        },
+      });
+      const bytes = Buffer.from('default intake with a hash');
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const { body: { id } } = await service.uploadAttachmentCommand({
+        actor: { actor_id: actor, workspace_id: WORKSPACE_ID },
+        bytes,
+        mimeType: 'text/plain',
+        filename: 'e.txt',
+        idempotencyKey: randomUUID(),
+        requestHash: sha256,
+        sha256,
+      });
+      expect(await profileOf(id)).toBe('default');
+      await expect(link([id], { kind: 'validation_issue', issueId: randomUUID() })).rejects.toMatchObject({ reason: 'wrong_intake' });
+    });
+
+    it('reads default for a row stored without a profile (rows from before migration 0158)', async () => {
+      expect(await profileOf(await seed())).toBe('default');
+    });
+
+    it.each(Object.keys(UPLOAD_FILE_MAX_BYTES_BY_PROFILE))('the check constraint accepts the contract profile %s', async (profile) => {
+      const id = await seed();
+      await handle.pool.query('update voc.voc_attachments set sha256 = $2, intake_profile = $3 where id = $1', [id, 'e'.repeat(64), profile]);
+      expect(await profileOf(id)).toBe(profile);
+    });
+
+    it('the check constraint refuses a data-file row without a hash', async () => {
+      const id = await seed();
+      await expect(handle.pool.query(
+        "update voc.voc_attachments set intake_profile = 'data-file' where id = $1", [id],
+      )).rejects.toMatchObject({ code: '23514', constraint: 'voc_attachments_data_file_sha256_check' });
+    });
+
+    it('the check constraint refuses an unknown profile', async () => {
+      const id = await seed();
+      await expect(handle.pool.query(
+        "update voc.voc_attachments set sha256 = $2, intake_profile = 'log-file' where id = $1", [id, 'f'.repeat(64)],
+      )).rejects.toMatchObject({ code: '23514', constraint: 'voc_attachments_intake_profile_check' });
+    });
+
+    it('lists the intake profile of each linked attachment', async () => {
+      const issueId = randomUUID();
+      const roundId = randomUUID();
+      const evidence = await dataFile();
+      const plain = await seed();
+      await link([evidence], { kind: 'validation_issue', issueId });
+      await link([plain], { kind: 'validation_round', roundId });
+      const list = (parentKind: 'validation_issue' | 'validation_round', parentId: string) =>
+        listAttachmentsByParent(handle.db, { workspaceId: WORKSPACE_ID, parentKind, parentId });
+      expect(await list('validation_issue', issueId)).toMatchObject([{ id: evidence, intakeProfile: 'data-file' }]);
+      expect(await list('validation_round', roundId)).toMatchObject([{ id: plain, intakeProfile: 'default' }]);
+    });
   });
 });

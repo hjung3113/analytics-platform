@@ -12,48 +12,8 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
-        "encoding": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "utf-8",
-                "cp949",
-                "utf-8-bom"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "encodingReplaced": {
           "type": "boolean"
-        },
-        "delimiter": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "comma",
-                "tab",
-                "none"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sheet": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "rows": {
           "maxItems": 500,
@@ -82,8 +42,17 @@
             "additionalProperties": false
           }
         },
-        "more": {
-          "type": "boolean"
+        "nextFrom": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "truncated": {
           "type": "object",
@@ -104,6 +73,25 @@
         "format": {
           "type": "string",
           "const": "text"
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf-8",
+            "cp949",
+            "utf-8-bom"
+          ]
+        },
+        "delimiter": {
+          "type": "string",
+          "enum": [
+            "comma",
+            "tab",
+            "none"
+          ]
+        },
+        "sheet": {
+          "type": "null"
         },
         "sheets": {
           "maxItems": 0,
@@ -126,14 +114,14 @@
       "required": [
         "attachmentId",
         "sha256",
-        "encoding",
         "encodingReplaced",
-        "delimiter",
-        "sheet",
         "rows",
-        "more",
+        "nextFrom",
         "truncated",
         "format",
+        "encoding",
+        "delimiter",
+        "sheet",
         "sheets"
       ],
       "additionalProperties": false
@@ -149,48 +137,8 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
-        "encoding": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "utf-8",
-                "cp949",
-                "utf-8-bom"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "encodingReplaced": {
           "type": "boolean"
-        },
-        "delimiter": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "comma",
-                "tab",
-                "none"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sheet": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "rows": {
           "maxItems": 500,
@@ -219,8 +167,17 @@
             "additionalProperties": false
           }
         },
-        "more": {
-          "type": "boolean"
+        "nextFrom": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "truncated": {
           "type": "object",
@@ -241,6 +198,16 @@
         "format": {
           "type": "string",
           "const": "sheet"
+        },
+        "encoding": {
+          "type": "null"
+        },
+        "delimiter": {
+          "type": "null"
+        },
+        "sheet": {
+          "type": "string",
+          "maxLength": 128
         },
         "sheets": {
           "maxItems": 64,
@@ -263,14 +230,14 @@
       "required": [
         "attachmentId",
         "sha256",
-        "encoding",
         "encodingReplaced",
-        "delimiter",
-        "sheet",
         "rows",
-        "more",
+        "nextFrom",
         "truncated",
         "format",
+        "encoding",
+        "delimiter",
+        "sheet",
         "sheets"
       ],
       "additionalProperties": false

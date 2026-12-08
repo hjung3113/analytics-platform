@@ -1,6 +1,6 @@
 # ADR-0140 — 범용 파일 올리기는 선택 포트 `PlatformAdapter.uploadFile`과 `POST /api/v1/platform/files`로 둔다
 
-- 상태: Decided (2026-11-11, lane sdk-upload, 되돌릴 수 있음). 이슈 [#1741](https://github.com/hjung3113/analytics-platform/issues/1741).
+- 상태: Decided (2026-11-11, lane sdk-upload, 되돌릴 수 있음). 이슈 [#1741](https://github.com/hjung3113/analytics-platform/issues/1741). 개정(2026-12-08, #3807): 결정 1·4와 나눠 올리기의 다시 여는 조건 — 아래 [개정](#개정-2026-12-08-3807) 절이 우선한다.
 - 결정자: 소유자 ("니추천대로", 2026-11-11, #1658의 질문에 대한 답: "범용 업로드 부품을 SDK에 추가한다"). 추천안과 대안은 아래 표.
 - 근거 규칙: [ADR-0052](0052-rich-content-stays-in-the-sdk.md)(도메인 없는 범용 부품은 소비자 수와 무관하게 SDK에 둔다), [ADR-0098](0098-adapter-preferences-people-notices-ports.md)(어댑터 포트를 추가하는 방식).
 
@@ -17,6 +17,16 @@
 5. **MIME.** `application/json`을 허용 목록에 더한다. 목록은 두 라우트가 같이 쓰므로 `POST /attachments`도 JSON을 받게 된다(받아들인다). 내려받기는 항상 `Content-Disposition: attachment`이고 서버는 모든 응답에 `X-Content-Type-Options: nosniff`를 보내므로 화면에서 실행되지 않는다. 라우트별 목록을 따로 두지 않는다 — 닫힌 집합 하나를 유지하는 쪽이 어긋날 곳이 적다.
 6. **소비 방법(lane-ev).** 올린 파일은 연결되지 않은 행이라 **올린 사용자만** 내려받을 수 있고 **24시간 뒤 지워진다**. 소비하는 쪽은 그 안에 서버에서 id로 읽어 가져오거나, 연결 단계로 부모에 붙인다. 이 결정은 연결 단계를 새로 만들지 않는다.
 
+## 개정 (2026-12-08, #3807)
+
+항목 상세의 파일 근거(#3807)가 큰 표·텍스트 파일을 올리면서 결정 1과 4를 아래처럼 바꾼다. 위 본문은 당시 기록으로 남긴다.
+
+- **결정 1 — 프로필.** 입력은 `{ file: Blob, name, idempotencyKey, profile? }`이고 `profile`은 `'default' | 'data-file'`(없으면 `default`)이다. `UploadedFile`은 `sha256?`를 더한다. `data-file` 성공 응답에는 저장한 바이트의 SHA-256(소문자 16진수 64자리)이 반드시 있다. 상한은 프로필별로 `UPLOAD_FILE_MAX_BYTES_BY_PROFILE`(기본 32 MiB, `data-file` 64 MiB)이 정하고 `UPLOAD_FILE_MAX_BYTES`는 기본 프로필의 값이다. 서버는 이 값을 `@ap/contract-schemas`에서 import하며 사본을 두지 않는다.
+- **프로필별 형식.** `default`는 지금처럼 닫힌 MIME 집합에서 선언한 `file.type`을 요구한다. `data-file`은 `.csv .tsv .txt .log .xlsx`(대소문자 무관)만 받고, 선언한 MIME이 비어 있어도 서버가 확장자와 내용으로 형식을 판정한다. 이름은 쓰임이 아니라 능력을 가리킨다(ADR-0052): 큰 표·텍스트 파일을 올리는 다음 메뉴도 같은 프로필을 그대로 쓴다.
+- **결정 4 — 프로필별 상한.** 기본 경로의 32 MiB 상한과 34m 엣지 허용은 그대로다. `data-file`은 별도의 정확한 경로 `POST /api/v1/platform/files/data-file`에서 스트리밍으로 받고, 운영 엣지는 그 경로에만 66m(64 MiB + multipart 오버헤드 + 한 바이트 초과 파일이 서버의 `too_large` 판정까지 닿을 여유)를 허용한다. 이 경로와 엣지 설정은 #3807의 다음 노드가 만든다.
+- **이슈 근거 연결.** `data-file` 업로드만 검증 이슈의 근거로 연결된다. 저장 단계가 프로필을 첨부 행(`intake_profile`)에 남기고, 연결 단계는 해시 유무가 아니라 그 값을 본다(첨부 모듈 ATT-10).
+- **다시 여는 조건 변경.** 나눠 올리기·이어 올리기는 64 MiB를 넘는 파일이 필요할 때 다시 연다.
+
 ## 대안과 이유
 
 | 안 | 결과 |
@@ -31,5 +41,5 @@
 
 - 연결 단계(올린 파일을 부모에 붙이기): 소비자가 24시간 안에 읽지 못할 때.
 - 목록·삭제 메서드: 소비자가 올린 파일을 화면에서 지워야 할 때.
-- 나눠 올리기·이어 올리기: 32 MiB를 넘는 파일이 필요할 때.
+- 나눠 올리기·이어 올리기: 64 MiB를 넘는 파일이 필요할 때(개정 2026-12-08, 처음에는 32 MiB).
 - 포트 하네스의 세션 없음 사례(적합성): 하네스에 세션 없는 행위자가 생길 때. 세션 없음 거절은 라우트 시험이 닫는다.

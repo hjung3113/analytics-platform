@@ -461,6 +461,9 @@ export const vocAttachments = vocSchema.table(
     // Their parent belongs to another module, which owns authorization. Unlinked uploads leave all IDs NULL.
     parentKind: text('parent_kind'),
     parentId: uuid('parent_id'),
+    // Migration 0158 (#3807): the upload profile whose intake stored the row. Only a `data-file` row passed that
+    // profile's type and content judgment, so only it may become validation issue evidence; never inferred from `sha256`.
+    intakeProfile: text('intake_profile').notNull().default('default'),
   },
   (t) => ({
     vocIdx: index('voc_attachments_voc_idx').on(t.vocId).where(sql`${t.vocId} IS NOT NULL`),
@@ -494,6 +497,11 @@ export const vocAttachments = vocSchema.table(
             and ${t.vocId} is null and ${t.commentId} is null)) is true`,
     ),
     sha256Check: check('voc_attachments_sha256_check', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+    intakeProfileCheck: check('voc_attachments_intake_profile_check', sql`${t.intakeProfile} in ('default','data-file')`),
+    dataFileHashCheck: check(
+      'voc_attachments_data_file_sha256_check',
+      sql`${t.intakeProfile} <> 'data-file' or ${t.sha256} is not null`,
+    ),
     parentIdx: index('voc_attachments_parent_idx')
       .on(t.parentKind, t.parentId)
       .where(sql`${t.parentId} IS NOT NULL`),

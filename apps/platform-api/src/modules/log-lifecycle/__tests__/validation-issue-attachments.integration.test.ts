@@ -1,4 +1,4 @@
-// #3807 b (ADR-0182): person-attached log evidence files of a validation issue. Attach links the caller's hashed uploads
+// #3807 b (ADR-0182): person-attached log evidence files of a validation issue. Attach links the caller's data-file uploads
 // under the issue comment right (`lifecycle.issue.contribute`) and writes one `attached` event per file; download is
 // judged by the issue's own read right and writes one body-free `attachment_read` audit row; the activity read shows the
 // attach events. Real `buildServer` over `menu-action` / `menu-query` / `GET /attachments/:id/download` against a real
@@ -110,12 +110,12 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
   }
   const download = (id: string, who: Person = viewer) => app.inject({ method: 'GET', url: `/attachments/${id}/download`, headers: cookie(who) });
 
-  /** An uploaded, still unlinked file of `by` with bytes in storage; `sha256: null` is an upload without a stored hash. */
-  async function upload(by: Person, sha256: string | null = H('c')): Promise<string> {
+  /** An uploaded, still unlinked, hashed file of `by` with bytes in storage, stored by the `intake` profile (only `data-file` may become issue evidence). */
+  async function upload(by: Person, intake: 'data-file' | 'default' = 'data-file'): Promise<string> {
     const id = randomUUID();
     const key = `${WORKSPACE}/${id}/${FILE_NAME}`;
     objects.set(key, Buffer.from(BYTES));
-    await sql('insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256) values ($1,$2,$3,$4,$5,$6,$7)', [id, FILE_NAME, BYTES.length, 'text/plain', key, by.id, sha256]);
+    await sql('insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, FILE_NAME, BYTES.length, 'text/plain', key, by.id, H('c'), intake]);
     attachments.push(id);
     return id;
   }
@@ -204,7 +204,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
   });
 
   describe('attach', () => {
-    it('links the caller’s hashed uploads and writes one attached event per file, audited by ids only', async () => {
+    it('links the caller’s data-file uploads and writes one attached event per file, audited by ids only', async () => {
       const issueId = await newIssue();
       const files = [await upload(writer), await upload(writer)];
       const reply = await attach(issueId, files);
@@ -252,7 +252,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
         expect((await attach(await newIssue(), [id])).answer?.outcome).toBe('ok');
         return id;
       }],
-      ['an upload without a stored hash', async () => upload(writer, null)],
+      ['a hashed upload from the default intake', async () => upload(writer, 'default')],
       ['an unknown id', async () => randomUUID()],
     ])('refuses %s and rolls the whole call back', async (_label, bad) => {
       const issueId = await newIssue();

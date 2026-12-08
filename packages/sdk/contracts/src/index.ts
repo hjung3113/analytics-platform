@@ -1,8 +1,8 @@
 export * from './adapter/action.js';
 export * from './adapter/adapter.js';
 export {
-  LOG_EVIDENCE_EXTENSIONS,
-  logEvidenceExtension,
+  DATA_FILE_EXTENSIONS,
+  dataFileExtension,
   PEOPLE_LOOKUP_MAX,
   PREFERENCE_KEY_PATTERN,
   PREFERENCE_KEYS_MAX,

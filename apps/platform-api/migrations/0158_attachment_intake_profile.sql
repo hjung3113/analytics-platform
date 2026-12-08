@@ -1,0 +1,3 @@
+ALTER TABLE "voc"."voc_attachments" ADD COLUMN "intake_profile" text DEFAULT 'default' NOT NULL;--> statement-breakpoint
+ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_intake_profile_check" CHECK ("voc"."voc_attachments"."intake_profile" in ('default','data-file'));--> statement-breakpoint
+ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_data_file_sha256_check" CHECK ("voc"."voc_attachments"."intake_profile" <> 'data-file' or "voc"."voc_attachments"."sha256" is not null);
