@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PEOPLE_LOOKUP_MAX } from '@ap/contracts';
-import { testAdapter } from '@ap/kernel/testing';
+import { testAdapter } from '../../testing';
 import { lookupPeopleNames } from '../lookupPeopleNames';
 
 const person = (userId: string, displayName: string) => ({ userId, displayName, affiliation: '' });
