@@ -187,3 +187,18 @@ it('keeps requester batch members separate with per-row withdrawal and answers o
   await waitFor(() => expect(screen.queryByLabelText('추가 정보')).not.toBeInTheDocument());
   expect(calls.find(call => call.url.endsWith('/submit-more-info'))?.body).toEqual({ note: '전체 요청의 답변입니다', expected_revisions: { [first.id]: 7, [second.id]: 8 } });
 });
+it('names the personal group create action and its dialog with the GLOSSARY verb «생성» (#3764 C-02)', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('declared-capabilities')) return json({ items: [] });
+    if (url.startsWith('/managed-systems')) return json({ items: [], total: 0 });
+    if (url === '/permission-groups') return json({ items: [group] });
+    if (url.startsWith('/me/permissions/check')) return json({ state: 'request_access', decision: { allow: true } });
+    if (url === '/permission-requests/mine?status=all') return json({ requests: [] });
+    throw new Error(`Unexpected ${url}`);
+  }));
+  mount(<PermissionRequestsScreen />);
+  fireEvent.click(await screen.findByRole('button', { name: '내 권한 그룹 생성' }));
+  expect(await screen.findByRole('dialog', { name: '내 권한 그룹 생성' })).toBeInTheDocument();
+  expect(screen.queryByText(/권한 그룹 만들기/)).toBeNull();
+});

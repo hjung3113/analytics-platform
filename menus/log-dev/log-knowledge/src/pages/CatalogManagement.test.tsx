@@ -72,6 +72,13 @@ const activeOnly = (...more: { id: string; op: 'in'; value: string[] }[]) => enc
 const slow = { timeout: 8000 };
 vi.setConfig({ testTimeout: 20000 });
 
+it('uses the small page action with a leading plus for model registration', async () => {
+  mount('');
+  const action = await screen.findByRole('button', { name: /^모델 (추가|등록)$/ }, slow);
+  expect.soft(action.classList.contains('h-8')).toBe(true);
+  expect.soft(action.firstElementChild?.matches('svg.lucide-plus.size-3\\.5[aria-hidden="true"]')).toBe(true);
+});
+
 describe('catalog management URL state', () => {
   it('a bare address opens 모델 with 상태 활성, and the filter goes to the server', async () => {
     mount('');

@@ -6,7 +6,7 @@ import type { MenuEntry } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { featureQueryClient } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
-import { createFeatureMenuHarness, expectHeadPrimaryAction, settleFetch } from '@ap/feature-bridge/testing';
+import { createFeatureMenuHarness, expectHeadPrimaryAction, LAZY_MOUNT_WAIT, settleFetch } from '@ap/feature-bridge/testing';
 import { manifests } from '../index';
 import { mountAt } from '../test-support';
 
@@ -132,4 +132,13 @@ it.each(['without', 'with'] as const)('keeps a cross-System creation selected %s
   expect(push.mock.calls.map(([, , url]) => url)).toEqual([window.location.pathname + window.location.search]);
   // The kernel records outgoing history metadata using the same source URL.
   expect(replace.mock.calls.every(([, , url]) => url === sourceUrl)).toBe(true);
+});
+
+it('uses the small button variant in the page head', async () => {
+  installFetch();
+  const { container } = mountAt(MILESTONES);
+  const name = /^(?:Milestone|마일스톤) 생성$/;
+  const action = await screen.findByRole('button', { name }, LAZY_MOUNT_WAIT);
+  expect(container.querySelector('header [data-feature-primary-action]')?.contains(action)).toBe(true);
+  expect(action.className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
 });
