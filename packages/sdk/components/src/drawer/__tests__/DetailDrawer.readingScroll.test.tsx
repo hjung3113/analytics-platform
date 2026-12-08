@@ -197,3 +197,21 @@ it.each(['wheel', 'keydown', 'pointerdown'])('stops following on a %s of the rea
   frames(3);
   expect(main().scrollTop).toBe(200);
 });
+
+it('keeps following through a main-thread stall: the activity that lands after it still gets the reader\'s place', () => {
+  // rAF by hand, so one frame can arrive 1.2 s after the previous one (a busy machine, or a slow activity read).
+  let queue: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { queue.push(callback); return queue.length; });
+  vi.stubGlobal('cancelAnimationFrame', () => { queue = []; });
+  const frame = (at: number) => act(() => { const run = queue; queue = []; for (const callback of run) callback(at); });
+  try {
+    const { rerender } = render(<Fixture regions={content()} />);
+    // The item is back while its activity still reads: room for 200 only.
+    readAgain(rerender, { reading: true, room: 200 });
+    expect(main().scrollTop).toBe(200);
+    frame(0);
+    layout({ main: 900 });
+    frame(1200);
+    expect(main().scrollTop).toBe(600);
+  } finally { vi.unstubAllGlobals(); }
+});

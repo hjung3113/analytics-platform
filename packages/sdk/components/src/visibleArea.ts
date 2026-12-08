@@ -162,14 +162,20 @@ export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElemen
 /** The presses that mean the user has taken over a scroll area: a scroll follow ends on any of them inside the area. */
 export const USER_SCROLL_INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 
-/** How long a follow keeps writing: a number of retry frames after the first write, or a time from the first frame. */
+/**
+ * How long a follow keeps writing: a number of retry frames after the first write, or a time counted frame by frame from the first frame.
+ * A frame counts for at most `MAX_FRAME_MS`, so a main-thread stall does not use up the window.
+ */
 export type FollowLimit = { frames: number } | { ms: number };
+
+/** The most one frame adds to a time window: a long gap between frames is a stall of the page, not time the reader spent watching. */
+const MAX_FRAME_MS = 50;
 
 /**
  * Puts `element` at `offset` and keeps it there while its content is still growing. The browser clamps `scrollTop` to the scroll room that
  * exists when it is written, so this writes now and again each frame until the offset holds, `until` has passed, the element has left the
  * document, or the user takes over: a wheel, touch, key or pointer press inside the element (seen in the capture phase, so a child that stops
- * the event still counts). `takeOverFrom: 'frame'` listens for that only from the first frame, so the press that started the follow (still
+ * the event still counts). Each frame writes before it checks the limit, so content that arrived during a stall still gets its write. `takeOverFrom: 'frame'` listens for that only from the first frame, so the press that started the follow (still
  * bubbling to the element) does not end it. `onEnd` runs once when the follow ends by itself, for any of those reasons; never after the
  * returned stop.
  */
@@ -180,7 +186,8 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   let done = false;
   let listening = false;
   let framesLeft = 'frames' in until ? until.frames : 0;
-  let started: number | null = null;
+  let elapsed = 0;
+  let previous: number | null = null;
   const stop = () => {
     done = true;
     if (frame) cancelAnimationFrame(frame);
@@ -196,13 +203,19 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
     listening = true;
     for (const type of USER_SCROLL_INPUT) element.addEventListener(type, end, { capture: true, passive: true });
   };
-  const over = (now: number) => ('frames' in until ? framesLeft-- <= 0 : now - (started ??= now) > until.ms);
+  const over = (now: number) => {
+    if ('frames' in until) return framesLeft-- <= 0;
+    elapsed += Math.min(now - (previous ?? now), MAX_FRAME_MS);
+    previous = now;
+    return elapsed > until.ms;
+  };
   const step = (now: number) => {
     frame = 0;
     if (!element.isConnected) return end();
     if (!listening) listen();
-    if (Math.abs(element.scrollTop - offset) <= 1 || over(now)) return end();
+    if (Math.abs(element.scrollTop - offset) <= 1) return end();
     element.scrollTop = offset;
+    if (over(now)) return end();
     frame = requestAnimationFrame(step);
   };
   element.scrollTop = offset;

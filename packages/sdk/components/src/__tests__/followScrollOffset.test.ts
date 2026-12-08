@@ -44,3 +44,65 @@ it('calls onEnd once when the follow ends by itself, and never after the caller 
   frames(80);
   expect(onStoppedEnd).not.toHaveBeenCalled();
 });
+
+/** rAF driven by hand: each `frame(at)` runs the callbacks queued so far with the timestamp `at`, as a browser does after a stall. */
+function handFrames() {
+  let queue: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { queue.push(callback); return queue.length; });
+  vi.stubGlobal('cancelAnimationFrame', () => { queue = []; });
+  return (at: number) => { const run = queue; queue = []; for (const callback of run) callback(at); };
+}
+
+it('a main-thread stall does not use up a time window: content that grew during the stall still gets its place', () => {
+  const frame = handFrames();
+  try {
+    const { element, grow } = clamped(200);
+    followScrollOffset(element, 600, { until: { ms: 1000 } });
+    expect(element.scrollTop).toBe(200);
+    frame(0);
+    frame(17);
+    // The thread stalls for 1.2 s; the content grows meanwhile. The first frame after the stall writes the place.
+    grow(900);
+    frame(1217);
+    expect(element.scrollTop).toBe(600);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('still ends a time window that only idles: steady frames with no growth stop following', () => {
+  const frame = handFrames();
+  try {
+    const { element, grow } = clamped(200);
+    followScrollOffset(element, 600, { until: { ms: 1000 } });
+    for (let at = 0; at <= 1200; at += 17) frame(at);
+    grow(900);
+    for (let at = 1217; at <= 1300; at += 17) frame(at);
+    expect(element.scrollTop).toBe(200);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('keeps the window open after a stall: content that grows on a later frame still gets its place', () => {
+  const frame = handFrames();
+  try {
+    const { element, grow } = clamped(200);
+    followScrollOffset(element, 600, { until: { ms: 1000 } });
+    frame(0);
+    frame(1200);
+    expect(element.scrollTop).toBe(200);
+    grow(900);
+    frame(1217);
+    expect(element.scrollTop).toBe(600);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('writes once more on the frame that ends the window, so content that grew just before the end gets its place', () => {
+  const frame = handFrames();
+  try {
+    const { element, grow } = clamped(200);
+    followScrollOffset(element, 600, { until: { ms: 1000 } });
+    for (let at = 0; at <= 986; at += 17) frame(at);
+    grow(900);
+    // 1003 ms counted: this frame ends the window, after its write.
+    frame(1003);
+    expect(element.scrollTop).toBe(600);
+  } finally { vi.unstubAllGlobals(); }
+});
