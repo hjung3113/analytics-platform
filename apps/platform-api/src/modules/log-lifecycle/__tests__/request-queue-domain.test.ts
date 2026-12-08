@@ -210,6 +210,7 @@ describe('parseResultBody', () => {
     ['the rule id', body({ results: [{ ruleId: SPLIT, result: 'PASS', required: true }] }), 'results.0.ruleId'],
     ['expected', body({}, { expected: SPLIT }), 'results.0.expected'],
     ['observed', body({}, { observed: SPLIT }), 'results.0.observed'],
+    ['an excerpt', body({}, evidence({ excerpt: SPLIT })), 'results.0.evidence.0.excerpt'],
   ])('refuses a secret in %s that only matches before control characters are dropped', (_label, input, path) => {
     const r = parseResultBody(input, REFS);
     expect(r.ok).toBe(false);
