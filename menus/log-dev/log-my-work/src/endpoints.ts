@@ -28,6 +28,8 @@ export type VfMyQueueRow = {
   waitingSince: string;
   waitingReason: VfWaitingReason;
   roundPendingCount: number;
+  /** The 사람 등록 항목 that carries the item's discussion (#3809 d), or `null` when unlinked or not visible to the viewer. */
+  validationIssueId: string | null;
 };
 
 export type VfMyQueueParams = {

@@ -62,6 +62,23 @@ for (const [name, input] of Object.entries(vfInputs)) actions[name] = defineActi
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission: name === 'itemDecide' ? ITEM_DECIDE : FOLLOWUP_REQUEST,
   requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: [vfReviewItems],
 });
+/**
+ * #3809 d: open a 사람 등록 항목 as the discussion of one VF item, by creating one in the request's Round or linking a
+ * visible one of the same project. The version is the item's link state: send `expectedVersion: VF_ITEM_UNLINKED`; an item
+ * that already has a link answers `conflict` whose version is the linked issue id (`VF_ITEM_HIDDEN_LINK` when it is not
+ * visible). A re-send with that version is `invalid` (`expectedVersion / already_linked`).
+ */
+export const VF_ITEM_UNLINKED = 'unlinked';
+/** The conflict version of a link whose issue the viewer cannot see: the id is never disclosed; re-read `vfReviewItems`. */
+export const VF_ITEM_HIDDEN_LINK = 'linked';
+const vfIssueInputs = {
+  vfItemCreateIssue: { input: ['requestId', 'itemId', 'title', 'body'], permission: ISSUE_CONTRIBUTE },
+  vfItemLinkIssue: { input: ['requestId', 'itemId', 'issueId'], permission: ISSUE_LINK },
+};
+for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({
+  id: `logLifecycle.${name}`, menuId: 'log-model-round', permission, requiresScope: false, inputKeys: keys(input),
+  concurrency: 'version', invalidates: [vfReviewItems],
+});
 export const endpointSpecs = Object.values(endpoints);
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';

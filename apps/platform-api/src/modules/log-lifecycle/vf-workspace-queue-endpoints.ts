@@ -14,6 +14,7 @@ import {
   readWorkspaceVfQueue,
   type WorkspaceVfDecisionRow, type WorkspaceVfItemClassification, type WorkspaceVfTip,
 } from './repositories/vf-review-read.js';
+import { visibleVfItemIssueLinks } from './repositories/vf-item-issue-links.js';
 import { VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
 import { createSealedCursor } from '../../lib/cursor/sealed-cursor.js';
 import { VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
@@ -149,10 +150,12 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     const lastApplies = pageRequestIds.length > 0
       ? await queue.lastApplies(pageRequestIds)
       : [];
+    // #3809 d: each row's discussion issue, only when the viewer can see it; one statement for both lists, none without links.
+    const linkOf = await visibleVfItemIssueLinks(tx, viewer, [...snapshot.confirmed, ...snapshot.reconfirm].flatMap(row => row.hasIssueLink ? [row.item] : []));
     const frozen = new Map(lastApplies.map(apply =>
       [apply.requestId, new Map(apply.frozenDecisions?.map(decision => [decision.itemId, decision]))]));
 
-    type DefectRow = ReturnType<typeof rowFields> & { reason: string; applyState: ReturnType<typeof deriveVfReviewItem>['applyState']; validationIssueId: null };
+    type DefectRow = ReturnType<typeof rowFields> & { reason: string; applyState: ReturnType<typeof deriveVfReviewItem>['applyState']; validationIssueId: string | null };
     type Summary = ReturnType<typeof decisionSummary>;
     const confirmed: TimedRow<DefectRow & { confirmation: Summary }>[] = [];
     for (const { item, decision, displayName } of snapshot.confirmed) {
@@ -166,7 +169,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
         time: decision.recordedAt.getTime(),
         row: {
           ...rowFields(tip, item), reason: decision.reason, applyState: derived.applyState,
-          validationIssueId: null, confirmation: decisionSummary(decision, displayName),
+          validationIssueId: linkOf(item), confirmation: decisionSummary(decision, displayName),
         },
       });
     }
@@ -183,7 +186,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
         time: decision.recordedAt.getTime(),
         row: {
           ...rowFields(tip, item), reason: decision.reason, applyState: derived.applyState,
-          validationIssueId: null, previousDecision: decisionSummary(reconfirm.decision, displayName),
+          validationIssueId: linkOf(item), previousDecision: decisionSummary(reconfirm.decision, displayName),
           roundClosed: reconfirm.roundClosed,
         },
       });
@@ -231,6 +234,8 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
       roundCounts.set(tip.roundId, (roundCounts.get(tip.roundId) ?? 0) + pendingCount);
     }
 
+    // #3809 d: each row's discussion issue, only when the viewer can see it; one statement for the page, none without links.
+    const linkOf = await visibleVfItemIssueLinks(tx, viewer, pageEntries.flatMap(row => row.hasIssueLink ? [row.item] : []));
     const rows = [];
     for (const { item, waitingSince, decision } of pageEntries) {
       const tip = tips.get(item.requestId);
@@ -246,6 +251,7 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
           waitingSince: waitingSince.toISOString(),
           waitingReason,
           roundPendingCount: roundCounts.get(tip.roundId),
+          validationIssueId: linkOf(item),
         },
       });
     }

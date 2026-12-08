@@ -272,6 +272,7 @@ const EXPECTED_GRANTS: Record<string, readonly DmlPrivilege[]> = {
   'log_lifecycle.validation_issue_counter': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue_number': ['SELECT', 'INSERT'],
   'log_lifecycle.validation_issue_attachment_event': ['SELECT', 'INSERT'],
+  'log_lifecycle.vf_item_issue_link': ['SELECT', 'INSERT'],
 
   'log_lifecycle.rule_result_excerpt': ['SELECT', 'INSERT'],
   'log_lifecycle.queue_settings': ['SELECT', 'INSERT'],
@@ -575,6 +576,7 @@ describe.skipIf(!runIntegration)('FO ADR-0008 role grants — product tables (Sl
     ['validation_issue_counter', ['last_issue_no']],
     ['validation_issue_number', []],
     ['validation_issue_attachment_event', []],
+    ['vf_item_issue_link', []],
 
     ['gate_decision', []],
     ['queue_settings', ['run_window', 'lease_seconds', 'immediate_limit', 'excerpt_retention_days', 'opinion_scale', 'updated_at', 'updated_by']],

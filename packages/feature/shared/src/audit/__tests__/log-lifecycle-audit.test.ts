@@ -69,6 +69,7 @@ describe('human validation issue audit details', () => {
     ['lifecycle.round.commented', { commentId: ID, correctsCommentId: ID }],
     ['lifecycle.validation_issue.field_corrected', { eventId: ID, field: 'body', correctsEventId: null }],
     ['lifecycle.validation_issue.state_changed', { transitionId: ID, seq: 2, fromState: 'investigating', toState: 'waived' }],
+    ['lifecycle.validation_issue.vf_item_linked', { requestId: ID, itemId: 'item-1' }],
   ] as const)('%s allows only ids/enums/counts', (type, detail) => {
     const schema = AUDIT_EVENT_DETAIL_SCHEMAS[type];
     expect(schema.safeParse(detail).success).toBe(true);

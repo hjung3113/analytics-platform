@@ -64,6 +64,11 @@ describe('logMyWorkMock vfMyQueue', () => {
     expect(newest.rows.map(row => row.itemId)).toEqual(['VF-004', 'VF-002', 'VF-005']);
   });
 
+  it('answers every seeded row without a discussion issue (#3809 d)', () => {
+    const { rows } = readVfMyQueue({}, 'engineer');
+    expect(rows.map(row => [row.itemId, row.validationIssueId])).toEqual([['VF-002', null], ['VF-005', null], ['VF-004', null]]);
+  });
+
   it('returns the empty shape when no waiting rows exist', () => {
     expect(readVfMyQueue({}, 'engineer', [])).toEqual({ rows: [], nextCursor: null, total: 0 });
   });

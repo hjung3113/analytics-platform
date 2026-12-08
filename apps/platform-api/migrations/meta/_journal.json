@@ -1100,6 +1100,13 @@
       "when": 1796698629393,
       "tag": "0156_validation_issue_attachment_event",
       "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "7",
+      "when": 1796702846898,
+      "tag": "0157_vf_item_issue_link",
+      "breakpoints": true
     }
   ]
 }

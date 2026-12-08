@@ -6,7 +6,7 @@ import { ISSUE_ACTIONS, ISSUE_READS, handleIssueAction, readIssues, resetIssues,
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { readHierarchy, validateHierarchy } from './hierarchy';
-import { handleVfCommand, isVfCommand, readVfReview, resetVfReview, validateVfRead } from './vf-review/model';
+import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
 export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); }
@@ -129,10 +129,11 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = Object.entries(endpo
   return idKey && (typeof params[idKey] !== 'string' || !isUuid(params[idKey] as string)) ? `${idKey} must be UUID` : null;
 }, handle: ({ params, actor }) => read(name, params, actor) }));
 export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(actions).map(([name, spec]) => defineMockAction(spec, {
-  version: ({ input }) => name === 'gateDecide' ? findProject(roundOf(input.roundId)?.projectId)?.version ?? null : name === 'requestCancel' ? requestOf(input.id)?.version ?? null : name === 'roundClose' ? roundOf(input.id)?.version ?? null : findProject(input.id)?.version ?? null,
-  validate: input => ISSUE_ACTIONS.has(name) ? validateIssueAction(name, input) : ['projectSetStage', 'projectReopen', 'requestCancel', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [],
+  version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : name === 'gateDecide' ? findProject(roundOf(input.roundId)?.projectId)?.version ?? null : name === 'requestCancel' ? requestOf(input.id)?.version ?? null : name === 'roundClose' ? roundOf(input.id)?.version ?? null : findProject(input.id)?.version ?? null,
+  validate: input => isVfIssueCommand(name) ? validateVfIssueCommand(name, input) : ISSUE_ACTIONS.has(name) ? validateIssueAction(name, input) : ['projectSetStage', 'projectReopen', 'requestCancel', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [],
   handle: ({ input, actor, idempotencyKey }) => {
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);
+    if (isVfIssueCommand(name)) return handleVfIssueCommand(name, input, actor);
     if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules]);
     if (name === 'projectCreate') {
       const model = models.find(m => m.id === input.modelId); if (!model || (model.project && !['completed','cancelled'].includes(model.project.stage))) throw new MockActionInvalid([field('modelId', model ? 'open_project_exists' : 'not_found')]);

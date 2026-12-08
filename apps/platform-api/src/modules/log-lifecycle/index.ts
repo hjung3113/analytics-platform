@@ -3,6 +3,7 @@ import { vfWorkspaceQueueEndpoints } from './vf-workspace-queue-endpoints.js';
 import { vfItemDecisionAction, VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
 import { vfFollowupActions, VF_FOLLOWUP_REQUEST_PERMISSION } from './vf-followup-actions.js';
 import { validationIssueActions, VALIDATION_ISSUE_PERMISSIONS } from './validation-issue-actions.js';
+import { vfItemIssueActions } from './vf-item-issue-actions.js';
 import { withLifecycleReplayAccess } from './replay-access.js';
 import type { MenuDispatchContribution } from '../menu-dispatch/types.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -20,6 +21,7 @@ export function logLifecycleContribution(deps: LogLifecycleDeps): MenuDispatchCo
       ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),
       ...validationIssueActions(deps),
       vfItemDecisionAction(deps),
+      ...vfItemIssueActions(deps),
       ...vfFollowupActions(deps),
     ],
     permissions: [

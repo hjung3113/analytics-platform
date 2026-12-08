@@ -95,8 +95,10 @@ const evidence = z.array(z.object({ fileRef: z.string(), line: z.number(), fileS
     }
     return parsed.value.map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256 }));
   });
+/** The title and body rules of a new issue; `vfItemCreateIssue` (#3809 d) judges its own text with the same rules. */
+export const ISSUE_CREATE_TEXT = { title: prose(L.title, true, true), body: prose(L.body, true) };
 const schemas = {
-  create: z.object({ projectId: id, firstRoundId: id, title: prose(L.title, true, true), body: prose(L.body, true), expected: optionalBody, actual: optionalBody, repro: optionalBody }).strict(),
+  create: z.object({ projectId: id, firstRoundId: id, ...ISSUE_CREATE_TEXT, expected: optionalBody, actual: optionalBody, repro: optionalBody }).strict(),
   linkOccurrence: z.object({ issueId: id, roundId: id, attemptId: id.nullish().transform(v => v ?? null), ruleResultId: id.nullish().transform(v => v ?? null) }).strict()
     .refine(v => !v.ruleResultId || !!v.attemptId, { path: ['attemptId'], message: 'required' }),
   linkEvidence: z.object({ occurrenceId: id, refs: evidence }).strict(),

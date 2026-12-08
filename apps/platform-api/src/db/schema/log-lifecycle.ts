@@ -1090,3 +1090,28 @@ export const vfItemDecisionCurrent = logLifecycleSchema.table('vf_item_decision_
     ],
   }).onDelete('restrict'),
 }));
+
+// #3809 d: the 사람 등록 항목 (validation issue) that carries the discussion of one VF item. One link per item of a request,
+// stable across verdict revisions because `item_id` is stable within a request; insert-only (no unlink, no relink).
+// `item_id` takes the worker identifier grammar of `vfItemIdField` (vf_review_item has no SQL check of its own).
+export const vfItemIssueLinks = logLifecycleSchema.table('vf_item_issue_link', {
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
+  requestId: uuid('request_id').notNull(),
+  itemId: text('item_id').notNull(),
+  issueId: uuid('issue_id').notNull(),
+  linkerActorId: uuid('linker_actor_id').notNull().references(() => actors.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ name: 'vf_item_issue_link_pk', columns: [t.workspaceId, t.requestId, t.itemId] }),
+  requestFk: foreignKey({
+    name: 'vf_item_issue_link_request_fk',
+    columns: [t.workspaceId, t.requestId],
+    foreignColumns: [executionRequests.workspaceId, executionRequests.id],
+  }).onDelete('restrict'),
+  issueFk: foreignKey({
+    name: 'vf_item_issue_link_issue_fk',
+    columns: [t.workspaceId, t.issueId],
+    foreignColumns: [validationIssues.workspaceId, validationIssues.id],
+  }).onDelete('restrict'),
+  itemIdCheck: check('vf_item_issue_link_item_id_check', sql`char_length(${t.itemId}) between 1 and 200 and ${t.itemId} ~ '^[A-Za-z0-9][A-Za-z0-9._:-]*$'`),
+}));
