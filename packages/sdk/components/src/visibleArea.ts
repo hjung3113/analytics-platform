@@ -128,20 +128,18 @@ function nearestRevealDelta(rect: Pick<DOMRect, 'top' | 'bottom'>, band: { top: 
 }
 
 /**
- * The offset to write to `container` instead of `offset` so that `focused` is not entirely hidden: `offset` itself when it leaves some of
- * `focused` in view, else the nearest offset that shows it (the `revealFocused` calculation, applied to the offset about to be written).
- * `offset` when `focused` has no layout box.
+ * The scroll change that shows `focused` when the place just written to `container` leaves it entirely hidden (the `revealFocused`
+ * calculation); 0 when some of it shows or it has no layout box. Read after the write, so it measures where the browser put the place,
+ * clamped to the room the content has, not where the offset asked for.
  */
-function offsetKeepingInView(container: HTMLElement, offset: number, focused: HTMLElement): number {
+function hiddenFocusDelta(container: HTMLElement, focused: HTMLElement): number {
   const rect = focused.getBoundingClientRect();
-  if (rect.height === 0 && rect.width === 0) return offset;
+  if (rect.height === 0 && rect.width === 0) return 0;
   const page = focused.closest<HTMLElement>('[data-platform-page]');
   const chrome = page && scrollContainerOf(page) === container && !stickyChromeOf(page).some(row => row.contains(focused)) ? stickyChromeHeight(page) : 0;
   const band = visibleBand(container, chrome);
-  const shift = offset - container.scrollTop;
-  const at = { top: rect.top - shift, bottom: rect.bottom - shift };
-  if (at.bottom > band.top && at.top < band.bottom) return offset;
-  return offset + nearestRevealDelta(at, band);
+  if (rect.bottom > band.top && rect.top < band.bottom) return 0;
+  return nearestRevealDelta(rect, band);
 }
 
 /** Reveals a focused element vertically and within horizontal scrollers, starting with the nearest containers. Reads layout. */
@@ -221,8 +219,9 @@ export type FollowEnd = { reached: boolean; waitedOut: boolean; gaveWay: boolean
  * still writes, so content that arrived during a stall gets its write. While `waitWhile` says content is still arriving, frames keep writing
  * but do not count toward the limit, until `MAX_WAIT_MS` after the start (the first frame after that deadline ends the wait, also after a
  * stall). `takeOverFrom: 'frame'` listens for user input only from the first frame, so the press that started the follow (still bubbling
- * to the element) does not end it. `keepInView` names the element that has focus in this scroll area: when writing the offset would hide
- * it entirely, the follow writes the nearest offset that shows it instead and ends there. `onEnd` runs once when the follow ends by
+ * to the element) does not end it. `keepInView` names the element that has focus in this scroll area: when the place as written (clamped by
+ * the browser to the room there is) hides it entirely, the follow moves to the nearest offset that shows it and ends there; while it shows,
+ * the follow goes on as the room grows. `onEnd` runs once when the follow ends by
  * itself, for any of those reasons; never after the returned stop.
  */
 export function followScrollOffset(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', waitWhile, keepInView, onEnd }: {
@@ -265,28 +264,29 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
     elapsed += frameMs;
     return elapsed > until.ms;
   };
-  /** The offset to write now: `offset`, or the nearest one that keeps the focused element in view. */
-  const target = () => {
+  /** Writes the offset; when the place the browser lands on hides the focused element entirely, moves to show it. True when it did. */
+  const write = () => {
+    element.scrollTop = offset;
     const focused = keepInView?.();
-    return focused ? offsetKeepingInView(element, offset, focused) : offset;
+    const delta = focused ? hiddenFocusDelta(element, focused) : 0;
+    if (delta !== 0) element.scrollTop += delta;
+    return delta !== 0;
   };
   const step = (now: number) => {
     frame = 0;
     if (!element.isConnected) return end();
     if (!listening) listen();
-    const next = target();
-    if (next !== offset) {
-      // The focus needs the place to give way: show it, and leave the area there.
-      element.scrollTop = next;
+    // Measured also once the place holds: the content may have moved focus after the last write.
+    if (write()) {
+      // The focus needs the place to give way: it shows now, and the area stays there.
       gaveWay = true;
       return end();
     }
     if (Math.abs(element.scrollTop - offset) <= 1) return end();
-    element.scrollTop = offset;
     if (over(now)) return end();
     frame = requestAnimationFrame(step);
   };
-  element.scrollTop = target();
+  write();
   if (takeOverFrom === 'start') listen();
   frame = requestAnimationFrame(step);
   return stop;

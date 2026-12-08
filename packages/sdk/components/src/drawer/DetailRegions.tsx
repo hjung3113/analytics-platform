@@ -190,8 +190,8 @@ function useLoadingParts(): LoadingParts {
  * new content has, and written again each frame while content is still growing: while a part still loads (`useDetailPartLoading`), then
  * for up to `FOLLOW_MS`. An area stops following on user input in it. Focus that the content moves itself (a control that returns focus
  * after its own write) does not stop it: that is the content answering, not the reader moving away, and the place returns the reader to
- * where the control was. But a place that would hide the focused element of that area entirely gives way: the area goes to the nearest
- * offset that shows it and stops there. At two columns a focus in the properties column is kept in view there, and the main scroll goes on.
+ * where the control was. But a place that, as the browser lands it (clamped to the room there is), hides the focused element of that area
+ * entirely gives way: the area goes to the nearest offset that shows it and stops there. While the focus shows, the follow goes on. At two columns a focus in the properties column is kept in view there, and the main scroll goes on.
  */
 function ReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: {
   /** The element whose grids hold the regions: the drawer's scroll root, or the page form's container. */

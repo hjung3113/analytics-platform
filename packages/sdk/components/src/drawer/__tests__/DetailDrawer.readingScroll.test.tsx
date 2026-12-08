@@ -299,6 +299,31 @@ it.each([
   expect(main().scrollTop).toBe(100);
 });
 
+it('keeps following while the focused control shows at the clamped place, and gives way only where the written place hides it', () => {
+  const { rerender } = render(<Fixture regions={withActivity(false)} />);
+  layout({ main: 900 });
+  scroll(main(), 600);
+  rerender(<Fixture regions={standIn(true)} />);
+  layout({ main: 0 });
+  scroll(main());
+  // The item has answered, the activity still loads: the room is 200, so the browser clamps the place (600) to 200.
+  layout({ main: 200 });
+  rerender(<Fixture regions={withActivity(true)} />);
+  const control = screen.getByRole('button', { name: '상태 변경' });
+  // At 250 in the content: at the clamped 200 it shows at 50–80, so the follow must go on (a prediction at 600 would hide it).
+  stubLayout(control, { area: main, y: 250 });
+  act(() => { control.focus(); });
+  frames(3);
+  expect(main().scrollTop).toBe(200);
+  expect(shown(control, main())).toBe(true);
+  // The activity answers: the place 600 would now hide the control, so the follow gives way at the nearest offset that shows it.
+  layout({ main: 900 });
+  rerender(<Fixture regions={withActivity(false)} />);
+  frames(2);
+  expect(main().scrollTop).toBe(250);
+  expect(shown(control, main())).toBe(true);
+});
+
 it('leaves the place as it is when the focused control stays partly in view there', () => {
   const { rerender } = render(<Fixture regions={withActivity(false)} />);
   layout({ main: 900 });
