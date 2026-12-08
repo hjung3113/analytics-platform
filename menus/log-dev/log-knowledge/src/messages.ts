@@ -779,7 +779,7 @@ export const itemMessages = {
   removeEvidence: (index: number): Text => ({ ko: `근거 ${index} 빼기`, en: `Remove evidence ${index}` }),
   relationNumber: (index: number): Text => ({ ko: `관계 ${index}`, en: `Relation ${index}` }),
   relationConnector: (order: 'before' | 'after'): Text => ({ ko: '가 ', en: ` happens ${order} ` }),
-  relationTargetSuffix: { ko: '보다', en: '' },
+  relationTarget: (target: string): Text => ({ ko: `${target}보다`, en: target }),
   relationOrderSuffix: (order: 'before' | 'after'): Text => ({ ko: order === 'before' ? ' 먼저 일어남' : ' 나중에 일어남', en: '' }),
   selectedTargets: (count: number): Text => ({ ko: `선택한 대상 ${count}`, en: `${count} selected ${count === 1 ? 'subject' : 'subjects'}` }),
   targetMatches: (count: number): Text => ({ ko: `검색 결과 ${count}개`, en: `${count} ${count === 1 ? 'match' : 'matches'}` }),
