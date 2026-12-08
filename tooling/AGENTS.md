@@ -5,6 +5,7 @@ Configuration packages shared by workspace packages. Hold no runtime code.
 ## Invariants
 
 - **MSP-01** · `tooling/menu-spec/menu-spec-status.mjs` · Interpret a list-wide `확인:` source only under `### 기본값` in sections 2 and 3. Report it as a format error at its path and line everywhere else · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
+- **MSP-02** · `tooling/menu-spec/menu-spec-status.mjs` · While stage P has open shortages, the summary line names the lowest `복귀 단계` among them, so a resumed session returns there · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
 
 ## Rules
 
