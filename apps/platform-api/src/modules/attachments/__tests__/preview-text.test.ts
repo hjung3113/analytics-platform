@@ -179,6 +179,38 @@ describe('source row numbers', () => {
     expect(rowsOf(comma)).toEqual([[1, 'a', '1'], [2, 'b', '2'], [3, 'c', '3'], [4, ''], [5, 'd', '4']]);
     expect(rowsOf(none)).toEqual([[1, 'a,1'], [2, 'b,2'], [3, 'c,3'], [4, ''], [5, 'd,4']]);
   });
+
+  // Fix round 1 (C1): csv-parse's `info.lines` counts a `\r\n` inside quotes as two lines.
+  describe('line breaks inside quotes', () => {
+    const text = 'id,note\r\n1,"x\r\ny"\r\n2,"p\rq\nr"\r\n3,z\r\n4,w';
+    // Cuts inside the first quoted \r\n and between the \r and \n that end its record.
+    const cuts = [text.indexOf('\r\ny"') + 1, text.indexOf('"\r\n2') + 2];
+    const comma = [[1, 'id', 'note'], [2, '1', 'x\r\ny'], [4, '2', 'p\rq\nr'], [7, '3', 'z'], [8, '4', 'w']];
+    const none = [[1, 'id,note'], [2, '1,"x'], [3, 'y"'], [4, '2,"p'], [5, 'q'], [6, 'r"'], [7, '3,z'], [8, '4,w']];
+
+    it.each([
+      ['comma', comma],
+      ['none', none],
+    ] as const)('counts each break inside or outside quotes as one physical line (%s), in every window', async (delimiter, expected) => {
+      for (const limit of [500, 1, 2, 3]) {
+        const walked: unknown[] = [];
+        let from: number | null = 1;
+        while (from !== null) {
+          const window: TextPreviewWindow = await preview(chunked(Buffer.from(text), cuts), { window: { from, limit, delimiter } });
+          walked.push(...rowsOf(window));
+          from = window.nextFrom;
+        }
+        expect(walked, `limit ${limit}`).toEqual(expected);
+      }
+    });
+
+    it('gives the rows after a quoted break the same number with and without a delimiter', async () => {
+      const comma = await preview(chunked(Buffer.from(text), cuts), { window: { from: 7, limit: 500 } });
+      const none = await preview(chunked(Buffer.from(text), cuts), { window: { from: 7, limit: 500, delimiter: 'none' } });
+      expect(comma.rows.map(row => row.row)).toEqual(none.rows.map(row => row.row));
+      expect(rowsOf(comma)).toEqual([[7, '3', 'z'], [8, '4', 'w']]);
+    });
+  });
 });
 
 describe('delimiter', () => {
@@ -251,6 +283,45 @@ describe('caps', () => {
     const longer = { ...atCap, rows: [{ row: 1, cells: ['x'.repeat(PREVIEW_TEXT_MAX_CELL_CHARS + 1)] }] };
     expect(attachmentPreviewSchema.safeParse(wider).success).toBe(false);
     expect(attachmentPreviewSchema.safeParse(longer).success).toBe(false);
+  });
+});
+
+// Fix round 1 (C3): a full window stands whatever follows it, and learning where the next record starts reads little.
+describe('the record after a full window', () => {
+  /** `head`, then `tailBytes` of `x` in 64 KiB chunks, never closed; counts what the reader pulled. */
+  function openTail(head: string, tailBytes: number) {
+    const counter = { bytes: 0 };
+    const filler = Buffer.alloc(SOURCE_CHUNK_BYTES, 'x');
+    async function* chunks() {
+      counter.bytes += head.length;
+      yield Buffer.from(head);
+      for (let sent = 0; sent < tailBytes; sent += filler.length) {
+        counter.bytes += filler.length;
+        yield filler;
+      }
+    }
+    return { source: Readable.from(chunks()), counter };
+  }
+
+  it('keeps the window and points nextFrom at a record that never closes its quote; that window refuses', async () => {
+    const bytes = Buffer.from('a,1\nb,2\nc,"open\nmore\n');
+    const window = await preview(chunked(bytes, [12]), { window: { from: 1, limit: 2 } });
+    expect(rowsOf(window)).toEqual([[1, 'a', '1'], [2, 'b', '2']]);
+    expect(window.nextFrom).toBe(3);
+    expect(await previewText({ source: chunked(bytes), extension: '.csv', window: { from: 3, limit: 2 } }))
+      .toEqual({ ok: false, code: 'preview.unsupported' });
+  });
+
+  it.each([
+    ['an open quote', '.csv', 'a,1\nb,2\nc,"'],
+    ['an unquoted field', '.csv', 'a,1\nb,2\nc,'],
+    ['a line without a break', '.txt', 'a,1\nb,2\nc,'],
+  ] as const)('learns where the next record starts without reading the rest of %s (8 MiB, no end)', async (_label, extension, head) => {
+    const { source, counter } = openTail(head, 8 * MiB);
+    const window = await preview(source, { extension, window: { from: 1, limit: 2 } });
+    expect(window.rows.map(row => row.row)).toEqual([1, 2]);
+    expect(window.nextFrom).toBe(3);
+    expect(counter.bytes).toBeLessThanOrEqual(MiB);
   });
 });
 

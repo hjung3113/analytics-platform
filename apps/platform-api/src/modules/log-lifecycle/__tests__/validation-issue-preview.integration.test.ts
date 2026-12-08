@@ -1,7 +1,7 @@
 // #3807 c1: the `issueAttachmentPreview` menu read of a validation issue's file. A file is previewed only as a file of
-// that issue (linked, not deleted, same workspace); the issue's read right judges it exactly as download does; every
-// preview first writes one body-free `attachment_read` row (ids, `via: preview`, the requested window) and no byte is
-// read without it. Real `buildServer` over `menu-query` against a real Postgres (throwaway DB only; app as platform_app,
+// that issue (linked, not deleted, same workspace); the issue's read right judges it as download does, a hidden issue
+// reading as a missing one (LLC-14); every preview first writes one body-free `attachment_read` row (ids,
+// `via: preview`, the requested window) and no byte is read without it. Real `buildServer` over `menu-query` against a real Postgres (throwaway DB only; app as platform_app,
 // fixtures as platform_migrate), bytes in the shared memory storage. Uploads are seeded rows: intake has its own suites.
 
 import { randomUUID } from 'node:crypto';
@@ -199,6 +199,17 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
       return linked;
     }],
     ['a file of an unknown issue', async () => ({ issueId: randomUUID(), fileId: (await issueWithFile()).fileId })],
+    // Fix round 1 (C5, ATT-05): the storage-key prefix is the workspace gate; the row is linked to a visible issue.
+    ['a file whose storage key belongs to another workspace', async () => {
+      const issueId = await seedIssue(visible);
+      const fileId = randomUUID();
+      const key = `${randomUUID()}/${fileId}/evidence.csv`;
+      await storage.put({ key, bytes: Buffer.from(CSV), mimeType: 'text/csv' });
+      await sql("insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,'evidence.csv',$2,'text/csv',$3,$4,$5,'data-file')", [fileId, CSV.length, key, writer.id, H('c')]);
+      attachments.push(fileId);
+      await attach(issueId, fileId);
+      return { issueId, fileId };
+    }],
   ])('answers not-found for %s, reads no byte and writes no audit', async (_label, target) => {
     const { issueId, fileId } = await target();
     expect(await preview(window(issueId, fileId))).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
@@ -206,9 +217,11 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     expect(await readAudits(fileId)).toEqual([]);
   });
 
-  it('refuses an actor who may not read the issue exactly as download does, before any byte or audit', async () => {
+  // Fix round 1 (C2): a hidden issue is a missing one (LLC-14), so its file answers like an unknown id. Download keeps
+  // its own 403 for the same file.
+  it('answers a file of an issue the actor may not read like an unknown id, before any byte or audit', async () => {
     const { issueId, fileId } = await issueWithFile(hidden);
-    expect(await preview(window(issueId, fileId))).toMatchObject({ outcome: 'forbidden', data: null });
+    expect(await preview(window(issueId, fileId))).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
     expect((await download(fileId)).statusCode).toBe(403);
     expect(storageReads).toEqual([]);
     expect(await readAudits(fileId)).toEqual([]);

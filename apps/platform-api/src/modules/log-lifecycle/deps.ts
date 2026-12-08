@@ -14,9 +14,10 @@ export interface LogLifecycleDeps {
   entityLinks: Pick<EntityLinksService, 'createNoManagedSystemLink'>;
   /** The rule catalog lookup behind the attempt RuleSet link of `requestDetail` (the log-rules `RuleCoveragePort`, injected by the assembly; #1496). */
   ruleCoverage: RuleSetLookup;
-  /**
-   * The Attachments preview behind `issueAttachmentPreview` (#3807 c1), injected by the assembly. Absent (a contribution
-   * built for a unit test) = that endpoint is not registered.
-   */
-  attachmentPreview?: Pick<AttachmentsService, 'previewAttachment'>;
+}
+
+/** What the assembly hands `logLifecycleContribution`: the module's deps plus the ports only one of its menu reads calls. */
+export interface LogLifecycleContributionDeps extends LogLifecycleDeps {
+  /** The Attachments preview behind `issueAttachmentPreview` (#3807 c1). */
+  attachmentPreview: Pick<AttachmentsService, 'previewAttachment'>;
 }

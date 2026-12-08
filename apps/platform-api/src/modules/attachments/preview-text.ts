@@ -10,7 +10,8 @@
 // every window: `from` skips the records that start before it and never renumbers. `nextFrom` is the first line of the
 // record after the window, null at the end of the file. Reading stops as soon as that record has been seen.
 
-import { Readable, pipeline } from 'node:stream';
+import { Readable } from 'node:stream';
+import { pipeline as pipelineAsync } from 'node:stream/promises';
 
 import type { AttachmentPreview, AttachmentPreviewRequest } from '@ap/contract-schemas';
 import type { DATA_FILE_EXTENSIONS } from '@ap/contract-schemas/data-file-policy';
@@ -35,6 +36,12 @@ export const PREVIEW_TEXT_MAX_RECORD_BYTES = 4 * 1024 * 1024;
  * that reaches it ends early with `nextFrom` at the next record, so the reader pages on instead of losing rows.
  */
 export const PREVIEW_TEXT_WINDOW_MAX_CHARS = 2_000_000;
+
+/**
+ * Characters read past a full window to learn where the next record starts (64 Ki). A next record that is still open
+ * after them (a long field, a quote that never closes) needs no more: it exists, and `nextFrom` is its first line.
+ */
+export const PREVIEW_TEXT_LOOKAHEAD_CHARS = 65_536;
 
 type TextPreview = Extract<AttachmentPreview, { format: 'text' }>;
 /** The text arm of the preview without the file's identity, which the caller adds (`attachmentId`, `sha256`). */
@@ -80,8 +87,9 @@ const SEPARATOR: Record<Exclude<PreviewDelimiter, 'none'>, string> = { comma: ',
  * not change the preview.
  */
 const CSV_OPTIONS = {
-  // Each record comes with `info.lines`, the line it ends on; its first line is the previous record's end + 1.
-  info: true,
+  // Each record comes with its source text (`raw`), whose line breaks number the next record (`countLineBreaks`).
+  // Not `info.lines`: it counts a `\r\n` inside quotes as two lines.
+  raw: true,
   // Records are arrays: the header is row 1 like any other row, never column names.
   columns: false,
   // Rows may differ in width (logs, ragged exports) without an error.
@@ -106,6 +114,23 @@ interface SourceRecord {
   cells: string[];
   replaced: boolean;
 }
+/**
+ * Physical line breaks in a record's source text: `\r\n`, `\n` and `\r` count one each, inside quotes or not (the
+ * same breaks `CSV_OPTIONS.record_delimiter` and `lineRecords` split on). A record's `raw` ends with its terminator,
+ * of which a `\r\n` keeps only the `\r`: still one.
+ */
+function countLineBreaks(text: string): number {
+  let breaks = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\n') breaks += 1;
+    else if (ch === '\r') {
+      breaks += 1;
+      if (text[i + 1] === '\n') i += 1;
+    }
+  }
+  return breaks;
+}
 const hasReplacement = (text: string) => text.includes(REPLACEMENT_CHARACTER);
 
 /** Reads one window of a text data file, or answers why it cannot. Never reads more of the source than the window needs. */
@@ -122,9 +147,10 @@ export async function previewText(input: TextPreviewInput): Promise<TextPreviewO
     signal?.throwIfAborted();
     const text = await openText(source, input.window.encoding);
     const delimiter = input.window.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[input.extension];
-    const records = delimiter === 'none' ? lineRecords(text.chunks) : csvRecords(text.chunks, SEPARATOR[delimiter]);
-    const window = await collectWindow(records, input.window);
-    return { ok: true, window: { format: 'text', encoding: text.encoding, delimiter, sheet: null, sheets: [], ...window } };
+    const window = windowCollector(input.window);
+    if (delimiter === 'none') await readLines(text.chunks, window);
+    else await readCsv(text.chunks, SEPARATOR[delimiter], window);
+    return { ok: true, window: { format: 'text', encoding: text.encoding, delimiter, sheet: null, sheets: [], ...window.result() } };
   } catch (err) {
     if (expired) return { ok: false, code: 'preview.timeout' };
     if (err instanceof CsvError) return { ok: false, code: err.code === 'CSV_MAX_RECORD_SIZE' ? 'preview.too_large' : 'preview.unsupported' };
@@ -192,29 +218,72 @@ function asBuffer(chunk: unknown): Buffer {
   throw new TypeError('preview source must yield bytes');
 }
 
-/** `comma` / `tab`: csv-parse over the decoded text, quoting and quoted line breaks included. */
-async function* csvRecords(text: AsyncIterable<string>, separator: string): AsyncGenerator<SourceRecord> {
-  const parser = parse({ ...CSV_OPTIONS, delimiter: separator });
-  // The parser's iterator reports its own and the source's errors; this callback only keeps a pipeline torn down by an
-  // early stop from reporting the teardown elsewhere. One text chunk in flight, so the stop leaves little read ahead.
-  pipeline(Readable.from(text, { highWaterMark: 1 }), parser, () => {});
+/**
+ * What csv-parse 7 hands the record hook with `raw` set: the record together with its source text. Its typings still
+ * name the bare record, so the shape is checked here rather than asserted.
+ */
+function recordWithRaw(hooked: unknown): { record: string[]; raw: string } {
+  if (typeof hooked === 'object' && hooked !== null && 'record' in hooked && 'raw' in hooked) {
+    const { record, raw } = hooked;
+    if (Array.isArray(record) && record.every(cell => typeof cell === 'string') && typeof raw === 'string') return { record, raw };
+  }
+  throw new TypeError('csv-parse record hook: expected { record, raw }');
+}
+
+/** Thrown from the parser's record hook once the window is complete: it stops the parse at that record. */
+class WindowComplete extends Error {}
+
+/**
+ * `comma` / `tab`: csv-parse over the decoded text, quoting and quoted line breaks included. The window is filled in the
+ * parser's own record hook, in source order: the parser runs ahead of any reader of its output, so a parse error
+ * further on must not decide what the records before it were.
+ */
+async function readCsv(text: AsyncIterable<string>, separator: string, window: WindowCollector): Promise<void> {
   let lastLine = 0;
-  try {
-    for await (const { record, info } of parser as AsyncIterable<{ record: string[]; info: { lines: number } }>) {
-      yield { row: lastLine + 1, cells: record, replaced: record.some(hasReplacement) };
-      lastLine = info.lines;
+  const parser = parse({
+    ...CSV_OPTIONS,
+    delimiter: separator,
+    on_record: (hooked: unknown) => {
+      const { record, raw } = recordWithRaw(hooked);
+      const row = lastLine + 1;
+      lastLine += countLineBreaks(raw);
+      if (window.accept({ row, cells: record, replaced: record.some(hasReplacement) })) throw new WindowComplete();
+      // Nothing reaches the parser's output: the window holds what it keeps.
+      return null;
+    },
+  });
+  let lookahead = 0;
+  // Past a full window the parser gets at most the lookahead: the input then ends for it, so the started record is
+  // emitted or fails without the rest of a long one being read.
+  async function* feed(): AsyncGenerator<string> {
+    for await (const chunk of text) {
+      if (window.full) {
+        lookahead += chunk.length;
+        if (lookahead > PREVIEW_TEXT_LOOKAHEAD_CHARS) return;
+      }
+      yield chunk;
     }
-  } finally {
-    parser.destroy();
+  }
+  parser.resume();
+  try {
+    // One text chunk in flight, so a stop leaves little read ahead.
+    await pipelineAsync(Readable.from(feed(), { highWaterMark: 1 }), parser);
+  } catch (err) {
+    if (err instanceof WindowComplete) return;
+    // A record that cannot be parsed after rows of the window: those rows stand, and the next window, from the
+    // broken record's first line, answers the refusal.
+    if (err instanceof CsvError && window.endBefore(lastLine + 1)) return;
+    throw err;
   }
 }
 
 /**
  * `none`: one cell per physical line, no quoting. A line break is `\r\n`, `\n` or `\r` (as in `CSV_OPTIONS`), also when
  * a `\r\n` is split across two chunks. Only one character past the cell cap is kept, so a 64 MiB line costs no memory;
- * a final line without a break is a row, a final break adds none.
+ * a final line without a break is a row, a final break adds none. Past a full window a started line is all the window
+ * needs: its row, without reading to its end.
  */
-async function* lineRecords(text: AsyncIterable<string>): AsyncGenerator<SourceRecord> {
+async function readLines(text: AsyncIterable<string>, window: WindowCollector): Promise<void> {
   let row = 1;
   let line = '';
   let lineReplaced = false;
@@ -223,13 +292,13 @@ async function* lineRecords(text: AsyncIterable<string>): AsyncGenerator<SourceR
     if (hasReplacement(piece)) lineReplaced = true;
     if (line.length <= PREVIEW_TEXT_MAX_CELL_CHARS) line += piece.slice(0, PREVIEW_TEXT_MAX_CELL_CHARS + 1 - line.length);
   };
-  const take = (): SourceRecord => {
-    // `replaced` covers the whole line, the tail past the cap included.
-    const record = { row, cells: [line], replaced: lineReplaced };
+  // `replaced` covers the whole line, the tail past the cap included. True when the window is complete.
+  const take = (): boolean => {
+    const complete = window.accept({ row, cells: [line], replaced: lineReplaced });
     row += 1;
     line = '';
     lineReplaced = false;
-    return record;
+    return complete;
   };
   for await (const chunk of text) {
     let start = afterCarriageReturn && chunk.startsWith('\n') ? 1 : 0;
@@ -238,7 +307,7 @@ async function* lineRecords(text: AsyncIterable<string>): AsyncGenerator<SourceR
       const ch = chunk[i];
       if (ch !== '\n' && ch !== '\r') continue;
       append(chunk.slice(start, i));
-      yield take();
+      if (take()) return;
       if (ch === '\r') {
         if (i + 1 === chunk.length) afterCarriageReturn = true;
         else if (chunk[i + 1] === '\n') i += 1;
@@ -246,8 +315,9 @@ async function* lineRecords(text: AsyncIterable<string>): AsyncGenerator<SourceR
       start = i + 1;
     }
     append(chunk.slice(start));
+    if (window.full && line.length > 0 && take()) return;
   }
-  if (line.length > 0) yield take();
+  if (line.length > 0) take();
 }
 
 /** Cuts a cell to the cap without splitting a surrogate pair. */
@@ -260,30 +330,48 @@ const HIGH_SURROGATE_FIRST = 0xd800;
 const HIGH_SURROGATE_LAST = 0xdbff;
 const isHighSurrogate = (code: number) => code >= HIGH_SURROGATE_FIRST && code <= HIGH_SURROGATE_LAST;
 
-/** Takes the records of the window, cut to the caps; leaving the loop stops the source. */
-async function collectWindow(
-  records: AsyncIterable<SourceRecord>,
-  window: { from: number; limit: number },
-): Promise<Pick<TextPreviewWindow, 'rows' | 'nextFrom' | 'truncated' | 'encodingReplaced'>> {
+type WindowCollector = ReturnType<typeof windowCollector>;
+
+/**
+ * The window, filled record by record in source order and cut to the caps. Complete when the record after it is seen
+ * (`nextFrom` = its first line), or by `endBefore`; a reader stops there, which stops the source.
+ */
+function windowCollector(window: { from: number; limit: number }) {
   const rows: TextPreviewWindow['rows'] = [];
   const truncated = { columns: false, cells: false };
   let encodingReplaced = false;
   let nextFrom: number | null = null;
   let chars = 0;
-  for await (const record of records) {
-    if (record.row < window.from) continue;
-    const kept = record.cells.slice(0, PREVIEW_TEXT_MAX_COLUMNS);
-    const cells = kept.map(clip);
-    const size = cells.reduce((sum, cell) => sum + cell.length, 0);
-    if (rows.length === window.limit || (rows.length > 0 && chars + size > PREVIEW_TEXT_WINDOW_MAX_CHARS)) {
-      nextFrom = record.row;
-      break;
-    }
-    rows.push({ row: record.row, cells });
-    chars += size;
-    if (record.cells.length > kept.length) truncated.columns = true;
-    if (cells.some((cell, i) => cell !== kept[i])) truncated.cells = true;
-    if (record.replaced) encodingReplaced = true;
-  }
-  return { rows, nextFrom, truncated, encodingReplaced };
+  return {
+    /** The window holds `limit` rows: only where the next record starts is still needed. */
+    get full(): boolean {
+      return rows.length === window.limit;
+    },
+    /** Takes the next record of the source; true when the window is complete. */
+    accept(record: SourceRecord): boolean {
+      if (record.row < window.from) return false;
+      const kept = record.cells.slice(0, PREVIEW_TEXT_MAX_COLUMNS);
+      const cells = kept.map(clip);
+      const size = cells.reduce((sum, cell) => sum + cell.length, 0);
+      if (rows.length === window.limit || (rows.length > 0 && chars + size > PREVIEW_TEXT_WINDOW_MAX_CHARS)) {
+        nextFrom = record.row;
+        return true;
+      }
+      rows.push({ row: record.row, cells });
+      chars += size;
+      if (record.cells.length > kept.length) truncated.columns = true;
+      if (cells.some((cell, i) => cell !== kept[i])) truncated.cells = true;
+      if (record.replaced) encodingReplaced = true;
+      return false;
+    },
+    /** The record starting on `row` cannot be read: the window ends before it when it already holds rows (true). */
+    endBefore(row: number): boolean {
+      if (rows.length === 0) return false;
+      nextFrom = row;
+      return true;
+    },
+    result(): Pick<TextPreviewWindow, 'rows' | 'nextFrom' | 'truncated' | 'encodingReplaced'> {
+      return { rows, nextFrom, truncated, encodingReplaced };
+    },
+  };
 }
