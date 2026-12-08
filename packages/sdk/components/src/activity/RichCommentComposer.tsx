@@ -118,6 +118,14 @@ export function RichCommentComposer({
   const [draft, setDraft] = useState(initialDraft);
   const [draftVersion, nextDraftVersion] = useReducer((version: number) => version + 1, 0);
   const [submission, setSubmission] = useState<Submission>({ status: 'idle' });
+  // When an unconfirmed send gets its definite answer, the first send's error (its unknown answer) is stale: drop it in
+  // the same render the answer arrives in, so it is never painted beside the answer.
+  const isUnconfirmed = Boolean(unconfirmed);
+  const [shownUnconfirmed, setShownUnconfirmed] = useState(isUnconfirmed);
+  if (shownUnconfirmed !== isUnconfirmed) {
+    setShownUnconfirmed(isUnconfirmed);
+    if (!isUnconfirmed && submission.status === 'error') setSubmission({ status: 'idle' });
+  }
   const root = useRef<HTMLDivElement>(null);
   const editorRegion = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
@@ -135,13 +143,6 @@ export function RichCommentComposer({
   }, [adoptToolbar, toolbarHost]);
   const reasonId = useId();
   const unconfirmedId = useId();
-  // When an unconfirmed send gets its definite answer, the first send's error (its unknown answer) is stale.
-  const isUnconfirmed = Boolean(unconfirmed);
-  const wasUnconfirmed = useRef(isUnconfirmed);
-  useEffect(() => {
-    if (wasUnconfirmed.current && !isUnconfirmed) setSubmission(current => current.status === 'error' ? { status: 'idle' } : current);
-    wasUnconfirmed.current = isUnconfirmed;
-  }, [isUnconfirmed]);
   const submitting = submission.status === 'submitting';
   const readOnly = disabled || submitting;
   const count = draft ? [...richContentPlainText(draft)].length : 0;
