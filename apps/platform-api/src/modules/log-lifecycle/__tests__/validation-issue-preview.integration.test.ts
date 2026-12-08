@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { attachmentPreviewSchema } from '@ap/contract-schemas';
+import ExcelJS from 'exceljs';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -77,11 +78,13 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
   const readAudits = async (id: string) => (await sql("select actor_id, subject_type, detail from core.audit_log where event_type = 'attachment_read' and subject_id = $1 order by created_at", [id])).rows;
 
   /** A hashed data-file upload of `by` with its bytes in storage, still unlinked. */
-  async function upload(by: Person, name = 'evidence.csv', bytes = CSV): Promise<string> {
+  async function upload(by: Person, name = 'evidence.csv', bytes: string | Buffer = CSV): Promise<string> {
     const id = randomUUID();
     const key = `${WORKSPACE}/${id}/${name}`;
-    await storage.put({ key, bytes: Buffer.from(bytes), mimeType: 'text/csv' });
-    await sql("insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,$2,$3,'text/csv',$4,$5,$6,'data-file')", [id, name, bytes.length, key, by.id, H('c')]);
+    const mimeType = name.endsWith('.xlsx') ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv';
+    const body = Buffer.from(bytes);
+    await storage.put({ key, bytes: body, mimeType });
+    await sql("insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,$2,$3,$4,$5,$6,$7,'data-file')", [id, name, body.length, mimeType, key, by.id, H('c')]);
     attachments.push(id);
     return id;
   }
@@ -227,11 +230,34 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     expect(await readAudits(fileId)).toEqual([]);
   });
 
-  it('answers preview.unsupported for an .xlsx without reading its bytes, after the gate and its audit', async () => {
-    const { issueId, fileId } = await issueWithFile(visible, 'evidence.xlsx');
-    expect(await preview(window(issueId, fileId))).toMatchObject({ outcome: 'error', data: null, message: 'preview.unsupported' });
-    expect(storageReads).toEqual([]);
-    expect(await readAudits(fileId)).toHaveLength(1);
+  it('reads an XLSX sheet through the menu after writing exactly one body-free audit row', async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('First').getCell('A1').value = 'first';
+    workbook.addWorksheet('Later').getCell('B7').value = CELL_TEXT;
+    const issueId = await seedIssue(visible);
+    const fileId = await upload(writer, 'evidence.xlsx', Buffer.from(await workbook.xlsx.writeBuffer()));
+    await attach(issueId, fileId);
+    const observedAudits: number[] = [];
+    const get = storage.get.bind(storage);
+    storage.get = async key => {
+      observedAudits.push((await readAudits(fileId)).length);
+      return get(key);
+    };
+    try {
+      const answer = await preview({ ...window(issueId, fileId), sheet: 'Later', from: 4, limit: 1 });
+      expect(answer.outcome, JSON.stringify(answer)).toBe('ok');
+      expect(attachmentPreviewSchema.parse(answer.data)).toMatchObject({
+        format: 'sheet', sheet: 'Later', sheets: [{ name: 'First' }, { name: 'Later' }],
+        rows: [{ row: 7, cells: ['', CELL_TEXT] }], nextFrom: null,
+      });
+      expect(observedAudits).toEqual([1]);
+      expect(storageReads).toHaveLength(1);
+      expect(await readAudits(fileId)).toEqual([
+        { actor_id: viewer.id, subject_type: 'attachment', detail: { attachment_id: fileId, parent_kind: 'validation_issue', parent_id: issueId, via: 'preview', window: { from: 4, limit: 1 } } },
+      ]);
+    } finally {
+      storage.get = get;
+    }
   });
 
   it('fails the preview when the read audit cannot be written, and reads no byte', async () => {

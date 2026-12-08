@@ -18,25 +18,26 @@ import type { DATA_FILE_EXTENSIONS } from '@ap/contract-schemas/data-file-policy
 import { CsvError, type Options as CsvOptions, parse } from 'csv-parse';
 import iconv from 'iconv-lite';
 
+import {
+  PREVIEW_BUDGET_MS as PREVIEW_TEXT_BUDGET_MS,
+  PREVIEW_MAX_CELL_CHARS as PREVIEW_TEXT_MAX_CELL_CHARS,
+  type WindowCollector,
+  windowCollector,
+} from './preview-window.js';
+
+export { PREVIEW_TEXT_BUDGET_MS, PREVIEW_TEXT_MAX_CELL_CHARS };
+export {
+  PREVIEW_MAX_COLUMNS as PREVIEW_TEXT_MAX_COLUMNS,
+  PREVIEW_WINDOW_MAX_CHARS as PREVIEW_TEXT_WINDOW_MAX_CHARS,
+} from './preview-window.js';
+
 /** Bytes judged for the encoding (64 KiB): enough lines of a log to tell UTF-8 from CP949, read before any row is parsed. */
 export const PREVIEW_TEXT_DETECT_BYTES = 65_536;
-/** Wall-clock budget of one preview read (10 s); past it the answer is `preview.timeout` and the source is destroyed. */
-export const PREVIEW_TEXT_BUDGET_MS = 10_000;
-/** Columns a row carries; more are cut (`truncated.columns`). The contract's cap (`attachmentPreviewSchema`). */
-export const PREVIEW_TEXT_MAX_COLUMNS = 200;
-/** Characters (UTF-16 units) a cell carries; more are cut (`truncated.cells`). The contract's cap. */
-export const PREVIEW_TEXT_MAX_CELL_CHARS = 2_000;
 /**
  * The csv parser's limit on one record before it is cut (4 MiB, about its UTF-8 bytes): a quote that never closes would
  * otherwise collect the rest of a 64 MiB file in memory. Over it the answer is `preview.too_large`.
  */
 export const PREVIEW_TEXT_MAX_RECORD_BYTES = 4 * 1024 * 1024;
-/**
- * Characters of cells one window carries (after the caps): 500 rows of 200 full cells would be 200 M characters. A window
- * that reaches it ends early with `nextFrom` at the next record, so the reader pages on instead of losing rows.
- */
-export const PREVIEW_TEXT_WINDOW_MAX_CHARS = 2_000_000;
-
 /**
  * Characters read past a full window to learn where the next record starts (64 Ki). A next record that is still open
  * after them (a long field, a quote that never closes) needs no more: it exists, and `nextFrom` is its first line.
@@ -108,12 +109,6 @@ const CSV_OPTIONS = {
   trim: false,
 } as const satisfies CsvOptions;
 
-/** One record of the source with the first physical line it starts on; `replaced` = a cell held a replacement character. */
-interface SourceRecord {
-  row: number;
-  cells: string[];
-  replaced: boolean;
-}
 /**
  * Physical line breaks in a record's source text: `\r\n`, `\n` and `\r` count one each, inside quotes or not (the
  * same breaks `CSV_OPTIONS.record_delimiter` and `readLines` split on). A record's `raw` ends with its terminator,
@@ -321,60 +316,4 @@ async function readLines(text: AsyncIterable<string>, window: WindowCollector): 
     if (window.full && line.length > 0 && take()) return;
   }
   if (line.length > 0) take();
-}
-
-/** Cuts a cell to the cap without splitting a surrogate pair. */
-function clip(cell: string): string {
-  if (cell.length <= PREVIEW_TEXT_MAX_CELL_CHARS) return cell;
-  const end = isHighSurrogate(cell.charCodeAt(PREVIEW_TEXT_MAX_CELL_CHARS - 1)) ? PREVIEW_TEXT_MAX_CELL_CHARS - 1 : PREVIEW_TEXT_MAX_CELL_CHARS;
-  return cell.slice(0, end);
-}
-const HIGH_SURROGATE_FIRST = 0xd800;
-const HIGH_SURROGATE_LAST = 0xdbff;
-const isHighSurrogate = (code: number) => code >= HIGH_SURROGATE_FIRST && code <= HIGH_SURROGATE_LAST;
-
-type WindowCollector = ReturnType<typeof windowCollector>;
-
-/**
- * The window, filled record by record in source order and cut to the caps. Complete when the record after it is seen
- * (`nextFrom` = its first line), or by `endBefore`; a reader stops there, which stops the source.
- */
-function windowCollector(window: { from: number; limit: number }) {
-  const rows: TextPreviewWindow['rows'] = [];
-  const truncated = { columns: false, cells: false };
-  let encodingReplaced = false;
-  let nextFrom: number | null = null;
-  let chars = 0;
-  return {
-    /** The window holds `limit` rows: only where the next record starts is still needed. */
-    get full(): boolean {
-      return rows.length === window.limit;
-    },
-    /** Takes the next record of the source; true when the window is complete. */
-    accept(record: SourceRecord): boolean {
-      if (record.row < window.from) return false;
-      const kept = record.cells.slice(0, PREVIEW_TEXT_MAX_COLUMNS);
-      const cells = kept.map(clip);
-      const size = cells.reduce((sum, cell) => sum + cell.length, 0);
-      if (rows.length === window.limit || (rows.length > 0 && chars + size > PREVIEW_TEXT_WINDOW_MAX_CHARS)) {
-        nextFrom = record.row;
-        return true;
-      }
-      rows.push({ row: record.row, cells });
-      chars += size;
-      if (record.cells.length > kept.length) truncated.columns = true;
-      if (cells.some((cell, i) => cell !== kept[i])) truncated.cells = true;
-      if (record.replaced) encodingReplaced = true;
-      return false;
-    },
-    /** The record starting on `row` cannot be read: the window ends before it when it already holds rows (true). */
-    endBefore(row: number): boolean {
-      if (rows.length === 0) return false;
-      nextFrom = row;
-      return true;
-    },
-    result(): Pick<TextPreviewWindow, 'rows' | 'nextFrom' | 'truncated' | 'encodingReplaced'> {
-      return { rows, nextFrom, truncated, encodingReplaced };
-    },
-  };
 }

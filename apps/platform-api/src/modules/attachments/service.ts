@@ -48,6 +48,7 @@ import {
 } from './parent-kinds.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { isTextPreviewExtension, previewText } from './preview-text.js';
+import { previewXlsx } from './preview-xlsx.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
@@ -487,12 +488,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
   // ── previewAttachment (#3807 c1) ────────────────────────────────────────
   //
-  // One window of a stored data file, read on the server (`preview-text.ts`). Same row rules as download (active row,
+  // One window of a stored data file, read on the server. Same row rules as download (active row,
   // storage-key workspace gate) plus the parent: the row must be linked to `parent`, so a caller previews a file only as
   // part of the parent it has named; anything else is `preview.not_found`, before any judgment. Then the one read gate
   // judges and audits the read with its window (`admitRead`, ATT-12) before the bytes are fetched; a refused read throws
-  // as on download, a failed audit fails the preview. Only then the file kind: `.xlsx` is `preview.unsupported` until the
-  // sheet reader (#3807 c2), as is a row without the hash the answer names.
+  // as on download, a failed audit fails the preview. Only then choose the reader by extension and require the hash the answer names.
   async function previewAttachment(input: PreviewAttachmentInput): Promise<PreviewAttachmentResult> {
     const { actor, request, parent } = input;
     const rows = await deps.db.execute<{
@@ -521,15 +521,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     await admitRead(actor, row, 'preview', { from: request.from, limit: request.limit });
 
     const extension = dataFileExtension(row.name);
-    if (!row.sha256 || !extension || !isTextPreviewExtension(extension)) return { ok: false, code: 'preview.unsupported' };
+    if (!row.sha256 || !extension || (extension !== '.xlsx' && !isTextPreviewExtension(extension))) return { ok: false, code: 'preview.unsupported' };
     const got = await getStoredObject(row.storage_key);
     if (!got) return { ok: false, code: 'preview.not_found' };
-    const read = await previewText({
-      source: got.stream,
-      extension,
-      window: request,
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
+    const readerInput = { source: got.stream, window: request, ...(input.signal ? { signal: input.signal } : {}) };
+    const read = extension === '.xlsx' ? await previewXlsx(readerInput) : await previewText({ ...readerInput, extension });
     if (!read.ok) return read;
     return { ok: true, preview: { attachmentId: row.id, sha256: row.sha256, ...read.window } };
   }
