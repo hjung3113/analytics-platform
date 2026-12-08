@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LoadingBlock, StateMessage } from '@ap/components';
-import { I18nProvider, pathFor, PlatformProvider, routeParamNames, useMenuQuery, usePlatform, type MenuEntry } from '@ap/kernel';
+import { formatText, I18nProvider, pathFor, PlatformProvider, routeParamNames, useMenuQuery, usePlatform, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries } from '@ap/kernel/testing';
 import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setRole } from '@ap/mock-server';
 import { Callout, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -143,7 +143,9 @@ function addresses(menu: MenuEntry) {
     searches.push(new URLSearchParams([...deepest, ['pins', 'table'], ['focus', equipmentId]]));
     if (motion) searches.push(new URLSearchParams([...motion, ['motionBasis', 'day']]));
     for (const panel of menu.panels ?? []) {
-      if (panel.endpoints.length) searches.push(new URLSearchParams([...deepest, ['pins', panel.id]]));
+      // The Module step renders the automatic trend under its own dock ID.
+      const drill = panel.id === 'trend' && motion ? motion : deepest;
+      if (panel.endpoints.length) searches.push(new URLSearchParams([...drill, ['pins', panel.id]]));
     }
   }
   return searches.map(search => ({ params, search }));
@@ -164,6 +166,10 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
 }: { crashes?: string[]; endpointOutcomes?: Overrides; answered?: Set<string>; readPanel?: ReadPanel } = {}) {
   const Page = menu.component;
   if (!Page) throw new Error(`No platform screen for ${menu.id}`);
+  const address = `${pathFor(menu, params)}?${search}`;
+  const pins = new Set(search.getAll('pins'));
+  const panelsToOpen = (menu.panels ?? []).filter(panel => pins.has(panel.id) && panel.id !== readPanel?.id);
+  if (readPanel) panelsToOpen.push(readPanel);
   // Opening a tab writes a layout preference. Each control and forced mount starts with the default layout.
   vi.stubGlobal('localStorage', memoryStorage());
   const adapter = createMockAdapter({
@@ -180,7 +186,7 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
     void reply.then(settled, settled);
     return reply;
   };
-  window.history.replaceState(null, '', `${pathFor(menu, params)}?${search}`);
+  window.history.replaceState(null, '', address);
   render(<I18nProvider>
     <PlatformProvider registry={registry} equipmentAxes={EQUIPMENT_AXES} adapter={{
       ...adapter,
@@ -203,14 +209,18 @@ async function mount(menu: MenuEntry, { search, params }: Address, {
   </I18nProvider>, crashes ? { onCaughtError: error => crashes.push(`React error boundary: ${String(error)}`) } : undefined);
   await act(async () => { await vi.dynamicImportSettled(); });
   await settleMount();
-  if (readPanel) {
-    const name = readPanel.title.ko;
-    const tab = screen.getByRole('tab', { name });
-    await userEvent.click(tab);
-    await waitFor(() => expect(screen.getByRole('tab', { name, selected: true })).toBeInTheDocument());
+  for (const panel of panelsToOpen) {
+    const name = formatText(panel.title, 'ko', { module: search.get('drillModule') ?? 'Module' });
+    const target = `${menu.id} / ${panel.id} (${name}) at ${address}`;
+    const tabs = screen.queryAllByRole('tab', { name });
+    if (tabs.length !== 1) {
+      throw new Error(`${target}: ${tabs.length === 0 ? 'no matching tab' : `${tabs.length} matching tabs`}`);
+    }
+    await userEvent.click(tabs[0]!);
+    await waitFor(() => expect(screen.getByRole('tab', { name }), target).toHaveAttribute('aria-selected', 'true'));
     await settleMount();
-    if (!panelBody(readPanel.id)) {
-      throw new Error(`${menu.id} / ${name}: selected tab did not expose [data-dock-panel="${readPanel.id}"]`);
+    if (panelBody(panel.id)?.dataset.dockVisible !== 'true') {
+      throw new Error(`${target}: selected tab did not expose [data-dock-panel="${panel.id}"][data-dock-visible="true"]`);
     }
   }
   return received;
@@ -692,6 +702,28 @@ it('opens a declared read panel through a named tab without a Dockview tab ID', 
   await expect(mount(menu, address!, { readPanel })).rejects.toThrow('selected tab did not expose [data-dock-panel="table"]');
 });
 
+it.each([
+  { label: 'neither a body nor a tab exists', tabPresent: false, reason: 'no matching tab' },
+  { label: 'its selected tab leaves the body hidden', tabPresent: true, reason: 'selected tab did not expose [data-dock-panel="table"]' },
+])('rejects a pinned read panel when $label', async ({ tabPresent, reason }) => {
+  const hwTime = registry.menuById('hw-time');
+  if (!hwTime.component) throw new Error('The pinned read panel fixture requires the HW Time screen route');
+  function Probe() {
+    const [selected, select] = useState(false);
+    if (!tabPresent) return <p>Initial screen</p>;
+    return <>
+      <button type="button" role="tab" aria-selected={selected} onClick={() => select(true)}><span data-dock-tab="table">원본 표</span></button>
+      <div data-dock-panel="table" data-dock-visible="false">Read panel body</div>
+    </>;
+  }
+  const menu = { ...hwTime, component: lazy(async () => ({ default: Probe })) };
+  const address = addresses(menu).find(({ search }) => search.get('pins') === 'table')!;
+  const url = `${pathFor(menu, address.params)}?${address.search}`;
+  const readPanel = tabPresent ? menu.panels?.find(({ id }) => id === 'table') : undefined;
+  await expect(mount(menu, address, { readPanel })).rejects.toThrow(`hw-time / table (원본 표) at ${url}: ${reason}`);
+  if (tabPresent) expect(screen.getByRole('tab', { name: '원본 표' })).toHaveAttribute('aria-selected', 'true');
+});
+
 it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 45_000 }, async menu => {
   surveyedMenus.add(menu.id);
   const tested = new Set<string>();
@@ -704,7 +736,10 @@ it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 
     const targets = registered.filter(endpoint => !tested.has(endpoint))
       .map(endpoint => ({ endpoint, readPanel: hiddenReadPanel(menu, endpoint) }));
     cleanup();
-    if (registered.length > (combined?.readCount ?? 0)) combined = { address, control, readCount: registered.length };
+    // An all-read refusal can replace the workspace, so compare it against an unpinned address.
+    if (!address.search.has('pins') && registered.length > (combined?.readCount ?? 0)) {
+      combined = { address, control, readCount: registered.length };
+    }
     const panelControls = new Map<string, ScreenState>();
     for (const { endpoint, readPanel } of targets) {
       if (scopeTargetingReads.some(({ spec }) => spec.id === endpoint)) {
@@ -716,7 +751,7 @@ it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 
       await exerciseEndpoint(endpoint, address, readPanel ? panelControls.get(readPanel.id)! : control, undefined, readPanel);
     }
   }
-  // One menu-wide attempt at the address that reached the most reads. A denied parent can prevent dependent requests.
+  // One menu-wide attempt at the unpinned address that reached the most reads. A denied parent can prevent dependent requests.
   if (combined) {
     const result = await exercise(menu, combined.address, combined.control, [...tested], 'forbidden', 'menu');
     if (result) expect.soft(result.unexpected, `${menu.id} / ${[...tested].join(', ')} / forbidden (menu)`).toEqual([]);
