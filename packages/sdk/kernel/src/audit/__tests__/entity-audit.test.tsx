@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { Suspense, use, useState } from 'react';
 import { groupId, spaceId, type ApiResponse, type AuditEvent, type EntityAuditPage, type EntityAuditRequest, type PlatformAdapter, type Session } from '@ap/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
@@ -212,6 +212,46 @@ describe('useEntityAudit (ADR-0085)', () => {
     expect(text('error')).toBe('forbidden:No permission');
     await act(async () => { release(ok(PAGES.first!)); }); await flush();
     expect(text('events')).toBe('e5,e4');
+    expect(text('error')).toBe('-');
+  });
+
+  it('shows a successful recovery that settles while the Provider is hidden by Suspense', async () => {
+    let finishRecovery!: (response: ApiResponse<EntityAuditPage>) => void;
+    const recovery = new Promise<ApiResponse<EntityAuditPage>>(resolve => { finishRecovery = resolve; });
+    let reveal!: () => void;
+    const waitingForReveal = new Promise<void>(resolve => { reveal = resolve; });
+    const f = fixture(async (req, _signal, call) => {
+      if (req.cursor) return fail('forbidden', 'No permission');
+      return call === 1 ? ok(PAGES.first!) : recovery;
+    });
+    let seen!: Seen;
+    function Suspend({ waiting }: { waiting: boolean }) {
+      if (waiting) use(waitingForReveal);
+      return null;
+    }
+    const tree = (waiting: boolean) => <Suspense fallback={<p>Waiting for reveal</p>}>
+      <I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}>
+        <Probe onSeen={value => { seen = value; }} /><Suspend waiting={waiting} />
+      </PlatformProvider></I18nProvider>
+    </Suspense>;
+    const { rerender } = render(tree(false));
+    await flush();
+    act(() => seen.more.load()); await flush();
+    expect(text('error')).toBe('forbidden:No permission');
+    act(() => seen.refetch()); await flush();
+    expect(f.requests.map(({ req }) => req.cursor)).toEqual([undefined, 'c1', undefined]);
+
+    await act(async () => { rerender(tree(true)); });
+    expect(screen.getByText('Waiting for reveal')).toBeVisible();
+    await act(async () => { finishRecovery(ok({ events: [ev('fresh', 6)] })); });
+    await flush();
+    expect(screen.getByText('Waiting for reveal')).toBeVisible();
+    await act(async () => { reveal(); });
+
+    expect(screen.queryByText('Waiting for reveal')).toBeNull();
+    expect(f.requests).toHaveLength(3);
+    expect(text('events')).toBe('fresh');
+    expect(text('first')).toBe('fresh');
     expect(text('error')).toBe('-');
   });
 

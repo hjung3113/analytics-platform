@@ -31,6 +31,22 @@ it.each([false, true])('danger card limits colour to icon/title and borders the 
   }
 });
 
+it('keeps the folded trace and server detail inside the StateMessage status region', () => {
+  render(<I18nProvider><StateMessage icon={null} title="Empty result" correlationId="trace-empty" detail="Server detail" foldTrace /></I18nProvider>);
+  const status = screen.getByRole('status');
+  expect(status).toHaveClass('rounded-md', 'bg-surface-sunken');
+  const toggle = within(status).getByRole('button', { name: '기술 정보' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(status).not.toHaveTextContent('trace-empty');
+
+  fireEvent.click(toggle);
+  const note = within(status).getByRole('note', { name: '서버 세부' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(toggle).toHaveAttribute('aria-controls', note.id);
+  expect(note).toHaveTextContent('trace-empty');
+  expect(note).toHaveTextContent('Server detail');
+});
+
 function textWithoutDetail(node: HTMLElement) {
   const clone = node.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('[role="note"]').forEach(note => note.remove());

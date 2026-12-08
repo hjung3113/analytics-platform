@@ -247,6 +247,13 @@ describe('AuditTimeline older pages (ADR-0085)', () => {
     expect(region).toHaveClass('rounded-md');
   });
 
+  it('uses the shared warning surface and icon colour for a denial', () => {
+    mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+    const region = screen.getByRole('status');
+    expect.soft(region).toHaveClass('bg-accent-warn-soft', 'text-text-warning-label');
+    expect(region.querySelector('svg')?.parentElement).toHaveClass('text-text-warning');
+  });
+
   it('says the denial in English under the en language', () => {
     vi.stubGlobal('localStorage', { getItem: () => 'en', setItem: () => undefined });
     try {

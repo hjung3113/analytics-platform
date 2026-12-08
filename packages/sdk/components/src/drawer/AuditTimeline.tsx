@@ -4,10 +4,12 @@ import { formatFeedTime, useI18n, useMessages, type AuditMore } from '@ap/kernel
 import { Button, cn, StatusBadge } from '@ap/ui';
 import { compareAuditEvents, type AuditEvent, type Text } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { outcomeTone } from '../state/outcomePresentation';
 import { releaseFocusLater } from '../state/releaseFocusLater';
 import { StateMessageContent, useStateMessageBox } from '../StateView';
 
 const ICONS = { create: FilePlus2, update: FilePen, retire: FileX2, sync: RefreshCw, delete: Trash2 };
+const DENIAL_MESSAGE = { compact: true, tone: outcomeTone({ outcome: 'forbidden' }) };
 const ACTION_KEY = {
   create: 'auditActionCreate',
   update: 'auditActionUpdate',
@@ -47,7 +49,7 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   const last = more?.last ?? null;
   // Withdrawn access shows no change already read, whatever `events` the caller still holds.
   const forbidden = more?.status === 'error' && more.error?.outcome === 'forbidden';
-  const denialBox = useStateMessageBox({ compact: true });
+  const denialBox = useStateMessageBox(DENIAL_MESSAGE);
   const showsButton = !forbidden && events.length > 0 && more !== undefined && more.status !== 'end';
   useEffect(() => {
     const button = buttonRef.current;
@@ -69,7 +71,7 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
     {null}
     {null}
     <div ref={noticeRef} role={denialBox.role} tabIndex={-1} className={cn(denialBox.className, 'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring')}>
-      <StateMessageContent icon={<Ban className="size-4" aria-hidden />} title={m('auditForbidden')} body={m('auditForbiddenBody')} />
+      <StateMessageContent tone={DENIAL_MESSAGE.tone} icon={<Ban className="size-4" aria-hidden />} title={m('auditForbidden')} body={m('auditForbiddenBody')} />
     </div>
   </div>;
   if (!events.length) return <p className="rounded-md bg-surface-sunken p-3 text-xs text-text-secondary">{m('auditEmpty')}</p>;
