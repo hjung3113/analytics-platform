@@ -26,7 +26,7 @@ describe('canonical path in generated manifest tests (#1073)', () => {
     { space: 'mars' as const, expectedPath: '/mars/gen-probe' },
     { space: null, expectedPath: '/gen-probe' },
   ])('expects $expectedPath for space $space', ({ space, expectedPath }) => {
-    const source = renderFiles({ ...INPUTS, space, path: space === null ? '/gen-probe' : INPUTS.path }).find(f => f.relPath === 'src/manifest.test.ts')!.content;
+    const source = renderFiles({ ...INPUTS, space, path: space === null ? '/gen-probe' : INPUTS.path }).find(f => f.relPath === 'src/__tests__/manifest.test.ts')!.content;
     expect(source).toContain(
       "expect(registry.menuById('" + INPUTS.menuId + "').path).toBe('" + expectedPath + "');",
     );
@@ -122,7 +122,7 @@ describe('menu-query scaffold (#126)', () => {
     const index = renderFiles(INPUTS).find(f => f.relPath === 'src/mock/index.ts')!.content;
     expect(index).toContain(`export const ${INPUTS.group}ActionsMock: readonly AnyMockAction[] = [];`);
     expect(index).toContain(`export const ${INPUTS.group}WriteSamples: Readonly<Record<string, () => Record<string, unknown>>> = {};`);
-    const test = renderFiles(INPUTS).find(f => f.relPath === 'src/mock/index.test.ts')!.content;
+    const test = renderFiles(INPUTS).find(f => f.relPath === 'src/mock/__tests__/index.test.ts')!.content;
     expect(test).toContain('gives every mock action a write sample keyed by its full id');
   });
 

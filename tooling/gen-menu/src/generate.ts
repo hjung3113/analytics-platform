@@ -1,7 +1,7 @@
 import { groupSpaces, idLiteral } from './menu-layout.ts';
 import { GenMenuError } from './errors.ts';
 import { locationPath, packageFolders, type PlacementRoot } from './package-location.ts';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -10,6 +10,7 @@ import {
   spreadLine, styleLine, PAGE_TYPES, type MenuInputs, type PageType,
 } from './templates.ts';
 import { writeAppFile } from './app-write.ts';
+import { CODEOWNERS, insertCodeowner } from './codeowners.ts';
 
 export { GenMenuError };
 
@@ -578,7 +579,18 @@ export type GeneratePlan = {
   /** Repo-relative package folder: `menus/<space>/<folder>` or `platform/<folder>`. */
   packageRel: string;
   edits: FileEdit[];
+  codeownerLine?: string;
 };
+
+/** An existing package path is usable only when its sole entry is a real docs directory. */
+function hasSpecDirectory(dir: string, display: string): boolean {
+  const state = lstatSync(dir, { throwIfNoEntry: false });
+  if (state === undefined) return false;
+  const entries = state.isDirectory() ? readdirSync(dir, { withFileTypes: true }) : [];
+  const [entry] = entries;
+  if (entries.length === 1 && entry.name === 'docs' && entry.isDirectory()) return true;
+  throw new GenMenuError(`${display} already exists`);
+}
 
 export type GenerateArgs = {
   root: string;
@@ -641,7 +653,7 @@ export function planGenerate(args: GenerateArgs): GeneratePlan {
   // F9: every path this generator reads or writes must resolve inside the real root.
   const realRoot = realpathSync(root);
   for (const consumerRoot of ['menus', 'platform']) checkInsideRoot(realRoot, join(root, consumerRoot), `${consumerRoot}/`);
-  for (const rel of [MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS, APP_PKG]) checkInsideRoot(realRoot, join(root, rel), rel);
+  for (const rel of [MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS, APP_PKG, CODEOWNERS]) checkInsideRoot(realRoot, join(root, rel), rel);
 
   const menusText = readText(root, MENUS_TS);
   const stylesText = readText(root, STYLE_CSS);
@@ -673,7 +685,7 @@ export function planGenerate(args: GenerateArgs): GeneratePlan {
   }
 
   const packageDir = join(root, packageRel);
-  if (existsSync(packageDir)) throw new GenMenuError(`${packageRel} already exists`);
+  if (hasSpecDirectory(packageDir, packageRel)) inputs.preserveDocs = true;
   for (const { folder: owner } of manifests) {
     const name = packageName(root, owner);
     if (name === menuPackage(folder)) throw new GenMenuError(`package name '${name}' is already used by ${owner}`);
@@ -760,18 +772,24 @@ export function planGenerate(args: GenerateArgs): GeneratePlan {
     throw new GenMenuError(`planned ${APP_PKG} is invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
 
+  const { lines: ownerLines, eol: ownerEol } = splitLines(readText(root, CODEOWNERS));
+  const codeownerLine = insertCodeowner(ownerLines, packageRel);
+  const edits = [
+    { relPath: MENUS_TS, after: menusEdit },
+    { relPath: MOCK_ASSEMBLY_TSX, after: mainEdit },
+    { relPath: STYLE_CSS, after: stylesEdit },
+    { relPath: APP_PKG, after: pkgEdit },
+  ];
+  if (codeownerLine !== undefined) edits.push({ relPath: CODEOWNERS, after: ownerLines.join(ownerEol) });
+
   return {
     root,
     inputs,
     files: renderFiles(inputs),
     packageDir,
     packageRel,
-    edits: [
-      { relPath: MENUS_TS, after: menusEdit },
-      { relPath: MOCK_ASSEMBLY_TSX, after: mainEdit },
-      { relPath: STYLE_CSS, after: stylesEdit },
-      { relPath: APP_PKG, after: pkgEdit },
-    ],
+    edits,
+    codeownerLine,
   };
 }
 
@@ -785,14 +803,31 @@ export function applyGenerate(plan: GeneratePlan): void {
   const attemptedAppWrites = new Set<string>();
   const failures: string[] = [];
   let originalError: unknown;
+  const cleanup = new Set<string>();
   try {
-    mkdirSync(plan.packageDir, { recursive: true });
+    const preserveDocs = plan.inputs.preserveDocs === true;
+    if (hasSpecDirectory(plan.packageDir, plan.packageRel) !== preserveDocs) {
+      throw new GenMenuError(`${plan.packageRel} changed since planning`);
+    }
+    if (preserveDocs) {
+      // Claim the scaffold directory before writing into a spec folder another generator may use.
+      const src = join(plan.packageDir, 'src');
+      mkdirSync(src);
+      cleanup.add(src);
+    } else {
+      mkdirSync(dirname(plan.packageDir), { recursive: true });
+      mkdirSync(plan.packageDir);
+      cleanup.add(plan.packageDir);
+    }
     for (const f of plan.files) {
       const target = join(plan.packageDir, f.relPath);
       mkdirSync(dirname(target), { recursive: true });
+      if (preserveDocs) cleanup.add(join(plan.packageDir, f.relPath.split('/')[0]));
       writeFileSync(target, f.content);
     }
-    writeFileSync(join(plan.packageDir, '.gen-menu.json'), `${JSON.stringify(plan.inputs, null, 2)}\n`);
+    const metadata = join(plan.packageDir, '.gen-menu.json');
+    if (preserveDocs) cleanup.add(metadata);
+    writeFileSync(metadata, `${JSON.stringify(plan.inputs, null, 2)}\n`);
     for (const e of plan.edits) {
       attemptedAppWrites.add(e.relPath);
       writeAppFile(join(plan.root, e.relPath), e.after);
@@ -814,10 +849,12 @@ export function applyGenerate(plan: GeneratePlan): void {
       failures.push(`${e.relPath}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`);
     }
   }
-  try {
-    rmSync(plan.packageDir, { recursive: true, force: true });
-  } catch (rmErr) {
-    failures.push(`${plan.packageRel}: ${rmErr instanceof Error ? rmErr.message : String(rmErr)}`);
+  for (const path of cleanup) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+    } catch (rmErr) {
+      failures.push(`${path}: ${rmErr instanceof Error ? rmErr.message : String(rmErr)}`);
+    }
   }
   const original = originalError instanceof Error ? originalError : new GenMenuError(String(originalError));
   if (failures.length > 0) {
@@ -838,5 +875,6 @@ export function editSummary(plan: GeneratePlan): string[] {
     `${MOCK_ASSEMBLY_TSX}: ${mockSampleEntryLine(plan.inputs)}`,
     `${STYLE_CSS}: ${styleLine(plan.inputs)}`,
     `${APP_PKG}: ${depLine(plan.inputs)}`,
+    ...(plan.codeownerLine === undefined ? [] : [`${CODEOWNERS}: ${plan.codeownerLine}`]),
   ];
 }

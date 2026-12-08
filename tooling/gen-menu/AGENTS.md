@@ -4,7 +4,7 @@ Generates and removes one menu group package and its app wiring (import, spread,
 
 ## Rules
 
-- When you create a group folder, add its group line to `.github/CODEOWNERS` yourself; `repo-invariants` catches a missing line and a line pointing at a missing folder. The generator adds no sidebar group.
+- Declare the sidebar group before running the generator, which manages its explicit CODEOWNERS row and keeps a pre-existing docs-only group folder.
 - Never edit generator marker regions by hand.
 - Change the `--page-type` slots (`PAGE_SLOTS`) together with 06 §12.
 - A generate or remove run is one transaction (GEN-01).

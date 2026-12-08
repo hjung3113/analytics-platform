@@ -8,6 +8,7 @@ import {
   STYLE_CSS, APP_PKG, checkAppMarkers, ownedLine, pageName, resolveRoot, splitLines,
 } from '../src/generate.ts';
 import { PACKAGE_PREFIX } from '../src/prefix.ts';
+import { CODEOWNERS } from '../src/codeowners.ts';
 import { mockActionImportLine, mockActionSpreadLine, mockImportLine, mockSampleEntryLine, mockSpreadLine, type MenuInputs, type PageType } from '../src/templates.ts';
 import {
   PROBE_FOLDER, PROBE_PLACEMENTS, PROBE_SPACE, PROBE_TEST_REL, assertCleanTree, gitPorcelain,
@@ -66,7 +67,7 @@ function restoreFile(path: string, snapshot: string): void {
   if (readFileSync(path, 'utf8') !== snapshot) writeFileSync(path, snapshot);
 }
 
-type Snapshots = { menus: string; main: string; style: string; appPkg: string; lock: string };
+type Snapshots = { menus: string; main: string; style: string; appPkg: string; codeowners: string; lock: string };
 
 /** `root` and `spawn` are injectable for the temp-root test (#805); the CLI uses the workspace root and spawnSync. */
 export function buildRevertSteps(snapshots: Snapshots, root = ROOT, spawn: typeof spawnSync = spawnSync, placement: ProbePlacement = 'menus'): RevertSteps {
@@ -109,6 +110,7 @@ export function buildRevertSteps(snapshots: Snapshots, root = ROOT, spawn: typeo
         [mainPath, snapshots.main],
         [stylePath, snapshots.style],
         [appPkgPath, snapshots.appPkg],
+        [join(root, CODEOWNERS), snapshots.codeowners],
         [lockPath, snapshots.lock],
       ];
       for (const [path, snapshot] of touched) {
@@ -150,6 +152,7 @@ function main(placement: ProbePlacement): { fallback: boolean; failures: { step:
     main: readFileSync(MAIN, 'utf8'),
     style: readFileSync(STYLE, 'utf8'),
     appPkg: readFileSync(APP_PKG_PATH, 'utf8'),
+    codeowners: readFileSync(join(ROOT, CODEOWNERS), 'utf8'),
     lock: readFileSync(join(ROOT, LOCKFILE), 'utf8'),
   };
   let gateError: unknown;
@@ -189,7 +192,7 @@ function main(placement: ProbePlacement): { fallback: boolean; failures: { step:
 function verifyGeneratedScaffold(placement: ProbePlacement): void {
   const packageRel = probePackageRel(placement);
   const packageDir = join(ROOT, packageRel);
-  for (const rel of ['src/endpoints.ts', 'src/mock/index.ts', 'src/mock/index.test.ts']) {
+  for (const rel of ['src/endpoints.ts', 'src/mock/index.ts', 'src/mock/__tests__/index.test.ts']) {
     if (!existsSync(join(packageDir, rel))) throw new GenMenuError(`probe: ${packageRel}/${rel} was not generated`);
   }
   if (existsSync(join(packageDir, 'src/api.ts'))) throw new GenMenuError(`probe: ${packageRel}/src/api.ts must not be generated anymore`);
