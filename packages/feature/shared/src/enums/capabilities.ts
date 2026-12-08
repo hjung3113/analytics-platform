@@ -213,6 +213,62 @@ export const CAPABILITY_META: Readonly<Record<Capability, CapabilityMeta>> = {
   'eqv.window.import': { sensitive: false, adminModuleBypass: 'always', sessionOnly: true },
 };
 
+/**
+ * Which Managed System a grant or request of each platform capability names (#3837). `none`: workspace-wide only, the
+ * request carries no system; `optional`: one system or the whole workspace; `required`: exactly one system. The server's
+ * supported-scope policy and the permission request screen both read this one declaration, so a new capability cannot
+ * be added without stating its scope (a hand copy on the screen once missed three and every such request was refused).
+ * `scope.read` and `saved_view.approve` are never requested with a system (the policy returns no candidate for them).
+ */
+export type ManagedSystemScope = 'none' | 'optional' | 'required';
+export const CAPABILITY_MANAGED_SYSTEM_SCOPE: Readonly<Record<Capability, ManagedSystemScope>> = {
+  'scope.read': 'none',
+  'saved_view.approve': 'none',
+  'workspace.read': 'none',
+  'workspace.admin': 'none',
+  'voc.triage': 'required',
+  'voc.read': 'required',
+  'voc.read_public': 'required',
+  'voc.create': 'required',
+  'finding.read': 'required',
+  'finding.manage': 'required',
+  'task_request.self_approve': 'required',
+  'survey.read': 'required',
+  'survey.manage': 'required',
+  'survey.read_personal_responses': 'required',
+  'survey.export': 'optional',
+  'knowledge.catalog.manage': 'none',
+  'knowledge.catalog.import': 'none',
+  'knowledge.item.publish': 'none',
+  'knowledge.spec.publish': 'none',
+  'improvement.manage': 'none',
+  'lifecycle.project.manage': 'none',
+  'lifecycle.round.manage': 'none',
+  'lifecycle.issue.contribute': 'none',
+  'lifecycle.issue.link': 'none',
+  'lifecycle.issue.triage': 'none',
+  'lifecycle.gate.decide': 'none',
+  'lifecycle.item.decide': 'none',
+  'lifecycle.followup.request': 'none',
+  'knowledge.draft.create': 'none',
+  'explorer.source.read': 'none',
+  'validation.catalog.report': 'none',
+  'explorer.export': 'none',
+  'explorer.investigate': 'none',
+  'explorer.handoff': 'none',
+  'dataset.manage': 'none',
+  'dataset.baseline.approve': 'none',
+  'dataset.suite.run': 'none',
+  'knowledge.access.manage': 'none',
+  'eqv.view': 'none',
+  'eqv.layout.edit': 'none',
+  'eqv.layout.publish': 'none',
+  'eqv.rules.edit': 'none',
+  'eqv.dictionary.global_edit': 'none',
+  'eqv.mapping.publish': 'none',
+  'eqv.window.import': 'none',
+};
+
 export function isCapability(value: string): value is Capability {
   return (CAPABILITIES as readonly string[]).includes(value);
 }

@@ -318,6 +318,17 @@ describe('새 권한 요청', () => {
       system: null,
       expectedBody: { requested_capability: 'knowledge.catalog.manage', reason: '사유' },
     },
+    // #3837: the person-registered item rights are workspace-wide on the server; a 시스템 made the request fail.
+    ...([
+      ['lifecycle.issue.contribute', '사람 등록 항목 작성·댓글'],
+      ['lifecycle.issue.link', '사람 등록 항목 근거 연결'],
+      ['lifecycle.issue.triage', '사람 등록 항목 처리'],
+    ] as const).map(([capability, label]) => ({
+      label: `${capability} has no 시스템 field`,
+      capability: label,
+      system: null,
+      expectedBody: { requested_capability: capability, reason: '사유' },
+    })),
     {
       label: 'survey.export workspace-wide omits the 시스템',
       capability: '설문 데이터 내보내기',
