@@ -230,11 +230,9 @@ function isGenericReadError(element: Element, title: string) {
   }
   if (!element.matches('div.font-semibold, span.font-semibold') || !widget) return false;
   if (widget.matches('[data-outcome-banner]')) return element.classList.contains('text-text-danger-label');
-  // StateMessage puts its icon wrapper in the title and uses alert for danger. The neutral
-  // variant can also signal a load failure when the consumer gives it the SDK retry action.
+  // StateMessage puts its icon wrapper in the title and uses alert for danger.
   if (widget.firstElementChild !== element || !element.firstElementChild?.matches('span')) return false;
-  if (widget.matches('[role="alert"]')) return true;
-  return widget.matches('[role="status"].bg-surface-sunken') && hasRetryAction(widget);
+  return widget.matches('[role="alert"]');
 }
 
 function hasRetryAction(element: HTMLElement) {
@@ -349,7 +347,7 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
       }
     }
     const state = screenState();
-    const presentationFailures: { detail: string; known: boolean }[] = [];
+    const presentationFailures: { kind: KnownFailure[4]; detail: string; known: boolean }[] = [];
     recordNewErrors(state.errors, control.errors);
     const index = outcomes.indexOf(outcome);
     const hasNotice = state.notices[index]! > control.notices[index]!;
@@ -366,8 +364,7 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
       record('text only', textChange(control.text, state.text), observed);
     }
     const unexpected = [...failures, ...presentationFailures.filter(({ known }) => !known).map(({ detail }) => detail)];
-    expect.soft(unexpected, `${menu.id} / ${endpoints.join(', ')} / ${outcome} (${mode})`).toEqual([]);
-    return { replies, overrides, text: state.text, canCompare: failures.length === 0, hasOriginalPresentationFailure };
+    return { replies, overrides, text: state.text, canCompare: failures.length === 0, hasOriginalPresentationFailure, presentationFailures, unexpected };
 
     function recordNewErrors(errors: readonly string[], controlErrors: readonly string[]) {
       const remainingErrors = [...controlErrors];
@@ -384,7 +381,7 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
       const keys = observed.map(endpoint => failureKey([menu.id, endpoint, outcome, mode === 'menu' ? 'menu-forbidden' : mode, kind]));
       const known = keys.length > 0 && keys.every(key => knownFailureKeys.has(key));
       if (known) for (const key of keys) observedKnownFailures.add(key);
-      presentationFailures.push({ detail, known });
+      presentationFailures.push({ kind, detail, known });
     }
   } catch (error) {
     record('hard failure', `Mount or observation threw: ${String(error)}`, endpoints);
@@ -401,7 +398,11 @@ async function exercise(menu: MenuEntry, address: Address, control: ScreenState,
 
 async function exerciseOutcomes(menu: MenuEntry, address: Address, control: ScreenState, endpoint: string, setup?: Overrides) {
   const attempts = [];
-  for (const outcome of outcomes) attempts.push(await exercise(menu, address, control, [endpoint], outcome, 'endpoint', setup));
+  for (const outcome of outcomes) {
+    const attempt = await exercise(menu, address, control, [endpoint], outcome, 'endpoint', setup);
+    if (attempt) expect.soft(attempt.unexpected, `${menu.id} / ${endpoint} / ${outcome} (endpoint)`).toEqual([]);
+    attempts.push(attempt);
+  }
   const sameNotice: KnownFailure[] = [];
   const first = attempts[0];
   if (first && attempts.every(attempt => attempt?.canCompare && attempt.text === first.text)) {
@@ -442,33 +443,64 @@ it.each([
   expect(findings.slice(firstFinding).filter(finding => finding.result === 'hard failure').map(finding => finding.outcome)).toEqual(expected);
 });
 
+const markedRetry = <button type="button" data-outcome-retry>Refresh</button>;
+
 it.each([
-  { retryOn: 'too_large', action: <button type="button" aria-label="Retry">Try again</button>, expected: ['too_large'] },
-  { retryOn: 'forbidden', action: <a href="#retry">다시 시도</a>, expected: ['forbidden'] },
-  { retryOn: 'empty', action: <button type="button" data-outcome-retry>Refresh</button>, expected: [] },
-] as const)('classifies notice retry for $retryOn', async ({ retryOn, action, expected }) => {
+  { retryOn: 'empty', action: <button type="button">다시 시도</button>, expected: [] },
+  { retryOn: 'forbidden', action: markedRetry, expected: ['generic-error'] },
+] as const)('classifies a forced $retryOn with a neutral SDK retry notice', async ({ retryOn, action, expected }) => {
   const endpoint = MOCK_ENDPOINTS.find(({ spec }) => spec.id === 'logExplorer.investigations')!.spec;
   const titles = { empty: 'No saved investigations yet', too_large: 'Narrow the time window', forbidden: 'This site is restricted' };
   function Probe() {
     const { response } = useMenuQuery(endpoint, { page: 0, pageSize: 5 });
     const outcome = outcomes.find(value => value === response?.outcome);
     if (!outcome) return <p>Saved investigations</p>;
-    return <Callout tone="amber" action={outcome === retryOn ? action : undefined}>{titles[outcome]}</Callout>;
+    return <StateMessage icon={null} title={titles[outcome]} action={outcome === retryOn ? action : undefined} />;
   }
   const home = registry.menuById('home');
   if (!home.component) throw new Error('The outcome fixture requires the Home screen route');
   const menu = { ...home, component: lazy(async () => ({ default: Probe })) };
   const [address] = addresses(menu);
-  const genericErrors: Outcome[] = [];
+  await mount(menu, address!);
+  const control = screenState();
+  cleanup();
   for (const outcome of outcomes) {
-    const replies = await mount(menu, address!, { endpointOutcomes: new Map([[endpoint.id, outcome]]) });
-    expect(replies.get(endpoint.id)).toEqual(new Set([outcome]));
-    const state = screenState();
-    expect(state.text).toContain(titles[outcome]);
-    if (retryErrors(state, outcome).length > 0) genericErrors.push(outcome);
-    cleanup();
+    const attempt = await exercise(menu, address!, control, [endpoint.id], outcome, 'endpoint');
+    expect(attempt?.canCompare).toBe(true);
+    expect(attempt?.text).toContain(titles[outcome]);
+    expect(attempt?.presentationFailures.map(({ kind }) => kind)).toEqual(outcome === retryOn ? expected : []);
   }
-  expect(genericErrors).toEqual(expected);
+});
+
+it.each([
+  { retryOn: 'too_large', actions: [<button type="button" aria-label="Retry">Try again</button>, markedRetry], expected: ['too_large'] },
+  { retryOn: 'forbidden', actions: [<a href="#retry">다시 시도</a>, markedRetry], expected: ['forbidden'] },
+  { retryOn: 'empty', actions: [markedRetry], expected: [] },
+] as const)('classifies notice retry for $retryOn', async ({ retryOn, actions, expected }) => {
+  const endpoint = MOCK_ENDPOINTS.find(({ spec }) => spec.id === 'logExplorer.investigations')!.spec;
+  const titles = { empty: 'No saved investigations yet', too_large: 'Narrow the time window', forbidden: 'This site is restricted' };
+  const home = registry.menuById('home');
+  if (!home.component) throw new Error('The outcome fixture requires the Home screen route');
+  for (const action of actions) {
+    function Probe() {
+      const { response } = useMenuQuery(endpoint, { page: 0, pageSize: 5 });
+      const outcome = outcomes.find(value => value === response?.outcome);
+      if (!outcome) return <p>Saved investigations</p>;
+      return <Callout tone="amber" action={outcome === retryOn ? action : undefined}>{titles[outcome]}</Callout>;
+    }
+    const menu = { ...home, component: lazy(async () => ({ default: Probe })) };
+    const [address] = addresses(menu);
+    const genericErrors: Outcome[] = [];
+    for (const outcome of outcomes) {
+      const replies = await mount(menu, address!, { endpointOutcomes: new Map([[endpoint.id, outcome]]) });
+      expect(replies.get(endpoint.id)).toEqual(new Set([outcome]));
+      const state = screenState();
+      expect(state.text).toContain(titles[outcome]);
+      if (retryErrors(state, outcome).length > 0) genericErrors.push(outcome);
+      cleanup();
+    }
+    expect(genericErrors).toEqual(expected);
+  }
 });
 
 it.each(['Could not load the investigation.', 'Could not load model items.'])('counts a consumer load error in its own region (%s)', title => {
@@ -495,10 +527,10 @@ it('counts an SDK alert title with unfamiliar copy and allows an outcome-specifi
   expect(screenState().errors).toEqual(['platform-main: 서버가 응답을 보내지 않았습니다.']);
 });
 
-it('counts a retryable SDK error after the consumer changes its message', () => {
+it('counts an SDK danger state with retry after the consumer changes its message', () => {
   const view = (title: string) => <I18nProvider><main id="platform-main">
     <section aria-label="Results">
-      <StateMessage icon={null} title={title} action={<button type="button">다시 시도</button>} />
+      <StateMessage icon={null} title={title} tone="danger" action={<button type="button">다시 시도</button>} />
     </section>
   </main></I18nProvider>;
   const { rerender } = render(view('Could not retrieve the investigation.'));
@@ -575,6 +607,7 @@ it.each(menus)('$id makes outcomes visible for its reachable reads', { timeout: 
   // One menu-wide attempt at the address that reached the most reads. A denied parent can prevent dependent requests.
   if (combined) {
     const result = await exercise(menu, combined.address, combined.control, [...tested], 'forbidden', 'menu');
+    if (result) expect.soft(result.unexpected, `${menu.id} / ${[...tested].join(', ')} / forbidden (menu)`).toEqual([]);
     observeForced(combined.address, result);
   }
   // New replies can extend this map during iteration. Each registration is scheduled once per screen.

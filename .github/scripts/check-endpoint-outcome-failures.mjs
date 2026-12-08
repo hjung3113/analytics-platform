@@ -34,6 +34,8 @@ function addedFailures(base, current) {
 
 async function compareFailures(beforeSource, readCurrent, base, { hasCutoff = true } = {}) {
   const current = await readRows(readCurrent(), 'current list');
+  // Allow initial-introduction comparison only when the base has neither the cutoff file nor the list file.
+  assert(beforeSource !== undefined || !hasCutoff, `Base ${base} has the release cutoff but is missing the known failure list (${list})`);
   const added = beforeSource === undefined
     ? current.filter(row => !isApprovedFailureKey(cutoffFailureKey(row)))
     : addedFailures(await readRows(beforeSource, `base ${base}`), current)
@@ -52,14 +54,19 @@ async function main([base]) {
     const source = rows => `export const knownFailures: readonly string[][] = ${JSON.stringify(rows)};`;
     const invalid = [...remaining.slice(0, 2), 'ok', ...remaining.slice(3)];
     const approved = ['log-knowledge-model', 'logKnowledge.items', 'empty', 'endpoint', 'generic-error'];
-    await compareFailures(undefined, () => source([approved]), 'test base');
+    await compareFailures(undefined, () => source([approved]), 'test base', { hasCutoff: false });
     const reclassified = [...approved.slice(0, 4), 'same-notice'];
-    await compareFailures(undefined, () => source([reclassified]), 'test base');
+    await compareFailures(undefined, () => source([reclassified]), 'test base', { hasCutoff: false });
     await compareFailures(source([approved]), () => source([reclassified]), 'test base');
     const baselineAddition = ['eqv-onboarding', 'eqv.fleet', 'forbidden', 'endpoint', 'same-notice'];
+    await compareFailures(undefined, () => source([approved, baselineAddition]), 'base without list or cutoff', { hasCutoff: false });
     await compareFailures(source([approved]), () => source([approved, baselineAddition]), 'base before cutoff', { hasCutoff: false });
     await assert.rejects(
-      compareFailures(source([approved]), () => source([approved, baselineAddition]), 'base with cutoff'),
+      compareFailures(undefined, () => source([approved, baselineAddition]), 'base with cutoff only', { hasCutoff: true }),
+      /has the release cutoff but is missing the known failure list/,
+    );
+    await assert.rejects(
+      compareFailures(source([approved]), () => source([approved, baselineAddition]), 'base with list and cutoff', { hasCutoff: true }),
       /Known endpoint outcome failures added/,
       'A removed baseline addition cannot be re-added',
     );
@@ -70,16 +77,16 @@ async function main([base]) {
     );
     const missingCurrent = () => { throw new Error('ENOENT: current failure list'); };
     const cases = [
-      ['base without a file', undefined, () => source([remaining]), /Known endpoint outcome failures added/],
-      ['current file missing', undefined, missingCurrent, /ENOENT/],
+      ['base without list or cutoff', undefined, () => source([remaining]), /Known endpoint outcome failures added/, { hasCutoff: false }],
+      ['current file missing', undefined, missingCurrent, /ENOENT/, { hasCutoff: false }],
       ['duplicate current row', source([original]), () => source([original, original]), /Duplicate known failure/],
       ['invalid base tuple', source([invalid]), () => source([]), /Invalid known failure/],
       ['unapproved reclassification', source([original]), () => source([[...original.slice(0, 4), 'same-notice']]), /Known endpoint outcome failures added/],
       ['removed reclassified row', source([]), () => source([reclassified]), /Known endpoint outcome failures added/],
       ['both kinds for one reclassified row', source([approved]), () => source([approved, reclassified]), /Duplicate known failure/],
     ];
-    for (const [name, before, readCurrent, expected] of cases) {
-      await assert.rejects(compareFailures(before, readCurrent, 'test base'), expected, name);
+    for (const [name, before, readCurrent, expected, options] of cases) {
+      await assert.rejects(compareFailures(before, readCurrent, 'test base', options), expected, name);
     }
     console.log('Endpoint outcome failure check self-test passed');
     return;
