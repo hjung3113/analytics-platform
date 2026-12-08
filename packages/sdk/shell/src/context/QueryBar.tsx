@@ -253,6 +253,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   // The page-condition layer's «조회 조건에서 바꾸기»: open the editor when folded, else move focus into it.
   const requestEditor = (request?: TargetPickerRequest) => {
     if (workspace && !expanded) {
+      focusOnOpen.current = 'first';
       queryOpener.current = request?.opener instanceof HTMLButtonElement ? request.opener : null;
       interactedOutside.current = false;
     }
@@ -315,7 +316,10 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   }}>
     <Button ref={pinTrigger} data-query-editor-pin type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={pinLabel} onClick={event => {
       // The movable host restores its focused control after adoption. Move off the pin before unpinning.
-      if (pinned && document.activeElement === event.currentTarget) focusEditor('first');
+      if (pinned) {
+        if (document.activeElement === event.currentTarget) focusEditor('first');
+        focusOnOpen.current = 'first';
+      }
       focusPin.current = !pinned;
       setWorkspaceSurface(pinned ? 'popover' : 'pinned');
     }}>
@@ -431,7 +435,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     return <>
       <section role="region" aria-label={region} data-query-bar data-query-bar-collapsed data-canvas-band
         className={cn('sticky z-20 min-w-0 bg-surface-band', shareStickyTop ?? 'top-12.5')}>
-        <Popover open={popoverOpen} onOpenChange={open => { if (!open) toggle(false); }}>
+        <Popover modal={false} open={popoverOpen} onOpenChange={open => { if (!open) toggle(false); }}>
           <WorkspaceQueryBarRow line={{
             query: chips, queryOpen: expanded, queryEditorId: editorId, chip: CONDITION_CHIP,
             onQueryChip: event => toggleFrom(event.currentTarget),
@@ -452,8 +456,10 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto"
             onOpenAutoFocus={event => {
               event.preventDefault();
-              if (document.activeElement === pinTrigger.current || !editor.current?.contains(document.activeElement)) focusEditor(focusOnOpen.current ?? 'first');
+              // Automatic disclosure leaves arrival focus with the page.
+              const target = focusOnOpen.current;
               focusOnOpen.current = null;
+              if (target && (document.activeElement === pinTrigger.current || !editor.current?.contains(document.activeElement))) focusEditor(target);
             }}
             onInteractOutside={event => {
               if (event.defaultPrevented) return;
