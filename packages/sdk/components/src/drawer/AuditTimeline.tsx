@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { ChevronDown, FilePen, FilePlus2, FileX2, Loader2, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
+import { Ban, ChevronDown, FilePen, FilePlus2, FileX2, Loader2, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
 import { formatFeedTime, useI18n, useMessages, type AuditMore } from '@ap/kernel';
-import { Button, StatusBadge } from '@ap/ui';
+import { Button, cn, StatusBadge } from '@ap/ui';
 import { compareAuditEvents, type AuditEvent, type Text } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { releaseFocusLater } from '../state/releaseFocusLater';
+import { StateMessageContent, useStateMessageBox } from '../StateView';
 
 const ICONS = { create: FilePlus2, update: FilePen, retire: FileX2, sync: RefreshCw, delete: Trash2 };
 const ACTION_KEY = {
@@ -39,13 +40,14 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   const m = useMessages(COMPONENTS_MESSAGES);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const captionRef = useRef<HTMLParagraphElement>(null);
-  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
   // Remember which button held focus so its removal can hand focus to the result.
   const buttonFocused = useRef<HTMLButtonElement | null>(null);
   const last = more?.last ?? null;
   // Withdrawn access shows no change already read, whatever `events` the caller still holds.
   const forbidden = more?.status === 'error' && more.error?.outcome === 'forbidden';
+  const denialBox = useStateMessageBox({ compact: true });
   const showsButton = !forbidden && events.length > 0 && more !== undefined && more.status !== 'end';
   useEffect(() => {
     const button = buttonRef.current;
@@ -66,7 +68,9 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   if (forbidden) return <div className="space-y-3">
     {null}
     {null}
-    <p ref={noticeRef} role="status" tabIndex={-1} className="t-caption text-text-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{m('auditForbidden')}</p>
+    <div ref={noticeRef} role={denialBox.role} tabIndex={-1} className={cn(denialBox.className, 'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring')}>
+      <StateMessageContent icon={<Ban className="size-4" aria-hidden />} title={m('auditForbidden')} body={m('auditForbiddenBody')} />
+    </div>
   </div>;
   if (!events.length) return <p className="rounded-md bg-surface-sunken p-3 text-xs text-text-secondary">{m('auditEmpty')}</p>;
   const sorted = [...events].sort(compareAuditEvents);
@@ -128,6 +132,6 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
           {m('auditLoadError')} <span className="t-mono">{t('correlationId')}: {failed.correlationId}</span>
         </p>}
       </div>}
-    <p role="status" className="sr-only">{last && <span key={last.seq}>{announcement}</span>}</p>
+    <div role="status" className="sr-only">{last && <span key={last.seq}>{announcement}</span>}</div>
   </div>;
 }

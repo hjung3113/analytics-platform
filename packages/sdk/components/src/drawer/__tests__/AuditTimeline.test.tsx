@@ -238,6 +238,15 @@ describe('AuditTimeline older pages (ADR-0085)', () => {
     expect(document.body).toHaveFocus();
   });
 
+  it('draws the denial as the same forbidden state message other panels use', () => {
+    mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+    const region = screen.getByRole('status');
+    expect(region).toHaveTextContent('변경 이력을 볼 권한이 없습니다.');
+    expect(region).toHaveTextContent('권한이 필요하면 관리자에게 요청하세요.');
+    expect(region.querySelector('svg')).not.toBeNull();
+    expect(region).toHaveClass('rounded-md');
+  });
+
   it('says the denial in English under the en language', () => {
     vi.stubGlobal('localStorage', { getItem: () => 'en', setItem: () => undefined });
     try {
