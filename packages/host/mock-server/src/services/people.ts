@@ -1,13 +1,14 @@
+// Data only, no runtime import: the world (session users) reads it too, so it must not pull the engine in.
 import type { GroupMember } from '@ap/contracts';
-import { MockRegistrationError } from '../query/endpoints';
 
 /** One person of the mock directory: the `GroupMember` both people ports answer with. */
 export type DirectoryPerson = GroupMember;
 
 /**
  * The one mock people list. `lookupPeople` (adapter) and `searchPeople` (local saved-view store) both answer from it, so a
- * person picked through search reads back with the same name. The mock roles are people too. Fictional people; two share a
- * name so the affiliation line has work to do.
+ * person picked through search reads back with the same name. The mock roles are people too: their session `name` comes
+ * from here (`world.ts`), and their role label is the session `title`. Fictional people; two share a name so the
+ * affiliation line has work to do.
  */
 export const MOCK_PEOPLE: readonly DirectoryPerson[] = [
   { userId: 'engineer', displayName: '한지우', affiliation: '포토공정1팀' },
@@ -34,12 +35,6 @@ export function searchDirectory(directory: readonly DirectoryPerson[], query: st
   return directory.filter(p => p.displayName.toLowerCase().includes(q) || p.affiliation.toLowerCase().includes(q)).map(member);
 }
 
-/** A directory an assembly registers: every person has an id and a name, and no id appears twice. */
-export function checkDirectory(directory: readonly DirectoryPerson[]): void {
-  const seen = new Set<string>();
-  for (const person of directory) {
-    if (!person.userId || !person.displayName) throw new MockRegistrationError(`person ${person.userId || '(no id)'}: id and display name are required`);
-    if (seen.has(person.userId)) throw new MockRegistrationError(`person ${person.userId}: duplicate id`);
-    seen.add(person.userId);
-  }
-}
+/** The display name of a listed person, or the id itself when the list does not know it (never a blank). */
+export const personName = (directory: readonly DirectoryPerson[], id: string): string =>
+  directory.find(person => person.userId === id)?.displayName ?? id;

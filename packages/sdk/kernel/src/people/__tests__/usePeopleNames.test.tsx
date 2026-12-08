@@ -140,21 +140,50 @@ describe('PeopleNamesScope', () => {
     expect(seen.get('two')?.get('b')).toBe('Name b');
   });
 
-  it('joins an inner scope to the outer one and drops an unmounted caller\'s ids from the next request', async () => {
+  it('joins an inner scope to the outer one', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    render(wrap(testAdapter({ lookupPeople }), <PeopleNamesScope>
+      <Named name="outer" ids={['a']} />
+      <PeopleNamesScope><Named name="inner" ids={['b']} /></PeopleNamesScope>
+    </PeopleNamesScope>));
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b']]);
+    expect(seen.get('inner')).toBe(seen.get('outer'));
+  });
+
+  it('asks only for ids it has not asked yet: a shrunk set asks nothing and keeps the names, a grown set asks for the new id', async () => {
     const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
     const adapter = testAdapter({ lookupPeople });
-    const ui = (inner: boolean) => wrap(adapter, <PeopleNamesScope>
-      <Named name="outer" ids={['a']} />
-      <PeopleNamesScope>{inner ? <Named name="inner" ids={['b']} /> : null}<Named name="stay" ids={['c']} /></PeopleNamesScope>
+    const ui = (extra: readonly string[]) => wrap(adapter, <PeopleNamesScope>
+      <Named name="stay" ids={['a']} />
+      {extra.length ? <Named name="extra" ids={extra} /> : null}
     </PeopleNamesScope>);
-    const view = render(ui(true));
+    const view = render(ui(['b']));
     await flush();
-    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b', 'c']]);
-    expect(seen.get('inner')).toBe(seen.get('outer'));
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b']]);
 
-    view.rerender(ui(false));
+    view.rerender(ui([]));
     await flush();
-    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b', 'c'], ['a', 'c']]);
+    expect(lookupPeople).toHaveBeenCalledTimes(1);
+    expect(seen.get('stay')?.get('a')).toBe('Name a');
+
+    view.rerender(ui(['b', 'c']));
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a', 'b'], ['c']]);
+    expect(seen.get('stay')?.get('b')).toBe('Name b');
+    expect(seen.get('stay')?.get('c')).toBe('Name c');
+  });
+
+  it('asks again for every id after a session change', async () => {
+    const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.map(id => person(id, `Name ${id}`)));
+    let notify = () => {};
+    const adapter = testAdapter({ lookupPeople, subscribe: listener => { notify = listener; return () => {}; } });
+    render(wrap(adapter, <PeopleNamesScope><Named name="one" ids={['a']} /></PeopleNamesScope>));
+    await flush();
+    act(() => notify());
+    await flush();
+    expect(lookupPeople.mock.calls.map(([ids]) => ids)).toEqual([['a'], ['a']]);
+    expect(seen.get('one')?.get('a')).toBe('Name a');
   });
 
   it('asks once when a caller mounts in a later commit of the same render cascade (a portal host, a ref)', async () => {

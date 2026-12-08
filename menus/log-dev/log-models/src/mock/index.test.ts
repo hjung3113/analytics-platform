@@ -131,3 +131,17 @@ describe('synthetic attempt diagnostics (#1815 B2)', () => {
     expect(read('diagnostics', { attemptId: fixtureId(999) })).toBeNull();
   });
 });
+
+describe('actor names from the one mock people list (3763i Q38)', () => {
+  it('names the acting role, a picked owner and the fixture developer as the people list does, never by a bare id', () => {
+    write('gateDecide', { roundId: ROUND_ID, targetStage: 'beta', decision: 'rejected', reason: '필수 규칙 재확인' });
+    expect((read('roundDetail', { roundId: ROUND_ID }) as RoundDetail).gateDecisions.at(-1)?.decidedBy).toEqual({ id: 'admin', displayName: '오세진' });
+    const history = read('projectEvents', { projectId: PROJECT_ID }) as { rows: { actor: { id: string; displayName: string } }[] };
+    expect(history.rows[0]?.actor).toEqual({ id: 'admin', displayName: '오세진' });
+    expect(history.rows.at(-1)?.actor).toEqual({ id: fixtureId(41), displayName: '김개발' });
+    const request = write('requestCreate', { roundId: ROUND_ID, priority: 1, immediate: false });
+    expect((read('requestDetail', { requestId: request?.data.requestId }) as RequestDetail).requestedBy).toEqual({ id: 'admin', displayName: '오세진' });
+    write('projectUpdate', { id: PROJECT_ID, ownerActorId: 'u-kangminseo' });
+    expect(read('projectDetail', { projectId: PROJECT_ID })).toMatchObject({ owner: { id: 'u-kangminseo', displayName: '강민서' } });
+  });
+});

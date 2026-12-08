@@ -16,7 +16,7 @@ import { DEFAULT_RANGE_TO, EQUIPMENT, PUBLISHED_METRICS, SITES, installWorld, ty
 import { MockRegistrationError, serveEndpoint, type AnyMockEndpoint } from './query/endpoints';
 import { deleteNotice, importPreferences, listNotices, lookupPeople, patchPreferences, readPreferences, saveNotice, uploadFile } from './services/services';
 import { serveAction, type AnyMockAction } from './actions/actions';
-import { checkDirectory, MOCK_PEOPLE, type DirectoryPerson } from './services/people';
+import { MOCK_PEOPLE, type DirectoryPerson } from './services/people';
 
 const siteBoundContextKeys = new Set<ContextKey>(SITE_BOUND_CONTEXT_KEYS);
 
@@ -54,6 +54,16 @@ function checkAuditSeeds(seeds: readonly AuditEvent[]): void {
     }
     if (event.target.type === 'metric' && event.target.scopeId !== null) throw new MockRegistrationError(`audit seed ${event.id}: a metric has no scope`);
     try { instantEpochMs(event.at); } catch { throw new MockRegistrationError(`audit seed ${event.id}: at must be an instant with a zone`); }
+  }
+}
+
+/** A directory an assembly registers: every person has an id and a name, and no id appears twice. */
+function checkDirectory(directory: readonly DirectoryPerson[]): void {
+  const seen = new Set<string>();
+  for (const person of directory) {
+    if (!person.userId || !person.displayName) throw new MockRegistrationError(`person ${person.userId || '(no id)'}: id and display name are required`);
+    if (seen.has(person.userId)) throw new MockRegistrationError(`person ${person.userId}: duplicate id`);
+    seen.add(person.userId);
   }
 }
 

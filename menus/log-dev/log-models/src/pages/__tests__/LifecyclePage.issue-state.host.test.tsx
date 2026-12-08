@@ -437,6 +437,12 @@ describe('people names and the assignee picker (3763i)', () => {
     expect(properties().querySelector('[role="combobox"]')).toBeNull();
   });
 
+  it('labels the viewer as current assignee with the same name the 담당 row shows', async () => {
+    await openAssignee({ assignee: ID, people: { [ID]: '한지우' } });
+    await waitFor(() => expect(choices()).toEqual(['나 · 한지우 (현재 담당)']));
+    expect([...properties().querySelectorAll('dt')].find(dt => dt.textContent === '담당')?.nextElementSibling?.textContent).toBe('한지우');
+  });
+
   it('a searched person can be chosen as 담당 and is sent as assigneeActorId', async () => {
     const searchPeople = vi.fn<PeopleSearch>(async query => query === '윤' ? [{ userId: PICKED, displayName: '윤도현', affiliation: '식각공정팀' }] : []);
     const server = await openAssignee({ assignee: OTHER, people: { [OTHER]: '강민서' }, searchPeople });

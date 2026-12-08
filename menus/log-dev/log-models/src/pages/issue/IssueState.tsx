@@ -62,7 +62,9 @@ function AssigneeField({ fields, required, issue, actorId }: AssigneeProps) {
   const current = issue.assigneeActorId;
   const names = usePeopleNames(current ? [current] : []);
   const self = tx(issueText.self);
-  const choices: ComboboxOption[] = [{ value: actorId, label: current === actorId ? tx(issueText.currentAssignee(self)) : self }];
+  // The viewer as the current assignee reads «나 · <name>», so the choice matches the 담당 row's name.
+  const selfName = current === actorId ? names.get(actorId) : undefined;
+  const choices: ComboboxOption[] = [{ value: actorId, label: current === actorId ? tx(issueText.currentAssignee(selfName ? `${self} · ${selfName}` : self)) : self }];
   if (current && current !== actorId) choices.push({ value: current, label: tx(issueText.currentAssignee(actorLabel(current, actorId, lang, names))) });
   // The search hook needs a search to call, so the searching field is its own component (mounted only when there is one).
   if (searchPeople) return <AssigneeSearch fields={fields} required={required} choices={choices} search={searchPeople} />;

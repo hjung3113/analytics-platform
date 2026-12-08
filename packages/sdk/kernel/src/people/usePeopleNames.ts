@@ -17,17 +17,8 @@ const ScopeNames = createContext<ReadonlyMap<string, string>>(NO_NAMES);
 /** One key per id set: sorted and without repeats, so order and duplicates never ask again. */
 const idSetKey = (ids: Iterable<string>) => JSON.stringify([...new Set(ids)].sort());
 
-/** When a lookup starts once its effect runs. */
-type Start = (ask: () => void) => void;
-const AT_ONCE: Start = ask => ask();
-/**
- * After the render cascade in flight: React commits an update raised while committing (a portal host or a ref that mounts
- * more callers) before a microtask queued later, so the scope asks once for every caller the cascade mounted.
- */
-const AFTER_CASCADE: Start = ask => queueMicrotask(ask);
-
 /** The lookup itself, keyed by an id-set key and the session. */
-function useNamesOf(key: string, start: Start): ReadonlyMap<string, string> {
+function useNamesOf(key: string): ReadonlyMap<string, string> {
   const { adapter, revision, user } = usePlatform();
   const userId = user.id;
   const [answer, setAnswer] = useState<Answer>();
@@ -35,14 +26,11 @@ function useNamesOf(key: string, start: Start): ReadonlyMap<string, string> {
     const wanted = JSON.parse(key) as string[];
     if (wanted.length === 0) return;
     const controller = new AbortController();
-    start(() => {
-      if (controller.signal.aborted) return;
-      void lookupPeopleNames(adapter, wanted, controller.signal).then(names => {
-        if (!controller.signal.aborted) setAnswer({ adapter, revision, userId, names });
-      });
+    void lookupPeopleNames(adapter, wanted, controller.signal).then(names => {
+      if (!controller.signal.aborted) setAnswer({ adapter, revision, userId, names });
     });
     return () => controller.abort();
-  }, [adapter, revision, userId, key, start]);
+  }, [adapter, revision, userId, key]);
   return answer?.adapter === adapter && answer.revision === revision && answer.userId === userId ? answer.names : NO_NAMES;
 }
 
@@ -65,15 +53,57 @@ export function usePeopleNames(ids: readonly string[]): ReadonlyMap<string, stri
     declare(owner, JSON.parse(key) as string[]);
     return () => declare(owner, null);
   }, [declare, owner, key]);
-  const own = useNamesOf(declare ? NO_IDS : key, AT_ONCE);
+  const own = useNamesOf(declare ? NO_IDS : key);
   return declare ? scoped : own;
+}
+
+type ScopeLookup = { want(ids: readonly string[]): void };
+
+/**
+ * The scope's lookup. Per session (adapter, revision, user) it keeps the names it has and asks only for ids it has not asked
+ * yet, so a grown set asks for the new ids and a shrunk set asks nothing. The request starts after the render cascade in
+ * flight (a microtask): React commits an update raised while committing (a portal host or a ref that mounts more callers)
+ * first, so one request covers every caller the cascade mounted. A session change or unmount aborts what is in flight.
+ */
+function useScopeNames(key: string): ReadonlyMap<string, string> {
+  const { adapter, revision, user } = usePlatform();
+  const userId = user.id;
+  const [answer, setAnswer] = useState<Answer>();
+  const lookup = useRef<ScopeLookup | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const asked = new Set<string>();
+    const names = new Map<string, string>();
+    let wanted: readonly string[] = [];
+    let queued = false;
+    const ask = () => {
+      queued = false;
+      const missing = wanted.filter(id => !asked.has(id));
+      if (controller.signal.aborted || missing.length === 0) return;
+      for (const id of missing) asked.add(id);
+      void lookupPeopleNames(adapter, missing, controller.signal).then(found => {
+        if (controller.signal.aborted || found.size === 0) return;
+        for (const [id, name] of found) names.set(id, name);
+        setAnswer({ adapter, revision, userId, names: new Map(names) });
+      });
+    };
+    lookup.current = { want: ids => {
+      wanted = ids;
+      if (queued) return;
+      queued = true;
+      queueMicrotask(ask);
+    } };
+    return () => { controller.abort(); lookup.current = null; };
+  }, [adapter, revision, userId]);
+  useEffect(() => { lookup.current?.want(JSON.parse(key) as string[]); }, [adapter, revision, userId, key]);
+  return answer?.adapter === adapter && answer.revision === revision && answer.userId === userId ? answer.names : NO_NAMES;
 }
 
 /**
  * One people lookup for a screen: every `usePeopleNames` call below it adds its ids to one request (the union of the ids
- * its mounted callers hold), instead of one request per caller. The request starts after the render cascade that changed the
- * ids, so callers a portal or a later commit of the same cascade mounts join it. A scope inside another scope adds nothing
- * of its own: its callers join the outer one. Nothing is asked until a caller holds an id.
+ * its mounted callers hold), instead of one request per caller. It asks only for ids it has not asked in this session, after
+ * the render cascade that changed them (see `useScopeNames`). A scope inside another scope adds nothing of its own: its
+ * callers join the outer one. Nothing is asked until a caller holds an id.
  */
 export function PeopleNamesScope({ children }: { children: ReactNode }) {
   const outer = useContext(ScopeDeclare);
@@ -84,7 +114,7 @@ export function PeopleNamesScope({ children }: { children: ReactNode }) {
     else owners.current.delete(owner);
     setKey(idSetKey([...owners.current.values()].flat()));
   }, []);
-  const names = useNamesOf(outer ? NO_IDS : key, AFTER_CASCADE);
+  const names = useScopeNames(outer ? NO_IDS : key);
   if (outer) return children;
   return createElement(ScopeDeclare.Provider, { value: declare }, createElement(ScopeNames.Provider, { value: names }, children));
 }

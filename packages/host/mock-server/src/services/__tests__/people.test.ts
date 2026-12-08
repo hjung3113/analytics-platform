@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMockAdapter } from '../../adapter';
+import { getRole, setRole } from '../../server';
+import type { RoleId } from '../../world';
 import { MockRegistrationError } from '../../query/endpoints';
 import { createLocalSavedViewStore } from '../../saved-view/saved-view-store';
 import { defaultSavedViewSeed } from '../../saved-view/saved-view-seed';
@@ -28,6 +30,20 @@ describe('one mock people list (3763i Q38)', () => {
     const { found, looked } = await parity(people, people);
     expect(looked).toContainEqual({ userId: 'synthetic-developer', displayName: '합성 개발자', affiliation: '합성팀' });
     for (const person of found) expect(looked.find(row => row.userId === person.userId)).toEqual(person);
+  });
+
+  it('names each session user as lookup and search do, and keeps the role label as the title', async () => {
+    const adapter = createMockAdapter({ endpoints: [], registry: { menus: [] }, latency: 0 });
+    const previous = getRole();
+    try {
+      for (const [role, title] of [['engineer', '공정 엔지니어'], ['admin', '플랫폼 관리자'], ['viewer', '현업 문의자']] as const satisfies readonly [RoleId, string][]) {
+        setRole(role);
+        const { user } = adapter.session();
+        const [looked] = await adapter.lookupPeople([role]);
+        expect(user.name).toBe(looked?.displayName);
+        expect(user.title.ko).toBe(title);
+      }
+    } finally { setRole(previous); }
   });
 
   it.each([

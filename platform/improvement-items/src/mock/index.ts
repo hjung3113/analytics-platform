@@ -1,7 +1,9 @@
 /** Deterministic menu-owned fixtures; production screens never import this module. */
 import { filterRows, isAppRelativePath, validateFilters, type ActionSpec, type FieldError, type PageResult } from '@ap/contracts';
-import { USERS, MockActionInvalid, MockRequestError, defineMockAction, defineMockEndpoint, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
+import { MOCK_PEOPLE, USERS, MockActionInvalid, personName, MockRequestError, defineMockAction, defineMockEndpoint, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
 import { FORWARD, QUEST_QUERY_MAX, QUEST_SEARCH_PAGE_SIZE_MAX, REOPEN, SORT_IDS, actionSpecs, detailEndpoint, eventsEndpoint, filterSpecs, itemCreate, itemsEndpoint, questEndpoint, questSearchEndpoint, type CreateInput, type ItemEvent, type ItemRow, type ListParams, type Quest, type QuestSearchParams, type Status, type StatusInput, type Target, type UpdateInput } from '../endpoints';
+/** A person as the server joins it: the id with the one mock people list's name (3763i Q38), never the bare id when listed. */
+const person = (id: string) => ({ id, displayName: personName(MOCK_PEOPLE, id) });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const at = '2026-11-05T01:00:00.000Z';
 const itemId = (n: number) => `13280000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -13,7 +15,7 @@ export function resetItems() {
   rows = (['open', 'in_progress', 'done', 'verified', 'dropped'] as const).map((status, i) => ({
     id: itemId(i + 1), itemNo: i + 1, problem: ['이송 대기 시간 증가', '반복 동작의 편차 증가', '조치 후 처리량 확인', '공정 조건 조정', '중복 기록'][i]!,
     action: i ? '설비 조건 점검 및 조정' : null, actionDate: i >= 2 ? '2026-11-04' : null, status,
-    assignee: { id: 'admin', displayName: '관리자' }, quest: i > 0 && i < 4 ? { id: ['Q-1', 'Q-DOWN', 'Q-404'][i - 1]!, titleSnapshot: '대기 시간 줄이기' } : null,
+    assignee: person('admin'), quest: i > 0 && i < 4 ? { id: ['Q-1', 'Q-DOWN', 'Q-404'][i - 1]!, titleSnapshot: '대기 시간 줄이기' } : null,
     origin: { menuId: 'cycle-time', context: { scopeId: 'MEM', from: '2026-11-01T00:00:00', to: '2026-11-05T00:00:00' } },
     targets: [{ kind: 'equipment', externalKey: 'EQ01', displayName: 'EQ01' }],
     effectResult: i === 3 ? 'effective' : null, effectNote: null, effectCompareLink: null, dropReason: i === 4 ? '중복' : null,
@@ -313,13 +315,13 @@ export const improvementItemsMock: readonly AnyMockEndpoint[] = [
 function record(row: ItemRow, actor: string, eventType: string, before: object, reason: string | null = null) {
   const n = ++seq;
   row.updatedAt = new Date(Date.parse(at) + n * 1000).toISOString(); row.updatedBy = actor;
-  const event: ItemEvent = { id: itemId(1000 + n), seq: n, eventType, actor: { id: actor, displayName: actor }, occurredAt: row.updatedAt, changes: { before, after: structuredClone(row) }, reason };
+  const event: ItemEvent = { id: itemId(1000 + n), seq: n, eventType, actor: person(actor), occurredAt: row.updatedAt, changes: { before, after: structuredClone(row) }, reason };
   events.set(row.id, [...(events.get(row.id) ?? []), event]);
 }
 const find = (input: { itemId: string }) => rows.find(r => r.id === input.itemId.toLowerCase());
 const create = defineMockAction(itemCreate, { validate: input => inputErrors('itemCreate', input), handle: ({ input, actor }) => {
   const n = rows.length + 1;
-  const row: ItemRow = { id: itemId(n), itemNo: n, problem: input.problem.trim(), action: input.action ?? null, actionDate: input.actionDate ?? null, status: 'open', assignee: input.assigneeId ? { id: input.assigneeId, displayName: input.assigneeId } : null, quest: input.questId ? { id: input.questId, titleSnapshot: input.questTitle! } : null, origin: input.origin ?? null, targets: input.targets ? trimTargets(input.targets) : [], effectResult: null, effectNote: null, effectCompareLink: null, dropReason: null, version: '1', createdBy: actor, updatedBy: actor, createdAt: at, updatedAt: at };
+  const row: ItemRow = { id: itemId(n), itemNo: n, problem: input.problem.trim(), action: input.action ?? null, actionDate: input.actionDate ?? null, status: 'open', assignee: input.assigneeId ? person(input.assigneeId) : null, quest: input.questId ? { id: input.questId, titleSnapshot: input.questTitle! } : null, origin: input.origin ?? null, targets: input.targets ? trimTargets(input.targets) : [], effectResult: null, effectNote: null, effectCompareLink: null, dropReason: null, version: '1', createdBy: actor, updatedBy: actor, createdAt: at, updatedAt: at };
   rows.push(row); record(row, actor, 'created', {});
   return { data: { itemId: row.id, itemNo: n, version: row.version }, version: null };
 } });
@@ -338,7 +340,7 @@ const writes = actionSpecs.slice(1).map(spec => defineMockAction(spec as ActionS
       if (s.status === 'dropped') row.dropReason = s.reason!;
     }
     if (op === 'itemReopen') row.status = REOPEN[row.status] as Status;
-    if (op === 'itemAssign') row.assignee = input.assigneeId ? { id: input.assigneeId as string, displayName: input.assigneeId as string } : null;
+    if (op === 'itemAssign') row.assignee = input.assigneeId ? person(input.assigneeId as string) : null;
     if (op === 'itemLinkQuest') row.quest = input.questId ? { id: input.questId as string, titleSnapshot: input.questTitle as string } : null;
     if (JSON.stringify(row) !== JSON.stringify(before)) {
       row.version = String(Number(row.version) + 1);
