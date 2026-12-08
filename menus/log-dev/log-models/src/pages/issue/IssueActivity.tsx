@@ -36,11 +36,20 @@ function ActivityContent({ entry, roundLabels }: { entry: IssueActivityEntry; ro
       return <><p className="t-caption">{field ? tx(issueText[field]) : entry.field}</p><PlainText text={entry.body} /></>;
     }
     case 'occurrence': return <p>{roundLabels.get(entry.roundId) ?? tx(issueText.roundUnavailable)}</p>;
-    // A deleted file is named on none of its entries (`fileName: null`); its `deleted` entry carries the reason.
-    case 'attachment': return <PlainText text={entry.action === 'deleted'
-      ? tx(entry.reason ? issueText.deletedFileReason(entry.reason) : issueText.deletedFile)
-      : entry.fileName ?? tx(issueText.deletedFile)} />;
+    case 'attachment': return <PlainText text={attachmentText(entry, tx)} />;
   }
+}
+
+type AttachmentEntry = Extract<IssueActivityEntry, { kind: 'attachment' }>;
+
+/** A deleted file is named on none of its entries (`fileName: null`); its `deleted` entry carries the reason. */
+function attachmentText(entry: AttachmentEntry, tx: ReturnType<typeof useI18n>['tx']): string {
+  if (entry.action === 'deleted') return tx(entry.reason ? issueText.deletedFileReason(entry.reason) : issueText.deletedFile);
+  return entry.fileName ?? tx(issueText.deletedFile);
+}
+
+function entryTitle(entry: IssueActivityEntry) {
+  return entry.kind === 'attachment' && entry.action === 'deleted' ? issueText.attachmentDeleted : issueText[entry.kind];
 }
 
 export function IssueActivity({ api, issue, actorId, roundLabels, epoch, composer, filter, setFilter }: {

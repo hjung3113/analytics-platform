@@ -36,9 +36,9 @@ afterEach(() => {
 });
 
 it.each([
-  ['ko', ['synthetic-trace-01.log', '삭제된 파일', '삭제된 파일 · Synthetic wrong upload']],
-  ['en', ['synthetic-trace-01.log', 'Deleted file', 'Deleted file · Synthetic wrong upload']],
-] as const)('names an attached file, and reads a deleted file and its deletion by action (%s)', async (lang, texts) => {
+  ['ko', [['첨부', 'synthetic-trace-01.log'], ['첨부', '삭제된 파일'], ['첨부 삭제', '삭제된 파일 · Synthetic wrong upload']]],
+  ['en', [['Attachment', 'synthetic-trace-01.log'], ['Attachment', 'Deleted file'], ['Attachment deleted', 'Deleted file · Synthetic wrong upload']]],
+] as const)('names an attached file, and reads a deleted file and its deletion by action (%s)', async (lang, expected) => {
   const preferences = memoryStorage();
   preferences.setItem('platform:lang', lang);
   vi.stubGlobal('localStorage', preferences);
@@ -52,8 +52,13 @@ it.each([
           filter={{ category: 'attachment', change: 0 }} setFilter={vi.fn()} />
       </I18nProvider>);
     });
-    const contents = [...container.querySelectorAll('p.whitespace-pre-wrap')].map(node => node.textContent);
-    expect(contents).toEqual(texts);
+    // Each entry reads as its heading, then its text; the heading ends where the actor name starts.
+    const items = [...container.querySelectorAll('li')].map(node => node.textContent ?? '');
+    expect(items).toHaveLength(expected.length);
+    expected.forEach(([title, text], index) => {
+      expect(items[index]!.startsWith(title) && !items[index]!.startsWith(`${title} `)).toBe(true);
+      expect(items[index]!.endsWith(text)).toBe(true);
+    });
   } finally {
     act(() => root.unmount());
   }
