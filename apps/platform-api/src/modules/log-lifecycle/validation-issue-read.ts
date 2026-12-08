@@ -13,7 +13,7 @@ import {
   type ValidationIssueActivityResponse,
 } from '@ap/feature-shared';
 import { CLOSED_ISSUE_STATES, ISSUE_STATES, OPEN_ISSUE_STATES } from './domain/validation-issue-states.js';
-import { discussionVisible, readDiscussion, readIssueActivity, readIssueDetail, readIssueHistory, readIssueList, readIssueOccurrences, readIssueStateCounts, readIssueTransitions, type ActivityPageKey, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
+import { discussionVisible, readIssueActivity, readIssueDetail, readIssueList, readIssueOccurrences, readIssueStateCounts, readRoundDiscussion, rejudgeIssueDetail, type ActivityPageKey, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
 
 type Caller = { workspace_id: string; actor_id: string };
 const id = z.string().uuid();
@@ -65,21 +65,11 @@ export function createValidationIssueReader(deps: { db: Db }) {
       });
     return { ...listed, counts };
   }
-  async function comments(caller: Caller, target: DiscussionTarget, options: unknown = {}) {
-    const t = z.object({ kind: z.enum(['issue', 'round']), id }).strict().parse(target);
-    if (!await discussionVisible(deps.db, viewerOf(caller), t)) return null;
-    return page(caller, ['comments', t.kind, t.id], options,
-      (snapshot, after, limit) => readDiscussion(deps.db, viewerOf(caller), t, snapshot, after, limit), row => row.createdAt);
-  }
-  async function history(caller: Caller, issueId: string, options: unknown = {}, of: 'corrections' | 'transitions' = 'corrections') {
-    id.parse(issueId);
-    if (!await discussionVisible(deps.db, viewerOf(caller), { kind: 'issue', id: issueId })) return null;
-    if (of === 'transitions') {
-      return page(caller, ['history', issueId, 'transitions'], options,
-        (snapshot, after, limit) => readIssueTransitions(deps.db, viewerOf(caller), issueId, snapshot, after, limit), row => row.createdAt);
-    }
-    return page(caller, ['history', issueId], options,
-      (snapshot, after, limit) => readIssueHistory(deps.db, viewerOf(caller), issueId, snapshot, after, limit), row => row.createdAt);
+  async function roundComments(caller: Caller, roundId: string, options: unknown = {}) {
+    id.parse(roundId);
+    if (!await discussionVisible(deps.db, viewerOf(caller), { kind: 'round', id: roundId })) return null;
+    return page(caller, ['comments', 'round', roundId], options,
+      (snapshot, after, limit) => readRoundDiscussion(deps.db, viewerOf(caller), roundId, snapshot, after, limit), row => row.createdAt);
   }
   async function occurrences(caller: Caller, issueId: string, options: unknown = {}) {
     id.parse(issueId);
@@ -105,5 +95,9 @@ export function createValidationIssueReader(deps: { db: Db }) {
     const { rows, olderAfter } = result;
     return { rows: rows.reverse(), ...(olderAfter ? { olderCursor: encodeAfter(olderAfter) } : {}) };
   }
-  return { list, comments, history, occurrences, activity, detail: (caller: Caller, issueId: string) => readIssueDetail(deps.db, viewerOf(caller), id.parse(issueId)) };
+  return {
+    list, roundComments, occurrences, activity,
+    detail: (caller: Caller, issueId: string) => readIssueDetail(deps.db, viewerOf(caller), id.parse(issueId)),
+    rejudgeDetail: (caller: Caller, issueId: string, read: Parameters<typeof rejudgeIssueDetail>[3]) => rejudgeIssueDetail(deps.db, viewerOf(caller), id.parse(issueId), read),
+  };
 }

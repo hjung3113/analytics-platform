@@ -61,7 +61,9 @@ occurrence/근거 연결은 같은 workspace·개발 건의 읽을 수 있는 Ro
 | 등록/처리 | `validationIssueRegister`, `validationIssueChangeState`, `validationIssueAssign` |
 | 재발·근거·진단 연결 | `validationIssueLinkOccurrence`, `validationIssueLinkEvidence`, `validationIssueLinkDiagnostic` |
 | Round 전체 토론 | `roundDiscussion`, `roundDiscussionComment` |
-| 항목별 토론/이력 | `validationIssueThread`, `validationIssueComment`, `validationIssueHistory` |
+| 항목별 토론/이력 | `validationIssueActivity`(댓글·상태 전이·정정·발생을 한 흐름으로), `validationIssueComment` |
+
+항목별 댓글과 이력은 처음에 `validationIssueThread`·`validationIssueHistory` 두 읽기로 나뉘어 있었고, #3763에서 한 활동 읽기 `validationIssueActivity`로 합친 뒤 두 읽기를 지웠다.
 
 `ProgressNotesSection`은 댓글 작성/진행 메모·상태 사건 표시의 재사용 후보이며 현재 Finding/Task용 데이터 hook·권한을 그대로 호출하지 않는다. 어댑터로 토론 대상·읽기/쓰기 함수를 주입할 수 있는지 확인한다. domain-free 조각은 소비자 수와 관계없이 SDK에 두고, Issue 상태·저장·권한은 log-lifecycle에 둔다. rich editor는 H5, 첨부 upload는 H6([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))를 따른다. DetailDrawer·PlatformDataTable·EntityLink·Audit은 기존 부품/서비스를 재사용하고 새 전역 인증/포럼을 만들지 않는다.
 

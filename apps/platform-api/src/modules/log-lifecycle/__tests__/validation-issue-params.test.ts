@@ -11,7 +11,7 @@ describe('human validation issue query params', () => {
   it.each([0, 101, 1.5, '50', null])('refuses invalid page limit %s', limit => {
     expect(parseValidationIssueParams('validationIssues', { limit }).success).toBe(false);
   });
-  it.each(['validationIssueDetail', 'validationIssueThread', 'validationIssueHistory', 'roundDiscussion'] as const)('requires the target of %s', name => {
+  it.each(['validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'] as const)('requires the target of %s', name => {
     const field = name === 'roundDiscussion' ? 'roundId' : 'issueId';
     expect(parseValidationIssueParams(name, {}).success).toBe(false);
     expect(parseValidationIssueParams(name, { [field]: 'invalid' }).success).toBe(false);
@@ -24,11 +24,9 @@ describe('human validation issue query params', () => {
     }
   });
   // #1808 H3
-  it('filters issues by distinct known states and pages history by corrections or transitions', () => {
+  it('filters issues by distinct known states', () => {
     expect(parseValidationIssueParams('validationIssues', { projectId: id, states: ['reported', 'on_hold'] }).success).toBe(true);
     for (const states of [[], ['done'], ['reported', 'reported'], 'reported']) expect(parseValidationIssueParams('validationIssues', { states }).success).toBe(false);
-    expect(parseValidationIssueParams('validationIssueHistory', { issueId: id, of: 'transitions' }).success).toBe(true);
-    expect(parseValidationIssueParams('validationIssueHistory', { issueId: id, of: 'verdicts' }).success).toBe(false);
   });
 });
 

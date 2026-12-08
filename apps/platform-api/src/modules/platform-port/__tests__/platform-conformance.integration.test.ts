@@ -243,8 +243,6 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.hierarchy': { op: 'children', parentId: null, limit: 50 },
   'logLifecycle.validationIssues': {},
   'logLifecycle.validationIssueDetail': { issueId: NO_ROW },
-  'logLifecycle.validationIssueThread': { issueId: NO_ROW },
-  'logLifecycle.validationIssueHistory': { issueId: NO_ROW },
   'logLifecycle.validationIssueActivity': { issueId: NO_ROW },
   'logLifecycle.roundDiscussion': { roundId: NO_ROW },
   'logLifecycle.vfReviewItems': { roundId: NO_ROW, requestId: NO_ROW, attemptId: NO_ROW },
