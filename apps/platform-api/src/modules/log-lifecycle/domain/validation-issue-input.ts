@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import { COMMENT_BODY_MAX, normalizeCommentDocument } from '@ap/contract-schemas/rich-content';
+import { COMMENT_BODY_MAX, normalizeCommentDocument, richContentPlainText, type RichContentDocument } from '@ap/contract-schemas/rich-content';
 import { type TipTapDoc, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
-import { unsafeText } from '../../../lib/text-safety.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
 import { looksSecret } from './result-payload.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
@@ -28,18 +27,12 @@ const commentBody = prose(COMMENT_BODY_MAX, true);
 const optionalId = id.nullish().transform(v => v ?? null);
 const comment = { body: commentBody, correctsCommentId: optionalId };
 
-// Walk the bounded, canonical document including marks and attribute values.
-function richCommentFieldCode(value: unknown): 'malformed' | 'secret_detected' | undefined {
-  if (typeof value === 'string') {
-    if (looksSecret(value)) return 'secret_detected';
-    if (unsafeText(value)) return 'malformed';
-    return;
-  }
-  if (!value || typeof value !== 'object') return;
-  for (const child of Object.values(value) as unknown[]) {
-    const code = richCommentFieldCode(child);
-    if (code) return code;
-  }
+// Walk the bounded, canonical document including marks and attribute values. NUL and lone surrogates are already
+// refused by `normalizeCommentDocument`.
+function documentHasSecret(value: unknown): boolean {
+  if (typeof value === 'string') return looksSecret(value);
+  if (!value || typeof value !== 'object') return false;
+  return (Object.values(value) as unknown[]).some(documentHasSecret);
 }
 
 const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent: z.unknown(), correctsCommentId: optionalId }).strict()
@@ -69,14 +62,15 @@ const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent:
       ctx.addIssue({ code: 'custom', path: [normalized.field], message: normalized.code });
       return z.NEVER;
     }
-    // A secret split across formatted text nodes shows only in the joined plain text.
-    if (looksSecret(normalized.body)) {
+    // A secret split across formatted text nodes shows only in the joined plain text. Check the text before and after
+    // the normalizer drops control characters: `Bearer\r<token>` matches only before (LLC-15).
+    const rawText = richContentPlainText(bodyRichContent as RichContentDocument);
+    if (looksSecret(rawText) || looksSecret(normalized.body)) {
       ctx.addIssue({ code: 'custom', path: ['body'], message: 'secret_detected' });
       return z.NEVER;
     }
-    const code = richCommentFieldCode(normalized.bodyRichContent);
-    if (code) {
-      ctx.addIssue({ code: 'custom', path: richPath, message: code });
+    if (documentHasSecret(normalized.bodyRichContent)) {
+      ctx.addIssue({ code: 'custom', path: richPath, message: 'secret_detected' });
       return z.NEVER;
     }
     const doc: TipTapDoc = normalized.bodyRichContent;

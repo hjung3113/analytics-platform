@@ -42,6 +42,8 @@ describe('validation issue comment intake', () => {
     ['blank rich prose', { bodyRichContent: rich(' \u0007 ') }, 'body', 'required'],
     ['oversized rich prose', { bodyRichContent: rich('😀'.repeat(COMMENT_BODY_MAX + 1)) }, 'body', 'too_long'],
     ['secret in rich prose', { bodyRichContent: rich('Bearer abcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
+    ['secret joined by a carriage return the normalizer drops', { bodyRichContent: rich('Bearer\rabcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
+    ['secret joined by a vertical tab the normalizer drops', { bodyRichContent: rich('Bearer\u000babcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
     ['secret in a link href', { bodyRichContent: rich('Reference', 'https://example.test/?api_key=synthetic123456') }, 'bodyRichContent', 'secret_detected'],
     ['secret in a code block language', { bodyRichContent: {
       type: 'doc', content: [{
@@ -126,6 +128,8 @@ describe('validation issue intake', () => {
     expect(sql).toContain(`between 1 and ${L.title}`);
     expect(sql).toContain(`between 1 and ${L.body}`);
     expect(sql).toContain(`between 1 and ${COMMENT_BODY_MAX}`);
+    const states = readFileSync(new URL('../../../../migrations/0130_validation_issue_states.sql', import.meta.url), 'utf8');
+    expect(states).toContain(`char_length("log_lifecycle"."validation_issue_transition"."reason") between 1 and ${L.reason}`);
     for (const field of ['expected', 'actual', 'repro']) {
       expect(sql).toContain(`"${field}"), 0) <= ${L.body}`);
     }
