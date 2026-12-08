@@ -17,7 +17,7 @@
 //   report folder; only the repo's .gitignore files count, not a user's global excludes). There is no exception list: a line that names a path that must not exist is written without backticks.
 //
 // Guide rules (#3744): the `## Invariants` section of every folder `AGENTS.md` holds at most 25 non-empty lines. A bullet that starts
-//   with `- **<ID>**` is a rule and must read `- **<ID>** · `<repo path>` · <what must hold> · check: `<test path or command>``; other
+//   with a bold ID-shaped token must read `- **<ID>** · `<repo path>` · <what must hold> · check: `<test path or command>``; other
 //   bullets are free text until they are rewritten as rules. An ID (`KRN-03`) is unique across the repo; the rule path and a check that is a
 //   path (no whitespace) must exist like any other path. Reviewers and implementers cite these IDs, so a renamed or deleted guard test fails
 //   here instead of leaving a rule nobody can check.
@@ -78,8 +78,9 @@ export function findMissing(documents, exists) {
 }
 
 export const REVIEW_SECTION_MAX_LINES = 25;
-const RULE_START = /^- \*\*[A-Z][A-Z0-9]*-\d/;
-const RULE = /^- \*\*([A-Z][A-Z0-9]*-\d{2,})\*\* · `([^`]+)` · (.+?) · check: `([^`]+)`\s*$/;
+export const RULE_ID = /[A-Z][A-Z0-9]*-\d{2,}/;
+const RULE_CANDIDATE = /^- \*\*[^*\s]*-\d[^*\s]*\*\*/;
+const RULE = new RegExp(`^- \\*\\*(${RULE_ID.source})\\*\\* · \`([^\`]+)\` · (.+?) · check: \`([^\`]+)\`\\s*$`);
 
 /** Broken `## Invariants` rules in folder guides (`AGENTS.md`): format, duplicate IDs, missing paths, section length. */
 export function findRuleProblems(documents, exists) {
@@ -105,10 +106,11 @@ export function findRuleProblems(documents, exists) {
       }
       if (!inSection) continue;
       if (content.trim()) count += 1;
-      if (inFence || !RULE_START.test(content)) continue;
+      if (inFence || !RULE_CANDIDATE.test(content)) continue;
       const match = RULE.exec(content);
       if (!match) {
-        problems.push({ file, line, problem: 'broken rule line: - **<ID>** · `<path>` · <what must hold> · check: `<test or command>`' });
+        const format = '- **<ID>** · `<path>` · <what must hold> · check: `<test or command>`';
+        problems.push({ file, line, problem: `broken rule line: ${format} (ID must match ${RULE_ID.source})` });
         continue;
       }
       const [, id, target, , check] = match;
@@ -219,6 +221,24 @@ function selfTest() {
   assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:7 KRN-03: rule path')), 'a missing rule path fails, a command check passes');
   assert(said.some((item) => item.startsWith('packages/sdk/AGENTS.md:8 broken rule line')), 'a malformed rule fails, free text passes');
   assert(said.some((item) => item.startsWith('menus/x/AGENTS.md:3 rule ID KRN-01 is also used at packages/sdk/AGENTS.md:5')), 'duplicate IDs across guides fail');
+  const malformedIds = ['MENU-SPEC-01', 'msp-01', 'MSP-1'];
+  const ruleIdGuide = {
+    file: 'menus/spec/AGENTS.md',
+    text: [
+      '## Invariants',
+      ...[...malformedIds, 'MSP2-01'].map((id) =>
+        `- **${id}** · \`packages/sdk/a.ts\` · an invariant · check: \`pnpm test\``),
+      '- **Schema contract** uses the shared SDK.',
+    ].join('\n'),
+  };
+  const ruleIdProblems = findRuleProblems([ruleIdGuide], (target) => rulesPresent.has(target));
+  const missedIds = malformedIds.filter((id, index) =>
+    !ruleIdProblems.some(({ file, line }) => file === ruleIdGuide.file && line === index + 2));
+  assert(missedIds.length === 0, `malformed rule IDs were skipped: ${missedIds.join(', ')}`);
+  assert(ruleIdProblems.every(({ problem }) => problem.includes('[A-Z][A-Z0-9]*-\\d{2,}')), 'malformed rule IDs report the allowed grammar');
+  assert(ruleIdProblems.length === malformedIds.length, 'a valid rule and a bold free-text bullet pass');
+  const collectedIds = guideRules([ruleIdGuide]).map(({ id }) => id);
+  assert(collectedIds.length === 1 && collectedIds[0] === 'MSP2-01', 'rule collection includes only the valid rule');
   const long = ['## Invariants', ...Array.from({ length: REVIEW_SECTION_MAX_LINES + 1 }, (_, i) => `line ${i}`)].join('\n');
   const capped = findRuleProblems([{ file: 'a/AGENTS.md', text: long }], () => true);
   assert(capped.length === 1 && capped[0].problem.includes('cap is 25'), 'a section over the cap fails');
