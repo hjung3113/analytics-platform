@@ -28,7 +28,7 @@
 
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 
-import type { CapabilityName } from '@ap/feature-shared';
+import { type CapabilityName, isCapability, roleLevelMayHold } from '@ap/feature-shared';
 import type { Db } from '../../db/client.js';
 import { permissionDenies, permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
@@ -597,10 +597,12 @@ export function decideFromRows(
   // because revocation is an intentional action vs. passive expiry.
   // A capability that cannot be requested ordinarily (workspace.admin) carries
   // no requestable scope on any of these denies, like explicit_deny.
-  // Likewise for a User and a User-excluded capability: the request path refuses it (#1531), so no request is offered.
+  // Likewise for a capability the actor's Role Level may never hold (a User-excluded one, #1531; Admin-only
+  // `knowledge.access.manage`): the request path refuses it, so no request is offered (#3837).
   const requestableScope: RequestableScope[] | null =
     capabilities.isOrdinarilyRequestable(capability) &&
-    !capabilities.excludesRole(capability, actor.role_level)
+    !capabilities.excludesRole(capability, actor.role_level) &&
+    (!isCapability(capability) || roleLevelMayHold(capability, actor.role_level))
       ? [{ workspace_id: actor.workspace_id }]
       : null;
   if (sawRevoked) {

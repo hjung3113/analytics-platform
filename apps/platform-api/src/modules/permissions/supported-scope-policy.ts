@@ -1,46 +1,11 @@
 import { managedScope, validateSiteScope, type GrantScope } from './site-scope-policy.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 // Permission owns the write policy; source object fields are provenance only.
-import { CAPABILITY_MANAGED_SYSTEM_SCOPE, type Capability, type CapabilityName, type PermissionScopeCandidate, isCapability } from '@ap/feature-shared';
+import { type CapabilityName, type PermissionScopeCandidate, isCapability, isNotForUserRole, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY, UnknownCapabilityError } from './capability-registry.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { allManagedSystemIds } from '../managed-systems/read-projections.js';
-
-/** `workspace.admin` is granted only through the approval path, never requested ordinarily. */
-export function isOrdinarilyRequestable(capability: Capability): boolean {
-  return capability !== 'workspace.admin' && capability !== 'scope.read' && capability !== 'saved_view.approve';
-}
-
-/** ADR-0107: a User cannot receive these (request, approval, direct grant); Admin-only restrictions are judged below. */
-export const NOT_FOR_USER_ROLE: ReadonlySet<Capability> = new Set([
-  'knowledge.catalog.manage',
-  'knowledge.catalog.import',
-  'knowledge.item.publish',
-  'knowledge.spec.publish',
-  'improvement.manage',
-  'lifecycle.project.manage',
-  'lifecycle.round.manage',
-  'explorer.investigate',
-  'explorer.handoff',
-  'dataset.manage',
-  'dataset.baseline.approve',
-  'lifecycle.gate.decide',
-  'lifecycle.issue.triage',
-  'dataset.suite.run',
-  'knowledge.access.manage',
-  'eqv.layout.edit',
-  'eqv.layout.publish',
-  'eqv.rules.edit',
-  'eqv.dictionary.global_edit',
-  'eqv.mapping.publish',
-  'eqv.window.import',
-]);
-
-/** True when the User role may never exercise this capability, whatever grant rows exist (#1531). */
-export function isNotForUserRole(capability: Capability): boolean {
-  return NOT_FOR_USER_ROLE.has(capability);
-}
 
 export async function supportedScopeCandidates(
   tx: Tx,
@@ -52,8 +17,8 @@ export async function supportedScopeCandidates(
   // whose `required` branch (one candidate per Managed System) is the open answer a declared name must never reach.
   if (capabilities.isDeclared(capability)) return [{ managed_system_id: null }];
   if (!isCapability(capability)) throw new UnknownCapabilityError(capability);
-  if (capability === 'scope.read' || capability === 'saved_view.approve') return [];
-  const scope = CAPABILITY_MANAGED_SYSTEM_SCOPE[capability];
+  const scope = managedSystemScopeOf(capability);
+  if (scope === null) return [];
   if (scope === 'none') return [{ managed_system_id: null }];
   const ids = await allManagedSystemIds(tx, workspaceId);
   return [
@@ -126,13 +91,11 @@ export async function validateSupportedScope(
       fields: [{ path: [options.capabilityField ?? 'requested_capability'], code: 'custom' }],
     });
   }
-  if (options.recipientRole === 'user' && isCapability(capability) && NOT_FOR_USER_ROLE.has(capability)) {
-    throw new HttpError('validation.failed', 'capability is not available to the User role', {
-      fields: [{ path: [options.capabilityField ?? 'requested_capability'], code: 'custom' }],
-    });
-  }
-  if (capability === 'knowledge.access.manage' && options.recipientRole !== 'admin') {
-    throw new HttpError('validation.failed', 'capability requires an Admin recipient', {
+  if (isCapability(capability) && !roleLevelMayHold(capability, options.recipientRole)) {
+    const message = options.recipientRole === 'user' && isNotForUserRole(capability)
+      ? 'capability is not available to the User role'
+      : 'capability requires an Admin recipient';
+    throw new HttpError('validation.failed', message, {
       fields: [{ path: [options.capabilityField ?? 'requested_capability'], code: 'custom' }],
     });
   }

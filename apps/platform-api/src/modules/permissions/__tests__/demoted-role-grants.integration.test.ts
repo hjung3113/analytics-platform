@@ -4,6 +4,7 @@
 // Throwaway DB only (run through `pnpm --filter @ap/platform-api test:integration`).
 
 import { randomUUID } from 'node:crypto';
+import { NOT_FOR_USER_ROLE } from '@ap/feature-shared';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -12,7 +13,6 @@ import { actors } from '../../../db/schema/core.js';
 import { permissionGrants } from '../../../db/schema/permission.js';
 import { createCheckService } from '../check-service.js';
 import { actorScopeForCapability } from '../scope-service.js';
-import { NOT_FOR_USER_ROLE } from '../supported-scope-policy.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';

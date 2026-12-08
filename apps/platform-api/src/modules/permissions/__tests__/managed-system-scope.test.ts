@@ -1,7 +1,7 @@
 // #3837: the supported-scope policy and the permission request screen read one declaration of which Managed System a
 // capability takes (`CAPABILITY_MANAGED_SYSTEM_SCOPE`). This pins the policy's answer for every platform capability to
 // that declaration, so a hand list on either side cannot drift from it again.
-import { CAPABILITIES, CAPABILITY_MANAGED_SYSTEM_SCOPE } from '@ap/feature-shared';
+import { CAPABILITIES, CAPABILITY_MANAGED_SYSTEM_SCOPE, type ManagedSystemScopedCapability } from '@ap/feature-shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { Tx } from '../../../db/tx.js';
 import { supportedScopeCandidates } from '../supported-scope-policy.js';
@@ -17,7 +17,7 @@ const expected = {
 } as const;
 
 describe('supported scope follows the one Managed System scope declaration', () => {
-  it.each(CAPABILITIES.filter(capability => !NEVER_WITH_A_SYSTEM.has(capability)))('%s', async capability => {
+  it.each(CAPABILITIES.filter((capability): capability is ManagedSystemScopedCapability => !NEVER_WITH_A_SYSTEM.has(capability)))('%s', async capability => {
     expect(await supportedScopeCandidates({} as Tx, 'workspace', capability)).toEqual(expected[CAPABILITY_MANAGED_SYSTEM_SCOPE[capability]]);
   });
 

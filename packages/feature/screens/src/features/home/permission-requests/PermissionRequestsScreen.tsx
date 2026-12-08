@@ -46,7 +46,6 @@ import { managedSystemLabels } from '../../../lib/format/managed-system-label';
 import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
 import {
   CAPABILITIES,
-  CAPABILITY_MANAGED_SYSTEM_SCOPE,
   type MinePermissionRequestRow,
   OPEN_PERMISSION_REQUEST_STATUSES,
   PERMISSION_BATCH_MAX_ITEMS,
@@ -54,6 +53,10 @@ import {
   ROLE_LEVEL_VALUES,
   type RoleLevel,
   isCapability,
+  isOrdinarilyRequestable,
+  isTokenOnlyCapability,
+  managedSystemScopeOf,
+  roleLevelMayHold,
 } from '@ap/feature-shared';
 import {
   Button,
@@ -71,13 +74,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
-// `workspace.admin` is never ordinarily requestable (supported-scope policy); `validation.catalog.report` is token-only
-// (a human session can never use it, so it is not offered); the server decides the rest.
-const REQUESTABLE_CAPABILITIES = CAPABILITIES.filter(
-  (c) => c !== 'scope.read' && c !== 'workspace.admin' && c !== 'validation.catalog.report',
-);
-// Which capabilities take a Managed System comes from the one declaration the server's supported-scope policy reads (#3837).
-const managedSystemScope = (capability: string) => (isCapability(capability) ? CAPABILITY_MANAGED_SYSTEM_SCOPE[capability] : 'none');
+// What may be requested, by whom, and which capabilities take a Managed System come from the declarations the server's
+// supported-scope policy reads (#3837). A token-only capability is not offered: a human session can never use it.
+const REQUESTABLE_CAPABILITIES = CAPABILITIES.filter((c) => isOrdinarilyRequestable(c) && !isTokenOnlyCapability(c));
+const managedSystemScope = (capability: string) => (isCapability(capability) ? (managedSystemScopeOf(capability) ?? 'none') : 'none');
 const WORKSPACE_WIDE = '__workspace__';
 const REASON_MAX = 2000;
 const SKELETON_KEYS = ['skeleton-0', 'skeleton-1', 'skeleton-2'];
@@ -149,7 +149,9 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   // capability is granted workspace-wide only, so it never asks for a Managed System.
   const declared = useDeclaredCapabilities();
   const requestableDeclared = declared.filter((item) => item.requestable);
-  const requestable: string[] = [...REQUESTABLE_CAPABILITIES, ...requestableDeclared.map(item => item.id)];
+  // Until the reader's Role Level is known every requestable capability is listed; the server still decides.
+  const requestablePlatform = REQUESTABLE_CAPABILITIES.filter(capability => !isRoleLevel(roleLevel) || roleLevelMayHold(capability, roleLevel));
+  const requestable: string[] = [...requestablePlatform, ...requestableDeclared.map(item => item.id)];
   const capabilities = chosenCapabilities ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
   const showFindingRoleNote = !isScope && capabilities.some(requiresScreenRole);
   const takesManagedSystem = (capability: string) => managedSystemScope(capability) !== 'none';
@@ -370,7 +372,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
                 aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
                 value={capabilities} onChange={next => { if (!mutation.isPending) { setSelectionVersion(version => version + 1); setOrigin(null); onCapabilityChange(next); } }}
                 groups={groupPermissionItems([
-                  ...REQUESTABLE_CAPABILITIES.map(capability => {
+                  ...requestablePlatform.map(capability => {
                     const item = permissionSelectionItem(capability);
                     return requiresScreenRole(capability)
                       ? { ...item, capability, description: `${item.description} ${COPY.findingRoleRequired}` }
