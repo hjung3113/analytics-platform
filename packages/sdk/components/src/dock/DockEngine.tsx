@@ -117,7 +117,7 @@ function PanelHost({ api }: IDockviewPanelProps) {
     fit();
     return () => { observer.disconnect(); };
   }, [api, fitPeek, peekHeightFloor, engine.reconciles]);
-  return <div id={`${engine.instanceId}-panel-${id}`} data-dock-panel={id} data-dock-visible={visible} data-analysis-source-highlighted={visible && sourceHighlighted ? '' : undefined} inert={!visible} tabIndex={-1} className="h-full min-h-0 min-w-0 scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
+  return <div id={`${engine.instanceId}-panel-${id}`} data-dock-panel={id} data-dock-visible={visible} data-workspace-primary={panel?.primary ? '' : undefined} data-analysis-source-highlighted={visible && sourceHighlighted ? '' : undefined} inert={!visible} tabIndex={-1} className="h-full min-h-0 min-w-0 scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
     onPointerOver={trackEngagement ? event => {
       if (event.target instanceof Node && event.currentTarget.contains(event.target)) setHovered(true);
     } : undefined}

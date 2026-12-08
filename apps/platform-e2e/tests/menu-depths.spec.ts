@@ -54,15 +54,18 @@ const CHART_UNAVAILABLE = '이 환경에서는 차트를 그릴 수 없습니다
 /** Consecutive frame-separated settled reads before a depth counts as ready. */
 const SETTLED_READS = 2;
 
-type DepthState = 'settled' | 'loading' | 'query not run' | 'no result' | 'chart unavailable';
+type DepthState = 'settled' | 'loading' | 'query not run' | 'no result' | 'no current result' | 'chart unavailable';
+
+/** PanelWorkspace's primary panel body: the place of the current result when the depth is a workspace. */
+const PRIMARY_PANEL = '[data-workspace-primary]';
 
 /**
- * One read of every result region in main. No DOM marker binds a panel to the current drill key, and §12.7 lets a parent-context
- * panel or a navigator tree stay beside the current result, so one drawn region never stands for the depth: it is settled only when
- * no region is loading or waiting for its query and a result is drawn.
+ * One read of the depth. §12.7 lets a parent-context panel or a navigator tree stay beside the current result, so no region of main
+ * may be loading or waiting for its query, and the drawn result must be the current one: inside each primary workspace panel when
+ * the depth has one (a tree or parent panel outside it never counts), anywhere in main otherwise.
  */
 function depthState(page: Page): Promise<DepthState> {
-  return page.evaluate(({ surface, loading, notRun, unavailable }) => {
+  return page.evaluate(({ surface, loading, notRun, unavailable, primary }) => {
     const main = document.querySelector('main');
     if (!main) return 'no result';
     const shown = (element: Element) => element.checkVisibility({ visibilityProperty: true });
@@ -70,8 +73,11 @@ function depthState(page: Page): Promise<DepthState> {
     if (says(unavailable)) return 'chart unavailable';
     if (main.matches('[aria-busy="true"]') || main.querySelector(loading)) return 'loading';
     if (says(notRun)) return 'query not run';
-    return Array.from(main.querySelectorAll(surface)).some(shown) ? 'settled' : 'no result';
-  }, { surface: RESULT_SURFACE, loading: LOADING, notRun: QUERY_NOT_RUN, unavailable: CHART_UNAVAILABLE });
+    const drawn = (region: Element) => Array.from(region.querySelectorAll(surface)).some(shown);
+    const primaries = Array.from(main.querySelectorAll(primary));
+    if (primaries.length) return primaries.every(drawn) ? 'settled' : 'no current result';
+    return drawn(main) ? 'settled' : 'no result';
+  }, { surface: RESULT_SURFACE, loading: LOADING, notRun: QUERY_NOT_RUN, unavailable: CHART_UNAVAILABLE, primary: PRIMARY_PANEL });
 }
 
 /** Waits until every result region of the depth settled; a chart that cannot draw fails at once. */
@@ -130,10 +136,13 @@ const DISCOVER_STEP_MS = 30_000;
 const ACT_MS = 5_000;
 
 /**
- * One public drill affordance. `id` (kind, accessible name, occurrence) finds it again after the depth is restored; `act` is false when
- * it turned out to have nothing to activate (no point to pick).
+ * What acting on a candidate did: `activated` ran its drill; `touched` changed the page without running one (a picked point whose run
+ * button stayed disabled), so the depth is restored before the next; `untouched` left the page as it was.
  */
-type DrillCandidate = { id: string; affordance: string; act: () => Promise<boolean> };
+type ActResult = 'activated' | 'touched' | 'untouched';
+
+/** One public drill affordance. `id` (kind, accessible name, occurrence over the whole list) finds it again after the depth is restored. */
+type DrillCandidate = { id: string; affordance: string; act: () => Promise<ActResult> };
 
 const POINT_PICKER = { name: '차트 지점 선택', exact: true } as const;
 const POINT_ACTIVATE = { name: '선택 지점 실행', exact: true } as const;
@@ -142,7 +151,7 @@ const POINT_ACTIVATE = { name: '선택 지점 실행', exact: true } as const;
  * The chart point selector is the toolbar pair: the «차트 지점 선택» combo and the «선택 지점 실행» button in one tool region. A lone
  * «선택 지점 실행» (a heatmap's selection summary) has no picker and is not one. Picks the first point that makes the button active.
  */
-async function actOnPoint(page: Page, region: Locator) {
+async function actOnPoint(page: Page, region: Locator): Promise<ActResult> {
   const picker = region.getByRole('combobox', POINT_PICKER);
   const activate = region.getByRole('button', POINT_ACTIVATE);
   const values = await picker.locator('option[value]:not([value=""]):not([disabled])')
@@ -152,10 +161,10 @@ async function actOnPoint(page: Page, region: Locator) {
     await nextFrames(page);
     if (await activate.isEnabled()) {
       await activate.click();
-      return true;
+      return 'activated';
     }
   }
-  return false;
+  return values.length ? 'touched' : 'untouched';
 }
 
 /** Tool regions holding the point pair under `scope`: the activate button's parent that also holds the picker. */
@@ -166,16 +175,6 @@ const pointRegions = (page: Page, scope: Locator) =>
 const controlNames = (controls: Locator) =>
   controls.evaluateAll(elements => elements.map(element => element.getAttribute('aria-label') ?? element.textContent ?? ''));
 
-/** Candidate IDs `<kind> «<name>» #<n>`, numbered on repeats so equal names stay apart; a null name is not a candidate. */
-function candidateIds(affordance: string, names: readonly (string | null)[]) {
-  const seen = new Map<string, number>();
-  return names.map(name => {
-    if (name === null) return null;
-    const occurrence = (seen.get(name) ?? 0) + 1;
-    seen.set(name, occurrence);
-    return `${affordance} «${name}» #${occurrence}`;
-  });
-}
 
 /**
  * Every public drill affordance of the settled depth, in this order: rows' «… 들어가기» buttons, a tree's «… 단계로 이동» actions one
@@ -185,12 +184,19 @@ function candidateIds(affordance: string, names: readonly (string | null)[]) {
 async function drillCandidates(page: Page): Promise<DrillCandidate[]> {
   const main = page.getByRole('main');
   const candidates: DrillCandidate[] = [];
-  const add = async (affordance: string, controls: Locator, act: (control: Locator) => Promise<boolean>, names?: readonly (string | null)[]) => {
-    for (const [index, id] of candidateIds(affordance, names ?? await controlNames(controls)).entries()) {
-      if (id !== null) candidates.push({ id, affordance, act: () => act(controls.nth(index)) });
+  // IDs `<kind> «<name>» #<n>` are numbered over the whole list, so a same-named action of a second tree stays its own candidate.
+  const occurrences = new Map<string, number>();
+  /** Adds each control under its name; a null name is not a candidate. */
+  const add = async (affordance: string, controls: Locator, act: (control: Locator) => Promise<ActResult>, names?: readonly (string | null)[]) => {
+    for (const [index, name] of (names ?? await controlNames(controls)).entries()) {
+      if (name === null) continue;
+      const base = `${affordance} «${name}»`;
+      const occurrence = (occurrences.get(base) ?? 0) + 1;
+      occurrences.set(base, occurrence);
+      candidates.push({ id: `${base} #${occurrence}`, affordance, act: () => act(controls.nth(index)) });
     }
   };
-  const click = async (control: Locator) => { await control.click(); return true; };
+  const click = async (control: Locator): Promise<ActResult> => { await control.click(); return 'activated'; };
 
   await add('row entry button', main.getByRole('button', { name: / 들어가기$/, disabled: false }).filter({ visible: true }), click);
   for (const tree of await main.getByRole('tree').all()) {
@@ -210,14 +216,15 @@ async function drillCandidates(page: Page): Promise<DrillCandidate[]> {
   await add('chart point selector', main.getByRole('toolbar', { name: '차트 동작', exact: true }).getByRole('button', { name: / 더보기$/ }), async more => {
     await more.click();
     const region = pointRegions(page, page.getByRole('dialog', { name: / 더보기 메뉴$/ })).first();
-    if (await region.count() && await actOnPoint(page, region)) return true;
+    if (await region.count()) return actOnPoint(page, region);
+    // Only the popover opened: closing it leaves the depth as it was.
     await page.keyboard.press('Escape');
-    return false;
+    return 'untouched';
   });
   return candidates;
 }
 
-type ActOutcome = 'advanced' | 'moved elsewhere' | 'no change';
+type ActOutcome = 'advanced' | 'moved elsewhere' | 'no change' | 'picked a point, run stayed disabled';
 
 /**
  * Waits for an acted affordance to write the next declared key while the path and earlier keys stay. When the next level declares
@@ -253,10 +260,12 @@ async function discoverStep(page: Page, menu: DepthMenu, steps: readonly DrillSt
     // Listed again after each try: a restored depth is a new document, so what was found before it may have moved.
     for (let candidate = await untried(page, tried); candidate; candidate = await untried(page, tried)) {
       tried.add(candidate.id);
-      if (!await candidate.act()) continue;
-      const outcome = await actOutcome(page, menu, steps, before);
+      const result = await candidate.act();
+      if (result === 'untouched') continue;
+      const outcome = result === 'activated' ? await actOutcome(page, menu, steps, before) : 'picked a point, run stayed disabled';
       if (outcome === 'advanced') return { key, ...await stepLabel(page, menu.id, key), affordance: candidate.affordance };
       misses.push(`${candidate.id}: ${outcome}`);
+      // Whatever the miss changed (URL, picked point, open popover), the next candidate starts from the depth as entered.
       await page.goto(before.href);
       await waitForReady(page, DISCOVER_STEP_MS);
     }

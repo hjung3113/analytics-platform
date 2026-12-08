@@ -33,6 +33,8 @@ export type DockPanel = {
   /** px, this panel's own minimum; falls back to `minPanelSize`. The engine enforces it; the platform separators' keyboard limits still use `minPanelSize`. */
   minWidth?: number;
   minHeight?: number;
+  /** PanelWorkspace's primary panel: its body carries `data-workspace-primary`, where checks find the current result. Absent elsewhere. */
+  primary?: boolean;
 };
 
 /** A dragged tab over a place of the layout; `position` is one edge of the group (a split) or its middle (joins the group's tabs). */
