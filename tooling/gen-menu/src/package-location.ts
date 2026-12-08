@@ -50,14 +50,16 @@ const subdirs = (dir: string): string[] =>
     .filter(e => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.') && isDir(join(dir, e.name)))
     .map(e => e.name);
 
-/** A spec-only folder has exactly one entry, a real docs directory. */
+/** A spec-only folder has exactly one entry, a real docs directory that is not itself a package (`package.json` or `.gen-menu.json`). */
 function packageFolderKind(dir: string): 'missing' | 'spec-only' | 'occupied' {
   const state = lstatSync(dir, { throwIfNoEntry: false });
   if (state === undefined) return 'missing';
   if (!state.isDirectory()) return 'occupied';
   const entries = readdirSync(dir, { withFileTypes: true });
   const [entry] = entries;
-  return entries.length === 1 && entry.name === 'docs' && entry.isDirectory() ? 'spec-only' : 'occupied';
+  if (entries.length !== 1 || entry.name !== 'docs' || !entry.isDirectory()) return 'occupied';
+  const docs = join(dir, 'docs');
+  return existsSync(join(docs, 'package.json')) || existsSync(join(docs, '.gen-menu.json')) ? 'occupied' : 'spec-only';
 }
 
 /** Generation may create a new package path or adopt a spec-only folder. */

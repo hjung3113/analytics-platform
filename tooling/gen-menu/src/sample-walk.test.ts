@@ -6,6 +6,7 @@ import { appSnapshot, FIXTURE_FOLDER, FIXTURE_GROUP, GEN_ARGS, makeFixture, menu
 import { applyGenerate, MENUS_TS, planGenerate } from './generate.ts';
 import { checkCodeowners, checkGroups, loadShape } from './repo-invariants.ts';
 import { CODEOWNERS } from './codeowners.ts';
+import { packageFolders } from './package-location.ts';
 
 const PACKAGE = 'menus/mars/' + FIXTURE_FOLDER;
 const OWNER_LINE = `/${PACKAGE}/ @system-owner`;
@@ -249,6 +250,22 @@ describe('sample menu walk', () => {
     expect(() => checkGroups(shape)).not.toThrow();
     expect(() => checkCodeowners(shape.folders, readFileSync(join(root, CODEOWNERS), 'utf8'))).not.toThrow();
     expect(shape.folders).toEqual(['menus/mars/metric-catalog']);
+  });
+
+  it.each([
+    { folder: PACKAGE, args: GENERATE, found: PACKAGE },
+    { folder: `platform/${FIXTURE_FOLDER}`, args: [...GENERATE, '--platform'], found: `platform/${FIXTURE_FOLDER}/docs` },
+  ])('treats a docs/ that is itself a package under $folder as a misplaced package, not a spec', async ({ folder, args, found }) => {
+    const root = workspace();
+    const docs = join(root, folder, 'docs');
+    mkdirSync(join(docs, 'src'), { recursive: true });
+    writeFileSync(join(docs, 'package.json'), '{ "name": "misplaced-package" }\n');
+    writeFileSync(join(docs, 'src/index.ts'), 'export const manifests = [];\n');
+
+    expect(packageFolders(root)).toContain(found);
+    const generated = await runCli(args, root);
+    expect(generated.status).toBe(1);
+    expect(generated.stderr).toContain('already exists');
   });
 
   it.each(['notes.md', '.DS_Store'])('refuses docs alongside %s', async extra => {
