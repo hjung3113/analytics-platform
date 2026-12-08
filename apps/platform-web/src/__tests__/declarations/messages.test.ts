@@ -5,15 +5,13 @@ import { expect, it } from 'vitest';
 import { isRecord } from '@ap/contracts';
 import { registry } from '../../menus';
 
-const messages = import.meta.glob<Record<string, unknown>>([
-  '../../../../../menus/*/*/src/**/messages.ts',
-  '../../../../../menus/*/*/src/**/*-messages.ts',
-  '../../../../../menus/*/*/src/**/copy.ts',
-  '../../../../../platform/*/src/**/messages.ts',
-  '../../../../../platform/*/src/**/*-messages.ts',
-  '../../../../../platform/*/src/**/copy.ts',
+const modules = import.meta.glob<Record<string, unknown>>([
+  '../../../../../menus/*/*/src/**/*.{ts,tsx}',
+  '../../../../../platform/*/src/**/*.{ts,tsx}',
   '!**/__tests__/**',
-], { eager: true });
+  '!**/*.{test,spec,d}.{ts,tsx}',
+  '!**/test-*.{ts,tsx}',
+]);
 const manifests = import.meta.glob<readonly { id: string }[]>([
   '../../../../../menus/*/*/src/index.ts',
   '../../../../../platform/*/src/index.ts',
@@ -22,8 +20,8 @@ const manifests = import.meta.glob<readonly { id: string }[]>([
 const ownValue = (record: Record<string, unknown>, key: string) =>
   Object.hasOwn(record, key) ? record[key] : undefined;
 
-function* pairs(value: unknown, path: string): Generator<[string, unknown, unknown]> {
-  if (!isRecord(value)) return;
+function* pairs(value: unknown, path: string, ancestors = new Set<object>()): Generator<[string, unknown, unknown]> {
+  if (!isRecord(value) || ancestors.has(value)) return;
   if (Object.hasOwn(value, 'ko') || Object.hasOwn(value, 'en')) {
     const ko = ownValue(value, 'ko');
     const en = ownValue(value, 'en');
@@ -38,28 +36,40 @@ function* pairs(value: unknown, path: string): Generator<[string, unknown, unkno
     }
     return;
   }
-  for (const [key, child] of Object.entries(value)) yield* pairs(child, `${path}.${key}`);
+  ancestors.add(value);
+  for (const [key, child] of Object.entries(value)) yield* pairs(child, `${path}.${key}`, ancestors);
+  ancestors.delete(value);
 }
 
-it('pairs ko and en across registered menu text and runtime dictionaries', () => {
+it('pairs ko and en across registered menu text and runtime dictionaries', async () => {
   const ids = new Set(registry.menus.map(menu => menu.id));
   const checked = registry.menus.flatMap((menu): [string, unknown, unknown][] => [
     [`${menu.id}.label`, ownValue(menu.label, 'ko'), ownValue(menu.label, 'en')],
     [`${menu.id}.description`, ownValue(menu.description, 'ko'), ownValue(menu.description, 'en')],
   ]);
   const covered = new Set<string>();
-  let files = 0;
-  for (const [path, table] of Object.entries(messages)) {
+  const files = new Set<string>();
+  const tables = new Set<object>();
+  const ownedModules = Object.entries(modules).flatMap(([path, load]) => {
     const root = path.split('/src/')[0];
     const owners = manifests[`${root}/src/index.ts`]?.map(menu => menu.id).filter(id => ids.has(id)) ?? [];
-    if (!owners.length) continue;
-    files += 1;
-    owners.forEach(id => covered.add(id));
-    checked.push(...pairs(table, `${owners.join(', ')} · ${path.split('/src/')[1]}`));
+    return owners.length ? [{ path, load, owners }] : [];
+  });
+  // Inspect exported runtime values, including dictionaries shared by several menus in a package.
+  for (const { path, load, owners } of ownedModules) {
+    for (const [name, value] of Object.entries(await load())) {
+      if (!isRecord(value) || tables.has(value)) continue;
+      const entries = [...pairs(value, `${owners.join(', ')} · ${path.split('/src/')[1]}.${name}`)];
+      if (!entries.length) continue;
+      tables.add(value);
+      files.add(path);
+      owners.forEach(id => covered.add(id));
+      checked.push(...entries);
+    }
   }
-  console.info(`ko/en: ${ids.size} registered menus, ${covered.size} menu owners of ${files} dictionary files, ${checked.length} pairs`);
+  console.info(`ko/en: ${ids.size} registered menus, ${covered.size} menu owners of ${tables.size} tables in ${files.size} modules, ${checked.length} pairs`);
   expect(checked.length).toBeGreaterThan(ids.size * 2);
-  expect(files).toBeGreaterThan(0);
+  expect(files.size).toBeGreaterThan(0);
   expect(checked.flatMap(([key, ko, en]) => {
     if (typeof ko !== 'string' || typeof en !== 'string') {
       return [
@@ -71,4 +81,4 @@ it('pairs ko and en across registered menu text and runtime dictionaries', () =>
     const enBlank = en.trim() === '';
     return koBlank === enBlank ? [] : [`${key}: ${koBlank ? 'ko' : 'en'} is blank`];
   })).toEqual([]);
-});
+}, 30_000);

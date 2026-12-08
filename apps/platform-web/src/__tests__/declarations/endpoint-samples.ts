@@ -143,7 +143,7 @@ export const ENDPOINT_PARAMS: Record<string, Record<string, unknown>> = {
 const EQV_CONTEXT = { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' };
 
 export function sampleContext(endpoint: string) {
-  if (endpoint.startsWith('hwTime.') || endpoint.startsWith('configuration.')) return { roomNames: ['PHOTO'] };
+  if (endpoint.startsWith('hwTime.') || endpoint.startsWith('configuration.') || endpoint.startsWith('analytics.cycle.')) return { roomNames: ['PHOTO'] };
   if (endpoint.startsWith('eqv.topview-')) return EQV_CONTEXT;
   return undefined;
 }

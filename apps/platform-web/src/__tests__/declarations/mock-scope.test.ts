@@ -1,4 +1,4 @@
-import { calendarPeriod, emptyGlobal, isRecord, projectContext, shift, type AnyEndpointSpec, type GlobalContext, type PlatformAdapter } from '@ap/contracts';
+import { calendarPeriod, emptyGlobal, isAnswered, isRecord, missingRequiredContext, projectContext, shift, type AnyEndpointSpec, type GlobalContext, type PlatformAdapter } from '@ap/contracts';
 import { describe, expect, it } from 'vitest';
 import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setRole, type RoleId } from '@ap/mock-server';
 import { MOCK_ENDPOINTS } from '../../dev/mock-assembly';
@@ -7,11 +7,41 @@ import { ENDPOINT_PARAMS, occurrenceParams, sampleContext, SAMPLE_CONTEXT, SAMPL
 import { registry } from '../../menus';
 
 type Sample = { spec: AnyEndpointSpec; params: Record<string, unknown>; context?: Partial<GlobalContext> };
+type Reference = [path: string, id: string];
+type ReferenceFields = { ids?: readonly string[]; keys?: readonly string[]; rowIds?: readonly string[] };
 
-function* equipmentReferences(value: unknown, path = 'data'): Generator<[string, string]> {
+// Nonstandard equipment fields are declared by response shape so chart and configuration IDs
+// that name items, buckets or lanes never get mistaken for equipment.
+const RESPONSE_FIELDS: Record<string, ReferenceFields> = {
+  'configuration.history': { ids: ['series[].equipment'] },
+  'configuration.pivot': { ids: ['rows[].id'] }, // Pivot rows correspond to equipment. Their values are keyed by item.
+  'configuration.tree': { ids: ['sameColumns[]'], keys: ['nodes[].item.values'] },
+  'configuration.detail': { keys: ['values'] },
+  'configuration.export': { keys: ['[].values'] },
+  'analytics.chartCatalog': { ids: ['heatmap.yLabels[]', 'heatmap.cells[].y', 'donut[].id', 'scatter[].id', 'boxPlot[].id', 'pareto[].id'] },
+  'hwTime.trend': { rowIds: ['rows[].id'] }, // A row id is the equipment id with an optional sub-item suffix.
+};
+
+// These response contracts expose aggregates or other entities without equipment IDs.
+const NO_EQUIPMENT_IDS = new Set([
+  'equipment.master.makers',
+  'analytics.productivity.kpis', 'analytics.productivity.trend', 'analytics.productivity.breakdown',
+  'analytics.cycle.kpi', 'analytics.cycle.trend', 'analytics.cycle.dist',
+  'hwTime.hierarchy', 'hwTime.motionStats', 'hwTime.distribution', 'hwTime.boundHistory',
+  'configuration.lending', 'configuration.tree-navigation',
+]);
+
+function* equipmentReferences(value: unknown, fields: ReferenceFields, path: string, shape = ''): Generator<Reference> {
+  if (typeof value === 'string') {
+    if (fields.ids?.includes(shape)) yield [path, value];
+    if (fields.rowIds?.includes(shape)) yield [path, value.split('.')[0]!];
+  }
   if (Array.isArray(value)) {
-    for (const [index, row] of value.entries()) yield* equipmentReferences(row, `${path}[${index}]`);
+    for (const [index, row] of value.entries()) yield* equipmentReferences(row, fields, `${path}[${index}]`, `${shape}[]`);
   } else if (isRecord(value)) {
+    if (fields.keys?.includes(shape)) {
+      for (const id of Object.keys(value)) yield [`${path}[${JSON.stringify(id)}]`, id];
+    }
     if (value.type === 'equipment' && typeof value.id === 'string') yield [`${path}.id`, value.id];
     for (const [key, child] of Object.entries(value)) {
       const field = `${path}.${key}`;
@@ -21,7 +51,7 @@ function* equipmentReferences(value: unknown, path = 'data'): Generator<[string,
           if (typeof item === 'string') yield [`${field}[${index}]`, item];
         }
       }
-      yield* equipmentReferences(child, field);
+      yield* equipmentReferences(child, fields, field, shape ? `${shape}.${key}` : key);
     }
   }
 }
@@ -37,6 +67,7 @@ function describeMockScope(
     it('uses equipment from the Scope master', () => asGranted(async () => {
       const violations = new Set<string>();
       const outcomes = new Map<string, number>();
+      const sampleOutcomes = new Map<string, number>();
       const anchor = adapter.defaultRangeTo();
       if (anchor === null) throw new Error('Mock adapter must supply a default period anchor');
       const scopeId = adapter.session().scopes[0]?.id;
@@ -60,26 +91,43 @@ function describeMockScope(
             scopeFree += 1;
             continue;
           }
-          const response = await adapter.menuQuery({ endpoint: spec.id, params, context: projectContext(spec, global) });
-          outcomes.set(response.outcome, (outcomes.get(response.outcome) ?? 0) + 1);
-          const ids = response.outcome === 'ok' ? [...equipmentReferences(response.data)] : [];
-          if (response.outcome !== 'ok') {
+          const defaultContext = projectContext(spec, global);
+          const first = await adapter.menuQuery({ endpoint: spec.id, params, context: defaultContext });
+          outcomes.set(first.outcome, (outcomes.get(first.outcome) ?? 0) + 1);
+          let response = first;
+          let requestContext = defaultContext;
+          let path = 'data';
+          if (!isAnswered(first.outcome)) {
             // Apply-mode endpoints can have no target on first entry. Reuse the conformance sample
             // so a default error cannot hide equipment in their successful response.
-            const sample = await adapter.menuQuery({ endpoint: spec.id, params,
-              context: projectContext(spec, { ...global, ...applied, ...context }),
-            });
+            requestContext = projectContext(spec, { ...global, ...applied, ...context });
+            response = await adapter.menuQuery({ endpoint: spec.id, params, context: requestContext });
             scopedSamples += 1;
-            if (sample.outcome === 'ok') ids.push(...equipmentReferences(sample.data, 'sample.data'));
+            path = 'sample.data';
+          }
+          const owner = `${menu.id} · ${spec.id}`;
+          sampleOutcomes.set(response.outcome, (sampleOutcomes.get(response.outcome) ?? 0) + 1);
+          if (!isAnswered(response.outcome)) {
+            const missing = missingRequiredContext(spec.requiredContext ?? [], requestContext);
+            const alternatives = spec.requiredAnyContext ?? [];
+            if (alternatives.length && missingRequiredContext(alternatives, requestContext).length === alternatives.length) {
+              missing.push(...alternatives);
+            }
+            violations.add(`${owner}: default ${first.outcome}; applied ${response.outcome}: ${response.message ?? 'no message'}${missing.length ? `; missing Context: ${missing.join(', ')}` : ''}`);
+            continue;
+          }
+          const ids = [...equipmentReferences(response.data, RESPONSE_FIELDS[spec.id] ?? {}, path)];
+          if (response.outcome === 'ok' && !ids.length && !NO_EQUIPMENT_IDS.has(spec.id)) {
+            violations.add(`${owner}: successful sample yielded zero equipment IDs`);
           }
           if (ids.length) endpointsWithIds += 1;
           for (const [path, id] of ids) {
             references += 1;
-            if (!master.has(id)) violations.add(`${menu.id} · ${spec.id} · ${path}: ${id}`);
+            if (!master.has(id)) violations.add(`${owner} · ${path}: ${id}`);
           }
         }
       }
-      console.info(`Mock Scope: ${registry.menus.length} menus, ${menusWithResponses} with endpoints, ${endpoints} endpoint declarations (${JSON.stringify(Object.fromEntries(outcomes))}), ${scopeFree} Scope-free endpoints, ${scopedSamples} applied retries, ${endpointsWithIds} responses with ${references} ID references`);
+      console.info(`Mock Scope: ${registry.menus.length} menus, ${menusWithResponses} with endpoints, ${endpoints} endpoint declarations, ${scopeFree} Scope-free endpoints, ${scopedSamples} applied retries, ${endpointsWithIds} responses with ${references} ID references. Default outcomes: ${JSON.stringify(Object.fromEntries(outcomes))}; final outcomes: ${JSON.stringify(Object.fromEntries(sampleOutcomes))}`);
       expect(endpoints).toBe(samples.length);
       expect(references).toBeGreaterThan(0);
       expect([...violations]).toEqual([]);
@@ -91,8 +139,13 @@ const endpoints = MOCK_ENDPOINTS;
 const GRANTED: RoleId = 'engineer';
 const occurrenceEquipment = EQUIPMENT.find(row => row.equipmentId === SAMPLE_EQUIPMENT);
 const anchor = occurrenceEquipment && jobsForEquipmentDay(occurrenceEquipment, '2026-09-25')[0]?.anchor;
-if (!anchor) throw new Error('Missing occurrence sample in mock equipment master');
-const params: Record<string, Record<string, unknown>> = { ...ENDPOINT_PARAMS, 'analytics.execution.occurrence': occurrenceParams(anchor) };
+if (!occurrenceEquipment || !anchor) throw new Error('Missing occurrence sample in mock equipment master');
+const params: Record<string, Record<string, unknown>> = {
+  ...ENDPOINT_PARAMS,
+  'analytics.execution.occurrence': occurrenceParams(anchor),
+  'analytics.productivity.drill': { level: 'equipment', room: occurrenceEquipment.room, stgroup: occurrenceEquipment.stgroup },
+  'hwTime.trend': { rowIds: [`${SAMPLE_EQUIPMENT}.H1`] },
+};
 const samples = endpoints.map(({ spec }) => ({ spec, params: params[spec.id] ?? {}, context: sampleContext(spec.id) }));
 const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints, registry, permissions: registry.permissions, latency: 0 });
 
@@ -221,4 +274,3 @@ describe('HW Time matrix equipment membership', () => {
     expect(response.data).toMatchObject(data);
   });
 });
-

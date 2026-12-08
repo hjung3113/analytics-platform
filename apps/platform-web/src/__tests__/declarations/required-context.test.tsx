@@ -14,8 +14,16 @@ type Sample = { spec: AnyEndpointSpec; params: Record<string, unknown>; context?
 const TIMEOUT_MS = 12_000;
 const READY_TIMEOUT_MS = 2_000;
 
-// For 17 endpoints the ready request is witnessed through the hook only. The ready-screen
-// gestures or successful prerequisite requests for those endpoints are not exercised here.
+// These 17 endpoints need a gesture or a successful prerequisite response on the ready screen.
+// The hook witnesses their ready request because this suite exercises neither of those steps.
+const HOOK_ONLY = new Set([
+  'analytics.cycle.export',
+  'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.matrix',
+  'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution', 'hwTime.equipmentDays', 'hwTime.boundHistory',
+  'configuration.lending', 'configuration.history', 'configuration.pivot', 'configuration.tree-navigation',
+  'configuration.detail', 'configuration.export',
+]);
+
 function EndpointProbe({ spec, params }: Sample) {
   const query = useMenuQuery(spec, params);
   return <section aria-label={spec.id}><QueryView query={query}>{() => null}</QueryView></section>;
@@ -33,6 +41,8 @@ function describeRequiredContext(samples: readonly Sample[], applied: Partial<Gl
     it('covers every mock endpoint that declares required Context', () => {
       expect(required.length).toBeGreaterThan(0);
       expect(required.every(({ spec }) => registry.has(spec.menuId))).toBe(true);
+      const requiredIds = new Set(required.map(({ spec }) => spec.id));
+      expect([...HOOK_ONLY].filter(id => !requiredIds.has(id))).toEqual([]);
       console.info(`Required Context: ${registry.menus.length} menus scanned, ${new Set(required.map(({ spec }) => spec.menuId)).size} with ${required.length} required endpoints`);
     });
 
@@ -96,8 +106,10 @@ function describeRequiredContext(samples: readonly Sample[], applied: Partial<Gl
           expect.soft(screen.getByText('아직 조회하지 않았습니다')).toBeVisible();
         });
       }
-      await inspect(full, <RouteOutlet />, () => {
-        if (!calls().length) console.info(`${spec.id}: uses hook probe for positive request evidence`);
+      await inspect(full, <RouteOutlet />, async () => {
+        if (HOOK_ONLY.has(spec.id)) return;
+        await waitFor(() => expect(calls(), `${spec.menuId} / ${spec.id}: screen requests with required Context`).not.toHaveLength(0),
+          { timeout: READY_TIMEOUT_MS, onTimeout: error => error });
       });
       await inspect(full, <EndpointProbe spec={spec} params={params} />, () =>
         waitFor(() => expect(calls(), 'adapter requests with required Context').not.toHaveLength(0),
