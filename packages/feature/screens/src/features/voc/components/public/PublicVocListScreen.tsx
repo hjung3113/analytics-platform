@@ -150,7 +150,7 @@ export function PublicVocListScreen({
               </div>
             </div>
             <div className="flex min-h-toolbar w-full min-w-0 items-center @xl:w-auto @xl:flex-1" data-public-voc-control="q">
-              <SearchInput className="w-full" placeholder={LIST_SEARCH_PLACEHOLDER} value={draft} onValueChange={setDraft} onCommit={commit} />
+              <SearchInput size="default" className="w-full" placeholder={LIST_SEARCH_PLACEHOLDER} value={draft} onValueChange={setDraft} onCommit={commit} />
             </div>
             {systems.isError && (
               <span role="alert" className="flex min-h-toolbar w-full flex-wrap items-center gap-1 text-xs text-text-danger">

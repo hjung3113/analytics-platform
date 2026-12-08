@@ -196,7 +196,9 @@ describe('MilestonesRoute list (#514 B2c)', () => {
     vi.mocked(listMilestones).mockClear();
     navigateMock.mockClear();
 
-    await userEvent.type(screen.getByRole('textbox', { name: 'Milestone 검색' }), 'SSO');
+    const search = screen.getByRole('textbox', { name: 'Milestone 검색' });
+    expect(search).toHaveAttribute('data-size', 'toolbar');
+    await userEvent.type(search, 'SSO');
 
     await waitFor(() => {
       expect(screen.queryByText('Notification Reliability')).not.toBeInTheDocument();

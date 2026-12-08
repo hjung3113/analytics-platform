@@ -56,6 +56,7 @@ export { EmptyState, type EmptyStateProps } from './feedback/EmptyState';
 
 export { ActiveFilterBar, type ActiveFilterBarProps } from './toolbar/ActiveFilterBar.js';
 export { ListToolbar, type ListToolbarProps, type ListToolbarTab } from './toolbar/ListToolbar';
+export { ToolbarSearchSizeProvider } from './toolbar/ToolbarSearchSizeProvider';
 export { ListTabs, type ListTabsProps } from './toolbar/ListTabs';
 export {
   ListFilterButton,
