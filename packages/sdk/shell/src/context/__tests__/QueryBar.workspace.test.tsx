@@ -80,7 +80,7 @@ it('keeps menu arrival focus on the title when a missing target opens the query 
   function RoutedPage() {
     const { route } = usePlatform();
     return route?.menu.id === configurationId
-      ? <PlatformPage layout="fill" primaryAction={<button type="button">Page action</button>}><Workspace /></PlatformPage>
+      ? <PlatformPage layout="fill" primaryAction={<PlatformLink href="/">Home</PlatformLink>}><Workspace /></PlatformPage>
       : <PlatformLink href={`/configuration${period}&scopeId=MEM`}>Configuration</PlatformLink>;
   }
   const session = testSession(['platform:view'], { scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 }] });
@@ -95,9 +95,15 @@ it('keeps menu arrival focus on the title when a missing target opens the query 
   expect(within(popover).getByLabelText('시작일')).toHaveValue('2026-09-25');
   expect(within(popover).getByRole('button', { name: '대상을 선택하세요' })).toBeVisible();
   expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
-  const action = screen.getByRole('button', { name: 'Page action' });
-  act(() => action.focus());
-  expect(action).toHaveFocus();
+  await userEvent.tab();
+  expect(screen.getByRole('button', { name: '즐겨찾기에 추가' })).toHaveFocus();
+  expect(popover).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('link', { name: 'Home' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Configuration' }));
+  const reopened = await screen.findByRole('dialog', { name: '조회 조건' });
+  expect(within(reopened).getByRole('button', { name: '대상을 선택하세요' })).toBeVisible();
+  expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
 });
 
 it.each(['click', 'keyboard'] as const)('focuses the first field when the user opens the query popover by %s', async method => {
