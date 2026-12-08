@@ -411,8 +411,9 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   installCrossSiteGuard(app as unknown as FastifyInstance);
 
   // ── @fastify/multipart ─ PLAN-22 C3a ────────────────────────────────
-  // Global ceiling 32 MiB (POST /platform/files, #1741). Each multipart route passes its own, lower or equal
-  // `fileSize` per request: POST /attachments keeps its 25 MiB (D-06). Other routes still validate as JSON.
+  // Global ceiling: the largest upload profile (64 MiB, POST /platform/files/data-file, #3807). Each multipart route
+  // passes its own, lower or equal `fileSize` per request: POST /platform/files 32 MiB (#1741), POST /attachments
+  // 25 MiB (D-06). Other routes still validate as JSON.
   await app.register(multipart, {
     limits: {
       fileSize: MULTIPART_CEILING_BYTES,

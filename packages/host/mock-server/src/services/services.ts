@@ -4,7 +4,7 @@
  * so a switch while a call is in flight cannot make it write into the later user's data. No input carries an identity: an unknown
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
-import { dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
+import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
@@ -279,13 +279,6 @@ const UPLOAD_MIME_TYPES: ReadonlySet<string> = new Set([
   'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ]);
-const DATA_FILE_MIME_TYPES: Record<NonNullable<ReturnType<typeof dataFileExtension>>, string> = {
-  '.csv': 'text/csv',
-  '.tsv': 'text/tab-separated-values',
-  '.txt': 'text/plain',
-  '.log': 'text/plain',
-  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-};
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let uploads: UploadedFile[] = [];
 let uploadSeq = 1;
@@ -367,9 +360,14 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (!dataFile && !UPLOAD_MIME_TYPES.has(declaredMimeType)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
   const name = uploadName(String(body['name']));
   if (name === null) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file', 'name'], code: 'invalid_filename' }] });
-  if (file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[dataFile ? 'data-file' : 'default']) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
+  // Data-file follows the real server's order: extension, then the content of the first bytes (judged while they stream, before the
+  // size reaches the cap), then size. The type rule is the contract's (`dataFileContentMismatch`), the one the server runs.
   const extension = dataFile ? dataFileExtension(name) : undefined;
   if (dataFile && !extension) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+  if (extension && dataFileContentMismatch(extension, new Uint8Array(await readBytes(file.slice(0, DATA_FILE_SNIFF_BYTES))))) {
+    return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
+  }
+  if (file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[dataFile ? 'data-file' : 'default']) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
   const mimeType = extension ? DATA_FILE_MIME_TYPES[extension] : declaredMimeType;
 
   // The key is one UUID whatever its letter case (the server stores a `uuid`); the bytes are part of the file's identity.

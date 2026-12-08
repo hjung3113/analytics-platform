@@ -1,7 +1,10 @@
 // The multipart intake shared by every route that stores an upload (`POST /attachments`, `POST /platform/files`):
 // parse the one `file` part, check the declared MIME against the closed allowlist, sanitize the filename and buffer
 // the bytes under a per-request size cap. It judges and returns a result; each route maps the result to its own
-// error body, so the two routes cannot drift apart on what a valid upload is.
+// error body, so the two routes cannot drift apart on what a valid upload is. The `data-file` profile reads the same
+// part shape (`readFilePart`) but streams the part instead of buffering it (`data-file-intake.ts`).
+
+import type { Readable } from 'node:stream';
 
 import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
 
@@ -19,8 +22,14 @@ export const PLATFORM_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
 /** The upload profile whose intake stored an attachment (`voc_attachments.intake_profile`); the contract owns the set. */
 export type UploadIntakeProfile = keyof typeof UPLOAD_FILE_MAX_BYTES_BY_PROFILE;
 
-/** Ceiling registered on the multipart plugin; each route passes its own, lower or equal, cap per request. */
-export const MULTIPART_CEILING_BYTES = PLATFORM_FILE_MAX_BYTES;
+/** Limit of the streamed `data-file` upload (64 MiB), from the same contract table. */
+export const DATA_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file'];
+
+/**
+ * Ceiling registered on the multipart plugin: the largest profile cap. It is never a route's cap: every read passes its
+ * own `maxBytes`, and a missing or larger one throws (`assertRouteCap`) instead of falling back to the ceiling.
+ */
+export const MULTIPART_CEILING_BYTES = Math.max(...Object.values(UPLOAD_FILE_MAX_BYTES_BY_PROFILE));
 
 /**
  * Parser limits applied to every upload request, beside the per-route `fileSize`. The multipart plugin keeps every
@@ -36,11 +45,11 @@ export interface MultipartFile {
   fieldname?: string;
   filename?: string;
   mimetype: string;
-  file: NodeJS.ReadableStream & AsyncIterable<Buffer | string> & { truncated?: boolean };
+  file: Readable & { truncated?: boolean };
 }
 
-export type UploadPartResult =
-  | { ok: true; bytes: Buffer; mimeType: string; filename: string }
+/** A judged refusal of the intake; each route maps it to its own body. */
+export type UploadPartFailure =
   | { ok: false; reason: 'not_multipart' }
   /** The client had already gone when intake would have started; no reply can reach it. */
   | { ok: false; reason: 'aborted' }
@@ -52,12 +61,14 @@ export type UploadPartResult =
   | { ok: false; reason: 'unsupported_type'; mimeType: string }
   | { ok: false; reason: 'invalid_filename'; sanitizeReason: FilenameSanitizeError['reason'] };
 
+export type UploadPartResult = { ok: true; bytes: Buffer; mimeType: string; filename: string } | UploadPartFailure;
+
 function codeOf(err: unknown): string | undefined {
   const code = (err as { code?: unknown } | null | undefined)?.code;
   return typeof code === 'string' ? code : undefined;
 }
 
-async function drainPart(part: MultipartFile): Promise<void> {
+export async function drainPart(part: MultipartFile): Promise<void> {
   try {
     for await (const chunk of part.file) {
       void chunk;
@@ -91,14 +102,34 @@ export function requestAborted(req: FastifyRequest): boolean {
   return raw.complete !== true && (raw.destroyed || raw.socket?.destroyed === true);
 }
 
+/** ATT-03: a read without its own cap, or with one above the plugin ceiling, is a programming error, never the ceiling. */
+function assertRouteCap(maxBytes: unknown): void {
+  if (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MULTIPART_CEILING_BYTES) {
+    throw new Error('upload read needs its own size cap, at most MULTIPART_CEILING_BYTES');
+  }
+}
+
 /**
  * Reads the one `file` part under `maxBytes` (enforced while streaming, so a larger file is never fully buffered).
  * Order, cheapest rejection first: multipart shape, part present, MIME allowlist, filename, size.
  */
-export async function readUploadPart(
+export function readUploadPart(
   req: FastifyRequest,
   opts: { maxBytes: number; tolerateTrailingErrors?: boolean },
 ): Promise<UploadPartResult> {
+  return readFilePart(req, opts, (part) => judgePart(part, opts.maxBytes));
+}
+
+/**
+ * The part loop every intake shares: multipart shape, the client still there, the field name, one file part only and
+ * the parser's limits. `judge` reads the first `file` part; a refusal it returns ends the request.
+ */
+export async function readFilePart<R extends { ok: boolean }>(
+  req: FastifyRequest,
+  opts: { maxBytes: number; tolerateTrailingErrors?: boolean },
+  judge: (part: MultipartFile) => Promise<R>,
+): Promise<R | UploadPartFailure> {
+  assertRouteCap(opts.maxBytes);
   if (!isMultipartRequest(req)) return { ok: false, reason: 'not_multipart' };
   // The parser listens for the request's close/error from the moment it starts; a disconnect that already happened
   // would leave it waiting for an event that never comes, holding the caller's admission slot.
@@ -109,7 +140,7 @@ export async function readUploadPart(
     }) => AsyncIterable<MultipartFile & { type: string }>;
   }).parts.call(req, { limits: { fileSize: opts.maxBytes, ...UPLOAD_PARSER_LIMITS } });
 
-  const classify = (err: unknown): UploadPartResult => {
+  const classify = (err: unknown): UploadPartFailure => {
     const code = codeOf(err);
     if (code === 'FST_REQ_FILE_TOO_LARGE') return { ok: false, reason: 'too_large' };
     if (code === 'FST_FILES_LIMIT') return { ok: false, reason: 'extra_part' };
@@ -118,7 +149,7 @@ export async function readUploadPart(
 
   // The first file part is the upload (fields before it are skipped, like `req.file()`); a second file part is
   // refused, so the outcome does not depend on how far the parser has read when the first part ends.
-  let first: UploadPartResult | undefined;
+  let first: R | undefined;
   try {
     for await (const part of parts) {
       if (part.type !== 'file') continue;
@@ -130,7 +161,7 @@ export async function readUploadPart(
         await drainPart(part);
         return { ok: false, reason: 'extra_part' };
       }
-      first = await judgePart(part, opts.maxBytes);
+      first = await judge(part);
       // A rejected first part ends the request: the remaining parts are not worth reading.
       if (!first.ok) return first;
     }

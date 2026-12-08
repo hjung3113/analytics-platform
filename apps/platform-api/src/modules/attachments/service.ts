@@ -27,6 +27,7 @@ import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 
 import { sql } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
@@ -43,6 +44,7 @@ import {
   type AttachmentParentReader,
   createAttachmentReadGate,
 } from './parent-kinds.js';
+import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { RoleLevel } from '@ap/feature-shared';
@@ -78,6 +80,35 @@ export interface AttachmentsServiceDeps {
   log?: Pick<JobLog, 'warn'>;
 }
 
+/** Where one upload's object lives: a fresh attachment id and the key under it (ATT-04 keeps the key out of the audit). */
+export interface UploadObject {
+  attachmentId: string;
+  storageKey: string;
+}
+
+/** The profile whose type and content judgment an upload passed; `data-file` always carries its hash (DB CHECK). */
+export type UploadIntakeArgs =
+  | { intakeProfile?: Exclude<UploadIntakeProfile, 'data-file'>; sha256?: string }
+  | { intakeProfile: Extract<UploadIntakeProfile, 'data-file'>; sha256: string };
+
+/** Step (2) of an upload whose object is already stored: what the row and the idempotency record are built from. */
+export interface RecordUploadInput {
+  actor: UploadAttachmentActor;
+  object: UploadObject;
+  sizeBytes: number;
+  mimeType: string;
+  filename: string;
+  idempotencyKey: string;
+  requestHash: string;
+}
+
+/** What an upload command answers: the route assembles its body from it; a replay answers the stored envelope. */
+export interface UploadCommandResult {
+  status: number;
+  body: AttachmentEnvelope;
+  replayed: boolean;
+}
+
 export interface DownloadAttachmentActor {
   actor_id: string;
   workspace_id: string;
@@ -102,7 +133,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // command puts the object first, then the transaction only touches the DB.
   async function putObject(args: {
     storageKey: string;
-    bytes: Buffer;
+    bytes: Buffer | Readable;
     mimeType: string;
   }): Promise<void> {
     try {
@@ -133,18 +164,18 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     actor: UploadAttachmentActor;
     attachmentId: string;
     storageKey: string;
-    bytes: Buffer;
+    sizeBytes: number;
     mimeType: string;
     filename: string;
     sha256: string | null;
     intakeProfile: UploadIntakeProfile;
   }): Promise<AttachmentEnvelope> {
-    const { tx, actor, attachmentId, storageKey, bytes, mimeType, filename, sha256, intakeProfile } = input;
+    const { tx, actor, attachmentId, storageKey, sizeBytes, mimeType, filename, sha256, intakeProfile } = input;
     const row = await insertAttachment(tx, {
       id: attachmentId,
       workspaceId: actor.workspace_id,
       name: filename,
-      sizeBytes: bytes.length,
+      sizeBytes,
       mimeType,
       storageKey,
       uploadedByActorId: actor.actor_id,
@@ -180,6 +211,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     };
   }
 
+  function newUploadObject(actor: UploadAttachmentActor, filename: string): UploadObject {
+    const attachmentId = randomUUID();
+    return { attachmentId, storageKey: `${actor.workspace_id}/${attachmentId}/${filename}` };
+  }
+
   // ── uploadAttachmentCommand (#393, #1266 b4) ────────────────────────────
   //
   // Order: (1) put the object (no transaction open), (2) transaction: advisory
@@ -187,7 +223,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // conflict or a failure before COMMIT deletes the just-written object
   // best-effort; a failure at/after COMMIT keeps it (outcome unknown). Returns what
   // the route assembles (`{ status, body, replayed }`); replay returns the stored
-  // status + envelope with `replayed: true`.
+  // status + envelope with `replayed: true`. The default profile only: a
+  // `data-file` row is written only by `intakeDataFile`, after its content
+  // judgment (ATT-10, ATT-13).
   async function uploadAttachmentCommand(args: {
     actor: UploadAttachmentActor;
     bytes: Buffer;
@@ -195,17 +233,16 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     filename: string;
     idempotencyKey: string;
     requestHash: string;
-  } & (
-    /** The profile whose type and content judgment this upload passed; `data-file` always carries its hash (DB CHECK). */
-    | { intakeProfile?: Exclude<UploadIntakeProfile, 'data-file'>; sha256?: string }
-    | { intakeProfile: Extract<UploadIntakeProfile, 'data-file'>; sha256: string }
-  )): Promise<{ status: number; body: AttachmentEnvelope; replayed: boolean }> {
-    const { actor, bytes, mimeType, filename, idempotencyKey, requestHash } = args;
-    const attachmentId = randomUUID();
-    const storageKey = `${actor.workspace_id}/${attachmentId}/${filename}`;
+    sha256?: string;
+  }): Promise<UploadCommandResult> {
+    const object = newUploadObject(args.actor, args.filename);
+    await putObject({ storageKey: object.storageKey, bytes: args.bytes, mimeType: args.mimeType });
+    return recordUpload({ ...args, object, sizeBytes: args.bytes.length, intakeProfile: 'default' });
+  }
 
-    await putObject({ storageKey, bytes, mimeType });
-
+  // Step (2) of an upload whose object is already stored (`uploadAttachmentCommand`, `intakeDataFile`).
+  async function recordUpload(args: RecordUploadInput & UploadIntakeArgs): Promise<UploadCommandResult> {
+    const { actor, object: { attachmentId, storageKey }, sizeBytes, mimeType, filename, idempotencyKey, requestHash } = args;
     let inserted = false;
     const commitPhase = { reached: false };
     try {
@@ -223,7 +260,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
             actor,
             attachmentId,
             storageKey,
-            bytes,
+            sizeBytes,
             mimeType,
             filename,
             sha256: args.sha256 ?? null,
@@ -478,7 +515,14 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     return Buffer.concat(chunks);
   }
 
-  return { uploadAttachmentCommand, downloadAttachment, readUnlinkedUpload };
+  return {
+    uploadAttachmentCommand,
+    /** The streamed `data-file` upload (#3807): the same put-then-record steps over a Readable (`data-file-intake.ts`). */
+    intakeDataFile: (req: FastifyRequest, args: DataFileIntakeArgs) =>
+      intakeDataFile({ newUploadObject, putObject, discardObject, recordUpload }, req, args),
+    downloadAttachment,
+    readUnlinkedUpload,
+  };
 }
 
 export type AttachmentsService = ReturnType<typeof createAttachmentsService>;

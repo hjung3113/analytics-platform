@@ -9,7 +9,9 @@ export function memoryStorage(): StorageBackend & { store: Map<string, { bytes: 
   return {
     store,
     async put(input: StoragePutInput) {
-      store.set(input.key, { bytes: Buffer.from(input.bytes as Buffer), mimeType: input.mimeType });
+      // A stream is read to its end like an object store would (its error rejects the put and stores nothing).
+      const bytes = Buffer.isBuffer(input.bytes) ? Buffer.from(input.bytes) : Buffer.concat(await input.bytes.toArray());
+      store.set(input.key, { bytes, mimeType: input.mimeType });
       return { key: input.key };
     },
     async get(key: string): Promise<StorageGetResult> {
