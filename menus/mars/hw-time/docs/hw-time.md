@@ -72,9 +72,9 @@
 - **D9** 집계 단위는 패널마다 선언한다: 설비 × Module 셀(`matrixStat`), Motion 통계(`motionStat`), 회차(`run`), 일별(`dailyStat`), 설비 × 일(`equipmentDay`), 감사 이벤트(`auditEvent`), 단계 원본 행(`rootAggregate`).
   - 이유: 같은 화면이 다섯 가지 단위의 질문(Q2–Q7)에 답한다.
   - 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
-- **D10** 평균과 HTM 판정은 서버가 계산한다. Module 값은 서버가 낸 Motion 평균의 합이다. 화면은 값을 기준과 비교하지 않고, 설비·일·Motion을 넘어 다시 합치거나 평균하지 않는다(재집계 없음).
+- **D10** 서버는 Motion 평균과 HTM 판정을 계산하고, Motion 평균의 합을 Module 값으로 낸다. 기존 차트는 체크한 Motion 값을 합산해 히트맵에 표시하고, 깊이 1에서는 그 합의 Module 타입별 평균을 설비마다 표시한다. «종류로 만들기»의 Module·Motion 지표에는 `reaggregation: 'none'`을 선언해 서버 값을 설비·일·Motion에 걸쳐 재집계하지 않는다.
   - 이유: 판정 키(Maker + Model + PPID + Recipe + Module + Motion)를 서버만 안다.
-  - 제안: 판정 계약 #1794, `chartFields`의 `reaggregation: 'none'`(#2761)
+  - 제안: 판정 계약 #1794, `newPanelData.ts`의 `heatmapValues`, `stepped.ts`의 `chartRows`, `chartFields`의 `reaggregation: 'none'`(#2761)
 - **D11** 산점도는 표본이고 `shown`/`total`을 함께 낸다. 일별 평균과 분포 구간은 표본 전 전체 모집단에서 서버가 계산한다.
   - 이유: 회차 점을 다 그리지 않으면서 평균과 분포는 표본에 휘둘리지 않게 한다.
   - 제안: 역채움, `menus/mars/hw-time/src/endpoints.ts` `HwTimeRuns`·`HwTimeDistribution`
@@ -223,8 +223,8 @@
 - **S13** 돌아가는 길은 드릴 page 키다: 경로·계층 이름·브라우저 뒤로가 한 단계씩 올라간다. Context를 바꾸면 선언된 `contextResetKeys`가 드릴과 강조를 지운다.
   - 이유: 링크를 공유하면 같은 단계가 열린다.
   - 제안: 역채움, `contextResetKeys`, [layout §12.7](../../../../docs/contract/layout.md)
-- **S14** 저장된 뷰는 Context 키 여섯과 `page`·`focus`를 뺀 page 키를 싣는다.
-  - 이유: 페이지 번호와 열린 서랍은 다시 열 상태가 아니다.
+- **S14** 저장된 뷰는 `SAVED_VIEW_SUPPORT`가 허용한 Context 키 여섯과 page 키를 싣는다. URL에 있는 `page`, `focus`와 분석 선택 출력 `motionEquipment`, `trendRange`는 저장 목록에서 빠진다.
+  - 이유: 저장된 뷰는 메뉴가 저장용으로 선언한 적용 상태만 다시 연다.
   - 제안: 역채움, `SAVED_VIEW_SUPPORT`, [Kernel §21](../../../../docs/contract/kernel.md#21-saved-view-contract)
 
 ## 5. 선언과 뼈대
