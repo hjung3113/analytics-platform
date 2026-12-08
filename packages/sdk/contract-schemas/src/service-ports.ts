@@ -17,6 +17,19 @@ export const PEOPLE_LOOKUP_MAX = 200;
 /** Same per-profile limits as @ap/contracts. This package has no runtime dependency on it. */
 export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864 } as const;
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
+/** Same data-file extensions, extension rule and recorded MIME types as @ap/contracts (a test compares them). */
+export const DATA_FILE_EXTENSIONS = ['.csv', '.tsv', '.txt', '.log', '.xlsx'] as const;
+export function dataFileExtension(name: string): (typeof DATA_FILE_EXTENSIONS)[number] | undefined {
+  const normalized = name.trim().toLowerCase();
+  return DATA_FILE_EXTENSIONS.find(extension => normalized.endsWith(extension));
+}
+export const DATA_FILE_MIME_TYPES = {
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.txt': 'text/plain',
+  '.log': 'text/plain',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+} as const satisfies Record<(typeof DATA_FILE_EXTENSIONS)[number], string>;
 export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$';
 
 /** UTF-8 byte length of the JSON text of a value (a lone surrogate counts as its 3-byte replacement). */

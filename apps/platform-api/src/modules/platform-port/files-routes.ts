@@ -7,6 +7,10 @@
 // The server is the authority on size, MIME, name and permission. Every judged failure is HTTP 200 with an
 // `ActionResponse` body (like the notice writes); only a missing/stale session (401/403) and a CSRF failure (403)
 // are HTTP errors. Permission to *use* the stored file is judged by whoever consumes it, not here.
+//
+// `POST /api/v1/platform/files/data-file` (#3807, ADR-0140 amendment) is the `data-file` profile: the same gates,
+// admission, outcomes and audit, but a 64 MiB part streamed through the attachments module's `intakeDataFile`, typed by
+// extension plus content, answered with the bytes' SHA-256.
 
 import { createHash } from 'node:crypto';
 
@@ -18,7 +22,9 @@ import { markAuthGuard } from '../../middleware/route-auth.js';
 import {
   PLATFORM_FILE_MAX_BYTES,
   type AttachmentsService,
+  type DataFileIntakeResult,
   type UploadAdmission,
+  type UploadPartResult,
   readUploadPart,
 } from '../attachments/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
@@ -36,6 +42,7 @@ import {
 /** Largest upload of this route (32 MiB). The route imports the contract's cap (`UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default`) and keeps no copy. */
 export { PLATFORM_FILE_MAX_BYTES };
 export const PLATFORM_FILES_PATH = '/files';
+export const PLATFORM_DATA_FILE_PATH = '/files/data-file';
 const BUSY_RETRY_AFTER_SECONDS = 5;
 
 /** `ActionResponse<T>` of the port (contracts adapter/action.ts). Never an `ApiResponse`. */
@@ -58,7 +65,14 @@ export interface UploadedFileWire {
   name: string;
   size: number;
   mimeType: string;
+  /** `data-file` only: the lowercase hex SHA-256 of the stored bytes. */
+  sha256?: string;
 }
+
+/** A judged refusal of either intake. */
+type IntakeFailure = Extract<UploadPartResult | DataFileIntakeResult, { ok: false }>;
+/** What one profile's intake answers the shared handler. */
+type IntakeOutcome = { ok: true; data: UploadedFileWire; replayed: boolean } | IntakeFailure;
 
 export interface PlatformFilesRoutesOptions {
   sessionService: SessionService;
@@ -148,90 +162,71 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
     return undefined;
   };
 
-  app.post(
-    PLATFORM_FILES_PATH,
-    {
-      // #1972: the pre-parse gate authenticates first, so it is the route's marked guard.
-      preParsing: markAuthGuard(async (req: FastifyRequest, reply: FastifyReply) => {
-        const refused = await gates(req, reply);
-        return refused ? (reply as never) : undefined;
-      }),
-      ...(opts.rateLimitConfig
-        ? { config: { rateLimit: opts.rateLimitConfig.attachmentMutation as never } }
-        : {}),
-    },
-    async (req, reply) => {
-      const loaded = authenticated.get(req);
-      const key = keys.get(req);
-      if (!loaded || !key) return reply.code(401).send({ code: 'auth.session_invalid' });
-      const actor = platformActorOf(loaded);
-      const cid = req.id;
+  const refusal = (req: FastifyRequest, cid: string, read: IntakeFailure): ActionAnswer<UploadedFileWire> => {
+    switch (read.reason) {
+      case 'too_large':
+        return invalid(cid, 'File exceeds the size limit', [{ path: ['file'], code: 'too_large' }]);
+      case 'extra_part':
+        return invalid(cid, 'Exactly one file part is allowed', [{ path: ['file'], code: 'too_many_parts' }]);
+      case 'missing':
+        return invalid(cid, 'File part missing', [{ path: ['file'], code: 'required' }]);
+      case 'unsupported_type':
+        return invalid(cid, 'File type is not allowed', [{ path: ['file'], code: 'unsupported_type' }]);
+      case 'type_mismatch':
+        return invalid(
+          cid,
+          'File content does not match its type: a text file must not contain NUL bytes (UTF-16 text is not accepted) and an .xlsx file must be a zip workbook',
+          [{ path: ['file'], code: 'type_mismatch' }],
+        );
+      case 'invalid_filename':
+        return invalid(cid, 'File name is not usable', [{ path: ['file', 'name'], code: 'invalid_filename' }]);
+      case 'malformed':
+        req.log.info({ code: (read.err as { code?: unknown } | null)?.code }, 'malformed multipart request');
+        return invalid(cid, 'Malformed request', [{ path: ['file'], code: 'malformed' }]);
+      case 'aborted':
+        // The client is gone: nothing can read this answer; returning settles the handler and frees the slot.
+        return answer(cid, 'error', { message: 'Request was aborted' });
+      case 'not_multipart':
+        return invalid(cid, 'Request must be multipart/form-data', [
+          { path: ['headers', 'content-type'], code: 'invalid_content_type' },
+        ]);
+    }
+  };
 
-      // Admission before any byte is buffered; no free slot is refused at once (never queued).
-      const release = opts.uploadAdmission.tryAcquire();
-      if (!release) {
-        reply.header('Retry-After', String(BUSY_RETRY_AFTER_SECONDS));
-        return answer(cid, 'error', { message: 'Too many uploads in progress; retry shortly' });
-      }
-      try {
-        const read = await readUploadPart(req, { maxBytes: PLATFORM_FILE_MAX_BYTES });
-        if (!read.ok) {
-          switch (read.reason) {
-            case 'too_large':
-              return invalid(cid, 'File exceeds the size limit', [{ path: ['file'], code: 'too_large' }]);
-            case 'extra_part':
-              return invalid(cid, 'Exactly one file part is allowed', [
-                { path: ['file'], code: 'too_many_parts' },
-              ]);
-            case 'missing':
-              return invalid(cid, 'File part missing', [{ path: ['file'], code: 'required' }]);
-            case 'unsupported_type':
-              return invalid(cid, 'File type is not allowed', [
-                { path: ['file'], code: 'unsupported_type' },
-              ]);
-            case 'invalid_filename':
-              return invalid(cid, 'File name is not usable', [
-                { path: ['file', 'name'], code: 'invalid_filename' },
-              ]);
-            case 'malformed':
-              req.log.info({ code: (read.err as { code?: unknown } | null)?.code }, 'malformed multipart request');
-              return invalid(cid, 'Malformed request', [{ path: ['file'], code: 'malformed' }]);
-            case 'aborted':
-              // The client is gone: nothing can read this answer; returning settles the handler and frees the slot.
-              return answer(cid, 'error', { message: 'Request was aborted' });
-            case 'not_multipart':
-              return invalid(cid, 'Request must be multipart/form-data', [
-                { path: ['headers', 'content-type'], code: 'invalid_content_type' },
-              ]);
-          }
+  /** One upload route: the shared gates, admission and outcome mapping around the profile's own intake. */
+  const uploadRoute = (
+    path: string,
+    intake: (req: FastifyRequest, actor: { actor_id: string; workspace_id: string }, key: string) => Promise<IntakeOutcome>,
+  ) =>
+    app.post(
+      path,
+      {
+        // #1972: the pre-parse gate authenticates first, so it is the route's marked guard.
+        preParsing: markAuthGuard(async (req: FastifyRequest, reply: FastifyReply) => {
+          const refused = await gates(req, reply);
+          return refused ? (reply as never) : undefined;
+        }),
+        ...(opts.rateLimitConfig
+          ? { config: { rateLimit: opts.rateLimitConfig.attachmentMutation as never } }
+          : {}),
+      },
+      async (req, reply) => {
+        const loaded = authenticated.get(req);
+        const key = keys.get(req);
+        if (!loaded || !key) return reply.code(401).send({ code: 'auth.session_invalid' });
+        const actor = platformActorOf(loaded);
+        const cid = req.id;
+
+        // Admission before any byte is read; no free slot is refused at once (never queued).
+        const release = opts.uploadAdmission.tryAcquire();
+        if (!release) {
+          reply.header('Retry-After', String(BUSY_RETRY_AFTER_SECONDS));
+          return answer(cid, 'error', { message: 'Too many uploads in progress; retry shortly' });
         }
-
-        const requestHash = hashRequestBody({
-          route: 'platform.file.upload',
-          filename: read.filename,
-          mime_type: read.mimeType,
-          size_bytes: read.bytes.byteLength,
-          // Different bytes under the same name, type and length are a different file (conflict, not a replay).
-          sha256: createHash('sha256').update(read.bytes).digest('hex'),
-        });
         try {
-          const result = await opts.attachmentsService.uploadAttachmentCommand({
-            actor: { actor_id: actor.actor_id, workspace_id: actor.workspace_id },
-            bytes: read.bytes,
-            mimeType: read.mimeType,
-            filename: read.filename,
-            idempotencyKey: key,
-            requestHash,
-          });
-          return answer(cid, 'ok', {
-            data: {
-              id: result.body.id,
-              name: result.body.name,
-              size: result.body.size_bytes,
-              mimeType: result.body.mime_type,
-            },
-            replayed: result.replayed,
-          });
+          const outcome = await intake(req, { actor_id: actor.actor_id, workspace_id: actor.workspace_id }, key);
+          if (!outcome.ok) return refusal(req, cid, outcome);
+          return answer(cid, 'ok', { data: outcome.data, replayed: outcome.replayed });
         } catch (err) {
           if (err instanceof HttpError && err.code === 'conflict.idempotency_key_reuse') {
             return answer(cid, 'conflict', {
@@ -242,10 +237,53 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
             return answer(cid, 'error', { message: 'File storage is unavailable; retry shortly' });
           }
           throw err;
+        } finally {
+          release();
         }
-      } finally {
-        release();
-      }
-    },
-  );
+      },
+    );
+
+  uploadRoute(PLATFORM_FILES_PATH, async (req, actor, key) => {
+    const read = await readUploadPart(req, { maxBytes: PLATFORM_FILE_MAX_BYTES });
+    if (!read.ok) return read;
+    const requestHash = hashRequestBody({
+      route: 'platform.file.upload',
+      filename: read.filename,
+      mime_type: read.mimeType,
+      size_bytes: read.bytes.byteLength,
+      // Different bytes under the same name, type and length are a different file (conflict, not a replay).
+      sha256: createHash('sha256').update(read.bytes).digest('hex'),
+    });
+    const result = await opts.attachmentsService.uploadAttachmentCommand({
+      actor,
+      bytes: read.bytes,
+      mimeType: read.mimeType,
+      filename: read.filename,
+      idempotencyKey: key,
+      requestHash,
+    });
+    const { id, name, size_bytes: size, mime_type: mimeType } = result.body;
+    return { ok: true, data: { id, name, size, mimeType }, replayed: result.replayed };
+  });
+
+  uploadRoute(PLATFORM_DATA_FILE_PATH, async (req, actor, key) => {
+    const read = await opts.attachmentsService.intakeDataFile(req, {
+      actor,
+      idempotencyKey: key,
+      // The default route's fingerprint plus the profile, so one key never replays the other route's file.
+      fingerprint: (file) =>
+        hashRequestBody({
+          route: 'platform.file.upload',
+          profile: 'data-file',
+          filename: file.filename,
+          mime_type: file.mimeType,
+          size_bytes: file.sizeBytes,
+          sha256: file.sha256,
+        }),
+    });
+    if (!read.ok) return read;
+    const { id, name, size_bytes: size, mime_type: mimeType } = read.body;
+    // A replay matched this fingerprint, hash included, so the measured hash is the stored row's.
+    return { ok: true, data: { id, name, size, mimeType, sha256: read.file.sha256 }, replayed: read.replayed };
+  });
 };

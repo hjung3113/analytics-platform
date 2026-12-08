@@ -69,6 +69,20 @@ describe('uploadFile profiles', () => {
     expect(storedUploads()).toHaveLength(0);
   });
 
+  it.each([
+    ['a NUL byte in a text file', 'capture.txt', new Uint8Array([0x61, 0x00, 0x62])],
+    ['UTF-16 LE text', 'capture.csv', new Uint8Array([0xff, 0xfe, 0x61, 0x00, 0x2c, 0x00])],
+    ['an .xlsx that is not a zip', 'capture.xlsx', new TextEncoder().encode('a,b')],
+  ])('refuses %s for data-file as type_mismatch, like the server', async (_label, name, bytes) => {
+    expect(await upload(new Blob([bytes]), name, 'data-file')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
+    expect(storedUploads()).toHaveLength(0);
+  });
+
+  it('accepts an .xlsx that starts with the zip signature and records the contract type', async () => {
+    const result = await upload(new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00])]), 'book.xlsx', 'data-file');
+    expect(result).toMatchObject({ outcome: 'ok', data: { mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
+  });
+
   it('refuses an empty declared type for the default profile', async () => {
     expect(await upload(new Blob(['abc']), 'capture.log')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
   });

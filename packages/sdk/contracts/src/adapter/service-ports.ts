@@ -45,6 +45,14 @@ export function dataFileExtension(name: string): (typeof DATA_FILE_EXTENSIONS)[n
   const normalized = name.trim().toLowerCase();
   return DATA_FILE_EXTENSIONS.find(extension => normalized.endsWith(extension));
 }
+/** The MIME type recorded for each data-file extension. The declared type of a data-file upload is not used. */
+export const DATA_FILE_MIME_TYPES = {
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.txt': 'text/plain',
+  '.log': 'text/plain',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+} as const satisfies Record<(typeof DATA_FILE_EXTENSIONS)[number], string>;
 
 /** The default profile requires a declared MIME. Data-file may omit it: the server checks extension and content. */
 export type UploadFileInput = { file: Blob; name: string; idempotencyKey: string; profile?: UploadFileProfile };

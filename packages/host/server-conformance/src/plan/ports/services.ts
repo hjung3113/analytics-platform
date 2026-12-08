@@ -1,4 +1,4 @@
-import { UPLOAD_FILE_MAX_BYTES } from '@ap/contracts';
+import { DATA_FILE_MIME_TYPES, UPLOAD_FILE_MAX_BYTES, sha256Hex } from '@ap/contracts';
 import type { ActionResponse, ApiResponse, CreateNoticeInput, Notice, PreferencesSnapshot, UploadedFile } from '@ap/contracts';
 import type { ConformanceCheck, PortMethod, ServerConformanceHarness } from '../../types';
 import { CONSOLE_ACCESS, assessmentProblem, describeAction, describeResponse, missingEnvelopeKey } from '../../helpers';
@@ -339,6 +339,41 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
         const r = await adapter.uploadFile({ file, name: fileName, idempotencyKey: crypto.randomUUID() });
         if (r.outcome !== 'invalid') return `${name}: expected invalid, got ${describeAction(r)}`;
         if (r.data !== null) return `${name}: a refused upload carries no data`;
+      }
+      return null;
+    },
+  });
+  // The data-file profile (#3807): typed by extension plus content, answered with the SHA-256 of the stored bytes.
+  checks.push({
+    id: 'port · uploadFile data-file accepts a .tsv with no declared type and answers the SHA-256 of its bytes',
+    uses: UPLOAD,
+    mode: 'granted',
+    run: async () => {
+      if (typeof adapter.uploadFile !== 'function') return NO_UPLOAD;
+      const bytes = new TextEncoder().encode(`a\tb\n1\t${crypto.randomUUID()}\n`);
+      const r = await adapter.uploadFile({ file: new Blob([bytes]), name: 'conformance.tsv', idempotencyKey: crypto.randomUUID(), profile: 'data-file' });
+      if (r.outcome !== 'ok' || r.data === null) return `a .tsv with no declared type: expected ok, got ${describeAction(r)}`;
+      if (r.data.size !== bytes.byteLength) return `size is the number of bytes sent (${bytes.byteLength}), got ${r.data.size}`;
+      if (r.data.mimeType !== DATA_FILE_MIME_TYPES['.tsv']) return `mimeType is the one of the extension (${DATA_FILE_MIME_TYPES['.tsv']}), got ${r.data.mimeType}`;
+      if (r.data.sha256 !== sha256Hex(bytes)) return `sha256 is the lowercase hex SHA-256 of the bytes sent, got ${String(r.data.sha256)}`;
+      return null;
+    },
+  });
+  checks.push({
+    id: 'port · uploadFile data-file refuses an .xls and a text file with a NUL byte as invalid',
+    uses: UPLOAD,
+    mode: 'granted',
+    run: async () => {
+      if (typeof adapter.uploadFile !== 'function') return NO_UPLOAD;
+      const attempts: [string, Blob, string, string][] = [
+        ['an .xls workbook', new Blob([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])]), 'conformance.xls', 'unsupported_type'],
+        ['a .txt with a NUL byte', new Blob([new Uint8Array([0x61, 0x00, 0x62])], { type: 'text/plain' }), 'conformance.txt', 'type_mismatch'],
+      ];
+      for (const [name, file, fileName, code] of attempts) {
+        const r = await adapter.uploadFile({ file, name: fileName, idempotencyKey: crypto.randomUUID(), profile: 'data-file' });
+        if (r.outcome !== 'invalid') return `${name}: expected invalid, got ${describeAction(r)}`;
+        if (r.data !== null) return `${name}: a refused upload carries no data`;
+        if (!r.fieldErrors.some(error => error.code === code)) return `${name}: expected the field error ${code}`;
       }
       return null;
     },

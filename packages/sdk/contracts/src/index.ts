@@ -2,6 +2,7 @@ export * from './adapter/action.js';
 export * from './adapter/adapter.js';
 export {
   DATA_FILE_EXTENSIONS,
+  DATA_FILE_MIME_TYPES,
   dataFileExtension,
   PEOPLE_LOOKUP_MAX,
   PREFERENCE_KEY_PATTERN,

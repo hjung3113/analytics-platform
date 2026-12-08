@@ -1,6 +1,6 @@
 import { optionSamples, referenceSelectionPorts } from './selection-ports.test-support';
 import { describe, expect, it, vi } from 'vitest';
-import { PANE_USAGE_VIAS, UPLOAD_FILE_MAX_BYTES, USAGE_VIAS, defineAction, defineEndpoint, emptyGlobal, projectContext, type ActionResponse, type ApiResponse, type Assessment, type AuditEvent, type ChartAnnotation, type EntityAuditPage, type GroupMember, type JsonValue, type Notice, type PreferencesSnapshot, type UploadedFile, type ClientErrorReport, type GlobalContext, type MenuAction, type MenuQuery, type Permission, type PlatformAdapter, type SavedView, type SavedViewListItem, type SavedViewStore, type Session, type Trust, type UsageEvent, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type ViewCapabilities, menuPermission, spaceId } from '@ap/contracts';
+import { DATA_FILE_MIME_TYPES, PANE_USAGE_VIAS, UPLOAD_FILE_MAX_BYTES, USAGE_VIAS, dataFileExtension, sha256Hex, defineAction, defineEndpoint, emptyGlobal, projectContext, type ActionResponse, type ApiResponse, type Assessment, type AuditEvent, type ChartAnnotation, type EntityAuditPage, type GroupMember, type JsonValue, type Notice, type PreferencesSnapshot, type UploadedFile, type ClientErrorReport, type GlobalContext, type MenuAction, type MenuQuery, type Permission, type PlatformAdapter, type SavedView, type SavedViewListItem, type SavedViewStore, type Session, type Trust, type UsageEvent, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type ViewCapabilities, menuPermission, spaceId } from '@ap/contracts';
 import { describeServerConformance, planServerConformance, runServerConformance, type ActionCase, type ConformanceResult, type ConformanceCase, type PortSamples, type ServerConformanceHarness } from '../index';
 import { SAVED_VIEW_PORT_METHODS } from '../plan/ports/saved-views';
 import { SHARE_SNAPSHOT_PORT_METHODS } from '../plan/ports/share-snapshots';
@@ -662,6 +662,14 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
     uploadFile: async input => {
       const type = input.file.type;
       const name = input.name.replace(/[/\\]/g, '').trim();
+      if (input.profile === 'data-file') {
+        const extension = dataFileExtension(name);
+        if (!extension) return noticeAnswer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+        const bytes = new Uint8Array(await input.file.arrayBuffer());
+        if (extension !== '.xlsx' && bytes.includes(0) && !breaks.has('upload-data-file-content')) return noticeAnswer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
+        const sha256 = breaks.has('upload-data-file-hash') ? sha256Hex(new Uint8Array()) : sha256Hex(bytes);
+        return noticeAnswer<UploadedFile>('ok', { data: { id: `F-${++uploadSeq}`, name, size: bytes.byteLength, mimeType: DATA_FILE_MIME_TYPES[extension], sha256 } });
+      }
       if (type !== 'application/json' && type !== 'text/plain' && !breaks.has('upload-type')) return noticeAnswer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
       if (name === '') return noticeAnswer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file', 'name'], code: 'invalid_filename' }] });
       if (input.file.size > UPLOAD_FILE_MAX_BYTES && !breaks.has('upload-size')) return noticeAnswer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
@@ -1215,6 +1223,8 @@ describe('server conformance kit (#145)', () => {
       'port · uploadFile with the same idempotency key replays without a second object; the same key with another file conflicts',
       'port · uploadFile refuses a file over the size limit as invalid, and stores nothing',
       'port · uploadFile refuses an unsupported or empty type and an unusable name as invalid',
+      'port · uploadFile data-file accepts a .tsv with no declared type and answers the SHA-256 of its bytes',
+      'port · uploadFile data-file refuses an .xls and a text file with a NUL byte as invalid',
       'savedViews: no sample',
       'shareSnapshots: no sample',
       'actions: no sample',
@@ -1270,6 +1280,8 @@ describe('server conformance kit (#145)', () => {
     ['upload-conflict', ['port · uploadFile with the same idempotency key replays without a second object; the same key with another file conflicts']],
     ['upload-size', ['port · uploadFile refuses a file over the size limit as invalid, and stores nothing']],
     ['upload-type', ['port · uploadFile refuses an unsupported or empty type and an unusable name as invalid']],
+    ['upload-data-file-hash', ['port · uploadFile data-file accepts a .tsv with no declared type and answers the SHA-256 of its bytes']],
+    ['upload-data-file-content', ['port · uploadFile data-file refuses an .xls and a text file with a NUL byte as invalid']],
   ])('catches a server that breaks %s', async (broken, expected) => {
     expect(await failing([broken])).toEqual(expect.arrayContaining(expected));
   });

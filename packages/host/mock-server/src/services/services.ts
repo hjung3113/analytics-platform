@@ -4,7 +4,7 @@
  * so a switch while a call is in flight cannot make it write into the later user's data. No input carries an identity: an unknown
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
-import { dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
+import { DATA_FILE_MIME_TYPES, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
@@ -279,13 +279,6 @@ const UPLOAD_MIME_TYPES: ReadonlySet<string> = new Set([
   'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ]);
-const DATA_FILE_MIME_TYPES: Record<NonNullable<ReturnType<typeof dataFileExtension>>, string> = {
-  '.csv': 'text/csv',
-  '.tsv': 'text/tab-separated-values',
-  '.txt': 'text/plain',
-  '.log': 'text/plain',
-  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-};
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let uploads: UploadedFile[] = [];
 let uploadSeq = 1;
@@ -338,6 +331,18 @@ function bytesFingerprint(bytes: Uint8Array): string {
   return `${fnv.toString(16)}-${djb.toString(16)}`;
 }
 
+/**
+ * The real server's content rule for data-file uploads (attachments `data-file-intake.ts`), judged on the first 64 KiB: a text file
+ * holds no NUL byte (so UTF-16 text is refused) and an `.xlsx` starts with the zip signature `PK\x03\x04`.
+ */
+const DATA_FILE_SNIFF_BYTES = 65_536;
+const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04];
+function dataFileContentMismatch(extension: NonNullable<ReturnType<typeof dataFileExtension>>, bytes: Uint8Array): boolean {
+  const head = bytes.subarray(0, DATA_FILE_SNIFF_BYTES);
+  if (extension === '.xlsx') return !ZIP_SIGNATURE.every((byte, index) => head[index] === byte);
+  return head.includes(0);
+}
+
 async function uploadSha256(buffer: ArrayBuffer, bytes: Uint8Array): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) return sha256Hex(bytes);
@@ -376,6 +381,7 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   const recordKey = `${pinned.userId}\0${key.toLowerCase()}`;
   const buffer = await readBytes(file);
   const bytes = new Uint8Array(buffer);
+  if (extension && dataFileContentMismatch(extension, bytes)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
   const sha256 = dataFile ? await uploadSha256(buffer, bytes) : undefined;
   if (dataFile) signal?.throwIfAborted();
   const fingerprint = canonical({ profile, name, mimeType, size: file.size, bytes: sha256 ?? bytesFingerprint(bytes) });
