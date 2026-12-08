@@ -11,8 +11,19 @@ import { describe, expect, it } from 'vitest';
 
 const SRC_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const HELPER = 'lib/multipart-parts.ts';
-/** `req.parts(`, `request.file(`, `this.files(`, `req.saveRequestFiles(` and the `.call(req, …)` spelling of each. */
-const PLUGIN_READER = /\b(?:req|request|this)\s*\.\s*(?:parts|file|files|saveRequestFiles)\s*(?:\.\s*call\s*)?\(/;
+const READERS = '(?:parts|file|files|saveRequestFiles)';
+/**
+ * Any member call of a plugin reader, whatever the receiver (`req.parts(`, `(req as X).parts.call(req, …)`, `req?.file(`,
+ * `this.files(`, `req['saveRequestFiles'](`), and a destructured reader (`const { parts } = req`). Wide on purpose: a
+ * false positive is a renamed method elsewhere, cheaper than a missed read.
+ */
+const PLUGIN_READER = new RegExp(
+  [
+    `(?:\\.|\\?\\.)\\s*${READERS}\\s*(?:\\.\\s*call\\s*)?\\(`,
+    `\\[\\s*['"\`]${READERS}['"\`]\\s*\\]\\s*\\(`,
+    `\\{[^}]*\\b${READERS}\\b[^}]*\\}\\s*=\\s*(?:req|request|this)\\b`,
+  ].join('|'),
+);
 
 function productFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -39,7 +50,17 @@ describe('multipart reads go through lib/multipart-parts.ts only (#3851)', () =>
   });
 
   it('the pattern catches each spelling it guards', () => {
-    for (const call of ['req.parts({', 'request.file()', 'req.files(o)', 'req.saveRequestFiles()', 'req.parts.call(req, o)']) {
+    for (const call of [
+      'req.parts({',
+      'request.file()',
+      'req.files(o)',
+      'req.saveRequestFiles()',
+      'req.parts.call(req, o)',
+      '(req as unknown as Multi).parts.call(req, o)',
+      'req?.parts(o)',
+      "req['parts'](o)",
+      'const { parts } = req;',
+    ]) {
       expect(PLUGIN_READER.test(call), call).toBe(true);
     }
     expect(PLUGIN_READER.test('multipartParts(req, o)')).toBe(false);

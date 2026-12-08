@@ -18,6 +18,7 @@ Layer boundaries live in `docs/agents/feature-implementation.md` → Implementat
 - Read models may compose approved projections but never become mutation paths.
 
 - Mutation services type their handle `Tx` (`Db | DrizzleTx`, `db/tx.ts`) and run inside the caller's transaction; never re-introduce `type Tx = Db`.
+- Read multipart bodies only through `multipartParts` (`src/lib/multipart-parts.ts`), never the plugin's `req.parts()`/`file()`/`files()`/`saveRequestFiles()`: the plugin ends the parts normally on a body without its closing boundary, and only the helper turns that into an error (#3851). `src/lib/__tests__/multipart-parts-only-path.test.ts` fails on any other call.
 - Register every new drizzle migration in `migrations/meta/_journal.json` in the same chunk — drizzle silently skips an unregistered `.sql` while `db:migrate` reports success.
 - A release's migrations only add: no `DROP TABLE`/`DROP COLUMN`, `RENAME`, `ALTER COLUMN … TYPE` or `SET NOT NULL`; the removing step goes in the next release. Reason: a rollback runs the previous backend on this schema (ADR-0177). `ops/platform-api/scripts/release/migration-additive-check.mjs` enforces it on main push; an exception carries `-- additive-check: allow <reason>`.
 
