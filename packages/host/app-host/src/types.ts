@@ -16,8 +16,16 @@ export type HostAssembly = { adapter: PlatformAdapter; topBarTools: ReactNode; s
 /** What `createAssembly` may answer: the assembly to mount, a `redirect` target (login), or a `screen` rendered instead of the app (no Kernel, no shell). */
 export type HostAssemblyOutcome = HostAssembly | { redirect: string } | { screen: ReactNode };
 
-/** What the Host hands `createAssembly`: the built Registry and the deployment base path (`basePath` option, `'/'` when absent), so an assembly reads no build environment itself. */
-export type HostAssemblyInput = { registry: Registry; basePath: string };
+/** What the Host hands `createAssembly`: the built Registry, the deployment base path and the Host's teardown callback. */
+export type HostAssemblyInput = {
+  registry: Registry;
+  basePath: string;
+  /**
+   * Outside a React render or commit, synchronously unmounts the app. Call after capturing the return address and drafts, before login UI or navigation.
+   * If an effect observes the loss, schedule the entire sequence in a microtask after the commit. The Host always passes this optional field.
+   */
+  retireApp?: () => void;
+};
 
 /** Receives the built Registry; synchronous in mock builds, the real assembly awaits its bootstrap. */
 export type CreateHostAssembly = (o: HostAssemblyInput) => HostAssemblyOutcome | Promise<HostAssemblyOutcome>;
