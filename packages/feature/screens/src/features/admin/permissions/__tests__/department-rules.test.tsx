@@ -10,6 +10,7 @@ import { ApiError } from '../../../../lib/api/types';
 import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam';
 import { DepartmentRulesScreen } from '../department-rules-screen';
 import { WORKSPACE_ADMIN_CHECK_KEY, approveWorkspaceAdmin } from '../../../../test/workspace-admin';
+import { testTime } from '../../../../test/test-support/time';
 
 const RULE = '11111111-1111-4111-8111-111111111111';
 const GROUP = '22222222-2222-4222-8222-222222222222';
@@ -100,6 +101,7 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
   function Host({ children }: { children: ReactNode }) {
     const [search, setSearch] = useState<Record<string, string>>({});
     const seam: HostSeam = {
+      time: testTime,
       Link: ({ children }) => <span>{children}</span>, canLink: () => false,
       notifyError: vi.fn(), notifySuccess: vi.fn(), useSearch: () => search,
       useNavigate: () => to => setSearch(Object.fromEntries(new URL(to, 'http://localhost').searchParams)),
@@ -145,10 +147,12 @@ async function pick(label: string, option: string) {
 
 it('lists the department, permission group, system scope and creator', async () => {
   mount([ROW]);
-  expect(await screen.findByRole('button', { name: /설비기술팀/ })).toBeVisible();
+  const row = await screen.findByRole('button', { name: /설비기술팀/ });
+  expect(row).toBeVisible();
   expect(screen.queryByText(RULE)).not.toBeInTheDocument();
   expect(screen.getByText('설비 조회 · 시스템 설비 운영')).toBeVisible();
-  expect(await screen.findByText(/운영 담당자 · /)).toBeVisible();
+  await waitFor(() => expect(row).toHaveTextContent(`운영 담당자 · list:${ROW.created_at}`));
+  expect(row.querySelector('time')).toHaveAttribute('datetime', ROW.created_at);
 });
 
 it('shows the empty state', async () => {
