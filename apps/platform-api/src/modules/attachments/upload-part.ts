@@ -10,6 +10,8 @@ import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
 
 import type { FastifyRequest } from 'fastify';
 
+import { multipartParts } from '../../lib/multipart-parts.js';
+
 import { FilenameSanitizeError, sanitizeFilename } from './filename-sanitize.js';
 import { MIME_ALLOWLIST } from './mime-allowlist.js';
 
@@ -134,11 +136,11 @@ export async function readFilePart<R extends { ok: boolean }>(
   // The parser listens for the request's close/error from the moment it starts; a disconnect that already happened
   // would leave it waiting for an event that never comes, holding the caller's admission slot.
   if (requestAborted(req)) return { ok: false, reason: 'aborted' };
-  const parts = (req as unknown as {
-    parts: (o: {
-      limits: { fileSize: number } & typeof UPLOAD_PARSER_LIMITS;
-    }) => AsyncIterable<MultipartFile & { type: string }>;
-  }).parts.call(req, { limits: { fileSize: opts.maxBytes, ...UPLOAD_PARSER_LIMITS } });
+  // A body without its closing boundary throws `MultipartUnexpectedEndError` once the parts end (#3851): `malformed` via
+  // `classify`, or, on the legacy route, a trailing error after a valid first file.
+  const parts = multipartParts(req, { limits: { fileSize: opts.maxBytes, ...UPLOAD_PARSER_LIMITS } }) as AsyncIterable<
+    MultipartFile & { type: string }
+  >;
 
   const classify = (err: unknown): UploadPartFailure => {
     const code = codeOf(err);
@@ -167,7 +169,7 @@ export async function readFilePart<R extends { ok: boolean }>(
     }
   } catch (err) {
     // Legacy `POST /attachments` only: a valid first file is the upload and an error raised by an unrelated trailing
-    // part (a malformed text field) does not turn it into a refusal, as before the loop existed (its parser never
+    // part (a malformed text field, or a body cut off without its closing boundary, #3851) does not turn it into a refusal, as before the loop existed (its parser never
     // read past the first file). The new route is strict: the parser stops at the error, so a later second file
     // could not be seen, and accepting would make the one-file rule depend on part order.
     if (opts.tolerateTrailingErrors === true && first?.ok && codeOf(err) !== 'FST_FILES_LIMIT') return first;
