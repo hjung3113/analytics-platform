@@ -158,7 +158,8 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const focusRow = drawerFocus === null ? undefined : dataRows.find(row => row.id === drawerFocus);
   // The workspace reports an empty level summary separately from its paged table.
   const levelFailure = levelQ.response && !isAnswered(levelQ.response.outcome) ? levelQ.response : null;
-  const showLevelNotice = levelFailure || (linked && levelQ.response?.outcome === 'empty' && !levelQ.showingPrevious && !emptyDetail);
+  const localDrawerShowsLevel = local && drawerFocus !== null && response === null;
+  const showLevelNotice = levelFailure || (linked && levelQ.response?.outcome === 'empty' && !levelQ.showingPrevious && !emptyDetail && !localDrawerShowsLevel);
 
   // The raw table's Module action follows the same type → Motion → Module path as the charts.
   const responseType = !levelQ.showingPrevious && resultSeries?.length ? response?.moduleType : undefined;
@@ -205,16 +206,19 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         } : undefined}
       />;
 
-  return <>
+  // Fit the table in the remaining panel height when a summary notice is present.
+  return <div className={linked && showLevelNotice ? 'flex h-full min-h-0 flex-col' : 'contents'}>
     {summary && <p className="t-caption text-text-secondary">{summary}</p>}
-      {showLevelNotice && <QueryView query={levelQ} widgetName={m('tablePageLevelSummary')} compact>{() => null}</QueryView>}
-      {focusKeys.invalid ? <PageKeyWarning sentences={focusKeys.sentences} onRecover={focusKeys.recover} /> : <>
-        {drawerFocus !== null && response !== null && !focusRow && <TableRowMissing onClose={closeDrawer} />}
-        {table}
-      </>}
+    {showLevelNotice && <div>
+      <QueryView query={levelQ} widgetName={m('tablePageLevelSummary')} compact>{() => null}</QueryView>
+    </div>}
+    {focusKeys.invalid ? <PageKeyWarning sentences={focusKeys.sentences} onRecover={focusKeys.recover} /> : <>
+      {drawerFocus !== null && response !== null && !focusRow && <TableRowMissing onClose={closeDrawer} />}
+      {table}
+    </>}
     {drawerFocus !== null && (focusRow || response === null) &&
       <TableRowDetailDrawer key={drawerFocus} focus={drawerFocus} level={level} reveal={opens}
         detail={focusRow && response ? { kind: 'row', row: focusRow, data: response } : { kind: 'query', query: levelQ }}
         onClose={closeDrawer} />}
-  </>;
+  </div>;
 }

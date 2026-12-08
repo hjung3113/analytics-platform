@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { Gauge } from 'lucide-react';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
+import { stubCompactTableGeometry } from '@ap/components/testing';
 import { manifests } from '../index';
+import type { CatalogRow } from '../endpoints';
 import MetricCatalogPage from './MetricCatalog';
-import { groupId, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
+import { groupId, spaceId, type ApiResponse, type Assessment, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
 import { PERMISSION } from '../permission';
 
 afterEach(cleanup);
@@ -93,6 +95,51 @@ it.each([
   const notice = within(await screen.findByRole('region', { name: '지표 수' }));
   expect(notice.getByRole('status').textContent).toContain(title);
   if (outcome !== 'empty') expect(notice.queryByRole('button', { name: '다시 시도' })).toBeNull();
+});
+
+describe('catalog count and paged table outcomes', () => {
+  const row: CatalogRow = {
+    metricId: 'cycle_time', nameKo: '사이클타임', nameEn: 'Cycle time', nameSort: '사이클타임',
+    domain: 'time', grain: 'equipment × hour', numerator: 'run_minutes', denominator: 'runs',
+    publishedPointer: '3', catalogVersion: '3', draftVersion: '4', status: 'published',
+    ownerId: 'u1', owner: '생산팀', updatedAt: '2026-10-01T09:30:00',
+  };
+
+  function renderCatalog(pageOutcome: 'ok' | 'forbidden') {
+    const assessments: Assessment[] = [{ kind: 'processing_delay', state: 'clear' }];
+    const envelope = { assessments, trust: null, correlationId: 'fixture' };
+    const refusal = { ...envelope, outcome: 'forbidden', data: null } as const;
+    const adapter = testAdapter({
+      menuQuery: async (request: MenuQuery): Promise<ApiResponse<unknown>> => {
+        if (request.endpoint === 'metrics.catalog.list') return refusal;
+        if (request.endpoint === 'metrics.catalog.page') {
+          return pageOutcome === 'ok' ? { ...envelope, outcome: 'ok', data: { rows: [row], total: 1 } } : refusal;
+        }
+        return { ...envelope, outcome: 'ok', data: { kind: 'absent' } };
+      },
+      session: () => session,
+    });
+    window.history.replaceState(null, '', '/metrics');
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><MetricCatalogPage params={{}} /></PlatformProvider></I18nProvider>);
+  }
+
+  it('shows the named count notice while the successful catalog row stays visible', async () => {
+    onTestFinished(stubCompactTableGeometry());
+    renderCatalog('ok');
+    expect(await screen.findByRole('row', { name: /cycle_time/ })).toBeTruthy();
+    const notice = within(await screen.findByRole('group', { name: '지표 수' }));
+    expect(notice.getByRole('status').textContent).toContain('이 Scope에 접근 권한이 없습니다');
+  });
+
+  it('shares one notice when the count and page reads have the same outcome', async () => {
+    renderCatalog('forbidden');
+    const banners = await screen.findAllByRole('group', { name: '위젯 상태 요약' });
+    expect(banners).toHaveLength(1);
+    const count = screen.getByRole('group', { name: '지표 수' });
+    const table = screen.getByRole('group', { name: '지표 카탈로그' });
+    expect(count.getAttribute('aria-describedby')).toBe(banners[0]!.id);
+    expect(table.getAttribute('aria-describedby')).toBe(banners[0]!.id);
+  });
 });
 
 // #1175: the pair banner and the catalog table register in the page's OutcomeScope; the same failure is one banner, not two boxes.

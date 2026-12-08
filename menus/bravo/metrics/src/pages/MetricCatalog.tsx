@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { AlertTriangle, BookOpen, FilePen } from 'lucide-react';
 import type { ColumnFilter } from '@ap/contracts';
 import { CONTEXT_LABELS, type PageProps, PlatformLink, type QueryState, useI18n, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
-import { OutcomeView, RowAction, type PlatformColumn, PlatformDataTable, PlatformPage, QueryView, StateMessage, TableQuickSearch, TableUrlWarning, useClearFiltersAction, useTableFilterDeclaration, useTableUrlState } from '@ap/components';
+import { RowAction, type PlatformColumn, PlatformDataTable, PlatformPage, QueryView, StateMessage, TableQuickSearch, TableUrlWarning, useClearFiltersAction, useTableFilterDeclaration, useTableUrlState } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import {
   catalogExportEndpoint, catalogListEndpoint, catalogPageEndpoint, metricPairEndpoint, sortColumns,
@@ -124,9 +124,8 @@ export default function MetricCatalogPage(_: PageProps) {
       {global.selection !== null && <p className="text-xs text-text-secondary">
         {m('metricCatalogEquipmentSelectionIsReferenceOnlyOnThis', { length: String(global.selection.length) })}
       </p>}
-      {all.response && showCountNotice && <section aria-label={m('metricCatalogMetricCount')}>
-        <p className="mb-1.5 text-sm font-semibold">{m('metricCatalogMetricCount')}</p>
-        <OutcomeView response={all.response} onRetry={all.refetch} compact>{() => null}</OutcomeView>
+      {showCountNotice && <section aria-label={m('metricCatalogMetricCount')}>
+        <QueryView query={all} widgetName={m('metricCatalogMetricCount')} compact>{() => null}</QueryView>
       </section>}
       {invalid ? <TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} /> : <PlatformDataTable
         title={m('metricCatalogMetricCatalog')}

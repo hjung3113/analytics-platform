@@ -95,6 +95,44 @@ beforeEach(() => { restoreGeometry = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restoreGeometry(); calls.length = 0; vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('two raw tables on one screen (#2862 ② R C7)', () => {
+  it('shows an empty level read in the local row detail until it closes', async () => {
+    const listeners = new Set<() => void>();
+    let levelEmpty = false;
+    const localAdapter = {
+      ...adapter,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      async menuQuery(request: MenuQuery, signal?: AbortSignal): Promise<ApiResponse<unknown>> {
+        if (levelEmpty && request.endpoint === hwTime.levelRows.id) {
+          return { outcome: 'empty', data: null, assessments, trust: null, correlationId: 'fixture' };
+        }
+        return adapter.menuQuery(request, signal);
+      },
+    };
+    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00');
+    render(<I18nProvider><PlatformProvider adapter={localAdapter} registry={registry}><DetailPanelSlotProvider>
+      <PlatformPage layout="fill"><TablePage params={{}} linked local /></PlatformPage>
+      <DetailSlotHost />
+    </DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'PHOTO0103 보기' }, { timeout: 8000 }));
+    const drawer = within(screen.getByRole('complementary', { name: '상세 패널' }));
+    expect(await drawer.findByRole('list', { name: '구성 범례' })).toBeTruthy();
+
+    await act(async () => {
+      levelEmpty = true;
+      listeners.forEach(listener => listener());
+    });
+    const emptyTitle = '조건에 맞는 결과가 없습니다';
+    expect(await drawer.findByText(emptyTitle)).toBeTruthy();
+    expect(screen.getAllByText(emptyTitle)).toHaveLength(1);
+
+    fireEvent.click(drawer.getByRole('button', { name: '상세 닫기' }));
+    const summary = await screen.findByRole('group', { name: '단계 요약' });
+    expect(within(summary).getByText(emptyTitle)).toBeTruthy();
+  });
+
   it('keeps the open row of the local table to itself; the other owns the address', async () => {
     window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><PlatformPage layout="fill">
