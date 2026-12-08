@@ -4,7 +4,7 @@ import { errorMapper } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { SURVEY_QUESTION_KIND_LABELS } from '../../../../lib/copy/enum-labels';
-import { formatShortDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import type {
@@ -64,10 +64,6 @@ function lowAnswerSummary(item: OutcomeFollowUpItem): string {
   return item.low_answers
     .map((answer) => `${answer.question_label} ${answer.value} / ${answer.rating_max}`)
     .join(' · ');
-}
-
-function submittedDate(value: string): string {
-  return `${formatShortDate(value)} 제출`;
 }
 
 function currentStateText(item: OutcomeFollowUpItem): string {
@@ -630,7 +626,7 @@ export function OutcomeFollowUpReview({
                 >
                   {resolutionLabel(item)}
                 </span>
-                <span className="text-text-muted">{submittedDate(item.submitted_at)}</span>
+                <span className="text-text-muted"><FeatureTimestamp at={item.submitted_at} notation="list" /> 제출</span>
               </button>
             ))}
             {visibleItems.length === 0 && (

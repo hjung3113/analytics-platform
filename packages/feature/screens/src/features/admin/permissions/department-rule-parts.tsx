@@ -11,7 +11,7 @@ import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { DEPARTMENT_RULE_COPY as COPY } from '../../../lib/copy/department-rules';
 import { groupPermissionItems } from '../../../lib/copy/permission-selection';
 import { scopeTargetLabelOf } from '../../../lib/copy/permission-scope';
-import { formatDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 
 export type DrawerProps = {
@@ -90,7 +90,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
     <FieldRow label={COPY.group} inset="none">{rule.group_name}</FieldRow>
     <FieldRow label={COPY.scope} inset="none">{scope}</FieldRow>
     <FieldRow label={COPY.creator} inset="none">{creator}</FieldRow>
-    <FieldRow label={COPY.createdAt} inset="none">{formatDate(rule.created_at)}</FieldRow>
+    <FieldRow label={COPY.createdAt} inset="none"><FeatureTimestamp at={rule.created_at} notation="summary" /></FieldRow>
     {isPending ? <p role="status">{COPY.groupLoading}</p> : null}
     {isError || (!isPending && !group) ? <div role="alert">{COPY.groupError} <Button size="sm" variant="secondary" onClick={() => void refetch()}>{COPY.retry}</Button></div> : null}
     {!isError && group ? <DepartmentRuleCapabilities capabilities={group.capabilities} declared={declared} /> : null}

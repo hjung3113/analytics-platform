@@ -359,7 +359,7 @@ describe('설문 participation page', () => {
       screen.getByText('응답할 설문에 참여하고 내가 제출한 응답을 확인합니다.'),
     ).toBeInTheDocument();
     expect(screen.getByText('내 응답 이력')).toBeInTheDocument();
-    expect(screen.getByText('제출 2026. 7. 21.')).toBeInTheDocument();
+    expect(screen.getByText('list:2026-07-21T00:00:00.000Z').parentElement).toHaveTextContent('제출 list:2026-07-21T00:00:00.000Z');
   });
 
   it('shows loading states for both participation regions', async () => {

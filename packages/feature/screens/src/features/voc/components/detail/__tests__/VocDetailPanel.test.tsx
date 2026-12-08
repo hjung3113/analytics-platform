@@ -67,10 +67,6 @@ vi.mock('@ap/ui', async (importOriginal) => {
     RichContentRenderer: () => <div data-testid="rce" />,
   };
 });
-vi.mock('../../../../../lib/format/datetime', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../../lib/format/datetime')>()),
-  formatRelativeTime: () => '방금 전',
-}));
 
 // EditDescriptionModal uses QueryClient + mutation hooks — stub to isolate VocDetailPanel tests
 vi.mock('../EditDescriptionModal', () => ({

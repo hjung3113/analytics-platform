@@ -51,6 +51,12 @@ describe('VocClusterListShell renderDetail (761p2)', () => {
     apiRequestMock.mockResolvedValue({ data: populatedList });
   });
 
+  it('shows the Cluster creation instant in list notation', async () => {
+    renderList(() => undefined);
+    const row = await screen.findByRole('button', { name: new RegExp(confirmedNoFinding.title) });
+    expect(row).toHaveTextContent(`list:${confirmedNoFinding.created_at}`);
+  });
+
   it('places what the host returns as the detail panel and routes its close to onCloseDetail', async () => {
     const user = userEvent.setup();
     const renderDetail = vi.fn((id: string, { onClose }: { onClose: () => void }) => (

@@ -22,7 +22,7 @@ import {
 import { Layers, Settings, Shield } from 'lucide-react';
 import { type RefObject, useRef } from 'react';
 
-import { formatDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import type { ResolveActorsResponse } from '../../../lib/api/actors';
 import type { AnalyticsAreaDto, ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { scopeMark } from '../lib/scopeMark.js';
@@ -184,7 +184,6 @@ function AnalyticsAreaDetailContent({
   const heading = analyticsAreaHeading(area);
   const mark = ms ? scopeMark(ms.slug, ms.name) : null;
   const lead = teamName(area, resolved);
-  const created = formatDate(area.created_at);
   const overviewBadges = (
     <>
       <ManagedSystemPill
@@ -230,7 +229,7 @@ function AnalyticsAreaDetailContent({
             )}
           </FieldRow>
           <FieldRow label="생성일" inset="none">
-            {created}
+            <FeatureTimestamp at={area.created_at} notation="summary" />
           </FieldRow>
           <FieldRow label="기본 공개 범위" inset="none">
             <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-xs text-text-secondary">

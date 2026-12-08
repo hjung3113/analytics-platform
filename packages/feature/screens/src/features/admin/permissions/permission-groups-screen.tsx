@@ -15,7 +15,7 @@ import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError } from '../../../lib/api/types';
 import { PERMISSION_GROUP_COPY as COPY } from '../../../lib/copy/permission-groups';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { formatDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { GroupEditorFields, draftOf } from './permission-group-parts';
 
 type Tab = 'all' | 'operator' | 'personal';
@@ -41,7 +41,7 @@ export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts
       {list.isPending ? <p role="status">{COPY.loading}</p> : null}
       {list.isError ? <div role="alert">{COPY.error}<Button onClick={() => void list.refetch()}>{COPY.retry}</Button></div> : null}
       {!list.isPending && !list.isError && !list.data.length ? <p>{COPY.empty}</p> : null}
-      {!list.isError ? list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }} meta={<span>{COPY.count(item.capabilities.length)} · {item.owner.display_name} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · {formatDate(item.updated_at)}</span>} />) : null}
+      {!list.isError ? list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }} meta={<span>{COPY.count(item.capabilities.length)} · {item.owner.display_name} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />) : null}
     </section>} {...(renderDetail ? {} : { detailPanel: detail })} />;
   return <>{hostOwnsTitle ? <HostPrimaryAction>{action}</HostPrimaryAction> : null}{shell}{renderDetail ? detail : null}</>;
 }
@@ -72,7 +72,7 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
       <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.kind[group.kind]}</PanelSectionTitle><FieldRow label={COPY.description} inset="none">{group.description ?? '—'}</FieldRow>
       <FieldRow label={COPY.creator} inset="none">{group.owner.display_name}</FieldRow>
       {group.kind === 'personal' ? <FieldRow label={COPY.sharedWith} inset="none">{group.shared_with.map(actor => actor.display_name).join(', ') || COPY.none}</FieldRow> : <FieldRow label={COPY.grants} inset="none">{COPY.grantValue(group.grant_count)}</FieldRow>}
-      <FieldRow label={COPY.updated} inset="none">{formatDate(group.updated_at)}</FieldRow></section>
+      <FieldRow label={COPY.updated} inset="none"><FeatureTimestamp at={group.updated_at} notation="summary" /></FieldRow></section>
       <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.count(group.capabilities.length)}</PanelSectionTitle><ul className="flex flex-col gap-1.5 text-sm">{group.capabilities.map(capability => <li key={capability} className="flex flex-wrap items-baseline gap-2">{getCapabilityDisplayLabel(capability, declared)} <span className="font-mono text-xs text-text-muted">{capability}</span></li>)}</ul></section><p className="text-xs text-text-secondary">{COPY.nonRetroactive}</p>
     </> : null}
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error).message}</p> : null}

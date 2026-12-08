@@ -43,7 +43,7 @@ import {
 } from '../../../lib/copy/permission-scope';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { permissionCheckQueryKey } from '../../../lib/cross-system/usePermissionCheckBridge';
-import { formatDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { managedSystemLabels } from '../../../lib/format/managed-system-label';
 import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
 import {
@@ -632,7 +632,7 @@ function MyRequests(): React.ReactElement {
                 {requestedScopeTargetLabel(row) !== null
                   ? getCapabilityDisplayLabel(row.requested_capability, declared)
                   : systemName(row.requested_managed_system_id)}{' '}
-                · {formatDate(row.created_at)}
+                · <FeatureTimestamp at={row.created_at} notation="list" />
                 {row.permission_group ? ` · ${PERMISSION_GROUP_COPY.origin(row.permission_group.name)}` : null}
               </p>
               <p className="line-clamp-2 text-sm text-text-primary">{row.reason}</p>

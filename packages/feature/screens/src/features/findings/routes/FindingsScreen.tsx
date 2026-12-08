@@ -33,7 +33,7 @@ import {
   useScopedEmptyListPermission,
 } from '../../../lib/cross-system/useListDenial';
 import { formatCount } from '../../../lib/format/count';
-import { formatShortDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
@@ -662,7 +662,7 @@ function FindingRow({
                 : GLOSSARY.unassigned}
           </span>
           {dot()}
-          <span>{formatShortDate(finding.created_at)}</span>
+          <span><FeatureTimestamp at={finding.created_at} notation="list" /></span>
         </>
       }
       trailing={owner !== null ? <UserAvatar user={owner} size="sm" /> : null}

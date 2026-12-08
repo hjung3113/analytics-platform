@@ -5,7 +5,7 @@ import {
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
-import { formatDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import type { ReporterFacingStatusEnum, VocDetailEnvelope } from '@ap/feature-shared';
 import {
@@ -169,7 +169,7 @@ export function PublicUpdateReviewModal({
                 <SelectContent>
                   {reviewCandidates.map((candidate) => (
                     <SelectItem key={candidate.id} value={candidate.id}>
-                      배포된 Task 후보 · {formatDate(candidate.created_at)}
+                      배포된 Task 후보 · <FeatureTimestamp at={candidate.created_at} notation="list" />
                     </SelectItem>
                   ))}
                 </SelectContent>

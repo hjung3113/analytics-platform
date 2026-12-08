@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostSeam } from '../../../lib/host/host-seam';
+import { testTime } from '../../../test/test-support/time';
 import type { Attempt, GateDecision, LifecycleApi, Model, Project, QueueStatus, ReadState, RequestDetail, RequestRow, RoundDetail, ScreenProps } from '../contracts';
 import { GatePanel } from '../GatePanel';
 import { RoundScreen } from '../RoundScreen';
@@ -11,16 +11,10 @@ import { ModelsScreen } from '../ModelsScreen';
 import { QueueWindow, RequestDrawer, RequestsScreen } from '../RequestsScreen';
 import { fakeUi } from './presentation';
 
-/** Tags each value with the notation the screen asked for, so a test sees the Kernel notation choice, not a formatter. */
-const time: NonNullable<HostSeam['time']> = {
-  list: (at, options) => options?.timeZone ? `list@${options.timeZone}:${at}` : `list:${at}`,
-  summary: at => `summary:${at}`,
-  feed: at => ({ text: `feed:${at}`, title: `title:${at}` }),
-};
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const AT = '2026-11-08T11:40:00Z';
 const SERVER_AT = '2026-11-15T00:00:00Z';
-const wrap = (node: ReactNode) => render(<MenuQueryHost navigate={vi.fn()} time={time}>{node}</MenuQueryHost>);
+const wrap = (node: ReactNode) => render(<MenuQueryHost navigate={vi.fn()} time={testTime}>{node}</MenuQueryHost>);
 function props(data: Record<string, unknown>, state?: Record<string, string>): ScreenProps {
   const api: LifecycleApi = { useRead: <T,>(name: string): ReadState<T> => ({ status: 'done', data: (data[name] ?? null) as T | null, retry: vi.fn() }), useAction: () => ({ pending: false, run: vi.fn() }) };
   return { api, ui: fakeUi(), canProject: true, canRound: true, actorId: ID, setSelection: vi.fn(), ...(state ? { state, setState: vi.fn() } : {}) };
@@ -43,11 +37,13 @@ describe('lifecycle instants use the host Kernel notation (#2587)', () => {
     expect(within(table).getByRole('columnheader', { name: '갱신' })).toBeVisible();
     expect(document.body.textContent).not.toMatch(/KST/);
   });
-  it('renders request detail lines in the summary notation without a KST suffix', () => {
+  it('renders the request lease in summary notation and attempt history in feed notation', () => {
     wrap(<RequestDrawer {...props({ requestDetail: detail })} requestId={ID} onClose={vi.fn()} />);
     const drawer = screen.getByRole('dialog', { name: '검증 실행 요청 상세' });
-    expect(within(drawer).getAllByText(`summary:${AT}`).map(node => node.closest('p, dd')?.textContent)).toEqual([`우선순위 1 · lease 만료 summary:${AT}`, `summary:${AT}`]);
-    expect(within(drawer).getByText('시작').nextElementSibling?.textContent).toBe(`summary:${AT}`);
+    expect(within(drawer).getByText(`summary:${AT}`).closest('p')).toHaveTextContent(`우선순위 1 · lease 만료 summary:${AT}`);
+    const started = within(drawer).getByText(`feed:${AT}`);
+    expect(within(drawer).getByText('시작').nextElementSibling).toContainElement(started);
+    expect(started).toHaveAttribute('title', `title:${AT}`);
     expect(drawer.textContent).not.toMatch(/KST/);
   });
   it.each([
