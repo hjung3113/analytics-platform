@@ -43,6 +43,9 @@ never the filename); if that row cannot be written the download fails. A `knowle
 #3808) follows the same rule with the Item's read right (`platform:view` and the Item detail's visibility rule in the
 Actor's workspace; an archived Item's files stay readable) and the Item id as parent id; linking it is the
 `logKnowledge.itemAttachFiles` action ([log-knowledge.md](log-knowledge.md#item-files-3808-f)). Other kinds write no read audit.
+A preview of a validation issue's file is the `logLifecycle.issueAttachmentPreview` read
+([log-lifecycle.md](log-lifecycle.md#file-preview-3807-c1)), not an attachments endpoint; it writes the same row with
+`via: preview` and the requested row window.
 
 VOC-level attachments require full parent VOC detail access. Comment attachments
 are authorized by VOC's `canReadConversationEntry` read seam, using the exact

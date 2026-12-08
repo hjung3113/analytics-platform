@@ -88,3 +88,22 @@ describe('attachmentReadDetailSchema', () => {
     expect(AUDIT_EVENT_DETAIL_SCHEMAS.attachment_read).toBe(attachmentReadDetailSchema);
   });
 });
+
+// #3807 c1: a preview read also names the window it asked for (row numbers only), never a cell, sheet or name.
+describe('attachmentReadDetailSchema window', () => {
+  const preview = { attachment_id: U, parent_kind: 'validation_issue', parent_id: V, via: 'preview', window: { from: 1, limit: 500 } };
+
+  it('parses a preview read with its window', () => {
+    expect(attachmentReadDetailSchema.parse(preview)).toEqual(preview);
+  });
+
+  it.each([
+    ['a window on a download', { ...preview, via: 'download' }],
+    ['a cell in the window', { ...preview, window: { from: 1, limit: 500, cells: ['x'] } }],
+    ['a sheet in the window', { ...preview, window: { from: 1, limit: 500, sheet: 'Sheet1' } }],
+    ['a row before the first', { ...preview, window: { from: 0, limit: 500 } }],
+    ['an empty window', { ...preview, window: { from: 1, limit: 0 } }],
+  ])('rejects %s', (_label, detail) => {
+    expect(attachmentReadDetailSchema.safeParse(detail).success).toBe(false);
+  });
+});

@@ -30,19 +30,35 @@ export type AttachmentUploadedDetail = z.infer<typeof attachmentUploadedDetailSc
 
 /**
  * `attachment_read` (#3807 b, ADR-0182): one row per download or preview of a file whose parent kind audits its reads.
- * Ids and the way of reading only, never the filename or a byte of the file (same privacy invariant as above).
+ * Ids, the way of reading and a preview's window only, never the filename or a byte of the file (same privacy invariant as above).
  * `parent_kind` lists only the kinds whose attachment reader records reads (log-lifecycle `issueAttachmentParent`,
  * log-knowledge `knowledgeItemAttachmentParent`, #3808 f).
  */
 export const ATTACHMENT_READ_VIAS = ['download', 'preview'] as const;
+/**
+ * The rows a preview read asked for (#3807 c1): the requested first source row and row count. Row numbers only: a sheet
+ * name or a cell is file content and never enters audit.
+ */
+export const attachmentReadWindowSchema = z
+  .object({
+    from: z.number().int().min(1),
+    limit: z.number().int().min(1),
+  })
+  .strict();
+export type AttachmentReadWindow = z.infer<typeof attachmentReadWindowSchema>;
 export const attachmentReadDetailSchema = z
   .object({
     attachment_id: uuid(),
     parent_kind: z.enum(['validation_issue', 'knowledge_item']),
     parent_id: uuid(),
     via: z.enum(ATTACHMENT_READ_VIAS),
+    window: attachmentReadWindowSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((detail) => detail.window === undefined || detail.via === 'preview', {
+    message: 'only a preview read has a window',
+    path: ['window'],
+  });
 export type AttachmentReadDetail = z.infer<typeof attachmentReadDetailSchema>;
 
 export const ATTACHMENT_AUDIT_EVENT_TYPES = ['attachment_uploaded', 'attachment_read'] as const;

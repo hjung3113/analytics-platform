@@ -95,6 +95,9 @@ importers:
       fastify-type-provider-zod:
         specifier: 4.0.2
         version: 4.0.2(fastify@5.2.0)(zod@3.25.76)
+      iconv-lite:
+        specifier: 0.7.3
+        version: 0.7.3
       jszip:
         specifier: 3.10.2
         version: 3.10.2

@@ -1,6 +1,6 @@
 import type { PlatformAdapter } from '@ap/contracts';
 import { uploadedFileSchema } from '@ap/contract-schemas/source';
-import { UPLOAD_FILE_MAX_BYTES } from '@ap/contracts';
+import { DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES } from '@ap/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { ACTION_OK, ENVELOPE, hang, json, ready, type Call } from './test-support.js';
 
@@ -300,6 +300,21 @@ describe('method table', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(sent()[0]?.init.signal?.aborted).toBe(true);
       expect(await pending).toMatchObject({ outcome: 'unknown', message: 'client_timeout' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits exactly the contract\'s DATA_FILE_UPLOAD_TIMEOUT_MS, the budget the server and the edge derive theirs from (#3807 rq12 Q49)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { adapter, sent } = await ready(hang);
+      const pending = adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-6', profile: 'data-file' });
+      await vi.advanceTimersByTimeAsync(DATA_FILE_UPLOAD_TIMEOUT_MS - 1);
+      expect(sent()[0]?.init.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent()[0]?.init.signal?.aborted).toBe(true);
+      await pending;
     } finally {
       vi.useRealTimers();
     }
