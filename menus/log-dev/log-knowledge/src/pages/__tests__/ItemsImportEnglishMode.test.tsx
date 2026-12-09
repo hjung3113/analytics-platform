@@ -254,6 +254,9 @@ it('names only the missing import field and relabels the refusal without another
   fireEvent.change(screen.getByLabelText('Select CSV file'), { target: { files: [file] } });
   const fileName = await screen.findByText('· File missing-maker.csv', {}, slow);
   const grid = screen.getByRole('table', { name: 'List to paste' });
+  const originalFileName = fileName.textContent?.trim().replace(/^· File /, '');
+  const originalRows = pasteTableRows(grid);
+  expect(originalFileName).toBe(file.name);
   fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   await screen.findByText('Missing required header for Maker. Use vendor_name, vendor_code, or another accepted alias.', {}, slow);
   expect(refused.menuAction).toHaveBeenCalledTimes(1);
@@ -261,9 +264,35 @@ it('names only the missing import field and relabels the refusal without another
 
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
   await screen.findByText('‘설비사명’ 머리글이 없습니다. 첫 줄에 설비사명, 모델명(공정명은 선택) 머리글이 있어야 합니다.', {}, slow);
-  expect(screen.getByRole('table', { name: '붙여넣을 목록' })).toBe(grid);
-  expect(screen.getByText('· 파일 missing-maker.csv')).toBe(fileName);
+  expect(pasteTableRows(screen.getByRole('table', { name: '붙여넣을 목록' }))).toEqual(originalRows);
+  expect(screen.getByText('· 파일 missing-maker.csv').textContent?.trim().replace(/^· 파일 /, '')).toBe(originalFileName);
   expect(refused.menuAction).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: '검사' }));
+  await waitFor(() => expect(refused.menuAction).toHaveBeenCalledTimes(2), slow);
+  expect(refused.menuAction.mock.calls[1]?.[0]).toMatchObject({ action: 'logKnowledge.importPaste', input: { text: draft, sourceName: file.name } });
+});
+
+function pasteTableRows(table: HTMLElement) {
+  return Array.from(table.querySelectorAll('tbody tr'), row =>
+    Array.from(row.querySelectorAll('td'), cell => cell.querySelector('input')?.value ?? cell.textContent));
+}
+
+it('preserves the file name and CSV preview cell values across a language change', async () => {
+  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+  mountWith({ registry, adapter: refusingAdapter([]).adapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+  const draft = 'model_name,vendor_name\nModel A,Maker A\nModel B,Maker B';
+  const file = Object.assign(new File([], 'models.csv'), { text: async () => draft });
+  fireEvent.change(screen.getByLabelText('Select CSV file'), { target: { files: [file] } });
+  const fileName = await screen.findByText('· File models.csv', {}, slow);
+  const originalFileName = fileName.textContent?.trim().replace(/^· File /, '');
+  const originalRows = pasteTableRows(screen.getByRole('table', { name: 'List to paste' }));
+  expect(originalFileName).toBe(file.name);
+  expect(originalRows).toEqual([['Maker A', 'Model A', ''], ['Maker B', 'Model B', '']]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+  expect(screen.getByText('· 파일 models.csv').textContent?.trim().replace(/^· 파일 /, '')).toBe(originalFileName);
+  expect(pasteTableRows(screen.getByRole('table', { name: '붙여넣을 목록' }))).toEqual(originalRows);
 });
 
 it('shows the same import template columns in both languages', async () => {

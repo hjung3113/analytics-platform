@@ -385,6 +385,10 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
             }
             setPasteError(null);
             if (prepared.grid.includeProcess === includeProcess) return prepared.grid.rows;
+            if (prepared.grid.rows.length + start.row > PASTE_ROW_LIMIT) {
+              setPasteError(importMessages.pasteGridRowLimit(PASTE_ROW_LIMIT));
+              return null;
+            }
             if (prepared.grid.rows.length > 0) {
               setInput({ kind: 'grid', grid: prepared.grid });
               focusPastedGrid.current = true;

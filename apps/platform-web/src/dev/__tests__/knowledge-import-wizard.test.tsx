@@ -89,6 +89,8 @@ it('goes directly from a clean check to the summary', async () => {
 
   const apply = await screen.findByRole('button', { name: '적용' });
   expect(screen.getByRole('heading', { name: '4. 적용 결과' })).toBeTruthy();
+  expect(screen.getByText('아직 아무것도 저장되지 않았습니다')).toBeTruthy();
+  expect(screen.getByText(/새로 추가 2행 · 변경 0행.*건너뜀 0 · 오류 제외 0 · 그대로 0행/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: '다음 단계' })).toBeNull();
   expect(commands.mock.calls.map(([request]) => request.action)).toEqual(['logKnowledge.importPaste', 'logKnowledge.importValidate']);
   fireEvent.click(apply);
@@ -161,6 +163,37 @@ it('stages the visible single-line values and omits the absent process column', 
   fireEvent.click(screen.getByRole('button', { name: '검사' }));
   await screen.findByRole('button', { name: '적용' });
   expect(commands.mock.calls[0]?.[0].input).toEqual({ text: '설비사명\t모델명\nPreview Maker\tPreview Model 1' });
+});
+
+it.each([
+  ['text/plain', '제조사\tNotes\t모델\nMaker\tMemo\tModel'],
+  ['text/html', '<table><tr><th>Notes</th><th>모델</th><th>제조사</th></tr><tr><td>Memo</td><td>Model</td><td>Maker</td></tr></table>'],
+])('preserves the existing grid and names the extra column in a %s paste', async (mime, range) => {
+  const commands = await open();
+  const maker = screen.getByRole<HTMLInputElement>('textbox', { name: '1 · 설비사명' });
+  const model = screen.getByRole<HTMLInputElement>('textbox', { name: '1 · 모델명' });
+  fireEvent.change(maker, { target: { value: 'Keep Maker' } });
+  fireEvent.change(model, { target: { value: 'Keep Model' } });
+  fireEvent.paste(maker, { clipboardData: { getData: (type: string) => type === mime ? range : '' } });
+  expect(screen.getByText(/Notes.*CSV 파일로/)).toBeTruthy();
+  expect([maker.value, model.value]).toEqual(['Keep Maker', 'Keep Model']);
+  fireEvent.click(screen.getByRole('button', { name: '검사' }));
+  expect(commands).not.toHaveBeenCalled();
+});
+
+it('enforces the data-row cap even when the pasted header changes the grid columns', async () => {
+  const commands = await open();
+  const sheet = (count: number) => ['vendor_name\tmodel_name',
+    ...Array.from({ length: count }, (_, i) => `Maker\tModel ${i + 1}`)].join('\n');
+  paste(screen.getByPlaceholderText(hint), sheet(1001));
+  expect(screen.getByText(/1[,.]?000.*파일로 첨부/)).toBeTruthy();
+  expect(screen.getByPlaceholderText(hint)).toBeTruthy();
+  expect(commands).not.toHaveBeenCalled();
+  paste(screen.getByPlaceholderText(hint), sheet(1000));
+  const table = screen.getByRole('table', { name: '붙여넣을 목록' });
+  expect(within(table).queryByRole('columnheader', { name: '공정명' })).toBeNull();
+  expect(table.querySelectorAll('tbody tr')).toHaveLength(1000);
+  expect(table.querySelector<HTMLInputElement>('tbody tr:last-child td:nth-child(2) input')?.value).toBe('Model 1000');
 });
 
 it('shows mock validation errors in the plan before applying', async () => {

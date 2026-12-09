@@ -7,10 +7,12 @@ import { catalogMessages, commonMessages, importMessages, itemBadgeMessages, mod
 import { type ActionResult, type ApiResponse, type ColumnFilter, type FieldError, type Text, isAnswered } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import {
-  isRepeatedModelHeader, modelHeaderField, modelHeaderRow, templateColumns, type ModelTemplateField,
   type ImportApplyCounts, type ImportApplyResult, type ImportApplyStatus, type ImportDetail, type ImportJobStatus, type ImportPlanState,
   type ImportResolveInput, type ImportRowView, type ImportStepResult,
 } from '../../endpoints';
+import {
+  isRepeatedModelHeader, modelHeaderField, modelHeaderRow, recognizeModelHeaders, templateColumns, type ModelTemplateField,
+} from '../../importTemplate';
 import type { CsvPreview, ImportGridDraft } from './importDraft';
 
 export const PASTE_ROW_LIMIT = 1000;
@@ -42,15 +44,24 @@ export function prepareModelPaste(
   const columns = templateColumns(includeProcess);
   const data: (readonly string[])[] = [];
   for (const row of rows) {
-    const fields = modelHeaderRow(row);
+    if (firstHeader && first && row !== first) {
+      if (hasData(row) && !isRepeatedModelHeader(row, first)) data.push(row);
+      continue;
+    }
+    const fields = row === first ? firstHeader : modelHeaderRow(row);
     if (!fields) {
       data.push(row);
       continue;
     }
-    const missing = columns.filter(({ field, required }) => required && !fields.includes(field));
-    if (missing.length > 0) {
-      return { kind: 'refused', text: importMessages.missingNamedHeaders(missing.map(column => column.aliases[0])) };
+    const headers = row.map(cell => cell.trim());
+    if (headers.includes('')) return { kind: 'refused', text: importMessages.blankHeaders };
+    const recognized = recognizeModelHeaders(headers);
+    if (recognized.kind === 'failed') {
+      const message = recognized.code === 'missing_header' ? importMessages.missingNamedHeaders : importMessages.duplicateHeaders;
+      return { kind: 'refused', text: message(recognized.headers) };
     }
+    const extra = headers.find((_, index) => !columns.some(({ field }) => field === fields[index]));
+    if (extra !== undefined) return { kind: 'refused', text: importMessages.pasteFileColumn(extra) };
     const misplaced = columns.find(({ field }, index) => fields[index] !== field);
     if (misplaced) return { kind: 'refused', text: importMessages.pasteColumnOrder(templateLabels[misplaced.field], columns.map(column => templateLabels[column.field])) };
     if (fields.length !== columns.length) return { kind: 'refused', text: importMessages.pasteColumnCount };
@@ -86,8 +97,11 @@ export async function previewImportCsv(text: string): Promise<CsvPreview> {
     const [header, ...rows] = parse(text, {
       bom: true, delimiter, skip_empty_lines: true, to: PASTE_ROW_LIMIT + 2,
     }) as string[][];
-    if (!header || rows.length > PASTE_ROW_LIMIT) return { kind: 'original' };
+    if (!header || rows.length === 0 || rows.length > PASTE_ROW_LIMIT) return { kind: 'original' };
+    const recognized = recognizeModelHeaders(header);
+    if (header.some(cell => cell.trim() === '') || recognized.kind === 'failed') return { kind: 'original' };
     if (rows.some(row => isRepeatedModelHeader(row, header))) return { kind: 'repeated-header' };
+    if (recognized.kind === 'none') return { kind: 'original' };
     const fields = header.map(modelHeaderField);
     const includeProcess = fields.includes('process_names');
     const headers = templateColumns(includeProcess);

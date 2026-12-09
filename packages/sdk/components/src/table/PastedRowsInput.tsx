@@ -6,6 +6,8 @@ import { clipboardRows } from './clipboardRows';
 import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS } from './tableSize';
 
 const compactRow = { '--ap-table-row-h': `${BASE_ROW_HEIGHT + TABLE_SIZE_STEPS.small.rowDelta}px` } as CSSProperties;
+// A preparation hook may remove headers before the grid counts the data rows. Still bound the raw parse.
+const PREPARED_PASTE_EXTRA_ROWS = 4_000;
 
 const messages = {
   hint: { ko: '여기에 엑셀 범위를 붙여넣으세요', en: 'Paste a spreadsheet range here' },
@@ -126,7 +128,9 @@ export function PastedRowsInput<Value = string>({
       return;
     }
     if (disabled || !event.clipboardData) return;
-    const incoming = clipboardRows(event.clipboardData, maxRows - row);
+    const availableRows = maxRows - row;
+    const parseRows = preparePaste ? availableRows + PREPARED_PASTE_EXTRA_ROWS : availableRows;
+    const incoming = clipboardRows(event.clipboardData, parseRows);
     if (incoming.kind === 'plain') return;
     event.preventDefault();
     if (incoming.kind !== 'rows') {

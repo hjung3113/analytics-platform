@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
@@ -88,6 +88,8 @@ function open(tab = 'model') {
   mountWith({ registry, adapter, ui: <CatalogManagement /> });
 }
 const makerCell = () => screen.findByRole<HTMLInputElement>('textbox', { name: '1 · 설비사명' }, slow);
+const gridValues = () => within(screen.getByRole('table', { name: '붙여넣을 목록' }))
+  .getAllByRole<HTMLInputElement>('textbox').map(cell => cell.value);
 async function fillGrid() {
   fireEvent.paste(await makerCell(), { clipboardData: { getData: (type: string) => type === 'text/plain' ? 'A\t\tB' : '' } });
 }
@@ -370,11 +372,11 @@ describe('catalog import wizard', () => {
       open();
       await paste();
       await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
+      expect(calls[0]?.input).toEqual({ text: '설비사명\t공정명\t모델명\nA\t\tB' });
       cleanup();
       open();
       fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
-      expect((await makerCell()).value).toBe('A');
-      expect(screen.getByRole<HTMLInputElement>('textbox', { name: '1 · 모델명' }).value).toBe('B');
+      expect(gridValues()).toEqual(['A', '', 'B']);
       const check = screen.getByRole('button', { name: '검사' });
       expect((check as HTMLButtonElement).disabled).toBe(true);
       // #2574: the earlier job's choice is named first, though text is present.
@@ -393,7 +395,7 @@ describe('catalog import wizard', () => {
       open();
       fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
       fireEvent.click(await screen.findByRole('button', { name: '새로 시작' }, slow));
-      await waitFor(async () => expect((await makerCell()).value).toBe(''), slow);
+      await waitFor(() => expect(gridValues()).toEqual(['', '', '']), slow);
       expect(actions()).toContain('importCancel');
       // The draft is dropped by a passive effect after the grid clears.
       await waitFor(() => expect(draftSaved()).toBe(false), slow);
@@ -436,11 +438,11 @@ describe('catalog import wizard', () => {
       await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
       expect(draftSaved()).toBe(true);
       signInAs(userB);
-      expect((await makerCell()).value).toBe('');
+      expect(gridValues()).toEqual(['', '', '']);
       expect(screen.queryByRole('button', { name: '이어서 하기' })).toBeNull();
       expect(savedDraft()).toBeNull();
       signInAs(session);
-      expect((await makerCell()).value).toBe('');
+      expect(gridValues()).toEqual(['', '', '']);
       expect(screen.queryByRole('button', { name: '이어서 하기' })).toBeNull();
     });
 

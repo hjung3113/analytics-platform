@@ -90,10 +90,15 @@ test.describe('카탈로그 가져오기 마법사(#1195 c)', () => {
     const rows = Array.from({ length: 250 }, (_, i) => `Bulk Co\tEtch\tBulk ${String(i + 1).padStart(3, '0')}`);
     await openWizard(page);
     await check(page, ['설비사명\t공정명\t모델명', ...rows].join('\n'));
-    await expect(step(page)).toContainText('검사 결과');
-    await page.getByRole('button', { name: '다음 단계' }).click();
-    await page.getByRole('button', { name: '적용' }).click();
+    await expect(step(page)).toContainText('적용 결과');
+    await expect(page.getByRole('heading', { name: '4. 적용 결과' })).toBeVisible();
+    await expect(page.getByText('아직 아무것도 저장되지 않았습니다')).toBeVisible();
+    await expect(page.getByText(/새로 추가 250행 · 변경 0행.*건너뜀 0 · 오류 제외 0 · 그대로 0행/)).toBeVisible();
+    const apply = page.getByRole('button', { name: '적용', exact: true });
+    await expect(apply).toBeEnabled();
+    await apply.click();
     await expect(page.getByText('적용했습니다')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('dt').filter({ hasText: /^반영$/ }).locator('..').locator('dd')).toHaveText('250');
     const exportButton = page.getByRole('button', { name: '내보내기' });
     await expect(exportButton).toBeVisible();
     await exportButton.click();

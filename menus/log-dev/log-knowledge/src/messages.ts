@@ -916,6 +916,14 @@ export const importMessages = {
   }),
   pasteAtFirstColumn: { ko: '머리글이 있는 범위는 설비사명 열에서 붙여넣으세요.', en: 'Paste a range with headers into the Maker name column.' },
   pasteColumnCount: { ko: '붙여넣을 범위의 열 수를 양식에 맞춰 주세요.', en: 'Match the number of columns in the pasted range to the template.' },
+  pasteFileColumn: (header: string): Text => ({
+    ko: `‘${header}’ 열이 있는 목록은 CSV 파일로 열어 주세요.`,
+    en: `For a list with the ‘${header}’ column, open a CSV file.`,
+  }),
+  pasteGridRowLimit: (count: number): Text => ({
+    ko: `표에는 최대 ${formatNumber(count, 'ko')}행까지 붙여넣을 수 있습니다. 파일로 첨부하거나 CSV 파일로 여세요.`,
+    en: `The table accepts up to ${formatNumber(count, 'en')} rows. Attach a file or open a CSV file.`,
+  }),
   pasteColumnSet: { ko: '공정명 열이 있는 행과 없는 행은 한 번에 가져올 수 없습니다. 빈 표에서 다시 붙여넣거나 CSV 파일을 여세요.', en: 'Paste rows with and without a process column in separate imports. Start with an empty grid or open a CSV file.' },
   openCsv: { ko: 'CSV 파일 열기', en: 'Open CSV file' },
   selectCsv: { ko: 'CSV 파일 선택', en: 'Select CSV file' },

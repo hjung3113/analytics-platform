@@ -695,48 +695,7 @@ export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, 
 // `import-endpoints.ts`; the drift test compares both. The actions are judged with the server capability
 // `knowledge.catalog.import`; they declare the catalog menu permission (a manager's entry, the server decides).
 
-/** The legacy grid template, in display and paste order. The API drift test checks the server's copy. */
-export const MODEL_TEMPLATE_COLUMNS = [
-  { field: 'vendor_name', aliases: ['설비사명', '설비사', '메이커명', '메이커', '제조사', 'vendor_name'], required: true },
-  { field: 'process_names', aliases: ['공정명', '공정', 'process_names'], required: false },
-  { field: 'model_name', aliases: ['모델명', '모델', 'model_name'], required: true },
-] as const;
-
-export const MODEL_CODE_COLUMNS = { vendor_name: 'vendor_code', process_names: 'process_codes', model_name: 'model_code' } as const;
-export type ModelTemplateField = (typeof MODEL_TEMPLATE_COLUMNS)[number]['field'];
-type ModelHeaderField = ModelTemplateField | (typeof MODEL_CODE_COLUMNS)[ModelTemplateField];
-
-export const templateColumns = (includeProcess: boolean) =>
-  MODEL_TEMPLATE_COLUMNS.filter(column => includeProcess || column.required);
-
-export const modelHeaderKey = (header: string): string => header.normalize('NFKC').trim();
-const fieldOfHeader = new Map<string, ModelHeaderField>(
-  MODEL_TEMPLATE_COLUMNS.flatMap(column => column.aliases.map(alias => [alias, column.field] as const)),
-);
-for (const field of Object.values(MODEL_CODE_COLUMNS)) fieldOfHeader.set(field, field);
-
-export const modelHeaderField = (header: string) => fieldOfHeader.get(modelHeaderKey(header));
-
-/** Every nonblank cell must identify a header. For a file, an unchanged, unrecognized header also counts. */
-export function modelHeaderRow(row: readonly string[], source?: readonly string[]) {
-  const fields = row.map(modelHeaderField);
-  const headerCells = row.every((cell, index) =>
-    fields[index] !== undefined || cell.trim() === '' ||
-    (source?.[index] !== undefined && modelHeaderKey(cell) === modelHeaderKey(source[index])));
-  if (!headerCells || !fields.some(field => field !== undefined)) return null;
-  return fields;
-}
-
-const requiredColumns = templateColumns(false);
-
-export function isRepeatedModelHeader(row: readonly string[], source?: readonly string[]): boolean {
-  if (source && row.length === source.length && row.every((cell, index) => modelHeaderKey(cell) === modelHeaderKey(source[index] ?? ''))) {
-    return true;
-  }
-  const fields = modelHeaderRow(row, source);
-  return fields !== null &&
-    requiredColumns.every(({ field }) => fields.includes(field) || fields.includes(MODEL_CODE_COLUMNS[field]));
-}
+export { isRepeatedModelHeader, recognizeModelHeaders } from './importTemplate';
 
 export const IMPORT_ENTITY_TYPES = ['vendor', 'process', 'model', 'software'] as const;
 export const IMPORT_PLAN_STATES = ['pending', 'new', 'unchanged', 'update', 'conflict', 'error'] as const;

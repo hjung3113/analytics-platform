@@ -82,6 +82,26 @@ describe('PastedRowsInput', () => {
     expect(screen.queryByRole('textbox', { name: '2 · Sample' })).not.toBeInTheDocument();
   });
 
+  it.each(['TSV', 'HTML'])('counts data rows after preparing a %s range', format => {
+    const onChange = vi.fn();
+    render(<PastedRowsInput columns={columns} maxRows={1000} onChange={onChange}
+      preparePaste={rows => rows.filter(row => row[0] !== 'Sample')} />, { wrapper: I18nProvider });
+    const first = screen.getByRole('textbox', { name: '1 · Sample' });
+    const pasteSheet = (name: string, count: number) => {
+      const rows = [['Sample', 'Count'], ...Array.from({ length: count }, (_, i) => [`${name} ${i + 1}`, String(i + 1)])];
+      const html = format === 'HTML' ? `<table>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</table>` : '';
+      paste(first, rows.map(row => row.join('\t')).join('\n'), html);
+    };
+    pasteSheet('Keep', 1000);
+    expect(first).toHaveValue('Keep 1');
+    expect(onChange).toHaveBeenLastCalledWith(Array.from({ length: 1000 }, (_, i) => [`Keep ${i + 1}`, i + 1]), []);
+    onChange.mockClear();
+    pasteSheet('Replace', 1001);
+    expect(first).toHaveValue('Keep 1');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(/1000.*(파일로 첨부하세요|attach a file)/i);
+  });
+
   it('supports typing, adding, and removing rows', () => {
     const { first, onChange } = setup();
     fireEvent.change(first, { target: { value: 'Typed' } });

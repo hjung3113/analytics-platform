@@ -1,6 +1,6 @@
 // Header recognition of a model import sheet (#1195 b2, ADR-0107 decision 2 supplement). The sheet carries names
 // only: 설비사명, 모델명 and the optional 공정명 (several process names split by `,`). The aliases below are compared
-// after trim and NFKC. The old code headers stay accepted as optional columns. At upload the server maps the
+// after trim and NFKC, with case-insensitive field aliases. The old code headers stay accepted as optional columns. At upload the server maps the
 // recognized headers itself, so no mapping step is needed. Pure.
 
 import type { HeaderFailure, ParseOptions } from './import-file.js';
@@ -13,25 +13,31 @@ export const MODEL_TEMPLATE_COLUMNS = [
 ] as const;
 
 export const MODEL_CODE_COLUMNS = { vendor_name: 'vendor_code', process_names: 'process_codes', model_name: 'model_code' } as const;
+export type ModelTemplateField = (typeof MODEL_TEMPLATE_COLUMNS)[number]['field'];
+type ModelHeaderField = ModelTemplateField | (typeof MODEL_CODE_COLUMNS)[ModelTemplateField];
 
 export const headerKey = (header: string): string => header.normalize('NFKC').trim();
 
-const FIELD_OF_HEADER = new Map<string, string>(
-  MODEL_TEMPLATE_COLUMNS.flatMap(column => column.aliases.map(alias => [headerKey(alias), column.field] as const)),
+const FIELD_OF_HEADER = new Map<string, ModelHeaderField>(
+  MODEL_TEMPLATE_COLUMNS.flatMap(column => column.aliases.map(alias => [alias, column.field] as const)),
 );
 for (const field of Object.values(MODEL_CODE_COLUMNS)) FIELD_OF_HEADER.set(field, field);
 const requiredColumns = MODEL_TEMPLATE_COLUMNS.filter(column => column.required);
-const fieldOf = (header: string) => FIELD_OF_HEADER.get(headerKey(header));
+const fieldOfKey = (key: string) => FIELD_OF_HEADER.get(key.toLowerCase());
+export const modelHeaderField = (header: string) => fieldOfKey(headerKey(header));
+
+const hasRequiredFields = (fields: readonly (ModelHeaderField | undefined)[]) =>
+  requiredColumns.every(({ field }) => fields.includes(field) || fields.includes(MODEL_CODE_COLUMNS[field]));
 
 export function isRepeatedModelHeader(row: readonly string[], source: readonly string[]): boolean {
-  if (row.length === source.length && row.every((cell, index) => headerKey(cell) === headerKey(source[index] ?? ''))) {
+  const keys = row.map(headerKey);
+  if (keys.length === source.length && keys.every((key, index) => key === headerKey(source[index] ?? ''))) {
     return true;
   }
-  const fields = row.map(fieldOf);
-  return requiredColumns.every(({ field }) => fields.includes(field) || fields.includes(MODEL_CODE_COLUMNS[field])) &&
-    row.every((cell, index) =>
-      fields[index] !== undefined || cell.trim() === '' ||
-      (source[index] !== undefined && headerKey(cell) === headerKey(source[index])));
+  const fields = keys.map(fieldOfKey);
+  if (!hasRequiredFields(fields)) return false;
+  const sourceKeys = new Set(source.map(headerKey));
+  return keys.every((key, index) => fields[index] !== undefined || key === '' || sourceKeys.has(key));
 }
 
 export type ModelHeaderRecognition =
@@ -48,7 +54,7 @@ export function recognizeModelHeaders(headers: readonly string[]): ModelHeaderRe
   const byField = new Map<string, string[]>();
   const unknown = new Map<string, string[]>();
   for (const header of headers) {
-    const field = fieldOf(header);
+    const field = modelHeaderField(header);
     if (field === undefined) {
       unknown.set(headerKey(header), [...(unknown.get(headerKey(header)) ?? []), header]);
       continue;

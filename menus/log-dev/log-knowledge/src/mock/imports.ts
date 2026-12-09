@@ -13,7 +13,7 @@ import { validateFilters, type ColumnFilter, type FieldError } from '@ap/contrac
 import { MockRequestError, defineMockAction, defineMockEndpoint, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
 import {
   IMPORT_APPLY_STATUSES, importApply, importCancel, importDetailEndpoint, importPaste, importResolve, importRowFilterSpecs, importValidate,
-  isRepeatedModelHeader, modelHeaderField, modelHeaderKey, MODEL_TEMPLATE_COLUMNS,
+  isRepeatedModelHeader, recognizeModelHeaders,
   type ImportApplyCounts, type ImportApplyResult, type ImportApplyStatus, type ImportDetail, type ImportDetailParams, type ImportJobStatus, type ImportPlanState, type ImportRowView,
 } from '../endpoints';
 import { all, byId, insert, processIdsOf, setProcesses, toCodeKey, touch, type Rec } from './store';
@@ -72,22 +72,17 @@ function pasteRefusal(text: string): { errors: FieldError[] } | { header: string
   const first = clean.split(/\r\n|\n|\r/).find(line => line.trim() !== '');
   if (first === undefined) return { errors: refusal('empty') };
   const table = parseText(clean, first.includes('\t') ? '\t' : ',');
-  const header = (table[0] ?? []).map(modelHeaderKey);
+  const header = (table[0] ?? []).map(cell => cell.trim());
   if (header.length > 50) return { errors: refusal('too_many_columns') };
   if (header.some(h => h === '')) return { errors: refusal('invalid_headers') };
-  const mapping: Record<string, string> = {};
-  for (const { field } of MODEL_TEMPLATE_COLUMNS) {
-    const found = header.filter(h => modelHeaderField(h) === field);
-    if (found.length > 1) return { errors: refusal('duplicate_header', found) };
-    if (found[0] !== undefined) mapping[field] = found[0];
-  }
-  const missing = MODEL_TEMPLATE_COLUMNS.filter(({ field, required }) => required && !mapping[field]).map(column => column.aliases[0]);
-  if (missing.length > 0) return { errors: refusal('missing_header', missing) };
+  const recognized = recognizeModelHeaders(header);
+  if (recognized.kind === 'failed') return { errors: refusal(recognized.code, recognized.headers) };
   const rows = table.slice(1);
+  if (rows.length === 0) return { errors: refusal('empty') };
   if (rows.length > MOCK_IMPORT_MAX_ROWS) return { errors: refusal('too_many_rows') };
   if (rows.some(r => r.length !== header.length)) return { errors: refusal('unreadable') };
   if (rows.some(row => isRepeatedModelHeader(row, header))) return { errors: refusal('repeated_header') };
-  return { header, rows, mapping };
+  return { header, rows, mapping: recognized.kind === 'mapped' ? recognized.mapping : {} };
 }
 
 const matches = (rows: Rec[], key: string): Rec[] => rows.filter(r => r.key === key || toCodeKey(r.name) === key);
@@ -227,12 +222,13 @@ export const importActionsMock: readonly AnyMockAction[] = [
       });
       const at = new Date().toISOString();
       const delimiter = input.text.split(/\r\n|\n|\r/).find((l: string) => l.trim() !== '')?.includes('\t') ? 'tsv' : 'csv';
+      const status = Object.keys(parsed.mapping).length > 0 ? 'mapped' : 'uploaded';
       const job: Job = {
         id: jobUuid(++sequence), fileName: (input.sourceName ?? '').trim() === '' ? `붙여넣기.${delimiter}` : String(input.sourceName).replace(/[\u0000-\u001f/\\]/g, '_').slice(0, 255),
-        fileSize: new TextEncoder().encode(input.text).length, headers: parsed.header, mapping: parsed.mapping, status: 'mapped', planVersion: 1, rowVersion: 1, rows, sealed: false, createdAt: at, updatedAt: at,
+        fileSize: new TextEncoder().encode(input.text).length, headers: parsed.header, mapping: parsed.mapping, status, planVersion: 1, rowVersion: 1, rows, sealed: false, createdAt: at, updatedAt: at,
       };
       jobs.set(job.id, job);
-      return { data: { jobId: job.id, rowCount: rows.length, status: 'mapped' }, version: null };
+      return { data: { jobId: job.id, rowCount: rows.length, status }, version: null };
     },
   }),
   defineMockAction(importValidate, {

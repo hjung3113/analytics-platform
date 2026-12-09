@@ -192,6 +192,7 @@ describe.skipIf(!runIntegration)('catalog import by menu actions: paste and appl
     it.each([
       ['Korean', '제조사,공정,모델\nMaker,Etch,Model\n설비사명,공정명,모델명'],
       ['English with a code column', '제조사,공정,모델,model_code\nMaker,Etch,Model,M1\nvendor_name,process_names,model_name,'],
+      ['reordered aliases with a custom column', '제조사,Notes,모델\nMaker,Memo,Model\nVENDOR_NAME,MODEL_NAME,Notes'],
     ])('stages no jobs or rows for a repeated %s header through either intake', async (_label, text) => {
       const admin = await person('admin');
       const pasted = await act(admin, 'importPaste', { text, sourceName: 'headers.csv' });
