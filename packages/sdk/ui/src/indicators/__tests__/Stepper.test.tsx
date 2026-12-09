@@ -45,3 +45,47 @@ it('treats completed as optional and shows no completion', () => {
   expect(screen.queryByText('Completed')).toBeNull();
   expect(screen.getByRole('listitem', { current: 'step' })).toHaveTextContent('1Plan');
 });
+
+function parts(item: HTMLElement) {
+  const [circle, , connector] = Array.from(item.children);
+  if (!circle) throw new Error('Expected the step circle');
+  return { circle, connector };
+}
+
+it('shows a completed step as a filled soft circle with a check and an accent connector', () => {
+  render(<Stepper {...labels} steps={steps} current={2} completed={[1]} />);
+  const [plan] = screen.getAllByRole('listitem');
+  if (!plan) throw new Error('Expected the first step');
+  const { circle, connector } = parts(plan);
+  expect(circle).toHaveClass('bg-accent-primary-soft', 'text-accent-primary');
+  expect(circle.querySelector('svg')).not.toBeNull();
+  expect(connector).toHaveClass('bg-accent-primary');
+  expect(connector).not.toHaveClass('bg-border-subtle');
+});
+
+it('keeps the connector of a step that is not completed neutral', () => {
+  render(<Stepper {...labels} steps={steps} current={2} completed={[1]} />);
+  const [, review] = screen.getAllByRole('listitem');
+  if (!review) throw new Error('Expected the second step');
+  expect(parts(review).connector).toHaveClass('bg-border-subtle');
+  expect(parts(review).connector).not.toHaveClass('bg-accent-primary');
+});
+
+it('draws the pending circle with the visible control border and no fill', () => {
+  render(<Stepper {...labels} steps={steps} current={1} />);
+  const [, review] = screen.getAllByRole('listitem');
+  if (!review) throw new Error('Expected the second step');
+  const { circle } = parts(review);
+  expect(circle).toHaveClass('border-border-control');
+  expect(circle).not.toHaveClass('border-border-subtle', 'bg-accent-primary-soft');
+});
+
+it('keeps the current step as an accent ring with its number and label', () => {
+  render(<Stepper {...labels} steps={steps} current={2} completed={[1]} />);
+  const review = screen.getByRole('listitem', { current: 'step' });
+  const { circle } = parts(review);
+  expect(circle).toHaveClass('border-accent-primary', 'text-accent-primary');
+  expect(circle).not.toHaveClass('bg-accent-primary-soft');
+  expect(circle).toHaveTextContent('2');
+  expect(within(review).getByText('Review')).toHaveClass('text-accent-primary');
+});

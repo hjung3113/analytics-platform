@@ -21,7 +21,12 @@ export function Stepper({ steps, current, completed = [], 'aria-label': label, c
       {steps.map(({ id, label: stepLabel }, index) => {
         const active = id === current;
         const done = completedIds.has(id);
-        const circleTone = active ? 'border-accent-primary text-accent-primary' : 'border-border-subtle text-text-muted';
+        // Progress reads from three cues: filled soft circle + check = done, accent ring = current, control-strength outline = pending.
+        const circleTone = active
+          ? 'border-accent-primary text-accent-primary'
+          : done
+            ? 'border-accent-primary-soft bg-accent-primary-soft text-accent-primary'
+            : 'border-border-control text-text-muted';
         return (
           <li key={`${typeof id}:${id}`} aria-current={active ? 'step' : undefined} className="flex flex-1 items-center gap-2 text-xs">
             <span aria-hidden className={`flex size-6 shrink-0 items-center justify-center rounded-full border ${circleTone}`}>
@@ -31,7 +36,7 @@ export function Stepper({ steps, current, completed = [], 'aria-label': label, c
               {stepLabel}
               {done ? <span className="sr-only"> {completedLabel}</span> : null}
             </span>
-            {index < steps.length - 1 ? <span aria-hidden className="h-px flex-1 bg-border-subtle" /> : null}
+            {index < steps.length - 1 ? <span aria-hidden className={`h-px flex-1 ${done ? 'bg-accent-primary' : 'bg-border-subtle'}`} /> : null}
           </li>
         );
       })}
