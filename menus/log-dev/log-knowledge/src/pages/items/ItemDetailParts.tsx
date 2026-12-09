@@ -1,7 +1,6 @@
-import type { ReactNode } from 'react';
 import { File } from 'lucide-react';
 import { commonMessages, itemMessages, modelsMessages } from '../../messages';
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { ActorName, useActorNameList } from '@ap/components';
 import { formatFileSize, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
