@@ -46,7 +46,7 @@ export interface ComboboxProps {
   getLabel?: (value: string) => string | undefined;
   /** Rich content for the collapsed trigger when a value is selected. */
   selectedContent?: React.ReactNode;
-  /** Content below the listbox when it has no choices, including actionable status. */
+  /** Content below the listbox, kept mounted while open so it can announce changes in empty-list status. */
   emptyContent?: React.ReactNode;
   /** Accessible name for the search input inside the popover. */
   searchLabel?: string;
@@ -86,6 +86,10 @@ export interface ComboboxProps {
   disabled?: boolean;
 }
 
+function scrollOptionIntoView(option: HTMLLIElement | null) {
+  option?.scrollIntoView?.({ block: 'nearest' });
+}
+
 export function Combobox({
   getLabel, selectedContent, emptyContent, searchLabel, onClear,
   loading = false, hasMore = false, onLoadMore, loadingText = '불러오는 중…', moreLabel = '더 보기',
@@ -111,6 +115,7 @@ export function Combobox({
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [activeIndex, setActiveIndex] = React.useState<number>(-1);
+  const inputRef = React.useRef<HTMLInputElement>(null);
   const ime = useImeEnterGuard();
 
   // Stable IDs for a11y
@@ -235,6 +240,7 @@ export function Combobox({
 
   const searchInput = (
     <input
+      ref={inputRef}
       // biome-ignore lint/a11y/noAutofocus: the popover focuses its search so the keyboard can immediately filter
       autoFocus
       value={search}
@@ -274,6 +280,7 @@ export function Combobox({
           // biome-ignore lint/a11y/useKeyWithClickEvents: WAI-ARIA APG §combobox — keyboard selection handled by search input onKeyDown (Enter selects activeIndex); onClick is the pointer path
           <li
             key={option.value}
+            ref={activeIndex === idx ? scrollOptionIntoView : undefined}
             id={`${optionIdPrefix}-opt-${idx}`}
             // biome-ignore lint/a11y/useSemanticElements: WAI-ARIA APG §combobox requires <li role="option">; native <option> only works inside <select>
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: <li role="option"> is canonical ARIA listbox option per APG §combobox
@@ -304,7 +311,10 @@ export function Combobox({
         ))
       )}
     </ul>
-    {filtered.length === 0 && emptyContent}
+    {emptyContent !== undefined && <div className="contents" onClickCapture={event => {
+      // An action may replace its own button. Move focus before the action runs.
+      if (event.target instanceof Element && event.target.closest('button')) inputRef.current?.focus();
+    }}>{emptyContent}</div>}
     {hasMore && <button type="button" disabled={loading || !onLoadMore} onClick={onLoadMore} className="w-full border-t border-border-subtle px-3 py-2 text-sm text-accent-primary disabled:opacity-50">{loading ? loadingText : moreLabel}</button>}
     {footerText && (
       <p className="border-t border-border-subtle px-3 py-2 text-xs text-text-muted">

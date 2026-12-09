@@ -115,16 +115,77 @@ it('uses a generic name when the directory returned the id as the display name',
   expect(document.body.textContent).not.toContain(kim.userId);
 });
 
+const uuid = 'abcdef12-3456-4000-8000-000000000002';
+
+it.each([
+  ['padded name ID', ` ${uuid} `, ' 포토공정1팀 ', '이름 확인 불가', '포토공정1팀'],
+  ['uppercase UUID name', uuid.toUpperCase(), '포토공정1팀', '이름 확인 불가', '포토공정1팀'],
+  ['department ID', '김민준', uuid, '김민준', ''],
+  ['padded uppercase department ID', ' 김민준 ', ` ${uuid.toUpperCase()} `, '김민준', ''],
+])('normalises the %s in the option and selection', (_case, displayName, affiliation, name, department) => {
+  const member = { userId: uuid, displayName, affiliation };
+  mount({ initialOptions: [member], value: member });
+  fireEvent.click(field());
+  const option = department ? `${name} (${department})` : name;
+  expect(screen.getByRole('option', { name: option }).textContent).toBe(option);
+  expect(field()).toHaveAccessibleDescription([name, department].filter(Boolean).join(' '));
+  expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
+  expect(document.body.textContent?.toLowerCase()).not.toContain(uuid);
+});
+
 it('shows a search failure, retries and distinguishes an empty reply', async () => {
   const user = userEvent.setup();
   const search = vi.fn<PeopleSearch>().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce([]);
   mount({ search });
   await user.type(await searchField(user), '없음');
-  expect(await screen.findByRole('alert')).toHaveTextContent('검색하지 못했습니다.');
+  expect(await screen.findByText('검색하지 못했습니다.')).toHaveRole('status');
   expect(screen.queryByText('검색 결과가 없습니다.')).toBeNull();
   await user.click(screen.getByRole('button', { name: '다시 시도' }));
   expect(await screen.findByText('검색 결과가 없습니다.')).toBeVisible();
   expect(search.mock.calls.map(([query]) => query)).toEqual(['없음', '없음']);
+});
+
+it('returns focus to search on keyboard retry and selects the new result with arrows and Enter', async () => {
+  const user = userEvent.setup();
+  const search = vi.fn<PeopleSearch>().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce([namesake]);
+  const onChange = vi.fn();
+  mount({ search, onChange });
+  const input = await searchField(user);
+  await user.type(input, '김');
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  await user.tab();
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(input).toHaveFocus();
+  await screen.findByRole('option', { name: '김민준 (설비기술팀)' });
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(namesake);
+});
+
+it('keeps one live region from open through loading, empty, error and retry', async () => {
+  vi.useFakeTimers();
+  const search = vi.fn<PeopleSearch>().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('unavailable'));
+  mount({ search, initialOptions: [kim] });
+  fireEvent.click(field());
+  const input = screen.getByRole('textbox', { name: '담당자' });
+  const status = screen.getByRole('status');
+  expect(status).toBeEmptyDOMElement();
+  const expectStatus = (message: string) => {
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toHaveTextContent(message);
+  };
+  fireEvent.change(input, { target: { value: '없음' } });
+  expectStatus('검색 중');
+  await act(() => vi.advanceTimersByTimeAsync(250));
+  expectStatus('검색 결과가 없습니다.');
+  fireEvent.change(input, { target: { value: '실패' } });
+  await act(() => vi.advanceTimersByTimeAsync(250));
+  expectStatus('검색하지 못했습니다.');
+  expect(screen.queryByRole('alert')).toBeNull();
+  const retry = screen.getByRole('button', { name: '다시 시도' });
+  expect(status).not.toContainElement(retry);
+  fireEvent.click(retry);
+  expectStatus('검색 중');
 });
 
 it('connects its label, required state and validation error', () => {

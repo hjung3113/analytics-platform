@@ -19,8 +19,8 @@ const menu = testMenu();
 const registry = createRegistry({ spaces: [space], groups: [{ id: groupId('overview'), space: space.id, label: menu.label, icon: menu.icon }], menus: [menu] });
 const person = (userId: string, displayName: string): GroupMember => ({ userId, displayName, affiliation: '' });
 
-function mount(children: ReactNode) {
-  const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.flatMap(id => id === KNOWN || id === NAMESAKE ? [person(id, '김개발')] : []));
+function mount(children: ReactNode, lookup = async (ids: readonly string[]) => ids.flatMap(id => id === KNOWN || id === NAMESAKE ? [person(id, '김개발')] : [])) {
+  const lookupPeople = vi.fn(lookup);
   const session = testSession([], { user: { id: ME } });
   const adapter = testAdapter({ lookupPeople, session: () => session });
   render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{children}</PlatformProvider></I18nProvider>);
@@ -49,13 +49,32 @@ it('shows a name the read already carries and asks nothing for it; an empty one 
   expect(lookupPeople.mock.calls.flatMap(([ids]) => ids)).toEqual([KNOWN]);
 });
 
-it('uses a generic name when a carried name or short fallback would expose the whole id', async () => {
-  mount(<><ActorName id="opaque" /><ActorName id={UNNAMED} name={UNNAMED} /></>);
+it('uses a generic name when the Kernel fallback would expose the whole id, and keeps a shortened fallback', async () => {
+  mount(<><ActorName id="opaque" /><ActorName id={UNNAMED} /></>);
   await flush();
   expect(screen.getByText('이름 확인 불가')).toBeVisible();
   expect(screen.getByText('사용자 abcdef12')).toBeVisible();
   expect(document.body.textContent).not.toContain('opaque');
   expect(document.body.textContent).not.toContain(UNNAMED);
+});
+
+it.each([
+  ['exact', KNOWN, KNOWN, '이름 확인 불가'],
+  ['padded', KNOWN, ` ${KNOWN} `, '이름 확인 불가'],
+  ['uppercase UUID', KNOWN, KNOWN.toUpperCase(), '이름 확인 불가'],
+  ['padded display', KNOWN, ' 김개발 ', '김개발'],
+  ['case-sensitive opaque id', 'opaque', 'OPAQUE', 'OPAQUE'],
+])('normalises %s text from both the read and the directory', async (_case, id, name, expected) => {
+  const mountLookup = mount(<>
+    <button type="button">읽기 <ActorName id={id} name={name} /></button>
+    <button type="button">조회 <ActorName id={id} /></button>
+  </>, async () => [person(id, name)]);
+  await flush();
+  expect(mountLookup).toHaveBeenCalledWith([id], expect.any(AbortSignal));
+  for (const source of ['읽기', '조회']) {
+    const button = screen.getByRole('button', { name: `${source} ${expected}` });
+    expect(button.querySelector('span')?.textContent).toBe(expected);
+  }
 });
 
 it.each([null, undefined, ''])('reads «—» without a person (%s)', id => {
