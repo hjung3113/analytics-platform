@@ -114,9 +114,11 @@ export function hasDeclaredEmptyText(response: ApiResponse<unknown> | null, empt
 }
 
 /** Maps the exclusive outcome to the §19 taxonomy. Only `ok` renders children. Package-internal (not re-exported by `index.ts`): QueryView and PlatformDataTable draw their outcome through it. */
-export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, emptyBody, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, children }: {
+export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, emptyBody, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, title, body: ownBody, foldTrace, children }: {
   response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; emptyText?: string; compact?: boolean; children: (data: T) => ReactNode; grouped?: boolean; bannerId?: string; widgetName?: string; hideWidgetName?: boolean;
   emptyBody?: string; busy?: boolean; current?: boolean;
+  /** Package-internal: a caller that knows what was refused names it (the filter editor's «종류 목록을 볼 권한이 없습니다»); recovery stays the shared one. */
+  title?: string; body?: ReactNode; foldTrace?: boolean;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -134,12 +136,23 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, e
   if (!state) return <OutcomeStateMessage compact={compact} widgetName={widgetName} hideWidgetName={hideWidgetName}
     icon={<HelpCircle className={icon} aria-hidden />} title={t('stateUnknown')} body={t('stateUnknownBody')} detail={detail}
     correlationId={detail ? response.correlationId : undefined} />;
-  const body = recovery.evidence ? <>{state.body}<p className="mt-1 break-words">{recovery.evidence}</p></> : state.body;
+  const stateBody = ownBody === undefined ? state.body : ownBody;
+  const body = recovery.evidence ? <>{stateBody}<p className="mt-1 break-words">{recovery.evidence}</p></> : stateBody;
   return <OutcomeStateMessage grouped={grouped} bannerId={bannerId} statusLabel={state.label} outcomeKind={classifyOutcome(response.outcome)}
     widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
-    icon={<state.Icon className={icon} aria-hidden />} title={state.title} tone={outcomeTone(response)}
+    icon={<state.Icon className={icon} aria-hidden />} title={title ?? state.title} tone={outcomeTone(response)}
     body={body}
-    action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} foldTrace={response.outcome === 'empty'} />;
+    action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} foldTrace={foldTrace ?? response.outcome === 'empty'} />;
+}
+
+/**
+ * A non-ok answer's short name («0건», «조회 과대», «권한 없음», «시간 초과», or a failure's label) for a place with room for one phrase,
+ * such as a summary line or a chip beside other controls; the full state stays where the read's data is shown. `null` for `ok` or no answer.
+ */
+export function useOutcomeLabel(response: ApiResponse<unknown> | null | undefined): string | null {
+  const i18n = useI18n();
+  if (!response || response.outcome === 'ok') return null;
+  return outcomePresentation(response, i18n)?.label ?? null;
 }
 
 /** Standalone outcome API: it never registers with an OutcomeScope. QueryView and PlatformDataTable register their results and draw the grouped state through `OutcomeContent`. */

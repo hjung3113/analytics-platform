@@ -1,13 +1,14 @@
 import { useMemo } from 'react';
 import { Plus } from 'lucide-react';
-import { encodeFilterParams, type PageResult, isAnswered } from '@ap/contracts';
+import { encodeFilterParams } from '@ap/contracts';
 import { PlatformLink, useI18n, useMenuQuery, usePlatform } from '@ap/kernel';
+import { OutcomeView } from '@ap/components';
 import { Button } from '@ap/ui';
-import { ITEM_PUBLISH_PERMISSION, itemsEndpoint, type CatalogPageParams, type ItemRow } from '../../endpoints';
+import { ITEM_PUBLISH_PERMISSION, itemsEndpoint, type CatalogPageParams } from '../../endpoints';
 import { StateBadge, TypeBadge } from '../items/ItemBadges';
 import { PUBLISHED_ONLY, defaultFilterParams, instantText, itemNoLabel } from '../items/itemModel';
 import { EmptyNote } from './ProfileParts';
-import { commonMessages as k, modelsMessages as m } from '../../messages';
+import { modelsMessages as m } from '../../messages';
 
 const PREVIEW = 5;
 
@@ -23,15 +24,17 @@ export function ModelItems({ modelId, active }: { modelId: string; active: boole
     filters: [{ id: 'ownerModelId', op: 'in', value: [modelId] }, { id: 'includeSoftware', op: 'in', value: ['false'] }, PUBLISHED_ONLY],
   }), [modelId]);
   const query = useMenuQuery(itemsEndpoint, params);
-  const data = query.response && isAnswered(query.response.outcome) ? (query.response.data as PageResult<ItemRow> | null) : null;
-  if (!data) return <p className="text-sm text-text-muted">{query.response ? tx(m.itemsLoadFailed) : t('loading')}</p>;
-  if (data.rows.length === 0) {
-    // An inactive model cannot own a new item (the server refuses), so it offers no create entry.
-    const create = active && can(ITEM_PUBLISH_PERMISSION)
-      ? <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('log-knowledge-items', { page: { filter: defaultFilterParams(), focus: 'new', owner: modelId } })}><Plus className="size-3.5" aria-hidden />{tx(m.newItem)}</PlatformLink></Button>
-      : null;
-    return <EmptyNote text={tx(m.itemsEmpty)} action={create} />;
-  }
+  const { response } = query;
+  if (!response) return <p className="text-sm text-text-muted">{t('loading')}</p>;
+  // An inactive model cannot own a new item (the server refuses), so it offers no create entry.
+  const canCreate = active && can(ITEM_PUBLISH_PERMISSION);
+  const isEmpty = response.outcome === 'empty' || (response.outcome === 'ok' && !response.data?.rows.length);
+  const create = isEmpty && canCreate
+    ? <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('log-knowledge-items', { page: { filter: defaultFilterParams(), focus: 'new', owner: modelId } })}><Plus className="size-3.5" aria-hidden />{tx(m.newItem)}</PlatformLink></Button>
+    : null;
+  if (response.outcome !== 'ok') return <OutcomeView response={response} onRetry={query.refetch} emptyText={tx(m.itemsEmpty)} emptyAction={create} compact>{() => null}</OutcomeView>;
+  const data = response.data;
+  if (!data?.rows.length) return <EmptyNote text={tx(m.itemsEmpty)} action={create} />;
   const all = linkTo('log-knowledge-items', { page: { filter: encodeFilterParams([{ id: 'ownerModelId', op: 'in', value: [modelId] }, PUBLISHED_ONLY]) } });
   return <div className="grid gap-2">
     <ul aria-label={tx(m.commonItems)} className="grid">{data.rows.map(row => <li key={row.id} className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle py-1.5 text-sm last:border-b-0">

@@ -9,10 +9,11 @@ import type { ColumnFilter, Text } from '@ap/contracts';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { Button, cn, Input, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { outcomePresentation } from '../state/outcomePresentation';
 import { describeFilter } from './columnFilters';
 import type { FilterLimit } from './columnFilters';
 import { FilterEditorContent, FilterEditorForm } from './filterEditor';
-import { pinnedInRank, pruneUnmet, requiresIssue, unmetRequirement, type ResolvedFilterField } from './filterFields';
+import { pinnedInRank, pruneUnmet, requiresIssue, unavailableOptions, unmetRequirement, type ResolvedFilterField } from './filterFields';
 import { itemAt } from '../itemAt';
 
 type Apply = (id: string, next: ColumnFilter | null) => void;
@@ -21,6 +22,12 @@ type ValueCheck = (next: ColumnFilter) => Text | null;
 
 const chipClass = 'inline-flex h-6 items-center rounded-md border text-xs';
 const slotFocus = 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring';
+
+function optionOutcomeSuffix(field: ResolvedFilterField, i18n: ReturnType<typeof useI18n>): string {
+  const answer = unavailableOptions(field);
+  const state = answer && outcomePresentation(answer.response, i18n);
+  return state ? ` · ${state.label}` : '';
+}
 
 /** Chip text: a set reads 「필드: 값, 값」, everything else 「필드 연산자 값」 (R2 captions). */
 function filterValue(filter: ColumnFilter, field: ResolvedFilterField, lang: Lang): string {
@@ -43,14 +50,16 @@ function ChipText({ field, filter, lang }: { field: ResolvedFilterField; filter:
 function FieldSlot({ field, active, lang, onApply, onRemove, limit, check }: {
   field: ResolvedFilterField; active: ColumnFilter | undefined; lang: Lang; onApply: (next: ColumnFilter | null) => void; onRemove: () => void; limit: Limit; check?: ValueCheck;
 }) {
+  const i18n = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
+  const suffix = optionOutcomeSuffix(field, i18n);
   const [open, setOpen] = useState(false);
   return <span data-filter-slot={field.id} data-column-filter-chip={active ? field.id : undefined}
     className={cn(chipClass, active ? 'border-border-subtle bg-accent-primary-soft' : 'border-dashed border-border-control')}>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button type="button" data-filter-body={field.id} className={cn('inline-flex h-full min-w-0 items-center gap-1 px-2', active ? 'rounded-l-md' : 'rounded-md text-text-secondary', slotFocus)}>
-          {active ? <ChipText field={field} filter={active} lang={lang} /> : <>{field.label}<ChevronDown className="size-3" aria-hidden /></>}
+          {active ? <><ChipText field={field} filter={active} lang={lang} />{suffix}</> : <>{field.label}{suffix}<ChevronDown className="size-3" aria-hidden /></>}
         </button>
       </PopoverTrigger>
       {open && <FilterEditorContent field={field} active={active} lang={lang} limit={next => limit(field.id, next)} check={check} onApply={next => { setOpen(false); onApply(next); }} />}
@@ -69,6 +78,7 @@ const SEARCH_FROM = 8;
 
 /** `+ 필터`: a searchable list of every filterable field (grouped), then the editor for the chosen one in the same popover. */
 function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: readonly ResolvedFilterField[]; filters: readonly ColumnFilter[]; lang: Lang; onApply: Apply; limit: Limit; check?: ValueCheck }) {
+  const i18n = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -109,7 +119,7 @@ function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: r
               return <button key={f.id} type="button" data-filter-pick={f.id} aria-disabled={missing !== null || undefined}
                 className={cn('flex min-h-7 w-full items-center gap-2 rounded-xs px-1 text-left text-xs hover:bg-surface-sunken aria-disabled:cursor-not-allowed aria-disabled:text-text-muted', slotFocus)}
                 onClick={() => { if (missing === null) setChosen(f.id); }}>
-                <span className="min-w-0 flex-1 truncate">{f.label}</span>
+                <span className="min-w-0 flex-1 truncate">{f.label}{optionOutcomeSuffix(f, i18n)}</span>
                 {missing !== null && <span className="text-text-muted">{m('tableFilterNeedsFirst', { missing })}</span>}
                 {current && <><Check className="size-3 shrink-0" aria-hidden /><span className="max-w-24 truncate text-text-secondary">{filterValue(current, f, lang)}</span></>}
               </button>;

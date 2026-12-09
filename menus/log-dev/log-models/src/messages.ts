@@ -1,5 +1,6 @@
 /** Labels for menu-owned diagnostic URL state and the screens' names. */
 export const lifecycleMessages = {
+  roundsEmpty: { ko: '이 개발 건의 Round가 없습니다.', en: 'No Rounds for this development project.' },
   /** The list screens' names (#3728): the manifest label and the screen header read one text, so the two cannot drift. */
   models: { ko: '모델 목록', en: 'Model stages' },
   requests: { ko: '검증 실행 요청', en: 'Validation requests' },
