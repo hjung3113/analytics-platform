@@ -1902,6 +1902,60 @@ describe('renaming a saved view (#3764 UX-05)', () => {
     expect(store.rows.get('l1')).toMatchObject({ name: '포토 뷰' });
   });
 
+  // C4: the Kernel rereads the list after a conflict without waiting for it; the dialog holds the retry until a newer version is listed.
+  function conflictElsewhere(store: FakeViewStore, name: string) {
+    store.rows.set('l1', { ...store.rows.get('l1')!, name, version: 9 } as never);
+    const sent: number[] = [];
+    const update = store.update;
+    store.update = async (id, patch, opts) => { sent.push(opts.expectedVersion); return update(id, patch, opts); };
+    let reread: { gate: ReturnType<typeof gateOf>; fail: boolean } | null = { gate: gateOf(), fail: true };
+    const list = store.list;
+    store.list = async key => {
+      const held = reread;
+      if (held) { await held.gate.promise; if (held.fail) throw new Error('offline'); }
+      return list(key);
+    };
+    return { sent, answerReread: async (next: null) => { const held = reread!; reread = next; await act(async () => { held.gate.release(); }); } };
+  }
+
+  it('after a conflict, holds the retry through a slow and a failed reread, then writes at the newly listed version', async () => {
+    const { user, store, dialog, field } = await openRename([L1], '포토 뷰');
+    const { sent, answerReread } = conflictElsewhere(store, '포토 다른 이름');
+    await user.type(field, '포토 새 이름');
+    const submit = within(dialog).getByRole('button', { name: '이름 바꾸기' });
+    await user.click(submit);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('저장본을 다시 읽는 중');
+    expect(submit).toBeDisabled();
+    fireEvent.submit(field.closest('form')!);
+    expect(sent).toEqual([1]);
+    await answerReread(null);
+    expect(await within(dialog).findByText('뷰 목록을 불러오지 못했습니다.')).toBeVisible();
+    expect(submit).toBeDisabled();
+    expect(field).toHaveValue('포토 새 이름');
+    await user.click(within(dialog).getByRole('button', { name: '다시 시도' }));
+    expect(await within(dialog).findByText(/저장된 이름: 포토 다른 이름/)).toBeVisible();
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ name: '포토 새 이름' }));
+    expect(sent).toEqual([1, 9]);
+    await waitFor(() => expect(toasts().join(' ')).toContain('"포토 새 이름"로 이름을 바꿨습니다'));
+  });
+
+  it('after a conflict, a reread that already holds the typed name closes without writing or announcing (C5)', async () => {
+    const { user, store, dialog, field } = await openRename([L1], '포토 뷰');
+    const { sent, answerReread } = conflictElsewhere(store, '포토 새 이름');
+    await user.type(field, '포토 새 이름');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('저장본을 다시 읽는 중');
+    await answerReread(null);
+    await user.click(within(dialog).getByRole('button', { name: '다시 시도' }));
+    expect(await within(dialog).findByText(/저장된 이름: 포토 새 이름/)).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    expect(sent).toEqual([1]);
+    expect(toasts().join(' ')).not.toContain('이름을 바꿨습니다');
+  });
+
   it('a renamed official view that still waits for approval reads as a request, not as renamed', async () => {
     const official = { ...L1, visibility: { kind: 'official' }, approval: 'pending' } as never;
     const { user, store, dialog, field } = await openRename([official], '포토 뷰');

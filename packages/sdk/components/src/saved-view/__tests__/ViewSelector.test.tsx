@@ -573,6 +573,83 @@ describe('ViewSelector rename (#3764 UX-05)', () => {
     expect(field).toHaveValue('Kept draft');
   });
 
+  describe('after a conflict (C4)', () => {
+    // The parent's list as the Kernel's reread delivers it: the same version until the reread answers, then a newer one, nothing (row gone) or a failed list.
+    function Rereading({ onRename, onRetry = vi.fn() }: { onRename: ViewSelectorProps['onRename']; onRetry?: () => void }) {
+      const [list, setList] = useState<{ views: SavedViewListItem[]; error?: boolean }>({ views: VIEWS });
+      const swap = (first: SavedViewEntry) => setList({ views: [first, ...VIEWS.slice(1)] });
+      return <>
+        <button type="button" onClick={() => swap(entry('a', 'Alpha'))}>같은 판</button>
+        <button type="button" onClick={() => swap(entry('a', 'Stored elsewhere', { version: 2 }))}>새 판</button>
+        <button type="button" onClick={() => swap(entry('a', 'Stored elsewhere', { version: 2 }, { canEdit: false }))}>권한 잃음</button>
+        <button type="button" onClick={() => setList({ views: VIEWS.slice(1) })}>행 사라짐</button>
+        <button type="button" onClick={() => setList({ views: [], error: true })}>목록 실패</button>
+        <Harness views={list.views} error={list.error} onRetry={onRetry} onRename={onRename} />
+      </>;
+    }
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name, hidden: true }));
+    const conflictOnce = () => vi.fn().mockResolvedValueOnce({ ok: false, reason: 'conflict' }).mockResolvedValue({ ok: true, value: null });
+    const conflicted = async (onRename: ViewSelectorProps['onRename'], onRetry?: () => void) => {
+      render(<Rereading onRename={onRename} onRetry={onRetry} />);
+      const user = await open();
+      const { dialog, field } = await openDialog(user);
+      await user.clear(field);
+      await user.type(field, 'My draft');
+      const submit = within(dialog).getByRole('button', { name: '이름 바꾸기' });
+      await user.click(submit);
+      await within(dialog).findByText(/저장본을 다시 읽는 중/);
+      return { user, dialog, field, submit };
+    };
+
+    it('blocks a retry until the reread lists a newer version, then shows the stored name and keeps the draft', async () => {
+      const onRename = conflictOnce();
+      const { user, dialog, field, submit } = await conflicted(onRename);
+      expect(submit).toBeDisabled();
+      press('같은 판');
+      expect(submit).toBeDisabled();
+      fireEvent.submit(field.closest('form')!);
+      expect(onRename).toHaveBeenCalledTimes(1);
+      press('새 판');
+      expect(await within(dialog).findByText(/저장된 이름: Stored elsewhere/)).toBeVisible();
+      expect(within(dialog).queryByText(/저장본을 다시 읽는 중/)).toBeNull();
+      expect(field).toHaveValue('My draft');
+      expect(submit).toBeEnabled();
+      await user.click(submit);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+      expect(onRename).toHaveBeenCalledTimes(2);
+      expect(onRename).toHaveBeenLastCalledWith('a', 'My draft');
+    });
+
+    it('a failed reread says so with a retry inside the dialog; a later newer version unlocks it', async () => {
+      const onRetry = vi.fn();
+      const { dialog, field, submit } = await conflicted(conflictOnce(), onRetry);
+      press('목록 실패');
+      expect(await within(dialog).findByText('뷰 목록을 불러오지 못했습니다.')).toBeVisible();
+      expect(within(dialog).queryByText(/저장본을 다시 읽는 중/)).toBeNull();
+      expect(submit).toBeDisabled();
+      expect(field).toHaveValue('My draft');
+      fireEvent.click(within(dialog).getByRole('button', { name: '다시 시도' }));
+      expect(onRetry).toHaveBeenCalledTimes(1);
+      press('새 판');
+      expect(await within(dialog).findByText(/저장된 이름: Stored elsewhere/)).toBeVisible();
+      expect(submit).toBeEnabled();
+    });
+
+    it.each([
+      ['행 사라짐', '이 뷰를 더 이상 찾을 수 없습니다'],
+      ['권한 잃음', '저장할 권한이 없습니다'],
+    ])('when the reread answers «%s», it reports the refusal, keeps the draft and writes nothing', async (step, text) => {
+      const onRename = conflictOnce();
+      const { dialog, field, submit } = await conflicted(onRename);
+      press(step);
+      expect(await within(dialog).findByText(new RegExp(text))).toBeVisible();
+      expect(submit).toBeDisabled();
+      expect(field).toHaveValue('My draft');
+      expect(field).not.toHaveAttribute('readonly');
+      expect(onRename).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('settles a live dialog under React Strict Mode: success closes it, failure unlocks it', async () => {
     const onRename = vi.fn().mockResolvedValueOnce({ ok: false, reason: 'invalid' }).mockResolvedValueOnce({ ok: true, value: null });
     render(<StrictMode><Harness onRename={onRename} /></StrictMode>);

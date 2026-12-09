@@ -327,6 +327,7 @@ export function ViewSelector(props: ViewSelectorProps) {
       </Dialog>
       <Dialog open={renaming !== null} onOpenChange={next => { if (!next) setRenaming(null); }}>
         {renaming && props.onRename && <RenameDialogBody key={renaming.attempt} entry={renaming.entry} onRename={props.onRename}
+          live={views.find((v): v is Entry => !v.denied && v.view.id === renaming.entry.view.id)} listError={error} onRetryList={props.onRetry}
           onDone={() => setRenaming(null)}
           onCloseFocus={() => {
             const more = list.current?.querySelector<HTMLElement>(`[data-more-for="${CSS.escape(renaming.entry.view.id)}"]`);
@@ -362,8 +363,9 @@ export function ViewSelector(props: ViewSelectorProps) {
   );
 }
 
-function RenameDialogBody({ entry, onRename, onDone, onCloseFocus }: {
-  entry: Entry; onRename: (id: string, name: string) => Promise<Result<unknown>>; onDone: () => void; onCloseFocus: () => void;
+function RenameDialogBody({ entry, live, listError, onRetryList, onRename, onDone, onCloseFocus }: {
+  entry: Entry; live: Entry | undefined; listError?: boolean; onRetryList?: () => void;
+  onRename: (id: string, name: string) => Promise<Result<unknown>>; onDone: () => void; onCloseFocus: () => void;
 }) {
   const { t, tx } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -372,23 +374,35 @@ function RenameDialogBody({ entry, onRename, onDone, onCloseFocus }: {
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // The listed version a write conflicted at: no retry at that version, only once the reread lists a newer one (the Kernel's reread is not awaited).
+  const [conflictAt, setConflictAt] = useState<number | null>(null);
   // A dialog closed while its write was pending ignores the answer; a later dialog is a new attempt.
   const alive = useRef(true);
   // Set in setup, not only at creation: Strict Mode replays setup → cleanup → setup on mount.
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const missing = name.trim() === '';
+  // After a conflict: why another write must wait, or what is stored now.
+  const recovery: { text: string; blocked: boolean } | null = conflictAt === null ? null
+    : listError ? { text: m('svError'), blocked: true }
+    : !live ? { text: m('svRenameGone'), blocked: true }
+    : live.view.version <= conflictAt ? { text: m('svRenameRereading'), blocked: true }
+    : !live.capabilities.canEdit ? { text: m('svFailureForbidden'), blocked: true }
+    : { text: m('svRenameStored', { name: live.view.name }), blocked: false };
   const submit = async () => {
-    if (busy) return;
+    if (busy || recovery?.blocked) return;
     setTouched(true);
     if (missing) return;
     const next = name.trim();
     if (next === entry.view.name) { onDone(); return; }
-    setBusy(true); setFailure(null);
+    const sentAt = (live ?? entry).view.version;
+    setBusy(true); setFailure(null); setConflictAt(null);
     let result: Result<unknown>;
     try { result = await onRename(entry.view.id, next); } catch { result = { ok: false, reason: 'unavailable' }; }
     if (!alive.current) return;
     setBusy(false);
-    if (result.ok) onDone(); else setFailure(failureText(result, tx));
+    if (result.ok) onDone();
+    else if (result.reason === 'conflict') setConflictAt(sentAt);
+    else setFailure(failureText(result, tx));
   };
   return (
     <DialogContent closeLabel={t('close')} onCloseAutoFocus={event => { event.preventDefault(); onCloseFocus(); }}>
@@ -403,9 +417,15 @@ function RenameDialogBody({ entry, onRename, onDone, onCloseFocus }: {
           {touched && missing && <p id={`${fieldId}-error`} role="alert" className="text-xs text-text-danger-label">{m('svNameRequired')}</p>}
         </div>
         {failure && <p role="alert" className="text-xs text-text-danger-label">{failure}</p>}
+        {recovery && (
+          <div role="alert" className="flex items-center gap-2 text-xs text-text-danger-label">
+            <span>{recovery.text}</span>
+            {listError && onRetryList && <Button type="button" size="toolbar" variant="ghost" onClick={onRetryList}>{t('retry')}</Button>}
+          </div>
+        )}
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onDone}>{t('cancel')}</Button>
-          <Button type="submit" disabled={busy}>{busy ? m('svSaving') : m('svRename')}</Button>
+          <Button type="submit" disabled={busy || recovery?.blocked}>{busy ? m('svSaving') : m('svRename')}</Button>
         </DialogFooter>
       </form>
     </DialogContent>
