@@ -25,15 +25,20 @@ const draftMenu = registry.menus[0];
 const discard = vi.fn();
 /** `leaves` of the editor's guard; the default (leaving the menu) unless a test widens it. */
 let editorLeaves: UnsavedGuardOptions['leaves'];
+/** The editor's `navigate`, for a move no control starts (a timer, a socket message). */
+let moveWithoutStarter: (url: string) => void = () => {};
 function Editor({ message }: { message?: string | Text }) {
   const [draft, setDraft] = useState('');
+  const [starterGone, setStarterGone] = useState(false);
   useUnsavedGuard(draft !== '', { message, onDiscard: discard, leaves: editorLeaves });
   const { navigate } = useHostPlatform();
+  moveWithoutStarter = url => { navigate(url); };
   return <>
     <input aria-label="draft" value={draft} onChange={event => setDraft(event.target.value)} />
     <button onClick={() => navigate('/unknown?v=1')}>unknown destination</button>
     <button onClick={() => navigate('/mars/draft?v=1&view=2')}>same menu move</button>
     <button onClick={() => navigate('/mars/target?v=1')}>programmatic move</button>
+    <button disabled={starterGone} onClick={() => { navigate('/mars/target?v=1'); setStarterGone(true); }}>move that disables its button</button>
     <PlatformLink href="/mars/target?v=1">in-page target</PlatformLink>
   </>;
 }
@@ -150,10 +155,29 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     await user.click(stay());
     await waitFor(() => expect(link).toHaveFocus());
   });
-  it('returns programmatic cancellation to main', async () => {
+  // §26: a cancelled move returns focus to the live control that started it, whatever usage `via` the move carries (#3763 C5).
+  it('returns a cancelled move to the button that started it', async () => {
     await dirty();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'programmatic move' }));
+    const starter = screen.getByRole('button', { name: 'programmatic move' });
+    await user.click(starter);
+    await user.click(stay());
+    await waitFor(() => expect(starter).toHaveFocus());
+  });
+  it('returns a cancelled move with no starting control to main', async () => {
+    await dirty();
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      moveWithoutStarter('/mars/target?v=1');
+    });
+    await waitFor(() => expect(dialog()).toBeVisible());
+    await userEvent.setup().click(stay());
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
+  });
+  it('returns a cancelled move to main when its starting control can no longer take focus', async () => {
+    await dirty();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'move that disables its button' }));
     await user.click(stay());
     await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
   });
