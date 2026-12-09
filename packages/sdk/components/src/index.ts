@@ -143,4 +143,4 @@ export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view
 
 export { OUTCOME_OPEN_CONDITIONS } from './messages';
 
-export { KernelFormSurfaceHost, useFormSurfaceDraft } from './forms/FormSurface';
+export { KernelFormSurfaceHost } from './forms/FormSurface';

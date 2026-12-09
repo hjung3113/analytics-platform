@@ -4,10 +4,7 @@ import type { PlatformAdapter } from '@ap/contracts';
 import { setFeatureApi } from '../../feature-api';
 
 const platform = { adapter: {} as PlatformAdapter, revision: 1, user: { id: 'u1' } as { id: string } | null };
-vi.mock('@ap/kernel', async (actual) => ({
-  ...(await actual<typeof import('@ap/kernel')>()),
-  usePlatform: () => platform,
-}));
+vi.mock('@ap/kernel', () => ({ usePlatform: () => platform }));
 
 const { featureQueryClient, retireFeatureSession, unauthorizedReporter, useFeatureSession, resetFeatureSessionForTests } = await import('../session');
 const { registerSessionDraft, takeSessionDraft } = await import('@ap/feature-screens/global-screens/core');

@@ -4,7 +4,6 @@ import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { MILESTONE_CREATE_COPY } from '../../../../lib/copy/tasks';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
-import { useHostFormSurfaceDraft } from '../../../../lib/host/host-seam';
 import type { CreateMilestoneRequest, MilestoneDto } from '@ap/feature-shared';
 import {
   Button,
@@ -53,8 +52,6 @@ export interface MilestoneCreatePanelProps {
   /** Concrete Managed System uuid to preselect; the `all` scope passes null. */
   defaultManagedSystemId: string | null;
   /** The row or list that opened this creation, after its access checks settle. */
-  draftOpener?: string | null;
-  draftReady?: boolean;
   onCreated: (id: string, managedSystemId: string) => void;
   /** Share the create form's guarded exit with the list's row selection. */
   registerExit?: (request: ((proceed: () => void) => void) | null) => void;
@@ -75,8 +72,6 @@ export function useMilestoneCreateParts({
   analyticsAreas,
   actors,
   defaultManagedSystemId,
-  draftOpener,
-  draftReady = true,
   onCreated,
   registerExit,
   onCancel,
@@ -84,10 +79,7 @@ export function useMilestoneCreateParts({
   const [title, setTitle] = React.useState('');
   const [managedSystemId, setManagedSystemId] = React.useState(defaultManagedSystemId ?? '');
   const [analyticsAreaId, setAnalyticsAreaId] = React.useState('');
-  const [why, setWhy, draft] = useHostFormSurfaceDraft(
-    JSON.stringify(['milestone-create', draftOpener, managedSystemId, analyticsAreaId]),
-    { ready: draftReady && managedSystems.some(system => system.id === managedSystemId) },
-  );
+  const [why, setWhy] = React.useState('');
   const [ownerActorId, setOwnerActorId] = React.useState('');
   const [startDate, setStartDate] = React.useState('');
   const [targetDate, setTargetDate] = React.useState('');
@@ -189,7 +181,6 @@ export function useMilestoneCreateParts({
   if (startDate === '') validation.startDate = MILESTONE_CREATE_COPY.startDateRequired;
   if (targetDate === '') validation.targetDate = MILESTONE_CREATE_COPY.targetDateRequired;
   const surface = useFormSurface<MilestoneCreateValues>({
-    draft,
     values: { title, why, managedSystemId, startDate, targetDate },
     dirty,
     onRouteDiscard: onCancel,
@@ -243,7 +234,6 @@ export function useMilestoneCreateParts({
         >
           <div className="px-4 pb-3 pt-4">
             <MilestonePanelSectionTitle>{GLOSSARY.milestoneCreate}</MilestonePanelSectionTitle>
-            {surface.draftNotice}
           </div>
           <div className="border-t border-border-subtle py-2">
             <MilestonePanelSectionTitle className="px-4">속성</MilestonePanelSectionTitle>

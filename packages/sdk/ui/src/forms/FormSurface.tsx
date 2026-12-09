@@ -77,7 +77,6 @@ export type FormSurfaceOptions<T> = DirtySource<T> & {
   active?: boolean;
   /** A reason to block writing. Pressing still runs field validation. */
   disabledReason?: SubmitBlock | undefined;
-  draft?: { restored: boolean; discard: () => void };
 };
 
 const fields = [
@@ -104,7 +103,7 @@ function sameFields<T>(values: T, defaults: T): boolean {
 /** Shared write behavior. The surface owner retains its layout and data mutation. */
 export function useFormSurface<T>({
   values, defaults, dirty: declaredDirty, validate, onSubmitAttempt, onSubmit, onClose, onRouteDiscard = onClose, modal = false,
-  active = true, disabledReason, draft,
+  active = true, disabledReason,
 }: FormSurfaceOptions<T>) {
   const host = useContext(SurfaceHost);
   const lang = host?.lang ?? 'ko';
@@ -126,7 +125,6 @@ export function useFormSurface<T>({
 
   function markSaved() {
     releaseNavigationGuard.current?.();
-    draft?.discard();
   }
 
   function requestExit(proceed = onClose) {
@@ -207,7 +205,7 @@ export function useFormSurface<T>({
       <>
         <Guard dirty={dirty} attachRelease={attachRelease}
           onRequest={() => setExit(null)}
-          onDiscard={() => { draft?.discard(); onRouteDiscard?.(); }}
+          onDiscard={() => onRouteDiscard?.()}
         />
         <DirtyConfirmation open={enabled && dirty && exit !== null}
           title={copy.title[lang]} message={copy.consequence[lang]}
@@ -216,20 +214,10 @@ export function useFormSurface<T>({
           onConfirm={() => {
             setExit(null);
             releaseNavigationGuard.current?.();
-            draft?.discard();
             exit?.();
           }}
         />
       </>
-    ),
-    draftNotice: draft?.restored && (
-      <p role="status" className="text-xs text-text-secondary">
-        {copy.restored[lang]}{' '}
-        <Button type="button" size="sm" variant="ghost" disabled={pending}
-          onClick={() => { if (!inFlight.current) draft.discard(); }}>
-          {copy.discard[lang]}
-        </Button>
-      </p>
     ),
   };
 }

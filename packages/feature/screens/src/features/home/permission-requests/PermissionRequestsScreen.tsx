@@ -45,7 +45,7 @@ import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities'
 import { permissionCheckQueryKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { managedSystemLabels } from '../../../lib/format/managed-system-label';
-import { useHostFormSurfaceDraft, useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
+import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
 import {
   CAPABILITIES,
   type MinePermissionRequestRow,
@@ -127,8 +127,7 @@ function useManagedSystemsQuery() {
 
 function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo }: PermissionRequestsProps): React.ReactElement {
   const { notifySuccess } = useHostSeam();
-  const me = useMeBridge();
-  const roleLevel = me.data?.actor.role_level;
+  const roleLevel = useMeBridge().data?.actor.role_level;
   const isRoleLevel = (value: string | undefined): value is RoleLevel =>
     (ROLE_LEVEL_VALUES as readonly (string | undefined)[]).includes(value);
   const queryClient = useQueryClient();
@@ -148,6 +147,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [chosenManagedSystemId, setManagedSystemId] = React.useState<string | null>(null);
   const [requestReturnTo, setRequestReturnTo] = React.useState(returnTo);
+  const [reason, setReason] = React.useState('');
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
 
@@ -183,17 +183,6 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     showManagedSystem && managedSystemId !== '' && managedSystemId !== WORKSPACE_WIDE
       ? managedSystemId
       : undefined;
-  const draftTarget = isScope
-    ? [targetKind, scopeSite, scopeRoom]
-    : [targetKind, [...capabilities].sort(), sentManagedSystemId, origin?.id];
-  const [reason, setReason, draft] = useHostFormSurfaceDraft(
-    JSON.stringify(['permission-request', permissionGroup, initialCapability, initialManagedSystemId, requestReturnTo, draftTarget]),
-    { ready: me.isSuccess &&
-      (!permissionGroup || linkedGroup !== null) &&
-      (!initialCapability || requestable.includes(initialCapability)) &&
-      (!initialManagedSystemId || initialSystem !== undefined) &&
-      (sentManagedSystemId === undefined || (managedSystems.isSuccess && activeSystems.some(system => system.id === sentManagedSystemId))) },
-  );
   const trimmedReason = reason.trim();
   const requestDetails = { reason: trimmedReason, ...(requestReturnTo ? { return_route_intent: requestReturnTo } : {}) };
   // A changed request body gets a new key; a retry of the same body reuses it.
@@ -209,6 +198,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     setRequestReturnTo(undefined);
     setScopeSite('');
     setScopeRoom('');
+    setReason('');
     surface.clearErrors();
   }
 
@@ -287,7 +277,6 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const openerSystem = initialSystem?.id ?? (openerDefaultsToWorkspace ? WORKSPACE_WIDE : '');
   const openerActive = submittedKind === null;
   const surface = useFormSurface({
-    draft,
     values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, site: scopeSite, room: scopeRoom, reason },
     defaults: {
       targetKind: submittedKind ?? 'capability',
@@ -608,7 +597,6 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     <section aria-labelledby="permission-request-new-title">
       <form {...surface.formProps}>
         <FormLayout header={header} actions={actions} summary={summary}>
-          {surface.draftNotice}
           {isScope ? <>{scopeFields}{reasonField}</> : capabilityField}
         </FormLayout>
       </form>

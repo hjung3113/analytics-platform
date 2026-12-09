@@ -492,7 +492,7 @@ Dialog·Sheet·상세 패널·페이지의 쓰기 폼은 `@ap/ui`의 `useFormSur
 - `values`에 현재 입력, `defaults`에 Scope·Context·진입점으로 알아낸 초깃값을 넘긴다. 훅은 최상위 칸을 비교한다. 배열·문서·폼 라이브러리의 변경 여부는 `dirty`로 선언한다. 항목이 바뀌면 해당 항목의 폼으로 다시 연다.
 - 실제 `form`에 `formProps`를 놓고 `FormSurfaceSubmit`에 `submitProps`와 단추 라벨을 넘긴다. 폼과 함께 `surface.confirmation`을 렌더링해 닫기 질문과 가드를 연결한다. `onSubmitAttempt`에서 이전 쓰기 결과를 비우고 `validate(values)`는 칸별 메시지를 돌려준다. `errors`는 `FormField`에, 서버의 칸 거절은 `setServerErrors`에 넘긴다. `disabledReason` 문자열은 단추 옆에 보이며, 기존 안내를 연결할 때는 `{ describedBy }`를 넘긴다. 단추를 누르면 검증이 실행된다. 앱이 쓰기를 할 수 없는 사유는 유효한 입력의 전송만 막는다.
 - `onSubmit(values)`에서 쓰기를 실행하고 저장이 끝나는 Promise를 돌려준다. `pending` 동안에는 전송한 입력을 바꿀 수 없게 하고, 제출 단추는 포커스를 유지한 채 진행 상태를 알린다. 실패 메시지는 입력 곁 한 곳에서 알린다. 성공 결과는 필요할 때 `useActionOutcome`에 넘긴다. 저장 성공 뒤 주소를 바꾸기 직전 `markSaved()`를 호출한다. 저장 뒤에도 폼을 열어 두면 입력을 초기화하거나 저장된 값을 변경 여부의 새 기준으로 삼는다.
-- 복원이 필요한 폼은 `@ap/components`의 `useFormSurfaceDraft(draftKey, defaults, { ready, isEqual })`의 값·설정 함수를 칸에, 셋째 반환값을 `draft`에 연결해 `draftNotice`를 그린다. `draftKey`에는 새로 만들기를 연 곳과 현재 쓰기 대상의 키를 함께 담는다. 대상 키가 같은 폼에서만 초안을 복원한다. 쓰기 대상을 바꾸면 이전 키의 입력을 비운다. 기존 기록을 편집할 때는 기록 ID와 서버 기준 버전을 담는다. 접근을 다시 확인할 때까지 `ready: false`를 준다. Kernel 초안은 같은 사람의 세션 재연결에서 복원되는 메모리 상태다. 저장 성공은 `markSaved()`로, 확인하고 버리기는 훅이 초안을 비운다. 저장 응답을 기다리는 동안 복원 안내의 «버리기»를 잠근다.
+- FormSurface는 초안을 복원하지 않는다; 긴 글 초안은 WP-1b
 
 | 나가는 길 | 연결 |
 | --- | --- |

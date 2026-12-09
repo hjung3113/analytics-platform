@@ -242,90 +242,30 @@ describe('Permission request exit and draft lifecycle', () => {
     expect(screen.getByRole('checkbox', { name: '전체 읽기' }).getAttribute('aria-checked')).toBe('true');
   });
 
-  it('keeps a changed System reason out of the ready opener after reconnect', async () => {
-    const post = vi.fn(() => json({}, 409));
-    const session = mountRequest(`capability=voc.read&managedSystem=${ID_A}`, { systems, post });
-    await chooseSystem('Beta');
-    fireEvent.change(reason(), { target: { value: 'Reason for Beta' } });
-    expect((reason() as HTMLTextAreaElement).value).toBe('Reason for Beta');
-
-    act(() => session.notify());
-    await settleFetch(vi.mocked(fetch), '/managed-systems');
+  it('keeps the request reason while changing the System, capability and request kind', async () => {
+    mountRequest(`capability=voc.read&managedSystem=${ID_A}`, { systems });
     await waitFor(() => expect(screen.getByRole('combobox', { name: '시스템' }).textContent).toContain('Alpha'));
-    expect((reason() as HTMLTextAreaElement).value).toBe('');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '요청 보내기' })); });
-    expect(reason().getAttribute('aria-invalid')).toBe('true');
-    expect(post).not.toHaveBeenCalled();
-  });
+    const explanation = 'Reason for requesting access';
+    fireEvent.change(reason(), { target: { value: explanation } });
 
-  it('masks the edited reason when the current access read fails after restoration', async () => {
-    let meStatus = 200;
-    const session = mountRequest('capability=workspace.read', { meStatus: () => meStatus });
-    await screen.findByRole('heading', { name: '새 권한 요청' });
-    fireEvent.change(reason(), { target: { value: 'From an earlier session' } });
-    act(() => session.notify());
-    await screen.findByText('이전에 작성하던 내용을 불러왔습니다.');
-    fireEvent.change(reason(), { target: { value: 'From an earlier session, edited' } });
+    await chooseSystem('Beta');
+    expect.soft((reason() as HTMLTextAreaElement).value).toBe(explanation);
+    const capability = await screen.findByRole('checkbox', { name: 'VOC 분류' });
+    fireEvent.click(capability);
+    expect(capability.getAttribute('aria-checked')).toBe('true');
+    expect.soft((reason() as HTMLTextAreaElement).value).toBe(explanation);
 
-    meStatus = 403;
-    await act(async () => {
-      await featureQueryClient.invalidateQueries({ queryKey: ['me'], exact: true });
-    });
-    await waitFor(() => expect((reason() as HTMLTextAreaElement).value).toBe(''));
-    expect(screen.queryByText('이전에 작성하던 내용을 불러왔습니다.')).toBeNull();
-  });
-
-  it.each(['same user', 'different user'])('restores a request reason only after current access and only for the same user (%s)', async owner => {
-    let release!: () => void;
-    let gate: Promise<void> | undefined;
-    const session = mountRequest('capability=workspace.read', { waitForMe: () => gate });
-    await screen.findByRole('heading', { name: '새 권한 요청' });
-    await settleFetch(vi.mocked(fetch), '/api/features/me');
-    fireEvent.change(reason(), { target: { value: 'Unfinished reason' } });
-    expect((reason() as HTMLTextAreaElement).value).toBe('Unfinished reason');
-    gate = new Promise<void>(resolve => { release = resolve; });
-    if (owner === 'different user') session.setUser('next-user');
-    act(() => session.notify());
-    expect((reason() as HTMLTextAreaElement).value).toBe('');
-    expect(screen.queryByText('이전에 작성하던 내용을 불러왔습니다.')).toBeNull();
-    await act(async () => release());
-    await settleFetch(vi.mocked(fetch), '/api/features/me');
-    await waitFor(() => expect((reason() as HTMLTextAreaElement).value).toBe(owner === 'same user' ? 'Unfinished reason' : ''));
-    if (owner === 'same user') {
-      expect(await screen.findByText('이전에 작성하던 내용을 불러왔습니다.')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: '버리기' }));
-      expect((reason() as HTMLTextAreaElement).value).toBe('');
-    }
-  });
-
-  it.each([
-    { change: 'Scope', inPane: false },
-    { change: 'pane', inPane: true },
-  ])('clears a reason when the same request moves to another $change', async ({ change, inPane }) => {
-    mountRequest('capability=workspace.read', { inPane });
-    await screen.findByRole('heading', { name: '새 권한 요청' });
-    fireEvent.change(reason(), { target: { value: 'Only in this location' } });
-    expect((reason() as HTMLTextAreaElement).value).toBe('Only in this location');
-    fireEvent.click(screen.getByRole('button', { name: `Change ${change}` }));
-    await waitFor(() => expect((reason() as HTMLTextAreaElement).value).toBe(''));
-    expect(screen.queryByText('이전에 작성하던 내용을 불러왔습니다.')).toBeNull();
-  });
-
-  it('restores the reason after a feature 401 unmounts the form before the session reconnects', async () => {
-    const session = mountRequest('capability=workspace.read', {
-      post: () => json({ code: 'auth.expired', message: 'Expired' }, 401),
-    });
-    await screen.findByRole('heading', { name: '새 권한 요청' });
-    fireEvent.change(reason(), { target: { value: 'Resume after expiry' } });
-    fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }));
-    await waitFor(() => expect(screen.queryByRole('textbox', { name: /사유/ })).toBeNull());
-    act(() => session.notify());
-    await screen.findByRole('heading', { name: '새 권한 요청' });
-    await waitFor(() => expect((reason() as HTMLTextAreaElement).value).toBe('Resume after expiry'));
+    const target = screen.getByRole('combobox', { name: '요청 대상' });
+    fireEvent.click(target);
+    fireEvent.click(await screen.findByRole('option', { name: 'Site·공정' }));
+    expect.soft((reason() as HTMLTextAreaElement).value).toBe(explanation);
+    fireEvent.click(target);
+    fireEvent.click(await screen.findByRole('option', { name: '기능' }));
+    expect((reason() as HTMLTextAreaElement).value).toBe(explanation);
   });
 });
 
-it('keeps a changed System purpose out of a reopened milestone under the same opener', async () => {
+it('keeps the milestone purpose while changing the System and Analytics Area', async () => {
   function DetailSlot() {
     const { ref } = useDetailPanelSlotHost();
     return <aside ref={ref} />;
@@ -340,10 +280,10 @@ it('keeps a changed System purpose out of a reopened milestone under the same op
         return json({ state: 'approved', decision: { allow: true } });
       case '/api/features/managed-systems':
         return json({ items: systems, total: systems.length });
+      case '/api/features/analytics-areas':
+        return json({ items: [{ id: ID_A, name: 'Beta reports', managed_system_id: ID_B, archived_at: null }], total: 1 });
       case '/api/features/actors':
         return json({ actors: [] });
-      case '/api/features/milestones':
-        return json({ items: [] });
       default:
         return json({ items: [], total: 0 });
     }
@@ -352,19 +292,17 @@ it('keeps a changed System purpose out of a reopened milestone under the same op
   render(<I18nProvider><PlatformProvider adapter={session.adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
     <DetailPanelSlotProvider><TestRoutes /><DetailSlot /></DetailPanelSlotProvider>
   </PlatformProvider></I18nProvider>);
-  const open = async () => {
-    fireEvent.click(await screen.findByRole('button', { name: '마일스톤 생성' }));
-    await waitFor(() => expect(featureQueryClient.getQueryState(['permission-check', 'finding.manage', ID_A])?.status).toBe('success'));
-    return screen.findByRole<HTMLTextAreaElement>('textbox', { name: '이 마일스톤의 목적' });
-  };
-  const purpose = await open();
-  await chooseSystem('Beta');
-  fireEvent.change(purpose, { target: { value: 'Purpose for Beta' } });
-  expect(purpose.value).toBe('Purpose for Beta');
+  fireEvent.click(await screen.findByRole('button', { name: '마일스톤 생성' }));
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '시스템' }).textContent).toContain('Alpha'));
+  const purpose = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '이 마일스톤의 목적' });
+  const explanation = 'Purpose for the milestone';
+  fireEvent.change(purpose, { target: { value: explanation } });
 
-  act(() => session.notify());
-  await waitFor(() => expect(purpose.isConnected).toBe(false));
-  const reopened = await open();
-  expect(screen.getByRole('combobox', { name: '시스템' }).textContent).toContain('Alpha');
-  expect(reopened.value).toBe('');
+  await chooseSystem('Beta');
+  expect.soft(purpose.value).toBe(explanation);
+  const area = screen.getByRole('combobox', { name: '분석 영역' });
+  fireEvent.click(area);
+  fireEvent.click(await screen.findByRole('option', { name: 'Beta reports' }));
+  expect(area.textContent).toContain('Beta reports');
+  expect(purpose.value).toBe(explanation);
 });

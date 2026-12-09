@@ -1,5 +1,5 @@
 import { useLayoutEffect, type ReactNode } from 'react';
-import { useI18n, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
+import { useI18n, useUnsavedGuard } from '@ap/kernel';
 import { FormSurfaceHost, type FormSurfaceGuardProps } from '@ap/ui';
 
 function KernelGuard({ dirty, onRequest, onDiscard, attachRelease }: FormSurfaceGuardProps) {
@@ -15,18 +15,4 @@ function KernelGuard({ dirty, onRequest, onDiscard, attachRelease }: FormSurface
 export function KernelFormSurfaceHost({ children }: { children: ReactNode }) {
   const lang = useI18n().lang;
   return <FormSurfaceHost lang={lang} Guard={KernelGuard}>{children}</FormSurfaceHost>;
-}
-
-/** Keep opt-in draft state under the Kernel's session, menu and record boundary plus the active Scope. */
-export function useFormSurfaceDraft<T>(
-  draftKey: string,
-  defaults: T,
-  options?: Parameters<typeof useSessionDraft<T>>[2],
-) {
-  const { scope } = usePlatform();
-  const scopeReady = scope.status === 'valid' || scope.status === 'none';
-  return useSessionDraft(JSON.stringify([scope.scopeId, draftKey]), defaults, {
-    ...options,
-    ready: scopeReady && (options?.ready ?? true),
-  });
 }

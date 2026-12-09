@@ -37,7 +37,7 @@ export { useAxisOptions, useEquipmentFacts, useEquipmentSearch, useResolvedSelec
 export type { PortContext, PortFailure, PortStatus, AxisOptionsParams, EquipmentSearchParams, PortPageResult, ResolvedSelectionParams, ResolvedSelectionResult } from './scope/selection-ports';
 
 
-export { useSessionDraft, useSessionDraftCheckpoint } from './platform/useSessionDraft';
+export { useSessionDraft } from './platform/useSessionDraft';
 export { lookupPeopleNames } from './people/lookupPeopleNames';
 export { PeopleNamesScope, useActorLabels, usePeopleNames } from './people/usePeopleNames';
 

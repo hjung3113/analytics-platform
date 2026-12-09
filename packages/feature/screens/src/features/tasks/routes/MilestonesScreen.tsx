@@ -525,8 +525,6 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
           defaultManagedSystemId={
             managedSystem !== undefined && managedSystem !== 'all' ? managedSystem : null
           }
-          draftOpener={selectedId}
-          draftReady={listVerified && managedSystemsQuery.isSuccess}
           onCreated={(createdId, createdSystemId) => {
             setCreating(false);
             void queryClient.invalidateQueries({ queryKey: ['milestones'] });
