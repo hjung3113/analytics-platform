@@ -76,7 +76,6 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
 
     expect(property('종류')).toHaveTextContent('단일');
     expect(property('결정 가능 여부')).toHaveTextContent('결정 가능');
-    // Visible text only: the name's id is a hidden description (`ActorName`, #3763 C7), still DOM text.
     expect(visibleText(property('현재 결정'))).toBe('확인검토자 A');
     expect(property('적용 상태')).toHaveTextContent('적용됨');
     expect(property('Round · 시도')).toHaveTextContent('Round 3 · 시도 #1');
@@ -300,23 +299,28 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
   });
 });
 
-describe('the people who decided keep their full id reachable (#3763)', () => {
-  it('the decision row names one person as its own tab stop described by the id', () => {
+describe('decision names are plain text (#3764)', () => {
+  it('names the current decider without a tab stop or accessible id', () => {
     const decided = decision('confirm', 1, '검토자 A');
     mount(detail({ decisions: [decided], currentDecision: decided, decisionVersion: 1, pending: false }));
-    const name = within(property('현재 결정')).getByText('검토자 A');
-    expect([name.getAttribute('tabindex'), name.getAttribute('title')]).toEqual(['0', ID]);
-    const description = document.getElementById(name.getAttribute('aria-describedby') ?? '');
-    expect([description?.hidden, description?.textContent]).toEqual([true, ID]);
+    const row = property('현재 결정');
+    const name = within(row).getByText('검토자 A');
+    expect(name).not.toHaveAttribute('tabindex');
+    expect(name).not.toHaveAttribute('title');
+    expect(name).not.toHaveAccessibleDescription();
+    expect(row.textContent).not.toContain(ID);
   });
 
-  it('in the activity, the decider\'s first name is the tab stop; later decisions by the same person point at its id', () => {
+  it('names both decisions in the activity without a tab stop or accessible id', () => {
     const decisions = [decision('confirm', 1, '검토자 A'), decision('reject', 2, '검토자 A')];
     mount(detail({ decisions, currentDecision: decisions[1], decisionVersion: 2, pending: false }));
-    const [first, repeat] = region('activity').getAllByTitle(ID);
-    expect([first?.textContent, first?.getAttribute('tabindex'), repeat?.textContent, repeat?.hasAttribute('tabindex')]).toEqual(['검토자 A', '0', '검토자 A', false]);
-    expect(repeat?.getAttribute('aria-describedby')).toBe(first?.getAttribute('aria-describedby'));
-    const description = document.getElementById(first?.getAttribute('aria-describedby') ?? '');
-    expect([description?.hidden, description?.textContent]).toEqual([true, ID]);
+    const activity = region('activity');
+    const names = activity.getAllByText('검토자 A');
+    expect(names).toHaveLength(2);
+    for (const name of names) {
+      expect(name).not.toHaveAttribute('tabindex');
+      expect(name).not.toHaveAttribute('title');
+      expect(name).not.toHaveAccessibleDescription();
+    }
   });
 });

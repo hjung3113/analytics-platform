@@ -1,6 +1,6 @@
 # 검증 요청 큐: 등록하면 외부 작업자가 유휴 시간에 가져가 결과를 저장한다
 
-상태: **Decided (2026-11-07, v0.30.0 구현 착수 — 소유자 답 반영, 서비스 토큰 발급 주체는 관리자만).** 결정자: 소유자(2026-11-07). 초안: 설계 레인, 근거 [#1420](https://github.com/hjung3113/analytics-platform/issues/1420), [#1330](https://github.com/hjung3113/analytics-platform/issues/1330), [#1346](https://github.com/hjung3113/analytics-platform/issues/1346) P0-3. 데이터 모델과 화면은 [log-lifecycle 설계](../design/features/log-lifecycle/README.md)가 소유하고 이 ADR은 큐 계약만 정한다.
+상태: **Decided (2026-11-07, v0.30.0 구현 착수 — 소유자 답 반영, 서비스 토큰 발급 주체는 관리자만).** 결정자: 소유자(2026-11-07). 초안: 설계 레인, 근거 [#1420](https://github.com/hjung3113/analytics-platform/issues/1420), [#1330](https://github.com/hjung3113/analytics-platform/issues/1330), [#1346](https://github.com/hjung3113/analytics-platform/issues/1346) P0-3. 데이터 모델과 화면은 [log-lifecycle 설계](../design/features/log-lifecycle/README.md)가 소유하고 이 ADR은 큐 계약만 정한다. 받은 로그의 lease 결합 읽기는 개정 4다.
 
 ## 배경
 
@@ -65,6 +65,14 @@
 4. **같은 호출의 lease 만료 복귀(`requeueExpiredLeases`)는 필터하지 않는다.** claim이 아니라 만료 처리라서다.
 5. **VF 후속 처리 큐(`/vf-followups/claim`)는 VF 전용이라 바꾸지 않는다.**
 6. **결정된 동작 변경.** 지금까지 필터 없는 claim은 프로파일 요청(회귀 suite 포함)도 가져갔다. 이제 그런 작업자는 프로파일을 밝혀야 한다. 참조 작업자는 `engineProfiles`를 받는다.
+
+## 개정 4 (2026-12-09, #3933)
+
+결정자: 리드, 소유자 승인([#3933](https://github.com/hjung3113/analytics-platform/issues/3933)). Round의 받은 로그가 플랫폼에 저장되면서([ADR-0184](0184-received-logs-stored-as-archive-attachments.md)) 작업자는 큐 계약을 두 곳만 더 쓴다. 상태 전이·lease·멱등 결과·verdict·Gate·권한은 그대로다.
+
+1. **claim 본문에 선택 필드 `worker: { kind, name? }`를 두고 시도에 저장한다.** 표시 전용이다: `verdict`, 결과 수락, Gate 가능 여부, 회귀 비교, 의견·VF 스냅샷 접수는 이 값을 읽지 않는다(개정 2 결정 1·10과 같은 불변식이고 시험으로 고정한다). `kind`는 작업자 종류 키, `name`은 표시 이름이다. 잘못된 값은 `422 validation.failed`(필드 `worker`)이고 아무것도 가져가지 않는다. 없으면 저장하지 않는다. 값의 형식·상한은 [API](../architecture/platform-api/api/log-lifecycle.md#received-round-logs-3933)가 소유한다. 이유: 화면이 «어떤 작업자가 검증했는가»를 말하려면 요청을 가져간 주체의 종류가 시도에 남아 있어야 한다.
+2. **작업자는 자기가 lease를 쥔 요청의 Round 로그를 읽는다.** `GET /api/v1/validation-queue/requests/:id/files/:ref`, 권한은 결정 9의 `validation.worker`. 다음을 모두 만족해야 바이트를 돌려준다: 요청이 `claimed`이고, 그 lease가 끝나지 않았고, 호출한 토큰의 Actor가 그 시도의 작업자다. 그 밖에는 `409 queue.lease_lost`다. Round가 없는 회귀 실행 항목 요청과 그 요청의 샘플 목록에 없는 `fileRef`는 `404 not_found`다. 읽기마다 본문 없는 감사 한 줄을 먼저 쓰고, 쓰지 못하면 읽기가 실패한다(ADR-0184 결정 6). 이유: 작업자에게 Round 전체 읽기 권한을 주지 않고, lease가 다른 작업자에게 넘어가면 옛 작업자의 읽기도 끊긴다.
+3. **시험.** lease가 끝난 뒤의 읽기와 lease를 쥐지 않은 토큰의 읽기가 거절된다. 개정 2 결정 10의 «이 값이 판정을 바꾸지 않음» 시험에 `worker` 종류·이름을 더한다.
 
 ## 대안과 버리는 이유
 

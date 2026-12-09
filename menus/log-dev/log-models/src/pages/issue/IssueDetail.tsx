@@ -1,4 +1,4 @@
-import { DetailDrawer, FileAttachmentRegion, LoadingBlock, StateMessage, useCursorWalk, useDetailPartLoading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
+import { DetailDrawer, FileAttachmentRegion, LoadingBlock, OutcomeView, StateMessage, useCursorWalk, useDetailPartLoading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
 import { useState, type ReactNode } from 'react';
@@ -31,7 +31,7 @@ export function IssueDetail(props: Props) {
   return <PeopleNamesScope><IssueDetailBody {...props} /></PeopleNamesScope>;
 }
 
-function IssueAttachmentLoading({ loading }: { loading: boolean }) {
+function IssueDetailLoading({ loading }: { loading: boolean }) {
   useDetailPartLoading(loading);
   return null;
 }
@@ -97,6 +97,10 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     .map(round => [round.id, roundLabel(round.seq)]));
   if (checkedRound) labels.set(checkedRound.id, roundLabel(checkedRound.seq));
 
+  // The Round names in the occurrences answer later than the item and its activity and make a line taller: a part the reader's place waits for.
+  // A read that is not enabled reports `loading` too, so each is counted only when the item names the id it reads.
+  const roundNamesLoading = !!readable && (isUuid(readable.firstRoundId) && firstRound.status === 'loading' || isUuid(readable.projectId) && rounds.status === 'loading');
+
   const occurrenceChoices = {
     rows: pages.rows, roundLabels: labels, loading: pages.loading,
     more: pages.cursor && !pages.error ? pages.load : undefined,
@@ -122,12 +126,11 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           </FieldList>
         </section>
         <IssueOccurrences issue={readable} rows={pages.rows} roundLabels={labels} source={source} hostRoundId={hostRoundId} label={label} />
-        {pages.error ? <div className="flex items-center gap-2">
-          <p role="alert" className="t-caption">{tx(issueText.occurrencesError)}</p>
-          <Button size="sm" variant="outline" onClick={pages.retry}>{tx(issueText.retry)}</Button>
-        </div> : null}
+        {pages.error && pages.failureResponse
+          ? <OutcomeView compact response={pages.failureResponse} onRetry={pages.retry}>{() => null}</OutcomeView>
+          : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
-        <IssueAttachmentLoading loading={loadingFiles} />
+        <IssueDetailLoading loading={loadingFiles || roundNamesLoading} />
         {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute} canDelete={canDelete}
           onPreview={preview.openFile} link={preview.link} status={fileStatus}
           linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} deletePending={remove.pending}
@@ -156,12 +159,16 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           : <p className="t-caption">{tx(issueText.sendDenied)}</p>} />,
     };
   } else {
-    const denied = detail.denied || pages.blocked === 'denied';
-    const failed = detail.status === 'error' && !denied;
-    const message = denied ? issueText.issueDenied : failed ? issueText.issueError : mismatch ? issueText.wrongProjectIssue : issueText.issueEmpty;
-    regions = { body: detail.status === 'loading' ? <LoadingBlock rows={2} height={56} />
-      : <StateMessage compact tone={denied || failed ? 'danger' : 'neutral'} icon={<CircleAlert aria-hidden />}
-        title={tx(message)} action={failed ? <Button size="sm" variant="outline" onClick={detail.retry}>{tx(issueText.retry)}</Button> : undefined} />,
+    const response = pages.blocked ? pages.failureResponse : detail.response;
+    let body;
+    if (detail.status === 'loading') body = <LoadingBlock rows={2} height={56} />;
+    else if (response && response.outcome !== 'ok') {
+      body = <OutcomeView compact response={response} onRetry={pages.blocked ? pages.restart : detail.retry}
+        emptyText={tx(issueText.issueEmpty)}>{() => null}</OutcomeView>;
+    } else {
+      body = <StateMessage compact icon={<CircleAlert aria-hidden />} title={tx(mismatch ? issueText.wrongProjectIssue : issueText.issueEmpty)} />;
+    }
+    regions = { body,
       // A protected read shows nothing while it loads. The drawer keeps the item it drew behind the loading, hidden, so a state
       // change, comment draft or upload survives the re-read, and the reader keeps their place (LOG-09, CMP-16).
       reading: detail.status === 'loading' };

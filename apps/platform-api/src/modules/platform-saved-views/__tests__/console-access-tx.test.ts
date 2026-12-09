@@ -60,3 +60,30 @@ describe('write re-judges console:access after the lock', () => {
     expect(txCalls).toHaveLength(1);
   });
 });
+
+describe('people directory', () => {
+  it('maps each matching actor to their own trimmed department or an empty affiliation', async () => {
+    const displayName = 'Alex Kim';
+    const rows = [
+      { id: '1', display_name: displayName, department: '  Platform  ' },
+      { id: '2', display_name: displayName, department: 'Operations' },
+      { id: '3', display_name: displayName, department: null },
+      { id: '4', display_name: displayName, department: '  ' },
+    ];
+    const tx = { execute: async () => ({ rows }) } as unknown as Tx;
+    const db = {
+      transaction: async (work: (t: Tx) => Promise<unknown>) => work(tx),
+    } as unknown as Db;
+    const service = createSavedViewService({ db, checkService: checkServiceOf(() => false) });
+
+    expect(await service.execute(
+      { actorId: ACTOR.actor_id, workspaceId: WS, roleLevel: 'user' },
+      { version: 1, op: 'searchPeople', query: displayName },
+    )).toEqual([
+      { userId: '1', displayName, affiliation: 'Platform' },
+      { userId: '2', displayName, affiliation: 'Operations' },
+      { userId: '3', displayName, affiliation: '' },
+      { userId: '4', displayName, affiliation: '' },
+    ]);
+  });
+});

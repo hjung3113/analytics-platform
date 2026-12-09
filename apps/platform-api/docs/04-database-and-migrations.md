@@ -862,11 +862,44 @@ table grants are unchanged. Drizzle-generated journal/snapshot accompany the SQL
 UUID id, workspace, server-stamped `author_actor_id`, `created_at`/`updated_at` (never returned), integer `revision`
 (`v<revision>` on the wire), bilingual title/content with `char_length` checks (200/10000), nullable `scope_id`
 (targeting, not an access boundary) and `until` as a naive `timestamp` (Asia/Seoul wall clock, compared at second
-precision). Index `(workspace_id, until)`. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (hard delete; a
-delete replays from `core.idempotency_keys`), `platform_migrate` ALL. Reserved slot `0079`: it ships after `0077`
+precision). Index `(workspace_id, until)`. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (since 0165 a
+delete moves the row to `platform.notice_deletions`; a delete replays from `core.idempotency_keys`), `platform_migrate` ALL. Reserved slot `0079`: it ships after `0077`
 (#1104) and `0078` (#1105); the journal and snapshot are generated when those are merged, never faked ahead of
 them, and a later merger renumbers to the next free slot. Integration teardown deletes `platform.notices` and the
 actor's `core.idempotency_keys` rows before `core.actors`.
+
+### #3764 notice delete tombstones (0165)
+
+`0165_notice_deletions.sql` adds `platform.notice_deletions` (drizzle `db/schema/platform.ts`, owner
+`modules/platform-notices`): the delete tombstone of a notice. A delete moves the whole `platform.notices` row here in
+the write's transaction (same id and columns, `revision` + 1, plus `deleted_at` and `deleted_by` → `core.actors`) and
+removes it from `platform.notices`. Delete uses notice-specific SQL to write the required tombstone metadata in the
+same statement as the removal. Restore uses `src/lib/tombstone/row-move.ts` and increments the revision of the
+restored notice in the same transaction.
+
+`moveRow(tx, { from, to, columns, key, where })` takes an open transaction client (`DrizzleTx`). The caller lists
+same-name column pairs, including the shared primary-key column. Each column must belong to its table and appear
+once. The explicit key identifies the source row, the destination occupancy check and the inserted row. The helper
+reads the caller's scope first so a destination collision cannot hide a second match. More than one scoped row
+raises `RowMoveError` (`ambiguous`). A scope without the keyed row returns `missing`.
+
+A single PostgreSQL statement deletes the scoped, keyed source if the destination is free and inserts the returned
+values, preserving stored microseconds. The statement returns both counts. If they differ, such as when a destination
+trigger suppresses the insert, the helper throws `RowMoveError` (`incomplete`). Let the error escape the transaction
+callback so the entire transaction rolls back. When both counts are zero, the helper re-reads the scoped source and
+destination. An absent source returns `missing`, an occupied destination returns `occupied`, and an existing source
+with a free destination raises `incomplete`. A concurrent insert that wins the destination key can raise a unique
+violation. SQL errors propagate to the caller. The notice delete statement also checks both counts and rolls back
+on a mismatch.
+
+No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
+with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
+(ADR-0177) runs the previous backend, which reads `platform.notices` without the filter and would list and serve
+deleted notices again; `platform.notices` itself is unchanged, so that backend is right. The table holds the notice
+body and has no read path (no audit detail; a delete or restore receipt holds ids and revision only, never the
+notice body); only restore reads it, scoped to the workspace.
+Tombstones are kept — no purge job (`.planning/backlog.md`). Integration teardown deletes `platform.notice_deletions`
+(`author_actor_id` and `deleted_by`) before `platform.notices` and `core.actors`.
 
 ### #622 platform port usage and client errors (0075)
 
@@ -993,6 +1026,15 @@ Migration `0159_knowledge_item_attachments.sql` adds the parent kind `knowledge_
 ## Attachment erase (#3807 h, migration 0161)
 
 Migration `0161_attachment_erase.sql` adds `erase_requested_at` and `bytes_erased_at` (`timestamptz`, nullable) to `voc.voc_attachments` with the partial index `voc_attachments_erase_idx` (rows whose bytes still wait for the purge) and the check `voc_attachments_erase_check`: an erase request needs `archived_at`, and `bytes_erased_at` needs an erase request. The admin file delete of a validation issue sets the request with `archived_at` (Attachments `eraseLinkedAttachment`); the hourly `core.attachments_purge` deletes the object and sets `bytes_erased_at`, keeping the row that the `deleted` event and comment citations reference by FK. Existing rows read NULL (nothing to erase). Additive: no grant change (`platform_app` keeps its table-level UPDATE). Contract: [api/attachments.md](../../../docs/architecture/platform-api/api/attachments.md).
+
+## Received Round logs (#3933)
+
+**Not built.** Storage planned by [ADR-0184](../../../docs/adr/0184-received-logs-stored-as-archive-attachments.md); the migration node writes the As-built paragraph here with the migration number it takes at rebase time.
+
+- `log_lifecycle.round_log_file` (append-only, trigger + no UPDATE/DELETE grant): `workspace_id`, `round_id` (composite same-workspace FK to `validation_round`, `RESTRICT`), `seq` (1..n per Round), `attachment_id`, `entry_name`, `file_ref` (`attachmentId#entryName`, unique per Round), `content_sha256` (inflated entry), `line_count`, `byte_count` (inflated), `uploaded_by`, `at`. Written only by `roundOpen` with `logUploads`, in the same transaction as the Round row and the attachment links.
+- `voc.voc_attachments`: intake profile `log-archive` added to `voc_attachments_intake_profile_check`; parent kinds `validation_round_log` (a Round's received log archive; `parent_id` = Round id) and `development_project` (project materials) added to `voc_attachments_parent_kind_check`. Both are additive CHECK widenings in the pattern of 0158 and 0159.
+- `execution_attempt.worker_kind`, `worker_name` (nullable; set by `claim` from the display-only `worker` field).
+- `development_event_kind_check`: `result_sent` added (additive CHECK widening).
 
 ## usageNextScreens from-menu index (#605, migration 0095)
 

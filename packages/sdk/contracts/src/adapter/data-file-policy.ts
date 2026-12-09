@@ -9,6 +9,33 @@ export function dataFileExtension(name: string): (typeof DATA_FILE_EXTENSIONS)[n
   const normalized = name.trim().toLowerCase();
   return DATA_FILE_EXTENSIONS.find(extension => normalized.endsWith(extension));
 }
+/** Text formats with no fixed delimiter inspect the head of the file. */
+export const TEXT_PREVIEW_DELIMITER_BY_EXTENSION = {
+  '.csv': 'comma',
+  '.tsv': 'tab',
+  '.txt': undefined,
+  '.log': undefined,
+} as const satisfies Record<Exclude<(typeof DATA_FILE_EXTENSIONS)[number], '.xlsx'>, 'comma' | 'tab' | undefined>;
+
+const TAB_DETECTION_LINES = 5;
+
+/** Inspect complete physical lines only. A single tabbed line is insufficient to identify a table. */
+export function detectTextPreviewDelimiter(head: string, { complete }: { complete: boolean }): 'tab' | 'none' {
+  const lines = head.split(/\r\n?|\n/);
+  if (!complete) lines.pop();
+  let sampled = 0;
+  let expected = 0;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const tabs = line.split('\t').length - 1;
+    if (tabs === 0 || (sampled > 0 && tabs !== expected)) return 'none';
+    expected = tabs;
+    sampled += 1;
+    if (sampled === TAB_DETECTION_LINES) break;
+  }
+  return sampled >= 2 ? 'tab' : 'none';
+}
+
 /** The MIME type recorded for each data-file extension. The declared type of a data-file upload is not used. */
 export const DATA_FILE_MIME_TYPES = {
   '.csv': 'text/csv',

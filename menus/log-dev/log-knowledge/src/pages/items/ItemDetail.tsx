@@ -3,7 +3,7 @@ import { SearchX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ApiResponse } from '@ap/contracts';
 import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
-import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useActorNameList, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
+import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
@@ -17,7 +17,7 @@ import { isRevisionParam, itemNoLabel, revisionOf } from './itemModel';
 /** `assess` is the former assessment drawer's linkable value (#3808): it opens the 검증 상태 control and leaves the address. */
 const DRAWERS = ['revise', 'assess', 'derive'] as const;
 /** Detail read outcomes after which the last good detail of the same target stays on screen (#2109). */
-const FAILED_READS: readonly string[] = ['error', 'timeout', 'too_large'];
+const FAILED_READS: readonly string[] = ['error', 'timeout'];
 const RULES = [
   { key: 'rev', label: itemMessages.revision, valid: isRevisionParam },
   { key: 'drawer', label: commonMessages.drawer, valid: (raw: string) => (DRAWERS as readonly string[]).includes(raw) },
@@ -93,14 +93,17 @@ function WriteDrawerOwner({
 
   const shownIsLatest = detail ? detail.revision.revisionNo === detail.item.latestRevisionNo : false;
   const latestQuery = useMenuQuery(itemDetailEndpoint, { itemId } satisfies ItemDetailParams, kind === 'revise' && !!detail && !shownIsLatest);
-  const fresh = latestQuery.response?.outcome === 'ok' ? latestQuery.response.data : null;
+  const latestAnswer = latestQuery.response;
+  const fresh = latestAnswer?.outcome === 'ok' ? latestAnswer.data : null;
+  const canRetainLatest = !latestAnswer || latestAnswer.outcome === 'error' || latestAnswer.outcome === 'timeout';
   // A failed re-read after a conflict keeps the form (and its draft) on the last good latest instead of unmounting it.
   // One source per render (the shown detail when it is the latest, else the re-read), so the two can never alternate in an update loop.
   const source = detail ? (shownIsLatest ? detail : fresh) : null;
   const [kept, setKept] = useState(source);
   const [retain, setRetain] = useState(false);
   if (source && source !== kept) setKept(source);
-  const latest = shownIsLatest ? detail! : fresh ?? (retain ? kept : null);
+  else if (!source && !canRetainLatest && kept) setKept(null);
+  const latest = shownIsLatest ? detail! : fresh ?? (retain && canRetainLatest ? kept : null);
 
   const archived = detail?.item.publicationState === 'archived';
   const target: ItemWriteTarget | null = !detail
@@ -119,10 +122,10 @@ function WriteDrawerOwner({
   if (kind === 'revise' && archived) return null;
   if (kind === 'revise' && !latest) {
     return <DetailDrawer id={itemNoLabel(detail.item.itemNo)} title={tx(itemMessages.editItem)} copyPage={null} onClose={close}
-      tabs={[{ id: 'form', label: tx(commonMessages.content), content: latestQuery.response === null || latestQuery.response === undefined
+      tabs={[{ id: 'form', label: tx(commonMessages.content), content: !latestAnswer
         ? <p role="status" className="text-sm text-text-muted">{tx(itemMessages.loadingLatestRevision)}</p>
-        : <div className="grid gap-3"><p role="alert" className="text-sm text-text-danger-label">{tx(itemMessages.latestRevisionFailed)}</p>
-          <div className="flex gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => latestQuery.refetch()}>{t('retry')}</Button><Button type="button" size="sm" variant="ghost" onClick={close}>{t('close')}</Button></div></div> }]} />;
+        : <div className="grid gap-3"><OutcomeView response={latestAnswer.outcome === 'ok' ? { ...latestAnswer, outcome: 'empty' } : latestAnswer} onRetry={latestQuery.refetch} compact emptyText={tx(itemMessages.noLatestRevision)}>{() => null}</OutcomeView>
+          <div className="flex gap-2"><Button type="button" size="sm" variant="ghost" onClick={close}>{t('close')}</Button></div></div> }]} />;
   }
   if (!target) return null;
   return <ItemWriteDrawer target={target} draftState={draftState} onClose={close} />;
@@ -133,12 +136,12 @@ function WriteDrawerOwner({
  * lists as the body, the single-value properties (the state rows hold the publisher's controls) beside it, one activity stream below. `rev` re-reads an older revision; `null` data is not-found.
  */
 export default function ItemDetail({ params }: PageProps) {
-  const { adapter, revision, user } = usePlatform();
+  const { adapter, revision, session } = usePlatform();
   // These are the public inputs of the Kernel query generation. Remount every retained value and draft together.
-  const [identity, setIdentity] = useState({ adapter, revision, userId: user?.id, epoch: 0 });
-  const changed = identity.adapter !== adapter || identity.revision !== revision || identity.userId !== user?.id;
+  const [identity, setIdentity] = useState({ adapter, revision, session, epoch: 0 });
+  const changed = identity.adapter !== adapter || identity.revision !== revision || identity.session !== session;
   const epoch = identity.epoch + Number(changed);
-  if (changed) setIdentity({ adapter, revision, userId: user?.id, epoch });
+  if (changed) setIdentity({ adapter, revision, session, epoch });
   // Keyed by generation and Item, not by `rev`: the Kernel's kept previous result (#1365, ADR-0114) is for revision picks only; another Item
   // or another identity generation always starts fresh.
   // One people lookup for the screen (header creator, revision publishers, file uploaders, activity actors: comments, assessments,
@@ -157,7 +160,6 @@ function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, wa
   const attach = useMenuAction(itemAttachFiles);
   const remove = useMenuAction(itemDeleteFile);
   const { fetch } = useMenuFetch(itemAttachmentPreviewEndpoint);
-  const uploaders = useActorNameList(detail.files.map(file => file.uploadedBy));
   const files = useFileAttachments({
     files: detail.files, canCite: canComment && !comments.locked, draft, updateDraft,
     archivedAttachmentIds: new Set(detail.archivedAttachmentIds),
@@ -170,7 +172,7 @@ function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, wa
         appearance="card" canAttach={canAttach} canDelete={canDelete} onPreview={files.openFile} link={files.link}
         linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} disabledReason={waitingReason}
         deletePending={remove.pending} deleteFile={(attachmentId, reason) => remove.run({ id: itemId, attachmentId, reason })}
-        renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <ActorName id={file.uploadedBy} {...uploaders(detail.files.indexOf(file))} /></>} />} />,
+        renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <ActorName id={file.uploadedBy} /></>} />} />,
       properties: <ItemProperties detail={detail} write={write} />,
       activity: <ItemActivity item={detail.item} hasFiles={detail.files.length > 0} files={files} comments={comments} />,
     }} />
@@ -180,7 +182,7 @@ function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, wa
 
 function ItemDetailScreen({ params }: PageProps) {
   const { pageParam, setPage, can } = usePlatform();
-  const { t, tx } = useI18n();
+  const { tx } = useI18n();
   const keys = usePageKeyRules(RULES);
   const itemId = params.itemId ?? '';
   const revisionNo = revisionOf(pageParam('rev'));
@@ -197,10 +199,12 @@ function ItemDetailScreen({ params }: PageProps) {
   // The last good detail of this exact read target (#2109): after a failed re-read it stays on screen, marked as failed, so the typed
   // rationale of an open state control survives; the revise drawer takes it only after its own reload.
   const [lastGood, setLastGood] = useState<{ revisionNo: number | null; response: ApiResponse<ItemDetailData | null>; detail: ItemDetailData } | null>(null);
+  const refused = query.response?.outcome === 'forbidden' || query.response?.outcome === 'too_large';
   if (live && query.response && !previous && !keys.invalid && (lastGood?.detail !== live || lastGood.revisionNo !== revisionNo)) setLastGood({ revisionNo, response: query.response, detail: live });
-  const readFailed = query.response !== null && FAILED_READS.includes(query.response.outcome);
-  const kept = !live && (query.response === null || readFailed) && lastGood?.revisionNo === revisionNo && lastGood.detail.item.id === itemId ? lastGood : null;
-  const keptShown = readFailed ? kept : null;
+  else if (refused && lastGood) setLastGood(null);
+  const failedAnswer = query.response !== null && FAILED_READS.includes(query.response.outcome) ? query.response : null;
+  const kept = !live && (query.response === null || failedAnswer) && lastGood?.revisionNo === revisionNo && lastGood.detail.item.id === itemId ? lastGood : null;
+  const keptShown = failedAnswer ? kept : null;
   const view = keptShown ? { ...query, status: 'done' as const, response: keptShown.response } : query;
   const shown = live ?? keptShown?.detail;
   const [retain, setRetain] = useState(false);
@@ -216,7 +220,7 @@ function ItemDetailScreen({ params }: PageProps) {
   const archived = live?.item.publicationState === 'archived';
   // Revise/derive own a session draft (#2108): the owner mounts while the detail read is pending (the form stays withheld until it succeeds),
   // never for a missing or forbidden Item or an archived revise.
-  const terminalMissing = query.response?.outcome === 'forbidden' || (query.response?.outcome === 'ok' && query.response.data === null);
+  const terminalMissing = refused || (query.response?.outcome === 'ok' && query.response.data === null);
   const writeDrawer = writeKind && known && !keys.invalid && !terminalMissing && !(writeKind === 'revise' && archived) ? writeKind : null;
   // The answered read decides what `drawer=assess` opens (the control mounts in the same commit, before this effect); then the key goes.
   const answered = query.response !== null;
@@ -240,8 +244,7 @@ function ItemDetailScreen({ params }: PageProps) {
     secondaryActions={secondary}>
     {!canWrite && live && <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.editPermission)}</p>}
     {writeDrawer && <WriteDrawerOwner key={writeDrawer} kind={writeDrawer} itemId={itemId} revisionNo={revisionNo} detail={drawerDetail} onReload={() => { setRetain(true); query.refetch(); }} />}
-    {keptShown && <Callout tone="red" title={t('stateError')}
-      action={<Button type="button" size="sm" variant="secondary" onClick={query.refetch}>{t('retry')}</Button>}>{tx(itemMessages.keptDetail)}</Callout>}
+    {keptShown && failedAnswer && <OutcomeView compact response={failedAnswer} onRetry={query.refetch}>{() => null}</OutcomeView>}
     {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
       : !known ? <NotFound revision={null} />
       : <QueryView widgetName={tx(itemMessages.itemDetail)} query={view}>{data => data

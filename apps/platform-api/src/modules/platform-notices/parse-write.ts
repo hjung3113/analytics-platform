@@ -8,13 +8,14 @@
 import {
   createNoticeInputSchema,
   deleteNoticeInputSchema,
+  restoreNoticeInputSchema,
   updateNoticeInputSchema,
 } from '@ap/contract-schemas';
 
 import { unsafeText } from '../../lib/text-safety.js';
 import type { FieldError, NoticeDraft } from './types.js';
 
-export type NoticeOperation = 'save' | 'delete';
+export type NoticeOperation = 'save' | 'delete' | 'restore';
 
 export type ParsedNoticeWrite =
   | { kind: 'create'; idempotencyKey: string; draft: NoticeDraft }
@@ -25,7 +26,8 @@ export type ParsedNoticeWrite =
       expectedVersion: string;
       draft: NoticeDraft;
     }
-  | { kind: 'delete'; idempotencyKey: string; id: string; expectedVersion: string };
+  | { kind: 'delete'; idempotencyKey: string; id: string; expectedVersion: string }
+  | { kind: 'restore'; idempotencyKey: string; id: string; expectedVersion: string };
 
 export type NoticeWriteJudgment =
   | { ok: true; input: ParsedNoticeWrite; fingerprintInput: Record<string, unknown> }
@@ -131,9 +133,11 @@ export function parseNoticeWrite(
   const schema =
     operation === 'delete'
       ? deleteNoticeInputSchema
-      : isUpdate
-        ? updateNoticeInputSchema
-        : createNoticeInputSchema;
+      : operation === 'restore'
+        ? restoreNoticeInputSchema
+        : isUpdate
+          ? updateNoticeInputSchema
+          : createNoticeInputSchema;
   const parsed = schema.safeParse(body);
   if (!parsed.success) return invalid(schemaErrors(parsed.error.issues, body));
 
@@ -169,11 +173,11 @@ export function parseNoticeWrite(
   if (ifMatch !== expectedVersion)
     return mismatch('If-Match header does not match expectedVersion');
 
-  if (operation === 'delete') {
+  if (operation === 'delete' || operation === 'restore') {
     return {
       ok: true,
       input: {
-        kind: 'delete',
+        kind: operation,
         idempotencyKey: canonicalKey,
         id: rest.id as string,
         expectedVersion: expectedVersion as string,

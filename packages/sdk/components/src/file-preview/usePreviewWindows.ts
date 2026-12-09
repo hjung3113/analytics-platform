@@ -4,11 +4,17 @@ import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 export type FilePreviewFetch = (request: FilePreviewRequest, signal: AbortSignal) =>
   Promise<FilePreviewWindow | FilePreviewErrorCode | 'forbidden'>;
 
+export type PreviewRefusal = 'preview.not_found' | 'forbidden';
+
+export function isPreviewRefusal(result: Awaited<ReturnType<FilePreviewFetch>> | 'error'): result is PreviewRefusal {
+  return result === 'preview.not_found' || result === 'forbidden';
+}
+
 export type PreviewOptions = Pick<FilePreviewRequest, 'sheet' | 'encoding' | 'delimiter'>;
 export type PreviewRow = FilePreviewWindow['rows'][number];
 type PreviewFormat = Omit<FilePreviewWindow, 'rows' | 'nextFrom' | 'resume'>;
 
-const WINDOW_ROWS = 100;
+export const WINDOW_ROWS = 100;
 const CACHE_ROWS = 6 * WINDOW_ROWS;
 const MIN_COLUMN_CH = 6;
 // Leave horizontal panning room for a wide detail column in the preview dialog.
@@ -16,7 +22,7 @@ const MAX_COLUMN_CH = 128;
 const CELL_PADDING_CH = 3;
 
 export type PreviewPage = { from: number; start: number; count: number; first: number; last: number };
-type PreviewData = {
+export type PreviewData = {
   format: PreviewFormat;
   pages: PreviewPage[];
   cache: ReadonlyMap<number, PreviewRow[]>;
@@ -49,6 +55,7 @@ type Action =
   | { type: 'next' }
   | { type: 'revisit'; page: PreviewPage }
   | { type: 'retry' }
+  | { type: 'copy-header-refused'; read: Read; signal: AbortSignal }
   | { type: 'settled'; request: Request; signal: AbortSignal; result: FilePreviewWindow | FilePreviewErrorCode | 'forbidden' | 'error' };
 
 function initialState(read: Read): State {
@@ -139,6 +146,10 @@ function continueRead(state: State, from: number, target: Pick<Request, 'page' |
   return { ...state, phase: 'loading', request: { from, options, ...target } };
 }
 
+function unavailable(): State {
+  return { read: { from: 1, options: {} }, phase: 'unavailable', data: null, displayFormat: null };
+}
+
 function reduceWindows(state: State, action: Action): State {
   switch (action.type) {
     case 'change':
@@ -157,12 +168,12 @@ function reduceWindows(state: State, action: Action): State {
       return state.phase === 'failed'
         ? { ...state, phase: 'loading', request: { ...state.request, resume: undefined } }
         : state;
+    case 'copy-header-refused':
+      return !action.signal.aborted && action.read === state.read ? unavailable() : state;
     case 'settled': {
       if (action.signal.aborted || state.phase !== 'loading' || action.request !== state.request) return state;
       const { result } = action;
-      if (result === 'preview.not_found' || result === 'forbidden') {
-        return { read: { from: 1, options: {} }, phase: 'unavailable', data: null, displayFormat: null };
-      }
+      if (isPreviewRefusal(result)) return unavailable();
       if (typeof result === 'string') return { ...state, phase: 'failed', error: result };
       if (!validWindow(state.request, state.data, result)) return { ...state, phase: 'failed', error: 'error' };
       const data = state.request.page && state.data

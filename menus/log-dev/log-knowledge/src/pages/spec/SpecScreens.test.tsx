@@ -45,7 +45,7 @@ function mount(search = '', draft: Record<string, unknown> | null = null, id = m
   }, menuAction: async req => { writes.push(req); if (createInvalid && req.action === 'logKnowledge.specDraftCreate') return { outcome: 'invalid', fieldErrors: [{ path: ['modelId'], code: 'draft_exists' }] } as unknown as ActionResponse<never>; return saveInvalid ? { outcome: 'invalid', fieldErrors: [{ path: ['text'], code: 'malformed' }] } as unknown as ActionResponse<never> : (conflict ? { outcome: 'conflict', currentVersion: '2' } : { outcome: 'ok', data: { revisionId: rev, version: '2' }, version: '2' }) as unknown as ActionResponse<never>; } });
   return mountWith({ registry, adapter, ui: <SpecScreen params={{ modelId: id }} />, slot: true });
 }
-/** Text a person can see: a name's id sits in a hidden element (`ActorName`, #3763), DOM text but out of the page. */
+/** Text a person can see, excluding hidden descendants. */
 function visibleText(root: Element): string {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let text = '';
@@ -454,8 +454,8 @@ describe('production model spec screen', () => {
     revisions = [{ ...spec.revision, eventCount: spec.events.length }];
     mount('&tab=history');
     const history = await screen.findByRole('tabpanel', { name: lang === 'ko' ? 'Revision 이력' : 'Revision history' });
-    // The publisher is a person label since rq12 Q47 («사용자 admin»: the lookup knows no name for the fixture id).
-    const line = `${lang === 'ko' ? '사용자' : 'User'} admin · 2026-11-01 09:00`;
+    // The lookup knows no name, and the fixture id is shorter than the Kernel's prefix limit.
+    const line = `${lang === 'ko' ? '이름 확인 불가' : 'Name unavailable'} · 2026-11-01 09:00`;
     expect(await within(history).findByText((_, node) => node?.tagName === 'P' && visibleText(node) === line)).toBeTruthy();
   });
 
@@ -522,8 +522,11 @@ describe('production model spec screen', () => {
 describe('people on the model spec', () => {
   const PUBLISHER = '0000000a-0000-4000-8000-000000000001', EARLIER = '0000000a-0000-4000-8000-000000000002';
   const AUTHOR = '0000000a-0000-4000-8000-000000000003', UNNAMED = 'bbbbbbbb-0000-4000-8000-000000000004';
-  /** The person element of `scope` whose title is `id`, once its label is `text`. */
-  const person = (scope: HTMLElement, id: string, text: string) => waitFor(() => expect(scope.querySelector(`[title="${id}"]`)?.textContent).toBe(text));
+  function expectPlainName(name: HTMLElement) {
+    expect(name.hasAttribute('tabindex')).toBe(false);
+    expect(name.hasAttribute('title')).toBe(false);
+    expect(name.hasAttribute('aria-describedby')).toBe(false);
+  }
 
   it('names the publisher in the header and each publisher in the Revision history, and keeps — for a draft without one', async () => {
     people = { [PUBLISHER]: '한지우', [EARLIER]: '강민서' };
@@ -534,37 +537,33 @@ describe('people on the model spec', () => {
     ];
     mount('&tab=history');
     const header = (await screen.findByText('발행자')).closest('dl')!;
-    await person(header, PUBLISHER, '한지우');
+    const publisher = await within(header).findByText('한지우');
     const history = await screen.findByRole('tabpanel', { name: 'Revision 이력' });
-    await person(history, EARLIER, '강민서');
+    const earlier = await within(history).findByText('강민서');
     expect(within(history).getByText('— · —')).toBeTruthy();
-    // The id is never visible text; the header name (its own tab stop) is described by it through a hidden element (#3763 C7).
-    for (const id of [PUBLISHER, EARLIER]) expect(visibleText(document.body)).not.toContain(id);
-    const publisher = header.querySelector<HTMLElement>(`[title="${PUBLISHER}"]`)!;
-    const description = document.getElementById(publisher.getAttribute('aria-describedby') ?? '');
-    expect([description?.hidden, description?.textContent]).toEqual([true, PUBLISHER]);
+    for (const id of [PUBLISHER, EARLIER]) expect(document.body.textContent).not.toContain(id);
+    expectPlainName(publisher);
+    expectPlainName(earlier);
   });
 
-  it('names each change author, and one without a name as «사용자 xxxxxxxx», with the id as its title', async () => {
+  it('names each change author, and one without a name as «사용자 xxxxxxxx»', async () => {
     people = { [AUTHOR]: '윤도현' };
     extraChanges = [{ ...change, id: '00000007-0000-4000-8000-000000000005', createdBy: AUTHOR }, { ...change, id: '00000007-0000-4000-8000-000000000006', createdBy: UNNAMED }];
     mount('&tab=changes');
     const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
-    await person(changes, AUTHOR, '윤도현');
-    await person(changes, UNNAMED, '사용자 bbbbbbbb');
-    for (const id of [AUTHOR, UNNAMED]) expect(visibleText(changes)).not.toContain(id);
+    expectPlainName(await within(changes).findByText('윤도현'));
+    expectPlainName(await within(changes).findByText('사용자 bbbbbbbb'));
+    for (const id of [AUTHOR, UNNAMED]) expect(changes.textContent).not.toContain(id);
   });
 
-  it('makes only each change author\'s first name a tab stop; repeats point at its id element (#3763)', async () => {
+  it('renders repeated change author names as plain text (#3764)', async () => {
     people = { [AUTHOR]: '윤도현' };
     extraChanges = [AUTHOR, AUTHOR, UNNAMED].map((createdBy, index) => ({ ...change, id: `00000007-0000-4000-8000-00000000001${index}`, createdBy }));
     mount('&tab=changes');
     const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
-    await person(changes, AUTHOR, '윤도현');
-    const [first, ...repeats] = changes.querySelectorAll<HTMLElement>(`[title="${AUTHOR}"]`);
-    expect(first?.getAttribute('tabindex')).toBe('0');
-    expect(repeats.length).toBe(1);
-    expect(repeats.every(name => !name.hasAttribute('tabindex') && name.getAttribute('aria-describedby') === first?.getAttribute('aria-describedby'))).toBe(true);
-    expect(changes.querySelector(`[title="${UNNAMED}"]`)?.getAttribute('tabindex')).toBe('0');
+    const names = await within(changes).findAllByText('윤도현');
+    expect(names).toHaveLength(2);
+    names.forEach(expectPlainName);
+    expectPlainName(within(changes).getByText('사용자 bbbbbbbb'));
   });
 });

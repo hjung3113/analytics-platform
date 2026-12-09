@@ -41,7 +41,9 @@ function mountItem(a: ReturnType<typeof adapter>, itemId: string) {
     <Suspense fallback={null}><Screen params={matched.params} /></Suspense>
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
 }
-const labelsOf = (id: string) => screen.queryAllByTitle(id, { exact: true }).map(node => node.textContent);
+/** Names are plain text now (rule 5: no id in a title); a person without a looked-up name would read «사용자 <id 앞 8자>» or the raw id. */
+const nameNodes = (name: string) => screen.queryAllByText(name, { exact: true });
+const unnamedNodes = (id: string) => [...screen.queryAllByText(/^사용자 /), ...screen.queryAllByText(id, { exact: true })];
 
 it('labels the signed-in user\'s own create, revision, assessment and comment with one name', async () => {
   const a = adapter();
@@ -54,16 +56,15 @@ it('labels the signed-in user\'s own create, revision, assessment and comment wi
   await write(a, 'itemComment', { id, bodyRichContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '합성 댓글' }] }] } });
   mountItem(a, id);
   // Header creator, revision list, and the activity's revision publish, assessment and comment: one person, one name.
-  await waitFor(() => expect(labelsOf('admin').length).toBeGreaterThanOrEqual(5), { timeout: 10_000 });
-  await waitFor(() => expect(new Set(labelsOf('admin'))).toEqual(new Set(['오세진'])));
+  await waitFor(() => expect(nameNodes('오세진').length).toBeGreaterThanOrEqual(5), { timeout: 10_000 });
+  await waitFor(() => expect(unnamedNodes('admin')).toEqual([]));
 }, 30_000);
 
 it('names the seeded creator, publishers and assessors from the one list', async () => {
   mountItem(adapter(), SEEDED_ITEM);
   const names = new Map(logKnowledgePeople.map(person => [person.userId as string, person.displayName as string]));
   await waitFor(() => {
-    const shown = [...document.querySelectorAll<HTMLElement>('[title]')].filter(node => SEEDED.includes(node.title));
-    expect(new Set(shown.map(node => node.title))).toEqual(new Set(SEEDED));
-    for (const node of shown) expect(node.textContent).toBe(names.get(node.title));
+    for (const id of SEEDED) expect(nameNodes(names.get(id)!).length).toBeGreaterThan(0);
+    for (const id of SEEDED) expect(unnamedNodes(id)).toEqual([]);
   }, { timeout: 10_000 });
 }, 30_000);

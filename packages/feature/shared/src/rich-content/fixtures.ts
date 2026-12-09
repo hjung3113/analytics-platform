@@ -225,6 +225,97 @@ export const PLAIN_TEXT_FIXTURES: readonly PlainTextFixture[] = [
     doc: doc({ type: 'paragraph', text: '메모', content: [{ type: 'text', text: '본문' }] } as unknown as TipTapDoc),
     text: '본문',
   },
+  {
+    // Structural blocks other than tables extract like paragraphs: one block per line (pin, unchanged by the table rule).
+    doc: doc(
+      { type: 'blockquote', content: [paragraph('인용 A'), paragraph('인용 B')] },
+      { type: 'horizontalRule' },
+      { type: 'taskList', content: [
+        { type: 'taskItem', attrs: { checked: true }, content: [paragraph('할 일 1')] },
+        { type: 'taskItem', attrs: { checked: false }, content: [paragraph('할 일 2')] },
+      ] },
+      { type: 'tableOfContents' },
+      {
+        type: 'details',
+        attrs: { open: true },
+        content: [
+          { type: 'detailsSummary', content: [{ type: 'text', text: '요약' }] },
+          { type: 'detailsContent', content: [paragraph('내용 A'), paragraph('내용 B')] },
+        ],
+      },
+      paragraph('끝'),
+    ),
+    text: '인용 A\n인용 B\n할 일 1\n할 일 2\n요약\n내용 A\n내용 B\n끝',
+  },
+  {
+    // Edge whitespace: tabs at the ends of plain text are trimmed like any whitespace (pin, unchanged by the table rule).
+    doc: doc(paragraph('\t앞뒤 탭\t')),
+    text: '앞뒤 탭',
+  },
+  {
+    // A table extracts as TSV: a TAB between cells, a NEWLINE between rows (header cells like body cells).
+    doc: doc(
+      paragraph('앞'),
+      {
+        type: 'table',
+        content: [
+          { type: 'tableRow', content: [
+            { type: 'tableHeader', content: [paragraph('장비')] },
+            { type: 'tableHeader', content: [paragraph('상태', [{ type: 'bold' }])] },
+          ] },
+          { type: 'tableRow', content: [
+            { type: 'tableCell', content: [paragraph('EQ-A')] },
+            { type: 'tableCell', content: [paragraph('정상')] },
+          ] },
+        ],
+      },
+      paragraph('뒤'),
+    ),
+    text: '앞\n장비\t상태\nEQ-A\t정상\n뒤',
+  },
+  {
+    // Empty cells keep their TAB, including a leading one at the start of the text, so columns never shift.
+    doc: doc({
+      type: 'table',
+      content: [
+        { type: 'tableRow', content: [
+          { type: 'tableHeader', content: [{ type: 'paragraph' }] },
+          { type: 'tableHeader', content: [paragraph('Q1')] },
+        ] },
+        { type: 'tableRow', content: [
+          { type: 'tableCell', content: [paragraph('a')] },
+          { type: 'tableCell', content: [{ type: 'paragraph' }] },
+        ] },
+      ],
+    }),
+    text: '\tQ1\na\t',
+  },
+  {
+    // A cell stays on one line: paragraphs, hard breaks and TABs inside a cell become single spaces.
+    doc: doc({
+      type: 'table',
+      content: [{ type: 'tableRow', content: [
+        { type: 'tableCell', content: [paragraph('줄1'), paragraph('줄2')] },
+        { type: 'tableCell', content: [{
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'x\ty' }, { type: 'hardBreak' }, { type: 'text', text: 'z' }],
+        }] },
+        { type: 'tableCell', content: [paragraph('  끝  ')] },
+      ] }],
+    }),
+    text: '줄1 줄2\tx y z\t끝',
+  },
+  {
+    // A table whose cells are all empty has no text: its TABs and newlines alone must not read as content.
+    doc: doc({
+      type: 'table',
+      content: [
+        { type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph' }] }, { type: 'tableCell', content: [{ type: 'paragraph' }] }] },
+        { type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph' }] }, { type: 'tableCell', content: [{ type: 'paragraph' }] }] },
+      ],
+    }),
+    text: '',
+  },
 ];
 
 export const invalidDocs: Record<RichContentFixtureSurface, InvalidRichContentFixture[]> = {
@@ -280,7 +371,7 @@ export const invalidDocs: Record<RichContentFixtureSurface, InvalidRichContentFi
       expectedCode: 'rich_content.external_image_forbidden',
     },
     {
-      doc: doc({ type: 'codeBlock', content: [{ type: 'text', text: 'internal stack trace' }] }),
+      doc: doc({ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'internal stack trace' }] }),
       expectedCode: 'rich_content.disallowed_node',
     },
     {
@@ -359,7 +450,39 @@ for (const node of [
   { type: 'tableCell', attrs: { colwidth: [0] } },
   { type: 'tableCell', attrs: { colspan: 21 } },
   { type: 'tableCell', attrs: { colwidth: Array.from({ length: 21 }, () => 120) } },
-  { type: 'codeBlock', attrs: { language: 'unbundled' } },
+  { type: 'codeBlock', attrs: { language: 'x'.repeat(33) } },
   paragraph('색', [{ type: 'highlight', attrs: { color: '#ffffff' } }]),
   paragraph('색', [{ type: 'textStyle', attrs: { color: 'red' } }]),
 ]) invalidDocs['voc-description'].push({ doc: doc(node), expectedCode: 'rich_content.invalid_attr_value' });
+
+// One `document` format (#3764): the structural set on the internal reader surfaces, tables and code blocks on the
+// external ones. The bounded-attribute rules above apply to every surface that carries the node.
+const docTable = {
+  type: 'table',
+  content: [{ type: 'tableRow', content: [
+    { type: 'tableHeader', attrs: { colspan: 1 }, content: [paragraph('장비')] },
+    { type: 'tableHeader', content: [paragraph('상태')] },
+  ] }, { type: 'tableRow', content: [
+    { type: 'tableCell', content: [paragraph('EQ-A')] },
+    { type: 'tableCell', content: [paragraph('정상')] },
+  ] }],
+};
+const docCode = { type: 'codeBlock', attrs: { language: 'kotlin' }, content: [{ type: 'text', text: 'val x = 1' }] };
+const docStructure = [
+  { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '개요' }] },
+  { type: 'blockquote', content: [paragraph('인용')] },
+  { type: 'horizontalRule' }, { type: 'tableOfContents' },
+  { type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: true }, content: [paragraph('확인')] }] },
+  { type: 'details', attrs: { open: false }, content: [{ type: 'detailsSummary', content: [{ type: 'text', text: '요약' }] }, { type: 'detailsContent', content: [paragraph('내용')] }] },
+  docTable, docCode,
+  paragraph('표시', [{ type: 'underline' }, { type: 'strike' }, { type: 'highlight', attrs: { color: 'warning' } }, { type: 'textStyle', attrs: { color: 'info' } }]),
+];
+for (const surface of ['internal-comment', 'comment'] as const) validDocs[surface].push(doc(...docStructure));
+for (const surface of ['public-update', 'reporter-reply'] as const) {
+  validDocs[surface].push(doc(docTable, docCode));
+  invalidDocs[surface].push(
+    { doc: doc({ type: 'tableCell', attrs: { colspan: 21 } }), expectedCode: 'rich_content.invalid_attr_value' },
+    { doc: doc({ type: 'codeBlock', attrs: { language: 'x'.repeat(33) } }), expectedCode: 'rich_content.invalid_attr_value' },
+    { doc: doc({ type: 'heading', attrs: { level: 1 } }), expectedCode: 'rich_content.disallowed_node' },
+  );
+}

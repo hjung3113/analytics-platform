@@ -1,14 +1,17 @@
-// Persistence of `platform.notices`. Every statement is scoped to the session's workspace; the
-// wall-clock `until` goes in and out as `YYYY-MM-DDTHH:mm:ss` (the column is a naive timestamp).
+// Persistence of `platform.notices` and its delete tombstones `platform.notice_deletions`. Every statement is scoped
+// to the session's workspace; the wall-clock `until` goes in and out as `YYYY-MM-DDTHH:mm:ss` (naive timestamp).
 
 import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 
-import { notices } from '../../db/schema/platform.js';
-import type { Tx } from '../../db/tx.js';
+import { noticeDeletions, notices } from '../../db/schema/platform.js';
+import { type RowMove, moveRow, RowMoveError, type RowMoveResult } from '../../lib/tombstone/row-move.js';
+import type { DrizzleTx, Tx } from '../../db/tx.js';
+import { defined } from '../../test-support/defined.js';
 import type { HomeNotice, Notice, NoticeDraft } from './types.js';
 import { versionOf } from './types.js';
 
 type Row = typeof notices.$inferSelect;
+export type Tombstone = typeof noticeDeletions.$inferSelect;
 
 const wire = (until: string) => until.replace(' ', 'T').slice(0, 19);
 
@@ -54,12 +57,36 @@ export async function insertNotice(
   return row as Row;
 }
 
-/** The workspace's row under a row lock, so a concurrent update/delete waits for this transaction. */
+/**
+ * The workspace's row under a row lock, so a concurrent update/delete waits for this transaction. A deleted notice
+ * is not in `notices` any more, so an edit or a delete of it is «not found».
+ */
 export async function lockNotice(tx: Tx, workspaceId: string, id: string): Promise<Row | null> {
   const rows = await tx
     .select()
     .from(notices)
     .where(and(eq(notices.workspaceId, workspaceId), eq(notices.id, id)))
+    .for('update')
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * The workspace's global tombstone under a row lock, for a restore. A stored site-targeted row is hidden from
+ * management because this server knows no authoritative site grants (ADR-0098 §4), so its tombstone is «not found»
+ * here too, before a version or a body can be revealed.
+ */
+export async function lockTombstone(tx: Tx, workspaceId: string, id: string): Promise<Tombstone | null> {
+  const rows = await tx
+    .select()
+    .from(noticeDeletions)
+    .where(
+      and(
+        eq(noticeDeletions.workspaceId, workspaceId),
+        eq(noticeDeletions.id, id),
+        isNull(noticeDeletions.scopeId),
+      ),
+    )
     .for('update')
     .limit(1);
   return rows[0] ?? null;
@@ -74,10 +101,87 @@ export async function updateNotice(tx: Tx, current: Row, draft: NoticeDraft): Pr
   return row as Row;
 }
 
-export async function deleteNotice(tx: Tx, current: Row): Promise<void> {
-  await tx
-    .delete(notices)
-    .where(and(eq(notices.workspaceId, current.workspaceId), eq(notices.id, current.id)));
+/** Tombstone → live: the original creation instant returns with the row. */
+const TO_LIVE: RowMove['columns'] = [
+  [notices.id, noticeDeletions.id],
+  [notices.workspaceId, noticeDeletions.workspaceId],
+  [notices.authorActorId, noticeDeletions.authorActorId],
+  [notices.titleKo, noticeDeletions.titleKo],
+  [notices.titleEn, noticeDeletions.titleEn],
+  [notices.contentKo, noticeDeletions.contentKo],
+  [notices.contentEn, noticeDeletions.contentEn],
+  [notices.scopeId, noticeDeletions.scopeId],
+  [notices.until, noticeDeletions.until],
+  [notices.createdAt, noticeDeletions.createdAt],
+  [notices.revision, noticeDeletions.revision],
+];
+
+/**
+ * A delete (#3764): in this transaction the row moves into the tombstone table with the revision an edit would have
+ * produced, and leaves `notices`. `occupied`: a tombstone with this id already exists (a seeded or imported row);
+ * nothing changed.
+ */
+export async function deleteNotice(
+  tx: DrizzleTx,
+  current: Row,
+  deletedBy: string,
+): Promise<RowMoveResult> {
+  // The tombstone requires deletion metadata with no matching columns on the live row.
+  const { rows: [result] } = await tx.execute(sql`
+    with candidate as (
+      select 1 from platform.notices where id = ${current.id} and workspace_id = ${current.workspaceId}
+    ), occupant as (
+      select 1 from platform.notice_deletions where id = ${current.id}
+    ), moved as (
+      delete from platform.notices where id = ${current.id} and workspace_id = ${current.workspaceId}
+        and not exists (select 1 from occupant)
+      returning *
+    ), ins as (
+      insert into platform.notice_deletions (
+        id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, scope_id, until,
+        created_at, revision, updated_at, deleted_at, deleted_by
+      )
+      select id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, scope_id, until,
+        created_at, revision + 1, now(), now(), ${deletedBy}::uuid
+      from moved returning *
+    )
+    select exists (select 1 from candidate) as source_present,
+      exists (select 1 from occupant) as occupied,
+      (select count(*)::int from moved) as deleted_count,
+      (select count(*)::int from ins) as inserted_count,
+      ins.*
+    from (values (1)) as tally(n) left join ins on true
+  `);
+  const { source_present, occupied, deleted_count, inserted_count, ...row } = defined(result, 'notice delete counts');
+  if (deleted_count !== inserted_count) {
+    throw new RowMoveError('incomplete', `removed ${deleted_count} rows, inserted ${inserted_count}`);
+  }
+  if (inserted_count === 1) return { kind: 'moved', row };
+  if (!source_present) return { kind: 'missing' };
+  if (occupied) return { kind: 'occupied' };
+  throw new RowMoveError('incomplete', 'removed 0 rows, expected 1');
+}
+
+/** Undoes a delete: the row returns to `notices` with the same id and one more revision, and the tombstone is removed. */
+export async function restoreNotice(
+  tx: DrizzleTx,
+  current: Pick<Tombstone, 'workspaceId' | 'id'>,
+): Promise<RowMoveResult> {
+  const moved = await moveRow(tx, {
+    from: noticeDeletions,
+    to: notices,
+    columns: TO_LIVE,
+    key: current.id,
+    where: sql`${eq(noticeDeletions.workspaceId, current.workspaceId)} and ${eq(noticeDeletions.id, current.id)}`,
+  });
+  if (moved.kind !== 'moved') return moved;
+
+  const [updated] = await tx.update(notices)
+    .set({ revision: sql`${notices.revision} + 1` })
+    .where(and(eq(notices.workspaceId, current.workspaceId), eq(notices.id, current.id)))
+    .returning({ revision: notices.revision });
+  if (updated === undefined) throw new RowMoveError('incomplete', 'restored notice revision was not updated');
+  return { kind: 'moved', row: { ...moved.row, revision: updated.revision } };
 }
 
 /**

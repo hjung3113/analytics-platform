@@ -43,6 +43,7 @@ never the filename); if that row cannot be written the download fails. A `knowle
 #3808) follows the same rule with the Item's read right (`platform:view` and the Item detail's visibility rule in the
 Actor's workspace; an archived Item's files stay readable) and the Item id as parent id; linking it is the
 `logKnowledge.itemAttachFiles` action ([log-knowledge.md](log-knowledge.md#item-files-3808-f)). Other kinds write no read audit.
+A `validation_round_log` attachment (a Round's received log archive, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), #3933, **not built**) follows the Round's visibility (`platform:view`, Round in the actor's workspace) and writes one `attachment_read` row before every download, preview or worker read; a `development_project` attachment (project materials) follows the project's visibility and writes none. Both are linked by log-lifecycle actions ([log-lifecycle.md](log-lifecycle.md#received-round-logs-3933)), never by an attachments endpoint.
 A preview of a validation issue's file is the `logLifecycle.issueAttachmentPreview` read
 ([log-lifecycle.md](log-lifecycle.md#file-preview-3807-c1)), not an attachments endpoint; it writes the same row with
 `via: preview` and the requested row window.

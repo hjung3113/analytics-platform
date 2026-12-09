@@ -24,6 +24,8 @@ import {
   listGlobalNotices,
   listHomeNotices,
   lockNotice,
+  lockTombstone,
+  restoreNotice,
   toNotice,
   updateNotice,
 } from './notice-store.js';
@@ -125,7 +127,7 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
       });
     }
     const { input } = judged;
-    const operation = input.kind === 'delete' ? 'notice.delete' : 'notice.save';
+    const operation = input.kind === 'create' || input.kind === 'update' ? 'notice.save' : `notice.${input.kind}`;
     const requestHash = hashRequestBody({
       operation,
       workspaceId: actor.workspace_id,
@@ -157,7 +159,11 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
       // Ids and revisions only; the notice title/body never enter an audit row. A throw here rolls
       // back the mutation (same transaction).
       const auditNotice = (
-        eventType: 'platform_notice_created' | 'platform_notice_updated' | 'platform_notice_deleted',
+        eventType:
+          | 'platform_notice_created'
+          | 'platform_notice_updated'
+          | 'platform_notice_deleted'
+          | 'platform_notice_restored',
         noticeId: string,
         revisions: { revision_before?: number; revision_after?: number },
       ) =>
@@ -178,9 +184,12 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
           await auditNotice('platform_notice_created', notice.id, { revision_after: row.revision });
           return answer<Notice>(correlationId, 'ok', { data: notice, version: notice.version });
         }
-        // A non-UUID id can never name a row; never let it reach a uuid cast.
+        // A non-UUID id can never name a row; never let it reach a uuid cast. Restore reads the tombstone (global
+        // notices only); its absence and a stale version are judged after the lock, permission first.
         const current = isUuid(input.id)
-          ? await lockNotice(tx, actor.workspace_id, input.id)
+          ? input.kind === 'restore'
+            ? await lockTombstone(tx, actor.workspace_id, input.id)
+            : await lockNotice(tx, actor.workspace_id, input.id)
           : null;
         // The row lock may have queued behind another writer; judge again before revealing anything.
         if (!(await stillHoldsConsole(tx))) return refused();
@@ -190,13 +199,35 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
           return answer(correlationId, 'conflict', { version: currentVersion });
         }
         if (input.kind === 'delete') {
-          await deleteNotice(tx, current);
+          // The revision rises like an edit's, so the answer carries the version to restore under.
+          const deleted = await deleteNotice(tx, current, actor.actor_id);
+          // A tombstone already holds this id (a seeded or imported row): nothing moved. A conflict carries no data and
+          // is never recorded.
+          if (deleted.kind === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
+          if (deleted.kind === 'missing') return answer(correlationId, 'not_found');
           await auditNotice('platform_notice_deleted', current.id, {
             revision_before: current.revision,
           });
           return answer<{ id: string }>(correlationId, 'ok', {
             data: { id: current.id },
-            version: currentVersion,
+            version: versionOf(deleted.row.revision as number),
+          });
+        }
+        if (input.kind === 'restore') {
+          const restored = await restoreNotice(tx, current);
+          // A live row already holds this id: nothing moved, the tombstone stays.
+          if (restored.kind === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
+          if (restored.kind === 'missing') return answer(correlationId, 'not_found');
+          const revision = restored.row.revision as number;
+          await auditNotice('platform_notice_restored', current.id, {
+            revision_before: current.revision,
+            revision_after: revision,
+          });
+          // Ids and revision only, like delete: the receipt holds no notice body, so a replay after a later write
+          // (another delete) answers this without naming what the row holds now.
+          return answer<{ id: string }>(correlationId, 'ok', {
+            data: { id: current.id },
+            version: versionOf(revision),
           });
         }
         const updated = await updateNotice(tx, current, input.draft);

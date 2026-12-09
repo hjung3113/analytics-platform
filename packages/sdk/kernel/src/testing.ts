@@ -103,6 +103,7 @@ export function testAdapter(over: Partial<PlatformAdapter> = {}): PlatformAdapte
     listNotices: async () => refused,
     saveNotice: async () => refusedAction,
     deleteNotice: async () => refusedAction,
+    restoreNotice: async () => refusedAction,
     subscribe: () => () => {},
     ...over,
   };

@@ -377,6 +377,7 @@ const IMPLEMENTED: readonly PortMethod[] = [
   'listNotices',
   'saveNotice',
   'deleteNotice',
+  'restoreNotice',
   'uploadFile',
   'fileDownloadHref',
 ];
@@ -845,6 +846,8 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
         ['platform.usage_events', 'actor_id'],
         ['platform.client_errors', 'actor_id'],
         ['platform.preferences', 'actor_id'],
+        ['platform.notice_deletions', 'author_actor_id'],
+        ['platform.notice_deletions', 'deleted_by'],
         ['platform.notices', 'author_actor_id'],
         // Uploads of the generic file port (#1741): the uploader FK has no cascade.
         ['voc.voc_attachments', 'uploaded_by_actor_id'],

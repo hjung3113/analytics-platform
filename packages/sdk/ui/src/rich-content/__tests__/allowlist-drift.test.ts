@@ -57,28 +57,56 @@ const EXPECTED = {
       "bold",
       "italic",
       "link",
-      "attachmentRef"
+      "attachmentRef",
+      "codeBlock",
+      "table"
     ],
     "public-update": [
       "bold",
       "italic",
-      "list"
+      "list",
+      "codeBlock",
+      "table"
     ],
     "internal-comment": [
       "bold",
       "italic",
+      "underline",
       "code",
       "list",
       "link",
       "mention",
-      "attachmentRef"
+      "attachmentRef",
+      "heading",
+      "strike",
+      "highlight",
+      "color",
+      "blockquote",
+      "horizontalRule",
+      "codeBlock",
+      "taskList",
+      "table",
+      "details",
+      "tableOfContents"
     ],
     "comment": [
       "bold",
       "italic",
+      "underline",
       "code",
       "list",
-      "link"
+      "link",
+      "heading",
+      "strike",
+      "highlight",
+      "color",
+      "blockquote",
+      "horizontalRule",
+      "codeBlock",
+      "taskList",
+      "table",
+      "details",
+      "tableOfContents"
     ]
   },
   "allowlists": {
@@ -152,16 +180,8 @@ const EXPECTED = {
         },
         "codeBlock": {
           "language": {
-            "kind": "enum",
-            "values": [
-              "javascript",
-              "typescript",
-              "json",
-              "sql",
-              "python",
-              "bash",
-              "java"
-            ],
+            "kind": "string",
+            "maxLen": 32,
             "nullable": true,
             "required": false
           }
@@ -272,10 +292,15 @@ const EXPECTED = {
     "public-update": {
       "nodes": [
         "bulletList",
+        "codeBlock",
         "doc",
         "listItem",
         "orderedList",
         "paragraph",
+        "table",
+        "tableCell",
+        "tableHeader",
+        "tableRow",
         "text"
       ],
       "leafNodes": [],
@@ -283,7 +308,58 @@ const EXPECTED = {
         "bold",
         "italic"
       ],
-      "nodeAttrs": {},
+      "nodeAttrs": {
+        "codeBlock": {
+          "language": {
+            "kind": "string",
+            "maxLen": 32,
+            "nullable": true,
+            "required": false
+          }
+        },
+        "tableCell": {
+          "colspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "rowspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "colwidth": {
+            "kind": "intArray",
+            "min": 25,
+            "max": 4096,
+            "maxLen": 20,
+            "required": false
+          }
+        },
+        "tableHeader": {
+          "colspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "rowspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "colwidth": {
+            "kind": "intArray",
+            "min": 25,
+            "max": 4096,
+            "maxLen": 20,
+            "required": false
+          }
+        }
+      },
       "markAttrs": {},
       "allowedLinkSchemes": [],
       "maxTextBytes": 51200,
@@ -295,10 +371,15 @@ const EXPECTED = {
       "nodes": [
         "attachmentRef",
         "bulletList",
+        "codeBlock",
         "doc",
         "listItem",
         "orderedList",
         "paragraph",
+        "table",
+        "tableCell",
+        "tableHeader",
+        "tableRow",
         "text"
       ],
       "leafNodes": [
@@ -314,6 +395,56 @@ const EXPECTED = {
           "id": {
             "kind": "uuid",
             "required": true
+          }
+        },
+        "codeBlock": {
+          "language": {
+            "kind": "string",
+            "maxLen": 32,
+            "nullable": true,
+            "required": false
+          }
+        },
+        "tableCell": {
+          "colspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "rowspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "colwidth": {
+            "kind": "intArray",
+            "min": 25,
+            "max": 4096,
+            "maxLen": 20,
+            "required": false
+          }
+        },
+        "tableHeader": {
+          "colspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "rowspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "colwidth": {
+            "kind": "intArray",
+            "min": 25,
+            "max": 4096,
+            "maxLen": 20,
+            "required": false
           }
         }
       },
@@ -342,24 +473,43 @@ const EXPECTED = {
     "internal-comment": {
       "nodes": [
         "attachmentRef",
+        "blockquote",
         "bulletList",
         "codeBlock",
+        "details",
+        "detailsContent",
+        "detailsSummary",
         "doc",
+        "heading",
+        "horizontalRule",
         "listItem",
         "mention",
         "orderedList",
         "paragraph",
+        "table",
+        "tableCell",
+        "tableHeader",
+        "tableOfContents",
+        "tableRow",
+        "taskItem",
+        "taskList",
         "text"
       ],
       "leafNodes": [
         "attachmentRef",
-        "mention"
+        "horizontalRule",
+        "mention",
+        "tableOfContents"
       ],
       "marks": [
         "bold",
         "code",
+        "highlight",
         "italic",
-        "link"
+        "link",
+        "strike",
+        "textStyle",
+        "underline"
       ],
       "nodeAttrs": {
         "attachmentRef": {
@@ -381,53 +531,66 @@ const EXPECTED = {
             "nullable": true,
             "required": false
           }
-        }
-      },
-      "markAttrs": {
-        "link": {
-          "href": {
-            "kind": "url",
-            "schemes": [
-              "http:",
-              "https:"
-            ],
-            "maxLen": 2048,
-            "required": true
+        },
+        "heading": {
+          "level": {
+            "kind": "int",
+            "min": 1,
+            "max": 3,
+            "required": false
           }
-        }
-      },
-      "allowedLinkSchemes": [
-        "http:",
-        "https:"
-      ],
-      "maxTextBytes": 51200,
-      "maxDepth": 32,
-      "maxNodes": 5000,
-      "maxMarks": 1000
-    },
-    "comment": {
-      "nodes": [
-        "bulletList",
-        "codeBlock",
-        "doc",
-        "listItem",
-        "orderedList",
-        "paragraph",
-        "text"
-      ],
-      "leafNodes": [],
-      "marks": [
-        "bold",
-        "code",
-        "italic",
-        "link"
-      ],
-      "nodeAttrs": {
-        "codeBlock": {
-          "language": {
-            "kind": "string",
-            "maxLen": 32,
-            "nullable": true,
+        },
+        "taskItem": {
+          "checked": {
+            "kind": "boolean",
+            "required": false
+          }
+        },
+        "details": {
+          "open": {
+            "kind": "boolean",
+            "required": false
+          }
+        },
+        "tableCell": {
+          "colspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "rowspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "colwidth": {
+            "kind": "intArray",
+            "min": 25,
+            "max": 4096,
+            "maxLen": 20,
+            "required": false
+          }
+        },
+        "tableHeader": {
+          "colspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "rowspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "colwidth": {
+            "kind": "intArray",
+            "min": 25,
+            "max": 4096,
+            "maxLen": 20,
             "required": false
           }
         }
@@ -442,6 +605,189 @@ const EXPECTED = {
             ],
             "maxLen": 2048,
             "required": true
+          }
+        },
+        "highlight": {
+          "color": {
+            "kind": "enum",
+            "values": [
+              "default",
+              "info",
+              "success",
+              "warning",
+              "danger"
+            ],
+            "required": false
+          }
+        },
+        "textStyle": {
+          "color": {
+            "kind": "enum",
+            "values": [
+              "default",
+              "info",
+              "success",
+              "warning",
+              "danger"
+            ],
+            "required": false
+          }
+        }
+      },
+      "allowedLinkSchemes": [
+        "http:",
+        "https:"
+      ],
+      "maxTextBytes": 51200,
+      "maxDepth": 32,
+      "maxNodes": 5000,
+      "maxMarks": 1000
+    },
+    "comment": {
+      "nodes": [
+        "blockquote",
+        "bulletList",
+        "codeBlock",
+        "details",
+        "detailsContent",
+        "detailsSummary",
+        "doc",
+        "heading",
+        "horizontalRule",
+        "listItem",
+        "orderedList",
+        "paragraph",
+        "table",
+        "tableCell",
+        "tableHeader",
+        "tableOfContents",
+        "tableRow",
+        "taskItem",
+        "taskList",
+        "text"
+      ],
+      "leafNodes": [
+        "horizontalRule",
+        "tableOfContents"
+      ],
+      "marks": [
+        "bold",
+        "code",
+        "highlight",
+        "italic",
+        "link",
+        "strike",
+        "textStyle",
+        "underline"
+      ],
+      "nodeAttrs": {
+        "codeBlock": {
+          "language": {
+            "kind": "string",
+            "maxLen": 32,
+            "nullable": true,
+            "required": false
+          }
+        },
+        "heading": {
+          "level": {
+            "kind": "int",
+            "min": 1,
+            "max": 3,
+            "required": false
+          }
+        },
+        "taskItem": {
+          "checked": {
+            "kind": "boolean",
+            "required": false
+          }
+        },
+        "details": {
+          "open": {
+            "kind": "boolean",
+            "required": false
+          }
+        },
+        "tableCell": {
+          "colspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "rowspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "colwidth": {
+            "kind": "intArray",
+            "min": 25,
+            "max": 4096,
+            "maxLen": 20,
+            "required": false
+          }
+        },
+        "tableHeader": {
+          "colspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "rowspan": {
+            "kind": "int",
+            "min": 1,
+            "max": 20,
+            "required": false
+          },
+          "colwidth": {
+            "kind": "intArray",
+            "min": 25,
+            "max": 4096,
+            "maxLen": 20,
+            "required": false
+          }
+        }
+      },
+      "markAttrs": {
+        "link": {
+          "href": {
+            "kind": "url",
+            "schemes": [
+              "http:",
+              "https:"
+            ],
+            "maxLen": 2048,
+            "required": true
+          }
+        },
+        "highlight": {
+          "color": {
+            "kind": "enum",
+            "values": [
+              "default",
+              "info",
+              "success",
+              "warning",
+              "danger"
+            ],
+            "required": false
+          }
+        },
+        "textStyle": {
+          "color": {
+            "kind": "enum",
+            "values": [
+              "default",
+              "info",
+              "success",
+              "warning",
+              "danger"
+            ],
+            "required": false
           }
         }
       },

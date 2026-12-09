@@ -22,7 +22,7 @@
 - 공식 신청은 대기 제안(pending proposal)이다. 일반 열람자에게는 마지막 승인본이 계속 보이고, 대기 제안은 신청자와 승인 권한자에게만 보인다. 승인하면 제안이 승인본이 된다. 거절하면 사유와 함께 남고 재신청할 수 있다.
 - **회수**: 소유자 비공개로 돌아가고 승인본 내용은 유지되며 대기 제안은 지운다(`approved → none`, 공개 대상 `private`). 공식 회수 뒤 임의 재등록은 없다.
 - **개인 기본**은 사용자·메뉴별 설정이다. 접근을 잃은 기본(공유 해제·회수·그룹 이탈)은 다른 사람에게 복원하거나 노출하지 않고 읽을 때 해제 또는 거부한다.
-- 사람 조회는 같은 workspace의 활성 구성원이고 `affiliation`은 빈 문자열이다(원천 없음). 정확한 불투명 id 조회로만 표시 이름을 얻는다. 검색 결과는 표시용이며 권한이 아니다. 새 구성원·소속을 만들어 내지 않는다.
+- 사람 조회는 같은 workspace의 내부 구성원으로 한정하고, 소속(`affiliation`)은 로그인에서 갱신되는 `core.actors.department`에서 읽는다(값 없으면 빈 문자열). 정확한 불투명 id 조회로만 표시 이름을 얻는다. 검색 결과는 표시용이며 권한이 아니다. 새 구성원·소속을 만들어 내지 않는다.
 
 ### 3. 전송: 명령 하나, 엄격한 판별 합집합
 
@@ -56,7 +56,7 @@
 - **직렬화**: 모든 변경은 workspace 단위 advisory lock 아래 한 트랜잭션에서 ACL·`expectedVersion` 비교와 쓰기·감사를 한다. 실패·충돌·변화 없는 호출(같은 내용 update, 같은 공개 대상, 실효 변화 없는 그룹 수정)은 행과 감사를 바꾸지 않는다(버전도 오르지 않는다). 읽기는 repeatable read 스냅샷 하나다.
 - **접근**: 소유자 ∪ 사람 지정 ∪ 공유 그룹의 멤버·관리자 ∪ 공식 ∪ (승인 권한자의 대기 신청). 읽을 때마다 다시 판정하며 기본(default)도 같다 — 접근을 잃은 기본은 `getDefaultId`가 `null`이고, 회수·공개 대상 변경은 해당 사용자의 기본 행을 지운다. `get`은 존재하나 접근 밖이면 `{id, denied, reason}`, 없거나 UUID가 아니거나 다른 workspace면 `null`이다. `list`는 접근 가능한 항목만 낸다(목록에 denied 항목을 만들지 않는다 — 메뉴·Scope 거부가 서버 몫이 아니기 때문). 소유자·공유 그룹 관리자·Workspace 관리자(`console:access`)는 `visibility.userIds/groupIds` 전체를 보고, 그 밖의 열람자는 공간 승인 권한이 있더라도 본인 몫만 본다.
 - **승인**: 공간별 권한과 자기 신청 제한은 [커널 계약 §21.4](../contract/kernel.md#214-서버-몫-정책-decided-adr-0099)를 따른다. 첫 신청은 뷰 행의 `approval`, 승인된 공식 사본의 편집은 `pending`에 두고 일반 열람자는 승인본을 본다. 회수는 비공개·`approval none`·메모·`pending` 삭제·소유 유지·승인본 유지.
-- **사람**: `core.actors`에는 비활성 열이 없다. 같은 workspace의 `actor_type = 'internal_member'` 행이 현재 디렉터리 구성원이다(system·다른 workspace 제외). 활성 로그인 세션을 활성으로 보지 않는다. 소속은 `''`. 검색은 표시 이름 부분 일치(최대 20건)에 더해 질의가 정확한 id이면 그 한 명을 상한과 무관하게 맨 앞에 둔다. 정확 조회(`POST /people/lookup`)는 UUID 아닌 불투명 문자열·미지의 id를 조용히 뺀다.
+- **사람**: `core.actors`에는 비활성 열이 없다. 같은 workspace의 `actor_type = 'internal_member'` 행이 현재 디렉터리 구성원이다(system·다른 workspace 제외). 활성 로그인 세션을 활성으로 보지 않는다. 사람 검색·정확 조회와 그룹 멤버 응답의 소속은 로그인에서 갱신되는 `core.actors.department`의 앞뒤 공백을 제거한 값이다. 값이 없거나 공백뿐이면 빈 문자열을 반환한다. 검색은 표시 이름 부분 일치(최대 20건)에 더해 질의가 정확한 id이면 그 한 명을 상한과 무관하게 맨 앞에 둔다. 정확 조회(`POST /people/lookup`)는 UUID 아닌 불투명 문자열·미지의 id를 조용히 뺀다.
 - **불투명 입력**: UUID가 아닌 id는 DB에 캐스트하지 않는다(`get`은 `null`, 변경은 `invalid`/`forbidden`). 공유·그룹 대상으로 알 수 없는·다른 workspace·UUID 아닌 값은 존재 여부를 알리지 않고 `invalid`(`unknown person`/`unknown group`), 볼 수 없는 그룹도 같다. NUL·짝 없는 서로게이트는 `invalid`(`detail: 'unicode'`)이고 읽기 질의는 빈 결과다. 이 문자열 판정은 `@ap/contracts`의 `isWellFormedText` 하나이고, 초안·수정의 모든 문자열 값과 키(panels·tables 포함, 배열은 JSON처럼 위치로)에 대해 HTTP 어댑터 가드(저장·수정·가져오기 명령)·`validateSavedView`(mock 저장·수정)·브라우저 가져오기(행마다, 이어 가져오기 포함)가 같이 쓴다. mock 저장소는 이 규칙 전에 저장된 행을 계속 읽고 보존한다. 서버는 실행 중 SDK를 가져오지 않으므로 자기 사본(`safe.ts`)을 두고 `text-drift.test.ts`가 같은 답인지 고정한다(#2991). 상한: 대상 200, 그룹 멤버 500, 이름 100자, 메모 2000자, 검색 20건.
 - **그룹**: 만든 사람이 그룹 관리자다. 그룹 관리자와 Workspace 관리자(`console:access`)가 멤버를 고친다. 마지막 관리자는 제거할 수 없다(`last-manager`). 멤버 상한 500과 변화 없음 판정은 제거 뒤 추가를 적용한 최종 집합 기준이다. Workspace 관리자 권한(`console:access`)은 workspace 잠금 뒤 같은 트랜잭션에서 다시 판정한다. 그룹 삭제는 포트에 없다.
 - **이전**: 행마다 savepoint로 서버 id를 발급해 `(workspace, actor, importToken, legacyKey)` 매핑(내용 해시 포함)을 남긴다. 같은 재시도는 `already_imported`(삭제 뒤에도 같은 id, 부활 없음), 같은 토큰·행 키에 다른 내용은 `rejected invalid import-token-reuse`, `importToken`의 NUL·짝 없는 서로게이트는 SQL 전에 요청 전체 `invalid unicode`, `legacyKey`나 초안의 같은 값은 그 행만 `rejected invalid unicode`(거부된 행은 매핑을 남기지 않아 고쳐 다시 보낼 수 있다). 기본은 커밋된 본인 소유 행에만, 이미 쓸 수 있는 서버 기본이 없을 때만 매핑하고 응답에는 실제로 적용된(또는 이미 같은) 기본만 담는다. 와이어 스키마가 구조 오류(미지의 키, 중복 `legacyKey`)를 요청 전체 HTTP 422로 거부하므로 행 단위 `invalid`는 서버 판정(유니코드·토큰 재사용)만이다.
@@ -69,7 +69,7 @@
 - **받아들인 한계**: 저장·그룹 만들기는 멱등 키가 없다. 타임아웃·응답 유실이면 효과를 알 수 없어 `unavailable`이고 자동 재전송은 없으며, 사용자가 다시 시도하면 중복될 수 있다.
 - **브라우저 이전**: 앱(`apps/platform-web/src/real/local-import.ts`)이 옛 버킷 키 `platform:saved-views:v1:[1,actorId,menuId]`와 기본 키를 직접 읽는다(시드·mock 저장소 미사용). 키 튜플에서 소유자·메뉴를 얻어 행의 `ownerId`·kind 파생 메뉴·id `owner|menu|seq`(대기 제안 포함)를 대조하고, 대기 제안이 있으면 그 내용을 비공개 초안으로 투영한다. `legacyKey`는 행 id(200자 이하)다. 매니페스트(`platform:saved-view-import:v1:[1,actorId]`: 토큰·전송 행·기본·행별 영수증)를 `platform:saved-views:v1` Web Lock 아래에서 읽고 쓰며, 토큰이 저장되지 않으면 보내지 않는다. 본문은 200행·262,144바이트·깊이 32로 정해진 순서에 따라 나눠 보낸다(혼자서도 안 들어가는 행은 보내지 않고 영수증에 거부로 남긴다) 서버가 거부할 행(문자열·모양)은 새로 읽을 때 빼고, 이어 가져올 때는 보내기 전에 그 행만 거부 영수증으로 매니페스트에 먼저 쓴다(#2991). 보낸 행의 영수증은 서버의 행별 결과가 만든다(위의 보내지 않은 행의 거부 영수증은 브라우저가 쓴다): `imported`·`already_imported`만 ack, 행 `invalid`와 본문 422는 이 매니페스트에서 다시 보내지 않는 거부, 네트워크·`unavailable`·`forbidden`은 대기다. 보낸 `legacyKey`마다 답이 정확히 하나가 아니면 아무것도 ack하지 않는다. 세션 행위자가 바뀌면 이후 전송을 멈춘다.
 - **실행 시점**: 실어댑터 조립마다 한 번(Ready·메뉴·Scope 세대마다 아님). 목록·기본 읽기는 그 한 번(30초 상한)을 기다리고, 실패해도 서버 저장소는 그대로 쓸 수 있으며 브라우저 로컬 ACL로 돌아가지 않는다.
-- **사람 이름**: 셸 `SavedViewControl`이 보이는(권한 밖이 아닌) 항목의 소유자·사람 공유 대상·신청자 id를 `adapter.lookupPeople`로 정확 조회한다(청크 200). 이름 순서는 본인 → `lookupPeople` → 그룹 멤버 → 불투명 id이고, 조회 실패는 조용히 넘어가며 소속은 비어 있다.
+- **사람 이름**: 셸 `SavedViewControl`이 보이는(권한 밖이 아닌) 항목의 소유자·사람 공유 대상·신청자 id를 `adapter.lookupPeople`로 정확 조회한다(청크 200). 이름 순서는 본인 → `lookupPeople` → 그룹 멤버 → 불투명 id이고, 조회 실패는 조용히 넘어간다.
 
 ## 결과
 

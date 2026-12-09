@@ -127,8 +127,10 @@ async function stageAttachmentSamples(
 ) {
   return asRole('admin', async () => {
     const uploads = await Promise.all(Array.from({ length: filesPerAction * 2 + 1 }, async (_, n) => {
+      const rawLog = parentKey === 'id' && n === 0;
       const upload = await adapter.uploadFile!({
-        file: new Blob([`run,step\n${n},PM\n`]), name: `conformance-${n}.csv`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
+        file: new Blob([rawLog ? 'Time\tEquipment\tEvent\tValue\n2026-12-04 09:00:01\tEQ-A01\tSTEP_OUT\t2\n' : `run,step\n${n},PM\n`]),
+        name: `conformance-${n}.${rawLog ? 'txt' : 'csv'}`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
       });
       if (upload.outcome !== 'ok' || !upload.data) throw new Error(`Could not stage upload for ${action}: ${upload.outcome}`);
       return upload.data.id;
@@ -155,6 +157,38 @@ setConformanceItemFilesToDelete(itemFiles.deletes.map(({ parentId: id, attachmen
 setConformanceIssueFilesToDelete(issueFiles.deletes.map(({ parentId: issueId, attachmentId }) => ({ issueId, attachmentId })));
 PARAMS['logKnowledge.itemAttachmentPreview'] = { itemId: itemFiles.preview.parentId, attachmentId: itemFiles.preview.attachmentId, from: 1, limit: 10 };
 PARAMS['logLifecycle.issueAttachmentPreview'] = { issueId: issueFiles.preview.parentId, attachmentId: issueFiles.preview.attachmentId, from: 1, limit: 10 };
+it('opens the linked raw .txt log as TSV columns', async () => {
+  const endpoint = 'logKnowledge.itemAttachmentPreview';
+  const response = await asRole('admin', () => adapter.menuQuery({ endpoint, context: {}, params: PARAMS[endpoint] }));
+  expect(response).toMatchObject({
+    outcome: 'ok',
+    data: { delimiter: 'tab', rows: expect.arrayContaining([{ row: 1, cells: ['Time', 'Equipment', 'Event', 'Value'] }]) },
+  });
+});
+it('returns one exact row per limited raw log window and advances past it', async () => {
+  const endpoint = 'logKnowledge.itemAttachmentPreview';
+  const params = { ...PARAMS[endpoint], from: 1, limit: 1 };
+  await asRole('admin', async () => {
+    const read = (from: number) => adapter.menuQuery({ endpoint, context: {}, params: { ...params, from } });
+    const first = await read(1);
+    expect(first).toMatchObject({
+      outcome: 'ok',
+      data: { delimiter: 'tab', rows: [{ row: 1, cells: ['Time', 'Equipment', 'Event', 'Value'] }], nextFrom: 2 },
+    });
+    if (first.outcome !== 'ok') throw new Error('Expected a preview window');
+    const { rows, nextFrom } = first.data as { rows: { row: number }[]; nextFrom: number };
+    expect(nextFrom).toBeGreaterThan(rows.at(-1)!.row);
+    expect(await read(nextFrom)).toMatchObject({
+      outcome: 'ok',
+      data: {
+        delimiter: 'tab',
+        rows: [{ row: 2, cells: ['2026-12-04 09:00:01', 'EQ-A01', 'STEP_OUT', '2'] }],
+        nextFrom: 3,
+      },
+    });
+  });
+});
+
 const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => ({
   spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id], context: sampleContext(spec.id),
 }));

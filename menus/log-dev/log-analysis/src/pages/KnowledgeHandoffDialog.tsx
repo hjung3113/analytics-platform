@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { OutcomeView } from '@ap/components';
 import type { ActionResult } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuAction, useMessages } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DirtyConfirmation, FieldLabel, Input, Label, RadioGroup, RadioGroupItem, Skeleton, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from '@ap/ui';
@@ -74,7 +75,11 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
     const invalid = formRef.current?.querySelector<HTMLElement>('button[aria-invalid="true"], input[aria-invalid="true"], textarea[aria-invalid="true"]');
     (invalid ?? alertRef.current ?? conflictRef.current)?.focus();
   }, [errorRefs, pending, fieldErrors, conflict]);
-  const data = check.response?.outcome === 'ok' ? check.response.data : null;
+  const checkAnswer = check.cancelled ? null : check.response;
+  const checkNotice = checkAnswer && checkAnswer.outcome !== 'ok';
+  const draftAnswer = drafts.cancelled ? null : drafts.response;
+  const draftNotice = draftAnswer && draftAnswer.outcome !== 'ok';
+  const data = checkAnswer?.outcome === 'ok' ? checkAnswer.data : null;
   const rows = drafts.response?.outcome === 'ok' ? drafts.response.data?.rows ?? [] : [];
   const selected = rows.find(row => row.draftId === draftId);
   const statuses = new Map(data?.refs.map(ref => [`${ref.fileRef}:${ref.line}`, ref.status]));
@@ -85,8 +90,12 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const total = eligible.length + (mode === 'append' ? selected?.evidenceCount ?? 0 : 0);
   const certainCount = Math.max(eligible.length, mode === 'append' ? selected?.evidenceCount ?? 0 : 0);
   const required = form.title.trim() && form.observation.trim() && (form.ownerKind === 'model' ? form.modelId : form.softwareId);
-  const sourceError: MessageRef | null = data?.state === 'source_forbidden' ? msg('knowledgeSourceForbidden') : !check.loading && (!data || data.state !== 'ok') ? msg('knowledgeSourceUnavailable') : null;
+  const sourceUnavailable = !check.loading && !checkNotice && data?.state !== 'ok';
+  let sourceError = sourceUnavailable ? msg('knowledgeSourceUnavailable') : null;
+  if (data?.state === 'source_forbidden') sourceError = msg('knowledgeSourceForbidden');
   const reason: MessageRef | null = check.loading ? msg('knowledgeChecking') : sourceError ?? (eligible.length === 0 ? msg('knowledgeNoEligible') : certainCount > 20 ? msg('knowledgeTooManyCount', { count: certainCount }) : mode === 'create' && !required ? msg('knowledgeCreateRequired') : mode === 'append' && !selected ? msg('knowledgeAppendRequired') : null);
+  const reasonDescription = reason && !sourceError ? `${uid}-reason` : undefined;
+  const submitDescription = checkNotice ? `${uid}-check-outcome` : reasonDescription;
   const close = () => { if (pending) return; if (dirty) setAsking(true); else onClose(); };
   function edit(patch: Partial<typeof form>) { setForm(previous => ({ ...previous, ...patch })); setDirty(true); setErrorRefs([]); setFieldErrors({}); }
   function settle(r: Answer, submittedMode: 'create' | 'append') {
@@ -116,7 +125,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
     setErrorRefs(r.outcome === 'conflict' ? [msg('investigationChangedReopen')] : r.outcome === 'forbidden' ? [msg('handoffErrForbidden')] : guidance.length ? guidance.map(field => field.message) : [msg('knowledgeCorrectInput')]);
   }
   function confirm() {
-    if (pending || (!again && (reason || conflict))) return;
+    if (pending || (!again && (checkNotice || reason || conflict))) return;
     setBusy(true); setErrorRefs([]); setFieldErrors({});
     const work = again ? again() : send.run({ id: investigation.id, refs: eligible.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256 })), target: mode === 'create'
       ? { kind: 'knowledgeDraft', mode: 'create', owner: form.ownerKind === 'model' ? { modelId: form.modelId } : { softwareId: form.softwareId }, title: form.title.trim(), observation: form.observation.trim() }
@@ -128,7 +137,10 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
     <form ref={formRef} className="contents" onSubmit={event => { event.preventDefault(); confirm(); }}>
     <div className="-m-1 grid min-h-0 gap-4 overflow-y-auto p-1">
       <section className="grid gap-2 text-xs" aria-label={t('knowledgePrecheckAria')}>
-        {check.loading ? <div aria-label={t('knowledgeCheckingAria')} aria-busy="true"><Skeleton className="h-4" /></div> : sourceError ? <p role="alert" className="text-text-danger-label">{t(sourceError.key, sourceError.params)}</p> : <>
+        {check.loading && <div aria-label={t('knowledgeCheckingAria')} aria-busy="true"><Skeleton className="h-4" /></div>}
+        {checkNotice && <div id={`${uid}-check-outcome`}><OutcomeView compact response={checkAnswer} onRetry={check.retry}>{() => null}</OutcomeView></div>}
+        {sourceError && <p role="alert" className="text-text-danger-label">{t(sourceError.key, sourceError.params)}</p>}
+        {!check.loading && !checkNotice && !sourceError && <>
           <p className="font-semibold">{t('knowledgeCheckCounts', { eligible: eligible.length, excluded, mismatched })}</p>
           <p className="text-text-secondary">{t('knowledgeMismatchNote')}</p>
           <details><summary className="cursor-pointer">{t(investigation.evidence.length === 1 ? 'knowledgeCheckDetailsOne' : 'knowledgeCheckDetails', { count: investigation.evidence.length })}</summary><ul className="mt-2 grid gap-2" aria-label={t('knowledgeCheckListAria')}>{investigation.evidence.map(({ ref }) => {
@@ -136,7 +148,6 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
             return <li key={`${ref.fileRef}:${ref.line}`} className="grid gap-1 border-b border-border-subtle pb-2"><div className="flex flex-wrap items-center gap-2"><span className="t-mono">{ref.fileRef}:{ref.line}</span><StatusBadge tone={status === 'unresolved' ? 'danger' : status === 'hash_mismatch' ? 'warning' : 'neutral'}>{t(status === 'unresolved' ? 'knowledgeStatusUnresolved' : status === 'hash_mismatch' ? 'knowledgeStatusMismatch' : 'knowledgeStatusOk')}</StatusBadge></div><p className="break-all t-mono">SHA-256 {ref.fileSha256}</p><p>{status === 'unresolved' ? t('knowledgeUnresolvedDetail') : status === 'hash_mismatch' ? t('knowledgeMismatchPreview', { note: ref.note ?? '' }) : ref.note ?? ''}</p></li>;
           })}</ul></details>
         </>}
-        {check.failed && <div><Button type="button" variant="secondary" size="sm" onClick={check.retry}>{t('recheckButton')}</Button></div>}
       </section>
       <Tabs value={mode} onValueChange={next => { if (!locked) { setMode(next === 'append' ? 'append' : 'create'); setErrorRefs([]); setFieldErrors({}); } }}>
         <TabsList aria-label={t('knowledgeTargetTabsAria')}><TabsTrigger value="create" disabled={locked}>{t('knowledgeTabCreate')}</TabsTrigger><TabsTrigger value="append" disabled={locked}>{t('knowledgeTabAppend')}</TabsTrigger></TabsList>
@@ -147,23 +158,23 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
           <p className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">{t('knowledgeTypeLabel')} <StatusBadge tone="neutral">{t('knowledgeTypeNeedsCheck')}</StatusBadge><span>{t('knowledgeVisibilityNote')}</span></p>
         </div></TabsContent>
         <TabsContent value="append"><section className="grid gap-3 text-sm" aria-label={t('knowledgeMyDraftsAria')}>
-          <p className="text-xs text-text-secondary">{t(rows.length === 1 ? 'knowledgeMyDraftsSummaryOne' : 'knowledgeMyDraftsSummary', { count: rows.length })}</p>
+          {(!draftNotice || draftAnswer.outcome === 'empty') && <p className="text-xs text-text-secondary">{t(rows.length === 1 ? 'knowledgeMyDraftsSummaryOne' : 'knowledgeMyDraftsSummary', { count: rows.length })}</p>}
           {drafts.loading && <Skeleton className="h-16" />}
-          {drafts.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('knowledgeDraftsLoadFailed')}</span><Button type="button" variant="secondary" size="sm" onClick={drafts.retry}>{t('knowledgeReloadList')}</Button></div>}
-          {!drafts.loading && !drafts.failed && !rows.length && <p>{t('knowledgeNoDrafts')}</p>}
+          {draftNotice && <OutcomeView compact response={draftAnswer} onRetry={drafts.retry} emptyText={t('knowledgeNoDrafts')}>{() => null}</OutcomeView>}
+          {!drafts.loading && !draftNotice && !rows.length && <p>{t('knowledgeNoDrafts')}</p>}
           <RadioGroup aria-label={t('knowledgeSelectDraftAria')} disabled={locked} value={draftId} onValueChange={value => { setDraftId(value); setDirty(true); setErrorRefs([]); setFieldErrors({}); }}>{rows.map(row => <div key={row.draftId} className="flex items-start gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`${uid}-${row.draftId}`} value={row.draftId} aria-invalid={!!fieldErrors.draft} aria-describedby={`${uid}-${row.draftId}-meta${fieldErrors.draft ? ` ${uid}-draft-error` : ''}`} /><Label htmlFor={`${uid}-${row.draftId}`} className="min-w-0 flex-1"><span className="block text-sm">{row.title}</span><span id={`${uid}-${row.draftId}-meta`} className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-secondary"><span>{row.ownerLabel}</span><StatusBadge tone={row.status === 'changes_requested' ? 'warning' : 'neutral'}>{STATUS_KEYS[row.status] ? t(STATUS_KEYS[row.status]) : row.status}</StatusBadge><span>{t('knowledgeDraftEvidenceCount', { count: row.evidenceCount })}</span><span>{t('knowledgeDraftLastUpdated', { time: formatListTime(row.updatedAt) })}</span></span></Label></div>)}</RadioGroup>
           {fieldErrors.draft && <p id={`${uid}-draft-error`} className="text-xs text-text-danger-label">{t(fieldErrors.draft.key, fieldErrors.draft.params)}</p>}
         </section></TabsContent>
       </Tabs>
       <div className="grid gap-2 text-xs empty:hidden">
       {mode === 'append' && selected && <p>{t('knowledgeAppendSummary', { existing: selected.evidenceCount, added: eligible.length, total })}</p>}
-      {reason && !sourceError && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(reason.key, reason.params)}</p>}
+      {reason && !sourceError && !checkNotice && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(reason.key, reason.params)}</p>}
       {!reason && <p className="text-xs text-text-secondary">{mode === 'create' ? t(eligible.length === 1 ? 'knowledgeCreateReadyOne' : 'knowledgeCreateReady', { count: eligible.length }) : t('knowledgeAppendReady')}</p>}
       {error && <p ref={alertRef} role="alert" tabIndex={-1} className={errorOnFields && Object.keys(fieldErrors).length > 0 ? 'sr-only' : 'text-sm text-text-danger-label'}>{error}</p>}
       {conflict && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => { drafts.retry(); setDraftId(''); setConflict(false); }}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
       </div>
     </div>
-    <DialogFooter><Button type="button" variant="ghost" disabled={pending} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!reason || conflict))} aria-describedby={reason && !sourceError ? `${uid}-reason` : undefined}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
+    <DialogFooter><Button type="button" variant="ghost" disabled={pending} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!checkNotice || !!reason || conflict))} aria-describedby={submitDescription}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>
     <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t('dirtyCloseMessage')} confirmLabel={kt('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />

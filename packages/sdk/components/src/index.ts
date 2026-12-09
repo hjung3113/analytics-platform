@@ -77,6 +77,7 @@ export * from './archetypes/PlatformPage';
 export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
+export { ACTION_OUTCOME_DURATION_MS, useActionOutcome, type ActionOutcome, type ActionOutcomeError, type ActionOutcomeOpen, type ActionOutcomeSpec, type ActionOutcomeUndo } from './action-outcome/useActionOutcome';
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
 export { LoadingBlock, OutcomeView, QueryView, StateMessage, useOutcomeLabel } from './StateView';
@@ -117,8 +118,10 @@ export { summarizeContext as summarizeSavedViewContext } from './saved-view/text
 export { failureText } from './saved-view/text';
 export { ShareTargetPicker, type ShareGroupsState, type ShareMode, type ShareTargetDraft, type ShareTargetPickerProps } from './saved-view/ShareTargetPicker';
 export { GroupEditor, type GroupEditorProps } from './saved-view/GroupEditor';
-export { ActorName, useActorNameList, type ActorNameMode, type ActorNameProps } from './people/ActorName';
-export { personLabel, toggleMember, usePeopleSearch, type PeopleSearch, type PeopleSearchState } from './saved-view/people';
+export { ActorName, type ActorNameProps } from './people/ActorName';
+export { PersonPicker, type PersonPickerProps } from './people/PersonPicker';
+export { personLabel, usePeopleSearch, type PeopleSearch, type PeopleSearchState } from './people/people';
+export { toggleMember } from './saved-view/people';
 export { ViewManagement, type ViewManagementFilter, type ViewManagementProps } from './saved-view/ViewManagement';
 export { ApprovalQueue, type ApprovalQueueProps, type ApprovalQueueStatus } from './saved-view/ApprovalQueue';
 export type { ApprovalRequestInfo, ViewActionOutcome, ViewDecideHandler, ViewDiagnosis, ViewRevokeHandler } from './saved-view/viewInfo';

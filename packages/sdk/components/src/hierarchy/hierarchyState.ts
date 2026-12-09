@@ -1,14 +1,15 @@
 import { checkHierarchyPageShape, mergeHierarchyChain } from './pagePolicy';
-import { isHierarchyFailure, type HierarchyFailure, type HierarchyNode, type HierarchyPage, type HierarchySource } from '@ap/contracts';
+import { isHierarchyFailure, type ApiResponse, type HierarchyFailure, type HierarchyNode, type HierarchyPage, type HierarchySource } from '@ap/contracts';
 import { itemAt } from '../itemAt';
 
 type Failure = HierarchyFailure['kind'];
-export type Load<T> = { status: 'loading' | 'ready' | Failure; value?: T };
+export type Load<T> = { status: 'loading' | 'ready' | Failure; value?: T; response?: ApiResponse<unknown> | undefined };
 export type HierarchySnapshot = {
   source?: HierarchySource;
   pages: Readonly<Record<string, Load<HierarchyPage>>>;
   ancestors: Readonly<Record<string, Load<HierarchyNode[]>>>;
   routeId: string | null | undefined;
+  localBranchRouteId?: string | undefined;
   locatedId?: string;
   path: HierarchyNode[];
   expanded: ReadonlySet<string>;
@@ -35,7 +36,7 @@ export class HierarchyNavState {
     this.source = source;
     for (const controller of this.requests.values()) controller.abort();
     this.requests.clear(); this.cursors.clear();
-    this.update({ source, pages: {}, ancestors: dict({}), routeId: undefined, locatedId: undefined, path: [], expanded: new Set(), query: '', readyQuery: '' });
+    this.update({ source, pages: {}, ancestors: dict({}), routeId: undefined, localBranchRouteId: undefined, locatedId: undefined, path: [], expanded: new Set(), query: '', readyQuery: '' });
   }
   constructor(readonly identity: string) {}
   read = () => this.snapshot;
@@ -43,7 +44,7 @@ export class HierarchyNavState {
   update(patch: Partial<HierarchySnapshot>) { this.snapshot = { ...this.snapshot, ...patch }; this.listeners.forEach(listener => listener()); }
   private page(key: string, value: Load<HierarchyPage>) { this.update({ pages: { ...this.snapshot.pages, [key]: value } }); }
   private ancestors(id: string, value: Load<HierarchyNode[]>) { this.update({ ancestors: Object.assign(dict(this.snapshot.ancestors), { [id]: value }) }); }
-  private request<T>(key: string, run: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void, fail: (kind: Failure) => void) {
+  private request<T>(key: string, run: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void, fail: (kind: Failure, response?: ApiResponse<unknown>) => void) {
     if (this.requests.has(key)) return;
     const controller = new AbortController();
     this.requests.set(key, controller);
@@ -51,7 +52,11 @@ export class HierarchyNavState {
       if (!controller.signal.aborted && this.requests.get(key) === controller) { this.requests.delete(key); apply(value); }
     }, error => {
       // An unrelated adapter AbortError is an ordinary failure. Only our signal supersedes this request.
-      if (!controller.signal.aborted && this.requests.get(key) === controller) { this.requests.delete(key); fail(isHierarchyFailure(error) ? error.kind : 'error'); }
+      if (!controller.signal.aborted && this.requests.get(key) === controller) {
+        this.requests.delete(key);
+        if (isHierarchyFailure(error)) fail(error.kind, error.response);
+        else fail('error');
+      }
     }).finally(() => { if (this.requests.get(key) === controller) this.requests.delete(key); });
   }
   loadPage(source: HierarchySource, key: string, parentId: string | null, query: string | null, limit: number, more = false) {
@@ -69,12 +74,12 @@ export class HierarchyNavState {
         : source.searchNodes!({ query, cursor, limit: size, signal }));
       checkHierarchyPageShape(result, { limit: size, cursor });
       return mergeHierarchyChain({ previous: more ? old?.value : undefined, result, cursor, seen: this.cursors.get(key) ?? new Set(), dedupe: true });
-    }, value => this.page(key, { status: 'ready', value }), kind => this.page(key, { status: kind, value: old?.value }));
+    }, value => this.page(key, { status: 'ready', value }), (kind, response) => this.page(key, { status: kind, response, value: response?.outcome === 'forbidden' ? undefined : old?.value }));
   }
   loadAncestors(source: HierarchySource, id: string) {
     if (this.snapshot.ancestors[id] !== undefined || this.requests.has(ancestorKey(id))) return;
     this.ancestors(id, { status: 'loading' });
-    this.request(ancestorKey(id), signal => source.resolveAncestors(id, signal), value => this.ancestors(id, { status: 'ready', value }), kind => this.ancestors(id, { status: kind }));
+    this.request(ancestorKey(id), signal => source.resolveAncestors(id, signal), value => this.ancestors(id, { status: 'ready', value }), (kind, response) => this.ancestors(id, { status: kind, response }));
   }
   retryPage(key: string) { const pages = { ...this.snapshot.pages }; delete pages[key]; this.update({ pages }); }
   retryPages(keys: readonly string[]) { const pages = { ...this.snapshot.pages }; keys.forEach(key => { delete pages[key]; }); this.update({ pages }); }
