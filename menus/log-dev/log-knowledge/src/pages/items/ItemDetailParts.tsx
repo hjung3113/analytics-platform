@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { File } from 'lucide-react';
 import { commonMessages, itemMessages, modelsMessages } from '../../messages';
-import { ActorName } from '@ap/components';
+import { ActorIdsButton, ActorIdTip, ActorName } from '@ap/components';
 import { formatFileSize, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import type { ItemDetail, ItemEvidence, ItemFile, ItemLinkRow } from '../../endpoints';
@@ -85,10 +85,14 @@ export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }
  * and by whom it joined the Item (the screen's one people lookup).
  */
 export function FileList({ files }: { files: readonly ItemFile[] }) {
-  return <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{files.map(f => <li key={f.id} className="grid gap-0.5 text-sm">
-    <FileName id={f.id} name={f.fileName} />
-    <span className="tabular text-xs text-text-muted">{formatFileSize(f.sizeBytes)} · {instantText(f.uploadedAt)} · <ActorName id={f.uploadedBy} /></span>
-  </li>)}</ul>;
+  // Repeated uploaders read as plain names; their ids are one tab stop for the whole list.
+  return <>
+    <ActorIdsButton ids={files.map(f => f.uploadedBy)} className="justify-self-start" />
+    <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{files.map(f => <li key={f.id} className="grid gap-0.5 text-sm">
+      <FileName id={f.id} name={f.fileName} />
+      <span className="tabular text-xs text-text-muted">{formatFileSize(f.sizeBytes)} · {instantText(f.uploadedAt)} · <ActorName id={f.uploadedBy} tabStop={false} /></span>
+    </li>)}</ul>
+  </>;
 }
 
 /** `derived_from` outgoing = this item was derived from the other (파생 원본); incoming = the other was derived from this one. */
@@ -119,8 +123,9 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
   const { tx } = useI18n();
   return <ol className="grid grid-cols-[minmax(0,1fr)] gap-1">{revisions.map(r => {
     const current = r.revisionNo === latest, shown = r.revisionNo === viewing;
-    return <li key={r.revisionNo}>
-      <button type="button" aria-current={shown ? 'true' : undefined} aria-description={r.publishedBy} onClick={() => onSelect(r.revisionNo)}
+    // The revision's own button shows and describes its publisher's id on keyboard focus: one tab stop per row.
+    return <li key={r.revisionNo}><ActorIdTip id={r.publishedBy}>
+      <button type="button" aria-current={shown ? 'true' : undefined} onClick={() => onSelect(r.revisionNo)}
         className={cn('grid w-full grid-cols-[2.5rem_minmax(0,1fr)] gap-2 rounded-sm px-1.5 py-1 text-left text-sm hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', shown && 'bg-surface-row-selected')}>
         <span className={cn('t-mono', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>r{r.revisionNo}</span>
         <span className="grid min-w-0">
@@ -128,6 +133,6 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
           <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <ActorName id={r.publishedBy} tabStop={false} /></span>
         </span>
       </button>
-    </li>;
+    </ActorIdTip></li>;
   })}</ol>;
 }

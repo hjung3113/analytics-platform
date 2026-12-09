@@ -498,6 +498,13 @@ describe('people on the model spec', () => {
   const AUTHOR = '0000000a-0000-4000-8000-000000000003', UNNAMED = 'bbbbbbbb-0000-4000-8000-000000000004';
   /** The person element of `scope` whose title is `id`, once its label is `text`. */
   const person = (scope: HTMLElement, id: string, text: string) => waitFor(() => expect(scope.querySelector(`[title="${id}"]`)?.textContent).toBe(text));
+  /** Text a person can see: text under a `hidden` element is out of the page. */
+  const visibleText = (root: Element) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let text = '';
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('[hidden]')) text += node.textContent;
+    return text;
+  };
 
   it('names the publisher in the header and each publisher in the Revision history, and keeps — for a draft without one', async () => {
     people = { [PUBLISHER]: '한지우', [EARLIER]: '강민서' };
@@ -512,7 +519,11 @@ describe('people on the model spec', () => {
     const history = await screen.findByRole('tabpanel', { name: 'Revision 이력' });
     await person(history, EARLIER, '강민서');
     expect(within(history).getByText('— · —')).toBeTruthy();
-    for (const id of [PUBLISHER, EARLIER]) expect(document.body.textContent).not.toContain(id);
+    // The id is never visible text; the header name (its own tab stop) is described by it through a hidden element (#3763 C7).
+    for (const id of [PUBLISHER, EARLIER]) expect(visibleText(document.body)).not.toContain(id);
+    const publisher = header.querySelector<HTMLElement>(`[title="${PUBLISHER}"]`)!;
+    const description = document.getElementById(publisher.getAttribute('aria-describedby') ?? '');
+    expect([description?.hidden, description?.textContent]).toEqual([true, PUBLISHER]);
   });
 
   it('names each change author, and one without a name as «사용자 xxxxxxxx», with the id as its title', async () => {
@@ -523,5 +534,15 @@ describe('people on the model spec', () => {
     await person(changes, AUTHOR, '윤도현');
     await person(changes, UNNAMED, '사용자 bbbbbbbb');
     for (const id of [AUTHOR, UNNAMED]) expect(changes.textContent).not.toContain(id);
+  });
+
+  it('reads repeated change authors as plain text, with one «작성자 ID 보기» for the list (#3763 C6)', async () => {
+    people = { [AUTHOR]: '윤도현' };
+    extraChanges = [AUTHOR, AUTHOR, UNNAMED].map((createdBy, index) => ({ ...change, id: `00000007-0000-4000-8000-00000000001${index}`, createdBy }));
+    mount('&tab=changes');
+    const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
+    await person(changes, AUTHOR, '윤도현');
+    expect([...changes.querySelectorAll(`[title="${AUTHOR}"], [title="${UNNAMED}"]`)].every(name => !name.hasAttribute('tabindex'))).toBe(true);
+    expect(within(changes).getAllByRole('button', { name: '작성자 ID 보기' })).toHaveLength(1);
   });
 });

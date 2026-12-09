@@ -413,7 +413,13 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 `@ap/components`의 `ActorName`은 사람 id 하나를 이름으로 보인다. 문구는 Kernel `useActorLabels` 규칙 하나다(이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>», [Kernel §4](kernel.md#4-platform-kernel-responsibilities)). `usePeopleNames`를 거치므로 `PeopleNamesScope` 안에서는 화면의 조회 하나에 합쳐진다. 행마다 쓰는 목록은 화면을 범위로 감싼다. `id`가 `null`·`undefined`·빈 문자열이면 «—»를 주변 줄의 글자로 보이고 아무것도 묻지 않는다. 메뉴는 `<span title={id}>{label(id)}</span>`를 직접 만들지 않는다.
 
-전체 id는 모든 사용자에게 닿는다. 포인터는 지금처럼 native `title`로 보고, 이름은 Tab으로 닿으며 키보드 포커스(`:focus-visible`)에서 같은 id를 `@ap/ui` `FocusTooltip`으로 연다. 포커스 표시는 인라인 글자의 공유 모양(`focus-ring` outline, 글자에서 2px 바깥)이다. id는 이름의 접근 가능한 설명(`aria-description`)이며 화면의 글자가 되지 않는다(읽기 흐름과 화면 글자에는 이름만 든다). 이름이 버튼·링크 같은 컨트롤 안에 있으면 `tabStop={false}`를 준다: 이름은 탭 정지를 갖지 않고, 컨트롤이 `aria-description={id}`로 사람 id를 설명으로 갖는다. 모양은 기존과 같다(글자 스타일은 감싼 자리를 따르고 `className`으로 더한다).
+전체 id는 모든 사용자에게 닿고 화면의 보이는 글자가 되지 않는다. 포인터는 지금처럼 native `title`로 본다.
+
+- **단독 이름**(머리글의 만든 사람·발행자처럼 한 번 나오는 이름, 기본): 이름이 Tab 정지이고 키보드 포커스(`:focus-visible`)에서 같은 id를 `@ap/ui` `FocusTooltip`으로 연다. 포커스 표시는 인라인 글자의 공유 모양(`focus-ring` outline, 글자에서 2px 바깥)이다. 설명은 `hidden` 요소에 담은 id를 `aria-describedby`로 가리킨다: 닫힌 동안과 열린 동안 모두 그 id 한 번이고, 보이는 화면 글자에는 이름만 든다. `aria-description`은 쓰지 않는다(보조 기술 지원이 더 좁다). 숨은 요소의 글자는 DOM `textContent`에는 남으므로, 테스트는 「보이는 글자」와 「설명」을 따로 단언한다.
+- **반복 목록**(변경점·이력·활동·첨부처럼 같은 사람이 행마다 나오는 목록): 이름은 `tabStop={false}`로 Tab 정지 없는 글자(`title`만)이고, 목록마다 `ActorIdsButton`(`ids`, 선택 `label`, 기본 «사람 ID 보기») 하나가 Tab 정지다. 열면 팝오버에 사람마다 한 번(id로 중복 제거, 같은 이름의 다른 id는 따로) 이름과 전체 id를 보이고, Escape는 버튼으로 포커스를 돌린다. 사람이 없으면 그리지 않는다. 행 수만큼 Tab이 늘지 않는다.
+- **컨트롤 안의 이름**(리비전 행 버튼처럼 이름이 버튼·링크 안에 있을 때): 이름은 `tabStop={false}`, 컨트롤을 `ActorIdTip`(`id`, 자식 컨트롤 하나)으로 감싼다. 그 컨트롤이 Tab 정지 하나로 남고, 키보드 포커스에서 id 툴팁을 열며, 숨은 id 요소로 설명된다(컨트롤 자체에는 `title`을 두지 않는다). 컨트롤의 원래 동작(Enter·Space)은 그대로다.
+
+모양은 기존과 같다(글자 스타일은 감싼 자리를 따르고 `className`으로 더한다).
 
 ### Domain Component
 

@@ -42,6 +42,13 @@ export interface FocusTooltipProps {
   children: React.ReactElement;
   /** Receives Escape before the tooltip closes, so a popover that owns the next Escape can close first. */
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
+  /**
+   * Id of an element that describes the trigger (the tooltip shows the same text), kept while the tooltip is closed and open,
+   * so assistive technology reads it once. Default: no description, as before.
+   */
+  describedBy?: string;
+  /** `false` when the trigger's content already carries the text as its `title` (a name inside a row's button). Default `true`. */
+  nativeTitle?: boolean;
 }
 
 /**
@@ -49,11 +56,11 @@ export interface FocusTooltipProps {
  * Hover uses the native `title`, not a Radix tooltip: a tooltip open by pointer would hold the document
  * Escape layer and take the first Escape from the popover that has keyboard focus (#3753, #3800).
  */
-export function FocusTooltip({ label, children, onEscapeKeyDown }: FocusTooltipProps) {
+export function FocusTooltip({ label, children, onEscapeKeyDown, describedBy, nativeTitle = true }: FocusTooltipProps) {
   const [open, setOpen] = React.useState(false);
   return <TooltipProvider delayDuration={0}>
     <Tooltip open={open} disableHoverableContent>
-      <TooltipTrigger asChild title={label} aria-describedby={undefined}
+      <TooltipTrigger asChild title={nativeTitle ? label : undefined} aria-describedby={describedBy}
         onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
         onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
       <TooltipContent portal onEscapeKeyDown={event => {
