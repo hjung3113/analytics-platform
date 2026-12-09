@@ -13,6 +13,7 @@
 | #1815 진단 보존·상세·근거표·선택 첨부 | [손실 매트릭스·Slice A/B·노드·Open decisions](diagnostic-report-parity.md), [API 읽기 투영](../../../architecture/platform-api/api/log-lifecycle.md#진단-읽기-투영-1815) | A1 summary 투영·A2 상태 읽기·A3 두 상태 축 구현. B1 시도 진단 쓰기·읽기 As-built. B2 진단 탭 구현. B3 첨부는 미구현 |
 | #1808 사람 등록 항목·Round/항목별 토론 | [논리 모델·권한·노드·Open decisions](validation-issues-discussion.md) | 저장(N1)·API(N2)·Round 화면(N3) 구현. H3 상태·담당 서버 계약(#1917)도 구현. 상태 변경 화면·심각도와 N4–N6은 미구현 |
 | #3421 VF 검토 | [데이터 모델과 화면](#14-vf-검토), [API](../../../architecture/platform-api/api/log-lifecycle.md#vf-review) | ADR Decided · 서버·화면 구현 v0.56.0(#3422–#3428), 지식 초안 활성화는 Open |
+| #3933 받은 로그와 개발 건 작업 공간 | [데이터 모델·단계 파생·화면](#15-받은-로그와-개발-건-작업-공간-3933), [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), [API](../../../architecture/platform-api/api/log-lifecycle.md#received-round-logs-3933) | Decided · 설계·API 문서는 있고 구현은 #3933의 노드들이 한다(아래 §15의 «구현 상태») |
 
 아래 v0.30.0의 비범위는 이 후보 설계로 구현 상태가 바뀌지 않는다. #1809의 Round 탐색 구현과 충돌하는 화면 노드는 각 문서의 그래프를 따른다.
 
@@ -55,6 +56,7 @@ v0.30.0 묶음(소유자 2026-11-07): **#1108**([ADR-0118](../../../adr/0118-dyn
 | FindingLink | `rule_result`(근거 위치 포함) | Defect 연결은 **미구현** |
 | GateDecision | `gate_decision` | 정책 자동 계산 없음, 사람 결정 기록 |
 | LlmSuggestionRef | **없음** | P2, 불변식만 지금 확정 |
+| (#3933) 받은 로그 | `log_lifecycle.round_log_file` + 첨부(부모 종류 `validation_round_log`) | [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), 아래 `round_log_file`과 §15 |
 
 ### development_project
 
@@ -76,6 +78,15 @@ v0.30.0 묶음(소유자 2026-11-07): **#1108**([ADR-0118](../../../adr/0118-dyn
 - **Round를 연 순간부터 샘플·`spec_pin`은 불변**이다(As-built: 삽입 뒤 불변, 샘플 편집 동작 없음). 바꾸려면 새 Round를 연다(과거 시도는 불변 보존). 이 규칙은 DB 트리거와 서비스가 같이 지킨다.
 - 수동 검증 기록(#1330 P0 «수동 검증 첨부»)은 Core 첨부(Attachments)와 등록 entity link로 Round에 붙이고 새 테이블을 두지 않는다. **As-built(#1451 c2)**: 첨부에 부모 종류(`parent_kind`, 닫힌 집합 `voc`·`validation_round`·`validation_issue`)와 종류별 읽기 판정 seam(`AttachmentParentReader`, 등록 없는 종류는 거부)을 두었다. 쓰기 = `roundEvidenceAttach`(`lifecycle.round.manage`, 열린 Round만), 읽기 = Round와 같은 가시성(`platform:view`, 같은 워크스페이스). 계약: [api/log-lifecycle.md](../../../architecture/platform-api/api/log-lifecycle.md) §Manual validation attachment. **Entity Link As-built(c3 [#1466](https://github.com/hjung3113/analytics-platform/issues/1466), [ADR-0123](../../../adr/0123-entity-links-extend-to-targets-without-managed-system.md))**: 첨부마다 `manual_validation_attachment → validation_round (evidence_of)` 링크 한 건을 `roundEvidenceAttach`와 같은 트랜잭션에 쓴다(링크 쓰기 실패 = 첨부도 롤백). Managed System이 없는 끝이라 `managed_system_id`는 NULL이고, 두 끝의 소유 모듈 읽기 권한(Round = `platform:view` + 같은 워크스페이스, 첨부 = 부모 종류 reader)으로 판단한다. 일반 `POST /entity-links`·목록·인벤토리에는 나오지 않는다(명령 전용). Gate(#1446)는 log-lifecycle 배럴의 `readRoundEvidenceLinks`로 Round와 같은 가시성의 링크를 읽는다. 개발 건 끝(`log_project`)은 같은 규칙이 허용하나 쓰는 쌍이 없어 등록하지 않았다.
 - **사람 등록 항목 파일 As-built(#3807 b, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))**: 부모 종류 `validation_issue`는 사람 등록 항목에 붙인 로그 파일이다. 붙이기·삭제 기록은 `log_lifecycle.validation_issue_attachment_event`(추가 전용, 파일마다 `attached` 1건·`deleted` 최대 1건, `deleted`일 때만 사유 1–500자)에 남는다. 읽기 = 그 항목을 읽을 수 있는 사람, 바이트를 돌려주는 읽기(내려받기·미리보기)마다 첨부 모듈의 읽기 관문 `admitRead`가 본문 없는 열람 감사(`attachment_read`)를 남긴다. 활동 읽기에서 `deleted` 기록이 있는 파일은 붙임·삭제 두 항목 모두 이름 없이(`fileName: null`, 이름에 개인정보가 있을 수 있음) 보이고, `deleted` 항목은 삭제 사유를 싣는다. 컬럼·제약·권한은 [04 문서 0156](../../../../apps/platform-api/docs/04-database-and-migrations.md)이 갖는다.
+- **받은 로그(#3933, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), 설계·미구현)**: 사람이 올린 `.gz`·`.zip` 로그는 올리기 프로필 `log-archive`의 첨부로 보관하고 부모 종류는 `validation_round_log`이다. 아래 `round_log_file`이 파일 목록을 소유한다.
+
+### round_log_file (추가 전용) — 설계·미구현(#3933)
+
+`workspace_id`, `round_id`(같은 Workspace의 `validation_round`로 합성 FK), `seq`(Round 안 1..n), `attachment_id`, `entry_name`(zip이면 항목 이름, gz면 올린 파일 이름), `file_ref`(= `attachmentId#entryName`, Round 안 유일), `content_sha256`(풀어낸 본문), `line_count`, `byte_count`(풀어낸 크기), `uploaded_by`, `at`.
+
+- Round를 열 때 한 트랜잭션으로 샘플 목록(`sample_set`)·이 표·감사를 같이 만든다. `sample_set.files[i]`와 이 표의 행은 일대일이고 `sha256`은 `content_sha256`과 같다. 샘플 목록의 불변 규칙(LLC-05)이 그대로 이 표를 지킨다: 행은 고치거나 지우지 않는다.
+- 삭제(관리자, 사유)는 첨부만 보관 상태로 바꾸고 이 표의 행은 남긴다. 그래서 근거 위치가 가리키는 해시·줄 수는 유지되고 열람은 «삭제됨»으로 보인다.
+- 파일별 자동 검증 결과는 칸으로 두지 않는다. 읽을 때 가장 최근 성공 시도의 `rule_result_evidence`에서 정한다(규칙은 [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) 결정 10).
 
 ### execution_request
 
@@ -143,7 +154,7 @@ log-lifecycle/
 | `lifecycle.project.manage` | 개발 건 생성·단계 이동·담당 변경·취소·reopen | Workspace 범위 |
 | `lifecycle.round.manage` | Round 열기·닫기·샘플 지정·요청 등록·취소 | Workspace 범위 |
 | `lifecycle.gate.decide` | Gate 결정(승인·거절·예외) | Workspace 범위, **sensitive, 세션 전용**(토큰 불가) |
-| `validation.worker` | claim·heartbeat·결과 제출 | **토큰 범위로만** 존재; 사람 세션에는 부여하지 않음 |
+| `validation.worker` | claim·heartbeat·결과 제출, 자기가 lease를 쥔 요청의 Round 받은 로그 읽기([ADR-0117 개정 4](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933)) | **토큰 범위로만** 존재; 사람 세션에는 부여하지 않음 |
 | `lifecycle.excerpt.read` | 로그 발췌 본문 열람 | `sourceOwner` 범위로 부여, 열람마다 감사 |
 
 `log-dev`는 Managed System이 아니므로 `managed_system_id` 없이 Workspace 범위로 부여한다([ADR-0107](../../../adr/0107-log-knowledge-catalog-authority-keys-and-edit-rights.md) 결정 3 보충과 같은 이유). 자기 승인(요청자=결정자)은 막지 않고 이력에 표시한다(소유자 2026-11-07, 질문 9).
@@ -176,7 +187,7 @@ log-lifecycle/
 | `logLifecycle.projectSetStage` | `id`, `toStage`, `reason?` | version |
 | `logLifecycle.projectReopen` | `id`, `reason` | version |
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?`, `softwareId?` | version |
-| `logLifecycle.roundOpen` | `projectId`, `sampleSet`, `note?` (`spec_pin`은 입력이 아니라 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
+| `logLifecycle.roundOpen` | `projectId`, `sampleSet` 또는 `logUploads`(미연결 `log-archive` 업로드 ID 목록, #3933 설계·미구현) 중 하나, `note?` (`spec_pin`은 입력이 아니라 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
 | `logLifecycle.roundClose` | `id` | version |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (수동 검증 첨부, #1451) | none (idempotencyKey) |
 | `logLifecycle.requestCreate` | `roundId`, `priority`, `immediate?`, `engineProfileRef?` | none (idempotencyKey) |
@@ -288,6 +299,11 @@ log-dev (기존 Space)
 | Defect·재검증·Task/VOC 연결 | P3 | FindingLink의 실제 소비자 |
 | 레거시 이관(키 매핑·7단계 매핑) | 소유자 결정: 이번 릴리스 제외 가정 | 이관 슬라이스 착수 |
 | `logCross`·`logRules`·`logMyWork` 확장 | #1346 P1–P2 | 이 슬라이스 병합 후 |
+| VF `review_kind` `vendor_check`(설비사 확인 필요)와 설비사용 목록 내보내기(#3933) | VF 계약(`ReviewItem`) 변경이 필요하고 소유자 답을 기다린다([ADR-0184 Open](../../../adr/0184-received-logs-stored-as-archive-attachments.md#open-소유자)) | 소유자가 VF 계약 변경을 승인할 때 |
+| 차수 간 안정 항목 키(검사 ID + 대상)와 항목별 차수 상태(새로 생김·계속·해결됨)·차수를 가로지르는 항목 이력(#3933) | 같은 VF 계약 변경이다. 항목 목록의 «차수 상태» 칸 자리만 이름으로 확보하고 칸은 만들지 않는다 | 같은 조건. 정해지면 «직전 차수 대비 변화»를 규칙 수준에서 항목 수준으로 넓힌다 |
+| Round 상태 `staged`(열기 전에 며칠에 걸쳐 올리기, #3933) | 지금은 미연결 업로드(24시간)와 «열린 뒤 파일은 다음 Round»로 충분하다 | 사용자가 며칠에 걸쳐 올리다 열어야 한다는 보고가 있을 때 |
+| «차수 상태» 칸(항목 목록, #3933) | 차수 간 항목 키 없이는 값을 만들 수 없다. 이름만 확보한다 | 차수 간 항목 키가 정해질 때 |
+| 받은 로그 항목의 미리보기·줄 참조(#3933 노드 j) | 압축을 풀어 행 창을 보여 주는 읽기(ATT-14 확장)는 §15의 뒤 노드다 | §15 구현 순서에 따라 |
 
 ## 10. Open Decisions (이 문서)
 
@@ -398,3 +414,61 @@ log-dev (기존 Space)
 두 큐는 서랍 선택을 페이지 메모리에만 두고, 페이지가 유지되는 동안 위 세대 규칙으로 초안과 미확인 쓰기를 관리한다. 서랍을 연 행은 표에서 강조되며, 서랍을 닫거나 행이 표에서 빠지면 강조가 해제된다. 같은 항목을 닫았다 열어도 초안을 유지하고, 미확인 쓰기는 같은 요청으로만 재확인한다. 다른 항목을 열거나 읽기가 거부되거나 `ok/null`을 받으면 세대가 끝난다. 이미 보낸 결정·사람 등록 항목 만들기·연결 요청의 Kernel 무효화는 상세 세대가 끝난 뒤에도 열린 큐를 다시 읽는다. 결정 저장 뒤에는 다음 항목을 탐색하지 않는다. «링크 복사»는 배포 경로를 포함한 Round의 항목 링크를 복사하고 규칙 링크는 Round의 `rule` 키로 이동한다.
 
 시안에서 승인한 동작의 근거는 [#3417 v2 Artifact](https://claude.ai/artifact/DdqpXL3fhmL3jvmcinUqXo)다. 캡처의 Round 탭·진입은 `round-a.png`·`round-a-header.png`·`round-a-gate.png`·`round-a-link-filters.png`, 항목 서랍은 `round-a-detail.png`·`round-a-conflict.png`·`round-a-next.png`·`round-a-hold.png`, 적용 확인과 처리 상태는 `round-a-apply-confirm.png`·`round-a-claimed.png`·`round-a-done.png`를 참조한다. 두 목록의 채움·빈 상태는 `defects-list.png`·`defects-empty.png`, `my-queue-list.png`·`my-queue-empty.png`다.
+
+## 15. 받은 로그와 개발 건 작업 공간 (#3933)
+
+**Decided — 소유자 2026-12-09(저장 방식·#3933 시안 C), 리드(나머지, 소유자 승인). [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md)가 결정을, [API](../../../architecture/platform-api/api/log-lifecycle.md#received-round-logs-3933)가 필드·오류를 소유하고 이 절은 데이터 모델과 화면이 데이터에서 무엇을 읽는지를 소유한다.** 사람이 «이 모델을 등록하고 검증하려는데 뭘 눌러야 하는지» 알 수 없었던 것이 문제다. 이유는 메뉴가 사람이 하려는 일이 아니라 데이터 종류로 나뉘었고, 받는 파일을 «파일 위치»로 물었기 때문이다. 규칙은 두 가지다: 파일을 받는 모든 자리는 첨부(끌어 놓기)이고 경로를 묻지 않는다. 개발 건 화면은 단계 표시와 «다음 할 일» 버튼 하나로 무엇을 하면 되는지 말한다.
+
+### 구현 상태
+
+이 절은 설계다. 아래 표의 저장·읽기·화면은 #3933의 노드들이 순서대로 만들고, 각 노드가 만든 부분을 이 표에 As-built로 바꾼다. 그 전까지 §1–§14의 화면과 API가 그대로다.
+
+| 부분 | 상태 |
+| --- | --- |
+| 올리기 프로필 `log-archive`, 압축 검사, `round_log_file`, `roundOpen.logUploads`, `roundLogInspect`·`roundLogFiles` | 설계 |
+| 개발 건 자료(부모 종류 `development_project`) | 설계 |
+| 작업자 종류, lease 결합 파일 읽기, `roundWorkspace` 읽기 | 설계([ADR-0117 개정 4](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933)) |
+| 개발 건 작업 공간 화면, 단계 패널, 작업 시작판, 등록 마법사 | 설계(#3933 시안 C가 확정된 시안이다) |
+| `review_kind` `vendor_check`, 차수 간 항목 키, «차수 상태» 칸, Round 상태 `staged` | 만들지 않음(§9) |
+
+### 데이터 모델
+
+| 기록 | 소유하는 사실 |
+| --- | --- |
+| `log_lifecycle.round_log_file`(§3) | Round 하나의 차수 로그 파일 목록. 첨부, 항목 이름·순서, 풀어낸 본문의 해시·줄 수·바이트 수. 추가 전용 |
+| `validation_round.sample_set` | 그대로. 받은 로그로 연 Round는 `fileRef`가 `attachmentId#entryName`, `sourceOwner`가 `platform-attachment`, `sha256`이 풀어낸 본문의 해시다 |
+| 첨부 `voc.voc_attachments`의 부모 종류 `validation_round_log` | 차수 로그 파일의 압축 바이트. 읽기는 Round 가시성 + 열람마다 감사(`admitRead`). 삭제는 관리자·사유·tombstone |
+| 첨부 부모 종류 `development_project` | 개발 건의 **자료**(명세서·설비 자료 등). 기본 올리기 프로필. 읽기는 개발 건 가시성 |
+| `execution_attempt.worker_kind`·`worker_name` | claim 때 작업자가 밝힌 종류·이름. 표시 전용이고 어느 판정도 읽지 않는다 |
+| `development_event.kind`의 `result_sent` | «결과 보내기»를 한 사건. 받는 사람·요약 참조만 담는다(닫힌 목록의 가산 변경) |
+
+### 단계는 저장하지 않고 데이터에서 정한다
+
+개발 건 화면 위의 단계 표시는 다섯이다: 자료 → N차 로그 → 자동 검증 → 검수 → 결과 보내기. 단계 상태는 따로 저장하는 열이 없고 아래 표대로 읽을 때 정한다. «N»은 가장 최근 Round의 `seq`다. 이유: 단계를 저장하면 데이터와 어긋나고, 읽을 때 정하면 어긋날 수 없다.
+
+| 단계 | 완료 | 비어 있을 때 화면이 말하는 것 («다음 할 일» 버튼) |
+| --- | --- | --- |
+| 자료 | 개발 건에 자료 첨부(부모 `development_project`)가 1개 이상 | «자료 올리기» — 명세서·설비 자료를 끌어 놓는다 |
+| N차 로그 | 열린 Round가 있고 그 Round의 차수 로그 파일이 1개 이상 | «받은 로그 올리기» — 진행 중 건이면 다음 차수로 올리고, 열린 Round가 없으면 새 Round를 연다 |
+| 자동 검증 | 그 Round의 가장 최근 시도가 `succeeded` | 요청이 없으면 «자동 검증 시작», 대기·진행 중이면 그 상태와 실행 시간대, 실패·만료면 «다시 시작» |
+| 검수 | 현재 VF 검토 스냅샷의 결정 가능 항목에 유효한 현재 결정이 모두 있고, Gate가 기록됐다 | 결정이 필요한 항목이 있으면 «검수 할 것 N건»(기존 검수 패널), 스냅샷이 없으면 Gate 가능 여부와 그 사유 |
+| 결과 보내기 | 이 Round(또는 그 단계)에 `result_sent` 사건이 있다 | «결과 보내기» — 요약·받는 사람·XLSX |
+
+- «다음 할 일» 버튼은 하나다: 위 표에서 첫 번째로 비어 있는 단계의 동작을 보인다. 권한이 없으면 버튼을 누를 수 없게 두고 이유를 적는다. 모두 완료면 마지막 단계의 결과를 보여 준다.
+- 자동 검증 단계에는 작업자 종류·이름·버전과 최신 의견, VF 검토 스냅샷 요약을 보인다. 이 값들은 표시일 뿐이고 판정은 규칙 결과의 verdict다.
+- «직전 차수 대비 변화»는 규칙별 `FAIL` 근거 건수의 증감만 보인다. 항목 단위 비교는 차수 간 항목 키가 없어 보이지 않는다(§9).
+
+### 화면
+
+**개발 건 작업 공간**(개발 건 상세 화면). 기존 Round 상세의 결과·결함·진단·토론·원본 탭과 Gate 서랍은 단계 패널 안에서 그대로 쓴다.
+
+- 위쪽에 단계 표시(화면 노드가 만든다. 지금 있는 `StageStepper`는 개발 단계용 feature 로컬 부품이라 그대로 쓰지 않는다)와 «다음 할 일» 버튼 하나. 그 아래에 항상 보이는 모델 요약 구역(모델·SW·담당·개발 단계)과 자료 목록(올리기·내려받기).
+- Round 목록은 Round가 둘 이상일 때만 보인다. 하나면 제목에 «1차»만 보인다. 이유: 목록이 길면 로그 표이 밀려난다.
+- 선택한 Round의 차수 로그 파일 표: 이름 순서(시간 순), 짧은 해시(복사, 전체 값은 도구 설명), 줄 수, 자동 검증 결과(대기·통과·실패·미확인). 행을 열면 그 파일의 실패 근거(«파일, 줄»)로 간다.
+- 받은 로그 올리기는 파일 여러 개 선택과 폴더 끌어 놓기를 받는다(24개가 기본 경우). 올리기 중·거절·한도 초과는 파일별 행으로 보이고, 묶음 중 하나가 실패하면 Round를 열지 않는다. 이유: 실패를 조용히 빼면 사용자가 빠진 파일을 모른다.
+- 단계 패널: 자동 검증(작업자 종류·이름·버전, 의견, 스냅샷 요약, 실패 행), 검수(기존 검수 패널을 그대로 싣는다), 결과 보내기(요약·받는 사람·XLSX 내보내기·검수 의견 한 줄).
+- 모델 목록에는 «차수 상태» 칸의 자리를 이름으로만 둔다. 칸은 만들지 않는다(§9).
+
+**작업 시작판**(공간의 첫 화면, 메뉴는 [ADR-0065](../../../adr/0065-log-dev-and-improvement-spaces-work-queue-first.md#개정-2026-12-09-3933-작업-시작판과-네-메뉴)). 주 버튼 셋: 새 모델 등록·검증 시작, 받은 로그 올리기(진행 중 건을 고른다), 내가 검수할 것(«내 로그 검증 대기»를 연다). 각 버튼 아래 상태 글은 목록 화면과 같은 문구 사전에서 낸다.
+
+**등록 마법사**(모델 정보 + 자료 → 1차 로그 → 자동 검증 시작). 시작 동작 하나가 `roundOpen(logUploads)`와 `requestCreate`를 차례로 부른다. 초안은 세션 단위로만 보관한다.

@@ -70,14 +70,26 @@ _Avoid_: 과제 — «과제» 단독은 Quest 전용이다. 모델 카탈로그
 개발 건이 놓인 닫힌 단계 집합 `registered → kickoff → alpha → beta → completed`와 어느 단계에서든 `cancelled`. 되돌림은 reopen 한 동작만, 이력에 남긴다.
 
 **Round** (검증 Round, 코드 `validation_round`):
-한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 실행 요청을 거는 한 회차. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
+한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 실행 요청을 거는 한 회차. 화면에서는 «N차»(«1차 로그»·«다음 차수»)로 쓴다. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
 
 **샘플 목록** (코드 `sample_set`):
-순서 있는 파일 참조(`fileRef`)·순서·해시와 Source 소유자. 사용자가 확정한 순서를 시간순으로 다시 정렬하지 않는다. 모양 정의는 log-lifecycle 설계 §3 한 곳이고 다른 설계는 링크한다.
+순서 있는 파일 참조(`fileRef`)·순서·해시와 Source 소유자. 사용자가 확정한 순서를 시간순으로 다시 정렬하지 않는다. 모양 정의는 log-lifecycle 설계 §3 한 곳이고 다른 설계는 링크한다. Source에 있는 원본을 가리키는 참조와 **받은 로그**의 차수 로그 파일을 가리키는 참조가 같은 모양이다.
 _Avoid_: 조사 세트, SampleSet
 
+**받은 로그** (코드 첨부 올리기 프로필 `log-archive`):
+개발 담당자가 장비 등에서 받아 파일로 가진 로그(`.gz`·`.zip`)를 Round의 검증 입력으로 플랫폼에 올린 것. 압축 그대로 첨부로 보관하고, 읽기 권한은 Round의 것이고 열람마다 기록한다([ADR-0184](docs/adr/0184-received-logs-stored-as-archive-attachments.md)). 사람 등록 항목에 붙이는 근거 파일(사람이 올린 로그 근거 파일, ADR-0182), Round에 붙이는 `수동 검증 첨부`(검증 결과를 뒷받침하는 사람의 기록), Source에 있는 원본과는 다른 것이다: 받은 로그는 Round의 검증 입력이고 열 때 고정된다. (#3933 설계, 구현 전)
+_Avoid_: 원본 로그, 업로드 로그 — «원본»은 Source 소유자가 가진 본문이다.
+
+**차수 로그 파일** (코드 `round_log_file`):
+받은 로그 중 Round 하나에 속한 파일 하나. `.gz`는 올린 파일 하나, `.zip`은 그 안의 항목 하나다. 풀어낸 본문의 해시·줄 수를 가지고 «파일, 줄»로 참조하며, Round를 열 때 목록이 고정된다. «차수»는 Round의 화면 이름이다(Round 항목). 자동 검증 결과는 파일에 저장하지 않고 규칙 결과에서 읽을 때 정한다.
+_Avoid_: 샘플 — 샘플 목록은 Round의 파일 참조 목록 전체다. «차수 로그»·«로그 파일» 단독 — 화면 이름은 «N차 로그»(그 Round의 파일 전체)와 «파일»(하나)로 구분한다.
+
+**작업 시작판**:
+표준 로그 개발 공간의 첫 화면. 사람이 하려는 일(새 모델 등록·검증 시작, 받은 로그 올리기, 내가 검수할 것)에 주 버튼 하나씩을 둔다([ADR-0065](docs/adr/0065-log-dev-and-improvement-spaces-work-queue-first.md#개정-2026-12-09-3933-작업-시작판과-네-메뉴)). 개발 건 상세(단계 표시와 다음 할 일)가 아니고, 대기열 목록도 아니다.
+_Avoid_: 대시보드, 홈 — 홈은 플랫폼 전역 첫 화면이다.
+
 **Source** (Source 소유자, 코드 `sourceOwner`):
-원본 로그와 Parser 결과를 가진 사내 시스템. 플랫폼은 원본을 저장하지 않고 위치·해시만 두며, 열람은 요청마다 Source 소유자의 ACL을 따른다. 로그 탐색은 서버의 `SourceReadPort`로 읽는다.
+원본 로그와 Parser 결과를 가진 사내 시스템. 플랫폼은 Source의 원본을 저장하지 않고 위치·해시만 두며, 열람은 요청마다 Source 소유자의 ACL을 따른다. 로그 탐색은 서버의 `SourceReadPort`로 읽는다. 사람이 올린 **받은 로그**는 Source에 있지 않고 그 `sourceOwner`는 고정값 `platform-attachment`가 된다(#3933, 구현 전).
 _Avoid_: 수집 Source — 이 말은 데이터 수집 원천이며 이 항목이 아니다.
 
 **Validator** (검증 엔진):
@@ -85,7 +97,11 @@ _Avoid_: 수집 Source — 이 말은 데이터 수집 원천이며 이 항목�
 _Avoid_: 검사 프로파일, validator_profile
 
 **검증 작업자**:
-서비스 토큰의 `validation.worker` scope로 검증 실행 요청을 가져가 Validator를 돌리고 결과를 제출하는 외부 프로세스. `validation.worker`는 서비스 토큰 전용 scope다.
+서비스 토큰의 `validation.worker` scope로 검증 실행 요청을 가져가 Validator를 돌리고 결과를 제출하는 외부 프로세스. `validation.worker`는 서비스 토큰 전용 scope다. 받은 로그를 읽는다면 자기가 lease를 쥔 요청의 Round 것만 읽는다(#3933, 구현 전).
+
+**검증 작업자 종류** (코드 `execution_attempt.worker_kind`):
+검증 작업자가 claim 때 밝히는 자기 종류(`kind`)와 표시 이름(`name`). 어느 작업자(스크립트 Validator, 에이전트를 쓰는 VF 등)가 검증했는지 화면에 보이기 위한 값이고, 판정(verdict)·Gate·의견·VF 검토 스냅샷 접수는 이 값을 읽지 않는다([ADR-0117 개정 4](docs/adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933)). 실행 프로파일(`engine_profile_ref`)은 요청 쪽이 고르는 것이고 종류는 작업자 쪽이 밝히는 것이다.
+_Avoid_: 작업자 유형, validator 종류 — 코드 이름은 `kind`다.
 
 **검증 실행 요청** (`execution_request`) · **시도** (`execution_attempt`) · **lease**:
 검증 실행 요청은 Round(또는 회귀 실행 항목) 하나에 대한 한 번의 실행 의뢰다. 작업자가 요청을 가져가면(claim) 시도가 하나 생기고, 시도는 lease(기한 있는 점유)를 하트비트로 연장한다. lease가 끊기면 요청은 대기로 돌아가 다음 시도가 생긴다.
@@ -113,7 +129,7 @@ _Avoid_: 단독 «진단 리포트» — 사내 리포트 파일(첨부)과 이 
 _Avoid_: 작업자 요약을 시도 진단과 같은 이름으로 부르는 것 — 요약은 `platform:view`로 읽히고 진단 본문은 Source ACL로만 읽힌다.
 
 **근거 위치** (`EvidenceRef`: 파일·줄·해시):
-원본 로그의 한 줄을 가리키는 참조. 규칙 결과와 로그 탐색이 **같은 타입**을 쓰고 본문을 담지 않는다. 같은 이름 계열이지만 다른 항목: Finding에 붙는 근거 조각(Evidence Highlight), 로그 지식 허브의 지식 근거(Evidence Ref). 사람이 올린 파일은 `수동 검증 첨부`로 부른다. **발췌**는 근거 위치에 딸린 짧은 로그 본문으로 별도 상한·권한·보관 기한을 갖는다.
+원본 로그의 한 줄을 가리키는 참조. 규칙 결과와 로그 탐색이 **같은 타입**을 쓰고 본문을 담지 않는다. 같은 이름 계열이지만 다른 항목: Finding에 붙는 근거 조각(Evidence Highlight), 로그 지식 허브의 지식 근거(Evidence Ref). Round에 사람이 올린 검증 기록 파일은 `수동 검증 첨부`로 부른다(검증 입력으로 올린 압축 로그는 **받은 로그**다). **발췌**는 근거 위치에 딸린 짧은 로그 본문으로 별도 상한·권한·보관 기한을 갖는다.
 _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 부르는 것
 
 #### 검증 설계의 후보 용어 (Candidate)
