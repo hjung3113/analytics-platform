@@ -2,14 +2,13 @@
  * Synthetic human validation records (#1808): the server's wire shapes (cursor pages without totals, ids only,
  * reference-only evidence) for the mock app. Nothing here touches rule results, verdicts, opinions or the Gate.
  */
-import { COMMENT_BODY_MAX, normalizeCommentDocument, type FieldError } from '@ap/contracts';
-import { MockActionInvalid, MockRequestError } from '@ap/mock-server';
+import { COMMENT_BODY_MAX, isUuid, normalizeCommentDocument, randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type FieldError } from '@ap/contracts';
+import { rowReferenceFileErrors, rowReferenceShapeErrors, MockActionInvalid, MockActionNotFound, MockRequestError, mockFileDeleteReasonErrors, mockReasonNamesFile, scrubFileDeleteReason, type UploadContent } from '@ap/mock-server';
 import type { RowReference, RowReferenceRead } from '@ap/contracts';
 import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, RuleResult, ValidationIssueRow } from '../endpoints';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type TipTapDoc, type ValidationIssueDetail } from '../endpoints';
 import { DEVELOPER, fixtureId, RECURRING_ROUND_ID, ATTEMPT_ID, PROJECT_ID, ROUND_ID } from './fixtures';
 import { TRANSITION_FIELDS, allowedTransitionsFor, isMockIssueState, judgeTransition, transitionPolicy, type TransitionCapability, type TransitionField, type TransitionRights } from './issue-states';
-import { rowReferenceFileErrors, rowReferenceShapeErrors } from './row-references';
 
 type Params = Record<string, unknown>;
 /** Stored originals; state, assignee, version and allowed moves are derived from the transitions on every read, as on the server. */
@@ -189,6 +188,10 @@ const fileDeleted = (attachmentId: string) => issueFiles.get(attachmentId)?.arch
 const activeFiles = (issueId: string) => new Map(store.attachments
   .filter(a => a.issueId === issueId && a.action === 'attached' && !fileDeleted(a.attachmentId))
   .map(a => [a.attachmentId, issueFiles.get(a.attachmentId)!.sha256]));
+export function findIssuePreviewFile(issueId: string, attachmentId: string) {
+  const id = attachmentId.toLowerCase();
+  return activeFiles(issueId.toLowerCase()).has(id) ? issueFiles.get(id) : undefined;
+}
 function citationRead(ref: RowReference): RowReferenceRead {
   const deleted = fileDeleted(ref.attachmentId);
   const file = issueFiles.get(ref.attachmentId);
@@ -255,8 +258,25 @@ function commentErrors(input: Params, rich: ReturnType<typeof richComment>): Fie
   if (Object.hasOwn(input, 'body')) return [field('bodyRichContent', 'mutually_exclusive')];
   return rich.ok ? [] : [field(rich.field, rich.code)];
 }
-export const ISSUE_ACTIONS = new Set(['validationIssueRegister', 'validationIssueComment', 'validationIssueCorrect', 'validationIssueLinkOccurrence', 'validationIssueLinkEvidence', 'roundDiscussionComment', 'validationIssueChangeState']);
+export const ISSUE_ACTIONS = new Set(['validationIssueRegister', 'validationIssueComment', 'validationIssueCorrect', 'validationIssueLinkOccurrence', 'validationIssueLinkEvidence', 'roundDiscussionComment', 'validationIssueChangeState', 'validationIssueAttachFiles', 'validationIssueDeleteFile']);
+const FILES_PER_ATTACH = 10;
+
+function validateIssueFileAction(name: string, input: Params): FieldError[] {
+  const errors = typeof input.issueId === 'string' && isUuid(input.issueId) ? [] : [field('issueId', 'malformed')];
+  if (name === 'validationIssueDeleteFile') {
+    if (typeof input.attachmentId !== 'string' || !isUuid(input.attachmentId)) errors.push(field('attachmentId', 'malformed'));
+    return [...errors, ...mockFileDeleteReasonErrors(input.reason)];
+  }
+  const ids = input.attachmentIds;
+  if (!Array.isArray(ids) || ids.length === 0) return [...errors, field('attachmentIds', 'required')];
+  if (ids.length > FILES_PER_ATTACH) return [...errors, field('attachmentIds', 'too_many')];
+  ids.forEach((id, index) => { if (typeof id !== 'string' || !isUuid(id)) errors.push(field(`attachmentIds.${index}`, 'malformed')); });
+  if (!errors.length && new Set(ids.map(id => id.toLowerCase())).size !== ids.length) errors.push(field('attachmentIds', 'duplicate'));
+  return errors;
+}
+
 export function validateIssueAction(name: string, input: Params): FieldError[] {
+  if (name === 'validationIssueAttachFiles' || name === 'validationIssueDeleteFile') return validateIssueFileAction(name, input);
   if (name === 'validationIssueRegister') return [...prose(input, 'title', LIMIT.title, true), ...prose(input, 'body', LIMIT.body, true), ...['expected', 'actual', 'repro'].flatMap(k => prose(input, k, LIMIT.body, false))];
   if (name === 'validationIssueComment') return [...commentErrors(input, richComment(input)), ...rowReferenceShapeErrors(input.references)];
   if (name === 'roundDiscussionComment') return prose(input, 'body', COMMENT_BODY_MAX, true);
@@ -267,7 +287,39 @@ export function validateIssueAction(name: string, input: Params): FieldError[] {
   return [];
 }
 /** Body-free answers: ids and counts only, as the server's receipts; the state change answers its new `stateVersion`. */
-export function handleIssueAction(name: string, input: Params, actor: string, rounds: RoundDetail[], rules: RuleResult[]): { data: Record<string, unknown>; version: string | null } {
+type IssueUploads = {
+  readUpload?(id: string): UploadContent | null;
+  claimUploads?(ids: readonly string[]): void;
+};
+
+export function handleIssueAction(name: string, input: Params, actor: string, rounds: RoundDetail[], rules: RuleResult[], uploads?: IssueUploads): { data: Record<string, unknown>; version: string | null } {
+  if (name === 'validationIssueAttachFiles' || name === 'validationIssueDeleteFile') {
+    const issueId = String(input.issueId).toLowerCase();
+    if (!store.issues.some(issue => issue.id === issueId)) throw new MockActionNotFound();
+    if (name === 'validationIssueAttachFiles') {
+      const files = (input.attachmentIds as string[]).map(id => uploads?.readUpload?.(id.toLowerCase()) ?? null);
+      const createdAt = now();
+      const linked = files.map((file, index) => {
+        if (!file?.sha256 || !/^[a-f0-9]{64}$/.test(file.sha256) || file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file']) {
+          throw new MockActionInvalid([field(`attachmentIds.${index}`, 'invalid')]);
+        }
+        return { id: file.id, fileName: file.name, sizeBytes: file.size, sha256: file.sha256, archived: false };
+      });
+      for (const { id, ...file } of linked) {
+        issueFiles.set(id, file);
+        store.attachments.push({ issueId, attachmentId: id, id: randomUuidV4(), action: 'attached', actorId: actor, reason: null, createdAt });
+      }
+      uploads?.claimUploads?.(linked.map(file => file.id));
+      return { data: { id: issueId, issueId, count: linked.length }, version: null };
+    }
+    const attachmentId = String(input.attachmentId).toLowerCase();
+    const file = findIssuePreviewFile(issueId, attachmentId);
+    if (!file) throw new MockActionNotFound();
+    const reason = scrubFileDeleteReason(String(input.reason));
+    if (mockReasonNamesFile(reason, file.fileName)) throw new MockActionInvalid([field('reason', 'contains_file_name')]);
+    const id = recordIssueFileDeletion(attachmentId, reason, actor);
+    return { data: { id, issueId }, version: null };
+  }
   const text = (key: string) => typeof input[key] === 'string' && (input[key] as string).trim() ? (input[key] as string).trim() : null;
   if (name === 'validationIssueRegister') {
     const round = rounds.find(r => r.id === input.firstRoundId);
@@ -332,11 +384,13 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
   return { data: { id: occ.id, issueId: issue.id, added: true }, version: null };
 }
 /** Mirrors the admin delete by archiving the file and recording its deletion history. */
-export function recordIssueFileDeletion(attachmentId: string, reason: string) {
+export function recordIssueFileDeletion(attachmentId: string, reason: string, actorId?: string) {
   const file = store.attachments.find(a => a.attachmentId === attachmentId && a.action === 'attached');
   if (!file) throw new Error(`no attached file ${attachmentId}`);
   archiveIssueFile(attachmentId);
-  store.attachments.push({ ...file, id: crypto.randomUUID(), action: 'deleted', reason, createdAt: now() });
+  const id = randomUuidV4();
+  store.attachments.push({ ...file, id, actorId: actorId ?? file.actorId, action: 'deleted', reason, createdAt: now() });
+  return id;
 }
 /** The project of an issue, or `null` for an unknown id (#3809 d: a VF item links only an issue of its own project). */
 export const issueProject = (issueId: string) => store.issues.find(i => i.id === issueId)?.projectId ?? null;
