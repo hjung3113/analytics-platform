@@ -82,12 +82,12 @@ export function useMilestoneCreateParts({
   onCancel,
 }: MilestoneCreatePanelProps): MilestoneCreateParts {
   const [title, setTitle] = React.useState('');
-  const [why, setWhy, draft] = useHostFormSurfaceDraft(
-    JSON.stringify(['milestone-create', draftOpener, defaultManagedSystemId]),
-    { ready: draftReady },
-  );
   const [managedSystemId, setManagedSystemId] = React.useState(defaultManagedSystemId ?? '');
   const [analyticsAreaId, setAnalyticsAreaId] = React.useState('');
+  const [why, setWhy, draft] = useHostFormSurfaceDraft(
+    JSON.stringify(['milestone-create', draftOpener, managedSystemId, analyticsAreaId]),
+    { ready: draftReady && managedSystems.some(system => system.id === managedSystemId) },
+  );
   const [ownerActorId, setOwnerActorId] = React.useState('');
   const [startDate, setStartDate] = React.useState('');
   const [targetDate, setTargetDate] = React.useState('');

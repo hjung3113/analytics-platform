@@ -201,3 +201,45 @@ it('announces saving in an existing polite region and describes the focused subm
   await act(async () => settle());
   expect(status).toBeEmptyDOMElement();
 });
+
+it('locks restored draft discard until a refused save settles', async () => {
+  let refuse!: () => void;
+  const save = vi.fn((_note: string) => new Promise<void>((_resolve, reject) => {
+    refuse = () => reject(new Error('Refused'));
+  }));
+  function RestoredForm() {
+    const [note, setNote] = useState('Restored text');
+    const [failed, setFailed] = useState(false);
+    const surface = useFormSurface({
+      values: { note },
+      defaults: { note: '' },
+      draft: { restored: note !== '', discard: () => setNote('') },
+      onSubmit: async ({ note: submitted }) => {
+        await save(submitted).catch(() => setFailed(true));
+      },
+    });
+    return <form {...surface.formProps}>
+      <textarea aria-label="Note" value={note} readOnly />
+      {surface.draftNotice}
+      {failed && <p role="alert">Save refused</p>}
+      <FormSurfaceSubmit {...surface.submitProps}>Save</FormSurfaceSubmit>
+    </form>;
+  }
+  render(<RestoredForm />);
+  const discard = screen.getByRole('button', { name: '버리기' });
+  act(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(discard);
+  });
+  expect(save).toHaveBeenCalledExactlyOnceWith('Restored text');
+  await userEvent.click(discard);
+  expect(screen.getByRole('textbox', { name: 'Note' })).toHaveValue('Restored text');
+  expect(discard).toBeDisabled();
+
+  await act(async () => refuse());
+  expect(screen.getByRole('alert')).toHaveTextContent('Save refused');
+  expect(discard).toBeEnabled();
+  expect(screen.getByRole('textbox', { name: 'Note' })).toHaveValue('Restored text');
+  await userEvent.click(discard);
+  expect(screen.getByRole('textbox', { name: 'Note' })).toHaveValue('');
+});

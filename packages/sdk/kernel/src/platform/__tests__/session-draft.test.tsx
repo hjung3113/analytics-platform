@@ -12,20 +12,21 @@ const registry = createRegistry({
   menus: [{ id: 'editor', path: '/editor', group: groupId('g'), label: { ko: 'Editor', en: 'Editor' }, description: { ko: '', en: '' }, icon: House, primary: true,
     permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'management', pageKeys: [], features: { export: false, savedView: false, annotate: false, compare: false } }],
 });
-function Editor({ ready = true, draftKey = 'text' }: { ready?: boolean; draftKey?: string }) {
-  const [value, setValue, { restored, discard }] = useSessionDraft(draftKey, '', { ready });
+type EditorProps = { ready?: boolean; draftKey?: string; editBeforeReady?: boolean };
+function Editor({ ready = true, draftKey = 'text', editBeforeReady = false }: EditorProps) {
+  const [value, setValue, { restored, discard }] = useSessionDraft(draftKey, '', { ready, editBeforeReady });
   return <><input aria-label="draft" value={value} onChange={e => setValue(e.target.value)} /><button onClick={discard}>discard</button><p>{restored ? 'restored' : 'fresh'}</p></>;
 }
-function KeyedEditor({ ready = true, draftKey = 'text' }: { ready?: boolean; draftKey?: string }) {
+function KeyedEditor(props: EditorProps) {
   const { revision } = usePlatform();
-  return <Editor key={revision} ready={ready} draftKey={draftKey} />;
+  return <Editor key={revision} {...props} />;
 }
-function setup(keyed = false) {
+function setup(keyed = false, { editBeforeReady = false } = {}) {
   window.history.replaceState(null, '', '/editor');
   const listeners = new Set<() => void>();
   const adapter = testAdapter({ subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
   const View = keyed ? KeyedEditor : Editor;
-  const tree = (visible = true, ready = true, draftKey = 'text') => <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{visible && <View ready={ready} draftKey={draftKey} />}</PlatformProvider></I18nProvider></StrictMode>;
+  const tree = (visible = true, ready = true, draftKey = 'text') => <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{visible && <View ready={ready} draftKey={draftKey} editBeforeReady={editBeforeReady} />}</PlatformProvider></I18nProvider></StrictMode>;
   return { tree, bump: () => act(() => listeners.forEach(l => l())) };
 }
 const input = () => screen.getByRole('textbox') as HTMLInputElement;
@@ -71,6 +72,25 @@ describe('useSessionDraft lifecycle (#2108)', () => {
     view.rerender(tree());
     expect(input().value).toBe('typed');
     expect(screen.getByText('restored')).toBeTruthy();
+  });
+  it.each(['restore again', 'enter new text'])('masks an edited restoration during an access recheck (%s)', next => {
+    const { tree, bump } = setup(true, { editBeforeReady: true });
+    const view = render(tree());
+    type(); bump();
+    expect(screen.getByText('restored')).toBeTruthy();
+    fireEvent.change(input(), { target: { value: 'typed and edited' } });
+
+    view.rerender(tree(true, false));
+    expect(input().value).toBe('');
+    expect(screen.getByText('fresh')).toBeTruthy();
+    if (next === 'enter new text') {
+      fireEvent.change(input(), { target: { value: 'new input' } });
+      expect(input().value).toBe('new input');
+    }
+
+    view.rerender(tree());
+    expect(input().value).toBe(next === 'restore again' ? 'typed and edited' : 'new input');
+    expect(screen.getByText(next === 'restore again' ? 'restored' : 'fresh')).toBeTruthy();
   });
   it('keeps caller keys separate', () => {
     const { tree } = setup();

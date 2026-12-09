@@ -1,17 +1,25 @@
 import { useCallback, useContext, useLayoutEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { AppContext, LentPanelPlatformContext } from './contexts';
 import { useHostPlatform } from './hooks';
+import type { SessionDraftEntry, SessionDraftStore } from './sessionDraft';
 
-type DraftInput = 'initial' | 'restored' | 'entered' | 'edited-restoration';
-const wasRestored = (input: DraftInput) => input === 'restored' || input === 'edited-restoration';
-const wasEdited = (input: DraftInput) => input === 'entered' || input === 'edited-restoration';
+type DraftState<T> = {
+  store: SessionDraftStore;
+  key: string;
+  ready: boolean;
+  initial: T;
+  carried: SessionDraftEntry | undefined;
+  value: T;
+  input: 'initial' | 'restored' | 'entered';
+};
 
 /**
  * Opt-in unsaved input, scoped to the menu, sorted route params, pane and caller's key. Memory only; never store server results here.
  * Survives only a same-user session-generation remount; ordinary unmount, discard and user changes clear it.
  * Pass `ready: false` until the screen's item access re-fetch under the NEW session succeeds; until then returns `initial`.
  * The shell rechecks menu permission before mounting. The menu owns item permission/readiness, dirty guards and calling discard after save.
- * `editBeforeReady` lets an empty form accept fresh input while access is being checked. Fresh input takes precedence over a carried draft.
+ * A readiness recheck hides carried input, including edits to it, until access is confirmed again.
+ * `editBeforeReady` lets the form accept fresh input while access is being checked. Fresh input replaces any hidden draft.
  * `initial` is captured on activation; equality defaults to Object.is (provide isEqual for structured form input).
  */
 export function useSessionDraft<T>(key: string, initial: T, options?: { ready?: boolean; editBeforeReady?: boolean; retainOnSessionLoss?: boolean; isEqual?: (value: T, initial: T) => boolean }): [T, Dispatch<SetStateAction<T>>, { restored: boolean; discard: () => void }] {
@@ -25,29 +33,25 @@ export function useSessionDraft<T>(key: string, initial: T, options?: { ready?: 
   const ready = !lent && (options?.ready ?? true);
   const editBeforeReady = options?.editBeforeReady === true;
   const editable = !lent && (ready || editBeforeReady);
-  const read = (fresh?: { value: T; input: DraftInput }) => {
+  const read = (): DraftState<T> => {
     const entry = !lent && store.owner === owner ? store.entries.get(scopedKey) : undefined;
     const carried = entry?.owner === owner ? entry : undefined;
-    let value = initial;
-    let input: DraftInput = 'initial';
-    if (fresh !== undefined) {
-      value = fresh.value;
-      input = fresh.input;
-    } else if (ready && carried !== undefined) {
-      value = carried.value as T;
-      input = 'restored';
-    }
-    return { store, key: scopedKey, ready, initial, carried, value, input };
+    const snapshot = { store, key: scopedKey, ready, initial, carried };
+    return ready && carried
+      ? { ...snapshot, value: carried.value as T, input: 'restored' }
+      : { ...snapshot, value: initial, input: 'initial' };
   };
   const [state, setState] = useState(() => read());
   const sameDraft = state.store === store && state.key === scopedKey;
-  const changed = !sameDraft || state.ready !== ready;
-  const keepEntered = sameDraft && editBeforeReady && wasEdited(state.input);
-  const current = changed ? read(keepEntered ? { value: state.value, input: state.input } : undefined) : state;
-  if (changed) setState(current);
+  let current = state;
+  if (!sameDraft || state.ready !== ready) {
+    const keepInput = sameDraft && (state.input === 'restored' || (editBeforeReady && state.input === 'entered'));
+    current = keepInput ? { ...state, ready } : read();
+    setState(current);
+  }
   const equal = options?.isEqual ?? Object.is;
   const retainOnSessionLoss = options?.retainOnSessionLoss ?? false;
-  const publish = ready || wasEdited(current.input);
+  const publish = ready || current.input === 'entered';
   useLayoutEffect(() => {
     if (publish && store.owner === owner) {
       if (equal(current.value, current.initial)) store.entries.delete(scopedKey);
@@ -67,8 +71,10 @@ export function useSessionDraft<T>(key: string, initial: T, options?: { ready?: 
     if (!editable) return;
     setState(held => {
       if (held.store !== store || held.key !== scopedKey) return held;
-      const value = typeof next === 'function' ? (next as (value: T) => T)(held.value) : next;
-      return { ...held, value, input: wasRestored(held.input) ? 'edited-restoration' : 'entered' };
+      const fromRestoration = held.ready && held.input === 'restored';
+      const visible = held.input === 'restored' && !held.ready ? held.initial : held.value;
+      const value = typeof next === 'function' ? (next as (value: T) => T)(visible) : next;
+      return { ...held, value, input: fromRestoration ? 'restored' : 'entered' };
     });
   }, [editable, scopedKey, store]);
   const discard = useCallback(() => {
@@ -79,7 +85,8 @@ export function useSessionDraft<T>(key: string, initial: T, options?: { ready?: 
       ? { ...held, value: held.initial, input: 'initial' }
       : held);
   }, [store, scopedKey, lent]);
-  return [editable ? current.value : initial, setValue, { restored: ready && wasRestored(current.input), discard }];
+  const showValue = editable && (ready || current.input !== 'restored');
+  return [showValue ? current.value : initial, setValue, { restored: ready && current.input === 'restored', discard }];
 }
 
 /** The host calls this before retiring its subtree ahead of the next authenticated generation. */

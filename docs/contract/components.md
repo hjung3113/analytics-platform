@@ -491,8 +491,8 @@ Dialog·Sheet·상세 패널·페이지의 쓰기 폼은 `@ap/ui`의 `useFormSur
 
 - `values`에 현재 입력, `defaults`에 Scope·Context·진입점으로 알아낸 초깃값을 넘긴다. 훅은 최상위 칸을 비교한다. 배열·문서·폼 라이브러리의 변경 여부는 `dirty`로 선언한다. 항목이 바뀌면 해당 항목의 폼으로 다시 연다.
 - 실제 `form`에 `formProps`를 놓고 `FormSurfaceSubmit`에 `submitProps`와 단추 라벨을 넘긴다. 폼과 함께 `surface.confirmation`을 렌더링해 닫기 질문과 가드를 연결한다. `onSubmitAttempt`에서 이전 쓰기 결과를 비우고 `validate(values)`는 칸별 메시지를 돌려준다. `errors`는 `FormField`에, 서버의 칸 거절은 `setServerErrors`에 넘긴다. `disabledReason` 문자열은 단추 옆에 보이며, 기존 안내를 연결할 때는 `{ describedBy }`를 넘긴다. 단추를 누르면 검증이 실행된다. 앱이 쓰기를 할 수 없는 사유는 유효한 입력의 전송만 막는다.
-- `onSubmit(values)`에서 쓰기를 실행하고 저장이 끝나는 Promise를 돌려준다. `pending` 동안에는 전송한 입력을 바꿀 수 없게 하고, 제출 단추는 포커스를 유지한 채 진행 상태를 알린다. 실패 메시지는 입력 곁 한 곳에서 알린다. 성공 결과는 필요할 때 `useActionOutcome`에 넘긴다. 저장 성공 뒤 주소를 바꾸기 직전 `markSaved()`를 호출한다.
-- 복원이 필요한 폼은 `@ap/components`의 `useFormSurfaceDraft(draftKey, defaults, { ready, isEqual })`의 값·설정 함수를 칸에, 셋째 반환값을 `draft`에 연결해 `draftNotice`를 그린다. `draftKey`에는 새로 만들기를 연 곳과 대상을 담는다. 기존 기록을 편집할 때는 기록 ID와 서버 기준 버전을 담는다. 접근을 다시 확인할 때까지 `ready: false`를 준다. Kernel 초안은 같은 사람의 세션 재연결에서 복원되는 메모리 상태다. 저장 성공은 `markSaved()`로, 확인하고 버리기는 훅이 초안을 비운다.
+- `onSubmit(values)`에서 쓰기를 실행하고 저장이 끝나는 Promise를 돌려준다. `pending` 동안에는 전송한 입력을 바꿀 수 없게 하고, 제출 단추는 포커스를 유지한 채 진행 상태를 알린다. 실패 메시지는 입력 곁 한 곳에서 알린다. 성공 결과는 필요할 때 `useActionOutcome`에 넘긴다. 저장 성공 뒤 주소를 바꾸기 직전 `markSaved()`를 호출한다. 저장 뒤에도 폼을 열어 두면 입력을 초기화하거나 저장된 값을 변경 여부의 새 기준으로 삼는다.
+- 복원이 필요한 폼은 `@ap/components`의 `useFormSurfaceDraft(draftKey, defaults, { ready, isEqual })`의 값·설정 함수를 칸에, 셋째 반환값을 `draft`에 연결해 `draftNotice`를 그린다. `draftKey`에는 새로 만들기를 연 곳과 현재 쓰기 대상의 키를 함께 담는다. 대상 키가 같은 폼에서만 초안을 복원한다. 쓰기 대상을 바꾸면 이전 키의 입력을 비운다. 기존 기록을 편집할 때는 기록 ID와 서버 기준 버전을 담는다. 접근을 다시 확인할 때까지 `ready: false`를 준다. Kernel 초안은 같은 사람의 세션 재연결에서 복원되는 메모리 상태다. 저장 성공은 `markSaved()`로, 확인하고 버리기는 훅이 초안을 비운다. 저장 응답을 기다리는 동안 복원 안내의 «버리기»를 잠근다.
 
 | 나가는 길 | 연결 |
 | --- | --- |
@@ -525,12 +525,18 @@ function NameDialog({ close, save }: {
     onSubmitAttempt: () => setFailed(false),
     validate: ({ name }) => name.trim() ? {} : { name: '이름을 입력하세요.' },
     onSubmit: async ({ name }) => {
-      if (await save(name.trim())) {
-        surface.markSaved();
-        close();
-      } else {
-        setFailed(true);
+      let saved: boolean;
+      try {
+        saved = await save(name.trim());
+      } catch {
+        saved = false;
       }
+      if (!saved) {
+        setFailed(true);
+        return;
+      }
+      surface.markSaved();
+      close();
     },
   });
   return (
@@ -607,7 +613,7 @@ function NameDialog({ close, save }: {
 
 제출 중에는 조작을 잠근다. 명령은 제출 한 번에 한 번 호출하고, `onSubmit`이 Promise를 돌려주기 전에 던진 예외도 명령 실패로 처리한다. `conflict`, `fieldErrors`, 명령 실패는 유효한 선택의 입력값을 유지한다. 대상 오류는 `targetError`로 전달한다. `fieldErrors`는 `reason`을 뺀 키를 메뉴 필드의 `errors`로 그대로 넘긴다. 컨트롤이 대상 오류를 라디오 그룹과 선택 라디오에 연결하고 선택 라디오로 포커스를 옮긴다. `fieldErrors.reason`은 사유 입력에 연결한다. 연결 여부는 오류를 그린 렌더에 `aria-invalid="true"`인 활성 입력이 있는지로 판단한다. 빈 문자열이거나 공백뿐인 오류 문구는 없는 것으로 본다. 남은 문구가 없거나 연결된 입력이 없는 거절에는 폼 오류를 한 번 표시한다.
 
-취소, Escape, 열린 트리거로 닫으면 포커스가 어디 있든 트리거로 돌아간다. 이 세 닫기가 입력을 담은 폼(대상을 골랐으면 입력이 있는 것으로 본다)을 닫기 전에 FormSurface로 묻는다. 이 동작이 필요 없는 호출은 `confirmDiscard={false}`를 선언한다. «버리기»는 위와 같이 닫고 트리거로 포커스를 돌리며, «계속 작성»은 폼·초안·묻기 전 포커스를 그대로 둔다. 입력이 없으면 바로 닫는다. 제출 중의 닫기, 대상 철회와 비활성화로 초안을 버리는 경우는 묻지 않는다(#3808). 주소를 떠날 때도 같은 질문을 쓴다. 대상을 고른 동안 Kernel 가드 `useUnsavedGuard(…, { leaves: 'address' })`를 등록해 쿼리만 바뀌는 이동(서랍 닫기, 다른 행)과 뒤로 가기도 셸의 떠나기 확인을 거치고, 떠나기를 확정하면 고른 대상과 입력을 버린다. 같은 가드라 새로고침과 탭 닫기도 브라우저의 확인을 거친다. 제출 중에는 닫기처럼 떠나기도 묻지 않는다(#3763). 응답으로 닫히거나 오류가 붙을 때는 사용자가 컨트롤 밖으로 옮긴 포커스를 유지한다. 트리거가 사라지면 현재 상태 표시로 돌아간다. 실패 후 폼에 남고 잠긴 입력에서 포커스를 잃었다면 활성 오류 입력이나 다시 제출할 버튼으로 옮긴다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
+취소, Escape, 열린 트리거로 닫으면 포커스가 어디 있든 트리거로 돌아간다. 이 세 닫기가 입력을 담은 폼(대상을 골랐으면 입력이 있는 것으로 본다)을 닫기 전에 FormSurface로 묻는다. 이 동작이 필요 없는 호출은 `confirmDiscard={false}`를 선언한다. «버리기»는 위와 같이 닫고 트리거로 포커스를 돌리며, «계속 작성»은 폼·초안·묻기 전 포커스를 그대로 둔다. 입력이 없으면 바로 닫는다. 제출 중의 닫기, 대상 철회와 비활성화로 초안을 버리는 경우는 묻지 않는다(#3808). Kernel 이동 가드와 떠나기 대화상자를 함께 연결한 셸에서는 주소를 떠날 때도 같은 질문을 쓴다. 컨트롤은 이 셸에서 대상을 고른 동안 Kernel 가드 `useUnsavedGuard(…, { leaves: 'address' })`를 등록해 쿼리만 바뀌는 이동(서랍 닫기, 다른 행)과 뒤로 가기도 셸의 떠나기 확인을 거치고, 떠나기를 확정하면 고른 대상과 입력을 버린다. 같은 가드라 새로고침과 탭 닫기도 브라우저의 확인을 거친다. 제출 중에는 닫기처럼 떠나기도 묻지 않는다(#3763). 응답으로 닫히거나 오류가 붙을 때는 사용자가 컨트롤 밖으로 옮긴 포커스를 유지한다. 트리거가 사라지면 현재 상태 표시로 돌아간다. 실패 후 폼에 남고 잠긴 입력에서 포커스를 잃었다면 활성 오류 입력이나 다시 제출할 버튼으로 옮긴다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
 
 ### ActorName (#3763)
 

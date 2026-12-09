@@ -225,7 +225,10 @@ export function useFormSurface<T>({
     draftNotice: draft?.restored && (
       <p role="status" className="text-xs text-text-secondary">
         {copy.restored[lang]}{' '}
-        <Button type="button" size="sm" variant="ghost" onClick={draft.discard}>{copy.discard[lang]}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={pending}
+          onClick={() => { if (!inFlight.current) draft.discard(); }}>
+          {copy.discard[lang]}
+        </Button>
       </p>
     ),
   };
