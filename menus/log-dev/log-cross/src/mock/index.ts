@@ -13,6 +13,12 @@ import {
   type VfReconfirmRow,
 } from '../endpoints';
 
+let lookupSoftware: (modelId: string, softwareId: string) => string | null = () => null;
+
+export function setVfDefectsMockSoftwareLookup(lookup: typeof lookupSoftware) {
+  lookupSoftware = lookup;
+}
+
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 const CURSOR_MAX_LENGTH = 4096;
@@ -34,7 +40,7 @@ const MODEL_C_ID = '14470000-0000-4000-8000-000000000003';
 const ACTOR_A_ID = '14470000-0000-4000-8000-000000342641';
 const ACTOR_B_ID = '14470000-0000-4000-8000-000000342642';
 
-const CONFIRMED_ROWS: readonly VfDefectRow[] = [
+const CONFIRMED_ROWS: readonly Omit<VfDefectRow, 'softwareLabel'>[] = [
   {
     requestId: LINKED_REQUEST_ID,
     projectId: LINKED_PROJECT_ID,
@@ -43,7 +49,6 @@ const CONFIRMED_ROWS: readonly VfDefectRow[] = [
     modelId: LINKED_MODEL_ID,
     modelCode: 'ETCH-300',
     softwareId: LINKED_SOFTWARE_ID,
-    softwareLabel: '3.2.1',
     roundSeq: 3,
     itemId: 'VF-001',
     itemKind: 'single',
@@ -69,7 +74,6 @@ const CONFIRMED_ROWS: readonly VfDefectRow[] = [
     modelId: MODEL_B_ID,
     modelCode: 'MODEL-B',
     softwareId: '14470000-0000-4000-8000-000000003401',
-    softwareLabel: '3.1.0',
     roundSeq: 1,
     itemId: 'VF-007',
     itemKind: 'single',
@@ -95,7 +99,6 @@ const CONFIRMED_ROWS: readonly VfDefectRow[] = [
     modelId: MODEL_C_ID,
     modelCode: 'CMP-120',
     softwareId: null,
-    softwareLabel: null,
     roundSeq: 2,
     itemId: 'VF-012',
     itemKind: 'single',
@@ -115,7 +118,7 @@ const CONFIRMED_ROWS: readonly VfDefectRow[] = [
   },
 ];
 
-const RECONFIRM_ROWS: readonly VfReconfirmRow[] = [
+const RECONFIRM_ROWS: readonly Omit<VfReconfirmRow, 'softwareLabel'>[] = [
   {
     requestId: LINKED_REQUEST_ID,
     projectId: LINKED_PROJECT_ID,
@@ -124,7 +127,6 @@ const RECONFIRM_ROWS: readonly VfReconfirmRow[] = [
     modelId: LINKED_MODEL_ID,
     modelCode: 'ETCH-300',
     softwareId: LINKED_SOFTWARE_ID,
-    softwareLabel: '3.2.1',
     roundSeq: 3,
     itemId: 'VF-004',
     itemKind: 'single',
@@ -151,7 +153,6 @@ const RECONFIRM_ROWS: readonly VfReconfirmRow[] = [
     modelId: MODEL_B_ID,
     modelCode: 'MODEL-B',
     softwareId: '14470000-0000-4000-8000-000000003401',
-    softwareLabel: '3.1.0',
     roundSeq: 1,
     itemId: 'VF-009',
     itemKind: 'single',
@@ -198,7 +199,7 @@ type CursorKey = CursorPayload['after'];
 const cursorOrder = (direction: 1 | -1) =>
   compareFields<CursorKey>([{ get: k => k.time, direction }, { get: k => k.requestId }, { get: k => k.itemId }]);
 
-function pageEntries<Row extends { requestId: string; itemId: string }>(
+function pageEntries<Row extends { requestId: string; itemId: string; modelId: string; softwareId: string | null }>(
   entries: { time: number; row: Row }[],
   limit: number,
   order: VfDefectsOrder,
@@ -214,7 +215,7 @@ function pageEntries<Row extends { requestId: string; itemId: string }>(
     after: prior?.after ?? null,
   });
   return {
-    rows: page.map(({ row }) => row),
+    rows: page.map(({ row }) => ({ ...row, softwareLabel: row.softwareId === null ? null : lookupSoftware(row.modelId, row.softwareId) })),
     total: entries.length,
     nextCursor: next ? cursorCodec.encode({ kind, binding, anchor, after: next }) : null,
   };
@@ -260,7 +261,7 @@ export function readVfDefects(params: VfDefectsParams, actor: RoleId): VfDefects
     period === 'all' || (time >= anchor - PERIOD_DAYS[period] * DAY_MS && time <= anchor);
 
   const modelCounts = new Map<string, { modelId: string; modelCode: string; count: number }>();
-  const confirmed: { time: number; row: VfDefectRow }[] = [];
+  const confirmed: { time: number; row: Omit<VfDefectRow, 'softwareLabel'> }[] = [];
   for (const row of CONFIRMED_ROWS) {
     const time = Date.parse(row.confirmation.recordedAt);
     if (!inPeriod(time)) continue;
@@ -270,7 +271,7 @@ export function readVfDefects(params: VfDefectsParams, actor: RoleId): VfDefects
     if (modelId === undefined || modelId === row.modelId) confirmed.push({ time, row });
   }
 
-  const stale: { time: number; row: VfReconfirmRow }[] = [];
+  const stale: { time: number; row: Omit<VfReconfirmRow, 'softwareLabel'> }[] = [];
   for (const row of RECONFIRM_ROWS) {
     const time = Date.parse(row.previousDecision.recordedAt);
     if (!inPeriod(time)) continue;

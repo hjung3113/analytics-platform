@@ -67,7 +67,7 @@ it('searches and selects with arrows and Enter, and Escape dismisses the choices
   await screen.findByRole('option', { name: '김민준 (설비기술팀)' });
   await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
   expect(onChange).toHaveBeenCalledExactlyOnceWith(namesake);
-  expect(field()).toHaveAccessibleDescription('김민준 설비기술팀');
+  expect(field()).toHaveAccessibleDescription('김민준 (설비기술팀)');
   const next = await searchField(user);
   await user.type(next, '김');
   await screen.findByRole('option', { name: '김민준 (포토공정1팀)' });
@@ -110,7 +110,7 @@ it('uses a generic name when the directory returned the id as the display name',
   mount({ initialOptions: [member], value: member });
   fireEvent.click(field());
   expect(screen.getByRole('option', { name: '이름 확인 불가 (포토공정1팀)' })).toBeVisible();
-  expect(field()).toHaveAccessibleDescription('이름 확인 불가 포토공정1팀');
+  expect(field()).toHaveAccessibleDescription('이름 확인 불가 (포토공정1팀)');
   expect(screen.getByRole('button', { name: '이름 확인 불가 선택 해제' })).toBeVisible();
   expect(document.body.textContent).not.toContain(kim.userId);
 });
@@ -128,7 +128,7 @@ it.each([
   fireEvent.click(field());
   const option = department ? `${name} (${department})` : name;
   expect(screen.getByRole('option', { name: option }).textContent).toBe(option);
-  expect(field()).toHaveAccessibleDescription([name, department].filter(Boolean).join(' '));
+  expect(field()).toHaveAccessibleDescription(option);
   expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
   expect(document.body.textContent?.toLowerCase()).not.toContain(uuid);
 });
@@ -141,6 +141,21 @@ it('treats an opaque id with trailing space as the person\'s id in the option, s
   expect(field()).toHaveAccessibleDescription('이름 확인 불가');
   expect(screen.getByRole('button', { name: '이름 확인 불가 선택 해제' })).toBeVisible();
   expect(document.body.textContent).not.toContain('opa-42');
+});
+
+it.each([
+  [uuid, '사용자 abcdef12', ` 설비기술팀 (${uuid}) `, '이름 확인 불가', '설비기술팀'],
+  ['opaque-42', '김민준[opaque-42]', '설비opaque-42기술팀', '김민준[opaque-42]', '설비opaque-42기술팀'],
+] as const)('applies the display ID rule (%s) to the option, selection and clear name', (userId, displayName, affiliation, name, department) => {
+  const member = { userId, displayName, affiliation };
+  const shortFallback = { userId: 'fedcba21-3456-4000-8000-000000000003', displayName: '사용자 abcdef12', affiliation: '' };
+  const label = `${name} (${department})`;
+  mount({ initialOptions: [member, shortFallback], value: member });
+  fireEvent.click(field());
+  expect(screen.getByRole('option', { name: label })).toHaveTextContent(label);
+  expect(field()).toHaveAccessibleDescription(label);
+  expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
+  expect(screen.getByRole('option', { name: '사용자 abcdef12' })).toBeVisible();
 });
 
 it('shows a search failure, retries and distinguishes an empty reply', async () => {

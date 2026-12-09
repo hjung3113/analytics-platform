@@ -1,6 +1,8 @@
 import type { HierarchyNode, HierarchyPage } from '@ap/contracts';
 import { models, projects, fixtureId } from './fixtures';
 
+import { catalogSoftwareLabel } from './software';
+
 type Params = Record<string, unknown>;
 const cursors = new Map<string, { binding: string; after: string }>();
 function graph(): HierarchyNode[] {
@@ -15,8 +17,10 @@ function graph(): HierarchyNode[] {
       nodes.set(p, { id: p, parentId: v, kind: 'process', label: process.name, hasChildren: false, target: { menuId: 'log-models', page: { vendorId: model.vendorId, processId: process.id } } });
       nodes.set(m, { id: m, parentId: p, kind: 'model', label: model.name, hasChildren: false, target });
       if (model.id === fixtureId(1)) {
-        const s = `${m}/s/${fixtureId(31)}`;
-        nodes.set(s, { id: s, parentId: m, kind: 'software', label: '3.2.1', hasChildren: false, target: project ? { ...target, page: { node: s } } : target });
+        const softwareId = fixtureId(31);
+        const label = catalogSoftwareLabel(model.id, softwareId);
+        const s = `${m}/s/${softwareId}`;
+        if (label !== null) nodes.set(s, { id: s, parentId: m, kind: 'software', label, hasChildren: false, target: project ? { ...target, page: { node: s } } : target });
       }
     }
   }

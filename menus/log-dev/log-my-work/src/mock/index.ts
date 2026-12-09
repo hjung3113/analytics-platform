@@ -10,6 +10,12 @@ import {
   type VfMyQueueRow,
 } from '../endpoints';
 
+let lookupSoftware: (modelId: string, softwareId: string) => string | null = () => null;
+
+export function setVfMyQueueMockSoftwareLookup(lookup: typeof lookupSoftware) {
+  lookupSoftware = lookup;
+}
+
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 const CURSOR_MAX_LENGTH = 4096;
@@ -25,7 +31,7 @@ const LINKED_REQUEST_ID = '14470000-0000-4000-8000-000000000301';
 const LINKED_ATTEMPT_ID = '14470000-0000-4000-8000-000000000401';
 
 
-type SeedWaitingRow = Omit<VfMyQueueRow, 'roundPendingCount'>;
+type SeedWaitingRow = Omit<VfMyQueueRow, 'roundPendingCount' | 'softwareLabel'>;
 
 /**
  * No seeded row carries a discussion issue (`issueLink: 'none'`, `validationIssueId: null`): a link created in the log-models
@@ -43,7 +49,6 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     modelId: LINKED_MODEL_ID,
     modelCode: 'ETCH-300',
     softwareId: LINKED_SOFTWARE_ID,
-    softwareLabel: '3.2.1',
     roundSeq: 3,
     itemId: 'VF-002',
     itemKind: 'single',
@@ -62,7 +67,6 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     modelId: LINKED_MODEL_ID,
     modelCode: 'ETCH-300',
     softwareId: LINKED_SOFTWARE_ID,
-    softwareLabel: '3.2.1',
     roundSeq: 3,
     itemId: 'VF-005',
     itemKind: 'single',
@@ -81,7 +85,6 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     modelId: LINKED_MODEL_ID,
     modelCode: 'ETCH-300',
     softwareId: LINKED_SOFTWARE_ID,
-    softwareLabel: '3.2.1',
     roundSeq: 3,
     itemId: 'VF-004',
     itemKind: 'single',
@@ -162,7 +165,7 @@ export function readVfMyQueue(
   });
 
   return {
-    rows: page.map(({ row }) => row),
+    rows: page.map(({ row }) => ({ ...row, softwareLabel: row.softwareId === null ? null : lookupSoftware(row.modelId, row.softwareId) })),
     total: entries.length,
     nextCursor: next ? cursorCodec.encode({ binding, anchor, after: next }) : null,
   };

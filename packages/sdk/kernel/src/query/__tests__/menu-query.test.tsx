@@ -768,6 +768,20 @@ describe('useMenuFetch (caller-driven: table loadPage, export)', () => {
     expect(at(f.requests, 0).context).toEqual({ from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00' });
   });
 
+  it('gives each fetch its own Context when the adapter normalizes requests in place', async () => {
+    const seen: MenuQuery['context'][] = [];
+    const f = fixture({ answer: request => {
+      seen.push(structuredClone(request.context));
+      request.context.from = '2026-09-25T10:00:00';
+      return response('ok', ['collection', 'coverage']);
+    } });
+    const fetcher = mountFetch(f);
+    await fetcher().fetch({ page: 1 });
+    await fetcher().fetch({ page: 2 });
+    const context = { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' };
+    expect(seen).toEqual([context, context]);
+  });
+
   it('answers not_ready without reaching the adapter while Scope is unvalidated', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00');
     let finishValidation!: (check: ScopeCheck) => void;

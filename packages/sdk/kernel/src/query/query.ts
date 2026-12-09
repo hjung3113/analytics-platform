@@ -405,13 +405,13 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   const periodReady = spec.context.time !== 'apply' || (global.from !== null && global.to !== null);
   const transport = async (context: MenuQueryContext, params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => {
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
-    // Copy the request Context before transport so recovery cannot bind to adapter-mutated inputs.
-    const submitted = structuredClone(context);
+    // Isolate the projection and recovery inputs from normalization inside the adapter.
+    const requestContext = structuredClone(context);
     const projectedKey = jsonHash([projected]);
-    const response = await adapter.menuQuery({ endpoint: spec.id, context, params }, signal);
+    const response = await adapter.menuQuery({ endpoint: spec.id, context: requestContext, params }, signal);
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
-    const checked = checkMenuResponse(spec, submitted, response);
-    return lent ? checked : bindQueryRecovery(checked, submitted, inputs,
+    const checked = checkMenuResponse(spec, context, response);
+    return lent ? checked : bindQueryRecovery(checked, context, inputs,
       host => jsonHash([projectMenuContext(spec, host, options)]) === projectedKey, signal);
   };
   // Without a chosen custom group the adapter is called in the same tick as before; only expansion adds awaits.
@@ -499,11 +499,13 @@ export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
   const platform = useHostPlatform();
   const queryEngine = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
-  const { ready, send, notReady } = menuRequest(spec, { ...platform, queryEngine }, { detached: true, lent });
-  const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => ready && (!lent || lent.current())
-    ? send(params, signal)
-    : Promise.resolve(notReady());
-  return { ready, fetch };
+  return useMemo(() => {
+    const { ready, send, notReady } = menuRequest(spec, { ...platform, queryEngine }, { detached: true, lent });
+    const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => ready && (!lent || lent.current())
+      ? send(params, signal)
+      : Promise.resolve(notReady());
+    return { ready, fetch };
+  }, [spec, platform, queryEngine, lent]);
 }
 
 /**

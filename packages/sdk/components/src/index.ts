@@ -119,6 +119,7 @@ export { failureText } from './saved-view/text';
 export { ShareTargetPicker, type ShareGroupsState, type ShareMode, type ShareTargetDraft, type ShareTargetPickerProps } from './saved-view/ShareTargetPicker';
 export { GroupEditor, type GroupEditorProps } from './saved-view/GroupEditor';
 export { ActorName, type ActorNameProps } from './people/ActorName';
+export { EntityPicker, type EntityOption, type EntityPickerProps } from './people/EntityPicker';
 export { PersonPicker, type PersonPickerProps } from './people/PersonPicker';
 export { personLabel, usePeopleSearch, type PeopleSearch, type PeopleSearchState } from './people/people';
 export { toggleMember } from './saved-view/people';
