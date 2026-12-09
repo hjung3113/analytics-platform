@@ -56,6 +56,8 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
   let admin: Person;
   let admin2: Person;
   let user: Person;
+  // The actor the `write` and `query` helpers use when a test names none: `admin`, unless a describe sets its own.
+  let writer: Person;
 
   const cookieHeader = (cookie: string) => ({ cookie: `${SESSION_COOKIE_NAME}=${cookie}` });
 
@@ -91,7 +93,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       raw?: string;
     } = {},
   ) {
-    const who = opts.who ?? admin;
+    const who = opts.who ?? writer;
     const key = opts.key === undefined ? randomUUID() : opts.key;
     const headerKey = opts.headerKey === undefined ? key : opts.headerKey;
     const ifMatch =
@@ -149,7 +151,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         [who.id],
       )
     ).rows[0].n as number;
-  const query = (targetScopeId: unknown, who: Person | null = admin, body: unknown = undefined) =>
+  const query = (targetScopeId: unknown, who: Person | null = writer, body: unknown = undefined) =>
     app.inject({
       method: 'POST',
       url: '/api/v1/menu-query',
@@ -183,6 +185,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
     admin = await newPerson('admin');
     admin2 = await newPerson('admin');
     user = await newPerson('user');
+    writer = admin;
   });
 
   afterAll(async () => {
@@ -309,13 +312,13 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         await app.inject({
           method: 'GET',
           url: '/api/v1/platform/notices',
-          headers: cookieHeader(user.cookie),
+          headers: cookieHeader(reader.cookie),
         })
       )
         .json<{ data: { items: Array<{ id: string }> } | null }>()
         .data?.items.map((item) => item.id) ?? [];
     const homeIds = async () =>
-      (await query(null)).json<{ data: Array<{ id: string }> | null }>().data?.map((r) => r.id) ??
+      (await query(null, reader)).json<{ data: Array<{ id: string }> | null }>().data?.map((r) => r.id) ??
       [];
     const auditEvents = async (id: string) =>
       (
@@ -324,6 +327,18 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
           ['platform_notice', id],
         )
       ).rows as Array<{ event_type: string; detail: Record<string, unknown> }>;
+    // Its own actors: the global limiter gives an actor 100 requests a minute (server.ts), and these tests would
+    // spend the shared `admin`'s share, so every later test would answer 429.
+    let owner: Person;
+    let reader: Person;
+    beforeAll(async () => {
+      owner = await newPerson('admin');
+      reader = await newPerson('user');
+      writer = owner;
+    });
+    afterAll(() => {
+      writer = admin;
+    });
 
     it('delete keeps the row with deleted_at and a risen revision; the management list and Home exclude it', async () => {
       const created = await write('save', draft('soft-hide'));
@@ -407,7 +422,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         expect(JSON.stringify(audit)).not.toContain(PREFIX);
         expect(JSON.stringify(audit)).not.toContain('본문');
       }
-      expect((await cacheRow(admin.id, key))?.response_status).toBe(200);
+      expect((await cacheRow(owner.id, key))?.response_status).toBe(200);
     });
 
     it('restore under a stale expectedVersion is conflict with the current version; the row stays deleted and nothing is recorded', async () => {
@@ -419,7 +434,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       const [row] = await rowsOf(`${PREFIX} soft-stale`);
       expect(row.deleted_at).toBeInstanceOf(Date);
       expect(row.revision).toBe(2);
-      expect(await cacheRow(admin.id, key)).toBeUndefined();
+      expect(await cacheRow(owner.id, key)).toBeUndefined();
       expect((await auditEvents(id)).map((r) => r.event_type)).toEqual([
         'platform_notice_created',
         'platform_notice_deleted',
@@ -439,7 +454,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       ).toBe('not_found');
       const [row] = await rowsOf(`${PREFIX} soft-live`);
       expect([row.deleted_at, row.revision]).toEqual([null, 1]);
-      expect(await cacheRow(admin.id, key)).toBeUndefined();
+      expect(await cacheRow(owner.id, key)).toBeUndefined();
       expect((await auditEvents(live)).map((r) => r.event_type)).toEqual(['platform_notice_created']);
     });
 
@@ -453,17 +468,17 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       await write('delete', { id: id2, expectedVersion: 'v1' });
       const stateBefore = JSON.stringify(await rowsOf(`${PREFIX} soft-user-2`));
 
-      const denied = await write('restore', { id: id2, expectedVersion: 'v2' }, { who: user });
+      const denied = await write('restore', { id: id2, expectedVersion: 'v2' }, { who: reader });
       expect(denied.answer).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
-      const malformed = await write('restore', {}, { who: user, raw: '{nope' });
+      const malformed = await write('restore', {}, { who: reader, raw: '{nope' });
       expect(malformed.answer).toMatchObject({ outcome: 'forbidden', replayed: false });
-      const replay = await write('restore', { id, expectedVersion: 'v2' }, { who: user, key });
+      const replay = await write('restore', { id, expectedVersion: 'v2' }, { who: reader, key });
       expect(replay.answer).toMatchObject({ outcome: 'forbidden', replayed: false });
-      const versionProbe = await write('restore', { id: id2, expectedVersion: 'v9' }, { who: user });
+      const versionProbe = await write('restore', { id: id2, expectedVersion: 'v9' }, { who: reader });
       expect(versionProbe.answer).toMatchObject({ outcome: 'forbidden', version: null });
 
       expect(JSON.stringify(await rowsOf(`${PREFIX} soft-user-2`))).toBe(stateBefore);
-      expect(await cacheCount(user)).toBe(0);
+      expect(await cacheCount(reader)).toBe(0);
       expect((await auditEvents(id2)).map((r) => r.event_type)).toEqual([
         'platform_notice_created',
         'platform_notice_deleted',
@@ -505,8 +520,8 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         'platform_notice_deleted',
         'platform_notice_restored',
       ]);
-      expect((await cacheRow(admin.id, deleteKey))?.response_status).toBe(200);
-      expect((await cacheRow(admin.id, restoreKey))?.response_status).toBe(200);
+      expect((await cacheRow(owner.id, deleteKey))?.response_status).toBe(200);
+      expect((await cacheRow(owner.id, restoreKey))?.response_status).toBe(200);
 
       // The stored delete answer is still a replay after the restore: a retry of the delete does not delete again.
       const deleteRetry = await write('delete', { id, expectedVersion: 'v1' }, { key: deleteKey });
@@ -529,10 +544,10 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       expect((await write('restore', { id, expectedVersion: 'v2' }, { ifMatch: 'v1' })).answer?.outcome).toBe('error');
       expect((await write('restore', { id, expectedVersion: 'v2' }, { key, headerKey: null })).answer?.outcome).toBe('invalid');
       expect(
-        (await write('restore', { ...draft('x'), id, expectedVersion: 'v2' }, { key })).answer,
+        (await write('restore', { id, expectedVersion: 'v2', title: draft('x').title }, { key })).answer,
       ).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['title'], code: 'unknown_key' }] });
       expect((await rowsOf(`${PREFIX} soft-headers`))[0]?.deleted_at).toBeInstanceOf(Date);
-      expect(await cacheRow(admin.id, key)).toBeUndefined();
+      expect(await cacheRow(owner.id, key)).toBeUndefined();
     });
   });
 
