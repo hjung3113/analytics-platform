@@ -28,7 +28,8 @@ vi.mock('@ap/components', async importOriginal => ({
 const units = comparisonUnits('combined', {});
 const unit = units[0]!;
 const PPID = 'PPID: Operation 하나를 수행하는 레시피 흐름. PPID 하나는 여러 Recipe로 이루어집니다.';
-const LAYER = 'L1·L2 (PPID-204 · L2): Layer 순번. PPID 안에서 L1 Process가 나올 때마다 하나씩 늘어나는 공정 층입니다.';
+const LAYER = 'L1·L2 (PPID-204 · L2): 묶음 이름의 Layer 순번. PPID 안에서 L1 Process가 나올 때마다 하나씩 늘어납니다.';
+const L1_TOTAL = 'L1 총시간: Recipe 실행 전체(L1 Process) 시간. 비교 묶음에 든 모든 Layer의 실행을 함께 셉니다. 묶음 이름의 L1·L2(Layer 순번)와 다릅니다.';
 
 function chartHtml(html: string, chartId: string) {
   const start = html.indexOf(`data-chart="${chartId}"`);
@@ -54,5 +55,8 @@ describe('RCC states what its abbreviations mean where they are read (#3764 UX-0
     const chart = chartHtml(html, chartId);
     expect(chart).toContain(PPID);
     expect(chart).toContain(LAYER);
+    // Only the total chart's title reads «L1 총시간»; the Layer chart does not repeat it.
+    if (chartId === 'rcc-totals') expect(chart).toContain(L1_TOTAL);
+    else expect(chart).not.toContain(L1_TOTAL);
   });
 });

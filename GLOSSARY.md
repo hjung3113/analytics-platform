@@ -327,10 +327,10 @@ _Avoid_: Job — Lot과 Job은 다른 개념이다(아래 Job 참고). Carrier�
 한 Lot이 **특정 시점에** 수행하는 작업(실행 인스턴스). 한 Lot이 하나의 Operation을 수행할 때도 여러 Job으로 나뉠 수 있다 — Lot:Job은 1:1이 아니다. XFR/FNC/PRC 동작의 시간 기반 생산성 분석은 이 Job 단위로 이뤄진다.
 
 **비Process 체류**:
-Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(이송·대기). 생산성 개요는 체류 시간 합을 완료 Job 수로 나눈 Job 1건당 시간으로 보인다(#3764 소유자 확인).
+Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(큐 대기). 생산성 개요는 체류 시간 합을 완료 Job 수로 나눈 Job 1건당 시간으로 보인다(#3764 소유자 확인).
 
 **P50 · P95**:
-완료 Job 사이클타임의 50번째·95번째 백분위수. 절반이 P50 안에, 95%가 P95 안에 끝난다(#3764 소유자 확인).
+완료 Job 사이클타임의 50번째·95번째 백분위수(#3764 소유자 확인).
 
 **Occurrence** (`equipmentId`, `entityType`, `anchor`):
 파서가 완료한 실행 한 건을 가리키는 식별 키이며 세 값의 조합이다. Lot ID로 대체하지 않는다. anchor는 파서의 RecordSequence를 담은 불투명 숫자 문자열로 시각이 아니며 한 설비 안에서만 같음을 비교한다. 시작 시각은 키와 별도 표시 필드다([ADR-0094](docs/adr/0094-occurrence-anchor-is-record-sequence.md)). 분석 Context와 별개인 목적지 객체 ID로 전달한다([06 §6.1](docs/contract/kernel.md#61-식별자와-url-소유-상태-decided)).

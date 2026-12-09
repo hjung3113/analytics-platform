@@ -42,8 +42,8 @@ function answer({ endpoint }: MenuQuery): ApiResponse<unknown> {
   return { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' };
 }
 
-const DWELL = '비Process 체류: Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(이송·대기). Job 1건당 시간으로 셉니다.';
-const PERCENTILES = 'P50·P95: 완료 Job 사이클타임의 50번째·95번째 백분위수. 절반이 P50 안에, 95%가 P95 안에 끝납니다.';
+const DWELL = '비Process 체류: Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(큐 대기). Job 1건당 시간으로 셉니다.';
+const PERCENTILES = 'P50·P95: 완료 Job 사이클타임의 50번째·95번째 백분위수.';
 
 it.each(['지표 요약', '확인할 항목'])('the «%s» panel note states what 비Process 체류 and P50·P95 mean (#3764 UX-06)', async panel => {
   vi.stubGlobal('localStorage', memoryStorage());
@@ -58,4 +58,6 @@ it.each(['지표 요약', '확인할 항목'])('the «%s» panel note states wha
   const description = document.getElementById(note.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
   expect(description).toContain(DWELL);
   expect(description).toContain(PERCENTILES);
+  // Percentiles are interpolated and rounded, so the note promises no observed share of jobs (#3764 UX-06 C3).
+  expect(description).not.toContain('P50 안에');
 });
