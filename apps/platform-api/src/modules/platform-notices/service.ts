@@ -204,6 +204,7 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
           // A tombstone already holds this id (a seeded or imported row): nothing moved. A conflict carries no data and
           // is never recorded.
           if (deleted.kind === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
+          if (deleted.kind === 'missing') return answer(correlationId, 'not_found');
           await auditNotice('platform_notice_deleted', current.id, {
             revision_before: current.revision,
           });
@@ -216,6 +217,7 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
           const restored = await restoreNotice(tx, current);
           // A live row already holds this id: nothing moved, the tombstone stays.
           if (restored.kind === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
+          if (restored.kind === 'missing') return answer(correlationId, 'not_found');
           const revision = restored.row.revision as number;
           await auditNotice('platform_notice_restored', current.id, {
             revision_before: current.revision,

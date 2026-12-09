@@ -225,44 +225,63 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
     uses: ['listNotices', 'saveNotice', 'deleteNotice', 'restoreNotice'],
     mode: 'console',
     run: async () => {
-      // The version to delete the fixture under, once the restore answered; null while the notice is not known to be live.
-      // What the judge found, and the restored fixture to delete: null while the notice is not known to be live.
-      const judge = async (): Promise<{ problem: string | null; restored: { id: string; version: string } | null }> => {
+      // The restored fixture, captured the moment restore answers ok; null while the notice is not known to be live.
+      const fixture: { live: { id: string; version: string } | null } = { live: null };
+      const judge = async (): Promise<string | null> => {
         const created = await adapter.saveNotice({ ...draft(), idempotencyKey: crypto.randomUUID() });
         const createdBad = noticeProblem(created, 'saveNotice (create)');
-        if (createdBad) return { problem: createdBad, restored: null };
+        if (createdBad) return createdBad;
         const notice = created.data!;
         const gone = await adapter.deleteNotice({ id: notice.id, expectedVersion: notice.version, idempotencyKey: crypto.randomUUID() });
-        if (gone.outcome !== 'ok' || gone.data?.id !== notice.id) return { problem: `deleteNotice: expected ok with the notice id, got ${describeAction(gone)}`, restored: null };
-        if (gone.version === null || gone.version === notice.version) return { problem: 'deleteNotice: the ok answer carries a version the delete advanced', restored: null };
+        if (gone.outcome !== 'ok' || gone.data?.id !== notice.id) return `deleteNotice: expected ok with the notice id, got ${describeAction(gone)}`;
+        if (gone.version === null || gone.version === notice.version) return 'deleteNotice: the ok answer carries a version the delete advanced';
         const listed = await adapter.listNotices();
         const listMissing = missingEnvelopeKey(listed, 'assessments') ?? missingEnvelopeKey(listed, 'trust');
-        if (listMissing) return { problem: `listNotices after the delete: ${listMissing}`, restored: null };
+        if (listMissing) return `listNotices after the delete: ${listMissing}`;
         // Only a successful `ok` / `empty` list proves the notice is absent; a failed read proves nothing.
-        if (listed.outcome !== 'ok' && listed.outcome !== 'empty') return { problem: `listNotices after the delete: expected ok or empty, got ${describeResponse(listed)}`, restored: null };
-        if (listed.data?.items.some(item => item.id === notice.id)) return { problem: 'a deleted notice is still listed', restored: null };
+        if (listed.outcome !== 'ok' && listed.outcome !== 'empty') return `listNotices after the delete: expected ok or empty, got ${describeResponse(listed)}`;
+        if (listed.data?.items.some(item => item.id === notice.id)) return 'a deleted notice is still listed';
         const restored = await adapter.restoreNotice!({ id: notice.id, expectedVersion: gone.version, idempotencyKey: crypto.randomUUID() });
-        if (restored.outcome !== 'ok' || restored.data?.id !== notice.id || restored.version === null) return { problem: `restoreNotice: expected ok with the notice id, got ${describeAction(restored)}`, restored: null };
+        // Captured before anything else is judged: from here the notice is live, and the `finally` below deletes it
+        // whatever the following reads answer or throw.
+        if (restored.outcome === 'ok' && typeof restored.version === 'string') fixture.live = { id: notice.id, version: restored.version };
+        // The success data is the id and nothing else: the receipt rule keeps the notice body out of a restore answer.
+        if (restored.outcome !== 'ok' || restored.data?.id !== notice.id || restored.version === null) return `restoreNotice: expected ok with the notice id, got ${describeAction(restored)}`;
+        if (Object.keys(restored.data).length !== 1) return `restoreNotice: expected ok with the notice id only (data is { id }, no notice body), got ${describeAction(restored)}`;
         // Three distinct versions: once restored, the version the notice had before the delete names no state it is in, so
         // a write held from before the delete must conflict and never land.
-        if (new Set([notice.version, gone.version, restored.version]).size !== 3) return { problem: 'the versions before the delete, after it and after the restore are not three distinct versions — a pre-delete version would be valid again', restored: null };
+        if (new Set([notice.version, gone.version, restored.version]).size !== 3) return 'the versions before the delete, after it and after the restore are not three distinct versions — a pre-delete version would be valid again';
         const again = await adapter.listNotices();
-        if (again.outcome !== 'ok' || !again.data?.items.some(item => item.id === notice.id)) return { problem: 'listNotices does not return the restored notice', restored: null };
-        if (again.data.items.filter(item => item.id === notice.id && item.version === restored.version).length !== 1) return { problem: 'the listed restored notice carries the version restore answered', restored: null };
+        if (again.outcome !== 'ok' || !again.data?.items.some(item => item.id === notice.id)) return 'listNotices does not return the restored notice';
+        if (again.data.items.filter(item => item.id === notice.id && item.version === restored.version).length !== 1) return 'the listed restored notice carries the version restore answered';
         const stale = await adapter.saveNotice({ ...draft(), id: notice.id, expectedVersion: notice.version, idempotencyKey: crypto.randomUUID() });
-        if (stale.outcome !== 'conflict') return { problem: `an update under the pre-delete version after the restore: expected conflict, got ${describeAction(stale)}`, restored: null };
-        if (stale.version !== restored.version) return { problem: 'a conflict answers the current version', restored: null };
-        const live = await adapter.restoreNotice!({ id: notice.id, expectedVersion: restored.version, idempotencyKey: crypto.randomUUID() });
-        if (live.outcome !== 'not_found') return { problem: `restoring a notice that is not deleted: expected not_found, got ${describeAction(live)}`, restored: null };
-        return { problem: null, restored: { id: notice.id, version: restored.version } };
+        if (stale.outcome !== 'conflict') return `an update under the pre-delete version after the restore: expected conflict, got ${describeAction(stale)}`;
+        if (stale.version !== restored.version) return 'a conflict answers the current version';
+        const resting = await adapter.restoreNotice!({ id: notice.id, expectedVersion: restored.version, idempotencyKey: crypto.randomUUID() });
+        if (resting.outcome !== 'not_found') return `restoring a notice that is not deleted: expected not_found, got ${describeAction(resting)}`;
+        return null;
       };
       if (typeof adapter.restoreNotice !== 'function') return NO_RESTORE;
-      const { problem, restored: restoredFixture } = await judge();
-      // Same test ownership as the replay check below: the fixture does not outlive the check, passed or failed, so a
-      // run against a persistent test server leaves no live global notice behind.
-      if (restoredFixture === null) return problem;
-      const cleanup = await adapter.deleteNotice({ id: restoredFixture.id, expectedVersion: restoredFixture.version, idempotencyKey: crypto.randomUUID() });
-      return problem ?? (cleanup.outcome === 'ok' ? null : `the restored fixture could not be deleted: ${describeAction(cleanup)}`);
+      let problem: string | null = null;
+      try {
+        problem = await judge();
+      } finally {
+        // Same test ownership as the replay check below: the fixture does not outlive the check, passed, failed or
+        // thrown, so a run against a persistent test server leaves no live global notice behind. A cleanup that fails
+        // is reported only when the judge found nothing, and a thrown judge keeps its own error.
+        const live = fixture.live;
+        if (live !== null) {
+          let cleanupProblem: string | null = null;
+          try {
+            const cleanup = await adapter.deleteNotice({ id: live.id, expectedVersion: live.version, idempotencyKey: crypto.randomUUID() });
+            if (cleanup.outcome !== 'ok') cleanupProblem = `the restored fixture could not be deleted: ${describeAction(cleanup)}`;
+          } catch (error) {
+            cleanupProblem = `the restored fixture could not be deleted: ${String(error)}`;
+          }
+          if (problem === null) problem = cleanupProblem;
+        }
+      }
+      return problem;
     },
   });
   checks.push({

@@ -669,7 +669,8 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
       row.deleted = false;
       row.n += 1;
       row.version = `v${row.n}`;
-      return noticeAnswer('ok', { data: toNotice(row), version: row.version });
+      // The receipt rule (#3764): a restore answers the id and the version, never the notice body.
+      return noticeAnswer('ok', { data: { id: input.id }, version: row.version });
     },
     uploadFile: async input => {
       const type = input.file.type;
@@ -2297,6 +2298,80 @@ describe('declared gaps: implemented ports, site grants, siteless destinations (
     expect(restored).toHaveLength(1);
     expect(deleted).toContain(restored[0]);
   });
+
+  it.each([
+    ['a failed list after the restore', 'fails'],
+    ['a list call that throws after the restore', 'throws'],
+  ] as const)('the restore check deletes its restored fixture when a later read %s, and keeps the original failure (C10)', async (_label, breaks) => {
+    const h = fresh();
+    const base = h.adapter;
+    let restoredId: string | null = null;
+    const deleted: string[] = [];
+    const listNotices = base.listNotices;
+    const adapter: PlatformAdapter = {
+      ...base,
+      listNotices: async signal => {
+        if (restoredId === null) return listNotices(signal);
+        if (breaks === 'throws') throw new Error('host went away');
+        return { outcome: 'failed', data: null, message: 'broken', trust: null, assessments: [] } as never;
+      },
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        if (r.outcome === 'ok') restoredId = input.id;
+        return r;
+      },
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (r.outcome === 'ok' && input.id === restoredId) deleted.push(`${input.id}@${input.expectedVersion}`);
+        return r;
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    const check = results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'));
+    expect(check?.status).toBe('failed');
+    // The failure is what the check found after the restore, not a cleanup problem.
+    if (breaks === 'fails') expect(check?.failure).toContain('listNotices does not return the restored notice');
+    else expect(check?.failure).toContain('host went away');
+    expect(deleted).toHaveLength(1);
+    const [gone] = deleted;
+    expect(gone).toMatch(/^N-\d+@v3$/);
+    // The stub no longer lists the restored notice: the fixture is gone although the check failed.
+    restoredId = null;
+    expect((await listNotices()).data?.items.some(item => gone!.startsWith(item.id))).toBe(false);
+  });
+
+  it('the restore check rejects a restore that answers the full notice instead of the id only (C15)', async () => {
+    const h = fresh();
+    const base = h.adapter;
+    const deleted: string[] = [];
+    let restoredId: string | null = null;
+    const adapter: PlatformAdapter = {
+      ...base,
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        if (r.outcome !== 'ok') return r;
+        const id = r.data?.id ?? input.id;
+        // The answer shape before #3764: the restored notice body in `data`.
+        restoredId = input.id;
+        return {
+          ...r,
+          data: { id, title: { ko: '적합성', en: 'Conformance' }, content: { ko: '적합성', en: 'Conformance' }, scopeId: null, until: '2099-01-01T00:00:00', version: r.version! },
+        } as typeof r;
+      },
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (r.outcome === 'ok' && input.id === restoredId) deleted.push(`${input.id}@${input.expectedVersion}`);
+        return r;
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    const check = results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'));
+    expect(check?.status).toBe('failed');
+    expect(check?.failure).toContain('the notice id only');
+    // The rejected host still restored the row: the check deleted it at the version it answered.
+    expect(deleted).toEqual([expect.stringMatching(/^N-\d+@v3$/)]);
+  });
+
 
   it('an actor-bound adapter that omits restoreNotice and declares no implemented list skips its checks instead of failing', async () => {
     const h = fresh();

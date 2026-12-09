@@ -875,11 +875,16 @@ actor's `core.idempotency_keys` rows before `core.actors`.
 the write's transaction (same id and columns, `revision` + 1, plus `deleted_at` and `deleted_by` → `core.actors`) and
 removes it from `platform.notices`; restore moves it back with the same id and `revision` + 1. The move is the shared
 `src/lib/tombstone/row-move.ts` (the later restore users — saved views, validation and permission requests — reuse it):
-inside the write's transaction it copies the row with `INSERT … SELECT … ON CONFLICT DO NOTHING RETURNING` and then
-`DELETE … RETURNING`, so `created_at` keeps the microseconds PostgreSQL stored (a JavaScript `Date` would keep
-milliseconds). Each table's primary key is enforced on its own: when the destination already holds a row with that id (a
-seeded or imported row), the copy inserts nothing, nothing is removed, and the write answers `conflict` without reading
-the occupying row. No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
+`moveRow(tx, { from, to, columns, where })` takes the open transaction's client only (`DrizzleTx`; a pool-backed `Db`
+does not compile, so the copy and the removal commit or roll back together). It copies the row with
+`INSERT … SELECT … ON CONFLICT (<destination primary key>) DO NOTHING RETURNING` and then removes the one row the copy
+returned (`DELETE … WHERE <the same predicate> AND <primary key> = <copied key> RETURNING`), so `created_at` keeps the
+microseconds PostgreSQL stored (a JavaScript `Date` would keep milliseconds). A listed column must belong to its table
+(a source column to `from`, a destination column to `to`, once each) or the move throws before any statement runs. Each
+table's primary key is enforced on its own: when the destination already holds a row with that id (a seeded or imported
+row), the move answers `occupied`, nothing is removed, and the write answers `conflict` without reading the occupying
+row; when no source row matches the predicate it answers `missing` and the write answers `not_found`. Another unique
+constraint of the destination (none on the notice tables) is a database error, never `occupied`. No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
 with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
 (ADR-0177) runs the previous backend, which reads `platform.notices` without the filter and would list and serve
 deleted notices again; `platform.notices` itself is unchanged, so that backend is right. The table holds the notice

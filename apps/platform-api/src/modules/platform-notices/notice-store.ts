@@ -5,7 +5,7 @@ import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 
 import { noticeDeletions, notices } from '../../db/schema/platform.js';
 import { type RowMove, moveRow, type RowMoveResult } from '../../lib/tombstone/row-move.js';
-import type { Tx } from '../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../db/tx.js';
 import type { HomeNotice, Notice, NoticeDraft } from './types.js';
 import { versionOf } from './types.js';
 
@@ -136,7 +136,7 @@ const TO_LIVE: ReadonlyArray<MoveColumn> = [
  * nothing changed.
  */
 export async function deleteNotice(
-  tx: Tx,
+  tx: DrizzleTx,
   current: Row,
   deletedBy: string,
 ): Promise<RowMoveResult> {
@@ -155,7 +155,7 @@ export async function deleteNotice(
 
 /** Undoes a delete: the row returns to `notices` with the same id and one more revision, and the tombstone is removed. */
 export async function restoreNotice(
-  tx: Tx,
+  tx: DrizzleTx,
   current: Pick<Tombstone, 'workspaceId' | 'id'>,
 ): Promise<RowMoveResult> {
   return moveRow(tx, {
