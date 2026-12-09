@@ -122,6 +122,45 @@ it.each([
   expect(properties(roundDrawer)?.replace(/ · attempt #\d+/, '')).toBe(queueProperties);
 }, 30_000);
 
+it.each([
+  { url: '/log/defects?v=1', item: 'VF-001' },
+  { url: QUEUE_URL, item: 'VF-002' },
+])('uses a Korean rule result label without an identifier in $url', async ({ url, item }) => {
+  localStorage.setItem('platform:lang', 'ko');
+  mount(url);
+  const { drawer } = await open(item);
+  expect(drawer).not.toHaveTextContent(RULE);
+  expect(within(drawer).getByRole('button', { name: '규칙 결과 열기' })).toHaveAttribute('title', RULE);
+}, 30_000);
+
+it('uses the English fallback rule result label in the queue', async () => {
+  mount(QUEUE_URL);
+  const { drawer } = await open();
+  expect(within(drawer).getByRole('button', { name: 'Open rule result' })).toBeVisible();
+}, 30_000);
+
+it.each([
+  { lang: 'ko', first: '규칙 결과 1 열기', second: '규칙 결과 2 열기' },
+  { lang: 'en', first: 'Open rule result 1', second: 'Open rule result 2' },
+])('distinguishes multiple fallback rule result links in $lang', async ({ lang, first, second }) => {
+  localStorage.setItem('platform:lang', lang);
+  const secondRule = '14470000-0000-4000-8000-000000000502';
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  const query = vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    const answer = await read(request, signal);
+    if (request.endpoint !== REVIEW || itemParam(request.params) !== 'VF-002') return answer;
+    const data = answer.data as { selected: object };
+    return { ...answer, data: { ...data, selected: { ...data.selected, ruleResultIds: [RULE, secondRule] } } };
+  });
+  mount(QUEUE_URL, adapter);
+  const { drawer } = await open();
+  const controls = within(drawer);
+  expect(controls.getByRole('button', { name: first })).toHaveAttribute('title', RULE);
+  expect(controls.getByRole('button', { name: second })).toHaveAttribute('title', secondRule);
+  expect(new Set(query.mock.calls.map(([request]) => request.endpoint))).toEqual(new Set([QUEUE, REVIEW]));
+}, 30_000);
+
 it('keeps a decision draft when the same queue item is reopened', async () => {
   mount(QUEUE_URL);
   const { drawer } = await open();
@@ -217,7 +256,7 @@ it('copies the Round item link and opens a rule in the Round by its rule key', a
     expect(registry.matchRoute(copied.pathname)?.menu.id).toBe('log-model-round');
     expect(Object.fromEntries(copied.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
 
-    fireEvent.click(within(drawer).getByRole('button', { name: `Open ${RULE}` }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Open rule result' }));
     await waitFor(() => expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-round'));
     expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({ request: REQUEST, attempt: ATTEMPT, rule: RULE });
     expect(new URLSearchParams(window.location.search).has('vfItem')).toBe(false);
@@ -304,7 +343,7 @@ it('copies the Round item link with the deployment base path', async () => {
 it('constrains the fallback rule link and exposes the complete identifier', async () => {
   const queue = mount(QUEUE_URL);
   const { href, drawer } = await open();
-  const rule = within(drawer).getByRole('button', { name: `Open ${RULE}` });
+  const rule = within(drawer).getByRole('button', { name: 'Open rule result' });
   // jsdom cannot measure overflow. Pin the button's width constraint and intrinsic text wrapping.
   expect(rule).toHaveClass('max-w-full', '[overflow-wrap:anywhere]');
   expect(rule).toHaveAttribute('title', RULE);
@@ -312,7 +351,7 @@ it('constrains the fallback rule link and exposes the complete identifier', asyn
   queue.unmount();
   mount(href);
   const round = await screen.findByRole('dialog', { name: 'VF-002' });
-  expect(await within(round).findByRole('button', { name: 'Open TIME-001' })).toBeVisible();
+  expect(await within(round).findByRole('button', { name: 'TIME-001 · 이벤트 순서와 해석 형식 일치' })).toBeVisible();
 }, 30_000);
 
 it('opens the linked human-reported item in the Round with the queue as its return target', async () => {

@@ -53,6 +53,15 @@ describe('Attempts RuleSet column (#1496)', () => {
     expect(screen.getByText('core · synthetic-v1').className).toContain('break-all');
   });
 
+  it('shortens both UUIDs in the RuleSet link while keeping the full destination', () => {
+    const ruleSetKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const revision = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    render(<Attempts ui={ui} RuleSetLink={RuleSetLink} attempts={[attempt(1, { state: 'matched', ruleSetKey, revision, isCurrent: true, status: 'active' })]} />);
+    const link = screen.getByRole('link', { name: 'aaaaaaaa… · bbbbbbbb…' });
+    expect(link).toHaveAttribute('href', `/rules?ruleSetKey=${ruleSetKey}`);
+    expect(screen.getByText('aaaaaaaa… · bbbbbbbb…')).toHaveAttribute('title', `${ruleSetKey} · ${revision}`);
+  });
+
   it('the compact list (request drawer) carries the same cell; without a link component the name is plain text', () => {
     render(<Attempts ui={ui} compact attempts={[attempt(1, { state: 'matched', ruleSetKey: 'core', revision: 'r2', isCurrent: true, status: 'active' })]} />);
     expect(screen.getByText('규칙 세트')).toBeTruthy();

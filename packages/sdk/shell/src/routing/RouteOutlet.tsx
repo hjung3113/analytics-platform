@@ -168,13 +168,17 @@ function MenuPermissionCard({ heading, state }: { heading: string; state: Access
   const retryAction = request.showRetry
     ? <Button type="button" size="sm" variant="secondary" {...request.focusProps} {...request.retryProps}>{request.retryLabel}</Button>
     : null;
+  // An admin who may grant the permission to themself also gets the console's prefilled grant form (#3764).
+  const grantAction = shown.grantHref !== undefined
+    ? <Button asChild size="sm" variant="secondary"><PlatformLink href={shown.grantHref}>{t('accessRequestDirectGrant')}</PlatformLink></Button>
+    : null;
   return <div ref={card} className="contents"><PermissionBlockedPanel layout="card" headingLevel={2} announceBody lang={lang} state={href || checking ? 'request_access' : 'blocked_not_requestable'} category={t('menuDenied')}
     description={request.readMessage ?? explanation}
     reason={request.readMessage && explanation}
     missing={shown.missing}
     requiredRole={shown.requiredRole}
     requestStatus={request.requestStatus}
-    requestAction={retryAction ? <>{action}{retryAction}</> : action}
+    requestAction={retryAction || grantAction ? <>{action}{retryAction}{grantAction}</> : action}
     exitAction={exitAction}
   /></div>;
 }

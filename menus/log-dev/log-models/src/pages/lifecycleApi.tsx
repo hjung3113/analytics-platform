@@ -1,11 +1,13 @@
 import { useCallback, useState } from 'react';
 import { OutcomeView, useOutcomeLabel } from '@ap/components';
-import { useActorLabels, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery } from '@ap/kernel';
-import { defineEndpoint, isAnswered, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
+import { useActorLabels, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, usePlatformQuery } from '@ap/kernel';
+import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
 import { vfText, type Action, type LifecycleApi, type Params } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actions, endpoints } from '../endpoints';
 import { lifecycleMessages } from '../messages';
 import type { IssueApi, IssueRead } from './issue/issueApi';
+
+export const lifecycleIds = { isUuid, shortId, shortUuidsIn };
 
 // Lookup mirrors only; these are owned and implemented by log-knowledge, never contributed a second time.
 const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(['vendors', 'processes'].map(name => [name, defineEndpoint<Params, unknown>({ id: `logKnowledge.${name}`, menuId: 'log-knowledge-catalog', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { q: true, page: true, pageSize: true, sorting: true, filters: true } })]));
@@ -56,7 +58,7 @@ function useAction(name: string): Action {
   return useMenuAction(spec);
 }
 // People's labels join the page's one lookup (`PeopleNamesScope` below), so a screen asks for its names once, not per row.
-export const lifecycleApi: LifecycleApi & IssueApi = { useRead, useAction, useActorLabels };
+export const lifecycleApi: LifecycleApi & IssueApi = { useRead, useAction, useActorLabels, useActorNames: usePeopleNames };
 const adapterEpochs = new WeakMap<object, number>();
 let nextAdapterEpoch = 1;
 export function adapterEpoch(adapter: object): number {

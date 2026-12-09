@@ -1939,6 +1939,9 @@ importers:
         specifier: 3.25.76
         version: 3.25.76
     devDependencies:
+      '@ap/contracts':
+        specifier: workspace:*
+        version: link:../../sdk/contracts
       '@ap/eslint-config':
         specifier: workspace:*
         version: link:../../../tooling/eslint

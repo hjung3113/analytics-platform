@@ -9,7 +9,7 @@ import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '.
 import { useOptionPicker, usePickerMemory, toOption, type Option } from '../useCatalogOptions';
 import { emptyEvidence, evidenceKey, type EvidenceRow, type WriteForm } from './itemWriteModel';
 import { evidenceKindLabel, rowsText } from './itemModel';
-import { isAnswered } from '@ap/contracts';
+import { shortId, isAnswered } from '@ap/contracts';
 
 export function Field({ id, label, error, hint, required, badge, children }: { id: string; label: string; error?: string | undefined; hint?: string; required?: boolean; badge?: string; children: React.ReactNode }) {
   const { t } = useI18n();
@@ -51,10 +51,11 @@ function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared
   const { t, tx } = useI18n();
   const picker = useOptionPicker(modelsEndpoint);
   const { known, remember } = useChosenOption(modelsEndpoint, value, picker);
-  return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.modelOptions)))} value={value || null} filterOptions={false}
+  const fallbackId = value && known?.value !== value && !picker.options.some(option => option.value === value) ? value : undefined;
+  return <><div title={fallbackId}><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.modelOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.model)))} searchPlaceholder={tx(modelsMessages.searchPlaceholder)} listboxLabel={tx(modelsMessages.list)}
-    emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} />
+    emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} /></div>
     {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(catalogMessages.noResults)}>{() => null}</OutcomeView>}</>;
 }
 /** Active SW versions of one model; keyed by the model by the caller, so a model change starts a fresh list. */
@@ -62,10 +63,11 @@ function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: 
   const { t, tx } = useI18n();
   const picker = useOptionPicker(softwareVersionsEndpoint, true, [{ id: 'modelId', op: 'in', value: [modelId] }]);
   const { known, remember } = useChosenOption(softwareVersionsEndpoint, value, picker);
-  return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.softwareOptions)))} value={value || null} filterOptions={false}
+  const fallbackId = value && known?.value !== value && !picker.options.some(option => option.value === value) ? value : undefined;
+  return <><div title={fallbackId}><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.softwareOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.swVersion)))} searchPlaceholder={tx(itemMessages.searchVersions)} listboxLabel={tx(modelsMessages.swList)}
-    emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} />
+    emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} /></div>
     {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(itemMessages.noActiveSoftware)}>{() => null}</OutcomeView>}</>;
 }
 

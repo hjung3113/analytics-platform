@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from 'react';
 import { PanelRight } from 'lucide-react';
-import type { ApiResponse, ColumnFilterSpec, GroupedPageResult, TableQuery, Text } from '@ap/contracts';
+import { type ApiResponse, type ColumnFilterSpec, type GroupedPageResult, type TableQuery, type Text } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuFetch, usePlatform, type Lang } from '@ap/kernel';
 import { PlatformDataTable, RowAction, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
 import { Button, SearchInput, StatusBadge } from '@ap/ui';
@@ -26,7 +26,7 @@ const NOUN: Record<CatalogKind, Text> = TAB_LABEL_TEXT;
 
 /**
  * The ids the URL codec and the filter line know for a tab: the wire specs with the lists the screen reads for the id fields. Each list is bounded
- * (first 200 by name), so the values the address already chose are always added to it (named from `labels`, else by id).
+ * (first 200 by name), so the values the address already chose are always added to it (named from `labels`, else by exact id).
  */
 export function filterSpecsFor(
   kind: CatalogKind, options: { vendors: Option[]; processes: Option[]; models: Option[] }, chosen: Record<string, string[]> = {}, labels?: ReadonlyMap<string, string | NamedCatalogRow>, lang: Lang = 'ko',

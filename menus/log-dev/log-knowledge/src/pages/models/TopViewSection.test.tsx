@@ -84,6 +84,13 @@ describe('Top View section resolution', () => {
     expect(screen.queryByTestId('drawing')).toBeNull();
   });
 
+  it('shortens the layout UUID in the applied TopView label', async () => {
+    const layoutId = 'c0b75f16-9f03-4344-97be-373b68c05522';
+    answer = () => linked({ resolved: resolved({ layoutId }) });
+    mount();
+    expect(await screen.findByText('c0b75f16…')).toBeTruthy();
+    expect(screen.getByTestId('drawing').textContent).toBe(`${layoutId}|${REV}`);
+  });
   it('linked model default: header line names the default, Layout and short hash; the slot gets the Revision', async () => {
     answer = () => linked();
     mount();

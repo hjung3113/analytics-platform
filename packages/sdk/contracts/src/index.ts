@@ -32,7 +32,7 @@ export type {
   UploadFileProfile,
 } from './adapter/service-ports.js';
 export { clientCorrelationId } from './adapter/correlation.js';
-export { isUuid, randomUuidV4 } from './adapter/uuid.js';
+export { isUuid, randomUuidV4, shortId, shortUuidsIn } from './adapter/uuid.js';
 export * from './adapter/audit.js';
 export * from './adapter/audit-order.js';
 export * from './links/platform-inbound-link.js';

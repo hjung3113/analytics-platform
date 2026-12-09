@@ -1,3 +1,4 @@
+import { useHostIds } from '../../lib/host/host-seam';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Button, Callout, StatusBadge, ToggleGroup, ToggleGroupItem } from '@ap/ui';
@@ -118,6 +119,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   onItem(id: string): void; onOpenRule(id: string): void; onOpenIssue(issueId: string): void; onIssueChanged(): void;
   onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
+  const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const [browse, setBrowse] = useState<Browse>(() => ({ itemId, filter: itemId ? 'pending' : 'all', exceptions: [], cursors: [], read: 0 }));
   // A newly linked item restarts on «결정 필요»; opening one from the table sets `itemId` first and keeps the browse.
@@ -154,12 +156,12 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   useLayoutEffect(() => { handler.current = openItem; });
 
   const columns = useMemo<TableParts<VfRow & { id: string }>['columns']>(() => [
-    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs">{row.itemId}</span></Button> },
+    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs" title={row.itemId}>{shortUuidsIn(row.itemId)}</span></Button> },
     { id: 'decision', header: vfText.decision[lang], size: VF_REVIEW_COL_SIZE[lang].decision, sortable: false, cell: row => <VfDecisionBadges item={row} /> },
     { id: 'kind', header: vfText.kind[lang], size: VF_REVIEW_COL_SIZE[lang].kind, sortable: false, cell: row => vfText.kindLabel[row.reviewKind][lang] },
     { id: 'actor', header: vfText.decidedBy[lang], size: VF_REVIEW_COL_SIZE[lang].actor, sortable: false, cell: row => (row.currentDecision ?? row.previousDecision)?.actor.displayName || '—' },
     { id: 'at', header: vfText.decidedAt[lang], size: VF_REVIEW_COL_SIZE[lang].at, sortable: false, cell: row => <FeatureTimestamp at={(row.currentDecision ?? row.previousDecision)?.recordedAt} notation="list" /> },
-  ], [lang]);
+  ], [lang, shortUuidsIn]);
 
   const scanning = writes.postSave?.kind === 'scanning' ? writes.postSave : null;
   const linked = !!itemId && drawerAvailable;

@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
+import { shortId, shortUuidsIn, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
+
+const UUID = 'ABCDEF12-3456-7890-ABCD-EF1234567890';
+
+describe('shortId', () => {
+  it.each([
+    [UUID, 'ABCDEF12…'],
+    ['legacy-identifier', 'legacy-identifier'],
+    ['', ''],
+    [`Layout ${UUID}`, `Layout ${UUID}`],
+  ])('displays %j as %j', (value, expected) => {
+    expect(shortId(value)).toBe(expected);
+  });
+
+  it.each([[UUID, 'ABCDEF12'], ['legacy-identifier', 'legacy-i']])('displays the bare prefix of %j', (value, expected) => {
+    expect(shortId(value, { style: 'prefix' })).toBe(expected);
+  });
+});
+
+describe('shortUuidsIn', () => {
+  it.each([
+    [UUID, 'ABCDEF12…'],
+    ['legacy-identifier', 'legacy-identifier'],
+    ['', ''],
+    [`${UUID} / layout/${UUID.toLowerCase()}, legacy-id`, 'ABCDEF12… / layout/abcdef12…, legacy-id'],
+  ])('displays %j as %j', (value, expected) => {
+    expect(shortUuidsIn(value)).toBe(expected);
+  });
+});
 
 // #673: shared @ap/contracts helpers — the manifest defaults every menu index and the gen-menu scaffold share (06 §5), `isRecord`, and the `returnTo` rule (#851).
 const ALL_UNSUPPORTED: Record<ContextKey, Capability> = {

@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'r
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { fetchPermissionRequestsMine, isCapability, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
+import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
 import { isReachable } from './feature/reachable';
 import { featureQueryClient, useFeatureSession } from './feature/session';
@@ -23,6 +23,44 @@ export function requestRead(input: { enabled: boolean; hasData: boolean; isError
   if (input.isError) return input.fetchStatus === 'fetching' ? 'checking' : 'error';
   if (input.hasData) return undefined;
   return input.fetchStatus === 'fetching' ? 'checking' : undefined;
+}
+
+/** The console menu a self-approving admin's link opens: 운영 콘솔 › 부여 목록, the direct-grant form prefilled with the target. */
+const GRANTS_MENU_ID = 'permission-grants';
+
+/**
+ * The console link of a blocked place (#3764 owner decision): only for an admin (`workspace.admin`) whose workspace allows self approval
+ * and whose own grant options offer the target. Nothing while a read runs or after one failed: the place keeps its request as it is.
+ * The admin check comes first, so a reader who is not an admin never reads the grant options (an admin-only route).
+ */
+function useDirectGrantHref(target: GrantTarget | null): string | undefined {
+  const session = useFeatureSession();
+  const { registry, resolveLink } = usePlatform();
+  const ready = session.status === 'ready' && target !== null && isReachable(registry, { menuId: GRANTS_MENU_ID });
+  const admin = useQuery({ ...permissionCheckQueryOptions({ capability: 'workspace.admin' }), enabled: ready, retry: false }, featureQueryClient);
+  const isAdmin = ready && admin.isSuccess && workspaceAdminApproved(admin.data);
+  const me = useQuery({ ...meBridgeQueryOptions(), enabled: isAdmin, retry: false }, featureQueryClient);
+  const meId = isAdmin ? me.data?.actor.id : undefined;
+  const options = useQuery({
+    queryKey: permissionGrantOptionsKey(meId ?? ''),
+    queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
+    enabled: meId !== undefined,
+    retry: false,
+  }, featureQueryClient);
+  if (target === null || meId === undefined || !options.isSuccess || grantTargetRefusal(target, options.data) !== null) return undefined;
+  const page: Record<string, string> = { grantCapability: target.capability };
+  if (target.managedSystemId !== null) page.grantSystem = target.managedSystemId;
+  if (target.scope !== null) {
+    page.grantSite = target.scope.site;
+    if (target.scope.kind === 'site_room') page.grantRoom = target.scope.room;
+  }
+  const link = resolveLink(GRANTS_MENU_ID, { page, returnTo: true });
+  return link.allowed && link.droppedPageKeys.length === 0 ? link.href : undefined;
+}
+
+/** A Site or 공정 place's grant target: `scope.read` of that site or room. */
+function scopeGrantTarget(target: Exclude<PermissionRequestTarget, { kind: 'permission' }>): GrantTarget {
+  return { capability: 'scope.read', managedSystemId: null, scope: target.kind === 'site_room' ? { kind: 'site_room', site: target.site, room: target.room } : { kind: 'site', site: target.site, room: '' } };
 }
 
 function Pending({ target, children }: { target: PermissionRequestTarget; children: (state: AccessRequestState) => ReactNode }) {
@@ -50,7 +88,8 @@ function ScopePending({ target, children }: { target: Exclude<PermissionRequestT
     void refetch();
   };
   const readKey = JSON.stringify([session.status === 'ready' ? session.epoch : null, target]);
-  return <>{children({ pending, statusHref, readKey, ...(read === undefined ? {} : { read, retry }) })}</>;
+  const grantHref = useDirectGrantHref(scopeGrantTarget(target));
+  return <>{children({ pending, statusHref, readKey, ...(read === undefined ? {} : { read, retry }), ...(grantHref === undefined ? {} : { grantHref }) })}</>;
 }
 
 function MenuPending({ permission, children }: { permission: string; children: (state: AccessRequestState) => ReactNode }) {
@@ -142,11 +181,15 @@ function CapabilityPending({ capability, copy, children }: {
   const reachable = isReachable(registry, { menuId: STATUS_MENU_ID });
   const link = reachable ? resolveLink(STATUS_MENU_ID) : null;
   const statusHref = link?.allowed ? link.href : null;
+  // The menu's own capability, on the route's System when the capability takes one (#3764): unknown System → no link.
+  const grantSystem = takesSystem ? selected?.id ?? null : null;
+  const grantHref = useDirectGrantHref(takesSystem && grantSystem === null ? null : { capability, managedSystemId: grantSystem, scope: null });
+  const grant = grantHref === undefined ? {} : { grantHref };
   const requirement = ready && me.isSuccess && !enabled
     ? { requiredRole: copy.roleRequired[lang] }
     : { missing: { permission: copy.label[lang], ...(selected ? { system: selected.name } : {}) } };
   if (read !== undefined) {
-    return <>{children({ pending: null, statusHref: null, ...requirement, read, readKey, retry })}</>;
+    return <>{children({ pending: null, statusHref: null, ...requirement, read, readKey, retry, ...grant })}</>;
   }
   const progress = requestable && mine.isSuccess ? permissionRequestProgress(
     mine.data.requests, capability, selected?.id, { pending: false },
@@ -159,6 +202,7 @@ function CapabilityPending({ capability, copy, children }: {
     pending, readKey, statusHref: enabled ? statusHref : null, requestHref: requestLink?.allowed ? requestLink.href : null,
     approvedPartial: progress === 'approved-partial',
     ...requirement,
+    ...grant,
   })}</>;
 }
 

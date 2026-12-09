@@ -3,7 +3,7 @@ import { useI18n, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { rulesMessages } from '../messages';
 import { Button, Combobox, FieldLabel, type ComboboxOption } from '@ap/ui';
 import { modelOptionsEndpoint, softwareOptionsEndpoint, type ModelOption, type SoftwareOption } from '../endpoints';
-import { clientCorrelationId, isAnswered, type ApiResponse } from '@ap/contracts';
+import { clientCorrelationId, isAnswered, shortId, type ApiResponse } from '@ap/contracts';
 import { OutcomeView } from '@ap/components';
 
 const PAGE = 20;
@@ -64,7 +64,7 @@ function useSoftwareOptions(modelId: string | null) {
 
 /**
  * The Coverage tab's model → SW version picker (#1496). The address keeps the UUID keys `modelId` / `softwareId`; a chosen id that the list
- * cannot label (an old link, a model beyond the first page) reads as the raw id. Choosing a model drops the SW version.
+ * cannot label (an old link, a model beyond the first page) shows a short id. Choosing a model drops the SW version.
  */
 type CoveragePickerProps = { modelId: string | null; softwareId: string | null; onChange: (next: { modelId: string; softwareId: string | null }) => void };
 
@@ -84,17 +84,16 @@ function CoverageOptions({ modelId, softwareId, onChange }: CoveragePickerProps)
   const modelRefused = modelAnswer?.outcome === 'forbidden';
   useEffect(() => { if (modelRefused) setPicked(null); }, [modelRefused]);
   const modelRows: ComboboxOption[] = models.rows.map(row => ({ value: row.id, label: modelLabel(row, lang) }));
-  let retained: ComboboxOption | null = null;
-  if (modelId && !models.rows.some(row => row.id === modelId)) {
-    const label = picked?.id === modelId && !modelRefused ? modelLabel(picked, lang) : modelId;
-    retained = { value: modelId, label };
-  }
+  const retainedModelLabel = (id: string) => picked?.id === id && !modelRefused ? modelLabel(picked, lang) : shortId(id);
+  const retained: ComboboxOption | null = modelId && !models.rows.some(row => row.id === modelId) ? { value: modelId, label: retainedModelLabel(modelId) } : null;
   const modelOptions = retained ? [retained, ...modelRows] : modelRows;
+  const fallbackModelId = retained && !(picked?.id === modelId && !modelRefused) ? retained.value : undefined;
+  const fallbackSoftwareId = softwareId && !software.rows.some(o => o.id === softwareId) ? softwareId : undefined;
   const modelNotice = modelAnswer && modelAnswer.outcome !== 'ok' && (modelAnswer.outcome !== 'empty' || models.rows.length === 0);
   const softwareNotice = softwareAnswer && softwareAnswer.outcome !== 'ok';
-  const softwareOptions: ComboboxOption[] = [{ value: MODEL_BASE, label: m.modelBasisOption[lang] }, ...(softwareId && !software.rows.some(o => o.id === softwareId) ? [{ value: softwareId, label: softwareId }] : []), ...software.rows.map(row => ({ value: row.id, label: softwareLabel(row, lang) }))];
+  const softwareOptions: ComboboxOption[] = [{ value: MODEL_BASE, label: m.modelBasisOption[lang] }, ...(fallbackSoftwareId ? [{ value: fallbackSoftwareId, label: shortId(fallbackSoftwareId) }] : []), ...software.rows.map(row => ({ value: row.id, label: softwareLabel(row, lang) }))];
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-2" title={fallbackModelId}>
       <FieldLabel htmlFor="coverage-model">{m.model[lang]}</FieldLabel>
       {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
       <Combobox id="coverage-model" className="h-8 w-80 bg-surface-sunken px-2.5 py-0" options={modelOptions} value={modelId} filterOptions={false} onSearchChange={models.setSearch}
@@ -109,7 +108,7 @@ function CoverageOptions({ modelId, softwareId, onChange }: CoveragePickerProps)
       {modelNotice && <OutcomeView compact response={modelAnswer} onRetry={models.retry} emptyText={m.noResults[lang]}>{() => null}</OutcomeView>}
       {!modelNotice && models.hasMore && <Button type="button" size="toolbar" variant="ghost" disabled={models.loading} onClick={models.loadMore}>{models.loading ? t('loading') : m.moreModels[lang]}</Button>}
     </div>
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-2" title={fallbackSoftwareId}>
       <FieldLabel htmlFor="coverage-software">{m.swVersionOptional[lang]}</FieldLabel>
       {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
       <Combobox id="coverage-software" className="h-8 w-64 bg-surface-sunken px-2.5 py-0" options={softwareOptions} value={softwareId ?? MODEL_BASE} disabled={modelId === null}

@@ -1,8 +1,8 @@
+import { shortUuidsIn, type Text } from '@ap/contracts';
 import { AlertTriangle, Check, HelpCircle, Inbox, Minus } from 'lucide-react';
 import { StateMessage } from '@ap/components';
 import { StatusBadge, type Tone } from '@ap/ui';
 import { useI18n, type Lang } from '@ap/kernel';
-import type { Text } from '@ap/contracts';
 import { rulesMessages } from '../messages';
 import type { CoverageReason, CoverageState, Scope, Support } from '../endpoints';
 
@@ -50,5 +50,6 @@ export function ScopeText({ scope, summary = false, lang = 'ko' }: { scope: Scop
     : summary ? <span className="t-mono block truncate">{text}</span> : <Original>{text}</Original>;
 }
 /** Code-like originals must wrap even without whitespace; prose keeps Korean word boundaries on the enclosing screen. */
-export function Original({ children }: { children: React.ReactNode }) { return <span className="t-mono block min-w-0 max-w-full whitespace-normal break-words">{children}</span>; }
-export function Section({ title, children }: { title: string; children: React.ReactNode }) { return <section className="grid min-w-0 gap-2"><h3 className="text-xs font-semibold text-text-secondary">{title}</h3>{children}</section>; }
+export function IdLabel({ value }: { value: string }) { return <Original title={value}>{shortUuidsIn(value)}</Original>; }
+export function Original({ children, title }: { children: React.ReactNode; title?: string | undefined }) { return <span title={title} className="t-mono block min-w-0 max-w-full whitespace-normal break-words">{children}</span>; }
+export function Section({ title, children }: { title: React.ReactNode; children: React.ReactNode }) { return <section className="grid min-w-0 gap-2"><h3 className="text-xs font-semibold text-text-secondary">{title}</h3>{children}</section>; }

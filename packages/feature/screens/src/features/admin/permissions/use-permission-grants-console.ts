@@ -1,3 +1,4 @@
+import { grantTargetOf, type GrantTarget } from './permission-grant-target';
 import {
   canReadAdminLists,
   readAdminList,
@@ -54,6 +55,10 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   handleTabChange: (next: PermissionGrantTab) => void;
   handleSelect: (id: string) => void;
   handleClose: () => void;
+  /** The prefilled direct-grant target of the page keys (#3764), `invalid`, or `null`. */
+  grantTarget: GrantTarget | 'invalid' | null;
+  /** Drops the target keys from the address (replace): the link opens the form once, never again on reload or Back. */
+  clearGrantTarget: () => void;
 } {
   const { search, write } = useHostSearchWriter(GRANTS_PATH, validatePermissionGrantsSearch);
   const queryClient = useQueryClient();
@@ -80,6 +85,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
 
   const admin = useWorkspaceAdmin();
   const activeTab: PermissionGrantTab = search.tab ?? 'grants';
+  // A key the schema refused stays in `search` as an own `undefined` field: count it, so a bad value reads as invalid, not absent.
+  const grantTarget = grantTargetOf(search, Object.keys(search).filter(key => (search as Record<string, unknown>)[key] === undefined));
   const selectedId = search.selected ?? null;
   const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
   const grants = admin.allowed ? (grantsQuery.data ?? []) : [];
@@ -188,5 +195,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     handleTabChange,
     handleSelect,
     handleClose,
+    grantTarget,
+    clearGrantTarget: () => write(({ grantCapability: _capability, grantSystem: _system, grantSite: _site, grantRoom: _room, ...rest }) => rest, { replace: true }),
   };
 }

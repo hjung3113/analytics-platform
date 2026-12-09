@@ -12,6 +12,7 @@ import { manifests } from '../index';
 import { investigationDetailEndpoint, investigationsEndpoint, type Investigation, type SourceRow, type SourceState } from '../endpoints';
 import LogExplorer, { InvestigationScreen } from './LogExplorer';
 import { RoundSourceView } from '../view';
+import { HandoffOwnerFields } from './HandoffOwnerFields';
 import { recentSourcesReducer, RecordDrawer, SampleDialog } from './ExplorerPanels';
 const id = '14730000-0000-4000-8000-000000000001';
 const set = { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-b', order: 1, sha256: 'b'.repeat(64) }] };
