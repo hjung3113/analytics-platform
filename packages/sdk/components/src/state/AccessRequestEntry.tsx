@@ -155,6 +155,9 @@ function EntryView({ state, kind, size, label, emphasis, holder, anchor, onReque
       <StatusBadge tone="neutral">{t('accessRequestPending')}</StatusBadge>
       {shown.statusHref !== null && <PlatformLink href={shown.statusHref} className="text-xs font-medium text-accent-primary hover:underline">{t('accessRequestStatus')}</PlatformLink>}
     </span>);
+  // An admin who may grant the target to themself also gets the console's prefilled grant form (#3764); absent, nothing changes.
+  const grantLink = shown.grantHref !== undefined
+    && <PlatformLink href={shown.grantHref} className="text-xs font-medium text-accent-primary hover:underline">{t('accessRequestDirectGrant')}</PlatformLink>;
   const action = <span ref={holder} data-access-request={phase} className="contents" {...request.focusProps}>{phase === 'pending'
     ? pendingAction
     // Keep the native request button mounted across non-pending phases when it is not replaced by a form link.
@@ -164,6 +167,6 @@ function EntryView({ state, kind, size, label, emphasis, holder, anchor, onReque
         {request.retrying && <Loader2 className="mr-1.5 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />}{request.retryLabel}
       </Button>}
       {!request.unavailable && button}
-    </span>}</span>;
+    </span>}{grantLink}</span>;
   return <>{children ? children(shown, action, { readMessage: request.readMessage }) : action}</>;
 }

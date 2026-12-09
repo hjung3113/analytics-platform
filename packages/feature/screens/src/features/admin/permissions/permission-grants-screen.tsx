@@ -1,8 +1,12 @@
 import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
+import { Button, Callout, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
+import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
+import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
+import { useMeBridge } from '../../../lib/api/me';
+import { grantTargetRefusal } from './permission-grant-target';
 
 import { type DeclaredCapabilityItem, useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
@@ -62,6 +66,8 @@ export function PermissionGrantsScreen({
     handleTabChange,
     handleSelect,
     handleClose,
+    grantTarget,
+    clearGrantTarget,
   } = usePermissionGrantsConsole({ autoSelect });
   // ADR-0157 decision 9: one declaration read for the whole list, issued only when a row names a declared capability.
   const declared = useDeclaredCapabilities(
@@ -77,6 +83,42 @@ export function PermissionGrantsScreen({
     navigationAttempted: boolean;
   } | null>(null);
   const directGrantTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  // The prefilled direct grant a blocked place links to (#3764): the reader is the recipient, the server's grant options decide whether
+  // the form opens (a candidate under an allowed self policy), and nothing is submitted for the reader. Otherwise a notice says why.
+  const me = useMeBridge();
+  const meId = me.data?.actor.id ?? null;
+  const prefillTarget = grantTarget !== null && grantTarget !== 'invalid' ? grantTarget : null;
+  const prefillOptions = useQuery({
+    queryKey: permissionGrantOptionsKey(meId ?? ''),
+    queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
+    enabled: admin.allowed && prefillTarget !== null && meId !== null,
+    retry: false,
+  });
+  const [grantNotice, setGrantNotice] = React.useState<keyof typeof ADMIN_PERMISSIONS_COPY.directGrant.prefill | null>(null);
+  const grantTargetKey = JSON.stringify(grantTarget);
+  React.useEffect(() => {
+    if (grantTarget === null) return;
+    if (grantTarget === 'invalid') {
+      setGrantNotice('invalid');
+      clearGrantTarget();
+      return;
+    }
+    if (!admin.allowed || meId === null || prefillOptions.isPending) return;
+    const refusal = prefillOptions.isError ? 'unavailable' : grantTargetRefusal(grantTarget, prefillOptions.data);
+    clearGrantTarget();
+    if (refusal !== null) {
+      setGrantNotice(refusal);
+      return;
+    }
+    setGrantNotice(null);
+    setDirectGrantDraft({
+      actorId: meId, capability: grantTarget.capability, managedSystemId: grantTarget.managedSystemId,
+      ...(grantTarget.scope ? { scope: grantTarget.scope } : {}), reason: '', expirationDate: '',
+    });
+    setDirectGrantOpen(true);
+    // grantTargetKey stands for grantTarget; clearGrantTarget is a fresh closure each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: the effect runs per target, not per render
+  }, [grantTargetKey, admin.allowed, meId, prefillOptions.isPending, prefillOptions.isError, prefillOptions.data]);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
     if (!admin.allowed) setDirectGrantOpen(false);
@@ -225,6 +267,13 @@ export function PermissionGrantsScreen({
           aria-labelledby={`permission-grant-tab-${activeTab}`}
           data-testid="permission-grants-list"
         >
+          {grantNotice !== null && (
+            <div role="status" className="p-4">
+              <Callout tone="amber" size="compact" action={<Button type="button" size="sm" variant="ghost" onClick={() => setGrantNotice(null)}>{ADMIN_PERMISSIONS_COPY.directGrant.prefillDismiss}</Button>}>
+                {ADMIN_PERMISSIONS_COPY.directGrant.prefill[grantNotice]}
+              </Callout>
+            </div>
+          )}
           <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={ADMIN_PERMISSIONS_COPY} />
           {visiblePermissions.map((permission) => (
             <ActivePermissionRow
