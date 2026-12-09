@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { looksLikeTable, padRows, parseTsv, rowsToTsv, rowsFromSpannedCells, tableDocFromRows } from '../tsv';
+import { looksLikeTable, padRows, parseTsv, rowsToTsv, rowsFromSpannedCells, tableDocFromRows, tableShapeFloor } from '../tsv';
 
 describe('parseTsv', () => {
   it('splits tab cells and \\n or \\r\\n rows and drops one trailing empty row', () => {
@@ -102,4 +102,20 @@ describe('rowsFromSpannedCells', () => {
       [{ text: 'c', colspan: 1, rowspan: 1 }, { text: 'd', colspan: 1, rowspan: 1 }],
     ])).toEqual([['a', '', 'b'], ['c', 'd', '']]);
   });
+});
+
+it('T7 computes a node floor without clamping spans and accounts for rowspans', () => {
+  const unit = { colspan: 1, rowspan: 1 };
+  expect(tableShapeFloor([[{ ...unit, colspan: 2000 }], Array(2000).fill(unit)]).minNodes).toBe(4005);
+  expect(tableShapeFloor([[unit, { ...unit, rowspan: 2 }], [unit]]).minNodes).toBe(9);
+  expect(tableShapeFloor([[unit, unit], [unit]]).minNodes).toBe(11);
+  expect(tableShapeFloor([[unit, unit], [unit, unit]]).minNodes).toBe(11);
+  expect(tableShapeFloor([[{ colspan: NaN, rowspan: 0 }], [unit]]).minNodes).toBe(9);
+  expect(tableShapeFloor([[{ ...unit, colspan: 1e9 }]])).toEqual({ minNodes: 4, area: 1e9 });
+});
+
+it('guards all six formula prefixes before TSV quoting when requested', () => {
+  const cells = ['=1', '+1', '-1', '@name', '\tplain', '\rplain', 'ok'];
+  expect(rowsToTsv([cells], { guardFormulas: true })).toBe("'=1\t'+1\t'-1\t'@name\t\"'\tplain\"\t\"'\rplain\"\tok");
+  expect(rowsToTsv([cells])).toBe('=1\t+1\t-1\t@name\t"\tplain"\t"\rplain"\tok');
 });

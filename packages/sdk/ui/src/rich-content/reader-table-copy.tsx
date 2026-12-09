@@ -6,10 +6,10 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../components/Button';
 import { copyText } from '../utils/copyText';
-import { boundingRect, cellTextOfBlocks, placeCells, rowsToTsv, textGrid, type PlacedCell } from './tsv';
+import { boundingRect, cellTextOfBlocks, guardFormula, placeCells, rowsToTsv, textGrid, type PlacedCell } from './tsv';
 
-// A cell's text blocks, in document order; a nested one (list item, quote, details) is found inside its container.
-const TEXT_BLOCKS = 'p, h1, h2, h3, pre, summary';
+const CELL_CONTAINERS = 'ul, ol, li, blockquote, details, div';
+const NON_TEXT_BLOCKS = '[data-rich-outline], hr, input';
 
 function blockText(block: Element): string {
   let text = '';
@@ -21,10 +21,43 @@ function blockText(block: Element): string {
   return text;
 }
 
-/** A cell's text by the editor's rule (`cellTextOfBlocks`): every text block is a line, an empty one too, nothing trimmed. */
+/** Visit displayed lines in order, including blank text blocks and bare text under containers. */
+function cellLines(cell: Element): Node[] {
+  const lines: Node[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.textContent) lines.push(node);
+      return;
+    }
+    if (!(node instanceof Element) || node.matches(NON_TEXT_BLOCKS)) return;
+    if (node.matches('[data-type="attachment-ref"]')) {
+      const label = node.querySelector('.attachment-id');
+      if (label) lines.push(label);
+    } else if (node.matches(CELL_CONTAINERS)) {
+      node.childNodes.forEach(walk);
+    } else {
+      lines.push(node);
+    }
+  };
+  cell.childNodes.forEach(walk);
+  return lines;
+}
+
+function lineText(line: Node): string {
+  if (line instanceof HTMLImageElement) return line.alt;
+  return line instanceof Element ? blockText(line) : line.textContent ?? '';
+}
+
 function cellText(cell: Element): string {
-  const blocks = Array.from(cell.querySelectorAll(TEXT_BLOCKS), blockText);
-  return blocks.length > 0 ? cellTextOfBlocks(blocks) : cell.textContent ?? '';
+  return cellTextOfBlocks(cellLines(cell).map(lineText));
+}
+
+function guardClonedCell(clone: HTMLTableCellElement, text: string): void {
+  if (guardFormula(text) === text) return;
+  const firstLine = cellLines(clone)[0];
+  if (firstLine instanceof HTMLImageElement) firstLine.alt = guardFormula(firstLine.alt);
+  else if (firstLine instanceof Element) firstLine.prepend("'");
+  else if (firstLine) firstLine.textContent = guardFormula(firstLine.textContent ?? '');
 }
 
 interface DomCell { element: HTMLTableCellElement; colspan: number; rowspan: number }
@@ -63,17 +96,21 @@ export function copyTableSelection(event: React.ClipboardEvent<HTMLElement>): vo
   if (picked.length < 2) return;
   const rect = boundingRect(picked);
   const html = document.createElement('table');
+  const texts = new Map(picked.map(({ cell }) => [cell, cellText(cell.element)]));
   const origins = new Map(picked.map(placed => [`${placed.row},${placed.col}`, placed]));
   const covered = new Set(picked.flatMap(({ row, col, colspan, rowspan }) => Array.from({ length: rowspan * colspan }, (_, index) => `${row + Math.floor(index / colspan)},${col + (index % colspan)}`)));
   for (let row = rect.top; row <= rect.bottom; row++) {
     const tr = html.insertRow();
     for (let col = rect.left; col <= rect.right; col++) {
       const origin = origins.get(`${row},${col}`);
-      if (origin) tr.append(origin.cell.element.cloneNode(true));
-      else if (!covered.has(`${row},${col}`)) tr.append(document.createElement('td'));
+      if (origin) {
+        const clone = origin.cell.element.cloneNode(true) as HTMLTableCellElement;
+        guardClonedCell(clone, texts.get(origin.cell) ?? '');
+        tr.append(clone);
+      } else if (!covered.has(`${row},${col}`)) tr.append(document.createElement('td'));
     }
   }
-  event.clipboardData.setData('text/plain', rowsToTsv(textGrid(picked, rect, cell => cellText(cell.element))));
+  event.clipboardData.setData('text/plain', rowsToTsv(textGrid(picked, rect, cell => texts.get(cell) ?? ''), { guardFormulas: true }));
   event.clipboardData.setData('text/html', html.outerHTML);
   event.preventDefault();
 }
@@ -86,7 +123,7 @@ function TableCopyButton({ table }: { table: HTMLTableElement }) {
   React.useEffect(() => () => { request.current += 1; window.clearTimeout(timer.current); }, []);
   const copy = () => {
     const mine = ++request.current;
-    void copyText(rowsToTsv(tableRowsOf(table))).then(ok => {
+    void copyText(rowsToTsv(tableRowsOf(table), { guardFormulas: true })).then(ok => {
       if (!ok || mine !== request.current) return;
       setCopied(true);
       window.clearTimeout(timer.current);

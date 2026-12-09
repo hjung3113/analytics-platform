@@ -46,12 +46,18 @@ export function parseTsv(text: string): string[][] {
 }
 
 /** Inverse of `parseTsv`: a cell that holds a tab, a newline or a quote is quoted, so every cell reaches Excel in its own cell. */
-export function rowsToTsv(rows: readonly (readonly string[])[]): string {
-  const cell = (value: string) => /[\t\r\n"]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+export function rowsToTsv(rows: readonly (readonly string[])[], { guardFormulas = false } = {}): string {
+  const cell = (value: string) => {
+    const text = guardFormulas ? guardFormula(value) : value;
+    return /[\t\r\n"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
   // A last row that is one empty cell would end in a bare newline, which reads back as no row: spell it out.
   const lastIsBlank = rows.length > 0 && rows[rows.length - 1]?.length === 1 && rows[rows.length - 1]?.[0] === '';
   return rows.map((row, index) => lastIsBlank && index === rows.length - 1 ? '""' : row.map(cell).join('\t')).join('\n');
 }
+
+/** The leading characters guarded by the SDK's spreadsheet exports. */
+export const guardFormula = (value: string): string => /^[=+@\t\r-]/.test(value) ? `'${value}` : value;
 
 /** Ragged rows get empty cells up to the widest row. */
 export function padRows(rows: readonly (readonly string[])[]): string[][] {
@@ -87,7 +93,42 @@ export function tableDocFromRows(rows: readonly (readonly string[])[]): JSONCont
   };
 }
 
-export interface SpannedCell { text: string; colspan: number; rowspan: number }
+interface CellSpan { colspan: number; rowspan: number }
+export interface SpannedCell extends CellSpan { text: string }
+
+const shapeSpan = (value: number): number => Number.isInteger(value) && value >= 1 ? value : 0;
+
+/** Lower bound before ProseMirror fills missing slots. Overlapping spans can only reduce coverage. */
+export function tableShapeFloor(rows: readonly (readonly CellSpan[])[]): { minNodes: number; area: number } {
+  let widest = 0;
+  let cells = 0;
+  let covered = 0;
+  let gridWidth = 0;
+  let activeWidth = 0;
+  const endingWidths: number[] = [];
+  rows.forEach((row, index) => {
+    activeWidth -= endingWidths[index] ?? 0;
+    let width = 0;
+    let startingWidth = 0;
+    for (const cell of row) {
+      const colspan = shapeSpan(cell.colspan);
+      const rowspan = Math.min(shapeSpan(cell.rowspan), rows.length - index);
+      width += colspan;
+      covered += colspan * rowspan;
+      if (rowspan > 1) {
+        const end = index + rowspan;
+        endingWidths[end] = (endingWidths[end] ?? 0) + colspan;
+        startingWidth += colspan;
+      }
+    }
+    cells += row.length;
+    widest = Math.max(widest, width);
+    gridWidth = Math.max(gridWidth, activeWidth + width);
+    activeWidth += startingWidth;
+  });
+  const missing = Math.max(0, rows.length * widest - covered);
+  return { minNodes: 1 + rows.length + 2 * (cells + missing), area: rows.length * gridWidth };
+}
 
 const span = (value: number): number => Math.min(1000, Math.max(1, Math.trunc(value) || 1));
 

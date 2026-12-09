@@ -16,11 +16,11 @@ import { AttachmentImage, languageClass, OutlineNode, PaletteHighlight, PaletteC
 import { lowlight } from './highlight';
 import { richContentOutline } from './outline';
 import { isValidWriteHref } from './sanitizeClient';
+import { imageLabel, type TableCopyLabels } from './node-labels';
 import { SpreadsheetClipboard, type LargePaste } from './clipboard';
-interface EditingOptions {
+interface EditingOptions extends TableCopyLabels {
   resolveAttachmentUrl: (id: string) => string | null;
   onFiles: (editor: Editor, files: File[], pos?: number) => void;
-  resolveMentionLabel?: (actorId: string) => string | null | undefined;
   onLargePaste?: (paste: LargePaste) => void;
 }
 export function buildExtensionsForSurface(surface: RichEditorSurface, placeholder: string, options: EditingOptions) {
@@ -52,15 +52,17 @@ export function buildExtensionsForSurface(surface: RichEditorSurface, placeholde
   const image = AttachmentImage.extend({
     addNodeView() {
       return ({ node, editor, getPos }) => {
-        const url = options.resolveAttachmentUrl(String(node.attrs.id ?? ''));
+        const id = String(node.attrs.id ?? '');
+        const url = options.resolveAttachmentUrl(id);
+        const name = imageLabel(id, options.resolveAttachmentName);
         if (!url) {
-          const dom = document.createElement('div'); dom.dataset.type = 'attachment-ref'; dom.dataset.attachmentId = String(node.attrs.id ?? ''); 
+          const dom = document.createElement('div'); dom.dataset.type = 'attachment-ref'; dom.dataset.attachmentId = id;
           const icon = document.createElement('span'); icon.className = 'attachment-icon'; icon.textContent = '📎';
-          const label = document.createElement('span'); label.className = 'attachment-id'; label.textContent = 'attachment';
+          const label = document.createElement('span'); label.className = 'attachment-id'; label.textContent = name;
           dom.append(icon, label);
           return { dom };
         }
-        const element = document.createElement('img'); element.src = url; element.alt = 'attachment';
+        const element = document.createElement('img'); element.src = url; element.alt = name;
         const syncWidth = (width: unknown) => {
           // Resize writes inline CSS px; clear it so the width attribute (the stored value) is the only source.
           element.style.width = ''; element.style.height = '';
@@ -82,13 +84,15 @@ export function buildExtensionsForSurface(surface: RichEditorSurface, placeholde
         });
       };
     },
-  }).configure({ resolveAttachmentUrl: options.resolveAttachmentUrl });
+  }).configure({ resolveAttachmentUrl: options.resolveAttachmentUrl, label: options.resolveAttachmentName });
   return [StarterKit.configure(starter),
     ...(has('link') ? [surfaceLink.configure({ openOnClick: false, protocols: [], isAllowedUri: allowedHref, shouldAutoLink: autoLinkHref })] : []), ...(has('underline') ? [Underline] : []),
     Placeholder.configure({ placeholder }), ...(has('attachmentRef') ? [AttachmentRef] : []), ...(has('mention') ? [Mention.configure({ label: id => options.resolveMentionLabel?.(id) })] : []),
     ...(has('highlight') ? [PaletteHighlight] : []), ...(has('color') ? [PaletteColor] : []),
     ...(has('taskList') ? [TaskList, TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } })] : []),
-    ...(has('table') ? [TableKit.configure({ table: { resizable: true, cellMinWidth: 25 } }), SpreadsheetClipboard.configure({ surface, onLargePaste: options.onLargePaste })] : []),
+    ...(has('table') ? [TableKit.configure({ table: { resizable: true, cellMinWidth: 25 } }), SpreadsheetClipboard.configure({
+      surface, onLargePaste: options.onLargePaste, resolveMentionLabel: options.resolveMentionLabel, resolveAttachmentName: options.resolveAttachmentName,
+    })] : []),
     ...(has('details') ? [Details.configure({ persist: true }), DetailsSummary, DetailsContent] : []),
     ...(has('tableOfContents') ? [OutlineNode.extend({
       addNodeView() {

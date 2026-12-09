@@ -236,19 +236,19 @@ export default function RichEditorImpl({
   const pastePlainText = () => {
     if (!editor || !largePaste) return;
     if (largePaste.generation !== draftGeneration.current) { setLargePaste(null); return; }
-    const lines = largePaste.text.split(/\r\n|\r|\n/);
+    const lines = largePaste.getText().split(/\r\n|\r|\n/);
     if (lines.at(-1) === '') lines.pop();
     setLargePaste(null);
     editor.commands.insertContent(lines.map(line => line === '' ? { type: 'paragraph' } : { type: 'paragraph', content: [{ type: 'text', text: line }] }));
   };
   const attachPastedTable = async () => {
     if (!largePaste) return;
-    const { text, generation } = largePaste;
+    const { getText, generation } = largePaste;
     setLargePaste(null);
     if (generation !== draftGeneration.current) return;
     setUploadError(false);
     // text/plain: the attachment service's MIME allowlist has no tab-separated-values; the .tsv name stays and previews read the tabs.
-    try { await toolbarApi.attach(new File([text], 'pasted-table.tsv', { type: 'text/plain' })); } catch { setUploadError(true); }
+    try { await toolbarApi.attach(new File([getText()], 'pasted-table.tsv', { type: 'text/plain' })); } catch { setUploadError(true); }
   };
 
   const fullChrome = hasFullEditorChrome(surface);

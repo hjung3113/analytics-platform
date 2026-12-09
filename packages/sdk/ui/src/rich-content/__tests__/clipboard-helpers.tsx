@@ -17,9 +17,9 @@ export async function mountEditor(surface: RichEditorSurface, value?: TipTapDoc)
   return { ...rendered, emitted, editor: editor as unknown as Editor };
 }
 
-export function clipboard(data: { plain?: string; html?: string }) {
+export function clipboard(data: { plain?: string; html?: string; files?: File[] }) {
   return {
-    files: [], items: [], types: [...(data.plain === undefined ? [] : ['text/plain']), ...(data.html === undefined ? [] : ['text/html'])],
+    files: data.files ?? [], items: [], types: [...(data.plain === undefined ? [] : ['text/plain']), ...(data.html === undefined ? [] : ['text/html'])],
     getData: (type: string) => type === 'text/plain' ? data.plain ?? '' : type === 'text/html' ? data.html ?? '' : '',
   };
 }

@@ -134,12 +134,63 @@ describe('both clipboard shapes pass the same final-document check (C2)', () => 
     expect(JSON.stringify(editor.getJSON())).toBe(before);
   });
 
-  it('falls through to the default paste and the existing length notice when the HTML table has no tab-separated text', async () => {
+  it('T1 refuses HTML alone and attaches the slice cells as quoted TSV', async () => {
+    const onAttach = vi.fn(async (_file: File) => RESULT);
+    const editor = await mount('voc-description', onAttach);
+    const before = editor.getJSON();
+    const rows = grid(2000, 8);
+    const html = htmlTable(rows).replace('r0c0', '<p>first</p><p>say "hi"</p>');
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html }) });
+    expect(await screen.findByRole('alert')).toHaveTextContent('2,000행');
+    expect(editor.getJSON()).toEqual(before);
+    await userEvent.click(screen.getByRole('button', { name: '파일로 첨부' }));
+    await waitFor(() => expect(onAttach).toHaveBeenCalledOnce());
+    expect(await read(onAttach.mock.calls[0]![0])).toBe(rowsToTsv(rows).replace('r0c0', '"first\nsay ""hi"""'));
+  });
+
+  it('T2 takes the one-column row count from HTML even with different un-tabbed plaintext', async () => {
     const editor = await mount('comment');
-    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(grid(2000, 8)) }) });
-    expect(await screen.findByText('내용이 너무 깁니다. 줄여야 저장할 수 있습니다.')).toBeInTheDocument();
+    const before = editor.getJSON();
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(grid(3000, 1)), plain: 'one\ntwo' }) });
+    expect(await screen.findByRole('alert')).toHaveTextContent('3,000행');
+    expect(editor.getJSON()).toEqual(before);
+  });
+
+  it('T3 checks the preserved spaces in the actual ProseMirror slice at the byte limit', async () => {
+    const { editor } = await mountEditor('comment', {
+      type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a'.repeat(51_100) }] }],
+    });
+    const before = editor.getJSON();
+    const pasteWithSpaces = (count: number) => {
+      const cell = 'A' + ' '.repeat(count) + 'B';
+      const html = htmlTable([[cell, 'x']]).replace('<table>', '<table data-pm-slice="0 0 []">');
+      fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html, plain: cell + '\tx' }) });
+    };
+    pasteWithSpaces(140);
+    expect(await screen.findByRole('alert')).toHaveTextContent('1행');
+    expect(editor.getJSON()).toEqual(before);
+    pasteWithSpaces(1);
     expect(tablesOf(editor.getJSON())).toHaveLength(1);
-    expect(screen.queryByText(/붙여넣은 표가 큽니다/)).toBeNull();
+    noticeGone();
+  });
+
+  it('T5 consumes fitting and oversized HTML clipboard ranges before the companion PNG can upload', async () => {
+    const onAttach = vi.fn(async (_file: File) => RESULT);
+    const editor = await mount('voc-description', onAttach);
+    const files = [new File(['png'], 'range.png', { type: 'image/png' })];
+    const pasteWithPicture = (count: number) => {
+      const rows = grid(count, 8);
+      fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(rows), plain: rowsToTsv(rows), files }) });
+    };
+    pasteWithPicture(2);
+    expect(tablesOf(editor.getJSON())).toHaveLength(1);
+    expect(onAttach).not.toHaveBeenCalled();
+    act(() => { editor.commands.setTextSelection(editor.state.doc.content.size - 1); });
+    const before = editor.getJSON();
+    pasteWithPicture(2000);
+    expect(await screen.findByRole('alert')).toHaveTextContent('2,000행');
+    expect(editor.getJSON()).toEqual(before);
+    expect(onAttach).not.toHaveBeenCalled();
   });
 
   it('counts the nodes the selection frees: a table that fits only by replacing the selection is inserted', async () => {

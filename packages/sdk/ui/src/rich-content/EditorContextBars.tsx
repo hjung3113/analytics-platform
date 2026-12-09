@@ -6,7 +6,8 @@ import { Button } from '../components/Button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '../components/shadcn/dropdown-menu';
 import { copyText } from '../utils/copyText';
 import { RICH_CONTENT_LANGUAGES } from './allowlist-local';
-import { tableNodeRows } from './clipboard';
+import { spreadsheetCopyLabels } from './clipboard';
+import { tableNodeRows } from './table-rows';
 import { rowsToTsv } from './tsv';
 import { IconHelp } from './toolbar/IconHelp';
 import { useToolbarRovingFocus } from './toolbar/useToolbarRovingFocus';
@@ -92,7 +93,7 @@ export function EditorContextBars({ editor }: { editor: Editor }) {
     const table = selectedTableNode(editor);
     if (!table) return;
     const mine = ++copyRequest.current;
-    void copyText(rowsToTsv(tableNodeRows(table))).then(ok => {
+    void copyText(rowsToTsv(tableNodeRows(table, spreadsheetCopyLabels(editor)))).then(ok => {
       if (!ok || mine !== copyRequest.current) return;
       setCopiedTable(table);
       window.clearTimeout(copiedTimer.current);
