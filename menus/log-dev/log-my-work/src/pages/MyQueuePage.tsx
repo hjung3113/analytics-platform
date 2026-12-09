@@ -1,3 +1,4 @@
+import { shortId } from '@ap/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Clock3, Inbox } from 'lucide-react';
 import { AccessRequestEntry, OutcomeView, PlatformDataTable, PlatformPage, StateMessage, useAccessRequestSlot, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
@@ -33,6 +34,7 @@ import {
   type VfWaitingReason,
 } from '../endpoints';
 import { useVfItemDrawer } from './useVfItemDrawer';
+
 
 const ROUND_MENU = 'log-model-round';
 const PAGE_LIMIT = 50;
@@ -163,7 +165,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', m('openItem', { itemId: row.itemId }))}
+          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }))}
         </span>
       ),
     },

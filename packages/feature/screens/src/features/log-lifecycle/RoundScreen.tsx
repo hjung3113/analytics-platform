@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useHostIds } from '../../lib/host/host-seam';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
 import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem } from '@ap/ui';
@@ -42,6 +43,7 @@ function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenP
 function observationSummary(value: string | null, fallback: string) { return value ? [...new Set(value.split(/(?<=[.!?])\s+/u))].join(' ') : fallback; }
 function RuleTable(props: ScreenProps & { round: RoundDetail; attempt: Attempt; requestId: string; result: string; onResultChange(value: string): void; required: boolean; sort: string; detailVisible: boolean; discussion: DiscussionController; onOpenIssue(issueId: string): void; onRulesLoaded(attemptId: string, rules: RuleResult[]): void; onOpenDiagnostic(ruleResultId: string): void; onOpenDetail(): void; onOpenSource?: (order: number, line: number) => void }) {
   const { lang, tx } = useHostText();
+  const { shortUuidsIn } = useHostIds();
   const { api, ui, round, attempt, result, required, sort, onRulesLoaded } = props;
   const [page, setPage] = usePageValue(props, 'rulesPage', 0);
   const [item, setItem] = usePageValue(props, 'rule', '', ['issue']);
@@ -64,12 +66,13 @@ function RuleTable(props: ScreenProps & { round: RoundDetail; attempt: Attempt; 
   const columns = useMemo<TableParts<RuleResult>['columns']>(() => [
     { id: 'rule', header: roundText.colRuleDetail[lang], size: RULE_COL_SIZE[lang].rule, sortable: false, cell: r => {
       const description = r.expected ?? (r.required ? roundText.requiredRule[lang] : roundText.optionalRule[lang]);
-      return <Button variant="link" size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-label={`${r.ruleId} · ${description} ${roundText.openDetail[lang]}`} onClick={event => handlers.current.openRule(r, event.currentTarget)}><span className="line-clamp-2 text-sm"><span className="whitespace-nowrap font-mono text-xs">{r.ruleId}</span> · {description}</span></Button>;
+      const ruleLabel = shortUuidsIn(r.ruleId);
+      return <Button variant="link" size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" title={r.ruleId} aria-label={`${ruleLabel} · ${description} ${roundText.openDetail[lang]}`} onClick={event => handlers.current.openRule(r, event.currentTarget)}><span className="line-clamp-2 text-sm"><span className="whitespace-nowrap font-mono text-xs">{ruleLabel}</span> · {description}</span></Button>;
     } },
     { id: 'result', header: roundText.colResult[lang], size: RULE_COL_SIZE[lang].result, sortable: false, cell: r => <StateBadge value={r.result} /> },
     { id: 'observed', header: roundText.colObserved[lang], size: RULE_COL_SIZE[lang].observed, sortable: false, cell: r => <span className="line-clamp-2 break-keep text-xs">{observationSummary(r.observed, roundText.noObservation[lang])}</span> },
     ...(hasOpinions ? [{ id: 'opinion', header: roundText.opinion[lang], size: RULE_COL_SIZE[lang].opinion, sortable: false as const, cell: (r: RuleResult) => <OpinionCell itemKey={r.ruleId} opinion={r.opinion} onOpen={() => handlers.current.openOpinion(r.ruleId)} /> }] : []),
-  ], [hasOpinions, lang]);
+  ], [hasOpinions, lang, shortUuidsIn]);
   const data = query.status === 'done' ? query.data : null;
   const answered = !!data;
   let summary: string = tx(roundText.resultsUnavailable);
@@ -134,6 +137,7 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   return props.ui.page({ title: tx(roundText.roundTitle(project?.model?.code ?? tx(projectText.unknownModel), round.data?.seq)), description: view === 'source' && round.data ? tx(roundText.sourceInfo(round.data.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: () => { setView('verify'); setGateOpen(true); } } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children: <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r => r.projectId !== p.id ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : <RoundWorkbench {...props} view={view} setView={setView} vfItem={vfItem} setVfItem={setVfItem} gateOpen={gateOpen} setGateOpen={setGateOpen} returnFocusRef={returnFocusRef} project={p} round={r} completedAt={round.completedAt ?? null} />}</ReadView>}</ReadView> });
 }
 function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Project; roundsNotice?: ReactNode; completedAt: number | null; view: string; setView(value: string): void; vfItem: string; setVfItem(value: string): void; gateOpen: boolean; setGateOpen(value: boolean): void; returnFocusRef: RefObject<HTMLElement | null> }) {
+  const { shortId, shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const { api, ui, round: r, canRound, gateOpen, setGateOpen, returnFocusRef, project, view, setView } = props;
   const fill = view === 'diagnostics' || view === 'source' || view === 'vf-review';
@@ -189,11 +193,24 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const openVfRule = (ruleId: string) => props.setState?.({
     view: undefined, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: ruleId, issue: undefined,
   });
-  const [loadedRules, setLoadedRules] = useState<{ attemptId: string; labels: Record<string, string> }>({ attemptId: '', labels: {} });
+  const [loadedRules, setLoadedRules] = useState<{ attemptId: string; labels: Record<string, { code: string; description: string | null }> }>({ attemptId: '', labels: {} });
   const onRulesLoaded = useCallback((attemptId: string, rules: RuleResult[]) => {
-    const labels = Object.fromEntries(rules.map(rule => [rule.id, rule.ruleId]));
+    const labels = Object.fromEntries(rules.map(rule => [rule.id, { code: rule.ruleId, description: rule.expected }]));
     setLoadedRules(old => old.attemptId === attemptId && JSON.stringify(old.labels) === JSON.stringify(labels) ? old : { attemptId, labels });
   }, []);
+  const { ruleCodes, vfRuleLabels } = useMemo(() => {
+    const rules = loadedRules.attemptId === attempt?.id ? Object.entries(loadedRules.labels) : [];
+    return {
+      ruleCodes: Object.fromEntries(rules.map(([id, { code }]) => [id, code])),
+      vfRuleLabels: Object.fromEntries(rules.map(([id, { code, description }]) => {
+        // Reuse the result table's description from the protected rule-results page.
+        const name = description?.trim();
+        if (code && name) return [id, `${shortUuidsIn(code)} · ${name}`];
+        if (code) return [id, vfText.openRule(shortUuidsIn(code))[lang]];
+        return [id, name ?? ''];
+      })),
+    };
+  }, [loadedRules, attempt?.id, lang, shortUuidsIn]);
   const [result, setResult] = usePageValue(props, 'result', 'problems', ['rulesPage', 'rule']);
   const [required, setRequired] = usePageValue(props, 'required', 'false', ['rulesPage', 'rule']);
   const [sort, setSort] = usePageValue(props, 'sort', 'ruleId', ['rulesPage', 'rule']);
@@ -288,14 +305,14 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const vfReview = vfAccess.withdrawn ? vfAccess.withdrawnNotice ?? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
     <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
       target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
-      ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} issueLabels={issueLabels} drawerAvailable={!overlay}
+      ruleLabels={vfRuleLabels} issueLabels={issueLabels} drawerAvailable={!overlay}
       resolveVfReport={props.resolveVfReport}
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     {vfWrites.slot}
     {props.roundsNotice}
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-      <FieldList layout="inline"><FieldRow label={tx(projectText.software)}>{project.softwareLabel ?? tx(sharedText.unassigned)}</FieldRow><FieldRow label={tx(roundText.attempt)}><span aria-label={tx(roundText.selectedVerdictLabel)} className="inline-flex flex-wrap items-center gap-1">{attempt ? <><span>{tx(roundText.attemptHash(attempt.attemptNo))}<span className="font-mono text-xs" title={requestId}>{tx(roundText.requestShort(requestId.slice(0, 8)))}</span></span><StateBadge value={attempt.verdict ?? 'none'} /></> : tx(sharedText.noCompletedAttempt)}</span></FieldRow><FieldRow label={tx(roundText.latestExecution)}><ReadView query={latest}>{() => latest.data?.rows.length ? <ReadView query={latestDetail}>{() => { const latestState = STATE_TEXT[latest.data?.rows[0]?.state ?? '']; return <span aria-label={tx(roundText.latestRunLabel)} className="text-xs text-text-secondary">{latestAttempt ? tx(roundText.attemptPrefix(latestAttempt.attemptNo)) : ''}{latestState ? tx(latestState) : tx(roundText.unknownState)} · <FeatureTimestamp at={latestAttempt?.endedAt ?? latest.data?.rows[0]?.createdAt} notation="summary" />{attempt?.outcome === 'succeeded' && latestAttempt?.id !== attempt.id ? ` · ${tx(roundText.completedResult(attempt.attemptNo))}` : ''}</span>; }}</ReadView> : tx(roundText.noRequests)}</ReadView></FieldRow></FieldList>
+      <FieldList layout="inline"><FieldRow label={tx(projectText.software)}>{project.softwareLabel ?? tx(sharedText.unassigned)}</FieldRow><FieldRow label={tx(roundText.attempt)}><span aria-label={tx(roundText.selectedVerdictLabel)} className="inline-flex flex-wrap items-center gap-1">{attempt ? <><span>{tx(roundText.attemptHash(attempt.attemptNo))}<span className="font-mono text-xs" title={requestId}>{tx(roundText.requestShort(shortId(requestId, { style: 'prefix' })))}</span></span><StateBadge value={attempt.verdict ?? 'none'} /></> : tx(sharedText.noCompletedAttempt)}</span></FieldRow><FieldRow label={tx(roundText.latestExecution)}><ReadView query={latest}>{() => latest.data?.rows.length ? <ReadView query={latestDetail}>{() => { const latestState = STATE_TEXT[latest.data?.rows[0]?.state ?? '']; return <span aria-label={tx(roundText.latestRunLabel)} className="text-xs text-text-secondary">{latestAttempt ? tx(roundText.attemptPrefix(latestAttempt.attemptNo)) : ''}{latestState ? tx(latestState) : tx(roundText.unknownState)} · <FeatureTimestamp at={latestAttempt?.endedAt ?? latest.data?.rows[0]?.createdAt} notation="summary" />{attempt?.outcome === 'succeeded' && latestAttempt?.id !== attempt.id ? ` · ${tx(roundText.completedResult(attempt.attemptNo))}` : ''}</span>; }}</ReadView> : tx(roundText.noRequests)}</ReadView></FieldRow></FieldList>
       <span aria-label={tx(roundText.gateStateLabel)} className="inline-flex items-center gap-1 text-xs">{tx(roundText.gate)}<GateBadge decision={r.gateDecisions.at(-1)?.decision} /></span>
       {attempt && attempt.requiredUnchecked > 0 ? <StatusBadge tone="warning">{tx(roundText.requiredUnchecked(attempt.requiredUnchecked))}</StatusBadge> : null}
       <Button size="toolbar" variant="secondary" onClick={() => { setView('verify'); setDefectJump(value => value + 1); }}>{tx(roundText.issueJump)}</Button>
@@ -329,16 +346,16 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
           <ReadView query={latest} empty={tx(vfText.noSnapshot)}>{() => <p role="status" className="text-sm text-text-secondary">{tx(vfText.noSnapshot)}</p>}</ReadView>)}
       </TabsContent>
       <TabsContent value="diagnostics" className="min-w-0 flex-1 flex-col data-[state=active]:flex">{view === 'diagnostics' && <>
-        {requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Diagnostics {...props} round={r} attempt={attempt} ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}
+        {requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Diagnostics {...props} round={r} attempt={attempt} ruleLabels={ruleCodes} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}
         {!requestId ? <Diagnostics {...props} round={r} attempt={undefined} ruleLabels={{}} /> : null}
       </>}</TabsContent>
       <TabsContent value="discussion"><RoundDiscussion api={api} round={r} canContribute={canContribute} controller={discussion} /></TabsContent>
       <TabsContent value="source" className="min-h-0 min-w-0 flex-1 flex-col data-[state=active]:flex">{ui.sourceView ? ui.sourceView({ roundId: r.id, sampleSet: r.sampleSet }) : <p className="text-sm text-text-secondary">{tx(roundText.sourceUnavailableMsg)}</p>}</TabsContent>
       <TabsContent value="history"><div className="grid min-w-0 gap-4">
         <div className="flex flex-wrap items-center gap-2"><p className="text-xs">Round {r.seq} · {tx(r.status === 'open' ? roundText.statusOpen : roundText.statusClosed)}</p>{canRound && r.status === 'open' ? <><Button variant="secondary" size="toolbar" onClick={() => setClosing(true)}>{tx(roundText.roundClose)}</Button><Button variant="primary" size="toolbar" onClick={() => setRegistering(true)}>{tx(requestsText.register)}</Button></> : null}</div>
-        <Section title={tx(roundText.samplesSpecTitle)}><p className="text-xs">{tx(roundText.samplesSummary(r.sampleSet.files.length, r.sampleSet.sourceOwner))}</p><ol className="grid gap-2 text-xs">{r.sampleSet.files.map(file => <li key={file.order} className="break-all">{file.order}. {file.fileRef}</li>)}</ol><p className="text-xs">{tx(roundText.specLabel(r.specPin?.revisionId ?? tx(roundText.unpinned)))}</p><Disclosure label={tx(roundText.hashSpecDisclosure)}><div className="grid gap-2 text-xs">{r.sampleSet.files.map(file => <p key={file.order} className="break-all font-mono">{tx(roundText.sampleShaRow(file.order, file.sha256))}</p>)}<p className="break-all">{tx(roundText.specDigestRow(r.specPin?.changeSetDigest ?? tx(roundText.unpinned)))}</p><p className="break-all">manifest digest {r.sampleManifestDigest}</p></div></Disclosure>{r.note ? <p className="text-xs">{r.note}</p> : null}</Section>
+        <Section title={tx(roundText.samplesSpecTitle)}><p className="text-xs">{tx(roundText.samplesSummary(r.sampleSet.files.length, r.sampleSet.sourceOwner))}</p><ol className="grid gap-2 text-xs">{r.sampleSet.files.map(file => <li key={file.order} className="break-all">{file.order}. {file.fileRef}</li>)}</ol><p className="text-xs" title={r.specPin?.revisionId}>{tx(roundText.specLabel(shortUuidsIn(r.specPin?.revisionId ?? tx(roundText.unpinned))))}</p><Disclosure label={tx(roundText.hashSpecDisclosure)}><div className="grid gap-2 text-xs">{r.sampleSet.files.map(file => <p key={file.order} className="break-all font-mono">{tx(roundText.sampleShaRow(file.order, file.sha256))}</p>)}<p className="break-all">{tx(roundText.specDigestRow(r.specPin?.changeSetDigest ?? tx(roundText.unpinned)))}</p><p className="break-all">manifest digest {r.sampleManifestDigest}</p></div></Disclosure>{r.note ? <p className="text-xs">{r.note}</p> : null}</Section>
         <Section title={tx(roundText.requestsAttemptsTitle)}><QueueWindow api={api} /><ReadView query={requests}>{data => data.rows.length === 0 ? <p className="text-xs text-text-secondary">{tx(roundText.noRoundRequests)}</p> : ui.table({ title: tx(roundText.roundRequestsTitle), fill: true, rows: data.rows, activeRowId: selected, preferenceKey: 'log-lifecycle-round-requests', pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
-          { id: 'request', header: tx(requestsText.colRequest), sortable: false, cell: q => <Button variant="link" size="toolbar" onClick={() => setSelected(q.id)}>{q.id.slice(0, 8)}</Button> },
+          { id: 'request', header: tx(requestsText.colRequest), sortable: false, cell: q => <Button variant="link" size="toolbar" title={q.id} onClick={() => setSelected(q.id)}>{shortId(q.id, { style: 'prefix' })}</Button> },
           { id: 'state', header: tx(requestsText.colState), sortable: false, cell: q => <StateBadge value={q.state} /> },
           { id: 'lease', header: tx(roundText.colLease), sortable: false, cell: q => <FeatureTimestamp at={q.leaseExpiresAt} notation="list" /> },
           { id: 'heartbeat', header: tx(roundText.colHeartbeat), sortable: false, cell: q => q.lastHeartbeatAt ? <FeatureTimestamp at={q.lastHeartbeatAt} notation="list" /> : tx(sharedText.none) },

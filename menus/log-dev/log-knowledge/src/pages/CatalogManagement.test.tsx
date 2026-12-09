@@ -347,6 +347,10 @@ describe('the default filter and the shared state (F1, U3)', () => {
     await waitFor(() => expect(lastRead('logKnowledge.models')?.filters).toEqual([{ id: 'active', op: 'in', value: ['true'] }, { id: 'vendorId', op: 'in', value: [vendorRow.id] }]));
   });
 
+  it('shows an exact catalog filter ID when its name is missing', () => {
+    const filters = filterSpecsFor('model', { vendors: [], processes: [], models: [] }, { vendorId: [vendorRow.id] });
+    expect(filters.vendorId).toMatchObject({ options: [{ value: vendorRow.id, label: vendorRow.id }] });
+  });
   it('keeps the values the address chose in the filter row\'s options when the bounded list lacks them', () => {
     const options = { vendors: [{ value: vendorRow.id, label: 'Alpha Semicap', disabled: false }], processes: [], models: [] };
     const chosen = chosenIds([`vendorId:in:${vendorRow.id}~${zeta.id}`, 'active:in:true']);

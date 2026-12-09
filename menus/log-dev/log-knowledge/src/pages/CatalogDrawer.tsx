@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from 'react';
-import { encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult, isAnswered } from '@ap/contracts';
+import { shortId, encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult, isAnswered } from '@ap/contracts';
 import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import {
@@ -80,10 +80,11 @@ function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: Picke
   const label = tx(PARENT_LABEL_TEXT[kind]);
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
   const [picked, setPicked] = useState<NamedCatalogRow | undefined>();
-  return <Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
+  const fallbackId = value && picked?.id !== value && !picker.options.some(option => option.value === value) ? value : undefined;
+  return <div title={fallbackId}><Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
     onChange={next => { setPicked(picker.rows.find(row => row.id === next)); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.loading ? t('loading') : picker.failed ? tx(c.loadFailed) : tx(c.noResults)}
-    aria-invalid={invalid} aria-describedby={describedBy} />;
+    aria-invalid={invalid} aria-describedby={describedBy} /></div>;
 }
 
 /** 공정 chooser: server search and load-more; chips of chosen processes keep their names while the list changes. */
@@ -100,16 +101,17 @@ function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: Pi
   }, [picker.rows]);
   const rememberedOption = (id: string): Option => {
     const row = seen.get(id);
-    return row ? toOption(row, lang) : { value: id, label: known.get(id) ?? id, disabled: false };
+    return row ? toOption(row, lang) : { value: id, label: known.get(id) ?? shortId(id), disabled: false };
   };
   const options = [...picker.options, ...values.filter(v => !picker.options.some(o => o.value === v)).map(rememberedOption)];
   const process = tx(k.process);
-  return <MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
+  const fallbackIds = values.filter(value => !seen.has(value) && !known.has(value) && !picker.options.some(option => option.value === value));
+  return <div title={fallbackIds.length > 0 ? fallbackIds.join(' · ') : undefined}><MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
     search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading} error={picker.failed ? tx(c.processLoadFailed) : undefined} onRetry={picker.retry}
     hasMore={picker.hasMore} onLoadMore={picker.loadMore}
     listboxLabel={tx(k.list(process))} emptyText={tx(c.noResults)} loadingText={t('loading')} retryLabel={t('retry')} placeholder={tx(k.select(process))} searchPlaceholder={tx(k.searchIn(process))}
     selectedSummaryLabel={n => tx(c.processCount(n))} moreLabel={tx(c.loadMore)} clearAllLabel={tx(c.clearAll)} removeLabel={name => tx(c.remove(name))}
-    aria-invalid={invalid} aria-describedby={describedBy} />;
+    aria-invalid={invalid} aria-describedby={describedBy} /></div>;
 }
 
 function ModelSoftware({ modelId }: { modelId: string }) {

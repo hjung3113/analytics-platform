@@ -1,3 +1,4 @@
+import { lifecycleIds } from '../../lifecycleApi';
 /**
  * Test host for the VF item detail tests moved from `@ap/feature-screens` (#3809). The Round screen renders as before with a
  * fake `api` and fake presentation; only `vfItemDetail` is the menu's real `VfItemDetail` inside the platform frame, so the
@@ -96,7 +97,7 @@ export function setVfLanguage(lang: 'ko' | 'en') {
 function ScreenHost({ children }: { children: ReactNode }) {
   const { lang, setLang } = useI18n();
   switchLanguage = setLang;
-  return <MenuQueryHost time={time} lang={lang}>{children}</MenuQueryHost>;
+  return <MenuQueryHost time={time} lang={lang} ids={lifecycleIds}>{children}</MenuQueryHost>;
 }
 
 /** The platform around the Round screen: Kernel (language from `installVfDom`), detail slot and the screen host. */

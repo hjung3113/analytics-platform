@@ -87,6 +87,18 @@ function setup(options: { state?: Record<string, string>; list?: DiagnosticList;
 }
 afterEach(cleanup);
 describe('attempt diagnostics (#1815 B2)', () => {
+  it.each([false, true])('shortens diagnostic list labels and preserves exact detail keys and reads (denied: %s)', denied => {
+    const itemKey = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const ruleResultId = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+    const row = { ...required(listData.rows[0]), itemKey, ruleResultId };
+    const t = setup({ denied, state: { view: 'diagnostics', diagnosticRule: ruleResultId, diagnostic: `${row.producer}:${itemKey}` }, list: { ...listData, rows: [row], total: 1 }, item: { ...timingItem, itemKey, ruleResultId } });
+    expect(screen.getByText('af038e23…')).toHaveAttribute('title', itemKey);
+    expect(screen.getByText(itemKey)).toHaveClass('break-all');
+    expect(t.container).not.toHaveTextContent(ruleResultId);
+    expect(screen.getByText(/d837a419…/)).toBeVisible();
+    expect(t.reads).toContainEqual({ name: 'diagnosticItem', params: { attemptId: attempt.id, producer: row.producer, itemKey } });
+    expect(t.reads).toContainEqual({ name: 'diagnostics', params: { attemptId: attempt.id, page: 0, pageSize: 25, ruleResultId } });
+  });
   it('makes no diagnostic reads outside its tab, including attempt history', () => {
     const t = setup({ state: {} });
     expect(t.reads.filter(r => r.name.startsWith('diagnostic'))).toEqual([]);

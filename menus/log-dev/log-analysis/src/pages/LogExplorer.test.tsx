@@ -12,7 +12,16 @@ import { manifests } from '../index';
 import type { Investigation, SourceRow, SourceState } from '../endpoints';
 import LogExplorer, { InvestigationScreen } from './LogExplorer';
 import { RoundSourceView } from '../view';
+import { HandoffOwnerFields } from './HandoffOwnerFields';
 import { recentSourcesReducer, SampleDialog } from './ExplorerPanels';
+it('shortens retained UUID owner choices until names are available', () => {
+  const modelId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+  const softwareId = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+  mount(<HandoffOwnerFields uid="owner-test" value={{ ownerKind: 'software', modelId, softwareId }} onChange={vi.fn()} disabled={false} errors={{}} />);
+  const labels = screen.getAllByRole('combobox').map(el => el.textContent);
+  expect(labels).toEqual(['af038e23…', 'd837a419…']);
+});
+
 const id = '14730000-0000-4000-8000-000000000001';
 const set = { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-b', order: 1, sha256: 'b'.repeat(64) }] };
 const row: SourceRow = { fileRef: 'source-b', fileOrder: 1, line: 1, text: '<script>private-source</script>', timestamp: '2026-11-08T09:00:01', truncated: false, timeReversal: true, synthetic: true };

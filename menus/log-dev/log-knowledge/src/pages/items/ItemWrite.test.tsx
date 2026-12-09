@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act as rtlAct, act as reactAct, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { OwnerPicker } from './ItemFormParts';
 import { usePlatform } from '@ap/kernel';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
@@ -170,6 +171,12 @@ beforeEach(() => { holdDetail = null; ownerFailure = false; seed(); failLatest =
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); });
 
 const tree = (ui: React.ReactNode, selected = adapter) => treeWith({ registry, adapter: selected, ui, slot: true, slotLabel: '상세 패널' });
+it('shortens unavailable owner IDs in the item form', () => {
+  const modelId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+  const softwareId = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+  render(tree(<OwnerPicker uid="test-owner" form={{ ownerKind: 'software', modelId, softwareId }} onChange={vi.fn()} error={undefined} />));
+  expect(screen.getAllByRole('combobox').map(field => field.textContent)).toEqual(['af038e23…', 'd837a419…']);
+});
 /** The two item routes, switched by the address like the app's router: a write that navigates (create, derive) lands on the new item's detail. */
 function Routes() {
   const { pathname } = usePlatform();

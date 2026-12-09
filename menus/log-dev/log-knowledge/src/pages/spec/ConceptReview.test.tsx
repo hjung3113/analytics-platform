@@ -74,6 +74,13 @@ describe('production concept review', () => {
 });
 function Picker({ initial = [] }: { initial?: SubjectPick[] }) { const [picks, set] = useState(initial); return <SubjectPicker modelId={modelId} picks={picks} onChange={set} />; }
 describe('additional concept review states', () => {
+  it('announces the review by its display label when the mapping ID is a UUID', async () => {
+    const id = '9cca08d4-69df-4cd7-815f-bca4daf03d00';
+    rows = [row(id)];
+    mount();
+    const article = await screen.findByRole('article', { name: /검토/ });
+    expect(article.getAttribute('aria-label')).not.toContain(id);
+  });
   it('pages the queue without dropping later proposals', async () => { rows = Array.from({ length: 11 }, (_, i) => row(`p${i}`, { conceptId: `c${i}` })); mount(); await screen.findByRole('article', { name: '검토 p0' }); expect(screen.getAllByRole('article')).toHaveLength(10); fireEvent.click(screen.getByRole('button', { name: '다음' })); expect(await screen.findByRole('article', { name: '검토 p9' })).toBeTruthy(); expect(screen.getAllByRole('article')).toHaveLength(1); });
   it('shows related confirmation copy and gone history without confirmation', async () => { rows = [row('related', { relationKind: 'related' }), row('gone', { targetState: 'target_gone', targetName: null })]; mount(); expect(await screen.findByRole('button', { name: '관련 개념으로 확정' })).toBeTruthy(); const gone = screen.getByRole('article', { name: '검토 gone' }); expect(within(gone).getByText('대상 사라짐', { selector: 'span' })).toBeTruthy(); expect(within(gone).queryByRole('button', { name: /으로 확정/ })).toBeNull(); });
   it('materializes a computed proposal and confirms both compared targets with their versions', async () => { rows = []; suggestionRows = [{ kind: 'event', source: { modelId, targetKey: 'ROBOT/MOVE', name: 'Move' }, candidate: { modelId: other, modelName: 'B-10', targetKey: 'ROBOT/MOVE', name: 'Move' }, score: 0.8, basis: { name_trgm: 1 }, proposal: true }]; mount(); fireEvent.click(await screen.findByRole('button', { name: '같은 개념으로 확정' })); await waitFor(() => expect(writes.map(w => w.action)).toEqual(['logKnowledge.conceptPropose', 'logKnowledge.conceptConfirm', 'logKnowledge.conceptConfirm'])); expect(writes.slice(1).map(w => w.expectedVersion)).toEqual(['1', '1']); });
