@@ -6,6 +6,12 @@ export const PERMISSION_REQUESTS_PAGE_COPY = {
   listLabel: '요청할 기능 선택 목록',
   rejected: '거절됨',
   refusalReason: '거절 사유',
+  refusalReasonShow: '거절 사유 보기',
+  refusalReasonRetry: '사유 다시 불러오기',
+  refusalReasonFailed: '거절 사유를 불러오지 못했습니다.',
+  refusalReasonLoading: '거절 사유를 불러오는 중입니다.',
+  refusalNoReason: '기록된 거절 사유가 없습니다.',
+  refusalDenied: '관리자가 명시적으로 거부했습니다. 사유는 공개되지 않으며, 거부가 풀리기 전에는 같은 요청을 다시 보낼 수 없습니다.',
   requestAgain: '다시 요청',
   batchLimit: (max: number) => `권한은 한 번에 ${max}개까지 요청할 수 있습니다.`,
   notice:

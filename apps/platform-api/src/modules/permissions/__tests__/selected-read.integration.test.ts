@@ -510,12 +510,20 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
     expect((await get(`/permission-requests/${id}`, stranger)).statusCode).toBe(404);
   });
 
-  it('owner reads the Admin reason of a rejection or explicit deny, only for a rejected request and never another audit row', async () => {
+  it('owner reads the reviewer reason of a rejection but only the outcome of an explicit deny, and nothing from another request', async () => {
     const owner = await actor('user');
+    const stranger = await actor('user');
     const bystander = await actor('user');
     const open = await request({ owner: bystander.id });
     expect(permissionRequestOwnerDetailSchema.parse((await get(`/permission-requests/${open.id}`, bystander)).json()).latest_admin_decision).toBeNull();
-    for (const [action, reason] of [['reject', '업무 범위 밖이라 거절합니다'], ['deny', '보안 정책상 명시적으로 거부합니다']] as const) {
+    const other = await request({ owner: bystander.id, capability: 'survey.export' });
+    await migrate.pool.query(
+      `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary, detail)
+       values ($1,$2,'permission_rejected','permission_request',$3,'Other request','{"reason":"another request reason"}'::jsonb)`,
+      [WORKSPACE_ID, admin.id, other.id],
+    );
+    expect(permissionRequestOwnerDetailSchema.parse((await get(`/permission-requests/${open.id}`, bystander)).json()).latest_admin_decision).toBeNull();
+    for (const [action, reason, outcome] of [['reject', '업무 범위 밖이라 거절합니다', 'rejected'], ['deny', '내부 보안 정책 사유 — 요청자에게 보이지 않음', 'denied']] as const) {
       const { id } = await request({ owner: owner.id, capability: action === 'deny' ? 'survey.export' : 'voc.read' });
       const decided = await app.inject({
         method: 'POST', url: `/permissions/requests/${id}/${action}`,
@@ -529,8 +537,11 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
       );
       const response = await get(`/permission-requests/${id}`, owner);
       expect(response.statusCode).toBe(200);
-      expect(permissionRequestOwnerDetailSchema.parse(response.json()).latest_admin_decision).toMatchObject({ reason });
+      expect(permissionRequestOwnerDetailSchema.parse(response.json()).latest_admin_decision).toMatchObject({ outcome, reason: outcome === 'rejected' ? reason : null });
       expect(response.body).not.toContain('private unrelated reason');
+      expect(response.body).not.toContain('another request reason');
+      if (outcome === 'denied') expect(response.body).not.toContain(reason);
+      expect((await get(`/permission-requests/${id}`, stranger)).statusCode).toBe(404);
     }
   });
 

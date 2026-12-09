@@ -93,9 +93,9 @@ export const permissionRequestOwnerDetailSchema = permissionSelectedRequestSchem
     .object({ note: z.string().min(1), created_at: z.string().datetime() })
     .strict()
     .nullable(),
-  /** The reviewer's reason for a rejection or explicit deny; null unless the request is rejected. */
+  /** How a refused request ended, for its owner: `rejected` carries the reviewer's reason; `denied` (explicit deny) never carries one. Null unless the request is rejected. */
   latest_admin_decision: z
-    .object({ reason: z.string().min(1), created_at: z.string().datetime() })
+    .object({ outcome: z.enum(['rejected', 'denied']), reason: z.string().min(1).nullable(), created_at: z.string().datetime() })
     .strict()
     .nullable()
     .optional(),
