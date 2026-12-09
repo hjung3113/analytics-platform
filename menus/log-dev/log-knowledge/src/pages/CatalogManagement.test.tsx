@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
-import { encodeFilterParams, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
+import { encodeFilterParams, shortId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
 import { CATALOG_MANAGE_PERMISSION, vendorsEndpoint } from '../endpoints';
 import { chosenIds } from './catalogModel';
 import { filterSpecsFor } from './CatalogTable';
@@ -664,7 +664,7 @@ describe.each([
     await panel.findByText(title, {}, slow);
     expect(panel.queryByText(name)).toBeNull();
     expect(screen.queryByRole('option', { name })).toBeNull();
-    expect(panel.getByText(id)).toBeTruthy();
+    expect(panel.getByText(shortId(id))).toBeTruthy();
     expect((nameField as HTMLInputElement).value).toBe('입력 유지');
     expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
   }, 30_000);

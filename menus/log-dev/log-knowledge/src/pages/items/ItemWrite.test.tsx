@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { usePlatform } from '@ap/kernel';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
-import { encodeFilterParams, type ActionResponse, type ApiResponse, type ColumnFilter, type FieldError, type MenuAction, type MenuQuery } from '@ap/contracts';
+import { encodeFilterParams, shortId, type ActionResponse, type ApiResponse, type ColumnFilter, type FieldError, type MenuAction, type MenuQuery } from '@ap/contracts';
 import { CATALOG_MANAGE_PERMISSION, type AssessmentDimension, type ItemActivityEntry, type ItemAssessment, type ItemDetail as ItemDetailData, type ItemLinkRow, type ItemOwner, type ItemRevision, type ItemRow } from '../../endpoints';
 import ModelProfile from '../models/ModelProfile';
 import ItemDetail from './ItemDetail';
@@ -1358,7 +1358,7 @@ describe.each([
     fireEvent.click(picker);
     fireEvent.change(await screen.findByPlaceholderText(search), { target: { value: 'refused' } });
     await screen.findByText(title, {}, slow);
-    expect(picker.textContent).toBe(id);
+    expect(picker.textContent).toBe(shortId(id));
     expect(screen.queryByRole('option', { name })).toBeNull();
     expect(titleField.value).toBe('입력 유지');
   });
@@ -1387,7 +1387,7 @@ it('does not back-fill a preselected owner when the list that named it is refuse
   fireEvent.click(picker);
   fireEvent.change(await screen.findByPlaceholderText('모델 코드·이름 검색'), { target: { value: 'refused' } });
   await within(drawer()).findByText('이 Scope에 접근 권한이 없습니다');
-  expect(picker.textContent).toBe(MODEL_A);
+  expect(picker.textContent).toBe(shortId(MODEL_A));
   expect(byIdReads()).toHaveLength(before);
 });
 
@@ -1425,6 +1425,6 @@ it('drops a chosen owner label and waits for the new generation before any owner
   } });
   rerender(tree(<Form />, nextAdapter));
   await waitFor(() => expect(nextReads.some(req => req.endpoint === 'logKnowledge.models')), slow);
-  expect(screen.getByRole('combobox', { name: /소유 대상/ }).textContent).toBe(MODEL_A);
+  expect(screen.getByRole('combobox', { name: /소유 대상/ }).textContent).toBe(shortId(MODEL_A));
   expect(nextReads.filter(req => req.endpoint === 'logKnowledge.models').map(req => (req.params as { pageSize?: number }).pageSize)).toEqual([50]);
 });
