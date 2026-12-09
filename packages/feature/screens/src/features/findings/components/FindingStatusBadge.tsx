@@ -1,6 +1,6 @@
 import type { FindingStatus } from '@ap/feature-shared';
 import { StatusBadgeFrame, type StatusBadgeTone } from '@ap/ui';
-import { FINDING_STATUS_LABELS } from '../../lib/copy/enum-labels';
+import { FINDING_STATUS_LABELS } from '../../../lib/copy/enum-labels';
 
 // Same lifecycle badge as Milestone, Survey and cluster status (#3764 C-10, rq17 Q66): draft is not started, active is running,
 // converted ended in a Task; not actionable and archived are closed without one.

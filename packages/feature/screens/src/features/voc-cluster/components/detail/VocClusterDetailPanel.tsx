@@ -3,7 +3,7 @@ import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 // Properties sections, CTA footer, and cross-system flow mounts.
 
 import { ManagedSystemPill, OutlineBadge, SeverityBadge, UnassignedBadge } from '../../../../ui/index';
-import { FindingStatusBadge } from '../../../../ui/badges/FindingStatusBadge';
+import { FindingStatusBadge } from '../../../findings/components/FindingStatusBadge';
 import {
   Button,
   DetailPanelHeader,

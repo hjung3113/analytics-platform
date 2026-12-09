@@ -2,7 +2,7 @@
 import { findingStatusSchema } from '@ap/feature-shared';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { FINDING_STATUS_LABELS } from '../../../lib/copy/enum-labels';
+import { FINDING_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { FindingStatusBadge } from '../FindingStatusBadge.js';
 
 // rq17 Q66 (#3764): Finding status is the workflow lifecycle badge of C-10 — compact, tone dot and 12% tone tint.

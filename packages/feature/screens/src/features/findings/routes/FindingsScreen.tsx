@@ -40,7 +40,7 @@ import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilter
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
 import type { FindingDto } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { FindingStatusBadge } from '../../../ui/badges/FindingStatusBadge';
+import { FindingStatusBadge } from '../components/FindingStatusBadge';
 import {
   ActiveFilterBar,
   type AvatarUser,

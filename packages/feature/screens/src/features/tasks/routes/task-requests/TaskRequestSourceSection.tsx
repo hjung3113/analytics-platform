@@ -2,7 +2,7 @@ import { shortId } from '../../../../lib/identity';
 import { isDefaultEvidenceSummary } from '../../../cross-system/request-task/evidence-summary';
 import type { FindingDto, TaskRequestDto } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../../ui/index';
-import { FindingStatusBadge } from '../../../../ui/badges/FindingStatusBadge';
+import { FindingStatusBadge } from '../../../findings/components/FindingStatusBadge';
 import { PanelSectionTitle } from '@ap/ui';
 
 export function TaskRequestSourceSection({
