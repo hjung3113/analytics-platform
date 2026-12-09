@@ -17,6 +17,35 @@ const registry = createRegistry({ spaces: [space], groups: [{ id: groupId('overv
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+it('asks the user to shorten an over-length query and searches when it reaches the catalog limit', async () => {
+  vi.useFakeTimers();
+  const session = testSession(['platform:view']);
+  const menuQuery = vi.fn(async ({ params }: { params: unknown }) => {
+    const { q } = params as { q: string };
+    const refused = q.length > 200;
+    return { outcome: refused ? 'error' as const : 'ok' as const, data: refused ? null : { total: 0, rows: [] },
+      assessments: [], trust: null, correlationId: 'test' };
+  });
+  const adapter = testAdapter({ session: () => session, menuQuery });
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    <ProjectSoftwarePicker modelId={firstModel} id="software" label="SW 버전" value={null} onChange={vi.fn()} disabled={false} error={undefined} />
+  </PlatformProvider></I18nProvider>);
+
+  fireEvent.click(screen.getByRole('combobox', { name: 'SW 버전' }));
+  const input = screen.getByRole('textbox', { name: 'SW 버전' });
+  const atLimit = 'a'.repeat(200);
+  fireEvent.change(input, { target: { value: atLimit + 'b' } });
+  await act(() => vi.advanceTimersByTimeAsync(250));
+  expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('검색어를 200자 이하로 줄여 주세요.');
+  expect(menuQuery).not.toHaveBeenCalled();
+
+  fireEvent.change(input, { target: { value: ` ${atLimit} ` } });
+  await act(() => vi.advanceTimersByTimeAsync(250));
+  expect(menuQuery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ params: expect.objectContaining({ q: atLimit }) }), expect.anything());
+  expect(screen.getByRole('status')).toHaveTextContent('검색 결과가 없습니다.');
+});
+
 it.each(['field', 'model'] as const)('keeps completed results scoped to the model after a %s change', async change => {
   vi.useFakeTimers();
   const session = testSession(['platform:view']);

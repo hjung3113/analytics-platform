@@ -1139,6 +1139,7 @@ export const COMPONENTS_MESSAGES = {
   entityPickerPlaceholder: { ko: '항목 선택', en: 'Select an item' },
   personPickerPlaceholder: { ko: '사람 선택', en: 'Select a person' },
   pickerSearch: { ko: '이름으로 검색', en: 'Search by name' },
+  pickerSearchTooLong: { ko: '검색어를 {limit}자 이하로 줄여 주세요.', en: 'Shorten your search to {limit} characters or fewer.' },
   pickerClear: { ko: '{name} 선택 해제', en: 'Clear {name}' },
   svSavePeopleGroup: { ko: '사람 목록을 그룹으로 저장', en: 'Save people as a group' },
   svGroupSearch: { ko: '그룹 검색', en: 'Search groups' },

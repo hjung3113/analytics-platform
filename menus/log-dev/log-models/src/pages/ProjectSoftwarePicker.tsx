@@ -7,6 +7,7 @@ import type { ProjectSoftwarePickerProps } from '@ap/feature-screens/operator-sc
 type Query = { q: string; page: number; pageSize: number; sorting: PageSort[]; filters: ColumnFilter[] };
 type Version = { id: string; modelId: string; name: string; versionLabel: string };
 const PAGE_SIZE = 200;
+const CATALOG_QUERY_MAX_LENGTH = 200;
 
 // Lookup mirror of the log-knowledge catalog read, as with the vendor and process lookups in lifecycleApi.
 const softwareVersions = defineEndpoint<Query, PageResult<Version>>({
@@ -44,5 +45,5 @@ export function ProjectSoftwarePicker({ modelId, ...field }: ProjectSoftwarePick
     }
   }, [fetch, modelId]);
 
-  return <EntityPicker {...field} search={search} />;
+  return <EntityPicker {...field} search={search} maxSearchLength={CATALOG_QUERY_MAX_LENGTH} />;
 }

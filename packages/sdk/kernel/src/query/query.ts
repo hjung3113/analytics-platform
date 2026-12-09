@@ -405,13 +405,14 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   const periodReady = spec.context.time !== 'apply' || (global.from !== null && global.to !== null);
   const transport = async (context: MenuQueryContext, params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => {
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
-    // Isolate the projection and recovery inputs from normalization inside the adapter.
-    const requestContext = structuredClone(context);
+    // Keep the submitted Context apart from both platform state and adapter normalization.
+    const submitted = structuredClone(context);
+    const requestContext = structuredClone(submitted);
     const projectedKey = jsonHash([projected]);
     const response = await adapter.menuQuery({ endpoint: spec.id, context: requestContext, params }, signal);
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
-    const checked = checkMenuResponse(spec, context, response);
-    return lent ? checked : bindQueryRecovery(checked, context, inputs,
+    const checked = checkMenuResponse(spec, submitted, response);
+    return lent ? checked : bindQueryRecovery(checked, submitted, inputs,
       host => jsonHash([projectMenuContext(spec, host, options)]) === projectedKey, signal);
   };
   // Without a chosen custom group the adapter is called in the same tick as before; only expansion adds awaits.
