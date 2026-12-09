@@ -184,3 +184,13 @@ describe('내 권한 요청 — Site·공정 rows', () => {
     expect(cancel?.body).toEqual({ expected_revision: 2 });
   });
 });
+
+it.each(['Site 전체 (이후 추가되는 공정 포함)', 'Site·공정'])('uses the standard form for %s', async (kind) => {
+  const { user } = mount();
+  const form = screen.getByRole('region', { name: '새 권한 요청' });
+  await choose(user, '요청 대상', kind);
+
+  expect(form.querySelector('[data-form-layout-summary]')).not.toBeInTheDocument();
+  expect(within(form).getByRole('button', { name: '요청 보내기' }).parentElement)
+    .toHaveClass('border-t', 'border-border-subtle');
+});

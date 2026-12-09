@@ -289,7 +289,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - `mode: 'single'`은 `value: string | null`과 `onChange(id)`를 받는다. RadioGroup/RadioGroupItem을 사용하고 선택한 행 이름을 표시한다. 프리셋은 다중 선택 전용으로 타입에서도 금지하며 그룹 전체 선택·개수를 보이지 않는다.
 - 프리셋의 선택 옵션 `onApply?()`는 프리셋 적용의 `onChange` 다음에 실행한다. 소비자가 선택 출처를 기록할 수 있으며 수동 행 선택에는 실행하지 않는다. 생략하면 기존 동작 그대로다.
 - 검색은 그룹 이름·항목 이름·설명·id를 대소문자 구분 없이 찾는다. 검색과 프리셋 머리는 소비자가 소유한 한 스크롤 층 안에서 sticky다(단일 모드 `header="field"` 제외, 아래 표시 옵션). 목록은 자체 높이 제한이나 스크롤 층을 만들지 않는다.
-- 비활성 항목은 설명 아래 이유를 표시하고 조작·프리셋·그룹 선택으로 바꾸지 않는다. 배지는 SDK가 StatusBadge로 렌더링한다. 키보드와 포커스는 공유 Checkbox·RadioGroup primitive를 따른다.
+- 비활성 항목은 설명 아래 이유를 표시하고 조작·프리셋·그룹 선택으로 바꾸지 않는다. 배지는 SDK가 StatusBadge로 렌더링한다. 키보드와 포커스는 공유 Checkbox·RadioGroup primitive를 따른다. 기본 행의 라벨과 설명은 공백 없는 긴 문자열도 행 너비 안에서 줄바꿈한다.
 - 선택 수는 기본 `role=status`로 알린다. `announceSelection={false}`는 수를 그대로 보이되 라이브 알림만 끈다(페이지 조건 편집기 등 소유 폼이 선택 표시를 맡는 경우).
 - 표시 옵션(#2405, 모두 옵트인, 생략하면 위 기본 모양 그대로):
   - `density: 'compact'`: 행 한 줄. 설명은 행 끝 ⓘ 툴팁(`InfoTip`과 같은 모양)으로 옮기되 ⓘ는 Tab 순서에서 빼고 체크박스·radio의 접근성 설명이 설명과 비활성 이유를 갖는다(행마다 Tab 정지점 하나). 키보드로 그 체크박스·radio에 오면 같은 툴팁이 열리고 Esc로 닫힌다(마우스 클릭으로는 열지 않음, hover는 ⓘ에서). 비활성 행의 이유는 툴팁에만 두지 않고 라벨 아래 글로 보인다.
@@ -387,6 +387,10 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 초안 편집 시 `createChartPanel`로 같은 ID의 소스·출력을 다시 만들며 입력을 유지한다. 종류를 바꾼 뒤 기준을 쓸 수 없으면 칸의 값을 보존하고 흐리게 표시하며 검사 사유를 보여 준다. 미완성·무효 초안으로 연결 편집을 시도하면 «연결»에 사유를 표시한다. 저장 후보에 출력의 차원이나 모양이 바뀌거나 출력이 사라졌는데 이를 받는 패널이 남아 있으면 연결을 먼저 해제하도록 안내한다. 검사를 통과한 후보만 `onChange`로 전달한다.
 
 별도 저장 버튼을 제공하는 소비자는 `onValidationChange?: (reason: Text | undefined) => void`를 받아 사유가 있는 동안 저장을 막는다. 초안이 받아들여지거나 서랍을 닫는 등 초안을 버리면 `undefined`로 사유를 지운다. «연결»의 선택 출력 이름은 `outputLabel`, `mapping.fields.breakdowns`에서 출력 차원이 일치하는 기준 이름, 차원 ID 순으로 찾는다. `mapping`을 생략하거나 선언형 패널을 열면 «연결»만 표시한다.
+
+### FormLayout — 입력 폼 배치
+
+`@ap/ui`의 `FormLayout({ header?, children, actions, summary? })`을 화면의 `form` 안에 둔다. `header`에는 전체 폭의 제목이나 공통 입력, `children`에는 주 입력을 넣는다. 기본은 **주 입력 → 동작** 순서다. `summary`를 넘기면 주 입력 뒤에 요약 열(`data-form-layout-summary`)을 두고 동작을 그 열 끝에 넣는다. `GroupedSelectionList`가 페이지와 함께 스크롤되면 목록을 감싼 요소에 `--grouped-selection-sticky-top`으로 고정 시작점을 지정할 수 있다(기본 0). 화면이 제출과 검증을 맡는다. [레이아웃 §12.9](layout.md#129-입력-폼-배치)
 
 ### FormField — 라벨·입력·도움말·오류 (Decided, #1890, [ADR-0161](../adr/0161-form-field-hint-always-visible-render-function.md))
 
