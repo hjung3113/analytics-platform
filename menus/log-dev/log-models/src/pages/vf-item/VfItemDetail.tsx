@@ -116,7 +116,7 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   const { reads, deleteDraft, observeRead } = writes;
   const [read, setRead] = useState<DetailRead | null>(null);
   const [kept, setKept] = useState(false);
-  // The 사람 등록 항목 writes and their offer live here, above the protected regions that their answers' re-read unmounts.
+  // The 사람 등록 항목 writes and their offer live here, above the protected regions, which a re-read that ends without the item replaces.
   const issueOffer = useVfIssueOffer(api, onIssueChanged);
   // An equal answer (same state, structurally equal body) keeps the stored read, so a reader whose body is rebuilt per render settles.
   const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) => setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
@@ -183,7 +183,8 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
           </div>
           : <VfDetailState query={query} />}
       </div>,
-      // A re-read after an answer shows loading in place of the item: the drawer keeps the reader's place and puts it back after.
+      // A protected read shows nothing while it loads. The drawer keeps the item it drew behind the loading, hidden, so the
+      // offer's input and the decision form survive the re-read a write causes, and keeps the reader's place (CMP-16).
       reading: query.status === 'loading',
     };
   }

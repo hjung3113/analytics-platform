@@ -762,6 +762,7 @@ export const COMPONENTS_MESSAGES = {
   drawerCopyLink: { ko: '링크 복사', en: 'Copy link' },
   drawerLinkCopied: { ko: '링크가 복사되었습니다.', en: 'Link copied.' },
   drawerListClosed: { ko: '열린 항목이 목록에서 빠져 닫았습니다', en: 'Details closed because the item left the list' },
+  detailPlaceNotRestored: { ko: '읽던 위치로 돌아가지 못했습니다. 내용이 아직 다 오지 않았습니다.', en: 'Could not return to where you were reading: the content has not all arrived yet.' },
   drawerMissingItem: { ko: '이 항목을 찾을 수 없습니다 — 삭제되었거나 볼 권한이 없습니다', en: 'This item could not be found — it may have been deleted or you do not have permission to view it' },
   drawerClearSelection: { ko: '선택 해제', en: 'Clear selection' },
   drawerDetailTabs: { ko: '상세 탭', en: 'Detail tabs' },

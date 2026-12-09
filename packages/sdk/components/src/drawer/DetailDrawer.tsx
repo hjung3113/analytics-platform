@@ -12,7 +12,7 @@ import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
-import { DrawerRegions, type DetailDrawerRegions } from './DetailRegions';
+import { DetailPartsContext, DrawerRegions, type DetailDrawerRegions } from './DetailRegions';
 
 export type { DetailDrawerRegions } from './DetailRegions';
 
@@ -91,7 +91,8 @@ export function DetailDrawer(props: DetailDrawerProps) {
   useCloseOnPaneChange(onClose);
   // A drawer whose owning surface is covered stays mounted in the hidden host; its own transient UI is dismissed, as a docked detail owns its visibility.
   const paused = useSurfacePaused();
-  return host ? createPortal(<TransientOverlayScope active={!paused} detached><OutcomeScope><DetailContent {...props} host={host} superseded={superseded} opener={opener} /></OutcomeScope></TransientOverlayScope>, host) : null;
+  // The portal keeps the React context of where it is rendered; the loading-part registry of an outer detail stops here (its own regions provide one).
+  return host ? createPortal(<DetailPartsContext.Provider value={null}><TransientOverlayScope active={!paused} detached><OutcomeScope><DetailContent {...props} host={host} superseded={superseded} opener={opener} /></OutcomeScope></TransientOverlayScope></DetailPartsContext.Provider>, host) : null;
 }
 
 /**

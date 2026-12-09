@@ -136,7 +136,7 @@ function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Present
   const { can, user } = usePlatform();
   const comments = useContext(IssueCommentHost);
   const epoch = useEndpointRefreshEpoch(['logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity']);
-  // Held here, outside the detail's protected regions, so the re-read after a change never abandons its answer.
+  // One state-change owner per detail, given to its control only for a holder of lifecycle:issue-triage.
   const changeState = useAction('validationIssueChangeState');
   if (!comments) throw new Error('Missing issue comment host');
   return <IssueDetail {...parts} api={{ useRead }} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}

@@ -34,11 +34,13 @@ export function useIssueComments(api: LifecycleApi) {
 
 export type IssueComments = ReturnType<typeof useIssueComments>;
 
-export function IssueComposer({ issueId, comments, refreshFocus }: {
-  issueId: string; comments: IssueComments; refreshFocus: RefObject<HTMLElement | null>;
-}) {
+export function IssueComposer({ issueId, comments }: { issueId: string; comments: IssueComments }) {
   const { tx } = useI18n();
   const root = useRef<HTMLDivElement>(null);
+  // The drawer a send left focus on, until the editor takes it back after the re-read the send causes. A ref of this
+  // composer: the drawer keeps it mounted behind that re-read's loading (SDK `regions.reading`), with the props it had,
+  // so the answer reaches it once the activity shows again.
+  const refreshFocus = useRef<HTMLElement | null>(null);
   const send = comments.state(issueId);
   const pending = comments.busy;
   let result: Result | undefined;
@@ -53,7 +55,7 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
       return;
     }
     const restore = () => {
-      // The drawer parks focus on itself when the protected region is removed.
+      // The drawer parks focus on itself when the protected region is hidden.
       if (document.activeElement !== drawer && document.activeElement !== document.body) {
         refreshFocus.current = null;
         observer.disconnect();
@@ -69,10 +71,10 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
     observer.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable'] });
     restore();
     return () => observer.disconnect();
-  }, [pending, refreshFocus, result]);
+  }, [pending, result]);
 
-  // A write recreates the protected activity region while the drawer stays open. Record the intent before a send or a
-  // replay leaves: it turns the editor read-only first, so by the time the region goes, focus has already left it.
+  // A send re-reads the protected detail, and the drawer hides the activity behind the loading meanwhile. Record the intent
+  // before a send or a replay leaves: it turns the editor read-only first, so by the time the region hides, focus has left it.
   const { key, props } = comments.composer(issueId, doc => comments.run(issueId, doc), { beforeSend: () => rememberCommentFocus(root.current, refreshFocus) });
   return <div ref={root} className="grid gap-2">
     <RichCommentComposer key={key} {...props} surface="comment" label={tx(issueText.commentEditor)}

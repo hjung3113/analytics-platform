@@ -549,8 +549,12 @@ describe('VF after-save scan on the real Kernel host — review-final F1 (#3426 
     act(() => button('다음 항목 다시 찾기', drawerHost()).click());
     await waitFor(() => expect(heldReads.length).toBeGreaterThan(0));
     await act(async () => {});
-    // The fresh scan answered 0 while the list re-read is held: no contradiction with a stale count, no second failure.
-    expect(drawerHost().textContent).not.toContain('다음 항목 다시 찾기');
+    // The fresh scan answered 0 while the list re-read is held: no contradiction with a stale count, no second failure. The
+    // drawer keeps the item it drew hidden behind the detail's loading (SDK `regions.reading`): only what shows counts.
+    const shown = drawerHost().cloneNode(true) as HTMLElement;
+    for (const node of shown.querySelectorAll('[hidden]')) node.remove();
+    expect(shown.textContent).not.toContain('다음 항목 다시 찾기');
+    expect(shown.textContent).toContain('불러오는 중…');
     await act(async () => { for (const release of heldReads.splice(0)) release(); });
     await waitFor(() => expect(drawerHost().textContent).toContain('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.'));
     expect(host.actions).toHaveLength(1);
