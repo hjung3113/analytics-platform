@@ -396,7 +396,6 @@ export const specMessages = {
   proposalSavedReviewStale: { ko: '제안은 저장됐습니다. 최신 불러오기로 검토 목록을 확인하세요.', en: 'Proposal saved. Reload the review list.' },
   reviewTargetNotFound: { ko: '검토 대상을 찾을 수 없습니다.', en: 'Review target not found.' },
   reviewResultUnknown: { ko: '결과를 확인하지 못했습니다. 최신 상태를 불러온 뒤 확인하세요.', en: 'Could not verify the result. Reload the latest state.' },
-  couldNotReloadRetry: { ko: '최신 상태를 불러오지 못했습니다. 다시 시도해 주세요.', en: 'Could not reload. Retry.' },
   proposalAlreadyReviewedOrGone: { ko: '이 제안은 이미 처리됐거나 사라졌습니다.', en: 'This proposal was already reviewed or removed.' },
   missingReviewTargets: { ko: '검토 대상을 찾을 수 없습니다. 목록을 다시 확인하세요.', en: 'Review targets could not be found. Reload the list.' },
   couldNotReload: { ko: '최신 상태를 불러오지 못했습니다.', en: 'Could not reload.' },
