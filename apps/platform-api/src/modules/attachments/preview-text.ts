@@ -6,6 +6,9 @@
 // anything else is `cp949` (Korean Windows exports). The caller's `encoding` replaces the detection. iconv-lite decodes
 // all three as streams, so a character split across two chunks decodes whole (Node's `TextDecoder('euc-kr')` mis-decodes
 // the CP949 extension syllables such as 똠 `8C63` and 됬 `89E7`).
+// Delimiter: for .txt/.log use the same head bytes and inspect up to five complete non-blank physical lines. At least
+// two lines, each with the same positive tab count, yield tab. Otherwise use none. Explicit delimiters win, and
+// CSV/TSV use their fixed defaults. A verified checkpoint carries the delimiter and encoding into the suffix.
 // Rows: `row` is the first physical line of a record, one-based from the file's start, header counted, and the same in
 // every window: `from` skips the records that start before it and never renumbers. `nextFrom` is the first line of the
 // record after the window, null at the end of the file. Reading stops as soon as that record has been seen.
@@ -14,7 +17,7 @@ import { pipeline, Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 
 import type { AttachmentPreview, AttachmentPreviewRequest } from '@ap/contract-schemas';
-import type { DATA_FILE_EXTENSIONS } from '@ap/contract-schemas/data-file-policy';
+import { detectTextPreviewDelimiter, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
 import { CsvError, type Options as CsvOptions, parse } from 'csv-parse';
 import iconv from 'iconv-lite';
 
@@ -50,7 +53,7 @@ export type TextPreviewWindow = Omit<TextPreview, 'attachmentId' | 'sha256' | 'r
 type PreviewEncoding = TextPreview['encoding'];
 type PreviewDelimiter = TextPreview['delimiter'];
 /** The data-file extensions read as text; `.xlsx` is the sheet reader's (#3807 c2). */
-export type TextPreviewExtension = Exclude<(typeof DATA_FILE_EXTENSIONS)[number], '.xlsx'>;
+export type TextPreviewExtension = keyof typeof TEXT_PREVIEW_DELIMITER_BY_EXTENSION;
 export type TextPreviewRefusal = 'preview.timeout' | 'preview.too_large' | 'preview.unsupported';
 export type TextPreviewOutcome = { ok: true; window: TextPreviewWindow; nextOffset: number | null } | { ok: false; code: TextPreviewRefusal };
 
@@ -60,14 +63,6 @@ export interface TextPreviewStart {
   offset: number;
   encoding: PreviewEncoding;
 }
-
-/** The delimiter each text extension is split by when the caller names none. */
-export const TEXT_PREVIEW_DELIMITER_BY_EXTENSION = {
-  '.csv': 'comma',
-  '.tsv': 'tab',
-  '.txt': 'none',
-  '.log': 'none',
-} as const satisfies Record<TextPreviewExtension, PreviewDelimiter>;
 
 export function isTextPreviewExtension(extension: string): extension is TextPreviewExtension {
   return Object.hasOwn(TEXT_PREVIEW_DELIMITER_BY_EXTENSION, extension);
@@ -158,8 +153,9 @@ export async function previewText(input: TextPreviewInput): Promise<TextPreviewO
   try {
     signal?.throwIfAborted();
     const positions = sourceLinePositions(input.start);
-    const text = await openText(source, positions, input.window.encoding, input.start, checkDeadline);
-    const delimiter = input.window.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[input.extension];
+    const fixedDelimiter = input.window.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[input.extension];
+    const text = await openText(source, positions, { encoding: input.window.encoding, delimiter: fixedDelimiter }, input.start, checkDeadline);
+    const { delimiter } = text;
     const window = windowCollector(input.window);
     const nextOffset = delimiter === 'none'
       ? await readLines(text.chunks, window, positions)
@@ -176,11 +172,12 @@ export async function previewText(input: TextPreviewInput): Promise<TextPreviewO
   }
 }
 
-/** Reads the detection prefix, names the encoding and returns the whole source as decoded text chunks. */
+/** Reads the detection prefix, names the encoding and delimiter and returns the whole source as decoded text chunks. */
 async function openText(
-  source: Readable, positions: SourceLinePositions, requested: PreviewEncoding | undefined, start: TextPreviewStart | undefined,
+  source: Readable, positions: SourceLinePositions,
+  requested: { encoding: PreviewEncoding | undefined; delimiter: PreviewDelimiter | undefined }, start: TextPreviewStart | undefined,
   checkDeadline: () => void,
-): Promise<{ encoding: PreviewEncoding; chunks: AsyncGenerator<string> }> {
+): Promise<{ encoding: PreviewEncoding; delimiter: PreviewDelimiter; chunks: AsyncGenerator<string> }> {
   const bytes: AsyncIterator<unknown> = source[Symbol.asyncIterator]();
   const nextChunk = () => {
     checkDeadline();
@@ -200,7 +197,9 @@ async function openText(
     headLength += chunk.length;
   }
   const first = Buffer.concat(head);
-  const encoding = start?.encoding ?? requested ?? detectEncoding(first.subarray(0, PREVIEW_TEXT_DETECT_BYTES), { complete: ended });
+  const prefix = first.subarray(0, PREVIEW_TEXT_DETECT_BYTES);
+  const encoding = start?.encoding ?? requested.encoding ?? detectEncoding(prefix, { complete: ended });
+  const delimiter = requested.delimiter ?? detectTextPreviewDelimiter(iconv.decode(prefix, ICONV_CODEC[encoding]), { complete: ended });
   const decoder = iconv.getDecoder(ICONV_CODEC[encoding], { stripBOM: start === undefined });
   const decode = (chunk: Buffer) => {
     positions.index(chunk);
@@ -220,7 +219,7 @@ async function openText(
     const tail = decoder.end();
     if (tail) yield tail;
   }
-  return { encoding, chunks: chunks() };
+  return { encoding, delimiter, chunks: chunks() };
 }
 
 type SourceLinePositions = ReturnType<typeof sourceLinePositions>;

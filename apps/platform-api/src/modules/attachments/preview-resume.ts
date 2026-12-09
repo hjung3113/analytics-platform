@@ -14,6 +14,7 @@ const checkpointSchema = z.strictObject({
   size: z.number().int().positive(),
   delimiter: attachmentPreviewRequestSchema.shape.delimiter.unwrap(),
   encoding: attachmentPreviewRequestSchema.shape.encoding.unwrap(),
+  detectedDelimiter: z.literal(true).optional(),
   row: attachmentPreviewRequestSchema.shape.from,
   offset: z.number().int().positive(),
 });
@@ -24,7 +25,8 @@ interface PreviewFile {
   size: number;
 }
 
-type ResumeRequest = Pick<AttachmentPreviewRequest, 'from' | 'encoding' | 'resume'> & Pick<TextPreviewWindow, 'delimiter'>;
+type ResumeRequest = Pick<AttachmentPreviewRequest, 'from' | 'encoding' | 'resume'> & { delimiter: TextPreviewWindow['delimiter'] | undefined };
+type TextPreviewCheckpoint = TextPreviewStart & Pick<TextPreviewWindow, 'delimiter'> & { detectedDelimiter?: true };
 
 /** The resume token's key comes only from its own setting; an IdP credential never signs app tokens (rq16 Q64). */
 export function previewResumeSigningKey(config: { ATTACHMENT_PREVIEW_RESUME_KEY?: string | undefined }): string | undefined {
@@ -36,12 +38,12 @@ export function createPreviewResumeCodec(signingKey: string | undefined) {
 
   return {
     /** Only sign positions emitted by the streaming parser after it found a record start. */
-    encode(file: PreviewFile, delimiter: TextPreviewWindow['delimiter'], start: TextPreviewStart): string {
-      const payload = Buffer.from(JSON.stringify({ ...file, delimiter, ...start })).toString('base64url');
+    encode(file: PreviewFile, checkpoint: TextPreviewCheckpoint): string {
+      const payload = Buffer.from(JSON.stringify({ ...file, ...checkpoint })).toString('base64url');
       return `${payload}.${sign(payload).toString('base64url')}`;
     },
 
-    decode(file: PreviewFile, request: ResumeRequest): TextPreviewStart | null {
+    decode(file: PreviewFile, request: ResumeRequest): TextPreviewCheckpoint | null {
       const raw = attachmentPreviewRequestSchema.shape.resume.safeParse(request.resume);
       if (!raw.success || !raw.data || !tokenShape.test(raw.data)) return null;
       const [payload, signature] = raw.data.split('.');
@@ -59,12 +61,14 @@ export function createPreviewResumeCodec(signingKey: string | undefined) {
       }
       const parsed = checkpointSchema.safeParse(data);
       if (!parsed.success) return null;
-      const { attachmentId, sha256, size, delimiter, row, offset, encoding } = parsed.data;
+      const { attachmentId, sha256, size, ...checkpoint } = parsed.data;
+      const { delimiter, row, offset, encoding, detectedDelimiter } = checkpoint;
+      const matchesDelimiter = request.delimiter === undefined ? detectedDelimiter === true : delimiter === request.delimiter;
       if (attachmentId !== file.attachmentId || sha256 !== file.sha256 || size !== file.size ||
-          delimiter !== request.delimiter || row !== request.from || offset >= file.size ||
+          !matchesDelimiter || row !== request.from || offset >= file.size ||
           (request.encoding !== undefined && encoding !== request.encoding)) return null;
 
-      return { row, offset, encoding };
+      return { row, offset, encoding, delimiter, ...(detectedDelimiter ? { detectedDelimiter } : {}) };
     },
   };
 }

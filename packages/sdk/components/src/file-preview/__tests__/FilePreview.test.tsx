@@ -1,4 +1,7 @@
-import { I18nProvider } from '@ap/kernel';
+import { groupId, spaceId } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { testAdapter, testMenu, testSpace } from '@ap/kernel/testing';
+import { House } from 'lucide-react';
 import { StrictMode, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -936,4 +939,156 @@ describe('FilePreview review regressions', () => {
     fireEvent.click(screen.getByRole('button', { name: '인용' }));
     expect(onCite.mock.lastCall?.[0]).toMatchObject({ rowFrom: 2, rowTo: 1102 });
   }, 30_000);
+});
+
+describe('FilePreview row copy', () => {
+  const execCommand = vi.fn();
+  const setData = vi.fn();
+  const originalExec = Object.getOwnPropertyDescriptor(document, 'execCommand');
+
+  beforeEach(() => {
+    execCommand.mockReset().mockImplementation(() => {
+      const event = new Event('copy', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: { setData } });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    setData.mockClear();
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+  });
+
+  afterEach(() => {
+    if (originalExec) Object.defineProperty(document, 'execCommand', originalExec);
+    else Reflect.deleteProperty(document, 'execCommand');
+  });
+
+  it('copies selected rows by default using the button, with row 1 and guarded spreadsheet cells', async () => {
+    const result = textWindow([1, 2, 3, 4]);
+    result.rows[1]!.cells = ['=1+1', '+2', '-3', '@SUM(1)', 'embedded\ttab', 'line\nbreak'];
+    mount(async () => result, undefined, { strict: true });
+    await screen.findByText('Value 4');
+    fireEvent.click(rowButton(2));
+    fireEvent.click(rowButton(3), { shiftKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
+
+    expect(setData).toHaveBeenCalledWith('text/plain', `Value 1\n'=1+1\t'+2\t'-3\t'@SUM(1)\t"embedded\ttab"\t"line\nbreak"\nValue 3\n`);
+    expect(setData).toHaveBeenCalledWith('text/html', expect.stringMatching(/<table>.*<th[^>]*>Value 1<\/th>.*<td[^>]*>'=1\+1<\/td>/));
+    expect(await screen.findByText('2행을 복사했습니다.')).toBeVisible();
+  });
+
+  it.each(['metaKey', 'ctrlKey'] as const)('copies from focused grid with %s+C and includes selected row 1 only once', async modifier => {
+    mount(async () => textWindow([1, 2, 3]), undefined, { strict: true });
+    await screen.findByText('Value 2');
+    fireEvent.click(rowButton(1));
+    fireEvent.click(rowButton(2), { [modifier]: true });
+    act(() => rowButton(2).focus());
+    fireEvent.keyDown(rowButton(2), { key: 'c', [modifier]: true });
+
+    expect(setData).toHaveBeenCalledWith('text/plain', 'Value 1\nValue 2\n');
+    expect(await screen.findByText('2행을 복사했습니다.')).toBeVisible();
+  });
+
+  it('toggles off a single selected row with a modifier click', async () => {
+    mount(async () => textWindow([1, 2]));
+    await screen.findByText('Value 2');
+    fireEvent.click(rowButton(2));
+    fireEvent.click(rowButton(2), { ctrlKey: true });
+    expect(rowButton(2)).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '행 복사' })).toBeDisabled();
+  });
+
+  it('copies a cited sheet range with the first row from the same sheet', async () => {
+    const fetchWindow = vi.fn<FetchWindow>(async ({ from }) => sheetWindow('Raw data', from === 1 ? [1] : [70, 71]));
+    mount(fetchWindow, { initialRange: { sheet: 'Raw data', delimiter: null, rowFrom: 70, rowTo: 71 } }, { strict: true });
+    await screen.findByText('Raw data 71');
+    fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
+    expect(fetchWindow).toHaveBeenCalledWith({ attachmentId: file.id, sheet: 'Raw data', from: 1, limit: 1 }, expect.any(AbortSignal));
+    await waitFor(() => expect(setData).toHaveBeenCalledWith('text/plain', 'Raw data 1\nRaw data 70\nRaw data 71\n'));
+  });
+
+  it('refuses the whole selection when it exceeds 100 loaded rows', async () => {
+    const fetchWindow = vi.fn<FetchWindow>()
+      .mockResolvedValueOnce(textWindow(Array.from({ length: 100 }, (_, i) => i + 1), 101))
+      .mockResolvedValueOnce(textWindow([101]));
+    mount(fetchWindow, { initialRange: { sheet: null, delimiter: 'comma', rowFrom: 1, rowTo: 101 } });
+    await waitFor(() => expect(fetchWindow).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
+
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(await screen.findByText('한 번에 최대 100행까지 복사할 수 있습니다.')).toBeVisible();
+  });
+
+  it('writes both clipboard flavors through the secure API within the click', async () => {
+    class FakeClipboardItem {
+      constructor(readonly entries: Record<string, Blob>) {}
+    }
+    const write = vi.fn(async (_items: FakeClipboardItem[]) => {});
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+    vi.stubGlobal('isSecureContext', true);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } });
+    try {
+      mount(async () => textWindow([1, 2]));
+      await screen.findByText('Value 2');
+      fireEvent.click(rowButton(2));
+      fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
+      expect(write).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({
+        entries: { 'text/plain': expect.any(Blob), 'text/html': expect.any(Blob) },
+      })]);
+      expect(execCommand).not.toHaveBeenCalled();
+      expect(await screen.findByText('1행을 복사했습니다.')).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('exposes the adapter download link after a successful preview and names it in the limit message', async () => {
+    const href = '/api/features/attachments/file-1/download';
+    const registry = createRegistry({
+      spaces: [testSpace()],
+      groups: [{ id: groupId('overview'), space: spaceId('mars'), icon: House, label: { ko: '개요', en: 'Overview' } }],
+      menus: [testMenu()],
+    });
+    const adapter = testAdapter({ fileDownloadHref: () => href });
+    const fetchWindow = vi.fn<FetchWindow>()
+      .mockResolvedValueOnce(textWindow(Array.from({ length: 100 }, (_, i) => i + 1), 101))
+      .mockResolvedValueOnce(textWindow([101]));
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+      <FilePreview file={file} open onOpenChange={vi.fn()} fetchWindow={fetchWindow}
+        initialRange={{ sheet: null, delimiter: 'comma', rowFrom: 1, rowTo: 101 }} />
+    </PlatformProvider></I18nProvider>);
+    expect(screen.queryByRole('link', { name: '원본 내려받기' })).not.toBeInTheDocument();
+    const link = await screen.findByRole('link', { name: '원본 내려받기' });
+    expect(link).toHaveAttribute('href', href);
+    expect(link).toHaveAttribute('download', file.name);
+    await waitFor(() => expect(fetchWindow).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
+    expect(await screen.findByText(/위의 ‘원본 내려받기’를 이용하세요/)).toBeVisible();
+  });
+
+  it('lets a consumer opt out of selection and clipboard handling', async () => {
+    mount(async () => textWindow([1, 2]), { copyRows: false });
+    await screen.findByText('Value 2');
+    const grid = screen.getByRole('region', { name: '파일 행' });
+    act(() => grid.focus());
+    expect(fireEvent.keyDown(grid, { key: 'c', ctrlKey: true })).toBe(true);
+    expect(screen.queryByRole('button', { name: '2행' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '행 복사' })).not.toBeInTheDocument();
+    expect(execCommand).not.toHaveBeenCalled();
+  });
+
+  it('keeps the same citation and source alongside the copy action', async () => {
+    const onCite = vi.fn();
+    mount(async () => textWindow([1, 2, 3]), { rowPicking: { maxRows: 2, onCite } }, { strict: true });
+    await screen.findByText('Value 2');
+    fireEvent.click(rowButton(2));
+    fireEvent.click(rowButton(3), { shiftKey: true });
+    expect(screen.getByRole('button', { name: '행 복사' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '인용' }));
+    expect(onCite).toHaveBeenCalledExactlyOnceWith(
+      { sheet: null, delimiter: 'comma', rowFrom: 2, rowTo: 3 }, { attachmentId: file.id, sha256 },
+    );
+  });
 });

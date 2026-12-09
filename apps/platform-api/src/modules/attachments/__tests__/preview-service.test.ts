@@ -78,6 +78,32 @@ function withOffset(token: string, offset: number): string {
 }
 
 describe('attachment preview storage', () => {
+  it('continues auto-detected TSV from its signed byte offset without inspecting the suffix', async () => {
+    const head = 'name\tvalue\nEQ-A01\t1\nEQ-A01\t2\nEQ-A01\t3\nEQ-A01\t4\n';
+    const { preview, get, row } = fixture(Buffer.from(head + 'plain continuation\nEQ-A02\t2'));
+    row.name = 'evidence.txt';
+    const first = await preview({ limit: 5 });
+    const next = continuation(first);
+    get.mockClear();
+
+    expect(first.delimiter).toBe('tab');
+    expect(next.from).toBe(6);
+    expect(await preview(next)).toMatchObject({
+      delimiter: 'tab', rows: [{ row: 6, cells: ['plain continuation'] }, { row: 7, cells: ['EQ-A02', '2'] }],
+    });
+    const offset = Buffer.byteLength(head);
+    expect(get.mock.calls).toEqual([[KEY, { start: offset - 1, end: offset }], [KEY, { start: offset }]]);
+  });
+
+  it('redetects from the head if a previous explicit override is omitted', async () => {
+    const { preview, get, row } = fixture(Buffer.from('name\tvalue\nEQ-A01\t1\nEQ-A02\t2'));
+    row.name = 'evidence.log';
+    const next = continuation(await preview({ delimiter: 'none' }));
+    get.mockClear();
+    expect(await preview(next)).toMatchObject({ delimiter: 'tab', rows: [{ row: 3, cells: ['EQ-A02', '2'] }] });
+    expect(get.mock.calls).toEqual([[KEY]]);
+  });
+
   it('keeps row coordinates and the full read for requests without a token', async () => {
     const { preview, get } = fixture();
     const answer = await preview({ from: 3 });

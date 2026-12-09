@@ -8,7 +8,7 @@ export type PreviewOptions = Pick<FilePreviewRequest, 'sheet' | 'encoding' | 'de
 export type PreviewRow = FilePreviewWindow['rows'][number];
 type PreviewFormat = Omit<FilePreviewWindow, 'rows' | 'nextFrom' | 'resume'>;
 
-const WINDOW_ROWS = 100;
+export const WINDOW_ROWS = 100;
 const CACHE_ROWS = 6 * WINDOW_ROWS;
 const MIN_COLUMN_CH = 6;
 // Leave horizontal panning room for a wide detail column in the preview dialog.
@@ -16,7 +16,7 @@ const MAX_COLUMN_CH = 128;
 const CELL_PADDING_CH = 3;
 
 export type PreviewPage = { from: number; start: number; count: number; first: number; last: number };
-type PreviewData = {
+export type PreviewData = {
   format: PreviewFormat;
   pages: PreviewPage[];
   cache: ReadonlyMap<number, PreviewRow[]>;

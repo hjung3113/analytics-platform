@@ -5,6 +5,7 @@ import { useEquipmentAxes, useI18n, useMessages, usePlatform, useQueryContext } 
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PlatformColumn, TableExportOptions } from './PlatformDataTable';
 import type { ColumnGroups } from './columnGroups';
+import { copyWithClipboardEvent, hasAsyncClipboard, writeClipboard } from './clipboard';
 import { downloadBlob, fileStamp, safeFileName } from './download';
 import { exportCell, exportColumns, exportHeaders, type ExportHeaders, toClipboardHtml, toCsv, toTsv, toXlsx } from './tableExport';
 import {
@@ -19,13 +20,6 @@ import type { InstantEntry } from './filterFields';
 import { trustCoverageText, trustInstantText } from '../state/trustFormat';
 import { isAnswered } from '@ap/contracts';
 
-/**
- * Row copy (#174) clipboard path, by feature detection — never by `.catch`: in an insecure context (in-house HTTP)
- * `navigator.clipboard` is undefined and touching it throws synchronously.
- */
-function asyncClipboard(): boolean {
-  return typeof window !== 'undefined' && window.isSecureContext && typeof navigator.clipboard?.write === 'function' && typeof ClipboardItem !== 'undefined';
-}
 /** A copy that stops with a message for the user (refusal, reconciliation to zero rows, cap, serializer bug). */
 class CopyStop extends Error { constructor(message: string, readonly detail?: string) { super(message); } }
 type CopyPayload = { tsv: string; html: string; count: number };
@@ -228,25 +222,16 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
   /** Must run synchronously inside the click/keydown: `clipboard.write` / `execCommand` are called before any await. */
   function runCopy() {
     if (!canExport || input.allSelection || selectedIds.length === 0 || copyAbort.current) return; // gate + busy guard
-    if (!asyncClipboard()) { copyLoaded(); return; }
+    if (!hasAsyncClipboard()) { copyLoaded(); return; }
     const ids = selectedIds;
     const controller = new AbortController();
     const content = readSelection(ids, controller.signal);
     content.catch(() => {}); // observed below; avoids an unhandled rejection while the clipboard write is pending
-    // A refusal rejects `content` and both derived blobs with it: mark the blobs handled so the failure surfaces
-    // only as the CopyStop toast, never as an unhandled rejection (ClipboardItem still sees the real rejection).
-    const blob = (pick: (c: CopyPayload) => string, type: string) => {
-      const item = content.then(c => new Blob([pick(c)], { type }));
-      item.catch(() => {});
-      return item;
-    };
-    const blobs = { 'text/plain': blob(c => c.tsv, 'text/plain'), 'text/html': blob(c => c.html, 'text/html') };
     let write: Promise<void>;
     try {
-      write = navigator.clipboard.write([new ClipboardItem(blobs)]);
+      write = writeClipboard(content);
     } catch (error) {
       controller.abort(); // the read is not needed
-      Object.values(blobs).forEach(b => b.catch(() => {})); // nobody consumes them now
       // A browser that refuses promised values still has the gesture: copy the loaded rows synchronously (review P3-2).
       if (error instanceof TypeError) copyLoaded();
       else toast(clipboardFailure(error, lang), { tone: 'warning' });
@@ -285,18 +270,7 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
     }
     let content: CopyPayload;
     try { content = payload(loaded); } catch (error) { toast((error as Error).message, { tone: 'warning' }); return; }
-    let handled = false;
-    const onDocumentCopy = (e: globalThis.ClipboardEvent) => {
-      if (!e.clipboardData) return;
-      e.clipboardData.setData('text/plain', content.tsv);
-      e.clipboardData.setData('text/html', content.html);
-      e.preventDefault();
-      handled = true;
-    };
-    document.addEventListener('copy', onDocumentCopy, true);
-    let copied = false;
-    try { copied = document.execCommand('copy'); } catch { copied = false; } finally { document.removeEventListener('copy', onDocumentCopy, true); }
-    if (!copied || !handled) { toast(copyUnavailable(lang), { tone: 'warning' }); return; }
+    if (!copyWithClipboardEvent(content)) { toast(copyUnavailable(lang), { tone: 'warning' }); return; }
     if (loaded.length < selectedIds.length) {
       toast(loadedRowsOnlyNote(loaded.length, lang), { tone: 'warning' });
     }

@@ -7,6 +7,8 @@ export {
   DATA_FILE_UPLOAD_TIMEOUT_MS,
   dataFileContentMismatch,
   dataFileExtension,
+  detectTextPreviewDelimiter,
+  TEXT_PREVIEW_DELIMITER_BY_EXTENSION,
   PEOPLE_LOOKUP_MAX,
   PREFERENCE_KEY_PATTERN,
   PREFERENCE_KEYS_MAX,

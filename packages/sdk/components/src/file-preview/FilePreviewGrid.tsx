@@ -19,7 +19,8 @@ interface FilePreviewGridProps {
   rows: PreviewRows;
   dialog: HTMLDivElement | null;
   selection: RowSelection | null;
-  onPick?: (row: number, options: { extend: boolean; from?: number }) => void;
+  onPick?: (row: number, options: { extend: boolean; from?: number; modifier?: boolean }) => void;
+  onCopy?: () => void;
   rowDescriptionId?: string;
   revealRow?: number;
   hasNext: boolean;
@@ -136,7 +137,7 @@ const PreviewCell = memo(function PreviewCell({ value, ...popover }: PreviewCell
   </td>;
 });
 
-export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptionId, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
+export function FilePreviewGrid({ rows, dialog, selection, onPick, onCopy, rowDescriptionId, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
   const fullValueLabel = m('fullValue');
   const viewport = useRef<HTMLDivElement>(null);
@@ -308,7 +309,7 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptio
           onBlur={() => setFocused(undefined)}
           onClick={event => {
             setMove(null);
-            onPick(row, { extend: event.shiftKey });
+            onPick(row, { extend: event.shiftKey, modifier: event.ctrlKey || event.metaKey });
           }}
           onKeyDown={event => moveFocus(event, index, row)}
           className={cn('t-mono min-h-6 w-full px-2 py-1 text-right focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
@@ -335,6 +336,12 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptio
     className="@container min-h-0 overflow-auto rounded-md border border-border-subtle [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:outline-focus-ring"
     // eslint-disable-next-line shadcn/no-inline-styles -- native focus scrolling needs the measured sticky band height
     style={{ scrollPaddingTop: pinnedHeight }}
+    onKeyDown={event => {
+      if (!onCopy || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'c') return;
+      if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target) || window.getSelection()?.toString()) return;
+      event.preventDefault();
+      onCopy();
+    }}
     onScroll={event => {
       const grid = event.currentTarget;
       if (hasNext && Math.ceil(grid.scrollTop + grid.clientHeight) >= grid.scrollHeight) onNext();
