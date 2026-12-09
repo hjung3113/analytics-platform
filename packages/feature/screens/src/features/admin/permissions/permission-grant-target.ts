@@ -36,12 +36,15 @@ export function grantTargetOf(search: GrantTargetSearch, rawKeys: readonly strin
   return { capability, managedSystemId: grantSystem ?? null, scope: null };
 }
 
-/** Why the console cannot open the prefilled form for a target, or `null` when it can (the server's grant options decide). */
+/**
+ * Why the console cannot open the prefilled form for a target, or `null` when it can (the server's grant options decide). A candidate whose
+ * preflight is not `available` (an open request to review, a deny to lift) is refused too: the form would only explain why it cannot submit.
+ */
 export function grantTargetRefusal(target: GrantTarget, options: PermissionGrantOptions): 'self_forbidden' | 'not_candidate' | null {
   if (options.self_policy !== 'allowed') return 'self_forbidden';
   const scope = target.scope;
   const candidate = scope !== null
-    ? options.candidates.find(item => item.capability === target.capability && item.scope_kinds?.includes(scope.kind))
-    : options.candidates.find(item => item.capability === target.capability && item.scope_kinds === undefined && item.managed_system_id === target.managedSystemId);
+    ? options.candidates.find(item => item.capability === target.capability && item.scope_kinds?.includes(scope.kind) && item.preflight.state === 'available')
+    : options.candidates.find(item => item.capability === target.capability && item.scope_kinds === undefined && item.managed_system_id === target.managedSystemId && item.preflight.state === 'available');
   return candidate === undefined ? 'not_candidate' : null;
 }

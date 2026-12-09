@@ -44,7 +44,7 @@ function mount(reads: Reads) {
     if (path.endsWith('/permission-requests/mine')) return json({ requests: [] });
     if (path.includes('/me/permissions/check')) {
       if (reads.admin === 'error') return json({ error: { code: 'internal.unexpected', message: 'x' } }, 500);
-      return json({ decision: { allow: reads.admin, reason: reads.admin ? 'role' : 'no_grant' }, state: reads.admin ? 'granted' : 'not_requestable' });
+      return json({ decision: { allow: reads.admin, reason: reads.admin ? 'role' : 'no_grant' }, state: reads.admin ? 'approved' : 'not_requestable' });
     }
     if (path.endsWith('/me')) return json({ workspace_id: 'ws-1', actor: { id: ME, external_id: 'admin', email: 'admin@example.test', display_name: 'admin', role_level: 'admin' } });
     if (path.includes('/permissions/grant-options')) {

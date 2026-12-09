@@ -52,6 +52,14 @@ describe('grantTargetRefusal: the server grant options decide whether the form o
     expect(grantTargetRefusal({ capability: 'scope.read', managedSystemId: null, scope: { kind: 'site_room', site: 'SITE-B', room: 'RB4' } }, options())).toBeNull();
   });
 
+  it.each([
+    ['an open request to review', { state: 'request_review', request_id: '00000000-0000-4000-8000-000000000009', review_route: '/operations/permission-request-review' }],
+    ['a deny to lift', { state: 'deny_lift', deny_ids: ['00000000-0000-4000-8000-000000000008'], lift_route: '/operations/permission-grants?tab=denies' }],
+  ] as const)('refuses a candidate whose preflight is %s: the form could not submit', (_name, preflight) => {
+    const blocked = options({ candidates: [{ capability: 'voc.read', managed_system_id: SYSTEM, governance_required: false, preflight }] } as Partial<PermissionGrantOptions>);
+    expect(grantTargetRefusal({ capability: 'voc.read', managedSystemId: SYSTEM, scope: null }, blocked)).toBe('not_candidate');
+  });
+
   it('refuses when the workspace forbids self approval', () => {
     expect(grantTargetRefusal({ capability: 'voc.read', managedSystemId: SYSTEM, scope: null }, options({ self_policy: 'forbidden' }))).toBe('self_forbidden');
   });

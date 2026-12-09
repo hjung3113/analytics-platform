@@ -35,5 +35,6 @@ export { permissionCheckQueryOptions } from '../lib/cross-system/usePermissionCh
 export { meBridgeQueryOptions, meCanOpenGrantedScreen } from '../lib/api/me';
 // The direct-grant link of a blocked place (#3764): the reader's own grant options and the console's target rule.
 export { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../lib/api/permission-admin';
+export { workspaceAdminApproved } from '../lib/api/admin-read-denial';
 export { grantTargetRefusal, type GrantTarget } from '../features/admin/permissions/permission-grant-target';
 export { isCapability, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';

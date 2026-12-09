@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'r
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
+import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
 import { isReachable } from './feature/reachable';
 import { featureQueryClient, useFeatureSession } from './feature/session';
@@ -38,7 +38,7 @@ function useDirectGrantHref(target: GrantTarget | null): string | undefined {
   const { registry, resolveLink } = usePlatform();
   const ready = session.status === 'ready' && target !== null && isReachable(registry, { menuId: GRANTS_MENU_ID });
   const admin = useQuery({ ...permissionCheckQueryOptions({ capability: 'workspace.admin' }), enabled: ready, retry: false }, featureQueryClient);
-  const isAdmin = ready && admin.isSuccess && admin.data.decision.allow;
+  const isAdmin = ready && admin.isSuccess && workspaceAdminApproved(admin.data);
   const me = useQuery({ ...meBridgeQueryOptions(), enabled: isAdmin, retry: false }, featureQueryClient);
   const meId = isAdmin ? me.data?.actor.id : undefined;
   const options = useQuery({
@@ -54,7 +54,7 @@ function useDirectGrantHref(target: GrantTarget | null): string | undefined {
     page.grantSite = target.scope.site;
     if (target.scope.kind === 'site_room') page.grantRoom = target.scope.room;
   }
-  const link = resolveLink(GRANTS_MENU_ID, { page });
+  const link = resolveLink(GRANTS_MENU_ID, { page, returnTo: true });
   return link.allowed && link.droppedPageKeys.length === 0 ? link.href : undefined;
 }
 
