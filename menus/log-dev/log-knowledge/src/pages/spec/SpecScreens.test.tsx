@@ -46,6 +46,15 @@ function mount(search = '', draft: Record<string, unknown> | null = null, id = m
   return mountWith({ registry, adapter, ui: <SpecScreen params={{ modelId: id }} />, slot: true });
 }
 describe('production model spec screen', () => {
+  it('opens a connected change by its existing link without printing the UUID', async () => {
+    mount('&module=ARM');
+    fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+    const link = await screen.findByRole('button', { name: /변경점 보기/ });
+    expect(link.textContent).not.toContain(change.id);
+    fireEvent.click(link);
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('change')).toBe(change.id));
+  });
+
   it.each([
     [{ computable: false, reason: 'no_catalog' }, '명세 커버리지 계산 불가', '검증 규칙 카탈로그를 아직 받지 못했습니다'],
     [{ computable: true, counts: { no_rule: 3, unsupported: 0, unknown: 0, partial: 0, covered: 5, total: 8 }, coverageDigest: 'd' }, '규칙 없음 3 · 요구사항 8', '통과가 아니라 구성 정보입니다'],
@@ -105,6 +114,15 @@ describe('production model spec screen', () => {
     fireEvent.click(await screen.findByRole('option', { name: '1. v1.0' }));
     await waitFor(() => expect(queries.some(q => q.endpoint === 'logKnowledge.modelSpec' && (q.params as Record<string, unknown>).softwareId === sw)).toBe(true));
     expect(window.location.search).toContain(`software=${sw}`);
+  });
+  it('shortens a missing relation endpoint UUID in the event drawer', async () => {
+    const targetEventId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    result = ok({ ...spec, relations: [{ id: 'rel', sourceEventId: 'e1', targetEventId, predicate: 'before', ruleRef: null }] });
+    mount('&module=ARM');
+    fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Move' });
+    expect(within(drawer).getByText(/Move → af038e23…/)).toBeTruthy();
+    expect(drawer.textContent).not.toContain(targetEventId);
   });
   it('opens the change tab, filters revalidation and preserves URL state', async () => {
     mount('&tab=changes'); await screen.findByText('ARM/MOVE');
@@ -419,7 +437,7 @@ describe('production model spec screen', () => {
     mount('&tab=changes');
     await screen.findAllByText('ARM/MOVE');
     expect(screen.queryByRole('button', { name: /대체 기록/ })).toBeNull();
-    expect(screen.getAllByText(/00000007-0000-4000-8000-000000000002/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/대체 기록: 00000007…/).length).toBeGreaterThan(0);
   });
 
   it.each(['ko', 'en'] as const)('uses shared list notation in revision history (%s)', async lang => {

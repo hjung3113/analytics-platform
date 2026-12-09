@@ -2,7 +2,7 @@ import { PeopleNamesScope, useI18n, usePlatform, useScopeValidationId, useTimeNo
 import { MenuQueryHost, sharedText, useVfAccess, useVfWriteController, vfText, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ISSUE_CONTRIBUTE, ISSUE_LINK, isUuid, isVfItemId } from '../../endpoints';
-import { adapterEpoch, lifecycleApi } from '../lifecycleApi';
+import { adapterEpoch, lifecycleApi, lifecycleIds } from '../lifecycleApi';
 import { VfItemDetail } from './VfItemDetail';
 import type { VfItemSelection, VfItemViewProps } from './VfItemView';
 
@@ -43,7 +43,7 @@ export default function VfItemViewBody(props: VfItemViewProps) {
   }
   if (held.session !== session || held.input !== selection || !held.target) return null;
 
-  return <MenuQueryHost lang={lang} time={time}><PeopleNamesScope>
+  return <MenuQueryHost lang={lang} time={time} ids={lifecycleIds}><PeopleNamesScope>
     <VfItemGeneration key={JSON.stringify([session, held.target])} {...props} target={held.target} sessionGeneration={session} />
   </PeopleNamesScope></MenuQueryHost>;
 }

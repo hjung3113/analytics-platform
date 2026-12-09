@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react';
 import { useActorLabels, useEndpointRefreshEpoch, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery } from '@ap/kernel';
-import { defineEndpoint, isAnswered, type EndpointSpec } from '@ap/contracts';
+import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type EndpointSpec } from '@ap/contracts';
 import type { Action, LifecycleApi, Params, ReadState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actions, endpoints } from '../endpoints';
+
+export const lifecycleIds = { isUuid, shortId, shortUuidsIn };
 
 // Lookup mirrors only; these are owned and implemented by log-knowledge, never contributed a second time.
 const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(['vendors', 'processes'].map(name => [name, defineEndpoint<Params, unknown>({ id: `logKnowledge.${name}`, menuId: 'log-knowledge-catalog', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { q: true, page: true, pageSize: true, sorting: true, filters: true } })]));

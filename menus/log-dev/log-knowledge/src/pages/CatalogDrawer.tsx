@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from 'react';
-import { encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult, isAnswered } from '@ap/contracts';
+import { shortId, encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult, isAnswered } from '@ap/contracts';
 import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import {
@@ -80,7 +80,7 @@ function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: Picke
   const label = tx(PARENT_LABEL_TEXT[kind]);
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
   const [picked, setPicked] = useState<NamedCatalogRow | undefined>();
-  return <Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
+  return <Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
     onChange={next => { setPicked(picker.rows.find(row => row.id === next)); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.loading ? t('loading') : picker.failed ? tx(c.loadFailed) : tx(c.noResults)}
     aria-invalid={invalid} aria-describedby={describedBy} />;
@@ -100,7 +100,7 @@ function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: Pi
   }, [picker.rows]);
   const rememberedOption = (id: string): Option => {
     const row = seen.get(id);
-    return row ? toOption(row, lang) : { value: id, label: known.get(id) ?? id, disabled: false };
+    return row ? toOption(row, lang) : { value: id, label: known.get(id) ?? shortId(id), disabled: false };
   };
   const options = [...picker.options, ...values.filter(v => !picker.options.some(o => o.value === v)).map(rememberedOption)];
   const process = tx(k.process);

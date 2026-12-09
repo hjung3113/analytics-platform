@@ -1,3 +1,4 @@
+import { shortId } from '@ap/contracts';
 import { useMemo, useState } from 'react';
 import { DetailDrawer, QueryView, TableUrlWarning, useTableUrlState, type PlatformColumn } from '@ap/components';
 import { formatText, PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
@@ -33,7 +34,7 @@ export function CoverageTab({ modelId, softwareId, onOpenRule }: { modelId: stri
     </div>}
     </CoverageSelector>
     {url.invalid ? <TableUrlWarning sentences={url.sentences} recoverKeys={url.recoverKeys} cause={url.cause} /> : !modelId ? <EmptyNote title={m.chooseModelTitle[lang]} body={m.chooseModelBody[lang]} /> : <QueryView query={query}>{data => <>
-      {data && !data.computable && data.specPin && <div className="text-xs text-text-muted"><Original>spec_pin: {data.specPin.revisionId} · {data.specPin.changeSetDigest}</Original></div>}
+      {data && !data.computable && data.specPin && <div className="text-xs text-text-muted"><Original>spec_pin: {shortId(data.specPin.revisionId)} · {data.specPin.changeSetDigest}</Original></div>}
       {!data ? <ReasonState reason="model_unknown" /> : !data.computable ? <ReasonState reason={data.reason} /> : <ComputedCoverage key={JSON.stringify([data.coverageDigest, query.completedAt])} onRefresh={query.refetch} onOpenRule={onOpenRule} data={data} modelId={modelId} softwareId={softwareId} urlState={url.urlState} />}
     </>}</QueryView>}
     {pageParam('focus') && !modelId && <Button type="button" variant="link" size="sm" onClick={() => setPage({ focus: null })}>{m.clearRequirementFocus[lang]}</Button>}
@@ -59,7 +60,7 @@ function ComputedCoverage({ onRefresh, onOpenRule, data, modelId, softwareId, ur
     <Button type="button" variant="secondary" size="toolbar" onClick={onRefresh}>{m.refreshCoverage[lang]}</Button>
   </div>;
   return <div className="grid min-w-0 grid-cols-1 gap-3">
-    <div className="text-xs text-text-muted"><Original>spec_pin: {data.specPin.revisionId} · {data.specPin.changeSetDigest}</Original></div>
+    <div className="text-xs text-text-muted"><Original>spec_pin: {shortId(data.specPin.revisionId)} · {data.specPin.changeSetDigest}</Original></div>
     <div className="flex flex-wrap items-center gap-3 text-xs">{COVERAGE_STATES.map(state => <span key={state} className="inline-flex items-center gap-1.5"><CoverageBadge value={state} /><span className="tabular">{data.counts[state]}</span></span>)}</div>
     <p className="text-xs text-text-secondary">{m.compositionInfo(percentage)[lang]}</p>
     <SnapshotTable<RequirementRow> title={m.requirement[lang]} ariaLabel={m.requirement[lang]} columns={columns} getRowId={r => r.key} pageSize={50} urlState={urlState} activeRowId={focus}

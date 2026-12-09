@@ -3,7 +3,7 @@ import { useI18n, useMenuFetch } from '@ap/kernel';
 import { rulesMessages } from '../messages';
 import { Button, Combobox, FieldLabel, type ComboboxOption } from '@ap/ui';
 import { modelOptionsEndpoint, softwareOptionsEndpoint, type ModelOption, type SoftwareOption } from '../endpoints';
-import { isAnswered } from '@ap/contracts';
+import { shortId, isAnswered } from '@ap/contracts';
 
 const PAGE = 20;
 const MODEL_BASE = '__model_base__';
@@ -63,7 +63,7 @@ function useSoftwareOptions(modelId: string | null) {
 
 /**
  * The Coverage tab's model → SW version picker (#1496). The address keeps the UUID keys `modelId` / `softwareId`; a chosen id that the list
- * cannot label (an old link, a model beyond the first page) reads as the raw id. Choosing a model drops the SW version.
+ * cannot label (an old link, a model beyond the first page) shows a short id. Choosing a model drops the SW version.
  */
 export function CoveragePicker({ modelId, softwareId, onChange }: { modelId: string | null; softwareId: string | null; onChange: (next: { modelId: string; softwareId: string | null }) => void }) {
   const models = useModelOptions();
@@ -72,9 +72,10 @@ export function CoveragePicker({ modelId, softwareId, onChange }: { modelId: str
   // The chosen row is kept as server data, so a retained option is labelled in the language of this render, not of the choice.
   const [picked, setPicked] = useState<ModelOption | null>(null);
   const modelRows: ComboboxOption[] = models.rows.map(row => ({ value: row.id, label: modelLabel(row, lang) }));
-  const retained: ComboboxOption | null = modelId && !models.rows.some(o => o.id === modelId) ? picked?.id === modelId ? { value: picked.id, label: modelLabel(picked, lang) } : { value: modelId, label: modelId } : null;
+  const retainedModelLabel = (id: string) => picked?.id === id ? modelLabel(picked, lang) : shortId(id);
+  const retained: ComboboxOption | null = modelId && !models.rows.some(o => o.id === modelId) ? { value: modelId, label: retainedModelLabel(modelId) } : null;
   const modelOptions = retained ? [retained, ...modelRows] : modelRows;
-  const softwareOptions: ComboboxOption[] = [{ value: MODEL_BASE, label: m.modelBasisOption[lang] }, ...(softwareId && !software.rows.some(o => o.id === softwareId) ? [{ value: softwareId, label: softwareId }] : []), ...software.rows.map(row => ({ value: row.id, label: softwareLabel(row, lang) }))];
+  const softwareOptions: ComboboxOption[] = [{ value: MODEL_BASE, label: m.modelBasisOption[lang] }, ...(softwareId && !software.rows.some(o => o.id === softwareId) ? [{ value: softwareId, label: shortId(softwareId) }] : []), ...software.rows.map(row => ({ value: row.id, label: softwareLabel(row, lang) }))];
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
     <div className="flex min-w-0 items-center gap-2">
       <FieldLabel htmlFor="coverage-model">{m.model[lang]}</FieldLabel>

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
-import type { AuditEvent, Text } from '@ap/contracts';
+import { shortId, type AuditEvent, type Text } from '@ap/contracts';
 import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
@@ -12,7 +12,7 @@ import { Button } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
-import { adapterEpoch, lifecycleApi as api } from './lifecycleApi';
+import { adapterEpoch, lifecycleApi as api, lifecycleIds } from './lifecycleApi';
 
 function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyAction, filterKey, loading }: TableParts<T>) {
   const { lang } = useI18n();
@@ -23,7 +23,7 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
   if (value === null || value === undefined) return null;
-  if (typeof value !== 'object') return String(value);
+  if (typeof value !== 'object') return shortId(String(value));
   return Object.entries(value).map(([key, entry]) => {
     const field = own(lifecycleMessages.timelineFields, key);
     const label = field ? formatText(field, lang) : key;
@@ -34,7 +34,7 @@ function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
       case 'decision': text = own(GATE_TEXT, String(entry)); break;
       default: if (entry === null) text = lifecycleMessages.unassigned;
     }
-    return `${label}: ${text ? formatText(text, lang) : String(entry)}`;
+    return `${label}: ${text ? formatText(text, lang) : shortId(String(entry))}`;
   }).join(' · ');
 }
 function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projectId: string }) {
@@ -185,7 +185,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     ...['requestedFrom','requestedTo'].map(key => ({ key, label: { ko: key, en: key }, valid: isRequestPeriodValue })),
   ]);
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
-  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
+  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
     {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} {...(roundId ? { roundId } : {})} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : <ModelsScreen {...props} title={tx(lifecycleMessages.models)} />}
   </PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

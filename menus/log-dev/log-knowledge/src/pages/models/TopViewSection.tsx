@@ -1,4 +1,4 @@
-import type { FieldError } from '@ap/contracts';
+import { shortId, type FieldError } from '@ap/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { QueryView } from '@ap/components';
@@ -86,7 +86,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
       <div className="grid gap-4 break-keep">
         <div className="grid gap-1.5"><FieldLabel htmlFor="topview-revision">Revision</FieldLabel>
           <Select value={pick} onValueChange={value => { setPick(value); pickCheck.clearError('pick'); setRejection(prev => prev?.kind === 'invalid' ? { ...prev, hideRevision: true } : prev); }}><SelectTrigger id="topview-revision" appearance="field" aria-invalid={errors['revision'] !== undefined} aria-describedby={errorId('revision')}><SelectValue placeholder={tx(m.pickPublished)} /></SelectTrigger>
-            <SelectContent>{rows.map(r => <SelectItem key={revisionKey(r)} value={revisionKey(r)}><span className="t-mono">{r.layoutId}</span>{' · '}<span className="t-mono">{shortRevision(r.revision)}</span>{` · ${formatListTime(r.publishedAt)}`}</SelectItem>)}</SelectContent></Select>
+            <SelectContent>{rows.map(r => <SelectItem key={revisionKey(r)} value={revisionKey(r)}><span className="t-mono">{shortId(r.layoutId)}</span>{' · '}<span className="t-mono">{shortRevision(r.revision)}</span>{` · ${formatListTime(r.publishedAt)}`}</SelectItem>)}</SelectContent></Select>
           {optionsState === 'loading' && <p role="status" className="text-xs text-text-muted">{tx(m.revisionLoading)}</p>}
           {optionsState === 'ready' && rows.length === 0 && <p className="text-xs text-text-muted">{tx(m.noRevision)}</p>}
           {optionsState === 'failed' && <p role="alert" className="flex items-center gap-2 text-xs text-text-danger-label">{tx(m.revisionLoadFailed)}<Button type="button" size="toolbar" variant="secondary" onClick={() => options.refetch()}>{t('retry')}</Button></p>}
@@ -97,7 +97,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
             <SelectContent><SelectItem value={START_DEFAULT}>{tx(m.modelDefault)}</SelectItem>{software.map(s => <SelectItem key={s.softwareId} value={s.softwareId}>{s.version}</SelectItem>)}</SelectContent></Select>
           {errors['fromSoftwareId'] && <p id={errorId('fromSoftwareId')} className="text-xs text-text-danger-label">{errors['fromSoftwareId']}</p>}
         </div>
-        {existing && <p className="break-keep rounded-md border border-border-subtle bg-surface-sunken p-3 text-xs text-text-secondary">{tx(m.replaceLead(startLabel(existing.fromSoftwareVersion, lang)))}<span className="font-mono break-all">{existing.layoutId}</span>{tx(m.replaceTail(startLabel(existing.fromSoftwareVersion, lang)))}</p>}
+        {existing && <p className="break-keep rounded-md border border-border-subtle bg-surface-sunken p-3 text-xs text-text-secondary">{tx(m.replaceLead(startLabel(existing.fromSoftwareVersion, lang)))}<span className="font-mono break-all">{shortId(existing.layoutId)}</span>{tx(m.replaceTail(startLabel(existing.fromSoftwareVersion, lang)))}</p>}
         {errors['form'] && <p role="alert" className="break-keep text-xs text-text-danger-label">{errors['form']}</p>}
       </div>
       <DialogFooter><Button type="button" size="toolbar" variant="secondary" disabled={link.pending} onClick={onClose}>{t('cancel')}</Button><Button type="submit" size="toolbar" disabled={link.pending}>{link.pending ? tx(k.saving) : tx(m.link)}</Button></DialogFooter>
@@ -123,7 +123,7 @@ function UnlinkDialog({ modelId, item, onClose, onDone, onUnlinked }: { modelId:
     {/* After a successful unlink the trigger row is gone: the list moves focus itself, so the dialog must not. */}
     <AlertDialogContent onCloseAutoFocus={e => { if (succeeded.current) e.preventDefault(); }}>
       <AlertDialogHeader><AlertDialogTitle>{startLabel(item.fromSoftwareVersion, lang)}{tx(m.unlinkQuestion)}</AlertDialogTitle>
-        <AlertDialogDescription className="break-keep">{tx(m.unlinkLead)}<span className="font-mono break-all">{item.layoutId}</span>{tx(m.unlinkTail)}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogDescription className="break-keep">{tx(m.unlinkLead)}<span className="font-mono break-all">{shortId(item.layoutId)}</span>{tx(m.unlinkTail)}</AlertDialogDescription></AlertDialogHeader>
       <AlertDialogFooter><Button asChild size="toolbar" variant="secondary"><AlertDialogCancel disabled={unlink.pending}>{t('cancel')}</AlertDialogCancel></Button><Button type="button" size="toolbar" disabled={unlink.pending} onClick={confirm}>{unlink.pending ? tx(m.unlinking) : tx(m.unlink)}</Button></AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
@@ -150,7 +150,7 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
     <div className="flex items-center justify-between gap-2"><h3 className="break-keep text-xs font-semibold text-text-secondary">{tx(m.linkList)}</h3><Button ref={addButton} type="button" size="toolbar" variant="secondary" onClick={() => setLinking(true)}>{tx(m.topViewLinkTitle)}</Button></div>
     {links.length === 0 ? <p className="break-keep py-1 text-xs text-text-muted">{tx(m.noLinks)}</p> : <ul>
       {links.map(l => <li key={l.linkId} className="flex min-h-8 items-center justify-between gap-3 border-b border-border-subtle py-1 last:border-b-0">
-        <span className="min-w-0 break-keep text-xs text-text-secondary"><span className="font-medium text-text-primary">{startLabel(l.fromSoftwareVersion, lang)}</span>{' · Layout '}<span className="font-mono break-all">{l.layoutId}</span>{' · '}<span className="font-mono">{shortRevision(l.revision)}</span></span>
+        <span className="min-w-0 break-keep text-xs text-text-secondary"><span className="font-medium text-text-primary">{startLabel(l.fromSoftwareVersion, lang)}</span>{' · Layout '}<span className="font-mono break-all">{shortId(l.layoutId)}</span>{' · '}<span className="font-mono">{shortRevision(l.revision)}</span></span>
         <Button ref={node => { if (node) buttons.current.set(l.linkId, node); else buttons.current.delete(l.linkId); }} type="button" size="toolbar" variant="ghost" className="shrink-0" onClick={() => setUnlinking(l)}>{tx(m.unlink)}</Button>
       </li>)}
     </ul>}
@@ -171,7 +171,7 @@ export function TopViewSection({ modelId, canEdit }: { modelId: string; canEdit:
     const resolved = data.resolved;
     return <div className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {resolved && <p className="min-w-0 break-keep text-sm text-text-primary">{`${tx(m.applied)}${startLabel(resolved.fromSoftwareVersion, lang)} · Layout `}<span className="t-mono break-all">{resolved.layoutId}</span>{' · Revision '}<span className="t-mono">{shortRevision(resolved.revision)}</span></p>}
+        {resolved && <p className="min-w-0 break-keep text-sm text-text-primary">{`${tx(m.applied)}${startLabel(resolved.fromSoftwareVersion, lang)} · Layout `}<span className="t-mono break-all">{shortId(resolved.layoutId)}</span>{' · Revision '}<span className="t-mono">{shortRevision(resolved.revision)}</span></p>}
         <div className="flex shrink-0 items-center gap-2">
           {/* The SW choice stays in every state (linked, unlinked, Revision unavailable): it is the way back to another SW. */}
           {software.length > 0 && <div className="flex items-center gap-1.5"><span id="topview-base-sw" className="whitespace-nowrap break-keep text-xs text-text-secondary">{tx(m.baseSw)}</span>

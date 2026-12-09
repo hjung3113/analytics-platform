@@ -156,6 +156,15 @@ const selectionOf = (itemId: string): VfItemSelection => ({
 });
 
 describe('DefectsPage with an injected VF item view (#3809)', () => {
+  it.each(['defects', 'summary', 'reconfirm'] as const)('shortens the UUID in the %s item link', async area => {
+    const id = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    mount(() => page([defect(id)], [reconfirm(id)]));
+    await waitFor(() => expect(itemLink(area, 'af038e23…')).not.toBeNull());
+    const item = itemLink(area, 'af038e23…')!;
+    expect(item.textContent).toBe('af038e23…');
+    expect(new URL(item.href).searchParams.get('vfItem')).toBe(id);
+  });
+
   it('without a view, a plain click on an item link still navigates to the Round item', async () => {
     mount(() => page([defect('VF-001')]));
     await waitFor(() => expect(itemLink('defects', 'VF-001')).not.toBeNull());

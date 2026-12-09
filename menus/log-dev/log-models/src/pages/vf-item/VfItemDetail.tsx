@@ -1,3 +1,4 @@
+import { shortId } from '@ap/contracts';
 import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
 import { useActorLabels, useI18n, usePlatform } from '@ap/kernel';
 import { Button, Callout, DetailPanelHeaderActions, FieldList, FieldRow } from '@ap/ui';
@@ -22,6 +23,7 @@ type Props = Omit<VfItemDetailParts, 'roundSeq' | 'onIssueChanged'> & {
 };
 
 type DetailRead = { reads: number; query: ReadState<VfReview>; blocked: VfBlock | null };
+
 const DETAIL_LOADING: ReadState<VfReview> = { status: 'loading', data: null, retry: () => undefined };
 
 function sameDetailRead(old: DetailRead, query: ReadState<VfReview>, blocked: VfBlock | null): boolean {
@@ -69,13 +71,13 @@ function VfDetailState({ query }: { query: ReadState<VfReview> }) {
 function VfItemBody({ item, ruleLabels, onOpenRule }: { item: VfDetail; ruleLabels: Record<string, string>; onOpenRule(id: string): void }) {
   const { tx } = useI18n();
   // VF references are `artifact:` locators, never UI URLs (API doc §vf-review); AP evidence is reached through the rule links.
-  const references = [...new Set([item.contentRef?.locator, item.membersRef?.locator, ...item.evidenceRefs.map(ref => ref.locator)].filter(Boolean))];
+  const references = [...new Set([item.contentRef?.locator, item.membersRef?.locator, ...item.evidenceRefs.map(ref => ref.locator)].filter((locator): locator is string => !!locator))];
   return <section className="grid gap-2" aria-label={tx(vfText.evidence)}>
     <h3 className="t-section-title">{tx(vfText.evidence)}</h3>
     <FieldList>
       <FieldRow layout="detail" label={tx(vfItemText.classification)}>{tx(vfText.kindLabel[item.reviewKind])}</FieldRow>
       {item.candidateReasonCode ? <FieldRow layout="detail" label={tx(vfItemText.description)}><span className="break-all font-mono text-xs">{item.candidateReasonCode}</span></FieldRow> : null}
-      {references.length ? <FieldRow layout="detail" label={tx(vfText.evidenceRef)}><span className="break-all font-mono text-xs">{references.join(' · ')}</span></FieldRow> : null}
+      {references.length ? <FieldRow layout="detail" label={tx(vfText.evidenceRef)}><span className="break-all font-mono text-xs">{references.map(locator => locator.startsWith('artifact:') ? `artifact:${shortId(locator.slice('artifact:'.length))}` : shortId(locator)).join(' · ')}</span></FieldRow> : null}
       {item.ruleResultIds.length ? <FieldRow layout="detail" label={tx(vfText.ruleResult)} className="[&>dd]:min-w-0"><div className="flex flex-wrap gap-1">
         {item.ruleResultIds.map((id, index) => {
           const label = own(ruleLabels, id);
@@ -204,7 +206,7 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
     };
   }
 
-  return <>{reader}<DetailDrawer identity={itemId} title={<span className="break-all font-mono">{itemId}</span>} titleLines={2}
+  return <>{reader}<DetailDrawer identity={itemId} title={<span className="break-all font-mono" title={itemId}>{shortId(itemId)}</span>} titleLines={2}
     subtitle={tx(vfText.item)} onClose={onClose} returnFocusRef={returnFocusRef}
     copyPage={route?.menu.id === 'log-model-round' ? {} : null}
     {...(fullPageHref ? { fullPageHref, headerActions: <DetailPanelHeaderActions copyUrl={absoluteUrl(fullPageHref)}

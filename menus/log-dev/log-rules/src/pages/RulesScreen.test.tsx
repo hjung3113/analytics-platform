@@ -58,6 +58,15 @@ beforeEach(() => { session = testSession(['platform:view']); optionHold = undefi
 afterEach(() => { cleanup(); restore(); });
 
 describe('validation rules screen', () => {
+  it.each([true, false])('shortens a spec pin UUID in coverage (computable: %s)', async computable => {
+    const revisionId = 'c0b75f16-9f03-4344-97be-373b68c05522';
+    const specPin = { revisionId, changeSetDigest: 'digest' };
+    data = computable ? { ...coverage, specPin } : { computable: false, reason: 'no_catalog', specPin };
+    const { container } = mount(`&tab=coverage&modelId=${modelId}`);
+    expect(await screen.findByText(/spec_pin:/)).toBeTruthy();
+    expect(container.textContent).not.toContain(revisionId);
+    expect(screen.getByText(/c0b75f16…/)).toBeTruthy();
+  });
   it.each(['support:in:bogus', 'ruleSetKey:in:', `ruleSetKey:in:${'a'.repeat(201)}`])('refuses malformed filter %s before requesting rules', async filter => {
     mount(`&filter=${encodeURIComponent(filter)}`);
     expect(await screen.findByRole('alert')).toBeTruthy();
@@ -297,14 +306,17 @@ describe('spec coverage', () => {
     expect(await screen.findByRole('option', { name: /2\.1/ })).toBeTruthy();
     expect(queries.filter(q => q.endpoint === 'logRules.softwareOptions')).toHaveLength(2);
   });
-  it('labels an address model by name, and shows the raw id when the list cannot label it', async () => {
+  it('labels an address model by name, and uses a short id when the list cannot label it', async () => {
     mount(`&tab=coverage&modelId=${modelId}`);
     expect(await screen.findByRole('combobox', { name: '모델' })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('combobox', { name: '모델' }).textContent).toContain('합성 모델'));
     cleanup();
     const unlisted = '00000003-0000-4000-8000-0000000000ff';
-    mount(`&tab=coverage&modelId=${unlisted}`);
-    await waitFor(() => expect(screen.getByRole('combobox', { name: '모델' }).textContent).toContain(unlisted));
+    const unlistedSoftware = '00000004-0000-4000-8000-0000000000ff';
+    mount(`&tab=coverage&modelId=${unlisted}&softwareId=${unlistedSoftware}`);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '모델' }).textContent).toContain('00000003…'));
+    expect(screen.getByRole('combobox', { name: 'SW 버전 (선택)' }).textContent).toContain('00000004…');
+    expect(new URLSearchParams(window.location.search).get('softwareId')).toBe(unlistedSoftware);
     expect(screen.queryByText(/불러오지 못했습니다/)).toBeNull();
   });
   it('does not invent a percentage for an empty published requirement set', async () => {

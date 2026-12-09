@@ -47,6 +47,17 @@ beforeEach(() => installVfDom());
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
+  it('uses a short UUID in the drawer title while reading the full item ID', async () => {
+    const itemId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const artifactId = 'c0b75f16-9f03-4344-97be-373b68c05522';
+    mount(detail({ itemId, contentRef: ref(`artifact:${artifactId}`) }), { itemId });
+    const drawer = await screen.findByRole('dialog');
+    expect(drawer).not.toHaveTextContent(itemId);
+    expect(drawer).not.toHaveTextContent(artifactId);
+    expect(within(drawer).getByText('af038e23…')).toBeVisible();
+    expect(within(drawer).getByText('artifact:c0b75f16…')).toBeVisible();
+    expect(within(drawer).getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', itemId);
+  });
   it('opens the Round tab\'s item in the frame with body, properties and activity regions', () => {
     mount(detail({ decisions: [decision('confirm', 1, '검토자 A')], currentDecision: decision('confirm', 1, '검토자 A'), decisionVersion: 1, pending: false, reason: '사유 1', applyState: 'applied' }));
     const dialog = vfDialog() as HTMLElement;

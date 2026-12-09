@@ -1,3 +1,4 @@
+import { useHostIds } from '../../lib/host/host-seam';
 import { useId, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
@@ -143,9 +144,9 @@ function ruleRevisionSummary(tx: (t: HostText) => string, attempt: GateBasisAtte
   if (attempt.ruleSetRevision === null) return tx(gateText.noRuleVersion);
   return attempt.ruleSetRevision ?? tx(gateText.unavailable);
 }
-function specPinSummary(tx: (t: HostText) => string, basis: GateBasisSummary | null): string {
+function specPinSummary(tx: (t: HostText) => string, basis: GateBasisSummary | null, shortUuidsIn: (text: string) => string): string {
   if (!basis || basis.specPinRevision === undefined) return tx(gateText.unavailable);
-  return basis.specPinRevision ?? tx(gateText.unpinned);
+  return shortUuidsIn(basis.specPinRevision ?? tx(gateText.unpinned));
 }
 // Standalone hosts retain the same entry; the workbench always supplies its Round-owned controller.
 export function GatePanel(props: GateProps & { controller?: GateController }) {
@@ -156,6 +157,7 @@ function StandaloneGatePanel(props: GateProps) {
   return <GatePanelView {...props} controller={controller} />;
 }
 function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, controller }: GateProps & { controller: GateController }) {
+  const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const format = useFeatureTime();
@@ -196,7 +198,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const requiredCount = countValue(decisive?.requiredUnchecked);
   const resultSummary = gateResultSummary(tx, decisive, failureCount, uncheckedCount, ruleCount);
   const requiredSummary = requiredCount === undefined ? tx(gateText.unavailable) : tx(roundText.requiredUnchecked(requiredCount));
-  const rawBasisText = JSON.stringify(available.basis, null, 2) ?? tx(gateText.unavailable);
+  const rawBasisText = shortUuidsIn(JSON.stringify(available.basis, null, 2) ?? tx(gateText.unavailable));
   const unavailableReferenceMessage = basis?.decisiveAttemptId === null
     ? tx(gateText.noBasisAttempt)
     : tx(gateText.basisAttemptError);
@@ -208,7 +210,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
       <div className="grid min-w-0 gap-1">
         <FieldList layout="inline" className="min-w-0"><FieldRow label={tx(gateText.basisAttempt)}>{basisAttemptSummary(tx, basis, format.summary, selectedAttempt)}</FieldRow></FieldList>
         <FieldList layout="inline" className="min-w-0"><FieldRow label={tx(gateText.validationResults)}>{resultSummary}</FieldRow><FieldRow label={tx(gateText.requiredVerdict)}>{requiredSummary}</FieldRow></FieldList>
-        <FieldList layout="inline" className="min-w-0"><FieldRow label={tx(gateText.rules)}>{ruleRevisionSummary(tx, basisAttempt)}</FieldRow><FieldRow label={tx(gateText.spec)}>{specPinSummary(tx, basis)}</FieldRow><FieldRow label={tx(gateText.samples)} mono>{digestPreview(tx, basis?.sampleManifestDigest)}</FieldRow><FieldRow label={tx(gateText.evidenceLinks)}>{basis?.evidenceLinkCount === undefined ? tx(gateText.unavailable) : tx(gateText.linkCount(basis.evidenceLinkCount))}</FieldRow><FieldRow label={tx(gateText.attempts)}>{basis ? tx(gateText.linkCount(basis.attempts.length)) : tx(gateText.unavailable)}</FieldRow></FieldList>
+        <FieldList layout="inline" className="min-w-0"><FieldRow label={tx(gateText.rules)}>{ruleRevisionSummary(tx, basisAttempt)}</FieldRow><FieldRow label={tx(gateText.spec)}>{specPinSummary(tx, basis, shortUuidsIn)}</FieldRow><FieldRow label={tx(gateText.samples)} mono>{digestPreview(tx, basis?.sampleManifestDigest)}</FieldRow><FieldRow label={tx(gateText.evidenceLinks)}>{basis?.evidenceLinkCount === undefined ? tx(gateText.unavailable) : tx(gateText.linkCount(basis.evidenceLinkCount))}</FieldRow><FieldRow label={tx(gateText.attempts)}>{basis ? tx(gateText.linkCount(basis.attempts.length)) : tx(gateText.unavailable)}</FieldRow></FieldList>
       </div>
       {reference ? <ReadView query={request}>{detail => {
         const hasAttempt = Array.isArray(detail.attempts) && detail.attempts.some(attempt => attempt.id === reference.attemptId);
@@ -248,10 +250,10 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
     </form>
     <AlertDialog open={confirmOpen} onOpenChange={open => { if (!locked) setConfirmOpen(open); }}><AlertDialogContent onEscapeKeyDown={event => { if (locked) event.preventDefault(); }}><AlertDialogHeader className="space-y-2"><AlertDialogTitle>{tx(gateText.recordDecision)}</AlertDialogTitle><AlertDialogDescription className="grid break-keep">
       <span>{selectedDecisionText ? tx(selectedDecisionText) : ''}</span><span className="line-clamp-1 break-all" title={reason}>{reason}</span>
-      {decision === 'exception' ? <span>{tx(gateText.exceptionConfirm(scope, riskActor))}</span> : null}
+      {decision === 'exception' ? <span>{tx(gateText.exceptionConfirm(scope, shortUuidsIn(riskActor)))}</span> : null}
       <span>{tx(gateText.immutableWarning)}</span>
     </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <h3 className="text-sm font-semibold">{tx(gateText.historyTitle)}</h3>
-    {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p>{tx(gateText.exceptionHistory(d.exception.scope, d.exception.riskAcceptedBy, d.exception.until))}</p> : null}<Disclosure label={tx(gateText.basisAtDecision)}><pre className="whitespace-pre-wrap break-all">{JSON.stringify(d.basis, null, 2)}</pre></Disclosure></div>)}
+    {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p>{tx(gateText.exceptionHistory(d.exception.scope, shortUuidsIn(d.exception.riskAcceptedBy), d.exception.until))}</p> : null}<Disclosure label={tx(gateText.basisAtDecision)}><pre className="whitespace-pre-wrap break-all">{shortUuidsIn(JSON.stringify(d.basis, null, 2))}</pre></Disclosure></div>)}
   </section>;
 }

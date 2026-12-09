@@ -149,6 +149,27 @@ const dialog = () => within(screen.getByRole('alertdialog'));
 afterEach(cleanup);
 
 describe('VF follow-up area (#3426 part c)', () => {
+  it.each(['open request', 'history entry'])('uses the short request identifier in the %s when the requester has only a UUID', surface => {
+    const actorId = '14470000-0000-4000-8000-000000342642';
+    const followupId = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+    const open = makeFollowup({ followupId, requestedByActorId: actorId });
+    const isOpen = surface === 'open request';
+    setup({
+      read: () => done(makeReview({
+        followups: {
+          open: isOpen ? open : null,
+          lastSuccessfulApply: null,
+          history: isOpen ? [] : [{ ...open, state: 'cancelled' }],
+          hasMoreHistory: false,
+          updateNeeded: false,
+        },
+      })),
+    });
+    expect(screen.getByTestId('vf-followups')).not.toHaveTextContent(actorId);
+    expect(screen.getByTestId('vf-followups')).not.toHaveTextContent(followupId);
+    expect(followups().getByText(/d837a419/)).toBeVisible();
+  });
+
   it('shows open request state first, history with hasMoreHistory, failureCode and unchanged badge', () => {
     const open = makeFollowup({ followupId: 'f-open', kind: 'remerge', state: 'claimed', requestedByActorId: 'actor-req' });
     const failed = makeFollowup({ followupId: 'f-fail', kind: 'apply', state: 'failed', failureCode: 'worker_export_io', requestedByActorId: 'actor-old' });
@@ -168,6 +189,34 @@ describe('VF follow-up area (#3426 part c)', () => {
     expect(section.getByRole('button', { name: '검토 묶음 적용' })).toBeDisabled();
     expect(section.getByRole('button', { name: '재병합 요청' })).toBeDisabled();
     expect(section.getByText('열린 요청이 끝나거나 취소되면 새 요청을 만들 수 있습니다.')).toBeVisible();
+  });
+
+  it('shortens UUID item labels in the Round review and apply confirmation', async () => {
+    const itemId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const excludedId = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+    const missingId = 'c0b75f16-9f03-4344-97be-373b68c05522';
+    const review = makeReview();
+    setup({ read: params => done(Array.isArray(params.exceptions) && params.exceptions.includes('missing') ? makeReview({ rows: [makeRow(missingId, { reviewState: 'missing', pending: false })] }) : {
+      ...review,
+      rows: [makeRow(itemId)],
+      apply: { ...review.apply, included: [{ itemId, itemKind: 'single', reviewKind: 'defect_candidate', decision: decision('confirm', '김검토', 1) }], excluded: [{ itemId: excludedId, itemKind: 'single', reviewKind: 'defect_candidate', reason: 'pending' }], missingCount: 1 },
+    }) });
+    expect(panel().getByRole('button', { name: 'af038e23…' })).toBeVisible();
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    for (const [id, label] of [[itemId, 'af038e23…'], [excludedId, 'd837a419…'], [missingId, 'c0b75f16…']] as const) {
+      expect(await dialog().findByText(label)).toBeVisible();
+      expect(screen.getByRole('alertdialog')).not.toHaveTextContent(id);
+    }
+  });
+
+  it('shortens a UUID in the unavailable report locator', () => {
+    const id = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const entry = makeFollowup({ state: 'succeeded', reportRef: makeReportRef(id) });
+    setup({ read: () => done(makeReview({
+      followups: { open: null, lastSuccessfulApply: entry, history: [entry], hasMoreHistory: false, updateNeeded: false },
+    })) });
+    expect(screen.getByTestId('vf-followups')).not.toHaveTextContent(id);
+    expect(followups().getAllByText(/artifact:af038e23…/)).toHaveLength(2);
   });
 
   it('shows last successful apply with update-needed badge when no open request exists', () => {

@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from 'react';
 import { PanelRight } from 'lucide-react';
-import type { ApiResponse, ColumnFilterSpec, GroupedPageResult, TableQuery, Text } from '@ap/contracts';
+import { shortId, type ApiResponse, type ColumnFilterSpec, type GroupedPageResult, type TableQuery, type Text } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuFetch, usePlatform, type Lang } from '@ap/kernel';
 import { PlatformDataTable, RowAction, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
 import { Button, SearchInput, StatusBadge } from '@ap/ui';
@@ -26,7 +26,7 @@ const NOUN: Record<CatalogKind, Text> = TAB_LABEL_TEXT;
 
 /**
  * The ids the URL codec and the filter line know for a tab: the wire specs with the lists the screen reads for the id fields. Each list is bounded
- * (first 200 by name), so the values the address already chose are always added to it (named from `labels`, else by id).
+ * (first 200 by name), so the values the address already chose are always added to it (named from `labels`, else by short id).
  */
 export function filterSpecsFor(
   kind: CatalogKind, options: { vendors: Option[]; processes: Option[]; models: Option[] }, chosen: Record<string, string[]> = {}, labels?: ReadonlyMap<string, string | NamedCatalogRow>, lang: Lang = 'ko',
@@ -40,7 +40,7 @@ export function filterSpecsFor(
     const known = new Set(list.map(o => o.value));
     const extra = [...new Set(chosen[id] ?? [])].filter(v => !known.has(v)).map(value => {
       const row = labels?.get(value);
-      if (typeof row === 'string' || row === undefined) return { value, label: row ?? value };
+      if (typeof row === 'string' || row === undefined) return { value, label: row ?? shortId(value) };
       return { value, label: toOption(row, lang).label };
     });
     specs[id] = { ...spec, options: [...list.map(({ value, label }) => ({ value, label })), ...extra] } as ColumnFilterSpec;

@@ -5,6 +5,7 @@ import type { Attempt, DiagnosticItem, DiagnosticList, DiagnosticListRow, Diagno
 import { Pager, ReadView, Section } from './presentation';
 import { usePageValue } from './usePageValue';
 import { diagnosticMessages as copy, diagnosticRowCount } from './Diagnostics.messages';
+import { useHostIds } from '../../lib/host/host-seam';
 import { sharedText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
 
@@ -18,13 +19,14 @@ type DiagnosticStateKind = 'no_permission' | 'erased_retention' | 'erased_admin'
 
 /** One framing for unavailable bodies; all server-provided shape metadata remains visible. */
 function DiagnosticState({ state, shape }: { state: DiagnosticStateKind; shape?: Shape }) {
+  const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const titles = { no_permission: tx(copy.no_permission), erased_retention: tx(copy.erased_retention), erased_admin: tx(copy.erased_admin), empty: tx(copy.noItems), no_attempt: tx(copy.noAttempt), incomplete_attempt: tx(copy.incompleteAttempt) };
   const reasons: Partial<Record<DiagnosticStateKind, string>> = { no_permission: tx(copy.denied), erased_retention: tx(copy.retained), erased_admin: tx(copy.admin) };
   return <div role="status" className="grid min-w-0 gap-2 rounded-md border border-border-subtle bg-surface-card p-3 text-sm text-text-secondary"><p className="flex items-center gap-2 font-semibold"><Info className="size-4" aria-hidden />{titles[state]}</p><div className="grid gap-2">
     {reasons[state] ? <p>{reasons[state]}</p> : null}
     {shape ? <dl aria-label={tx(copy.shape)} className="grid gap-1">
-      <dt>{tx(copy.key)}</dt><dd className="break-all font-mono">{shape.itemKey}</dd>
+      <dt>{tx(copy.key)}</dt><dd className="break-all font-mono">{shortUuidsIn(shape.itemKey)}</dd>
       <dt>{tx(copy.tables)}</dt><dd>{shape.tableCount} · {tx(diagnosticRowCount(shape.rowCounts))}</dd>
       <dt>{tx(copy.evidence)}</dt><dd>{shape.evidenceCount}</dd>
     </dl> : null}
@@ -37,12 +39,13 @@ export function Diagnostics(props: Props) {
   return <section className="@container flex min-w-0 flex-1 flex-col gap-3"><DiagnosticListView key={attempt.id} {...props} attempt={attempt} /></section>;
 }
 function DiagnosticListView(props: Props & { attempt: Attempt }) {
+  const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const { attempt } = props;
   const [filter, setFilter] = usePageValue(props, 'diagnosticRule', '', ['diagnostic']);
   const [selected, setSelected] = usePageValue(props, 'diagnostic', '', []);
   return <div className="flex min-w-0 flex-col gap-3 @5xl:flex-1">
-    {filter ? <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="rounded-md bg-surface-card px-2 py-1 text-sm">{tx(copy.filter)} · {props.ruleLabels[filter] ?? filter}</span><Button variant="link" size="toolbar" onClick={() => setFilter('')}>{tx(copy.clearFilter)}</Button></div> : null}
+    {filter ? <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="rounded-md bg-surface-card px-2 py-1 text-sm">{tx(copy.filter)} · {props.ruleLabels[filter] ?? shortUuidsIn(filter)}</span><Button variant="link" size="toolbar" onClick={() => setFilter('')}>{tx(copy.clearFilter)}</Button></div> : null}
     <DiagnosticListPage key={filter} {...props} attempt={attempt} filter={filter} selected={selected} onSelect={setSelected} />
   </div>;
 }
@@ -53,6 +56,7 @@ function DiagnosticListPage(props: Props & { attempt: Attempt; filter: string; s
   return <DiagnosticListReader key={listRead.generation} {...props} page={listRead.page} onPage={onPage} />;
 }
 function DiagnosticListReader(props: Props & { attempt: Attempt; filter: string; selected: string; onSelect(value: string): void; page: number; onPage(page: number): void }) {
+  const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const { api, ui, attempt, filter, selected, onSelect, page, onPage } = props;
   const [sourceAccess, setSourceAccess] = useState<'from_list' | 'denied'>('from_list');
@@ -84,7 +88,7 @@ function DiagnosticListReader(props: Props & { attempt: Attempt; filter: string;
           <Button variant="link" size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" onClick={() => onSelect(r.id)}>{rowTitle(r)}</Button>
           <p className="break-all font-mono text-sm text-text-secondary">{r.producer}</p>
           <p className="text-sm text-text-secondary">{tx(copy[r.origin])} · {tx(copy.tables)} {r.tableCount} · {tx(diagnosticRowCount(r.rowCounts))} · {tx(copy.evidence)} {r.evidenceCount} · {tx(copy[r.bodyState])}</p>
-          <p className="break-all font-mono text-sm text-text-muted">{r.itemKey}</p>
+          <p className="break-all font-mono text-sm text-text-muted">{shortUuidsIn(r.itemKey)}</p>
         </div> }] }) : null}</div>
         <div data-testid="diagnostic-detail-frame" className="grid min-w-0 content-start gap-3 self-stretch rounded-lg border border-border-subtle bg-surface-card elevation-panel p-3 @5xl:col-span-3">
           {detail}
@@ -100,6 +104,7 @@ function DiagnosticItemView(props: Props & { attempt: Attempt; identity: string;
   return <DiagnosticItemReader key={itemRead.generation} {...props} tableRead={itemRead.tableRead} onTableRead={onTableRead} />;
 }
 function DiagnosticItemReader(props: Props & { attempt: Attempt; identity: string; metadata: DiagnosticListRow | undefined; tableRead: TableRead; onTableRead(next: TableRead): void; onDenied(): void }) {
+  const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const { api, attempt, identity, metadata, tableRead, onTableRead, onDenied } = props;
   const separator = identity.indexOf(':');
@@ -121,7 +126,7 @@ function DiagnosticItemReader(props: Props & { attempt: Attempt; identity: strin
       return { ref, key: `${location}:${occurrence}` };
     });
     return <div className="grid min-w-0 grid-cols-1 gap-4 break-keep">
-      <div className="grid min-w-0 gap-1"><h3 className="break-words text-sm font-semibold">{item.title ?? tx(copy.untitled)}</h3><p className="break-all font-mono text-sm text-text-secondary">{item.producer}</p><p className="break-all font-mono text-sm text-text-muted">{item.itemKey}</p></div>
+      <div className="grid min-w-0 gap-1"><h3 className="break-words text-sm font-semibold">{item.title ?? tx(copy.untitled)}</h3><p className="break-all font-mono text-sm text-text-secondary">{item.producer}</p><p className="break-all font-mono text-sm text-text-muted">{shortUuidsIn(item.itemKey)}</p></div>
       {item.origin === 'rule' && item.ruleResultId ? <Button variant="link" size="toolbar" className="justify-self-start" onClick={() => props.setState?.({ view: 'verify', rule: item.ruleResultId ?? undefined, issue: undefined })}>{props.ruleLabels[item.ruleResultId] ?? tx(copy.openRule)}</Button> : null}
       {tableRead.kind === 'page' ? <div className="flex flex-wrap items-center gap-2 text-sm"><span className="break-all">{tx(copy.selectedTable)} · {tableRead.tableKey}</span><Button variant="link" size="toolbar" onClick={() => onTableRead({ kind: 'initial' })}>{tx(copy.allTables)}</Button></div> : null}
       {item.bodyState !== 'live' ? <DiagnosticState state={item.bodyState} shape={shape} /> : <>
