@@ -220,8 +220,8 @@
     code { @apply rounded-sm bg-surface-popover font-mono; }
     img { @apply my-2 max-w-full h-auto rounded-md; }
   }
-  /* Structural blocks: every surface that carries them; the typography above stays with the VOC description. */
-  :is(.rich-editor[data-surface="voc-description"] .ProseMirror, .rich-content[data-rich-extended]) {
+  /* Structural blocks: every surface that carries them, editor and reader alike (`data-rich-extended`); the typography above stays with the VOC description. */
+  :is(.rich-editor[data-rich-extended] .ProseMirror, .rich-content[data-rich-extended]) {
     h1 { @apply mt-4 mb-2 text-xl font-semibold; }
     h2 { @apply mt-4 mb-2 text-lg font-semibold; }
     h3 { @apply mt-3 mb-2 text-base font-semibold; }
@@ -254,7 +254,7 @@
 }
 
 /* Pasted colwidths can exceed the available box even when cell text wraps. */
-.rich-editor[data-surface="voc-description"] .ProseMirror .tableWrapper,
+.rich-editor[data-rich-extended] .ProseMirror .tableWrapper,
 .rich-content[data-rich-extended] [data-rich-table-scroll] {
   @apply overflow-x-auto scrollbar-panel;
 }

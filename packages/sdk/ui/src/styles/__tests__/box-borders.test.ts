@@ -31,7 +31,7 @@ it('contains pasted tables and wraps unbroken cell text in editor and reader CSS
   const wraps = (tag: string) => new RegExp(`[\\s,)]${tag}(?:, [^{}]*)? \\{[^}]*overflow-wrap: anywhere;`);
   expect(css).toMatch(wraps('th'));
   expect(css).toMatch(wraps('td'));
-  expect(css).toMatch(/\.rich-editor\[data-surface="voc-description"\] \.ProseMirror \.tableWrapper, \.rich-content\[data-rich-extended\] \[data-rich-table-scroll\] \{[^}]*overflow-x: auto;/);
+  expect(css).toMatch(/\.rich-editor\[data-rich-extended\] \.ProseMirror \.tableWrapper, \.rich-content\[data-rich-extended\] \[data-rich-table-scroll\] \{[^}]*overflow-x: auto;/);
 });
 
 it.each(Object.entries(recipes))('publishes list markers under the shared rich text hook through the %s recipe', async (_recipe, imports) => {
