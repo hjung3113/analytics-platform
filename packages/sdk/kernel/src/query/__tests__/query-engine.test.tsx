@@ -377,6 +377,80 @@ describe('Kernel query engine (ADR-0086)', () => {
     expect(state('idle').status).toBe('idle');
   });
 
+  it.each([
+    { scenario: 'rises when the open query is idle', rises: 1 },
+    { scenario: 'rises during a read', rises: 1, inFlight: true },
+    { scenario: 'rises twice during one read', rises: 2, inFlight: true },
+    { scenario: 'rises while disabled', rises: 1, disabled: true },
+    { scenario: 'rises after user cancellation and reopens the query', rises: 1, cancelled: true },
+  ])('S4: refreshEpoch $scenario', async ({ rises, inFlight, disabled, cancelled }) => {
+    const { adapter } = harness();
+    const reads: { signal: AbortSignal; finish: (data: number) => void }[] = [];
+    const run = (signal: AbortSignal) => new Promise<ApiResponse<number>>(resolve => {
+      reads.push({ signal, finish: data => resolve({ outcome: 'ok', data, assessments: [], trust: null, correlationId: String(data) }) });
+    });
+    let query!: QueryState<number>;
+    const commits: { status: QueryState<number>['status']; data: number | undefined }[] = [];
+    function Probe({ epoch, enabled }: { epoch: number; enabled: boolean }) {
+      const result = usePlatformQuery(run, { enabled, refreshEpoch: epoch });
+      useLayoutEffect(() => { query = result; commits.push({ status: result.status, data: result.response?.data ?? undefined }); });
+      return null;
+    }
+    const ui = (epoch: number, enabled = true) => tree(adapter, <Probe epoch={epoch} enabled={enabled} />);
+    const view = render(ui(0));
+    await flush();
+    expect(reads).toHaveLength(1);
+    reads[0]!.finish(1);
+    await flush();
+    expect(query).toMatchObject({ status: 'done', response: { data: 1 } });
+    commits.length = 0;
+
+    if (disabled) {
+      view.rerender(ui(0, false));
+      view.rerender(ui(1, false));
+      await flush();
+      expect(reads).toHaveLength(1);
+      return;
+    }
+
+    if (inFlight || cancelled) {
+      act(() => query.refetch());
+      await flush();
+      expect(reads).toHaveLength(2);
+      expect(query).toMatchObject({ status: 'refreshing', response: { data: 1 } });
+    }
+    if (cancelled) {
+      act(() => query.cancel!());
+      await flush();
+      expect(query.cancelled).toBe(true);
+      expect(reads[1]!.signal.aborted).toBe(true);
+      expect(reads).toHaveLength(2);
+    }
+    for (let epoch = 1; epoch <= rises; epoch++) {
+      view.rerender(ui(epoch));
+      await flush();
+    }
+    if (inFlight) {
+      expect(reads).toHaveLength(2);
+      expect(reads[1]!.signal.aborted).toBe(false);
+      reads[1]!.finish(2);
+      await flush();
+      expect(reads).toHaveLength(3);
+    }
+
+    const count = inFlight || cancelled ? 3 : 2;
+    expect(reads).toHaveLength(count);
+    expect(query.status).toBe('refreshing');
+    expect(query.response?.data).toBeDefined();
+    expect(commits).not.toContainEqual({ status: 'done', data: 2 });
+    expect(commits.every(commit => commit.status !== 'loading' && commit.data !== undefined)).toBe(true);
+    reads[count - 1]!.finish(3);
+    await flush();
+    expect(query).toMatchObject({ status: 'done', response: { data: 3 } });
+    expect(query.cancelled).toBeUndefined();
+    expect(reads).toHaveLength(count);
+  });
+
   it('A11e: a reply landing after the hook was disabled is never shown, and the request is cancelled when no enabled observer is left', async () => {
     const h = harness();
     const view = render(tree(h.adapter, <Menu id="x" enabled />));
