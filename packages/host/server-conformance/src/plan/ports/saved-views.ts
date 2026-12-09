@@ -1,4 +1,4 @@
-import type { MenuViewDraft, Result, SavedViewDraft, SavedViewListItem, SavedViewStore } from '@ap/contracts';
+import { randomUuidV4, type MenuViewDraft, type Result, type SavedViewDraft, type SavedViewListItem, type SavedViewStore } from '@ap/contracts';
 import type { ConformanceCheck, SavedViewPortMethod, ServerConformanceHarness } from '../../types';
 import { sameJson } from './shared';
 
@@ -19,7 +19,7 @@ export type SavedViewPortSamples = {
 
 /** Every `SavedViewStore` member: `uses` names these, and the sample's presence — not `implemented` — gates them. */
 export const SAVED_VIEW_PORT_METHODS: readonly SavedViewPortMethod[] = [
-  'list', 'listMyMenus', 'get', 'save', 'update', 'remove', 'setDefault', 'getDefaultId', 'setVisibility', 'requestOfficial',
+  'list', 'listMyMenus', 'get', 'save', 'update', 'remove', 'restore', 'setDefault', 'getDefaultId', 'setVisibility', 'requestOfficial',
   'decide', 'withdraw', 'revoke', 'listApprovalRequests', 'listGroups', 'createGroup', 'updateGroup', 'searchPeople',
 ];
 
@@ -183,6 +183,35 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
       if ((await user.get(id)) !== null) return 'a deleted view answers null from get';
       if ((await user.list(key)).some(item => idOf(item) === id)) return 'a deleted view is gone from the list';
       return null;
+    },
+  });
+
+  checks.push({
+    id: 'port · savedViews: a deleted private view can be restored only by its owner (#3764)',
+    uses: ['save', 'remove', 'restore', 'get'],
+    mode: 'sequential', nonEnvelope: true,
+    run: async () => {
+      const { user, admin } = sample;
+      if (!user.restore || !admin.restore) return { skipped: 'restore is optional' };
+      const saved = okOf(await user.save(draft()), 'save');
+      if (typeof saved === 'string') return saved;
+      const { id, version } = saved.view;
+      const removeOpts = { expectedVersion: version, idempotencyKey: randomUuidV4() };
+      const removed = okOf(await user.remove(id, removeOpts), 'remove private view');
+      if (typeof removed === 'string') return removed;
+      if (removed?.id !== id || removed.version !== version + 1) return 'remove must return the tombstone id and version';
+      if (await user.get(id) !== null) return 'remove must hide the private view immediately';
+      const restoreOpts = { expectedVersion: removed.version, idempotencyKey: randomUuidV4() };
+      const refusal = want(await admin.restore(id, restoreOpts), 'invalid', 'restore by non-owner');
+      if (refusal) return refusal;
+      const restored = okOf(await user.restore(id, restoreOpts), 'restore by owner');
+      if (typeof restored === 'string') return restored;
+      if (!sameJson(restored, { id, version: version + 2, notRestored: 0 })) return 'restore must return the original id, the next version, and the skipped child count';
+      if (!sameJson(await user.restore(id, restoreOpts), { ok: true, value: restored })) return 'restore retry must replay its receipt';
+      if (!sameJson(await user.remove(id, removeOpts), { ok: true, value: removed })) return 'remove retry must replay its receipt';
+      const back = await user.get(id);
+      return back && !back.denied && back.view.name === saved.view.name && back.view.version === restored.version
+        ? null : 'the restored private view must be readable at the original id';
     },
   });
 

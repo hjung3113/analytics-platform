@@ -31,6 +31,8 @@ type CallOptions = {
   correlationId?: string;
   keepalive?: boolean;
   timeoutMs?: number;
+  /** Identifies a route's pre-write schema rejection for a compatibility retry. */
+  commandSchemaRejectionMessage?: string;
 };
 
 type Fail = { code: string; correlationId: string };
@@ -163,6 +165,14 @@ function plainResult(raw: Raw): PlainReply {
 export async function plainCall(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions = {}): Promise<PlainReply> {
   const raw = await send(context, request, options);
   if (raw.kind === 'aborted') throw abortError();
+  if (raw.kind === 'response' && raw.status === 422 && options.commandSchemaRejectionMessage !== undefined) {
+    const parsed = body(raw);
+    if (parsed.ok && isRecord(parsed.value)
+      && parsed.value['code'] === 'validation.malformed_request'
+      && parsed.value['message'] === options.commandSchemaRejectionMessage) {
+      throw new TransportError('command_schema_rejected', raw.correlationId);
+    }
+  }
   return plainResult(raw);
 }
 

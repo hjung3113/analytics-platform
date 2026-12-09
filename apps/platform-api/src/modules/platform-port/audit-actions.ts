@@ -26,6 +26,7 @@ export const AUDIT_ACTION_BY_EVENT_TYPE: Record<AuditEventType, PlatformAuditAct
   rule_grant: 'update',
   rule_revoke: 'retire',
   saved_view_deleted: 'delete',
+  saved_view_restored: 'update',
   permission_requested: 'create',
   permission_approved: 'update',
   permission_rejected: 'update',

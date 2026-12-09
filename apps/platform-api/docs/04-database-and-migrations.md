@@ -917,6 +917,14 @@ whose destination slot is taken. The excluded rows stay in the source for the ca
 Destination constraint violations, including unique violations (`23505`), propagate and abort the
 transaction.
 
+The saved-view commands move people shares, group shares and defaults before moving the parent
+to `platform.saved_view_deletions`. Restore moves the parent back first, then the eligible children.
+The workspace advisory lock serializes both commands with other saved-view writes. Parent and child
+moves, skipped-child cleanup, shared-view audit and successful replay receipts commit together.
+The live tables remain the read source, including after a backend image rollback. The four tombstone
+tables hold deleted data for restore. Each child key includes `view_id`, so the same default slot
+can be saved in several tombstones. Test cleanup removes tombstone children before their parents.
+
 ### #622 platform port usage and client errors (0075)
 
 `0075_platform_usage_client_errors.sql` creates the schema `platform` (drizzle `db/schema/platform.ts`;
