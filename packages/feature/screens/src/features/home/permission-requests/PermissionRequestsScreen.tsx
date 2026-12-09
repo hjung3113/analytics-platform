@@ -364,27 +364,29 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
 
   const capabilityField = (
     <div className="flex flex-col gap-2">
-      <Label id="permission-request-capability-label">{COPY.capability}</Label>
       <div
         ref={capabilityRef}
         id="permission-request-capability"
         tabIndex={-1}
-        className="rounded-md border border-border-subtle p-4 scroll-mt-[var(--page-sticky-offset,0px)] [--grouped-selection-sticky-top:var(--page-sticky-offset,0px)] outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
+        className="flex flex-col gap-2 rounded-md scroll-mt-[var(--page-sticky-offset,0px)] outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
         aria-labelledby="permission-request-capability-label"
         aria-invalid={capabilityError !== null}
         aria-describedby={
           capabilityError !== null ? 'permission-request-capability-error' : undefined
         }
       >
+        <Label id="permission-request-capability-label">{COPY.capability}</Label>
         {capabilityError !== null && (
           <p
             id="permission-request-capability-error"
             role="alert"
-            className="mb-2 text-xs text-text-danger"
+            className="text-xs text-text-danger"
           >
             {capabilityError}
           </p>
         )}
+      </div>
+      <div className="rounded-md border border-border-subtle p-4 [--grouped-selection-sticky-top:var(--page-sticky-offset,0px)]">
         <GroupedSelectionList mode="multiple" density="comfortable" selectionSummary="count"
           aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
           value={capabilities} onChange={onManualCapabilityChange}
@@ -504,7 +506,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       {capabilities.length === 0 ? (
         <p className="text-xs text-text-secondary">{SELECTION_COPY.none}</p>
       ) : (
-        <div className="flex flex-wrap gap-2" role="group" aria-label={SELECTION_COPY.selectedCount(capabilities.length)}>
+        <div className="flex max-h-60 shrink-0 flex-wrap gap-2 overflow-y-auto p-1" role="group" aria-label={SELECTION_COPY.selectedCount(capabilities.length)}>
           {capabilities.map(capability => {
             const label = getCapabilityDisplayLabel(capability, declared);
             return (
@@ -519,7 +521,15 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
                 className="max-w-full"
                 aria-label={SELECTION_COPY.removeSelection(label)}
                 disabled={mutation.isPending}
-                onClick={() => onManualCapabilityChange(capabilities.filter(selected => selected !== capability))}
+                onClick={event => {
+                  const button = event.currentTarget;
+                  if (event.detail === 0 && button.ownerDocument.activeElement === button) {
+                    const adjacent = button.nextElementSibling ?? button.previousElementSibling;
+                    // With no capability selected, Managed System is also removed and the reason remains.
+                    (adjacent instanceof HTMLButtonElement ? adjacent : reasonRef.current)?.focus();
+                  }
+                  onManualCapabilityChange(capabilities.filter(selected => selected !== capability));
+                }}
               >
                 <span className="min-w-0 wrap-anywhere">{label}</span>
                 <X className="size-3 shrink-0 text-text-muted" aria-hidden />

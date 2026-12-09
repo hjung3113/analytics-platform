@@ -4,7 +4,7 @@ import { configureApiClient } from '../../../../lib/api/client';
 import { ME_QUERY_KEY } from '../../../../lib/api/me';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionRequestsScreen } from '../PermissionRequestsScreen';
@@ -676,6 +676,63 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
 });
 
 describe('기능 요청 요약', () => {
+  it('keeps a large chip selection in a bounded scroll region with submit outside it', async () => {
+    declaredItems = Array.from({ length: 12 }, (_, index) => ({
+      id: `ext.example.cap${index}`, display_name: `Declared ${index}`, sensitive: false, requestable: true,
+    }));
+    mount();
+    fireEvent.click(await screen.findByRole('checkbox', { name: '배포 선언 권한 모두 선택' }));
+
+    const chips = screen.getByRole('group', { name: '선택 12개' });
+    expect(chips).toHaveClass('max-h-60', 'overflow-y-auto');
+    expect(within(chips).getAllByRole('button', { name: /선택 해제$/ })).toHaveLength(12);
+    expect(chips).not.toContainElement(submitButton());
+  });
+
+  it.each([
+    { choices: ['VOC 조회', 'VOC 분류', 'VOC 등록'], removed: 'VOC 분류', next: 'VOC 등록', key: '{Enter}' },
+    { choices: ['VOC 조회', 'VOC 분류'], removed: 'VOC 분류', next: 'VOC 조회', key: ' ' },
+    { choices: ['VOC 조회'], removed: 'VOC 조회', next: null, key: '{Enter}' },
+  ])('hands off summary focus when keyboard removal of $removed leaves $choices', async ({ choices, removed, next, key }) => {
+    const { user } = mount();
+    for (const name of choices) fireEvent.click(screen.getByRole('checkbox', { name }));
+    const chip = (name: string) => screen.getByRole('button', { name: `${name} 선택 해제` });
+    const removedChip = chip(removed);
+    removedChip.focus();
+
+    await user.keyboard(key);
+
+    expect(removedChip).not.toBeInTheDocument();
+    expect(next === null ? reasonBox() : chip(next)).toHaveFocus();
+  });
+
+  it('wraps a long declared capability name and ID inside the comfortable row', async () => {
+    const id = `ext.example.${'x'.repeat(52)}`;
+    const name = '권'.repeat(80);
+    declaredItems = [{ id, display_name: name, sensitive: false, requestable: true }];
+    mount();
+
+    const choice = await screen.findByRole('checkbox', { name: `${name} (${id})` });
+    const label = document.getElementById(choice.getAttribute('aria-labelledby') ?? '');
+    const description = document.getElementById(choice.getAttribute('aria-describedby') ?? '');
+    expect(label).toHaveClass('min-w-0', 'wrap-anywhere');
+    expect(description).toHaveClass('wrap-anywhere');
+    expect(choice).toHaveAccessibleDescription(id);
+  });
+
+  it('keeps the capability label and error in the short focus target above the list', async () => {
+    const { user } = mount();
+    await user.click(submitButton());
+
+    const target = screen.getByLabelText('기능');
+    const list = screen.getByRole('group', { name: '요청할 기능 선택 목록' });
+    expect(target).not.toContainElement(list);
+    expect(within(target).getByText('기능', { exact: true })).toBeVisible();
+    expect(target).toContainElement(screen.getByText('기능을 선택하세요.'));
+    expect(target.compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(target).toHaveClass('scroll-mt-[var(--page-sticky-offset,0px)]');
+  });
+
   it('lists chosen capabilities in the summary and removes a choice with the keyboard', async () => {
     const { user } = mount();
     const choice = await screen.findByRole('checkbox', { name: 'VOC 조회' });

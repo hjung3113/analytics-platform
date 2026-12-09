@@ -52,4 +52,16 @@ describe('FormLayout', () => {
 
     expect(container.querySelector('[data-form-layout-summary]')).not.toBeInTheDocument();
   });
+
+  it('bounds the sticky summary to the visible viewport below the page chrome', () => {
+    const { container } = render(
+      <FormLayout summary={<p>Summary</p>} actions={<button type="submit">Send</button>}>
+        <input aria-label="Options" />
+      </FormLayout>,
+    );
+
+    expect(container.querySelector('[data-form-layout-summary]')).toHaveClass(
+      'lg:max-h-[calc(100dvh-var(--page-sticky-offset,0px)-1rem)]', 'lg:overflow-y-auto',
+    );
+  });
 });

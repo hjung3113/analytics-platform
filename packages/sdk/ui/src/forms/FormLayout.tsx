@@ -22,7 +22,7 @@ export function FormLayout({ header, children, actions, summary }: FormLayoutPro
           <div className="flex min-w-0 flex-col gap-4">{children}</div>
           <div
             data-form-layout-summary=""
-            className="flex min-w-0 flex-col gap-2 rounded-md bg-surface-sunken p-4 lg:sticky lg:top-[calc(var(--page-sticky-offset,0px)+1rem)] lg:self-start"
+            className="flex min-w-0 flex-col gap-2 rounded-md bg-surface-sunken p-4 lg:sticky lg:top-[calc(var(--page-sticky-offset,0px)+1rem)] lg:max-h-[calc(100dvh-var(--page-sticky-offset,0px)-1rem)] lg:self-start lg:overflow-y-auto"
           >
             {summary}
             <div className="flex flex-wrap justify-end gap-2">{actions}</div>
