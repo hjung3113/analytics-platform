@@ -674,3 +674,49 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
     ]);
   });
 });
+
+describe('기능 요청 요약', () => {
+  it('lists chosen capabilities in the summary and removes a choice with the keyboard', async () => {
+    const { user } = mount();
+    const choice = await screen.findByRole('checkbox', { name: 'VOC 조회' });
+    await user.click(choice);
+    const summary = screen.getByRole('region', { name: '새 권한 요청' })
+      .querySelector<HTMLElement>('[data-form-layout-summary]');
+    if (!summary) throw new Error('Missing capability summary');
+    const remove = within(summary).getByRole('button', { name: 'VOC 조회 선택 해제' });
+    remove.focus();
+    expect(remove).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    expect(choice).not.toBeChecked();
+    expect(within(summary).queryByRole('button', { name: 'VOC 조회 선택 해제' })).not.toBeInTheDocument();
+  });
+
+  it('submits the same capability payload from the summary column', async () => {
+    const { user } = mount();
+    await choose(user, '기능', 'VOC 조회');
+    await choose(user, '시스템', 'Alpha');
+    await user.type(reasonBox(), '  VOC 조회가 필요합니다  ');
+    const summary = screen.getByRole('region', { name: '새 권한 요청' })
+      .querySelector<HTMLElement>('[data-form-layout-summary]');
+    if (!summary) throw new Error('Missing capability summary');
+    await user.click(within(summary).getByRole('button', { name: '요청 보내기' }));
+
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body).toEqual({
+      requested_capability: 'voc.read',
+      requested_managed_system_id: MS_A,
+      reason: 'VOC 조회가 필요합니다',
+    });
+  });
+
+  it('focuses the named capability control when the summary is submitted empty', async () => {
+    const { user } = mount();
+    const capability = screen.getByLabelText('기능');
+    await user.click(submitButton());
+
+    expect(capability).toHaveFocus();
+    expect(capability).toHaveAccessibleDescription('기능을 선택하세요.');
+    expect(posts()).toHaveLength(0);
+  });
+});

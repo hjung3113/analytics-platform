@@ -388,6 +388,10 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 별도 저장 버튼을 제공하는 소비자는 `onValidationChange?: (reason: Text | undefined) => void`를 받아 사유가 있는 동안 저장을 막는다. 초안이 받아들여지거나 서랍을 닫는 등 초안을 버리면 `undefined`로 사유를 지운다. «연결»의 선택 출력 이름은 `outputLabel`, `mapping.fields.breakdowns`에서 출력 차원이 일치하는 기준 이름, 차원 ID 순으로 찾는다. `mapping`을 생략하거나 선언형 패널을 열면 «연결»만 표시한다.
 
+### FormLayout — 입력 폼 배치
+
+`@ap/ui`의 `FormLayout({ header?, children, actions, summary? })`을 화면의 `form` 안에 둔다. `header`에는 전체 폭의 제목이나 공통 입력, `children`에는 주 입력을 넣는다. 기본은 **주 입력 → 동작** 순서다. `summary`를 넘기면 주 입력 뒤에 요약 열(`data-form-layout-summary`)을 두고 동작을 그 열 끝에 넣는다. `GroupedSelectionList`가 페이지와 함께 스크롤되면 목록을 감싼 요소에 `--grouped-selection-sticky-top`으로 고정 시작점을 지정할 수 있다(기본 0). 화면이 제출과 검증을 맡는다. [레이아웃 §12.9](layout.md#129-입력-폼-배치)
+
 ### FormField — 라벨·입력·도움말·오류 (Decided, #1890, [ADR-0161](../adr/0161-form-field-hint-always-visible-render-function.md))
 
 - `@ap/ui`의 `FormField({ label, required?, showRequiredMark?, requiredMark?, requiredText?, tip?, hint?, error?, errorRole?, id?, describedBy?, className?, children })`. `children`은 렌더 함수이고 `control`(`id`·`aria-describedby`·`aria-invalid`·`aria-required`)을 라벨 가능한 입력 **하나**에 펼친다(`<Input {...control} />`). `id` 기본값은 `useId()`이고 `describedBy`는 도움말·오류 id 뒤에 붙는다. 한 필드에 입력이 여럿이면 `FormField`를 나눈다.
