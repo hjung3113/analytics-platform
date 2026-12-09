@@ -510,6 +510,29 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
     expect((await get(`/permission-requests/${id}`, stranger)).statusCode).toBe(404);
   });
 
+  it('owner reads the Admin reason of a rejection or explicit deny, only for a rejected request and never another audit row', async () => {
+    const owner = await actor('user');
+    const open = await request({ owner: owner.id });
+    expect(permissionRequestOwnerDetailSchema.parse((await get(`/permission-requests/${open.id}`, owner)).json()).latest_admin_decision).toBeNull();
+    for (const [action, reason] of [['reject', '업무 범위 밖이라 거절합니다'], ['deny', '보안 정책상 명시적으로 거부합니다']] as const) {
+      const { id } = await request({ owner: owner.id, capability: action === 'deny' ? 'survey.export' : 'voc.read' });
+      const decided = await app.inject({
+        method: 'POST', url: `/permissions/requests/${id}/${action}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${admin.cookie}` }, payload: { expected_revision: 1, reason },
+      });
+      expect(decided.statusCode, decided.body).toBe(200);
+      await migrate.pool.query(
+        `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary, detail, created_at)
+         values ($1,$2,'permission_approved','permission_request',$3,'Other event','{"reason":"private unrelated reason"}'::jsonb,now() + interval '1 second')`,
+        [WORKSPACE_ID, admin.id, id],
+      );
+      const response = await get(`/permission-requests/${id}`, owner);
+      expect(response.statusCode).toBe(200);
+      expect(permissionRequestOwnerDetailSchema.parse(response.json()).latest_admin_decision).toMatchObject({ reason });
+      expect(response.body).not.toContain('private unrelated reason');
+    }
+  });
+
   it('owner receives the latest nullable Admin question and immutable source/return intent', async () => {
     const owner = await actor('user');
     const { id } = await request({ owner: owner.id, status: 'needs_more_info' });
