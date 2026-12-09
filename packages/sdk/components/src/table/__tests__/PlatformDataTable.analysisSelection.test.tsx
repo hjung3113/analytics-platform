@@ -170,7 +170,7 @@ it('marks selected cells with the row selection bar, joined across rows, and kee
   for (const value of ['E-1', 'E-2']) {
     const cell = equipment(value);
     expect(cell).toHaveClass('bg-surface-row-selected', 'focus-visible:ring-2');
-    expect(cell).not.toHaveClass('ring-2', 'ring-border-selected');
+    for (const ring of ['ring-2', 'ring-inset', 'ring-border-selected']) expect(cell).not.toHaveClass(ring);
     expect(selectionBar(cell)).toHaveClass('-bottom-px');
   }
   fireEvent.click(equipment('E-2'), { ctrlKey: true });
