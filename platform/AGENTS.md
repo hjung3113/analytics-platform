@@ -34,7 +34,7 @@ Two pairs of names look alike but are different features (folder names stay as t
 Package rules beyond the common ones (screen names, entries and page keys are in each package's `src/`):
 
 - `@ap/menu-home`: `./launcher` is private app configuration, imported only by `apps/platform-web/src/menus.ts`. Home `내 할 일` arrives only through the Kernel slot `homeTodo`; home imports no feature package and no other menu.
-- `@ap/menu-notice-voc`: notices use only the Kernel adapter ports `listNotices`, `saveNotice`, `deleteNotice` (ADR-0098); create/edit/delete show only with `console:access`, and the server decides.
+- `@ap/menu-notice-voc`: notices use the Kernel adapter ports `listNotices`, `saveNotice`, `deleteNotice` and the optional `restoreNotice` (ADR-0098). Show create/edit/delete with `console:access`; the server decides. Wire immediate delete and restore through `useWriteAttempts('notice-delete')` and the list query's `refreshEpoch`. Use the confirmation dialog when the adapter omits restore.
 - `@ap/menu-my-activity`: imports the `@ap/feature-bridge` root and the exact feature entries — the package-boundary rule 8 exception every feature consumer here follows. The VOC reading pane asks the public detail whether the caller owns the VOC first and never calls reporter or operator paths for someone else's VOC. The home `내 할 일` slot renders only when the session is `ready`.
 - `@ap/menu-voc`: Clusters reads `managedSystem=all` as no scope and never stores it.
 - `@ap/menu-surveys`: never alias the reporter `설문` paths `/surveys` and `/surveys/:id/respond`.
