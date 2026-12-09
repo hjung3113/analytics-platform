@@ -23,7 +23,7 @@ export type QueryPanelOptions<T> = {
   title: string;
   subtitle?: ReactNode;
   titleNote?: ReactNode;
-  /** Minimum plot height in pixels in page flow. The workspace assigns the body height. */
+  /** Minimum plot height in pixels in page flow, kept while loading and on state screens; a drawn KPI row takes its own height. The workspace assigns the body height. */
   height: number;
   /** Controls that change current query inputs, kept outside the result. */
   controls?: ReactNode;
@@ -281,7 +281,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     {panel.controls && <div className="mb-2 flex flex-wrap items-center gap-2">{panel.controls}</div>}
     <QueryPanelContentContext.Provider value={priorContent ? 'prior' : 'current'}>
       {/* eslint-disable-next-line shadcn/no-inline-styles -- the menu declares the runtime plot minimum */}
-      <div className={cn('relative flex flex-col', workspace && 'min-h-0 flex-1')} style={workspace ? undefined : { minHeight: panel.height }} aria-busy={loading}>
+      <div className={cn('relative flex flex-col', workspace && 'min-h-0 flex-1')} style={workspace || (panel.kind === 'kpi' && result) ? undefined : { minHeight: panel.height }} aria-busy={loading}>
         {result && <div inert={refreshingPrevious || undefined} className={cn(dimmed && 'opacity-40 grayscale', panel.kind === 'kpi' && KPI_GRID, workspace && panel.kind !== 'kpi' && 'flex min-h-0 flex-1 flex-col')}>
           <TransientOverlayScope active={!stale}>{children(result.data as T, result, { stale })}</TransientOverlayScope>
         </div>}
