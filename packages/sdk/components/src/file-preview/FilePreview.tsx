@@ -13,8 +13,8 @@ import { FILE_PREVIEW_MESSAGES } from './messages';
 import {
   isPreviewDelimiter, readInitialRange, selectedBounds, type FilePreviewInitialRange, type FilePreviewRange, type RowSelection,
 } from './rowRange';
-import { fetchCopyHeader, readCopyRows, serializePreviewRows } from './previewCopy';
-import { WINDOW_ROWS, usePreviewWindows, type FilePreviewFetch, type PreviewOptions, type PreviewPage, type PreviewRow } from './usePreviewWindows';
+import { fetchCopyHeader, readCopyRows, serializePreviewRows, type CopyHeader } from './previewCopy';
+import { WINDOW_ROWS, usePreviewWindows, type FilePreviewFetch, type PreviewOptions, type PreviewPage } from './usePreviewWindows';
 
 type CitationSource = Pick<RowReference, 'attachmentId' | 'sha256'>;
 
@@ -75,7 +75,7 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
   const downloadHref = data ? platform?.adapter.fileDownloadHref?.(file.id) : undefined;
   const [copyNote, setCopyNote] = useState<{ selection: PreviewSelection; text: string }>();
   const copyAttempt = useRef<AbortController | null>(null);
-  const copyHeader = useRef<{ read: typeof read; row: PreviewRow } | undefined>(undefined);
+  const copyHeader = useRef<{ read: typeof read; header: CopyHeader } | undefined>(undefined);
   useLayoutEffect(() => () => {
     copyAttempt.current?.abort();
     copyHeader.current = undefined;
@@ -103,12 +103,13 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
   const pick = useCallback((row: number, { extend, from, modifier }: { extend: boolean; from?: number; modifier?: boolean }) => {
     setUsingLocator(false);
     setSelection(current => {
-      if (!rowPicking && modifier && current?.anchor === row && current.end === row) return null;
-      if (!extend && (rowPicking || !modifier)) return { origin: 'user', anchor: row, end: row };
+      const modifiesCopy = copyRows && modifier;
+      if (modifiesCopy && current?.anchor === row && current.end === row) return null;
+      if (!extend && !modifiesCopy) return { origin: 'user', anchor: row, end: row };
       const anchor = current && (from === undefined || from === current.end) ? current.anchor : from ?? row;
       return { origin: 'user', anchor, end: row };
     });
-  }, [rowPicking]);
+  }, [copyRows]);
 
   function cite() {
     if (!rowPicking || !bounds || !data || !canCite) return;
@@ -137,13 +138,22 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
       return;
     }
 
-    const header = data.pinned ?? (copyHeader.current?.read === read ? copyHeader.current.row : undefined);
+    let fetchedHeader = copyHeader.current?.read === read ? copyHeader.current.header : undefined;
+    const header = data.pinned ?? fetchedHeader?.row;
     const payload = header ? serializePreviewRows(header, rows) : fetchCopyHeader(data, fetchWindow, signal).then(first => {
-      if (signal.aborted || !first) throw new Error(m('copyHeaderUnavailable'));
-      copyHeader.current = { read, row: first };
-      return serializePreviewRows(first, rows);
+      if (typeof first === 'string') dispatch({ type: 'copy-header-refused', read, signal });
+      if (signal.aborted || !first || typeof first === 'string') throw new Error(m('copyHeaderUnavailable'));
+      fetchedHeader = first;
+      copyHeader.current = { read, header: first };
+      return serializePreviewRows(first.row, rows);
     });
-    const copied = m('copied', { count: rows.length });
+    const copied = () => {
+      const status = [m('copied', { count: rows.length })];
+      if (fetchedHeader?.truncated.columns) status.push(m('columns'));
+      if (fetchedHeader?.truncated.cells) status.push(m('cells'));
+      if (fetchedHeader?.encodingReplaced) status.push(m('replaced'));
+      return status.join(' ');
+    };
     const copyFailed = m('copyFailed');
     if (payload instanceof Promise) {
       announce(m('copyHeaderLoading'));
@@ -166,7 +176,8 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
       if (write) {
         try {
           await write;
-          announce(copied);
+          await payload;
+          announce(copied());
         } catch {
           await payload;
           announce(copyFailed);
@@ -175,7 +186,7 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
       }
       const loaded = payload instanceof Promise ? await payload : payload;
       // If the browser needs a fresh gesture after the header read, the next attempt uses the cached header.
-      if (!signal.aborted) announce(copyWithClipboardEvent(loaded) ? copied : copyFailed);
+      if (!signal.aborted) announce(copyWithClipboardEvent(loaded) ? copied() : copyFailed);
     } catch {
       announce(m('copyHeaderUnavailable'));
     }
@@ -201,6 +212,7 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
   const grid = hasRows ? <FilePreviewGrid
     rows={data} dialog={dialog} selection={selection} onPick={selectable ? pick : undefined}
     onCopy={copyRows && bounds ? copy : undefined}
+    copyModifiers={copyRows}
     rowDescriptionId={showClippedHint ? clippedHintId : undefined}
     revealRow={initialSelection ? reference?.rowFrom : undefined} hasNext={hasNext}
     phase={state.phase} onNext={next} onRevisit={revisit}

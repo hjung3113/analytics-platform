@@ -71,6 +71,8 @@ export function isTextPreviewExtension(extension: string): extension is TextPrev
 export interface TextPreviewInput {
   /** The file's bytes. Destroyed before this returns, whatever the outcome. */
   source: Readable;
+  /** Length reported by storage when known. */
+  sourceSize?: number;
   extension: TextPreviewExtension;
   window: Pick<AttachmentPreviewRequest, 'from' | 'limit' | 'encoding' | 'delimiter'>;
   /** A verified checkpoint at the start of `source`. */
@@ -154,7 +156,7 @@ export async function previewText(input: TextPreviewInput): Promise<TextPreviewO
     signal?.throwIfAborted();
     const positions = sourceLinePositions(input.start);
     const fixedDelimiter = input.window.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[input.extension];
-    const text = await openText(source, positions, { encoding: input.window.encoding, delimiter: fixedDelimiter }, input.start, checkDeadline);
+    const text = await openText(input, positions, { encoding: input.window.encoding, delimiter: fixedDelimiter }, checkDeadline);
     const { delimiter } = text;
     const window = windowCollector(input.window);
     const nextOffset = delimiter === 'none'
@@ -174,8 +176,8 @@ export async function previewText(input: TextPreviewInput): Promise<TextPreviewO
 
 /** Reads the detection prefix, names the encoding and delimiter and returns the whole source as decoded text chunks. */
 async function openText(
-  source: Readable, positions: SourceLinePositions,
-  requested: { encoding: PreviewEncoding | undefined; delimiter: PreviewDelimiter | undefined }, start: TextPreviewStart | undefined,
+  { source, sourceSize, start }: TextPreviewInput, positions: SourceLinePositions,
+  requested: { encoding: PreviewEncoding | undefined; delimiter: PreviewDelimiter | undefined },
   checkDeadline: () => void,
 ): Promise<{ encoding: PreviewEncoding; delimiter: PreviewDelimiter; chunks: AsyncGenerator<string> }> {
   const bytes: AsyncIterator<unknown> = source[Symbol.asyncIterator]();
@@ -198,8 +200,9 @@ async function openText(
   }
   const first = Buffer.concat(head);
   const prefix = first.subarray(0, PREVIEW_TEXT_DETECT_BYTES);
-  const encoding = start?.encoding ?? requested.encoding ?? detectEncoding(prefix, { complete: ended });
-  const delimiter = requested.delimiter ?? detectTextPreviewDelimiter(iconv.decode(prefix, ICONV_CODEC[encoding]), { complete: ended });
+  const complete = ended || (sourceSize !== undefined && prefix.length === sourceSize && first.length === sourceSize);
+  const encoding = start?.encoding ?? requested.encoding ?? detectEncoding(prefix, { complete });
+  const delimiter = requested.delimiter ?? detectTextPreviewDelimiter(iconv.decode(prefix, ICONV_CODEC[encoding]), { complete });
   const decoder = iconv.getDecoder(ICONV_CODEC[encoding], { stripBOM: start === undefined });
   const decode = (chunk: Buffer) => {
     positions.index(chunk);

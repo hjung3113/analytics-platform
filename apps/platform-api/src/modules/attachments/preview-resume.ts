@@ -14,7 +14,7 @@ const checkpointSchema = z.strictObject({
   size: z.number().int().positive(),
   delimiter: attachmentPreviewRequestSchema.shape.delimiter.unwrap(),
   encoding: attachmentPreviewRequestSchema.shape.encoding.unwrap(),
-  detectedDelimiter: z.literal(true).optional(),
+  detectedDelimiter: z.boolean().optional(),
   row: attachmentPreviewRequestSchema.shape.from,
   offset: z.number().int().positive(),
 });
@@ -26,7 +26,7 @@ interface PreviewFile {
 }
 
 type ResumeRequest = Pick<AttachmentPreviewRequest, 'from' | 'encoding' | 'resume'> & { delimiter: TextPreviewWindow['delimiter'] | undefined };
-type TextPreviewCheckpoint = TextPreviewStart & Pick<TextPreviewWindow, 'delimiter'> & { detectedDelimiter?: true };
+type TextPreviewCheckpoint = TextPreviewStart & Pick<TextPreviewWindow, 'delimiter'> & { detectedDelimiter: boolean };
 
 /** The resume token's key comes only from its own setting; an IdP credential never signs app tokens (rq16 Q64). */
 export function previewResumeSigningKey(config: { ATTACHMENT_PREVIEW_RESUME_KEY?: string | undefined }): string | undefined {
@@ -62,13 +62,15 @@ export function createPreviewResumeCodec(signingKey: string | undefined) {
       const parsed = checkpointSchema.safeParse(data);
       if (!parsed.success) return null;
       const { attachmentId, sha256, size, ...checkpoint } = parsed.data;
-      const { delimiter, row, offset, encoding, detectedDelimiter } = checkpoint;
-      const matchesDelimiter = request.delimiter === undefined ? detectedDelimiter === true : delimiter === request.delimiter;
+      const { delimiter, row, offset, encoding } = checkpoint;
+      // Older .txt/.log windows signed their default 'none' without provenance.
+      const detectedDelimiter = checkpoint.detectedDelimiter ?? (request.delimiter === undefined && delimiter === 'none');
+      const matchesDelimiter = request.delimiter === undefined ? detectedDelimiter : delimiter === request.delimiter;
       if (attachmentId !== file.attachmentId || sha256 !== file.sha256 || size !== file.size ||
           !matchesDelimiter || row !== request.from || offset >= file.size ||
           (request.encoding !== undefined && encoding !== request.encoding)) return null;
 
-      return { row, offset, encoding, delimiter, ...(detectedDelimiter ? { detectedDelimiter } : {}) };
+      return { row, offset, encoding, delimiter, detectedDelimiter };
     },
   };
 }

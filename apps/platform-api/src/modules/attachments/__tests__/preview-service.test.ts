@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../../../lib/errors.js';
 import { StorageUnavailableError, type StorageReadRange } from '../../../lib/storage/index.js';
 import { platformErrorHandler } from '../../platform-port/transport.js';
-import { PREVIEW_TEXT_BUDGET_MS } from '../preview-text.js';
+import { PREVIEW_TEXT_BUDGET_MS, PREVIEW_TEXT_DETECT_BYTES } from '../preview-text.js';
 import { createAttachmentsService, type PreviewAttachmentInput } from '../service.js';
 
 const FILE = 'evidence';
@@ -102,6 +102,54 @@ describe('attachment preview storage', () => {
     get.mockClear();
     expect(await preview(next)).toMatchObject({ delimiter: 'tab', rows: [{ row: 3, cells: ['EQ-A02', '2'] }] });
     expect(get.mock.calls).toEqual([[KEY]]);
+  });
+
+  it.each([
+    ['.txt', 'range'],
+    ['.log', 'from start'],
+  ] as const)('preserves a legacy %s checkpoint through a %s read and the next continuation', async (extension, mode) => {
+    const head = 'name\tvalue\nEQ-A01\t1\n';
+    const bytes = Buffer.from(head + 'EQ-A02\t2\nEQ-A03\t3');
+    const { preview, get, row, recordRead } = fixture(bytes);
+    row.name = 'evidence' + extension;
+    const offset = Buffer.byteLength(head);
+    // The pre-detection token format had no delimiter provenance field.
+    const payload = Buffer.from(JSON.stringify({
+      attachmentId: row.id, sha256: row.sha256, size: bytes.length, delimiter: 'none', row: 3, offset, encoding: 'utf-8',
+    })).toString('base64url');
+    const mac = createHmac('sha256', SIGNING_KEY).update('attachment-preview-v1.').update(payload).digest('base64url');
+    const probe = [KEY, { start: offset - 1, end: offset }];
+    const suffix = [KEY, { start: offset }];
+    if (mode === 'from start') {
+      // The reader rejects a suffix whose reported length differs from the requested range.
+      get.mockImplementationOnce(async () => ({
+        stream: Readable.from([bytes.subarray(offset - 1, offset + 1)]), size: 2, mimeType: 'text/plain',
+      })).mockResolvedValueOnce({ stream: Readable.from([]), size: 0, mimeType: 'text/plain' });
+    }
+
+    const window = await preview({ from: 3, limit: 1, resume: `${payload}.${mac}` });
+    expect(window).toMatchObject({ delimiter: 'none', rows: [{ row: 3, cells: ['EQ-A02\t2'] }] });
+    expect(get.mock.calls).toEqual(mode === 'range' ? [probe, suffix] : [probe, suffix, [KEY]]);
+    expect(recordRead).toHaveBeenCalledBefore(get);
+
+    const next = continuation(window);
+    get.mockClear();
+    expect(await preview(next)).toMatchObject({ delimiter: 'none', rows: [{ row: 4, cells: ['EQ-A03\t3'] }] });
+    const nextOffset = offset + Buffer.byteLength('EQ-A02\t2\n');
+    expect(get.mock.calls).toEqual([[KEY, { start: nextOffset - 1, end: nextOffset }], [KEY, { start: nextOffset }]]);
+  });
+
+  it.each([
+    ['at', '', 'tab'],
+    ['beyond', 'x', 'none'],
+  ] as const)('uses only complete detection lines when EOF is %s the byte cut', async (_position, tail, delimiter) => {
+    const prefix = Buffer.alloc(PREVIEW_TEXT_DETECT_BYTES, 'x');
+    prefix.write('name\tvalue\nEQ-A01\t');
+    const { row, preview } = fixture(Buffer.concat([prefix, Buffer.from(tail)]));
+    row.name = 'evidence.txt';
+    const window = await preview();
+    expect(window.delimiter).toBe(delimiter);
+    expect(window.rows[0]?.cells).toEqual(delimiter === 'tab' ? ['name', 'value'] : ['name\tvalue']);
   });
 
   it('keeps row coordinates and the full read for requests without a token', async () => {

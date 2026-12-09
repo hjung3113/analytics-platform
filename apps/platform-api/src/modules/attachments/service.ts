@@ -576,7 +576,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     if (!isTextPreviewExtension(extension)) return { ok: false, code: 'preview.unsupported' };
     const file = { attachmentId: row.id, sha256: row.sha256, size: Number(row.size_bytes) };
     const delimiter = request.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[extension];
-    let start = previewResume.decode(file, { ...request, delimiter });
+    const checkpoint = previewResume.decode(file, { ...request, delimiter });
+    let start = checkpoint;
     const deadline = new AbortController();
     const timeout = new Error('preview budget exceeded');
     const timer = setTimeout(() => deadline.abort(timeout), expiresAt - performance.now());
@@ -612,7 +613,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       const read = await previewText({
         source: got.stream,
         extension,
-        window: start ? { ...request, delimiter: start.delimiter } : request,
+        sourceSize: got.size,
+        window: checkpoint ? { ...request, delimiter: checkpoint.delimiter } : request,
         ...(start ? { start } : {}),
         deadlineAt: expiresAt,
         signal,
@@ -623,7 +625,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       const resume = window.nextFrom !== null && nextOffset !== null && nextOffset > 0 && nextOffset < file.size
         ? previewResume.encode(file, {
           row: window.nextFrom, offset: nextOffset, encoding: window.encoding, delimiter: window.delimiter,
-          ...(delimiter === undefined || start?.detectedDelimiter ? { detectedDelimiter: true } : {}),
+          detectedDelimiter: checkpoint?.detectedDelimiter ?? (delimiter === undefined),
         })
         : undefined;
       return { ok: true, preview: { attachmentId: file.attachmentId, sha256: file.sha256, ...window, ...(resume ? { resume } : {}) } };

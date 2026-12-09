@@ -2,6 +2,7 @@ import { useMessages } from '@ap/kernel';
 import { cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
 import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useCtrlPrimaryPress } from '../selectionGesture';
 import { FILE_PREVIEW_MESSAGES } from './messages';
 import { selectedBounds, type RowSelection } from './rowRange';
 import { pageAt, type PreviewPage, type PreviewRow } from './usePreviewWindows';
@@ -21,6 +22,7 @@ interface FilePreviewGridProps {
   selection: RowSelection | null;
   onPick?: (row: number, options: { extend: boolean; from?: number; modifier?: boolean }) => void;
   onCopy?: () => void;
+  copyModifiers: boolean;
   rowDescriptionId?: string;
   revealRow?: number;
   hasNext: boolean;
@@ -137,9 +139,10 @@ const PreviewCell = memo(function PreviewCell({ value, ...popover }: PreviewCell
   </td>;
 });
 
-export function FilePreviewGrid({ rows, dialog, selection, onPick, onCopy, rowDescriptionId, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
+export function FilePreviewGrid({ rows, dialog, selection, onPick, onCopy, copyModifiers, rowDescriptionId, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
   const fullValueLabel = m('fullValue');
+  const ctrlPress = useCtrlPrimaryPress();
   const viewport = useRef<HTMLDivElement>(null);
   const revealed = useRef(false);
   const [focused, setFocused] = useState<{ index: number; row: PreviewRow }>();
@@ -307,7 +310,16 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, onCopy, rowDe
             setFocused({ index, row: entry });
           }}
           onBlur={() => setFocused(undefined)}
+          onMouseDown={copyModifiers ? ctrlPress.down : undefined}
+          onContextMenu={copyModifiers ? event => {
+            if (!ctrlPress.menu(event)) return;
+            event.preventDefault();
+            event.currentTarget.focus();
+            setMove(null);
+            onPick(row, { extend: event.shiftKey, modifier: true });
+          } : undefined}
           onClick={event => {
+            if (copyModifiers && ctrlPress.tail()) return;
             setMove(null);
             onPick(row, { extend: event.shiftKey, modifier: event.ctrlKey || event.metaKey });
           }}

@@ -38,7 +38,7 @@ export function mockFilePreview(request: FilePreviewRequest, file: { fileName: s
   if (!extension) throw new MockRequestError('preview.unsupported');
   const { from, limit } = request;
   const end = Math.min(SAMPLE_ROWS + 1, from + limit);
-  const rows = sampleRows.slice(from - 1, end).map(({ row, cells }) => ({ row, cells: [...cells] }));
+  const rows = sampleRows.slice(from - 1, end - 1).map(({ row, cells }) => ({ row, cells: [...cells] }));
   const base = {
     attachmentId: request.attachmentId.toLowerCase(), sha256: file.sha256, encodingReplaced: false,
     rows, nextFrom: end <= SAMPLE_ROWS ? end : null, truncated: { columns: false, cells: false },
