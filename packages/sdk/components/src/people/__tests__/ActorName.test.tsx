@@ -46,6 +46,14 @@ it('reads the looked-up name, «나» for the viewer and a short id for anyone e
   expect(lookupPeople).toHaveBeenCalledTimes(1);
 });
 
+it('shows a name the read already carries and asks nothing for it; an empty one falls back to the Kernel rule', async () => {
+  const lookupPeople = mount(<PeopleNamesScope><ActorName id={UNNAMED} name="서버 이름" /> <ActorName id={KNOWN} name="" /></PeopleNamesScope>);
+  await flush();
+  expect(screen.getByText('서버 이름')).toHaveAttribute('title', UNNAMED);
+  expect(screen.getByText('김개발')).toBeInTheDocument();
+  expect(lookupPeople.mock.calls.flatMap(([ids]) => ids)).toEqual([KNOWN]);
+});
+
 it.each([null, undefined, ''])('reads «—» without a person (%s)', id => {
   const lookupPeople = mount(<ActorName id={id} />);
   expect(screen.getByText('—')).toBeInTheDocument();

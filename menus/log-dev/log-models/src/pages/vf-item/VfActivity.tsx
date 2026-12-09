@@ -1,5 +1,5 @@
-import { ActivityStream, type ActivityStreamEntry } from '@ap/components';
-import { useActorLabels, useI18n } from '@ap/kernel';
+import { ActivityStream, ActorName, type ActivityStreamEntry } from '@ap/components';
+import { useI18n } from '@ap/kernel';
 import { History } from 'lucide-react';
 import { vfText } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { VfDetail } from '../../endpoints';
@@ -17,10 +17,9 @@ const noop = () => undefined;
  */
 export function VfActivity({ item }: { item: VfDetail }) {
   const { tx } = useI18n();
-  const actorLabel = useActorLabels(item.decisions.flatMap(({ actor }) => actor.displayName ? [] : [actor.id]));
   const entries: ActivityStreamEntry[] = [...item.decisions].sort((a, b) => a.version - b.version).map(entry => ({
     id: entry.decisionId, at: entry.recordedAt, icon: <History aria-hidden />,
-    title: tx(vfText.choice[entry.choice]), actor: entry.actor.displayName || actorLabel(entry.actor.id),
+    title: tx(vfText.choice[entry.choice]), actor: <ActorName id={entry.actor.id} name={entry.actor.displayName} tabStop={false} />,
     content: entry.reason ? <p className="user-text">{entry.reason}</p> : null,
   }));
   return <div className="grid gap-2">

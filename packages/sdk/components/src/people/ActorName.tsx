@@ -9,6 +9,8 @@ const NO_PERSON = '—';
 export interface ActorNameProps {
   /** The person's user id. `null`, `undefined` or an empty string reads «—». */
   id: string | null | undefined;
+  /** A display name the read already carries: shown as is, and nothing is looked up for it. Empty or absent → the Kernel rule. */
+  name?: string | null;
   /**
    * `false` for a name that repeats down a list or sits inside a control: plain text with the id on pointer hover (`title`)
    * only. Keyboard users then reach the id through the control (`ActorIdTip`) or the list's one `ActorIdsButton`.
@@ -30,12 +32,12 @@ function IdDescription({ id, describes }: { id: string; describes: string }) {
  * pointer hover shows the native `title`, keyboard focus opens the same text as a tooltip, and a hidden element holding the id
  * is the name's description (`aria-describedby`).
  */
-export function ActorName({ id, tabStop = true, className }: ActorNameProps): ReactNode {
-  const label = useActorLabels(id ? [id] : []);
+export function ActorName({ id, name: carried, tabStop = true, className }: ActorNameProps): ReactNode {
+  const label = useActorLabels(id && !carried ? [id] : []);
   const describes = useId();
   // Plain text, so it reads as part of the line around it, as a hand-written «—» did.
   if (!id) return NO_PERSON;
-  const name = label(id);
+  const name = carried || label(id);
   if (!tabStop) return <span className={className} title={id}>{name}</span>;
   return <>
     <FocusTooltip label={id} describedBy={describes}>

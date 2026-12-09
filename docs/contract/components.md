@@ -411,7 +411,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 ### ActorName (#3763)
 
-`@ap/components`의 `ActorName`은 사람 id 하나를 이름으로 보인다. 문구는 Kernel `useActorLabels` 규칙 하나다(이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>», [Kernel §4](kernel.md#4-platform-kernel-responsibilities)). `usePeopleNames`를 거치므로 `PeopleNamesScope` 안에서는 화면의 조회 하나에 합쳐진다. 행마다 쓰는 목록은 화면을 범위로 감싼다. `id`가 `null`·`undefined`·빈 문자열이면 «—»를 주변 줄의 글자로 보이고 아무것도 묻지 않는다. 메뉴는 `<span title={id}>{label(id)}</span>`를 직접 만들지 않는다.
+`@ap/components`의 `ActorName`은 사람 id 하나를 이름으로 보인다. 문구는 Kernel `useActorLabels` 규칙 하나다(이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>», [Kernel §4](kernel.md#4-platform-kernel-responsibilities)). `usePeopleNames`를 거치므로 `PeopleNamesScope` 안에서는 화면의 조회 하나에 합쳐진다. 행마다 쓰는 목록은 화면을 범위로 감싼다. `id`가 `null`·`undefined`·빈 문자열이면 «—»를 주변 줄의 글자로 보이고 아무것도 묻지 않는다. 읽기가 이미 표시 이름을 싣고 오면 선택 `name`으로 넘긴다: 그 이름을 그대로 보이고 그 id는 묻지 않으며, 빈 이름이면 Kernel 규칙으로 돌아간다. 메뉴는 `<span title={id}>{label(id)}</span>`를 직접 만들지 않는다.
 
 전체 id는 모든 사용자에게 닿고 화면의 보이는 글자가 되지 않는다. 포인터는 지금처럼 native `title`로 본다.
 
