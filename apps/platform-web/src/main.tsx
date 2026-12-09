@@ -16,6 +16,9 @@ import { lentTrendPanel } from '@ap/menu-hw-time/lent-panels';
 import { improvementAnalysisActions } from '@ap/menu-improvement-items/analysis-actions';
 import { improvementHomeTodoSlot } from '@ap/menu-improvement-items/home-todo-slot';
 import { RoundSourceView } from '@ap/menu-log-analysis/view';
+import { setVfItemView as setDefectsVfItemView } from '@ap/menu-log-cross/vf-item-slot';
+import { setVfItemView as setMyQueueVfItemView } from '@ap/menu-log-my-work/vf-item-slot';
+import { VfItemView } from '@ap/menu-log-models/vf-item-view';
 import { setModelTopView } from '@ap/menu-log-knowledge/model-topview-slot';
 import { setRoundSourceView } from '@ap/menu-log-models/round-source-slot';
 import { ModelTopView } from '@ap/menu-topview/model-topview';
@@ -58,6 +61,8 @@ void startAppHost({
     setFeatureApi(assembly.featureApi ?? null);
     // The Round detail's «원본/시퀀스» tab: the app joins the two log menus here, they never import each other (#1475).
     setRoundSourceView(RoundSourceView);
+    setDefectsVfItemView(VfItemView);
+    setMyQueueVfItemView(VfItemView);
     // The model profile's Top View: EV's read-only body joins the Hub's slot here, the menu never imports the viewer (#1656).
     setModelTopView(ModelTopView);
   },

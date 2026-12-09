@@ -1,6 +1,6 @@
 import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
-import { useI18n, usePlatform } from '@ap/kernel';
-import { Button, Callout, FieldList, FieldRow } from '@ap/ui';
+import { useActorLabels, useI18n, usePlatform } from '@ap/kernel';
+import { Button, Callout, DetailPanelHeaderActions, FieldList, FieldRow } from '@ap/ui';
 import { CircleAlert } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -13,7 +13,12 @@ import { VfActivity } from './VfActivity';
 import { VfConflictOnly, VfDecide } from './VfDecide';
 import { VfIssueLink, showsIssueRow, useVfIssueOffer, type VfIssueRights } from './VfIssueLink';
 
-type Props = VfItemDetailParts & { api: LifecycleApi; issueRights: VfIssueRights };
+type Props = Omit<VfItemDetailParts, 'roundSeq'> & {
+  api: LifecycleApi;
+  issueRights: VfIssueRights;
+  roundSeq?: number;
+  fullPageHref?: string | undefined;
+};
 
 type DetailRead = { reads: number; query: ReadState<VfReview>; blocked: VfBlock | null };
 const DETAIL_LOADING: ReadState<VfReview> = { status: 'loading', data: null, retry: () => undefined };
@@ -85,6 +90,8 @@ const own = <T,>(table: Readonly<Record<string, T>>, key: string | undefined): T
 /** The properties: kind, decidability, current (or kept previous) decision, apply state, Round · attempt, 사람 등록 항목. */
 function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDetail; roundSeq: number; attemptNo: number | undefined; issueLink: ReactNode }) {
   const { tx } = useI18n();
+  const actor = (item.currentDecision ?? item.previousDecision)?.actor;
+  const actorLabel = useActorLabels(actor && !actor.displayName ? [actor.id] : []);
   const reviewState = own(vfItemText.reviewState, item.reviewState);
   const applyState = own(vfItemText.applyStates, item.applyState);
   return <section className="grid gap-2">
@@ -93,8 +100,10 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
       <FieldRow layout="property" label={tx(vfText.kind)}>{tx(vfText.kindLabel[item.itemKind])}</FieldRow>
       <FieldRow layout="property" label={tx(vfItemText.decidability)}>{reviewState ? tx(reviewState) : '—'}</FieldRow>
       <FieldRow layout="property" label={tx(item.previousDecision ? vfText.previousDecision : vfText.decision)}>
-        {/* One value per property (owner rule): who, when and why are the activity's decision entry. */}
-        <VfDecisionBadges item={item} />
+        <div className="flex flex-wrap items-center gap-1">
+          <VfDecisionBadges item={item} />
+          {actor ? <span>{actor.displayName || actorLabel(actor.id)}</span> : null}
+        </div>
       </FieldRow>
       <FieldRow layout="property" label={tx(vfItemText.applyState)}>{applyState ? tx(applyState) : '—'}</FieldRow>
       <FieldRow layout="property" label={tx(vfItemText.roundAttempt)}>{tx(vfText.drawerSubtitle(roundSeq, attemptNo))}</FieldRow>
@@ -110,9 +119,9 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
  * read retry inside it. An unconfirmed write or after-save receipt keeps it open above the detail, also while the detail
  * loads, fails or lost its item. Decide, conflict, unconfirmed retry, hold and missing keep README §14 behaviour.
  */
-export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose }: Props) {
+export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose, fullPageHref }: Props) {
   const { tx } = useI18n();
-  const { route } = usePlatform();
+  const { route, toast } = usePlatform();
   const { reads, deleteDraft, observeRead } = writes;
   const [read, setRead] = useState<DetailRead | null>(null);
   const [kept, setKept] = useState(false);
@@ -168,7 +177,7 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
           unconfirmed={unconfirmed} onChangeDraft={next => writes.setDraft(itemId, next)} onDismissDraft={() => writes.deleteDraft(itemId)}
           onSubmit={(choice, reason, options) => writes.submit(itemId, choice, reason, options)} onRetryWrite={() => writes.retry(itemId)} />
       </div>,
-      properties: <VfItemProperties item={selected} roundSeq={roundSeq} attemptNo={attemptNo}
+      properties: <VfItemProperties item={selected} roundSeq={roundSeq ?? selected.roundSeq} attemptNo={attemptNo}
         issueLink={<VfIssueLink item={selected} rights={issueRights} offer={issueOffer} label={own(issueLabels, selected.validationIssueId ?? undefined)}
           onOpenIssue={onOpenIssue} />} />,
       activity: <VfActivity item={selected} />,
@@ -191,5 +200,9 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
 
   return <>{reader}<DetailDrawer identity={itemId} title={<span className="break-all font-mono">{itemId}</span>} titleLines={2}
     subtitle={tx(vfText.item)} onClose={onClose} returnFocusRef={returnFocusRef}
-    copyPage={route?.menu.id === 'log-model-round' ? {} : null} tabs={[{ id: 'detail', label: tx(vfText.drawerTitle), regions }]} /></>;
+    copyPage={route?.menu.id === 'log-model-round' ? {} : null}
+    {...(fullPageHref ? { fullPageHref, headerActions: <DetailPanelHeaderActions copyUrl={fullPageHref}
+      messages={{ copy: tx(vfItemText.copyLink), success: tx(vfItemText.linkCopied), error: tx(vfItemText.copyFailed) }}
+      notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }} /> } : {})}
+    tabs={[{ id: 'detail', label: tx(vfText.drawerTitle), regions }]} /></>;
 }
