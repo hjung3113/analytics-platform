@@ -328,6 +328,13 @@
   overflow-wrap: anywhere;
 }
 
+/* Engine DOM: writing breaks Korean between words, as reading does (UI-02). Unlayered like the rule above, on the editable root
+ * (ProseMirror always sets `contenteditable`, also read-only). Tiptap's `white-space: break-spaces` stays, so typed line
+ * breaks and trailing spaces, the caret and the selection are untouched. */
+.rich-editor .ProseMirror[contenteditable] {
+  word-break: keep-all;
+}
+
 /* Editor-only gutter: the stacked 28px handle controls remain inside clipping scroll hosts.
  * Read-view rendering and surfaces without block controls keep their existing inset. */
 .rich-editor [data-rich-gutter] .ProseMirror {
