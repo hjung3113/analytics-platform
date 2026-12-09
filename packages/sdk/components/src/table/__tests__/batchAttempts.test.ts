@@ -76,6 +76,15 @@ describe('applyOutcome', () => {
   });
 
   it.each([
+    { previous: undefined, expected: { ...failed, message: 'Limited' } },
+    { previous: unknown, expected: { ...unknown, message: 'Limited' } },
+  ])('settles a rate limit with an invalid delay as $expected.state', ({ previous, expected }) => {
+    const attempt = { ...waiting, request: confirm, previous };
+    const outcome = applyOutcome(attempt, { kind: 'retry-after', seconds: Number.NaN, message: 'Limited' });
+    expect(outcome).toEqual({ attempt: expected });
+  });
+
+  it.each([
     { kind: 'active', request: { ...waiting, request: active }, expectedRequest: active },
     { kind: 'confirm', request: { ...waiting, request: confirm, previous: unknown }, expectedRequest: confirm },
   ])('keeps the $kind request in the queue after a rate limit', ({ request, expectedRequest }) => {

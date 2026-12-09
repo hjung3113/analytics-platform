@@ -243,12 +243,15 @@ it('removes a 429-only row from both the waiting display and the resend even if 
 function attemptHarness() {
   const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
   const canSend = vi.fn(() => null);
-  const send = vi.fn<BatchAction<Row, Request>['send']>();
+  const send = vi.fn<(request: Request, ctx: { signal: AbortSignal; resend: boolean }) => Promise<BatchRowOutcome>>();
+  const sendRequest: BatchAction<Row, Request>['send'] = (request, { signal, attempt }) =>
+    send(request, { signal, resend: attempt !== 'first' });
+  const callbacks = { canSend, prepare, send: sendRequest };
   const bar = (listed: typeof rows) => <BatchActionBar rows={listed} selectedIds={['0']}
     getRowId={row => row.id} getRowLabel={row => row.name}
-    actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', canSend, prepare, send }]}
+    actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...callbacks }]}
     onRowsSucceeded={vi.fn()} />;
-  return { prepare, canSend, send, bar };
+  return { prepare, canSend, send, bar, callbacks };
 }
 
 it('prepares once across a rate limit, lost response and explicit retry', async () => {
@@ -314,7 +317,7 @@ it('resends an unknown request after its row leaves the list without checking ca
 });
 
 it.each(['clearing selection', 'running a different action'] as const)('confirms the original request after %s', async interruption => {
-  const { prepare, canSend, send } = attemptHarness();
+  const { prepare, send, callbacks } = attemptHarness();
   send.mockResolvedValueOnce({ kind: 'unknown', message: 'Lost response' }).mockResolvedValueOnce(ok);
   const reviewSend = vi.fn<BatchAction<Row, Request>['send']>().mockResolvedValue(ok);
   function Harness() {
@@ -323,7 +326,7 @@ it.each(['clearing selection', 'running a different action'] as const)('confirms
       <button type="button" onClick={() => setIds(['0'])}>Select Hyun</button>
       <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
         actions={[
-          { id: 'revoke', label: 'Revoke', reason: 'required', canSend, prepare, send },
+          { id: 'revoke', label: 'Revoke', reason: 'required', ...callbacks },
           { id: 'review', label: 'Review', reason: 'forbidden', ...actionCallbacks(async () => ok), send: reviewSend },
         ]}
         onRowsSucceeded={vi.fn()} onClear={() => setIds([])} />
@@ -354,7 +357,7 @@ it.each(['clearing selection', 'running a different action'] as const)('confirms
 });
 
 it('reports only the new run and keeps an earlier unselected request available for confirmation', async () => {
-  const { prepare, canSend, send } = attemptHarness();
+  const { prepare, send, callbacks } = attemptHarness();
   send.mockResolvedValueOnce({ kind: 'unknown', message: 'Lost response' }).mockResolvedValue(ok);
   function Harness() {
     const [ids, setIds] = useState(['0']);
@@ -362,7 +365,7 @@ it('reports only the new run and keeps an earlier unselected request available f
       <button type="button" onClick={() => setIds(['0'])}>Select Hyun</button>
       <button type="button" onClick={() => setIds(['1'])}>Select Mina</button>
       <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
-        actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', canSend, prepare, send }]}
+        actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...callbacks }]}
         onRowsSucceeded={succeeded => setIds(current => current.filter(id => !succeeded.includes(id)))}
         onClear={() => setIds([])} />
     </>;

@@ -150,7 +150,6 @@ type BatchRevokeRequest = {
   reason: string | undefined;
   idempotencyKey: string;
   boundary: object;
-  delivery: 'unapplied' | 'unknown';
 };
 
 export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, reasonMaxLength: number) {
@@ -167,13 +166,13 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
   }
 
   function prepare(id: string, reason: string | undefined): BatchRevokeRequest {
-    return { id, reason, idempotencyKey: mintIdempotencyKey(), boundary: adminDataBoundary(client), delivery: 'unapplied' };
+    return { id, reason, idempotencyKey: mintIdempotencyKey(), boundary: adminDataBoundary(client) };
   }
 
-  async function send(request: BatchRevokeRequest, { signal }: { signal: AbortSignal; resend: boolean }) {
+  async function send(request: BatchRevokeRequest, { signal, confirmingUnknown }: { signal: AbortSignal; confirmingUnknown: boolean }) {
     const { id, reason, idempotencyKey, boundary } = request;
     const canWrite = () => !signal.aborted && canAcceptAdminWrite(client, boundary);
-    const blocked = (message: string) => request.delivery === 'unknown'
+    const blocked = (message: string) => confirmingUnknown
       ? { kind: 'unknown', message } as const
       : { kind: 'refused', message } as const;
     if (!reason || reason.length > reasonMaxLength) return blocked(copy.reasonInvalid);
@@ -185,7 +184,7 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
         beforeSend: () => {
           // A paused mutation can resume after its grant or admin approval has changed.
           if (!canWrite()) throw new RevokeSendRefused(copy.denied);
-          const refusal = request.delivery === 'unknown' ? null : canSend(id);
+          const refusal = confirmingUnknown ? null : canSend(id);
           if (refusal !== null) throw new RevokeSendRefused(refusal);
           sent = true;
         },
@@ -197,14 +196,12 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
       }
       const message = mapUnknownError(error).message;
       if (!sent) return blocked(message);
-      // A 429 preserves what was known about the earlier sends of this same request.
       if (isRateLimited(error)) {
         if (!canWrite()) return blocked(copy.denied);
         return { kind: 'retry-after', seconds: rateLimitWaitSeconds(error), message } as const;
       }
       // A disconnected response, invalid success body or gateway failure can follow a committed revoke.
       if (!canWrite() || !(error instanceof ApiError) || error.status < 400 || error.status >= 500) {
-        request.delivery = 'unknown';
         return { kind: 'unknown', message } as const;
       }
       return { kind: 'refused', message } as const;

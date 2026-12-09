@@ -1,4 +1,4 @@
-import type { BatchRowOutcome } from './BatchActionBar';
+import type { BatchRowOutcome, BatchSendAttempt } from './BatchActionBar';
 
 type AttemptRow = {
   rowId: string;
@@ -102,8 +102,12 @@ export function settleRefusal<Request>({ rowId, label, reason }: WaitingAttempt<
 export function applyOutcome<Request>(attempt: PreparedAttempt<Request>, outcome: BatchRowOutcome):
   { attempt: SettledAttempt<Request> } | { attempt: PreparedAttempt<Request>; seconds: number } {
   const { rowId, label, reason, request } = attempt;
-  if (outcome.kind === 'retry-after' && Number.isFinite(outcome.seconds)) {
-    return { attempt, seconds: Math.max(1, Math.ceil(outcome.seconds)) };
+  if (outcome.kind === 'retry-after') {
+    if (Number.isFinite(outcome.seconds)) return { attempt, seconds: Math.max(1, Math.ceil(outcome.seconds)) };
+    // An invalid delay cannot schedule a timer. Only an earlier unknown send needs confirmation.
+    if (attempt.previous?.state !== 'sent-unknown') {
+      return { attempt: settleRefusal(attempt, { kind: 'refused', message: outcome.message }) };
+    }
   }
   switch (outcome.kind) {
     case 'done':
@@ -111,22 +115,27 @@ export function applyOutcome<Request>(attempt: PreparedAttempt<Request>, outcome
     case 'gone':
     case 'refused':
       return { attempt: settleRefusal(attempt, outcome) };
-    // An invalid delay cannot schedule a timer. Keep the request for confirmation.
     case 'retry-after':
     case 'unknown':
       return { attempt: { rowId, label, reason, state: 'sent-unknown', message: outcome.message, request } };
   }
 }
 
-type WaitingRow =
+type WaitingRow<Request> =
   | { kind: 'deselected' }
   | { kind: 'gone' }
-  | { kind: 'send'; label: string };
+  | { kind: 'send'; label: string; attempt: 'first' }
+  | { kind: 'send'; label: string; attempt: Exclude<BatchSendAttempt, 'first'>; request: Request };
 
-export function waitingRow<Request>(attempt: WaitingAttempt<Request>, selection: Selection): WaitingRow {
+export function waitingRow<Request>(attempt: WaitingAttempt<Request>, selection: Selection): WaitingRow<Request> {
+  if (attempt.previous?.state === 'sent-unknown') {
+    return { kind: 'send', label: attempt.label, attempt: 'after-unknown', request: attempt.previous.request };
+  }
   if (!selection.has(attempt.rowId)) return { kind: 'deselected' };
-  const label = attempt.previous?.state === 'sent-unknown' ? attempt.label : selection.get(attempt.rowId);
-  return label === undefined ? { kind: 'gone' } : { kind: 'send', label };
+  const label = selection.get(attempt.rowId);
+  if (label === undefined) return { kind: 'gone' };
+  if ('request' in attempt) return { kind: 'send', label, attempt: 'after-unapplied', request: attempt.request };
+  return { kind: 'send', label, attempt: 'first' };
 }
 
 export function waitingRows<Request>(records: AttemptRecords<Request>, selection: Selection): { rowId: string; label: string }[] {

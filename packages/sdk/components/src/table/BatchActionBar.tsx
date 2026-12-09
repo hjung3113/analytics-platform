@@ -32,18 +32,31 @@ export type BatchRowOutcome =
   | { kind: 'unknown'; message: string }
   | { kind: 'retry-after'; seconds: number; message: string };
 
+export type BatchSendAttempt =
+  /** First send of the prepared request. */
+  | 'first'
+  /** Resend after all earlier sends of this request were unapplied. */
+  | 'after-unapplied'
+  /** Confirm an earlier unknown result by replaying with the same key. */
+  | 'after-unknown';
+
 export type BatchAction<Row, Request> = {
   id: string;
   label: string | ((count: number) => string);
   tone?: 'danger';
   reason: StatusChangeTarget['reason'];
   reasonMaxLength?: number;
-  /** Before a first send, return a refusal message, 'gone', or null to proceed. */
+  /** Before each send except an unknown-result confirmation, return a refusal message, 'gone', or null to proceed. */
   canSend(row: Row): null | string | 'gone';
   /** Capture the approved reason, request identity and permission boundary once per attempt. */
   prepare(row: Row, reason: string | undefined): Request;
-  /** Resends reuse the prepared request. Check its permission boundary before sending. */
-  send(request: Request, ctx: { signal: AbortSignal; resend: boolean }): Promise<BatchRowOutcome>;
+  /**
+   * Check the prepared request's permission boundary before sending. A resend reuses the prepared request.
+   * `retry-after` means this send was not applied.
+   * Cancellation or deselection may discard an unapplied request and let a later run prepare anew.
+   * Keep an unknown request until confirmed. A run's result counts only the rows that run planned.
+   */
+  send(request: Request, ctx: { signal: AbortSignal; attempt: BatchSendAttempt }): Promise<BatchRowOutcome>;
 };
 
 export type BatchActionBarProps<Row, Request> = {

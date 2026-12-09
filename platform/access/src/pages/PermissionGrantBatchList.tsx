@@ -35,7 +35,8 @@ function GrantBatch({ copy, rows, canSend, prepare, send, onSuccess, onLeaveDuri
     getRowId={getRowId} getRowLabel={getRowLabel}
     actions={[{
       id: 'revoke', label: copy.action, tone: 'danger', reason: 'required', reasonMaxLength,
-      canSend: row => canSend(row.id), prepare: (row, reason) => prepare(row.id, reason), send,
+      canSend: row => canSend(row.id), prepare: (row, reason) => prepare(row.id, reason),
+      send: (request, { signal, attempt }) => send(request, { signal, confirmingUnknown: attempt === 'after-unknown' }),
     }]}
     onClear={() => {
       anchor.current = null;

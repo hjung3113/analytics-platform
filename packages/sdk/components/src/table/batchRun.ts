@@ -49,12 +49,13 @@ export async function runBatch<Row, Request>({
         records.set(id, settleRefusal(attempt, queued));
         break;
       }
-      let resend = true;
-      if (!('request' in attempt)) {
-        resend = false;
-        const row = byId.get(id);
-        attempt = { ...attempt, label: queued.label };
-        try {
+      attempt = { ...attempt, label: queued.label };
+      let request: Request;
+      try {
+        if (queued.attempt === 'after-unknown') {
+          request = queued.request;
+        } else {
+          const row = byId.get(id);
           const refusal = row === undefined ? 'gone' : action.canSend(row);
           if (row === undefined || refusal === 'gone') {
             records.set(id, settleRefusal(attempt, { kind: 'gone' }));
@@ -64,22 +65,22 @@ export async function runBatch<Row, Request>({
             records.set(id, settleRefusal(attempt, { kind: 'refused', message: refusal }));
             break;
           }
-          attempt = { ...attempt, request: action.prepare(row, attempt.reason) };
-        } catch {
-          records.set(id, settleRefusal(attempt, { kind: 'refused', message: unexpected }));
-          break;
+          request = queued.attempt === 'first' ? action.prepare(row, attempt.reason) : queued.request;
         }
+      } catch {
+        records.set(id, settleRefusal(attempt, { kind: 'refused', message: unexpected }));
+        break;
       }
 
       let result: BatchRowOutcome;
       try {
-        result = await action.send(attempt.request, { signal, resend });
+        result = await action.send(request, { signal, attempt: queued.attempt });
       } catch {
         // A rejected send can follow a committed write. Keep the request for confirmation.
         result = { kind: 'unknown', message: unexpected };
       }
       if (signal.aborted) return;
-      const outcome = applyOutcome(attempt, result);
+      const outcome = applyOutcome({ ...attempt, request }, result);
       records.set(id, outcome.attempt);
       if (!('seconds' in outcome)) {
         if (outcome.attempt.state === 'settled-ok') onRowsSucceeded([id]);

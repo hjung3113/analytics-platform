@@ -340,6 +340,8 @@ it.each(['removed', 'expired'] as const)('skips a revoke when its first response
     start(0, 1);
     await act(() => vi.advanceTimersByTimeAsync(500));
     expect(list.getByText('남은 행 2개')).toBeTruthy();
+    const cache = featureQueryClient.getMutationCache();
+    const previousMutations = new Set(cache.getAll());
     if (unavailable === 'removed') {
       remaining.delete(limited);
       await act(() => featureQueryClient.refetchQueries({ queryKey: ['permission-grants', 'admin'] }));
@@ -350,6 +352,7 @@ it.each(['removed', 'expired'] as const)('skips a revoke when its first response
     const waiting = list.getAllByRole('listitem').map(item => item.textContent);
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(writes.map(write => write.id)).toEqual([limited, next]);
+    expect(cache.getAll().filter(mutation => !previousMutations.has(mutation))).toHaveLength(1);
     if (unavailable === 'removed') {
       expect(waiting).toEqual([expect.stringMatching(/VOC 분류.*대기 중/)]);
       expect(list.getByText('1개 완료 · 0개 실패')).toBeTruthy();
