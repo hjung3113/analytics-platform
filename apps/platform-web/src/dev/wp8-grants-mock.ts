@@ -1,6 +1,7 @@
 import type { Plugin } from 'vite';
+import { WP8_GRANTS_MOCK_PATH } from './wp8-grants-mock-path';
 
-export const WP8_GRANTS_MOCK_PATH = '/_mock/wp8-grants';
+export { WP8_GRANTS_MOCK_PATH };
 
 const names = ['김지민', '이서윤', '박현우', '최유진'];
 const capabilities = ['voc.read', 'voc.triage', 'finding.manage', 'workspace.read'];

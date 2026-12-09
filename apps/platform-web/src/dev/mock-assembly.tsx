@@ -1,4 +1,4 @@
-import { WP8_GRANTS_MOCK_PATH } from './wp8-grants-mock';
+import { WP8_GRANTS_MOCK_PATH } from './wp8-grants-mock-path';
 import { EQUIPMENT_AXES } from '../equipmentAxes';
 // <gen:menu-mock-imports>
 import { analyticsMock } from '@ap/menu-analytics/mock';
