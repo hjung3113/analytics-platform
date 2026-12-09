@@ -44,20 +44,10 @@ describe('importPaste', () => {
     expect(all('model').length + all('vendor').length + all('process').length).toBe(before);
   });
   it('reads a comma sheet with aliases', () => expect(pasted('제조사,모델\nAlpha Semicap,Alpha 100')).toMatchObject({ rowCount: 1 }));
-  it('retains the original header mapping for a model sheet with extra columns', () => {
-    const { jobId } = pasted('Notes,MODEL_CODE,모델,Vendor_Code,제조사\nMemo,M1,Model,MK1,Maker');
-    expect(detail({ jobId, page: 0, pageSize: 50 })).toMatchObject({
-      job: { mapping: { model_code: 'MODEL_CODE', model_name: '모델', vendor_code: 'Vendor_Code', vendor_name: '제조사' } },
-      rows: [{ raw: { Notes: 'Memo', MODEL_CODE: 'M1', 모델: 'Model', Vendor_Code: 'MK1', 제조사: 'Maker' } }],
-    });
-  });
   it.each([
     ['missing 모델명', '설비사명\t공정명\nA\tB', ['text:missing_header', 'text.headers.모델명:missing_header']],
     ['both missing', '공정명\nA', ['text:missing_header', 'text.headers.설비사명:missing_header', 'text.headers.모델명:missing_header']],
     ['duplicate alias', '설비사명\t제조사\t모델명\nA\tB\tC', ['text:duplicate_header', 'text.headers.설비사명:duplicate_header', 'text.headers.제조사:duplicate_header']],
-    ['repeated template', '제조사,모델\nA,B\nvendor_name,model_name', ['text:repeated_header']],
-    ['reordered repeated template with a custom column', '제조사,Notes,모델\nA,Memo,B\nMODEL_NAME,VENDOR_NAME,Notes', ['text:repeated_header']],
-    ['header only', '제조사,모델', ['text:empty']],
     ['empty', '  \n', ['text:empty']],
     ['ragged rows', '설비사명\t모델명\nA', ['text:unreadable']],
     ['too many rows', `설비사명,모델명\n${Array.from({ length: 1001 }, (_, i) => `A,M${i}`).join('\n')}`, ['text:too_many_rows']],

@@ -189,33 +189,6 @@ describe.skipIf(!runIntegration)('catalog import by menu actions: paste and appl
   });
 
   describe('importPaste', () => {
-    it.each([
-      ['Korean', '제조사,공정,모델\nMaker,Etch,Model\n설비사명,공정명,모델명'],
-      ['English with a code column', '제조사,공정,모델,model_code\nMaker,Etch,Model,M1\nvendor_name,process_names,model_name,'],
-      ['reordered aliases with a custom column', '제조사,Notes,모델\nMaker,Memo,Model\nVENDOR_NAME,MODEL_NAME,Notes'],
-    ])('stages no jobs or rows for a repeated %s header through either intake', async (_label, text) => {
-      const admin = await person('admin');
-      const pasted = await act(admin, 'importPaste', { text, sourceName: 'headers.csv' });
-      expect(pasted).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['text'], code: 'repeated_header' }] });
-      const boundary = `----pst${randomUUID().replaceAll('-', '')}`;
-      const uploaded = await app.inject({
-        method: 'POST',
-        url: '/api/v1/log-knowledge/imports',
-        headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, ...cookieHeader(admin.cookie), 'x-csrf-token': admin.csrf, 'idempotency-key': randomUUID() },
-        payload: Buffer.from(
-          `--${boundary}\r\nContent-Disposition: form-data; name="entityType"\r\n\r\nmodel\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="headers.csv"\r\nContent-Type: text/csv\r\n\r\n${text}\r\n--${boundary}--\r\n`,
-        ),
-      });
-      expect(uploaded.statusCode, uploaded.body).toBe(400);
-      expect(uploaded.json()).toMatchObject({ code: 'repeated_header' });
-      const staged = await sql(`
-        select job.id, staged.row_no from knowledge.catalog_import_job job
-        left join knowledge.catalog_import_row staged on staged.job_id = job.id
-        where job.created_by = $1
-      `, [admin.id]);
-      expect(staged.rows).toEqual([]);
-    });
-
     it('stages a pasted TSV like a CSV upload: default name, size, sha, mapped, rows kept', async () => {
       const admin = await person('admin');
       const text = sheet(3);

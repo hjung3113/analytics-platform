@@ -103,17 +103,6 @@ describe('importPaste: header refusals as field errors', () => {
   });
 
   it.each([
-    ['Korean', '설비사명,공정명,모델명'],
-    ['English', 'vendor_name,process_names,model_name'],
-    ['names in a file with a code column', '설비사명,공정명,모델명,'],
-  ])('refuses a repeated %s header before staging an alias-led import', async (_kind, repeated) => {
-    const text = repeated.endsWith(',')
-      ? `제조사,공정,모델,model_code\nMaker,Etch,Model,M1\n${repeated}`
-      : `제조사,공정,모델\nMaker,Etch,Model\n${repeated}`;
-    expect(await run(text)).toEqual([{ path: ['text'], code: 'repeated_header' }]);
-  });
-
-  it.each([
     ['', 'empty'],
     ['설비사명,,모델명\nA,B,C\n', 'invalid_headers'],
     ['설비사명,모델명\nA\n', 'unreadable'],

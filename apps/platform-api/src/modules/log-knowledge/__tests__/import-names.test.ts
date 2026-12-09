@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { validateCatalogInput } from '../domain/catalog-input.js';
 import { CODE_MAX } from '../domain/code-key.js';
 import { type HeaderFailure, parseImportFile } from '../domain/import-file.js';
-import { modelHeaderFailure, modelImportOptions, recognizeModelHeaders } from '../domain/import-headers.js';
+import { modelHeaderFailure, recognizeModelHeaders } from '../domain/import-headers.js';
 import { validateMapping } from '../domain/import-mapping.js';
 import {
   type CatalogRef,
@@ -76,13 +76,6 @@ describe('model upload: header failures are file-level and name the headers', ()
     const bytes = new Uint8Array(await wb.xlsx.writeBuffer());
     const failure: Extract<Awaited<ReturnType<typeof parseImportFile>>, { ok: false }> = { ok: false, code: 'duplicate_header', status: 400, detail: ['설비사명', '설비사명'] };
     expect(await parseImportFile(bytes, 'm.xlsx', opts)).toEqual(failure satisfies { detail?: HeaderFailure['headers'] });
-  });
-  it('refuses an xlsx with repeated template headers below an alias header', async () => {
-    const wb = new ExcelJS.Workbook();
-    const sheet = wb.addWorksheet('models');
-    sheet.addRows([['제조사', '공정', '모델'], ['Maker', 'Etch', 'Model'], ['vendor_name', 'process_names', 'model_name']]);
-    const bytes = new Uint8Array(await wb.xlsx.writeBuffer());
-    expect(await parseImportFile(bytes, 'm.xlsx', modelImportOptions)).toEqual({ ok: false, code: 'repeated_header', status: 400 });
   });
 });
 

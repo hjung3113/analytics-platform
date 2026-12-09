@@ -175,11 +175,9 @@ it('shows the model import wizard in English', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
   await screen.findByRole('heading', { name: 'Import models' }, slow);
   expectNoHangul();
-  const grid = await screen.findByRole('table', { name: 'List to paste' }, slow);
-  expect(within(grid).getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Maker nameRequired', 'Process name', 'Model nameRequired']);
-  const maker = within(grid).getByRole('textbox', { name: '1 · Maker name' });
-  fireEvent.paste(maker, { clipboardData: { getData: (type: string) => type === 'text/plain' ? 'vendor_name\tmodel_name\nMaker A\tModel A' : '' } });
-  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '1 · Model name' }).value).toBe('Model A');
+  const paste = await screen.findByRole('textbox', { name: 'List to paste' }, slow);
+  expect(paste.getAttribute('placeholder')).toMatch(/^vendor_name\tprocess_names\tmodel_name/);
+  fireEvent.change(paste, { target: { value: 'vendor_name\tmodel_name\nMaker A\tModel A' } });
   fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   await screen.findByRole('heading', { name: '2. Check results' }, slow);
   const width = async (name: string) => (await screen.findByRole('columnheader', { name }, slow)).style.width;
@@ -249,62 +247,42 @@ it('names only the missing import field and relabels the refusal without another
   window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
   mountWith({ registry, adapter: refused.adapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
   fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+  const paste = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'List to paste' }, slow);
   const draft = 'model_code\nMX-100';
-  const file = Object.assign(new File([], 'missing-maker.csv'), { text: async () => draft });
-  fireEvent.change(screen.getByLabelText('Select CSV file'), { target: { files: [file] } });
-  const fileName = await screen.findByText('· File missing-maker.csv', {}, slow);
-  const grid = screen.getByRole('table', { name: 'List to paste' });
-  const originalFileName = fileName.textContent?.trim().replace(/^· File /, '');
-  const originalRows = pasteTableRows(grid);
-  expect(originalFileName).toBe(file.name);
+  fireEvent.change(paste, { target: { value: draft } });
   fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   await screen.findByText('Missing required header for Maker. Use vendor_name, vendor_code, or another accepted alias.', {}, slow);
   expect(refused.menuAction).toHaveBeenCalledTimes(1);
-  expect(refused.menuAction.mock.calls[0]?.[0]).toMatchObject({ action: 'logKnowledge.importPaste', input: { text: draft, sourceName: file.name } });
+  expect(refused.menuAction.mock.calls[0]?.[0]).toMatchObject({ action: 'logKnowledge.importPaste', input: { text: draft } });
 
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
   await screen.findByText('‘설비사명’ 머리글이 없습니다. 첫 줄에 설비사명, 모델명(공정명은 선택) 머리글이 있어야 합니다.', {}, slow);
-  expect(pasteTableRows(screen.getByRole('table', { name: '붙여넣을 목록' }))).toEqual(originalRows);
-  expect(screen.getByText('· 파일 missing-maker.csv').textContent?.trim().replace(/^· 파일 /, '')).toBe(originalFileName);
+  expect(screen.getByRole('textbox', { name: '붙여넣을 목록' })).toBe(paste);
+  expect(paste.value).toBe(draft);
   expect(refused.menuAction).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('button', { name: '검사' }));
-  await waitFor(() => expect(refused.menuAction).toHaveBeenCalledTimes(2), slow);
-  expect(refused.menuAction.mock.calls[1]?.[0]).toMatchObject({ action: 'logKnowledge.importPaste', input: { text: draft, sourceName: file.name } });
 });
 
-function pasteTableRows(table: HTMLElement) {
-  return Array.from(table.querySelectorAll('tbody tr'), row =>
-    Array.from(row.querySelectorAll('td'), cell => cell.querySelector('input')?.value ?? cell.textContent));
-}
+it('copies the same import template in both languages', async () => {
+  const writeText = vi.fn(async (_text: string) => undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  vi.stubGlobal('isSecureContext', true);
+  try {
+    window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+    mountWith({ registry, adapter: importAdapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy template' }, slow));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1), slow);
+    fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+    fireEvent.click(await screen.findByRole('button', { name: '양식 복사' }, slow));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2), slow);
 
-it('preserves the file name and CSV preview cell values across a language change', async () => {
-  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
-  mountWith({ registry, adapter: refusingAdapter([]).adapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
-  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
-  const draft = 'model_name,vendor_name\nModel A,Maker A\nModel B,Maker B';
-  const file = Object.assign(new File([], 'models.csv'), { text: async () => draft });
-  fireEvent.change(screen.getByLabelText('Select CSV file'), { target: { files: [file] } });
-  const fileName = await screen.findByText('· File models.csv', {}, slow);
-  const originalFileName = fileName.textContent?.trim().replace(/^· File /, '');
-  const originalRows = pasteTableRows(screen.getByRole('table', { name: 'List to paste' }));
-  expect(originalFileName).toBe(file.name);
-  expect(originalRows).toEqual([['Maker A', 'Model A', ''], ['Maker B', 'Model B', '']]);
-
-  fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
-  expect(screen.getByText('· 파일 models.csv').textContent?.trim().replace(/^· 파일 /, '')).toBe(originalFileName);
-  expect(pasteTableRows(screen.getByRole('table', { name: '붙여넣을 목록' }))).toEqual(originalRows);
-});
-
-it('shows the same import template columns in both languages', async () => {
-  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
-  mountWith({ registry, adapter: importAdapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
-  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
-  const grid = await screen.findByRole('table', { name: 'List to paste' }, slow);
-  const headers = within(grid).getAllByRole('columnheader');
-  expect(headers.map(header => header.textContent)).toEqual(['Maker nameRequired', 'Process name', 'Model nameRequired']);
-  fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
-  expect(screen.getByRole('table', { name: '붙여넣을 목록' })).toBe(grid);
-  expect(headers.map(header => header.textContent)).toEqual(['설비사명필수', '공정명', '모델명필수']);
+    expect(writeText.mock.calls).toEqual([['설비사명\t공정명\t모델명'], ['설비사명\t공정명\t모델명']]);
+  } finally {
+    vi.unstubAllGlobals();
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 });
 
 it('shows a complete picker failure sentence in English and keeps the Korean alert', async () => {
@@ -317,7 +295,7 @@ it('shows a complete picker failure sentence in English and keeps the Korean ale
   };
   window.history.replaceState(null, '', '/log/knowledge/items?v=1&focus=new');
   mountWith({ registry, adapter: pickerFailureAdapter, ui: <ItemList />, slot: true, head: <LanguageSwitch /> });
-  await screen.findByText('Could not load the model list.', {}, slow);
+  await screen.findByText('Unable to load data', {}, slow);
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
-  expect(await screen.findByText('모델 목록을 불러오지 못했습니다', {}, slow)).toBeTruthy();
+  expect(await screen.findByText('데이터를 불러오지 못했습니다', {}, slow)).toBeTruthy();
 });

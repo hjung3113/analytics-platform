@@ -15,7 +15,7 @@ const CONTRACT_APPLY_CODES = [
   'plan_changed', 'parent_missing', 'parent_inactive', 'process_missing', 'process_inactive', 'ambiguous_parent', 'taken', 'stale_target', 'target_missing', 'inactive_target', 'identity_conflict', 'unexpected',
 ];
 const CONTRACT_PASTE_CODES = [
-  'missing_header', 'duplicate_header', 'repeated_header', 'invalid_headers', 'empty', 'too_many_columns', 'unreadable', 'too_many_rows', 'file_too_large', 'required', 'busy',
+  'missing_header', 'duplicate_header', 'invalid_headers', 'empty', 'too_many_columns', 'unreadable', 'too_many_rows', 'file_too_large', 'required', 'busy',
 ];
 
 describe('code to sentence maps', () => {
@@ -217,11 +217,4 @@ describe('runApplyLoop', () => {
     expect(await runApplyLoop({ step, planVersion: 1, wait, shouldStop: () => true })).toEqual({ kind: 'aborted' });
     expect(step).not.toHaveBeenCalled();
   });
-});
-
-it.each([
-  ['ko', /격자에는 데이터 행만.*CSV.*첫 줄.*머리글/],
-  ['en', /only data rows into the grid.*CSV.*header.*first line/],
-] as const)('explains header recovery for grid paste and CSV open in %s', (lang, recovery) => {
-  expect(pasteRefusalText([], lang).text).toMatch(recovery);
 });

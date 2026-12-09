@@ -695,8 +695,6 @@ export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, 
 // `import-endpoints.ts`; the drift test compares both. The actions are judged with the server capability
 // `knowledge.catalog.import`; they declare the catalog menu permission (a manager's entry, the server decides).
 
-export { isRepeatedModelHeader, recognizeModelHeaders } from './importTemplate';
-
 export const IMPORT_ENTITY_TYPES = ['vendor', 'process', 'model', 'software'] as const;
 export const IMPORT_PLAN_STATES = ['pending', 'new', 'unchanged', 'update', 'conflict', 'error'] as const;
 export const IMPORT_ROW_SORT_IDS = ['rowNo'] as const;

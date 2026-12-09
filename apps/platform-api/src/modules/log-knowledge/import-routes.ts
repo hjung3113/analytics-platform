@@ -40,7 +40,7 @@ import {
   sanitizeImportFileName,
 } from './domain/import-file.js';
 import { isImportEntity } from './domain/import-mapping.js';
-import { modelImportOptions, recognizeModelHeaders } from './domain/import-headers.js';
+import { modelHeaderFailure, recognizeModelHeaders } from './domain/import-headers.js';
 import { getVisibleJob, insertJob, insertRows } from './repositories/import-repo.js';
 import { applySlots, parseSlots } from './import-admission.js';
 
@@ -128,7 +128,7 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
       const fileName = sanitizeImportFileName(file.name);
       if (fileName === '') return refuse(reply, 400, 'unsupported_type', 'file name missing');
 
-      const parsed = await parseImportFile(file.bytes, fileName, entityType === 'model' ? modelImportOptions : undefined);
+      const parsed = await parseImportFile(file.bytes, fileName, entityType === 'model' ? { recognizeHeaders: modelHeaderFailure } : undefined);
       if (!parsed.ok) {
         return refuse(reply, parsed.status, parsed.code satisfies ImportFileRefusal, `import file refused: ${parsed.code}`, parsed.detail);
       }

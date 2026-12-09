@@ -6,116 +6,20 @@ import { catalogMessages, commonMessages, importMessages, itemBadgeMessages, mod
  */
 import { type ActionResult, type ApiResponse, type ColumnFilter, type FieldError, type Text, isAnswered } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
-import {
-  type ImportApplyCounts, type ImportApplyResult, type ImportApplyStatus, type ImportDetail, type ImportJobStatus, type ImportPlanState,
-  type ImportResolveInput, type ImportRowView, type ImportStepResult,
-} from '../../endpoints';
-import {
-  isRepeatedModelHeader, modelHeaderField, modelHeaderRow, recognizeModelHeaders, templateColumns, type ModelTemplateField,
-} from '../../importTemplate';
-import type { CsvPreview, ImportGridDraft } from './importDraft';
+import type { ImportApplyCounts, ImportApplyResult, ImportApplyStatus, ImportDetail, ImportJobStatus, ImportPlanState, ImportResolveInput, ImportRowView, ImportStepResult } from '../../endpoints';
 
 export const PASTE_ROW_LIMIT = 1000;
 export const DETAIL_PAGE_SIZE = 200;
 export const RESOLVE_BATCH = 500;
 export const BUSY_WAIT_MS = 2000;
 export const BUSY_TRIES = 30;
-const templateLabels: Record<ModelTemplateField, Text> = {
-  vendor_name: importMessages.makerName,
-  process_names: importMessages.processName,
-  model_name: modelsMessages.name,
-};
-
-export const importGridColumns = (includeProcess: boolean, lang: Lang) =>
-  templateColumns(includeProcess).map(({ field, required }) => ({ label: templateLabels[field][lang], required }));
-
-const hasData = (row: readonly string[]) => row.some(cell => cell.trim() !== '');
-export const importDataRows = (rows: readonly (readonly string[])[]) => rows.filter(hasData);
-
-/** A named range must agree with the grid before the SDK writes any cells. */
-export function prepareModelPaste(
-  rows: readonly (readonly string[])[],
-  start: { row: number; column: number },
-  grid: ImportGridDraft,
-): { kind: 'rows'; grid: ImportGridDraft } | { kind: 'refused'; text: Text } {
-  const first = rows.find(hasData);
-  const firstHeader = first && modelHeaderRow(first);
-  const includeProcess = firstHeader ? firstHeader.includes('process_names') : grid.includeProcess;
-  const columns = templateColumns(includeProcess);
-  const data: (readonly string[])[] = [];
-  for (const row of rows) {
-    if (firstHeader && first && row !== first) {
-      if (hasData(row) && !isRepeatedModelHeader(row, first)) data.push(row);
-      continue;
-    }
-    const fields = row === first ? firstHeader : modelHeaderRow(row);
-    if (!fields) {
-      data.push(row);
-      continue;
-    }
-    const headers = row.map(cell => cell.trim());
-    if (headers.includes('')) return { kind: 'refused', text: importMessages.blankHeaders };
-    const recognized = recognizeModelHeaders(headers);
-    if (recognized.kind === 'failed') {
-      const message = recognized.code === 'missing_header' ? importMessages.missingNamedHeaders : importMessages.duplicateHeaders;
-      return { kind: 'refused', text: message(recognized.headers) };
-    }
-    const extra = headers.find((_, index) => !columns.some(({ field }) => field === fields[index]));
-    if (extra !== undefined) return { kind: 'refused', text: importMessages.pasteFileColumn(extra) };
-    const misplaced = columns.find(({ field }, index) => fields[index] !== field);
-    if (misplaced) return { kind: 'refused', text: importMessages.pasteColumnOrder(templateLabels[misplaced.field], columns.map(column => templateLabels[column.field])) };
-    if (fields.length !== columns.length) return { kind: 'refused', text: importMessages.pasteColumnCount };
-    if (start.column !== 0) return { kind: 'refused', text: importMessages.pasteAtFirstColumn };
-  }
-  if (firstHeader && data.some(row => hasData(row) && row.length !== columns.length)) {
-    return { kind: 'refused', text: importMessages.pasteColumnCount };
-  }
-  if (includeProcess !== grid.includeProcess && (start.row !== 0 || grid.rows.some(hasData))) {
-    return { kind: 'refused', text: importMessages.pasteColumnSet };
-  }
-  return { kind: 'rows', grid: { rows: data, includeProcess } };
-}
-
-export function importGridText(rows: readonly (readonly string[])[], includeProcess: boolean): string {
-  const headers = templateColumns(includeProcess);
-  const lines = importDataRows(rows).map(row =>
-    headers.map((_, index) => {
-      const cell = row[index] ?? '';
-      return /["\t\r\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
-    }).join('\t'));
-  return lines.length > 0 ? [headers.map(header => header.aliases[0]).join('\t'), ...lines].join('\n') : '';
-}
-
-// Match the menu action's byte/record bounds and delimiter. The original still goes through server validation.
-const CSV_PREVIEW_MAX_BYTES = 256 * 1024;
-export async function previewImportCsv(text: string): Promise<CsvPreview> {
-  if (new TextEncoder().encode(text).length > CSV_PREVIEW_MAX_BYTES) return { kind: 'original' };
-  const firstLine = text.split(/\r\n|\n|\r/).find(line => line.trim() !== '');
-  const delimiter = firstLine?.includes('\t') ? '\t' : ',';
-  try {
-    const { parse } = await import('csv-parse/browser/esm/sync');
-    const [header, ...rows] = parse(text, {
-      bom: true, delimiter, skip_empty_lines: true, to: PASTE_ROW_LIMIT + 2,
-    }) as string[][];
-    if (!header || rows.length === 0 || rows.length > PASTE_ROW_LIMIT) return { kind: 'original' };
-    const recognized = recognizeModelHeaders(header);
-    if (header.some(cell => cell.trim() === '') || recognized.kind === 'failed') return { kind: 'original' };
-    if (rows.some(row => isRepeatedModelHeader(row, header))) return { kind: 'repeated-header' };
-    if (recognized.kind === 'none') return { kind: 'original' };
-    const fields = header.map(modelHeaderField);
-    const includeProcess = fields.includes('process_names');
-    const headers = templateColumns(includeProcess);
-    const positions = headers.map(({ field }) => fields.indexOf(field));
-    if (header.length !== headers.length || positions.includes(-1)) return { kind: 'original' };
-    const ordered = rows.map(row => positions.map(index => row[index] ?? ''));
-    // Single-line cells and the grid serializer cannot round-trip line breaks or all-blank CSV records.
-    if (ordered.some(row => row.some(cell => /[\r\n]/.test(cell)) || row.every(cell => cell.trim() === ''))) return { kind: 'original' };
-    return { kind: 'grid', grid: { rows: ordered, includeProcess } };
-  } catch {
-    // A refused preview leaves the original file available for the server's specific validation message.
-    return { kind: 'original' };
-  }
-}
+export const importHeaders = (lang: Lang = 'ko'): readonly string[] => [
+  importMessages.makerHeader[lang], importMessages.processHeader[lang], importMessages.modelHeader[lang],
+];
+export const TEMPLATE_HEADER = importHeaders('ko').join('\t');
+export const EXAMPLE = {
+  rows: [['Alpha Semicap', 'Etch, Deposition', 'Alpha 300'], ['Beta Systems', 'Planarization', 'Beta 40']],
+} as const;
 
 // ---- steps ------------------------------------------------------------------------------------------------------
 
@@ -138,8 +42,7 @@ export const JOB_STATUS_COPY: Record<ImportJobStatus, Text> = {
 export const JOB_STATUS_LABEL = Object.fromEntries(Object.entries(JOB_STATUS_COPY).map(([status, text]) => [status, text.ko])) as Record<ImportJobStatus, string>;
 /** Column names as the owner's sheet writes them; the server's field ids never show. */
 export const FIELD_LABEL: Record<string, Text> = {
-  ...templateLabels,
-  vendor_code: importMessages.makerName, model_code: modelsMessages.name, process_codes: importMessages.processName, process_name: importMessages.processName, process_code: importMessages.processName,
+  vendor_name: importMessages.makerName, vendor_code: importMessages.makerName, model_name: modelsMessages.name, model_code: modelsMessages.name, process_names: importMessages.processName, process_codes: importMessages.processName, process_name: importMessages.processName, process_code: importMessages.processName,
 };
 
 /** Row error and conflict codes of the plan (contract §Catalog import: validate, §by names). */
@@ -205,7 +108,6 @@ export function actionFailureCopy(outcome: string): Text {
 const PASTE_SENTENCE: Record<string, (headers: string[]) => Text> = {
   missing_header: headers => (headers.length > 0 ? importMessages.missingNamedHeaders(headers) : importMessages.missingHeaders),
   duplicate_header: headers => importMessages.duplicateHeaders(headers),
-  repeated_header: () => importMessages.repeatedCsvHeader,
   invalid_headers: () => importMessages.blankHeaders,
   empty: () => importMessages.emptyPaste,
   too_many_columns: () => importMessages.tooManyColumns,
@@ -233,14 +135,15 @@ export function pasteRefusalText(errors: readonly FieldError[], lang: Lang = 'ko
 
 // ---- row cells ---------------------------------------------------------------------------------------------------
 
-const FIELD_BY_KIND = { vendor: 'vendor_name', model: 'model_name', process: 'process_names' } as const;
+const ALIASES = { vendor: ['vendor_name', '설비사명', '설비사', '메이커명', '메이커', '제조사'], model: ['model_name', '모델명', '모델'], process: ['process_names', '공정명', '공정'] } as const;
+const fold = (value: string): string => value.normalize('NFKC').trim().toLowerCase();
 
 /** The pasted maker / model / process text of a row: the job's own header mapping first, else the alias list. */
-export function cellOf(row: Pick<ImportRowView, 'raw'>, kind: keyof typeof FIELD_BY_KIND, mapping: Record<string, string> | null): string {
-  const field = FIELD_BY_KIND[kind];
-  const mapped = mapping?.[field];
+export function cellOf(row: Pick<ImportRowView, 'raw'>, kind: keyof typeof ALIASES, mapping: Record<string, string> | null): string {
+  const mapped = mapping?.[ALIASES[kind][0]];
   if (mapped !== undefined && mapped in row.raw) return row.raw[mapped] ?? '';
-  const header = Object.keys(row.raw).find(h => modelHeaderField(h) === field);
+  const names = ALIASES[kind].map(fold);
+  const header = Object.keys(row.raw).find(h => names.includes(fold(h)));
   return header === undefined ? '' : (row.raw[header] ?? '');
 }
 

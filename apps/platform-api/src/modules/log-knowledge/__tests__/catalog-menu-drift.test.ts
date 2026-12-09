@@ -1,6 +1,5 @@
 import { COMMENT_BODY_MAX } from '@ap/contract-schemas/rich-content';
 import { describe, expect, it } from 'vitest';
-import ExcelJS from 'exceljs';
 import {
   KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS,
   KNOWLEDGE_ITEM_FILES_PER_ATTACH,
@@ -50,13 +49,6 @@ import {
   softwareFilterSpecs,
   vendorFilterSpecs,
 } from '../../../../../../menus/log-dev/log-knowledge/src/endpoints.js';
-import {
-  MODEL_CODE_COLUMNS as MENU_MODEL_CODE_COLUMNS,
-  MODEL_TEMPLATE_COLUMNS as MENU_MODEL_TEMPLATE_COLUMNS,
-  isRepeatedModelHeader as menuRepeatedModelHeader,
-  recognizeModelHeaders as recognizeMenuModelHeaders,
-} from '../../../../../../menus/log-dev/log-knowledge/src/importTemplate.js';
-import { modelSheetCases } from '../../../../../../menus/log-dev/log-knowledge/src/pages/__tests__/importTemplate.cases.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID as SERVER_MODELS_MENU_ID } from '../catalog-menu.js';
 import { CATALOG_MENU_PERMISSION } from '../catalog-actions.js';
 import { ITEM_MENU_PERMISSION } from '../item-actions.js';
@@ -64,8 +56,6 @@ import { SPEC_MENU_PERMISSION } from '../spec-actions.js';
 import { REJECT_REASON_MAX, SPEC_BODY_MAX_BYTES, SPEC_FIELD_TYPES, SPEC_ROWS_MAX } from '../domain/spec-input.js';
 import { logKnowledgeContribution } from '../catalog-endpoints.js';
 import { APPLY_STATUSES, RESOLUTIONS } from '../domain/import-apply.js';
-import { parseImportFile, parsePastedText } from '../domain/import-file.js';
-import { MODEL_CODE_COLUMNS, MODEL_TEMPLATE_COLUMNS, isRepeatedModelHeader, modelImportOptions, recognizeModelHeaders } from '../domain/import-headers.js';
 import { IMPORT_ROW_FILTER_SPECS, IMPORT_ROW_SORT_IDS } from '../import-endpoints.js';
 import { CATALOG_FILTER_SPECS } from '../domain/catalog-filters.js';
 import { ITEM_FILTER_SPECS } from '../domain/item-filters.js';
@@ -324,53 +314,6 @@ describe('log knowledge search menu vs the server', () => {
 });
 
 describe('catalog import staging declarations (#1195 a) vs the server', () => {
-  it('uses the legacy grid column order, aliases and optional columns of the server template', () => {
-    expect(MENU_MODEL_TEMPLATE_COLUMNS).toEqual(MODEL_TEMPLATE_COLUMNS);
-    expect(MENU_MODEL_CODE_COLUMNS).toEqual(MODEL_CODE_COLUMNS);
-  });
-
-  it.each(modelSheetCases)('$label follows the model sheet contract in CSV staging and model uploads', async ({ sheet, file }) => {
-    const header = (sheet[0] ?? []).map(cell => cell.trim());
-    expect(recognizeMenuModelHeaders(header)).toEqual(recognizeModelHeaders(header));
-    const csv = sheet.map(row => row.join(',')).join('\n');
-    const workbook = new ExcelJS.Workbook();
-    workbook.addWorksheet('Models').addRows(sheet);
-    const xlsx = new Uint8Array(await workbook.xlsx.writeBuffer());
-    const intakes = [
-      ['CSV staging', parsePastedText(csv, modelImportOptions)],
-      ['CSV upload', await parseImportFile(Buffer.from(csv), 'models.csv', modelImportOptions)],
-      ['XLSX upload', await parseImportFile(xlsx, 'models.xlsx', modelImportOptions)],
-    ] as const;
-    for (const [path, parsed] of intakes) {
-      if (!Array.isArray(file)) {
-        expect(parsed, path).toMatchObject({ ok: false, ...file });
-        continue;
-      }
-      expect(parsed.ok, path).toBe(true);
-      if (!parsed.ok) continue;
-      const headers = recognizeModelHeaders(parsed.headers);
-      expect(headers.kind, path).toBe('mapped');
-      if (headers.kind !== 'mapped') continue;
-      expect(parsed.rows.map(({ cells }) => Object.fromEntries(
-        Object.entries(headers.mapping).map(([field, column]) => [field, cells[column]]),
-      )), path).toEqual(file);
-    }
-  });
-
-  it.each([
-    ['alias-led', ['제조사', '공정', '모델'], ['설비사명', '공정명', '모델명'], true],
-    ['names with a blank code', ['제조사', '모델', 'model_code'], ['모델명', 'vendor_name', ''], true],
-    ['names with a code alias', ['제조사', '모델', 'model_code'], ['vendor_name', 'model_name', 'model_code'], true],
-    ['legacy codes', ['vendor_code', 'model_code'], ['vendor_code', 'model_code'], true],
-    ['custom headers', ['Maker ID', 'Model ID'], ['Maker ID', 'Model ID'], true],
-    ['custom header and aliases', ['제조사', '모델', 'Notes'], ['vendor_name', 'model_name', 'Notes'], true],
-    ['data with a header word', ['제조사', '모델'], ['Maker', '모델'], false],
-    ['data in a code column', ['제조사', '모델', 'model_code'], ['설비사명', '모델명', 'M1'], false],
-  ] as const)('agrees whether a %s body row is another header', (_label, source, row, repeated) => {
-    expect(isRepeatedModelHeader(row, source)).toBe(repeated);
-    expect(menuRepeatedModelHeader(row, source)).toBe(repeated);
-  });
-
   it('declares the same read in the same order, with the same keys, right and workspace rule', () => {
     expect(serverImportEndpoints).toHaveLength(1);
     expect(importEndpointSpecs.map((s) => s.id)).toEqual(serverImportEndpoints.map((e) => e.spec.id));
