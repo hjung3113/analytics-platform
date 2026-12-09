@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { startTransition, StrictMode, Suspense, use, useEffect, useLayoutEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, type PlatformAdapter, type Session } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '../../index';
@@ -138,7 +138,8 @@ describe('toasts per session generation (#2075)', () => {
 
   it.each([
     { operation: 'dismiss', urgent: (older: number) => { host.dismissToast(older); }, expected: 'Saved' },
-    { operation: 'toast', urgent: () => { host.toast('Other'); }, expected: 'OlderSavedOther' },
+    // The cap is two: the urgent toast evicts «Older» (the save toast stays).
+    { operation: 'toast', urgent: () => { host.toast('Other'); }, expected: 'SavedOther' },
   ])('keeps the save toast pending during an urgent $operation', ({ urgent, expected }) => {
     const { adapter } = sessionAdapter(testSession(['platform:view']));
     const commits: boolean[] = [];
@@ -191,5 +192,19 @@ describe('toasts per session generation (#2075)', () => {
     expect(listed()).toBe('현재 세대 알림');
     expect(ids).toHaveLength(2);
     expect(ids.at(-1)).toBeGreaterThan(0);
+  });
+
+  it('keeps the newest two toasts: a third evicts the oldest and clears its timer', () => {
+    vi.useFakeTimers();
+    try {
+      render(tree(sessionAdapter(testSession(['platform:view'])).adapter));
+      const timers = vi.getTimerCount();
+      act(() => { host.toast('첫째'); host.toast('둘째'); });
+      act(() => { host.toast('셋째'); });
+      expect(listed()).toBe('둘째셋째');
+      expect(vi.getTimerCount()).toBe(timers + 2);
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(listed()).toBe('');
+    } finally { vi.useRealTimers(); }
   });
 });

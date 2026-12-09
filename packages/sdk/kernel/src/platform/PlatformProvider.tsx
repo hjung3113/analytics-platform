@@ -315,15 +315,15 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     if (revisions.state === 'released' || revisions.get() !== revision || retiredGens.current.has(gen)) return -1;
     const id = toastId.current++;
     toastOwners.current.set(id, gen);
-    // Live ids are the duration keys (set here, deleted on expiry/dismiss); the cap drops all but the newest three.
-    for (const old of [...durations.current.keys()].slice(0, -3)) {
+    // Live ids are the duration keys (set here, deleted on expiry/dismiss); the cap drops all but the newest one.
+    for (const old of [...durations.current.keys()].slice(0, -1)) {
       clearTimeout(timers.current.get(old));
       timers.current.delete(old);
       durations.current.delete(old);
       toastOwners.current.delete(old);
     }
     const entry: Toast = { id, text, tone, ...(detail === undefined ? {} : { detail }), ...(action ? { action } : {}) };
-    setToastList(held => held.gen === gen ? { gen, list: [...held.list.slice(-3), entry] } : held);
+    setToastList(held => held.gen === gen ? { gen, list: [...held.list.slice(-1), entry] } : held);
     // An action toast stays by default: the user has to reach and read it first (06 Toast paragraph).
     durations.current.set(id, durationMs ?? (action ? Infinity : 5000));
     armToast(id);

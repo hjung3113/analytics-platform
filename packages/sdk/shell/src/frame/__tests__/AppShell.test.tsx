@@ -760,13 +760,13 @@ describe('toast action and caller-driven dismiss (#761 k2)', () => {
     act(() => { vi.advanceTimersByTime(200); });
     expect(screen.queryByText('안내')).toBeNull();
   });
-  it('evicting a held toast by the 4-item cap leaves nothing that resurrects or lingers', () => {
+  it('evicting a held toast by the 2-item cap leaves nothing that resurrects or lingers', () => {
     mount(<ActionProbe onAction={vi.fn()} durationMs={8000} />);
     const fire = screen.getByRole('button', { name: 'fire' });
     fireEvent.click(fire);
     act(() => { screen.getByRole('button', { name: '되돌리기' }).focus(); });
-    for (let i = 0; i < 4; i += 1) fireEvent.click(fire);
-    expect(screen.getAllByRole('button', { name: '되돌리기' })).toHaveLength(4);
+    for (let i = 0; i < 2; i += 1) fireEvent.click(fire);
+    expect(screen.getAllByRole('button', { name: '되돌리기' })).toHaveLength(2);
     act(() => { vi.advanceTimersByTime(8100); });
     expect(screen.queryAllByRole('button', { name: '되돌리기' })).toHaveLength(0);
     act(() => { vi.advanceTimersByTime(60000); });
@@ -776,8 +776,8 @@ describe('toast action and caller-driven dismiss (#761 k2)', () => {
     mount(<ActionProbe onAction={vi.fn()} durationMs={600000} />);
     const fire = screen.getByRole('button', { name: 'fire' });
     const base = vi.getTimerCount();
-    for (let i = 0; i < 5; i += 1) fireEvent.click(fire);
-    expect(vi.getTimerCount()).toBe(base + 4);
+    for (let i = 0; i < 3; i += 1) fireEvent.click(fire);
+    expect(vi.getTimerCount()).toBe(base + 2);
   });
   it('a held toast whose shell unmounts releases the hold and still expires', () => {
     function Host() {
