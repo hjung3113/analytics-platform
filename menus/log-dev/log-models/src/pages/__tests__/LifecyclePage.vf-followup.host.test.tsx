@@ -270,7 +270,7 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
 
       // On reconnect, the paused read runs and surfaces the forbidden denied state.
       network(true);
-      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
       expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems').length).toBeGreaterThan(before);
       expect(document.body.textContent).not.toContain('오프라인 보호 검토자');
     } finally {

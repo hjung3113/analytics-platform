@@ -1,9 +1,8 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Info, PanelRight } from 'lucide-react';
-import type { ApiResponse, PageResult } from '@ap/contracts';
-import { isAnswered } from '@ap/contracts';
+import { isAnswered, type ApiResponse, type PageResult } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, type Lang, type PageProps } from '@ap/kernel';
-import { HeaderOverflowItem, OrderedIntervalTrack, PageKeyWarning, Panel, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
+import { HeaderOverflowItem, OrderedIntervalTrack, OutcomeView, PageKeyWarning, Panel, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
 import { Button, Input, Label, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
@@ -46,24 +45,30 @@ function Loading({ onCancel }: { onCancel?: () => void }) {
 export default function LogExplorer({ params }: PageProps) {
   const { navigate, linkTo } = usePlatform();
   const t = useMessages(EXPLORER_MESSAGES);
-  const { t: kt } = useI18n();
   const [sampleOpen, setSampleOpen] = useState(false);
   const list = useMenuQuery(investigationsEndpoint, { status: 'open', page: 0, pageSize: 200 });
-  const id = params.investigationId ?? list.response?.data?.rows[0]?.id;
+  const recent = list.response;
+  const recentRefusal = recent && !isAnswered(recent.outcome) ? recent : null;
+  const id = params.investigationId ?? (recentRefusal ? undefined : recent?.data?.rows[0]?.id);
   const valid = id === undefined || isUuid(id);
   const detail = useMenuQuery(investigationDetailEndpoint, { investigationId: id ?? '' }, !!id && valid);
-  const investigation = detail.response?.data;
+  const selected = detail.response;
+  const investigation = selected?.outcome === 'ok' ? selected.data : null;
+  const create = <Button variant="secondary" size="toolbar" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>;
   // One line with the tags and basket beside it (#2305): the select shrinks, the button never wraps.
   const picker = <div className="flex min-w-0 items-center gap-2 break-keep">
-    <Select value={id ?? ''} onValueChange={investigationId => navigate(linkTo('log-explorer-view', { params: { investigationId } }))}><SelectTrigger density="compact" aria-label={t('sampleSetAria')} className="w-64 min-w-0"><SelectValue placeholder={t('selectInvestigationPlaceholder')} /></SelectTrigger><SelectContent><SelectGroup>{list.response?.data?.rows.map(row => <SelectItem key={row.id} value={row.id}>{row.title}</SelectItem>)}</SelectGroup></SelectContent></Select>
+    {recentRefusal ? <OutcomeView response={recentRefusal} onRetry={list.refetch} compact>{() => null}</OutcomeView> : <Select value={id ?? ''} onValueChange={investigationId => navigate(linkTo('log-explorer-view', { params: { investigationId } }))}><SelectTrigger density="compact" aria-label={t('sampleSetAria')} className="w-64 min-w-0"><SelectValue placeholder={t('selectInvestigationPlaceholder')} /></SelectTrigger><SelectContent><SelectGroup>{list.response?.data?.rows.map(row => <SelectItem key={row.id} value={row.id}>{row.title}</SelectItem>)}</SelectGroup></SelectContent></Select>}
     <Button variant="secondary" size="toolbar" className="shrink-0 whitespace-nowrap" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>
     {list.response?.data && list.response.data.total > 200 && <p className="max-w-48 min-w-0 truncate whitespace-nowrap text-xs text-text-secondary">{t('recentInvestigationsCap')}</p>}
   </div>;
-  const failed = !list.response || !isAnswered(list.response.outcome) || !!detail.response && !isAnswered(detail.response.outcome);
+  let detailState;
+  if (list.status === 'loading' || (!!id && detail.status === 'loading')) detailState = <Loading />;
+  else if (selected && !isAnswered(selected.outcome)) detailState = <OutcomeView response={selected} onRetry={detail.refetch}>{() => null}</OutcomeView>;
+  else if (!recentRefusal) detailState = <StateMessage icon={<Info className="size-4" aria-hidden />} title={id ? t('investigationNotFound') : t('noSavedInvestigations')} body={t('noInvestigationBody')} action={create} />;
   if (!valid) return <PlatformPage><StateMessage icon={<Info className="size-4" aria-hidden />} title={t('invalidInvestigationUrl')} /></PlatformPage>;
   return <>
     {investigation ? <InvestigationScreen key={investigation.id} investigation={investigation} picker={picker} /> : <PlatformPage layout="fill">
-      <div className="flex flex-col gap-3">{picker}{list.status === 'loading' || (!!id && detail.status === 'loading') ? <Loading /> : <StateMessage icon={<Info className="size-4" aria-hidden />} title={failed ? t('investigationLoadFailed') : id ? t('investigationNotFound') : t('noSavedInvestigations')} body={failed ? t('investigationLoadFailedBody') : t('noInvestigationBody')} action={failed ? <Button variant="secondary" size="toolbar" onClick={() => { list.refetch(); detail.refetch(); }}>{kt('retry')}</Button> : <Button variant="secondary" size="toolbar" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>} />}</div>
+      <div className="flex flex-col gap-3">{picker}{detailState}</div>
     </PlatformPage>}
     <SampleDialog open={sampleOpen} onOpenChange={setSampleOpen} />
   </>;
@@ -210,7 +215,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
       {writeNotice && <p role="status" className="text-xs text-text-secondary">{t(writeNotice.key, writeNotice.params)}</p>}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : !set ? <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('sourceAbsentTitle')} body={t('roundSampleUnavailable')} /> : <>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2"><Tabs value={tab} onValueChange={value => setPage({ [pageKeys.tab]: value })}><TabsList aria-label={t('logViewTabsAria')}><TabsTrigger value="raw">{t('tabSource')}</TabsTrigger><TabsTrigger value="sequence">{t('tabSequence')}</TabsTrigger></TabsList></Tabs>{selection && <span className="text-xs text-text-secondary">{t('selectedLocation', { location: `${selection.fileRef}:${selection.line}` })}</span>}</div>
-        {active.loading ? <Loading onCancel={active.cancel} /> : active.cancelled ? <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('queryCancelled')} action={<Button variant="secondary" size="toolbar" onClick={active.retry}>{t('requery')}</Button>} /> : active.failed ? <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('sourceReadFailed')} action={<Button variant="secondary" size="toolbar" onClick={active.retry}>{kt('retry')}</Button>} /> : <>
+        {active.loading ? <Loading onCancel={active.cancel} /> : active.cancelled ? <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('queryCancelled')} action={<Button variant="secondary" size="toolbar" onClick={active.retry}>{t('requery')}</Button>} /> : active.failed ? (active.response ? <OutcomeView<unknown> response={active.response} onRetry={active.retry} compact>{() => null}</OutcomeView> : <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('sourceReadFailed')} action={<Button variant="secondary" size="toolbar" onClick={active.retry}>{kt('retry')}</Button>} />) : <>
           <SourceNotice answer={accessDenied ? { state: 'permission_denied', reason: null, synthetic: false, label: null } : tab === 'raw' ? data : periodData} />
           {accessDenied && <Button variant="secondary" size="toolbar" onClick={() => { closeDrawer(); setAccessDenied(false); records.retry(); periods.retry(); }}>{t('recheckAccess')}</Button>}
           {tab === 'raw' && !accessDenied && data && sourceReadable(data.state) && <>

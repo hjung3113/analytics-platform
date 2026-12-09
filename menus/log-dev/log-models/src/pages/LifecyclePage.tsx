@@ -1,61 +1,19 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
-import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, useActorLabels, useMessages, usePlatform, usePlatformQuery, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
-import { defineEndpoint, type ApiResponse, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
+import type { AuditEvent, Text } from '@ap/contracts';
+import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
-import { actions, endpoints, isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
+import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
 import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
 import { Button } from '@ap/ui';
-import type { IssueRead } from './issue/issueApi';
 import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
+import { adapterEpoch, lifecycleApi as api } from './lifecycleApi';
 
-// Lookup mirrors only; these are owned and implemented by log-knowledge, never contributed a second time.
-const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(['vendors', 'processes'].map(name => [name, defineEndpoint<Params, unknown>({ id: `logKnowledge.${name}`, menuId: 'log-knowledge-catalog', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { q: true, page: true, pageSize: true, sorting: true, filters: true } })]));
-
-/** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, activity, Round discussion, titles). */
-const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
-function useRead<T>(name: string, params: Params, enabled = true, readKey?: string): IssueRead<T> {
-  const { pageParam, route } = usePlatform();
-  const listRead = name === 'models' && route?.menu.id === 'log-models';
-  const modelId = listRead ? pageParam('modelId') : null;
-  const projected = listRead ? { ...params, filters: [
-    ...((params.filters ?? []) as { id: string; op: string; value?: string[] }[]).map(f => f.id === 'processes' && f.value?.includes('none') ? { id: 'processes', op: 'isEmpty' } : f),
-    ...(modelId ? [{ id: 'id', op: 'in', value: [modelId] }] : []),
-  ] } : params;
-  const spec = endpoints[name] ?? lookupEndpoints[name];
-  if (!spec) throw new Error(`Unknown lifecycle read: ${name}`);
-  // Protected reads run on a per-instance query (the #1815 A3 mechanism): each mount (drawer open, page, list), endpoint
-  // refresh epoch (#3477) and retry keys a new query instance so a cached body never outlives a close, invalidation or
-  // revoked right — including when a refetch pauses offline (TanStack keeps `data` with `fetchStatus: 'paused'`).
-  // Every other read stays on the shared menu query.
-  const gated = PROTECTED_READS.has(name) || readKey !== undefined;
-  const shared = useMenuQuery(spec, projected, enabled && !gated);
-  const { ready, fetch } = useMenuFetch(spec);
-  const epoch = useEndpointRefreshEpoch(gated ? [spec.id] : []);
-  const [retryCount, setRetryCount] = useState(0);
-  const retryOwn = useCallback(() => setRetryCount(count => count + 1), []);
-  const own = usePlatformQuery(signal => fetch(projected, signal), { pageInputs: [spec.id, projected, epoch, retryCount, readKey], enabled: enabled && gated && ready });
-  const query = gated ? own : shared;
-  // Within one instance a re-read (retry, write refresh) never shows the prior answer either: a revoked right must not re-show it.
-  // A closed read gate (Scope revalidation, drill gap, period change; contract §19) hides it too: the disabled query keeps
-  // the answer it accepted, so the gate decides here, as `classifyProtectedCursorRead` does for the cursor lists (#3565).
-  const response = (gated && (!enabled || !ready || query.status === 'refreshing') ? null : query.response) as ApiResponse<T> | null;
-  const answered = response ? isAnswered(response.outcome) : false;
-  const settledStatus = answered ? 'done' : 'error';
-  return { response, status: response ? settledStatus : 'loading', completedAt: gated && !response ? null : query.completedAt, data: response?.data ?? null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
-}
-function useAction(name: string): Action {
-  const spec = actions[name];
-  if (!spec) throw new Error(`Unknown lifecycle action: ${name}`);
-  return useMenuAction(spec);
-}
-// People's labels join the page's one lookup (`PeopleNamesScope` below), so a screen asks for its names once, not per row.
-const api: LifecycleApi = { useRead, useAction, useActorLabels };
 function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyAction, filterKey, loading }: TableParts<T>) {
   const { lang } = useI18n();
   const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} compact={compact} compactDescription={compactDescription} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? formatText(lifecycleMessages.rowCount(rows.length), lang), controls: pagination }} /></div>;
@@ -139,9 +97,9 @@ function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Present
   const comments = useContext(IssueCommentHost);
   const epoch = useEndpointRefreshEpoch(['logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity']);
   // One state-change owner per detail, given to its control only for a holder of lifecycle:issue-triage.
-  const changeState = useAction('validationIssueChangeState');
+  const changeState = api.useAction('validationIssueChangeState');
   if (!comments) throw new Error('Missing issue comment host');
-  return <IssueDetail {...parts} api={{ useRead }} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
+  return <IssueDetail {...parts} api={api} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
     triage={can(ISSUE_TRIAGE) ? changeState : undefined} />;
 }
 
@@ -172,14 +130,6 @@ const ui: Presentation = {
   timeline: (events, projectId) => <ProjectTimeline events={events} projectId={projectId} />,
   trust: (reasons, completedAt) => completedAt ? <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.length ? [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail: reasons.join(', ') }] : []} /> : null,
 };
-
-const adapterEpochs = new WeakMap<object, number>();
-let nextAdapterEpoch = 1;
-function adapterEpoch(adapter: object): number {
-  let id = adapterEpochs.get(adapter);
-  if (id === undefined) { id = nextAdapterEpoch++; adapterEpochs.set(adapter, id); }
-  return id;
-}
 
 export default function LifecyclePage({ params = {} }: PageProps) {
   const platform = usePlatform();

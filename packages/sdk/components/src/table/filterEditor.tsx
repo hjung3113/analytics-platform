@@ -8,9 +8,10 @@ import { betweenOrdered, FILTER_OPS_BY_KIND, type ColumnFilter, type ColumnFilte
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { Button, Checkbox, Input, Label, PopoverContent, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { OutcomeContent, OutcomeView } from '../StateView';
 import { addDays, inclusiveDay, type FilterLimit } from './columnFilters';
 import { FILTER_OP_LABELS } from './filterOps';
-import type { InstantEntry, ResolvedFilterField } from './filterFields';
+import { unavailableOptions, type InstantEntry, type ResolvedFilterField } from './filterFields';
 import { instantToLocalField, localFieldToInstant, type LocalFieldFailure } from './zonedInstant';
 
 /** `keep`: the instant bounds the draft opened with (full ISO), used while the user has not edited that bound's text. */
@@ -155,9 +156,11 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const patch = (next: Partial<Draft>) => { setRefused(null); setDraft(d => ({ ...d, ...next })); };
   const baseId = useId();
   const root = useRef<HTMLFormElement>(null);
-  useEffect(() => { (root.current?.querySelector<HTMLElement>('[data-editor-focus]') ?? root.current?.querySelector<HTMLElement>('[role="combobox"]'))?.focus(); }, []);
-  const filter = toFilter(field.id, spec, draft, field.entry);
-  const issue = draftIssue(spec, draft, field.entry, filter, check);
+  const unavailable = unavailableOptions(field);
+  const canEdit = !unavailable;
+  useEffect(() => { (root.current?.querySelector<HTMLElement>('[data-editor-focus]') ?? root.current?.querySelector<HTMLElement>('[role="combobox"]'))?.focus(); }, [canEdit]);
+  const filter = canEdit ? toFilter(field.id, spec, draft, field.entry) : null;
+  const issue = canEdit ? draftIssue(spec, draft, field.entry, filter, check) : null;
   const ops = allowedOps(spec);
   const hasValue = draft.op === undefined || !NO_VALUE.has(draft.op);
   const choices = draft.op === 'equals' ? field.choices : undefined;
@@ -168,7 +171,14 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const word = (op: ColumnFilterOp) => FILTER_OP_LABELS[op][lang];
 
   let value: ReactNode = null;
-  if (hasValue) {
+  // A refused options read names the list it refused: the reader still sees the table, so a Scope-wide refusal would be wrong.
+  const optionsRefused = unavailable?.response.outcome === 'forbidden';
+  if (unavailable && optionsRefused) {
+    // The shared outcome path keeps the recovery the server confirmed (a request for the denied site or room); only the words name the list.
+    value = <OutcomeContent response={unavailable.response} onRetry={unavailable.retry} compact title={m('tableFilterOptionsForbidden', { label: field.label })} body={null} foldTrace>{() => null}</OutcomeContent>;
+  } else if (unavailable) {
+    value = <OutcomeView response={unavailable.response} onRetry={unavailable.retry} compact>{() => null}</OutcomeView>;
+  } else if (hasValue) {
     if (spec.kind === 'text' && !choices) value = <Input data-editor-focus aria-label={m('tableFilterValue')} value={draft.a} onChange={e => patch({ a: e.target.value })} />;
     else if (spec.kind === 'number') {
       const between = draft.op === 'between';
@@ -231,21 +241,22 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   return <form ref={root} data-filter-editor={field.id} className="space-y-3" onSubmit={event => { event.preventDefault(); submit(); }}
     onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
       <div className="flex items-center justify-between gap-2">
-        <p id={titleId} className="t-card-title min-w-0 truncate">{field.label}</p>
-        <Select {...(draft.op === undefined ? {} : { value: draft.op })} onValueChange={next => patch({ op: next as ColumnFilterOp, ...(single && draft.picked.length > 1 ? { picked: draft.picked.slice(0, 1) } : {}) })}>
+        <p id={titleId} className="t-card-title min-w-0 truncate" {...(unavailable ? { tabIndex: -1, 'data-editor-focus': '' } : {})}>{field.label}</p>
+        {canEdit && <Select {...(draft.op === undefined ? {} : { value: draft.op })} onValueChange={next => patch({ op: next as ColumnFilterOp, ...(single && draft.picked.length > 1 ? { picked: draft.picked.slice(0, 1) } : {}) })}>
           <SelectTrigger density="compact" aria-label={m('tableFilterOperator')} className="w-auto min-w-32 shrink-0 border-border-control">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>{ops.map(op => <SelectItem key={op} value={op}>{word(op)}</SelectItem>)}</SelectContent>
-        </Select>
+        </Select>}
       </div>
       {value}
       {issue && <p role="alert" data-filter-issue className="text-xs text-text-danger-label">{issue[lang]}</p>}
-      {refused && <p role="alert" className="text-xs text-text-danger-label">{LIMIT_TEXT[refused][lang]}</p>}
-      <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2">
+      {canEdit && refused && <p role="alert" className="text-xs text-text-danger-label">{LIMIT_TEXT[refused][lang]}</p>}
+      {/* No options to pick when their read is refused: no 지우기/적용 footer (an active condition still clears from its chip). */}
+      {!optionsRefused && <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2">
         <Button type="button" variant="ghost" size="toolbar" onClick={() => onApply(null)}>{t('clear')}</Button>
         <Button type="submit" size="toolbar" disabled={!filter || issue !== null}>{t('apply')}</Button>
-      </div>
+      </div>}
   </form>;
 }
 

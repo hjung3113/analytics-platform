@@ -621,3 +621,109 @@ describe('filter editor fix round 2', () => {
     expect(chipText(bare)).toContain(`${formatInstant('2026-09-24T00:00:05Z', 'ko')} ~ ${formatInstant('2026-09-24T00:00:10Z', 'ko')}`);
   });
 });
+
+describe('filter option answers', () => {
+  const field = { id: 'kind', label: { ko: '종류', en: 'Kind' }, spec: { kind: 'enum', options }, pinned: true } satisfies TableFilterField;
+  const answer = (outcome: ApiResponse<unknown>['outcome'], message?: string) => ({
+    response: { ...ok(), outcome, ...(message ? { message } : {}) },
+    retry: vi.fn(),
+  });
+
+  it.each(['absent', 'ok'] as const)('offers the usual label and applies an option when the answer is %s', async kind => {
+    const declared = kind === 'ok' ? { ...field, optionsAnswer: answer('ok') } : field;
+    const onChange = vi.fn();
+    render(<Harness filterFields={[declared]} loadPage={makeLoad()} urlState={{ page: null, sorting: [], filters: [], onChange }} />);
+    await ready();
+    expect(screen.getByRole('button', { name: '종류' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '필터 추가' }));
+    const list = await screen.findByRole('dialog', { name: '필터 추가' });
+    fireEvent.click(within(list).getByRole('button', { name: '종류' }));
+    const editor = within(await screen.findByRole('dialog', { name: '종류' }));
+    fireEvent.click(editor.getByRole('checkbox', { name: '대기' }));
+    fireEvent.click(editor.getByRole('button', { name: '적용' }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ filters: [{ id: 'kind', op: 'in', value: ['idle'] }] }), 'user');
+  });
+
+  it.each([
+    { outcome: 'empty', suffix: '0건' },
+    { outcome: 'too_large', suffix: '조회 과대' },
+    { outcome: 'forbidden', suffix: '권한 없음' },
+    { outcome: 'timeout', suffix: '시간 초과' },
+    { outcome: 'error', suffix: '서버 오류' },
+    { outcome: 'error', message: 'time_domain_unverified', suffix: '집계 불가' },
+  ] as const)('shows $suffix on the pinned button and in the field list', async row => {
+    const declared = { ...field, optionsAnswer: answer(row.outcome, 'message' in row ? row.message : undefined) };
+    render(<Harness filterFields={[declared]} loadPage={makeLoad()} />);
+    await ready();
+    const label = `종류 · ${row.suffix}`;
+    expect.soft(screen.queryByRole('button', { name: label })).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '필터 추가' }));
+    const list = await screen.findByRole('dialog', { name: '필터 추가' });
+    expect(within(list).getByRole('button', { name: label })).toBeTruthy();
+  });
+
+  it('shows retry inside an active filter editor, refuses submit and still clears the URL condition', async () => {
+    const timeout = answer('timeout');
+    const optionsAnswer = { ...timeout, response: { ...timeout.response, recovery: { retryable: true } } };
+    const declared = { ...field, optionsAnswer };
+    const active: ColumnFilter = { id: 'kind', op: 'in', value: ['active'] };
+    const onChange = vi.fn();
+    const { container } = render(<Harness filterFields={[declared]} loadPage={makeLoad()} urlState={{ page: null, sorting: [], filters: [active], onChange }} />);
+    await ready();
+    const chip = within(container.querySelector<HTMLElement>('[data-column-filter-chip="kind"]')!);
+    expect(chip.getByRole('button', { name: '종류 필터 지우기' })).toBeTruthy();
+    fireEvent.click(chip.getByRole('button', { name: /종류.*사용중/ }));
+    const dialog = await screen.findByRole('dialog', { name: '종류' });
+    const editor = within(dialog);
+    expect.soft(editor.queryByText('조회 시간이 초과되었습니다')).not.toBeNull();
+    expect.soft(editor.queryByRole('checkbox')).toBeNull();
+    const apply = editor.getByRole<HTMLButtonElement>('button', { name: '적용' });
+    expect.soft(apply.disabled).toBe(true);
+    fireEvent.submit(apply.form!);
+    expect.soft(onChange).not.toHaveBeenCalled();
+    const retry = editor.queryByRole('button', { name: '다시 시도' });
+    expect.soft(retry).not.toBeNull();
+    if (retry) fireEvent.click(retry);
+    expect.soft(optionsAnswer.retry).toHaveBeenCalledOnce();
+    expect.soft(onChange).not.toHaveBeenCalled();
+    fireEvent.click(editor.getByRole('button', { name: '지우기' }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ filters: [] }), 'user');
+  });
+
+  it('keeps a column filter funnel and opens its field outcome there', async () => {
+    const column = { ...columns[0]!, filterOptionsAnswer: answer('forbidden') };
+    render(<Harness columns={[column]} loadPage={makeLoad()} />);
+    await ready();
+    expect.soft(screen.queryByRole('button', { name: '상태 · 권한 없음' })).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '상태 필터' }));
+    const dialog = await screen.findByRole('dialog', { name: '상태' });
+    // The reader still sees the table: the refusal names the list, not the Scope, and the menu has no 지우기/적용 footer.
+    expect(within(dialog).getByText('상태 목록을 볼 권한이 없습니다')).toBeTruthy();
+    expect(within(dialog).queryByText('이 Scope에 접근 권한이 없습니다')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '적용' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '지우기' })).toBeNull();
+  });
+
+  it('names a refused options list in a pinned field editor without a footer; an active condition still clears from its chip', async () => {
+    const refused = answer('forbidden');
+    const declared = { ...field, optionsAnswer: { ...refused, response: { ...refused.response, correlationId: 'trace-filter-1' } } };
+    const active: ColumnFilter = { id: 'kind', op: 'in', value: ['active'] };
+    const onChange = vi.fn();
+    const { container } = render(<Harness filterFields={[declared]} loadPage={makeLoad()} urlState={{ page: null, sorting: [], filters: [active], onChange }} />);
+    await ready();
+    const chip = within(container.querySelector<HTMLElement>('[data-column-filter-chip="kind"]')!);
+    fireEvent.click(chip.getByRole('button', { name: /종류.*사용중/ }));
+    const editor = within(await screen.findByRole('dialog', { name: '종류' }));
+    expect(editor.getByText('종류 목록을 볼 권한이 없습니다')).toBeTruthy();
+    // The trace number stays folded under 기술 정보 until opened.
+    const trace = declared.optionsAnswer.response.correlationId;
+    expect(editor.queryByText(new RegExp(trace))).toBeNull();
+    fireEvent.click(editor.getByRole('button', { name: '기술 정보' }));
+    expect(editor.getByText(new RegExp(trace))).toBeTruthy();
+    expect(editor.queryByRole('button', { name: '적용' })).toBeNull();
+    expect(editor.queryByRole('button', { name: '지우기' })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    fireEvent.click(chip.getByRole('button', { name: '종류 필터 지우기' }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ filters: [] }), 'user');
+  });
+});

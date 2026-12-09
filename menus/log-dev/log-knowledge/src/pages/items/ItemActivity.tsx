@@ -2,7 +2,7 @@ import { itemBadgeMessages, itemMessages } from '../../messages';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
+import { ActivityStream, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
 import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
@@ -117,12 +117,10 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
   const category = offered.includes(picked) ? picked : 'all';
   const pages = useActivityPages({ itemId: item.id, ...(category === 'all' ? {} : { categories: [category] }) });
   const { response } = pages;
+  const outcome = response && response.outcome !== 'ok' ? response : null;
   const denied = response?.outcome === 'forbidden' || pages.blocked === 'denied';
   const hidden = (response?.outcome === 'ok' && response.data === null) || pages.blocked === 'hidden';
-  const readable = response?.outcome === 'ok' && response.data !== null;
-  let status: 'loading' | 'error' | 'ready' = 'loading';
-  if (denied || hidden || readable) status = 'ready';
-  else if (response) status = 'error';
+  const status = response ? 'ready' : 'loading';
   let emptyText: Text = itemMessages.activityEmpty;
   if (denied) emptyText = itemMessages.activityDenied;
   if (hidden) emptyText = itemMessages.activityHidden;
@@ -131,6 +129,11 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
   if (item.publicationState === 'archived') composer = <p className="t-caption">{tx(itemMessages.commentArchived)}</p>;
   else if (!can(itemComment.permission)) composer = <p className="t-caption">{tx(itemMessages.commentNoRight)}</p>;
   else composer = <ItemComposer key={item.id} itemId={item.id} />;
+
+  if (denied || hidden) composer = null;
+  // The composer slot is below the category controls. Keep those controls available to leave an empty or refused category.
+  // One fragment in every state, so a failed read never remounts the composer (its draft and unconfirmed send live in it).
+  const composerAndOutcome = <>{composer}{outcome && <OutcomeView response={outcome} onRetry={pages.restart} emptyText={tx(itemMessages.activityEmpty)} compact>{() => null}</OutcomeView>}</>;
 
   // The screen's one people lookup (`PeopleNamesScope` in `ItemDetail`): one person reads the same in the header, revisions and here.
   const label = useActorLabels(pages.rows.map(entry => entry.actorId));
@@ -145,5 +148,5 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
     category={category} onCategoryChange={id => { const next = offered.find(candidate => candidate === id); if (next) setCategory(next); }}
     hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
     onLoadOlder={pages.error ? pages.retry : pages.load}
-    status={status} onRetry={pages.restart} emptyText={tx(emptyText)} composer={denied || hidden ? null : composer} />;
+    status={status} onRetry={pages.restart} emptyText={outcome ? '' : tx(emptyText)} composer={composerAndOutcome} />;
 }

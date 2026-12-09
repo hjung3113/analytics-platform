@@ -90,6 +90,27 @@ describe('page header yield order (#303)', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('폭을 먼저 양보하는 설명');
   });
 
+  // A long description must wrap inside the viewport and sit above the query bar row (#3764 UX-06): the tooltip goes to document.body with the
+  // same width bound as InfoTip, so neither the header row's stacking nor a one-line run past the screen edge can hide it.
+  it.each([false, true])('opens the description tooltip outside the page with a bounded, wrapping width (collapsed %s)', async collapsed => {
+    const user = userEvent.setup();
+    const widths = headerWidths();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    if (collapsed) widths.set(999);
+    const description = collapsed
+      ? screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })
+      : screen.getByText('폭을 먼저 양보하는 설명');
+    for (let i = 0; i < 10 && document.activeElement !== description; i++) await user.tab();
+    expect(description).toHaveFocus();
+    const tooltip = await screen.findByRole('tooltip');
+    const content = tooltip.closest<HTMLElement>('[data-side]')!;
+    expect(view.container.contains(content)).toBe(false);
+    // A long token without spaces (an equipment ID) wraps inside the bound instead of being clipped by the content's overflow.
+    expect(content).toHaveClass('max-w-72', 'wrap-anywhere');
+  });
+
   it('preserves focus on another control through both description transitions', async () => {
     const user = userEvent.setup();
     const widths = headerWidths();

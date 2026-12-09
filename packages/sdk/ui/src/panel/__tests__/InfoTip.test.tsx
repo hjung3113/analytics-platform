@@ -31,6 +31,14 @@ describe('InfoTip (#2300)', () => {
     expect(screen.getByRole('button', { name: '설명' })).toHaveAttribute('aria-describedby', 'd1');
   });
 
+  it('wraps a long token inside its width bound instead of clipping it (#3764)', async () => {
+    const user = userEvent.setup();
+    render(<InfoTip label="설명">EQUIPMENT_0123456789_ABCDEFGHIJ_LONG_OBJECT_ID</InfoTip>);
+    await user.tab();
+    const content = (await screen.findByRole('tooltip')).closest<HTMLElement>('[data-side]')!;
+    expect(content).toHaveClass('max-w-72', 'wrap-anywhere');
+  });
+
   it('opens its tooltip on focus and closes on Escape', async () => {
     const user = userEvent.setup();
     render(<InfoTip label="설명">조회 기준 설명</InfoTip>);

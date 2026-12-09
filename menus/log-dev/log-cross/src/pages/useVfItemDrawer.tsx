@@ -13,5 +13,5 @@ export function useVfItemDrawer({ refresh, rows }: { refresh: () => void; rows: 
   const view = View
     ? <View selection={detail.selected} onClose={detail.close} onDecided={detail.refresh} returnFocusRef={detail.returnFocusRef} />
     : null;
-  return { itemControl: detail.control, view };
+  return { itemControl: detail.control, activeRowId: detail.activeRowId, view };
 }

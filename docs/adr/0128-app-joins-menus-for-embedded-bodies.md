@@ -16,6 +16,8 @@ Round 상세(`menu-log-models`)의 «원본/시퀀스» 탭은 로그 탐색(`me
 - **본문은 페이지 틀과 주소 키에서 분리한다.** 본문은 `PlatformPage` 없이 `frame`을 받고, 주소 키 이름(`tab`·`focus`·`drawer`)을 호스트가 정한다. Round 화면은 `tab`을 개발 건 상세의 `rounds`·`history`로 쓰므로 탭 본문은 `sourceTab`·`sourceFocus`·`sourceDrawer`를 쓴다.
 - **Round 탭은 읽기 전용이다.** 조사 행을 만들지도 찾지도 않고 Round의 샘플 목록(`roundDetail.sampleSet`)으로 Source를 읽는다. 저장 조건·근거 위치 바구니·담기는 이 탭에 없다.
 
+- **셋째 슬롯(#3809).** `menu-log-models`는 지연 로드하는 `./vf-item-view`를, `menu-log-cross`와 `menu-log-my-work`는 각각 `./vf-item-slot`을 연다. 앱의 `main.tsx`가 같은 본문을 두 슬롯에 연결한다. 두 큐는 선택이 비어도 슬롯을 페이지 수명 동안 마운트해 초안과 미확인 쓰기를 유지한다. 슬롯이 비어 있으면 Round 링크를 사용한다.
+
 ## 채택하지 않은 것
 
 - 메뉴 간 lint 예외: 규칙 2의 첫 예외가 되고 소유자 승인이 필요하다.
@@ -24,4 +26,4 @@ Round 상세(`menu-log-models`)의 «원본/시퀀스» 탭은 로그 탐색(`me
 
 ## 결과
 
-`tooling/eslint`의 앱 `main.tsx` 프리셋만 두 서브경로를 연다(경계 테스트가 다른 앱 파일·메뉴·`src` 경로를 막는지 고정한다). 세 번째 호스트가 이 본문을 품으려 하면 슬롯을 공용 패키지로 올리는지 다시 정한다.
+`tooling/eslint`의 앱 `main.tsx` 프리셋만 이 연결에 필요한 각 서브경로를 연다(경계 테스트가 다른 앱 파일·메뉴·`src` 경로를 막는지 고정한다). 세 번째 호스트가 같은 본문을 품으려 하면 슬롯을 공용 패키지로 올리는지 다시 정한다.

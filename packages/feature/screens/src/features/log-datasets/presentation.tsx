@@ -38,6 +38,7 @@ export function ReadView<T>({ query, children, loading }: { query: ReadState<T>;
   if (query.status === 'loading') return loading ?? <p role="status" className="text-sm text-text-secondary">{tx(m.loading)}</p>;
   const comparisonError = comparisonFailureCode(query.data);
   if (query.status === 'error' && !query.denied && comparisonError) return <Callout tone="red" title={tx(m.comparisonFailure[comparisonError])}>{null}</Callout>;
+  if (query.notice) return query.notice;
   if (query.status === 'error') return <Callout tone="red" title={query.denied ? tx(m.read.denied) : tx(m.read.loadError)} action={<Button variant="secondary" size="toolbar" onClick={query.retry}>{tx(m.read.retry)}</Button>}>{null}</Callout>;
   if (!query.data) return <p role="status" className="text-sm text-text-secondary">{tx(m.read.notFound)}</p>;
   return children(query.data);
