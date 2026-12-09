@@ -46,6 +46,8 @@ export type PastedRowsInputProps<Value = string> = {
   /** Restore raw cells when remounting a saved draft, including rows with errors. */
   initialRows?: readonly (readonly string[])[];
   onDraftChange?(rows: readonly (readonly string[])[]): void;
+  /** Inspect the single-line cells of a parsed range before it is written. Return null to preserve the current draft. */
+  preparePaste?(rows: readonly (readonly string[])[], start: { row: number; column: number }): readonly (readonly string[])[] | null;
   disabled?: boolean;
 };
 
@@ -78,7 +80,7 @@ function inspect<Value>(rows: readonly DraftRow[], columns: readonly PastedRowsC
 }
 
 export function PastedRowsInput<Value = string>({
-  ref, columns, maxRows, label, describedBy, onChange, initialRows, onDraftChange, disabled = false,
+  ref, columns, maxRows, label, describedBy, onChange, initialRows, onDraftChange, preparePaste, disabled = false,
 }: PastedRowsInputProps<Value>) {
   const t = useMessages(messages);
   const id = useId();
@@ -131,12 +133,23 @@ export function PastedRowsInput<Value = string>({
       setNotice(incoming.kind);
       return;
     }
-    if (incoming.rows.some(cells => cells.length + column > columns.length)) {
+    const pasted = preparePaste
+      ? preparePaste(incoming.rows.map(cells => cells.map(singleLine)), { row, column })
+      : incoming.rows;
+    if (!pasted?.length) {
+      setNotice(null);
+      return;
+    }
+    if (pasted.length + row > maxRows) {
+      setNotice('oversized');
+      return;
+    }
+    if (pasted.some(cells => cells.length + column > columns.length)) {
       setNotice('extraColumns');
       return;
     }
     const next = [...rows];
-    for (const [offset, cells] of incoming.rows.entries()) {
+    for (const [offset, cells] of pasted.entries()) {
       const at = row + offset;
       const target = next[at] ?? { id: nextId.current++, cells: [] };
       const merged = [...target.cells];

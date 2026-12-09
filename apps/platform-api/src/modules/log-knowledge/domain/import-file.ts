@@ -26,6 +26,7 @@ export type ImportFileRefusal =
   | 'invalid_headers'
   | 'missing_header'
   | 'duplicate_header'
+  | 'repeated_header'
   | 'unsupported_type'
   | 'encoding'
   | 'sheet_count'
@@ -56,6 +57,8 @@ export interface HeaderFailure {
 export interface ParseOptions {
   /** Runs after the blank-header check and replaces the identical-header refusal (`invalid_headers`) when set. */
   recognizeHeaders?: (headers: string[]) => HeaderFailure | null;
+  /** Refuse the file before staging if a data row contains another header. */
+  isRepeatedHeader?: (row: readonly string[], headers: readonly string[]) => boolean;
 }
 
 const REFUSAL_STATUS: Record<ImportFileRefusal, 400 | 413> = {
@@ -65,6 +68,7 @@ const REFUSAL_STATUS: Record<ImportFileRefusal, 400 | 413> = {
   invalid_headers: 400,
   missing_header: 400,
   duplicate_header: 400,
+  repeated_header: 400,
   unsupported_type: 400,
   encoding: 400,
   sheet_count: 400,
@@ -144,6 +148,8 @@ function parseCsvText(
   if (headerRefusal) return refuseHeaders(headerRefusal);
   if (dataRows.length === 0) return refuse('empty');
   if (dataRows.length > limits.maxRows) return refuse('too_many_rows');
+  const isRepeatedHeader = options?.isRepeatedHeader;
+  if (isRepeatedHeader && dataRows.some(record => isRepeatedHeader(record, headers))) return refuse('repeated_header');
   const rows = dataRows.map((record) => ({
     cells: Object.fromEntries(headers.map((header, i) => [header, record[i] ?? ''])),
     parseErrors: [],
@@ -327,6 +333,9 @@ async function parseXlsxBytes(bytes: Uint8Array, options?: ParseOptions): Promis
       } else if (read.text !== '') any = true;
     });
     if (!any) continue;
+    if (parseErrors.length === 0 && options?.isRepeatedHeader?.(headers.map(header => cells[header] ?? ''), headers)) {
+      return refuse('repeated_header');
+    }
     rows.push({ cells, parseErrors });
   }
   if (rows.length === 0) return refuse('empty');

@@ -9,7 +9,7 @@ import { signInAs } from './support';
  */
 const FIXTURE = [
   '설비사명\t공정명\t모델명', 'Alpha Semicap\tEtch\tAlpha 100', 'Alpha Semicap\tEtch, Planarization\tAlpha 200', 'Delta Corp\tEtch, Dry Clean\tDelta 1', 'Delta Corp\t\tDelta 2',
-  'Beta Systems\tDeposition\tBeta 30 (retired)', 'Gamma Tech (retired)\tEtch\tGamma 2', 'Alpha Semicap\t\tAlpha', '\tEtch\tNo Maker',
+  'Beta Systems\tDeposition\tBeta 30 (retired)', 'Gamma Tech (retired)\tEtch\tGamma 2', 'Alpha Semicap\t\tAlpha', `Alpha Semicap\tEtch\t${'X'.repeat(65)}`,
 ].join('\n');
 const step = (page: Page) => page.locator('[aria-label="가져오기 단계"] [aria-current="step"]');
 
@@ -20,7 +20,13 @@ async function openWizard(page: Page) {
   await expect(page.getByRole('heading', { name: '1. 목록 붙여넣기' })).toBeFocused();
 }
 async function check(page: Page, text: string) {
-  await page.getByLabel('붙여넣을 목록').fill(text);
+  const maker = page.getByRole('table', { name: '붙여넣을 목록' }).getByRole('textbox', { name: '1 · 설비사명' });
+  await maker.focus();
+  await maker.evaluate((input, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
   await page.getByRole('button', { name: '검사' }).click();
 }
 /** The model-name cell of a catalog row (code and name can read the same, so the name column is addressed on its own). */
@@ -70,7 +76,11 @@ test.describe('카탈로그 가져오기 마법사(#1195 c)', () => {
 
   test('머리글이 빠지면 어느 머리글인지 알려 주고 다시 검사할 수 있다', async ({ page }) => {
     await openWizard(page);
-    await check(page, '설비사명\t공정명\nAlpha Semicap\tEtch');
+    await page.getByLabel('CSV 파일 선택').setInputFiles({
+      name: 'missing-model.csv', mimeType: 'text/csv', buffer: Buffer.from('설비사명,공정명\nAlpha Semicap,Etch'),
+    });
+    await expect(page.getByText('· 파일 missing-model.csv')).toBeVisible();
+    await page.getByRole('button', { name: '검사' }).click();
     await expect(page.getByText(/‘모델명’ 머리글이 없습니다/)).toBeVisible();
     await expect(step(page)).toContainText('목록 붙여넣기');
     await expect(page.getByRole('button', { name: '검사' })).toBeEnabled();

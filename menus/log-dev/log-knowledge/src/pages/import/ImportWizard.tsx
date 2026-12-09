@@ -1,4 +1,4 @@
-import { commonMessages, importMessages, modelsMessages } from '../../messages';
+import { commonMessages, importMessages } from '../../messages';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, Info, X } from 'lucide-react';
 import { type ActionResult, type ActionSpec, type ApiResponse, type Text } from '@ap/contracts';
@@ -18,7 +18,7 @@ import { ImportRowsTable } from './ImportTables';
 import { clearDraft, clearStaleDraft, readDraft, writeDraft, type ImportDraftOwner, type ImportInput } from './importDraft';
 import {
   IMPORT_TABLE_MESSAGES, JOB_STATUS_COPY, PASTE_ROW_LIMIT, STEP_LABEL, importGridText, actionFailureCopy, applyEndText, cellOf, conflictText, countNewParents, fetchAllRows, nextStep, pasteRefusalCopy,
-  importDataRows, previewImportCsv, previousStep, resolveInBatches, runApplyLoop, stepSkipped, type AllRows, type ApplyEnd, type ApplyProgress, type StepId,
+  importDataRows, importGridColumns, prepareModelPaste, previewImportCsv, previousStep, resolveInBatches, runApplyLoop, stepSkipped, type AllRows, type ApplyEnd, type ApplyProgress, type StepId,
 } from './importModel';
 
 type Spec<I, T> = ActionSpec<I, T>;
@@ -94,6 +94,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const [step, setStep] = useState<StepId>(1);
   const [input, setInput] = useState(saved?.input ?? EMPTY_INPUT);
   const [emptyCheck, setEmptyCheck] = useState(false);
+  const [pasteError, setPasteError] = useState<Text | null>(null);
   /** A staged job saved by an earlier visit and not loaded yet; `failed` once cancelling it was refused. */
   const [resume, setResume] = useState<{ jobId: string; failed?: boolean } | null>(saved?.jobId ? { jobId: saved.jobId } : null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -109,6 +110,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const fileInput = useRef<HTMLInputElement>(null);
   const openCsvButton = useRef<HTMLButtonElement>(null);
   const pasteGrid = useRef<PastedRowsInputHandle>(null);
+  const focusPastedGrid = useRef(false);
   const uid = useId();
   const running = useRef(false);
   const mounted = useRef(true);
@@ -125,6 +127,11 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
 
   // Focus moves to the step heading on every step change (and on the first render).
   useEffect(() => { heading.current?.focus(); }, [step]);
+  useLayoutEffect(() => {
+    if (!focusPastedGrid.current) return;
+    focusPastedGrid.current = false;
+    pasteGrid.current?.focusFirstCell();
+  }, [revision]);
   useLayoutEffect(() => {
     clearStaleDraft(owner);
     mounted.current = true;
@@ -178,6 +185,10 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
 
   const submit = async () => {
     if (busy || resume !== null) return;
+    if (pasteError) {
+      pasteGrid.current?.focusFirstCell();
+      return;
+    }
     let payload: ImportPasteInput;
     switch (input.kind) {
       case 'csv':
@@ -282,7 +293,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   }
 
   function resetInput() {
-    setInput(EMPTY_INPUT); setEmptyCheck(false); setRevision(n => n + 1);
+    setInput(EMPTY_INPUT); setEmptyCheck(false); setPasteError(null); setRevision(n => n + 1);
   }
 
   async function openCsv(file: File) {
@@ -292,7 +303,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       const preview = await previewImportCsv(text);
       if (!mounted.current) return;
       setInput({ kind: 'csv', text, sourceName: file.name, preview });
-      setEmptyCheck(false); setRevision(n => n + 1); setError(null);
+      setEmptyCheck(false); setPasteError(null); setRevision(n => n + 1); setError(null);
     } catch {
       if (mounted.current) setError({ text: commonMessages.fileReadFailed });
     } finally {
@@ -350,7 +361,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   let body: ReactNode;
   if (step === 1) {
     const includeProcess = grid?.includeProcess ?? true;
-    const dataRows = grid ? importDataRows(grid.rows, includeProcess).length : 0;
+    const dataRows = grid ? importDataRows(grid.rows).length : 0;
     const inputLocked = busy || resume !== null;
     body = <div className="grid gap-4">
       {resume && <Notice tone="blue" title={tx(importMessages.canResume)}
@@ -361,17 +372,31 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
         </div>}>{tx(importMessages.resumeHelp)}</Notice>}
       <div className="grid gap-1.5">
         <p id={`${uid}-help`} className="text-sm text-text-secondary">{tx(includeProcess ? importMessages.gridHelp : importMessages.nameGridHelp)}</p>
-        <PastedRowsInput key={revision} ref={pasteGrid} label={tx(importMessages.pasteList)} describedBy={`${uid}-help ${uid}-limit`}
+        <PastedRowsInput key={revision} ref={pasteGrid} label={tx(importMessages.pasteList)} describedBy={`${uid}-help ${uid}-limit ${uid}-paste-error`}
           disabled={inputLocked || grid === null} maxRows={PASTE_ROW_LIMIT} {...(grid ? { initialRows: grid.rows } : {})}
-          columns={[
-            { label: tx(importMessages.makerName), required: true },
-            ...(includeProcess ? [{ label: tx(importMessages.processName) }] : []),
-            { label: tx(modelsMessages.name), required: true },
-          ]}
+          columns={importGridColumns(includeProcess, lang)}
+          preparePaste={(rows, start) => {
+            if (!grid) return null;
+            const prepared = prepareModelPaste(rows, start, grid);
+            setEmptyCheck(false); setError(null);
+            if (prepared.kind === 'refused') {
+              setPasteError(prepared.text);
+              return null;
+            }
+            setPasteError(null);
+            if (prepared.grid.includeProcess === includeProcess) return prepared.grid.rows;
+            if (prepared.grid.rows.length > 0) {
+              setInput({ kind: 'grid', grid: prepared.grid });
+              focusPastedGrid.current = true;
+              setRevision(n => n + 1);
+            }
+            return null;
+          }}
           onChange={() => undefined}
           onDraftChange={next => {
-            setInput({ kind: 'grid', grid: { rows: next, includeProcess } }); setEmptyCheck(false); setError(null);
+            setInput({ kind: 'grid', grid: { rows: next, includeProcess } }); setEmptyCheck(false); setPasteError(null); setError(null);
           }} />
+        <p id={`${uid}-paste-error`} role="status" className={pasteError ? 'text-sm text-text-danger-label' : 'sr-only'}>{pasteError && tx(pasteError)}</p>
         {input.kind === 'csv' && grid === null && <p className="text-sm text-text-secondary">{tx(importMessages.csvCheckOnly)}</p>}
         <p role="status" className={emptyCheck ? 'text-sm text-text-secondary' : 'sr-only'}>{emptyCheck && tx(importMessages.pasteBeforeCheck)}</p>
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -3,26 +3,36 @@
 // after trim and NFKC. The old code headers stay accepted as optional columns. At upload the server maps the
 // recognized headers itself, so no mapping step is needed. Pure.
 
-import type { HeaderFailure } from './import-file.js';
+import type { HeaderFailure, ParseOptions } from './import-file.js';
 
-/** Field → accepted header texts (compared after `headerKey`). Order is the order a duplicate is reported in. */
-export const MODEL_HEADER_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  vendor_name: ['설비사명', '설비사', '메이커명', '메이커', '제조사', 'vendor_name'],
-  model_name: ['모델명', '모델', 'model_name'],
-  process_names: ['공정명', '공정', 'process_names'],
-  vendor_code: ['vendor_code'],
-  model_code: ['model_code'],
-  process_codes: ['process_codes'],
-};
+/** The names-only template in legacy clipboard order. Files can map the same fields in any order. */
+export const MODEL_TEMPLATE_COLUMNS = [
+  { field: 'vendor_name', aliases: ['설비사명', '설비사', '메이커명', '메이커', '제조사', 'vendor_name'], required: true },
+  { field: 'process_names', aliases: ['공정명', '공정', 'process_names'], required: false },
+  { field: 'model_name', aliases: ['모델명', '모델', 'model_name'], required: true },
+] as const;
 
-/** The names a missing required header is reported as. */
-export const REQUIRED_MODEL_HEADERS = { vendor: '설비사명', model: '모델명' } as const;
+export const MODEL_CODE_COLUMNS = { vendor_name: 'vendor_code', process_names: 'process_codes', model_name: 'model_code' } as const;
 
 export const headerKey = (header: string): string => header.normalize('NFKC').trim();
 
-const FIELD_OF_HEADER: ReadonlyMap<string, string> = new Map(
-  Object.entries(MODEL_HEADER_ALIASES).flatMap(([field, names]) => names.map((n) => [headerKey(n), field] as const)),
+const FIELD_OF_HEADER = new Map<string, string>(
+  MODEL_TEMPLATE_COLUMNS.flatMap(column => column.aliases.map(alias => [headerKey(alias), column.field] as const)),
 );
+for (const field of Object.values(MODEL_CODE_COLUMNS)) FIELD_OF_HEADER.set(field, field);
+const requiredColumns = MODEL_TEMPLATE_COLUMNS.filter(column => column.required);
+const fieldOf = (header: string) => FIELD_OF_HEADER.get(headerKey(header));
+
+export function isRepeatedModelHeader(row: readonly string[], source: readonly string[]): boolean {
+  if (row.length === source.length && row.every((cell, index) => headerKey(cell) === headerKey(source[index] ?? ''))) {
+    return true;
+  }
+  const fields = row.map(fieldOf);
+  return requiredColumns.every(({ field }) => fields.includes(field) || fields.includes(MODEL_CODE_COLUMNS[field])) &&
+    row.every((cell, index) =>
+      fields[index] !== undefined || cell.trim() === '' ||
+      (source[index] !== undefined && headerKey(cell) === headerKey(source[index])));
+}
 
 export type ModelHeaderRecognition =
   | { kind: 'none' }
@@ -38,7 +48,7 @@ export function recognizeModelHeaders(headers: readonly string[]): ModelHeaderRe
   const byField = new Map<string, string[]>();
   const unknown = new Map<string, string[]>();
   for (const header of headers) {
-    const field = FIELD_OF_HEADER.get(headerKey(header));
+    const field = fieldOf(header);
     if (field === undefined) {
       unknown.set(headerKey(header), [...(unknown.get(headerKey(header)) ?? []), header]);
       continue;
@@ -48,9 +58,8 @@ export function recognizeModelHeaders(headers: readonly string[]): ModelHeaderRe
   const dup = [...byField.values(), ...unknown.values()].find((list) => list.length > 1);
   if (dup) return { kind: 'failed', code: 'duplicate_header', headers: dup };
   if (byField.size === 0) return { kind: 'none' };
-  const missing: string[] = [];
-  if (!byField.has('vendor_name') && !byField.has('vendor_code')) missing.push(REQUIRED_MODEL_HEADERS.vendor);
-  if (!byField.has('model_name') && !byField.has('model_code')) missing.push(REQUIRED_MODEL_HEADERS.model);
+  const missing = requiredColumns.filter(({ field }) => !byField.has(field) && !byField.has(MODEL_CODE_COLUMNS[field]))
+    .map(column => column.aliases[0]);
   if (missing.length > 0) return { kind: 'failed', code: 'missing_header', headers: missing };
   return { kind: 'mapped', mapping: Object.fromEntries([...byField].map(([field, list]) => [field, list[0] as string])) };
 }
@@ -59,4 +68,9 @@ export function recognizeModelHeaders(headers: readonly string[]): ModelHeaderRe
 export const modelHeaderFailure = (headers: string[]): HeaderFailure | null => {
   const r = recognizeModelHeaders(headers);
   return r.kind === 'failed' ? { code: r.code, headers: r.headers } : null;
+};
+
+export const modelImportOptions: ParseOptions = {
+  recognizeHeaders: modelHeaderFailure,
+  isRepeatedHeader: isRepeatedModelHeader,
 };

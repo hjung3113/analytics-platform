@@ -30,6 +30,9 @@ import {
   IMPORT_APPLY_STATUSES as MENU_IMPORT_APPLY_STATUSES,
   IMPORT_RESOLUTIONS as MENU_IMPORT_RESOLUTIONS,
   IMPORT_ROW_SORT_IDS as MENU_IMPORT_ROW_SORT_IDS,
+  MODEL_CODE_COLUMNS as MENU_MODEL_CODE_COLUMNS,
+  MODEL_TEMPLATE_COLUMNS as MENU_MODEL_TEMPLATE_COLUMNS,
+  isRepeatedModelHeader as menuRepeatedModelHeader,
   importActionSpecs,
   importEndpointSpecs,
   importRowFilterSpecs,
@@ -56,6 +59,7 @@ import { SPEC_MENU_PERMISSION } from '../spec-actions.js';
 import { REJECT_REASON_MAX, SPEC_BODY_MAX_BYTES, SPEC_FIELD_TYPES, SPEC_ROWS_MAX } from '../domain/spec-input.js';
 import { logKnowledgeContribution } from '../catalog-endpoints.js';
 import { APPLY_STATUSES, RESOLUTIONS } from '../domain/import-apply.js';
+import { MODEL_CODE_COLUMNS, MODEL_TEMPLATE_COLUMNS, isRepeatedModelHeader } from '../domain/import-headers.js';
 import { IMPORT_ROW_FILTER_SPECS, IMPORT_ROW_SORT_IDS } from '../import-endpoints.js';
 import { CATALOG_FILTER_SPECS } from '../domain/catalog-filters.js';
 import { ITEM_FILTER_SPECS } from '../domain/item-filters.js';
@@ -314,6 +318,25 @@ describe('log knowledge search menu vs the server', () => {
 });
 
 describe('catalog import staging declarations (#1195 a) vs the server', () => {
+  it('uses the legacy grid column order, aliases and optional columns of the server template', () => {
+    expect(MENU_MODEL_TEMPLATE_COLUMNS).toEqual(MODEL_TEMPLATE_COLUMNS);
+    expect(MENU_MODEL_CODE_COLUMNS).toEqual(MODEL_CODE_COLUMNS);
+  });
+
+  it.each([
+    ['alias-led', ['제조사', '공정', '모델'], ['설비사명', '공정명', '모델명'], true],
+    ['names with a blank code', ['제조사', '모델', 'model_code'], ['모델명', 'vendor_name', ''], true],
+    ['names with a code alias', ['제조사', '모델', 'model_code'], ['vendor_name', 'model_name', 'model_code'], true],
+    ['legacy codes', ['vendor_code', 'model_code'], ['vendor_code', 'model_code'], true],
+    ['custom headers', ['Maker ID', 'Model ID'], ['Maker ID', 'Model ID'], true],
+    ['custom header and aliases', ['제조사', '모델', 'Notes'], ['vendor_name', 'model_name', 'Notes'], true],
+    ['data with a header word', ['제조사', '모델'], ['Maker', '모델'], false],
+    ['data in a code column', ['제조사', '모델', 'model_code'], ['설비사명', '모델명', 'M1'], false],
+  ] as const)('agrees whether a %s body row is another header', (_label, source, row, repeated) => {
+    expect(isRepeatedModelHeader(row, source)).toBe(repeated);
+    expect(menuRepeatedModelHeader(row, source)).toBe(repeated);
+  });
+
   it('declares the same read in the same order, with the same keys, right and workspace rule', () => {
     expect(serverImportEndpoints).toHaveLength(1);
     expect(importEndpointSpecs.map((s) => s.id)).toEqual(serverImportEndpoints.map((e) => e.spec.id));

@@ -229,6 +229,9 @@ describe('catalog import wizard', () => {
   it.each([
     ['editable', '설비사명,공정명,모델명\nMaker,Etch,Model\nvendor_name,process_names,model_name'],
     ['file-only', 'vendor_name,model_name,model_code\nMaker,Model,M1\nvendor_name,model_name,model_code'],
+    ['alias-led Korean', '제조사,공정,모델\nMaker,Etch,Model\n설비사명,공정명,모델명'],
+    ['alias-led English', '제조사,공정,모델\nMaker,Etch,Model\nvendor_name,process_names,model_name'],
+    ['alias-led file-only', '제조사,공정,모델,model_code\nMaker,Etch,Model,M1\n설비사명,공정명,모델명,'],
   ])('blocks a repeated template header in an %s CSV before staging', async (_mode, text) => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
@@ -238,6 +241,20 @@ describe('catalog import wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: '검사' }));
     expect(await screen.findByText('CSV의 첫 줄에만 머리글을 남겨 주세요.', {}, slow)).toBeTruthy();
     expect(calls).toEqual([]);
+  });
+
+  it('previews an alias-led CSV in grid order and stages the edited fields', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
+    const file = Object.assign(new File([], 'aliases.csv'), { text: async () => '모델,제조사,공정\nModel,Maker,Etch' });
+    fireEvent.change(screen.getByLabelText('CSV 파일 선택'), { target: { files: [file] } });
+    await screen.findByText(/aliases\.csv/, {}, slow);
+    expect((await makerCell()).value).toBe('Maker');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '1 · 공정명' }).value).toBe('Etch');
+    fireEvent.change(screen.getByRole('textbox', { name: '1 · 모델명' }), { target: { value: 'Edited' } });
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
+    expect(calls[0]?.input).toEqual({ text: '설비사명\t공정명\t모델명\nMaker\tEtch\tEdited' });
   });
 
   it('asks before leaving and cancels the staged job with its current version', async () => {

@@ -120,6 +120,49 @@ it('stages and applies data rows only when a pasted range includes template head
   expect(await screen.findByText('적용했습니다')).toBeTruthy();
 });
 
+it('stages an alias header range in legacy grid order without its repeated headers', async () => {
+  const commands = await open();
+  const first = 'Preview Maker\tEtch\tPreview Model 1';
+  const second = 'Preview Maker\tEtch\tPreview Model 2';
+  paste(screen.getByPlaceholderText(hint), `제조사\t공정\t모델\n${first}\nvendor_name\tprocess_names\tmodel_name\n${second}`);
+
+  const grid = screen.getByRole('table', { name: '붙여넣을 목록' });
+  expect(within(grid).getAllByRole('columnheader').map(header => header.textContent)).toEqual(['설비사명필수', '공정명', '모델명필수']);
+  expect(within(grid).getByRole<HTMLInputElement>('textbox', { name: '1 · 모델명' }).value).toBe('Preview Model 1');
+  expect(within(grid).getByRole<HTMLInputElement>('textbox', { name: '2 · 공정명' }).value).toBe('Etch');
+  fireEvent.click(screen.getByRole('button', { name: '검사' }));
+  await screen.findByRole('button', { name: '적용' });
+  expect(commands.mock.calls[0]?.[0].input).toEqual({ text: `설비사명\t공정명\t모델명\n${first}\n${second}` });
+});
+
+it.each([
+  ['TSV', 'text/plain', '설비사명\t모델명\t공정명\nMaker\tModel\tEtch'],
+  ['HTML', 'text/html', '<table><tr><th>vendor_name</th><th>model_name</th><th>process_names</th></tr><tr><td>Maker</td><td>Model</td><td>Etch</td></tr></table>'],
+])('rejects out-of-order %s headers without overwriting or staging the draft', async (_format, mime, range) => {
+  const commands = await open();
+  const maker = screen.getByRole<HTMLInputElement>('textbox', { name: '1 · 설비사명' });
+  fireEvent.change(maker, { target: { value: 'Keep Maker' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '1 · 모델명' }), { target: { value: 'Keep Model' } });
+  fireEvent.paste(maker, { clipboardData: { getData: (type: string) => type === mime ? range : '' } });
+
+  expect(maker.value).toBe('Keep Maker');
+  expect(screen.getByText(/공정명.*열 순서/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '검사' }));
+  expect(commands).not.toHaveBeenCalled();
+});
+
+it('stages the visible single-line values and omits the absent process column', async () => {
+  const commands = await open();
+  paste(screen.getByPlaceholderText(hint), 'vendor_name\tmodel_name\n"Preview\nMaker"\tPreview Model 1');
+
+  const grid = screen.getByRole('table', { name: '붙여넣을 목록' });
+  expect(within(grid).getByRole<HTMLInputElement>('textbox', { name: '1 · 설비사명' }).value).toBe('Preview Maker');
+  expect(within(grid).queryByRole('columnheader', { name: '공정명' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '검사' }));
+  await screen.findByRole('button', { name: '적용' });
+  expect(commands.mock.calls[0]?.[0].input).toEqual({ text: '설비사명\t모델명\nPreview Maker\tPreview Model 1' });
+});
+
 it('shows mock validation errors in the plan before applying', async () => {
   const commands = await open();
   const row = 'Preview Maker\tEtch\tPreview Model 1';

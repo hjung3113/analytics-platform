@@ -28,7 +28,7 @@ import {
 import { CATALOG_MENU_PERMISSION } from './catalog-actions.js';
 import { LOG_KNOWLEDGE_MENU_ID } from './catalog-menu.js';
 import { PASTE_MAX_BYTES, parsePastedText, pasteDelimiter, sanitizeImportFileName } from './domain/import-file.js';
-import { modelHeaderFailure, recognizeModelHeaders } from './domain/import-headers.js';
+import { modelImportOptions, recognizeModelHeaders } from './domain/import-headers.js';
 import { applySlots, parseSlots } from './import-admission.js';
 import { IMPORT_APPLY_BUDGET_MS, runApply } from './import-apply-service.js';
 import { UUID_PATTERN, importAuthorizer } from './import-actions.js';
@@ -76,7 +76,7 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
       if (!release) throw new MenuActionInvalidError([{ path: ['text'], code: 'busy' }]);
       let parsed: ReturnType<typeof parsePastedText>;
       try {
-        parsed = parsePastedText(text, { recognizeHeaders: modelHeaderFailure });
+        parsed = parsePastedText(text, modelImportOptions);
       } finally {
         release();
       }

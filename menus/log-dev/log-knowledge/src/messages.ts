@@ -908,8 +908,15 @@ export const importMessages = {
   freshAnyway: { ko: '그래도 새로 시작', en: 'Start fresh anyway' },
   resumeHelp: { ko: '이전에 검사한 작업이 남아 있습니다. 아직 적용하지 않았으므로 카탈로그는 바뀌지 않았습니다. 「새로 시작」은 그 작업을 취소하고 붙여넣은 내용을 지웁니다.', en: 'The previous check is still available. The catalog has not changed. Start fresh cancels that job and clears the pasted list.' },
   pasteList: { ko: '붙여넣을 목록', en: 'List to paste' },
-  gridHelp: { ko: '설비사명 · 공정명 · 모델명 순서로 붙여넣거나 직접 입력하세요. 양식 머리글은 검사에서 빠집니다. 공정은 쉼표로 구분하며, 공정 칸을 비우면 기존 연결을 해제합니다.', en: 'Paste or enter rows in maker, process, model order. The check skips template headers. Separate processes with commas. A blank process cell removes existing process links.' },
-  nameGridHelp: { ko: '설비사명 · 모델명 순서로 붙여넣거나 직접 입력하세요. 양식 머리글은 검사에서 빠집니다. 기존 공정 연결은 유지합니다.', en: 'Paste or enter rows in maker, model order. The check skips template headers and preserves existing process links.' },
+  gridHelp: { ko: '표의 열 순서대로 붙여넣거나 직접 입력하세요. 양식 머리글은 제외됩니다. 공정은 쉼표로 구분하며, 공정 칸을 비우면 기존 연결을 해제합니다.', en: 'Paste or enter rows in the order shown. Template headers are skipped. Separate processes with commas. A blank process cell removes existing process links.' },
+  nameGridHelp: { ko: '표의 열 순서대로 붙여넣거나 직접 입력하세요. 양식 머리글은 제외되며 기존 공정 연결은 유지합니다.', en: 'Paste or enter rows in the order shown. Template headers are skipped and existing process links are preserved.' },
+  pasteColumnOrder: (field: Text, columns: readonly Text[]): Text => ({
+    ko: `‘${field.ko}’ 열 순서를 확인해 주세요. ${columns.map(column => column.ko).join(' · ')} 순서로 붙여넣으세요.`,
+    en: `Check the position of ‘${field.en}’. Paste in this order: ${columns.map(column => column.en).join(', ')}.`,
+  }),
+  pasteAtFirstColumn: { ko: '머리글이 있는 범위는 설비사명 열에서 붙여넣으세요.', en: 'Paste a range with headers into the Maker name column.' },
+  pasteColumnCount: { ko: '붙여넣을 범위의 열 수를 양식에 맞춰 주세요.', en: 'Match the number of columns in the pasted range to the template.' },
+  pasteColumnSet: { ko: '공정명 열이 있는 행과 없는 행은 한 번에 가져올 수 없습니다. 빈 표에서 다시 붙여넣거나 CSV 파일을 여세요.', en: 'Paste rows with and without a process column in separate imports. Start with an empty grid or open a CSV file.' },
   openCsv: { ko: 'CSV 파일 열기', en: 'Open CSV file' },
   selectCsv: { ko: 'CSV 파일 선택', en: 'Select CSV file' },
   removeCsv: { ko: 'CSV 제거', en: 'Remove CSV' },
@@ -1026,9 +1033,6 @@ export const importMessages = {
   skip: { ko: '건너뛰기', en: 'Skip' },
   fileValue: { ko: '파일 값', en: 'File value' },
   catalogState: { ko: '카탈로그 쪽 상황', en: 'Catalog status' },
-  makerHeader: { ko: importMessagesMakerName.ko, en: 'vendor_name' },
-  processHeader: { ko: importMessagesProcessName.ko, en: 'process_names' },
-  modelHeader: { ko: modelsMessages.name.ko, en: 'model_name' },
   newMaker: (name: string): Text => ({ ko: `새 설비사 ‘${name}’`, en: `new maker ‘${name}’` }),
   newProcesses: (names: readonly string[]): Text => {
     const quoted = names.map(name => `‘${name}’`).join(', ');

@@ -48,6 +48,7 @@ describe('importPaste', () => {
     ['missing 모델명', '설비사명\t공정명\nA\tB', ['text:missing_header', 'text.headers.모델명:missing_header']],
     ['both missing', '공정명\nA', ['text:missing_header', 'text.headers.설비사명:missing_header', 'text.headers.모델명:missing_header']],
     ['duplicate alias', '설비사명\t제조사\t모델명\nA\tB\tC', ['text:duplicate_header', 'text.headers.설비사명:duplicate_header', 'text.headers.제조사:duplicate_header']],
+    ['repeated template', '제조사,모델\nA,B\nvendor_name,model_name', ['text:repeated_header']],
     ['empty', '  \n', ['text:empty']],
     ['ragged rows', '설비사명\t모델명\nA', ['text:unreadable']],
     ['too many rows', `설비사명,모델명\n${Array.from({ length: 1001 }, (_, i) => `A,M${i}`).join('\n')}`, ['text:too_many_rows']],
