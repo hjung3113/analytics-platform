@@ -28,7 +28,7 @@ function refreshProject(p: Project, actor = 'synthetic') {
 const publicRound = ({ ownerModelId: _modelId, ownerSoftwareId: _softwareId, ...round }: StoredRound): RoundDetail => round;
 const field = (path: string, code: string): FieldError => ({ path: path.split('.'), code });
 
-export { setProjectMockSoftwareCatalog, setProjectMockSoftwareLookup } from './software';
+export { setProjectMockSoftwareCatalog } from './software';
 
 function validatedProjectSoftwareId(modelId: string, softwareId: unknown): string | null {
   if (softwareId === undefined || softwareId === null) return null;

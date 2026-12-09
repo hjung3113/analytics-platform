@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
-import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareLookup } from './index';
+import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareCatalog } from './index';
 import { models } from './fixtures';
 import type { RequestDetail, RuleResult, RoundDetail } from '../endpoints';
 import type { PageSort } from '@ap/contracts';
@@ -11,7 +11,7 @@ const readAs = (actor: string, name: string, params: Params = {}) => logLifecycl
 const write = (name: string, input: Params) => logLifecycleActionsMock.find(a => a.spec.id === `logLifecycle.${name}`)?.handle({ input, actor: 'admin', scopeId: null });
 beforeEach(() => {
   resetLifecycle();
-  setProjectMockSoftwareLookup((modelId, softwareId) => modelId === fixtureId(1) && softwareId === fixtureId(31) ? '3.2.1' : null);
+  setProjectMockSoftwareCatalog(modelId => modelId === fixtureId(1) ? [{ id: fixtureId(31), versionLabel: '3.2.1' }] : []);
 });
 describe('synthetic lifecycle screen fixture', () => {
   it('serves the assembled hierarchy with four levels, two paths, unassigned models and paging', () => {
