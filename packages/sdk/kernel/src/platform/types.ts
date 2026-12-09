@@ -140,6 +140,11 @@ export type AccessRequestState = {
   /** The role the reader needs, shown as «필요한 역할» in place of the missing block. Omit to keep the standard permission display. */
   requiredRole?: string;
   /**
+   * The place's own explanation for a wall that offers no request, shown in place of the generic «관리자에게 요청하세요» (for a permission that
+   * cannot be requested, so «ask someone» would be a dead end). Plain text, already in the reader's language. Omit to keep the generic sentence.
+   */
+  note?: string;
+  /**
    * Why `pending` is null, when the app knows (#1933): `checking` = the read is running, `error` = it failed (`retry` re-reads it). Absent = unknown for
    * another reason (a mock, a session not ready, a place with no mapping): the plain request entry, as before. Set `checking` only while a read really runs.
    */

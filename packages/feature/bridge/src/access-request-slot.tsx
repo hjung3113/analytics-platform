@@ -10,8 +10,16 @@ import { featureQueryClient, useFeatureSession } from './feature/session';
 /** Where the user reads their requests: 내 활동 › 권한 요청 (`/permission-requests`). */
 const STATUS_MENU_ID = 'permission-requests';
 
-/** Kernel permissions the requester page cannot ask for. */
-const NOT_REQUESTABLE_PERMISSIONS: ReadonlySet<string> = new Set(['console:access']);
+/**
+ * Kernel permissions the requester page cannot ask for, each with the wall's own explanation (`AccessRequestState.note`) instead of a bare
+ * «관리자에게 요청하세요». `console:access` follows `workspace.admin`: the admin role, or a governed admin grant at a lower Role Level.
+ */
+const NOT_REQUESTABLE_NOTES: Readonly<Record<string, Text>> = {
+  'console:access': {
+    ko: '이 화면은 플랫폼 관리자이거나 관리자 권한을 받은 사람만 열 수 있습니다. 이 권한은 요청으로 받을 수 없으니 플랫폼 관리자에게 문의하세요.',
+    en: 'Only platform administrators, or people granted administrator access, can open this screen. This access cannot be requested; ask a platform administrator.',
+  },
+};
 
 /**
  * Why a scoped place's state is unknown (#1933): `checking` only while a fetch really runs, `error` once it failed and nothing re-runs it.
@@ -94,11 +102,14 @@ function ScopePending({ target, children }: { target: Exclude<PermissionRequestT
 
 function MenuPending({ permission, children }: { permission: string; children: (state: AccessRequestState) => ReactNode }) {
   const { registry, resolveLink, route } = usePlatform();
+  const { tx } = useI18n();
   const declaration = route?.menu.requiredCapability;
   if (declaration?.requestOnMenuDenial !== undefined && permission === route?.menu.permission) {
     return <CapabilityPending capability={declaration.id} copy={declaration.requestOnMenuDenial}>{children}</CapabilityPending>;
   }
-  const link = permission !== 'features:access' && !NOT_REQUESTABLE_PERMISSIONS.has(permission)
+  const note = NOT_REQUESTABLE_NOTES[permission];
+  if (note !== undefined) return <>{children({ pending: null, statusHref: null, requestHref: null, note: tx(note) })}</>;
+  const link = permission !== 'features:access'
     && isReachable(registry, { menuId: STATUS_MENU_ID }) ? resolveLink(STATUS_MENU_ID, { returnTo: true }) : null;
   const href = link?.allowed ? link.href : null;
   return <>{children({ pending: null, statusHref: href, requestHref: href })}</>;
