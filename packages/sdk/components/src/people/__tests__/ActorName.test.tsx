@@ -8,6 +8,8 @@ import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testin
 import { ActorName, useActorNameList } from '../ActorName';
 
 const KNOWN = 'a1b2c3d4-0000-4000-8000-000000000001';
+/** What a tooltip shows of an id: the first eight characters and «…» (`shortId`). */
+const KNOWN_SHORT = 'a1b2c3d4…';
 const UNNAMED = 'abcdef12-3456-4000-8000-000000000002';
 /** A second person with the same display name as KNOWN. */
 const NAMESAKE = 'a1b2c3d4-0000-4000-8000-000000000009';
@@ -75,10 +77,14 @@ it('describes the name by a hidden element holding the full id, once, closed and
   expect(visibleText(document.body)).not.toContain(KNOWN);
   // Pointer hover keeps the native title (the look before this piece).
   expect(name).toHaveAttribute('title', KNOWN);
-  // Keyboard focus opens the id as a tooltip; the description stays the one id.
+  // Keyboard focus opens the short id (first eight characters and «…») as a tooltip, never the full id as visible text;
+  // the description (and the native title on hover) stays the full id.
   act(() => { name.focus(); });
-  expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN);
+  expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN_SHORT);
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent(KNOWN);
+  expect(visibleText(document.body)).not.toContain(KNOWN);
   expect(name).toHaveAccessibleDescription(KNOWN);
+  expect(name).toHaveAttribute('title', KNOWN);
 });
 
 it('draws its keyboard focus outline clear of the glyphs, like other inline focusables', async () => {
@@ -111,7 +117,8 @@ it('in a list, each person\'s first name is the tab stop with the tooltip; a rep
   // Tab visits one name per person, then moves on; the first name opens the tooltip.
   await user.tab();
   expect(first).toHaveFocus();
-  expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN);
+  expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN_SHORT);
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent(KNOWN);
   await user.tab();
   expect(screen.getByText('사용자 abcdef12')).toHaveFocus();
   await user.tab();
