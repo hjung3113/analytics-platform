@@ -76,7 +76,7 @@
 | [0062](0062-chart-catalog-focus-layout.md) | 차트 카탈로그는 D 집중형 + E 오른쪽 지원 레일 resize | Decided(2026-10-21, 소유자 위임에 따른 코디네이터) — #530, 공통 Panel 이관은 #575 |
 | [0063](0063-consumer-owned-chart-pieces-and-unbounded-drill.md) | 메뉴가 조립하는 차트 활성화·범주 줄·표시 제어, 드릴 깊이 상한 제거 | Decided(2026-10-21, 사용자) — #541·#580 S4, 0025의 깊이 제한 대체 — 0178 부분 대체 |
 | [0064](0064-topn-bar-and-lane-timeline.md) | TopN은 ChartSpec, Lane 시간선은 독립 Canvas 2D 부품 | Decided(2026-10-21, 코디네이터 위임) — #576 |
-| [0065](0065-log-dev-and-improvement-spaces-work-queue-first.md) | 표준 로그 개발·개선 실행 공간은 내 작업 우선(C) 메뉴 구성, 메뉴는 예정으로 등록 | Decided(2026-10-21, 사용자) — #252. 개정(2026-11-04, #1323): 개선 실행 공간 접음 |
+| [0065](0065-log-dev-and-improvement-spaces-work-queue-first.md) | 표준 로그 개발·개선 실행 공간은 내 작업 우선(C) 메뉴 구성, 메뉴는 예정으로 등록 | Decided(2026-10-21, 사용자) — #252. 개정(2026-11-04, #1323): 개선 실행 공간 접음. 개정(2026-12-09, #3933): 첫 화면은 작업 시작판, 메뉴는 넷 |
 | [0066](0066-feedbackops-merges-into-platform.md) | FeedbackOps를 플랫폼에 합친다 — 모두가 쓰는 기능은 플랫폼 전역, 관리자·개발자 화면은 업무 시스템 하나, 서버는 FeedbackOps 백엔드에서 출발, 독립 앱 은퇴 | Decided(2026-10-21, 사용자) — 0027·0038 대체, 설계 [합류 설계](../integration/history/feedbackops-merge-design.md), 지도 #598 |
 | [0067](0067-dockview-layout-engine-board-v2.md) | 보드와 분석 작업 영역은 같은 무료 Dockview 엔진을 쓰고, 보드 저장 모델을 칸 번호 순서의 V2로 옮긴다(grid는 대체 렌더러) | Decided(2026-10-22, 사용자 — #575 P0 추천 채택, 구현 세부는 코디네이터) — 결정 10 칸 수 상한은 0089가 대체 |
 | [0068](0068-permission-scope-and-business-system-link.md) | 권한은 FeedbackOps 부여 체계 하나로 업무 시스템까지 넓히고(`scope_kind`, 누출 테스트가 출시 조건), Managed System은 공간에 연결만 하며(권한을 주지 않음), 관리 화면은 최종적으로 콘솔(승인)과 피드백 운영(도메인 설정)으로 나눈다 | Decided(2026-10-22, 코디네이터, 사용자 위임) — #596, ADR-0045 결정 1 개정. 결정 3 배치는 0110이 대체 |
@@ -128,9 +128,9 @@
 | [0114](0114-opt-in-keep-previous-for-page-input-params.md) | `useMenuQuery(..., { keepPrevious })` opt-in: 페이지 입력 `params`만 바뀌면 받아들인 마지막 `ok`·`empty` 결과를 `refreshing`으로 남김(`completedAt`은 그 결과의 시각). Context·Scope·세션·엔드포인트 변경은 그대로 가림, 새 응답은 오류도 대체, 기본 꺼짐. 켠 화면 6곳(#1382) | Decided(2026-11-05, 소유자, #1365) |
 | [0115](0115-kernel-navigation-guard-for-unsaved-edits.md) | Kernel 이동 가드: 메뉴가 `useUnsavedGuard(dirty, …)`로 선언하면 `commit`·popstate 한 곳에서 이동을 보류하고 셸 대화상자로 확인(`머무르기`/`이동`). 같은 경로 쓰기·재작성·Scope·세션 변경은 보류 안 함, popstate는 `apIdx` 보정, 새로고침은 `beforeunload`만 | Decided(2026-11-06, 소유자, #1388) |
 | [0116](0116-platform-api-tokens-personal-and-service.md) | 개인·서비스 API 토큰으로 기존 업무 API 호출, 고위험 동작은 세션 전용 | Decided(2026-11-07) |
-| [0117](0117-validation-request-queue-claim-lease-heartbeat.md) | 검증 요청 큐: pull 모델 claim·lease·heartbeat·멱등 결과, 서버가 실행 시간대 판단(개정 2: 규칙 결과 의견 축, 개정 3: claim이 실행 프로파일로 요청을 고름) | Decided(2026-11-07, 개정 2026-11-11·2026-12-02) |
+| [0117](0117-validation-request-queue-claim-lease-heartbeat.md) | 검증 요청 큐: pull 모델 claim·lease·heartbeat·멱등 결과, 서버가 실행 시간대 판단(개정 2: 규칙 결과 의견 축, 개정 3: claim이 실행 프로파일로 요청을 고름, 개정 4: 표시 전용 작업자 종류와 lease 결합 파일 읽기) | Decided(2026-11-07, 개정 2026-11-11·2026-12-02·2026-12-09) |
 | [0118](0118-dynamic-hierarchy-navigation-sdk-piece.md) | 동적 계층 탐색: 메뉴 navTree + SDK HierarchyNav, 기본 drill·선택 tree, 본문 보류 | Decided(2026-11-07) |
-| [0119](0119-log-explorer-source-read-port-and-evidence-refs.md) | 로그 탐색: 서버 `SourceReadPort`로 원본을 요청 때 읽고 플랫폼에는 근거 위치 참조·조사 상태만 저장, 토큰 호출·내보내기 허용(scope 분리·예산·감사), 근거 위치 넘기기는 참조 전달 | Decided(2026-11-07) — 결정 1·3은 사람 등록 항목에 사람이 올린 파일에 한해 0182가 개정(2026-12-08) |
+| [0119](0119-log-explorer-source-read-port-and-evidence-refs.md) | 로그 탐색: 서버 `SourceReadPort`로 원본을 요청 때 읽고 플랫폼에는 근거 위치 참조·조사 상태만 저장, 토큰 호출·내보내기 허용(scope 분리·예산·감사), 근거 위치 넘기기는 참조 전달 | Decided(2026-11-07) — 결정 1·3은 사람 등록 항목에 사람이 올린 파일에 한해 0182가 개정(2026-12-08), Round에 올린 받은 로그에 한해 0184가 개정(2026-12-09) |
 | [0120](0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md) | 테스트 Dataset·Baseline은 Round와 별도 ID, 회귀 실행은 검증 요청 큐를 요청 주체 확장으로 재사용(ADR-0117 개정 포함), Baseline 자동 갱신 금지 | Decided(2026-11-07) |
 | [0121](0121-ordered-interval-track-sdk-piece.md) | 시퀀스 보기는 도메인을 모르는 SDK 범용 조각 `OrderedIntervalTrack`(순서 축 기본, 열린 구간 표시) | Decided(2026-11-07) |
 | [0122](0122-rule-catalog-is-a-token-submitted-read-only-snapshot.md) | 규칙 카탈로그는 Validator가 토큰으로 보고한 읽기 전용 스냅샷(정의 본문 저장 금지), 연결은 선언/수동 구분, 명세 커버리지는 읽을 때 계산 | Decided(2026-11-08) |
@@ -196,6 +196,7 @@
 | [0181](0181-verification-item-decisions.md) | 플랫폼은 VF 검토 항목 결정의 정본을 보관하고, 작업자는 검토 묶음 적용과 재병합을 수행한다 | Decided(2026-12-03, 소유자 결정 ①–⑦, #3406) |
 | [0182](0182-person-attached-log-evidence-files.md) | 사람이 올린 로그 근거 파일은 항목의 읽기 권한을 따르고 열람마다 기록한다(0119 결정 1·3을 사람 등록 항목에 한해 개정) | Decided(2026-12-08, 소유자 결정, #3807) |
 | [0183](0183-input-edit-contract.md) | 입력·수정은 한 계약을 따르고, 있는 값은 읽는 자리에서 제자리로 고치며, 글은 읽는 사람 기준 한 문서 형식으로 쓴다(0127의 표면별 서식을 좁힘) | Decided(2026-12-09, 소유자 결정, #3764) |
+| [0184](0184-received-logs-stored-as-archive-attachments.md) | 받은 로그는 압축 첨부로 저장하고 «파일, 줄»로 참조한다(0119 결정 1·3을 Round의 받은 로그에 한해 개정) | Decided(2026-12-09, 소유자 결정·리드, #3933) |
 
 새 ADR을 쓰면 이 표에 한 줄을 더한다.
 

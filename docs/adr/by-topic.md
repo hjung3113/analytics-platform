@@ -166,7 +166,7 @@ FeedbackOps 합류, 플랫폼 기능 메뉴, VOC·과제·감사 화면.
 - [0034](0034-user-facing-copy-no-contract-vocabulary.md) — 사용자 문구는 계약 어휘를 쓰지 않고 서버 message는 세부다
 - [0038](0038-host-module-contract-and-feedbackops-mounting.md) — 업무 모듈은 한 원본을 두 호스트에 탑재하고, FeedbackOps 화면은 플랫폼 셸의 협업 공간에 모듈로 올린다
 - [0045](0045-feedbackops-entry-link-mapping-and-scope.md) — FeedbackOps 진입 링크: 공간 → Managed System 매핑은 앱 정적 표(공간당 하나), 설문은 목록·상세까지, 복귀는 FeedbackOps에 요청, 전체 진입은 전용 권한
-- [0065](0065-log-dev-and-improvement-spaces-work-queue-first.md) — 표준 로그 개발·개선 실행 공간은 내 작업 우선(C) 메뉴 구성, 메뉴는 예정으로 등록
+- [0065](0065-log-dev-and-improvement-spaces-work-queue-first.md) — 표준 로그 개발·개선 실행 공간은 내 작업 우선(C) 메뉴 구성, 메뉴는 예정으로 등록; 개정: 첫 화면은 작업 시작판이고 메뉴는 넷(로그 개발 프로세스·대기열·기준·지식 허브)
 - [0066](0066-feedbackops-merges-into-platform.md) — FeedbackOps를 플랫폼에 합친다 — 모두가 쓰는 기능은 플랫폼 전역, 관리자·개발자 화면은 업무 시스템 하나, 서버는 FeedbackOps 백엔드에서 출발, 독립 앱 은퇴
 - [0071](0071-feedbackops-screen-bridge-and-api-fo-edge-prefix.md) — FeedbackOps 화면은 `@fops/frontend/global-screens` 다리(메뉴 `my-activity` 하나만 import, 호스트 이음매)로 올리고, 그 화면의 API는 `/api/fo`로 부르며 플랫폼 앞단이 접두사를 뗀다(FeedbackOps 경로는 그대로). 세션 세대마다 QueryClient를 비운다. mock에서는 `실서버 필요`
 - [0081](0081-feedbackops-operator-screens-platform-frame.md) — FeedbackOps 운영 화면은 플랫폼 틀(사이드바 `목록 범위`, 한 줄 머리)로 업무 시스템 `FeedbackOps`(부제 `피드백 운영`) 하나에 옮긴다: 레일 7섹션, 신고자 항목 제외, 바닥 블록은 셸 안 이동 + 복귀 줄, 사용자 메뉴 `FeedbackOps 전체` 제거
@@ -184,7 +184,7 @@ FeedbackOps 합류, 플랫폼 기능 메뉴, VOC·과제·감사 화면.
 - [0107](0107-log-knowledge-catalog-authority-keys-and-edit-rights.md) — 로그 지식 허브 P0 카탈로그: 원천은 허브(외부 공식 마스터는 `external_identity_map` 매핑만, 자동 병합 금지), 코드 원문 + NFKC·공백·대문자 `code_key` 유일, 비활성 행도 키 보유, Vendor 이동 거절, 편집은 `knowledge.catalog.manage`·`.import` capability(Admin 항상, Developer 요청)
 - [0109](0109-log-knowledge-item-ownership-revisions-assessments.md) — 로그 지식 Item은 Model 또는 SW 하나가 소유하고 소유는 바뀌지 않는다; Revision·판단 이벤트(확인/처리 두 축)·근거 포인터·링크는 추가 전용; 파생은 새 Item + 고정 Revision의 `derived_from`; 번호는 워크스페이스 카운터 원자 upsert; 쓰기 권한은 `knowledge.item.publish`
 - [0111](0111-log-knowledge-model-spec-is-the-source.md) — 로그 지식 허브: 모델 명세 Revision이 원본이고 SW 버전 차이는 «X부터» 추가 전용 변경점만, SW 순서 `release_order`, 명세 입력은 스트리밍·TSV txt·붙여넣기(첨부 아님), 모델 공통 후보→승인 흐름은 대체
-- [0117](0117-validation-request-queue-claim-lease-heartbeat.md) — 검증 요청 큐: pull 모델 claim·lease·heartbeat·멱등 결과, 서버가 실행 시간대 판단(개정 2: 규칙 결과 의견 축, 개정 3: claim이 실행 프로파일로 요청을 고름)
+- [0117](0117-validation-request-queue-claim-lease-heartbeat.md) — 검증 요청 큐: pull 모델 claim·lease·heartbeat·멱등 결과, 서버가 실행 시간대 판단(개정 2: 규칙 결과 의견 축, 개정 3: claim이 실행 프로파일로 요청을 고름, 개정 4: 표시 전용 작업자 종류와 lease 결합 파일 읽기)
 - [0119](0119-log-explorer-source-read-port-and-evidence-refs.md) — 로그 탐색: 서버 `SourceReadPort`로 원본을 요청 때 읽고 플랫폼에는 근거 위치 참조·조사 상태만 저장, 토큰 호출·내보내기 허용(scope 분리·예산·감사), 근거 위치 넘기기는 참조 전달
 - [0120](0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md) — 테스트 Dataset·Baseline은 Round와 별도 ID, 회귀 실행은 검증 요청 큐를 요청 주체 확장으로 재사용(ADR-0117 개정 포함), Baseline 자동 갱신 금지
 - [0122](0122-rule-catalog-is-a-token-submitted-read-only-snapshot.md) — 규칙 카탈로그는 Validator가 토큰으로 보고한 읽기 전용 스냅샷(정의 본문 저장 금지), 연결은 선언/수동 구분, 명세 커버리지는 읽을 때 계산
@@ -195,6 +195,7 @@ FeedbackOps 합류, 플랫폼 기능 메뉴, VOC·과제·감사 화면.
 - [0159](0159-attempt-diagnostic-separate-worker-write-and-source-acl-read.md) — 시도별 진단(`AttemptDiagnostic`)은 별도 worker 쓰기 경로·유한 상한·Source ACL 읽기, summary 투영은 자유 텍스트 없는 키 다섯 개, 첨부는 Source 참조로 미룸
 - [0181](0181-verification-item-decisions.md) — VF 검토 항목 결정, VF 검토 스냅샷 제출, 검토 묶음 적용·재병합 요청
 - [0182](0182-person-attached-log-evidence-files.md) — 사람 등록 항목에 올린 로그 근거 파일: 첨부로 보관, 읽기는 항목 권한, 열람마다 본문 없는 감사, 올리기는 댓글 권리, 삭제는 관리자·사유·tombstone(0119 개정)
+- [0184](0184-received-logs-stored-as-archive-attachments.md) — Round의 받은 로그: 압축 첨부(`log-archive`)로 보관, «파일, 줄» 참조는 풀어낸 본문 해시, Round를 열 때 파일 집합 고정, 읽기는 Round 가시성·열람마다 감사, 삭제는 관리자·사유·tombstone, 한도(0119·0117 개정)
 
 ## EV (설비 시각화)
 

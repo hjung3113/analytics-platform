@@ -270,7 +270,7 @@ Vendor targets open `log-models` with `{ vendorId }`; process targets use `{ ven
 | `logLifecycle.projectSetStage` | `id`, `toStage`, `reason?` (required for `cancelled`) | `expectedVersion` |
 | `logLifecycle.projectReopen` | `id`, `reason` | `expectedVersion` |
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?` (null clears), `softwareId?` (null clears) | `expectedVersion` |
-| `logLifecycle.roundOpen` | `projectId`, `sampleSet`, `note?` | none (`idempotencyKey`) |
+| `logLifecycle.roundOpen` | `projectId`, `sampleSet`, `note?`, or `logUploads` instead of `sampleSet` ([#3933](#received-round-logs-3933), not built) | none (`idempotencyKey`) |
 | `logLifecycle.roundClose` | `id` | `expectedVersion` |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (1–20, unique uuids) | none (`idempotencyKey`) |
 
@@ -580,6 +580,64 @@ This read contains no body text and writes no audit row, verdict, Gate decision 
 | I4 Open | 유효 lease에서만 새 전달 발급, 또는 별도 읽기 유예? | 유효 lease만 추천. heartbeat 재획득으로 재할당과 원본 접근 경합을 줄임 |
 
 입력 전달은 미구현이며 I1–I4 답과 사내 적합성 조건이 갖춰질 때 구현 노드를 연다. 출력 리포트는 [#1815 설계](../../../design/features/log-lifecycle/diagnostic-report-parity.md)가 소유한다.
+
+## Received Round logs (#3933)
+
+Contract for [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) and the [workspace design §15](../../../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933). **Not built.** This section is the skeleton the implementation nodes fill in; names, field shapes and codes below are the agreed ones and a node that must change one says so in its PR and updates this section. Until then the existing `roundOpen` (typed `sampleSet`) is the only way to open a Round.
+
+### Intake
+
+Upload profile `log-archive`: extensions `.gz`, `.zip`, 32 MiB per file (`UPLOAD_FILE_MAX_BYTES_BY_PROFILE['log-archive']`), magic-byte check (gzip `1f 8b`, zip `PK\x03\x04`), SHA-256 of the stored file. The bounded archive inspector (attachments module) reads an upload once and returns its entries: `{ entries: [{ entryName, contentSha256, lineCount, byteCount }], archiveSha256, inflatedBytes }`. Refusals do not cut: an archive over any [ADR-0184 limit](../../../adr/0184-received-logs-stored-as-archive-attachments.md) is refused whole, counting inflated bytes itself and never trusting the declared size. Unsafe entries (`..`, absolute or drive paths, nested archives, encrypted entries, symlinks, NUL or UTF-16 text) are refused. The inspector reads; it does not store inflated bytes. Contract: [attachments.md](attachments.md).
+
+### Reads
+
+| Read | Params | Answers |
+| --- | --- | --- |
+| `logLifecycle.roundLogInspect` (`lifecycle.round.manage`) | `{ attachmentIds: uuid[] }`: unlinked `log-archive` uploads of the caller | `{ rows: [{ attachmentId, fileName, archiveSha256, ok, entries: [{ entryName, contentSha256, lineCount, byteCount, order }], error: { path, code } or null, totals: { files, bytes, inflatedBytes } }] }`. The screen shows these rows before opening the Round. |
+| `logLifecycle.roundLogFiles` (Round visibility) | `{ roundId }` | `{ roundId, seq, rows: [{ seq, fileRef, entryName, attachmentId, contentSha256, lineCount, byteCount, result: 'pending' \| 'pass' \| 'fail' \| 'unconfirmed', deleted: boolean, change: { failDelta: number } or null }] }`, name order. `result` is derived from the latest `succeeded` attempt's `rule_result_evidence` (ADR-0184 decision 10); `change` is the rule-level `FAIL` evidence count delta against the previous Round of the project (`null` for the first Round). |
+
+`roundLogFiles` returns no bytes and writes no audit row. Reading bytes (download, preview, worker read) goes through the attachments read gate `admitRead` and writes one `attachment_read` row first (parent kind `validation_round_log`, Round id, `via`); a failed audit fails the read.
+
+### Writes
+
+| Action | `input` | Concurrency |
+| --- | --- | --- |
+| `logLifecycle.roundOpen` (extended) | `projectId`, exactly one of `sampleSet` or `logUploads` (`{ attachmentIds: uuid[] }`, 1–1000), `note?` | none (`idempotencyKey`) |
+| `logLifecycle.roundLogFileDelete` (admin, session only) | `attachmentId`, `reason` (1–500) | none |
+
+With `logUploads` the server inspects every upload again, builds `sample_set` server-side (`fileRef` = `attachmentId#entryName`, `sha256` = entry `contentSha256`, `sourceOwner` = `platform-attachment`, order = name order of all entries across the uploads), writes the `round_log_file` rows and links the attachments with parent kind `validation_round_log` in one transaction with the audit row. One refused upload refuses the whole call and opens nothing. Existing Round rules apply unchanged (`projectId: project_not_open | open_round_exists | not_found`, immutable `sample_set`). Sending both `sampleSet` and `logUploads`, or neither, is `malformed`.
+
+Delete keeps the `round_log_file` rows and marks the attachment archived with an erase request (tombstone, the ADR-0182 `deleteParentFile` path). There is no detach and no automatic expiry.
+
+Field errors (strict; an unknown key is `unexpected_field`):
+
+| Path | Codes |
+| --- | --- |
+| `logUploads.attachmentIds` | `required`, `too_many` (above 1000), `duplicate` |
+| `logUploads.attachmentIds.<i>` | `not_found` (unknown, other workspace, archived), `forbidden` (uploaded by another actor), `not_unlinked` (already linked to a parent), `wrong_profile` (not a `log-archive` upload), `malformed` (not a gzip or zip stream), `entry_unsafe`, `entry_name_invalid` (the entry name has a control character or makes `fileRef` longer than `FILE_REF_MAX` 1024 characters), `too_large` (archive over 32 MiB), `entry_too_large` (one entry over 128 MiB inflated), `archive_too_large` (over 100 entries), `inflation_ratio`, `text_encoding` |
+| `projectId` | `log_total_too_large` (the call would push the Round over 1 GiB compressed, 2 GiB inflated or 1,000 files in all entries) |
+| `roundId` (of `roundLogFiles`) | `not_found` (unknown, other workspace, hidden) |
+| `attachmentId` (of `roundLogFileDelete`) | `not_found`, `illegal_transition` (already deleted) |
+| `reason` | `required`, `too_long` |
+
+### Worker REST: identity and file read ([ADR-0117 amendment 4](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933))
+
+| Route | Body | Answers |
+| --- | --- | --- |
+| `POST /claim` (extended) | `{ engineProfiles?, worker?: { kind, name? } }` | as before; `worker` is stored on the new attempt. `422 validation.failed` with field `worker.kind` (`malformed`, `too_long`, `secret_detected`) or `worker.name` (`too_long`, `secret_detected`); nothing is claimed. |
+| `GET /requests/:id/files/:ref` | query `attemptNo` | `200` the inflated entry bytes (`Content-Type: text/plain; charset=utf-8`, `X-Content-SHA256`) · `404 not_found` (request or `fileRef` unknown in this workspace, or a request without a Round) · `409 queue.lease_lost` (the request is not `claimed`, the lease has ended, or the caller is not the attempt's worker) · `403 permission.denied` · `401` |
+
+`worker.kind`: `^[a-z0-9_-]{1,32}$`; `worker.name`: trimmed, ≤ 80 characters, control characters removed. Both are **display only**: `verdict`, result acceptance, Gate availability, regression comparison and VF snapshot receipt never read them (pinned by the existing amendment 2 decision 10 tests, extended). The file read is allowed only while the caller's token Actor holds the live lease of that claimed request; it writes one `attachment_read` row (`via: worker`) before reading bytes and fails when that row cannot be written. Tests must show the read is refused **after the lease ends** and for a token that does not hold the lease.
+
+### Workspace read
+
+`logLifecycle.roundWorkspace` (`{ projectId }`, Round visibility) is the read of the development project workspace: the project and its materials (attachments with parent kind `development_project`), the Round list, and per Round the log-file summary (`roundLogFiles` shape), the worker kind/name/executor version of the latest attempt, the latest opinions and the VF snapshot summary. Field shape is set by the screen node; the derivation rules are in [design §15](../../../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933).
+
+`development_event.kind` gains `result_sent` (additive CHECK change): `after` = `{ roundId, roundSeq, recipient, summaryRef }`, no report body.
+
+### Storage
+
+`log_lifecycle.round_log_file`, `execution_attempt.worker_kind` / `worker_name`, attachment parent kinds `validation_round_log` and `development_project`, intake profile `log-archive`, event kind `result_sent`: see [04 §Received Round logs](../../../../apps/platform-api/docs/04-database-and-migrations.md#received-round-logs-3933).
 
 ## Screen reads (node f, #1447)
 
