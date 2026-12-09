@@ -41,7 +41,7 @@ export function RouteOutlet() {
  * chain for that pane's menu, so a denied pane shows its own permission state.
  */
 export function ScreenOutlet() {
-  const { route, platformScreen, contractError, can, url, global, metricInit, setGlobal, currentSpace, reportError } = useHostPlatform();
+  const { route, platformScreen, contractError, can, session, url, global, metricInit, setGlobal, currentSpace, reportError } = useHostPlatform();
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -73,7 +73,9 @@ export function ScreenOutlet() {
   // Direct URL to a menu hidden by permission: the server check still answers (§17), distinct from "no data".
   const missing = menuPermissions(route.menu).find(permission => !can(permission));
   if (missing !== undefined) return <KernelStatePage title={tx(route.menu.label)}>
-    <MenuPermissionBlocked key={`${route.menu.id}|${sessionKey}`} permission={missing} heading={tx(route.menu.label)} />
+    {session.grantablePermissions !== undefined && !session.grantablePermissions.includes(missing)
+      ? <MenuUnavailable key={`${route.menu.id}|${sessionKey}`} />
+      : <MenuPermissionBlocked key={`${route.menu.id}|${sessionKey}`} permission={missing} heading={tx(route.menu.label)} />}
   </KernelStatePage>;
   const Page = route.menu.component;
   // Every screen is a different instance per session generation (#2075): a session change notice (revision), another user or an adapter
@@ -138,6 +140,14 @@ function OpenPaletteButton() {
   const { t } = useI18n();
   const { setPaletteOpen } = useHostPlatform();
   return <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={() => setPaletteOpen(true)}>{t('paletteName')} ({shortcutLabel('K')})</Button>;
+}
+
+/** The server never gives this menu's permission (ADR-0069 before site and room grants): say so and offer no request, which could never succeed. */
+function MenuUnavailable() {
+  const { t, lang } = useI18n();
+  const homeHref = useHomeHref();
+  return <PermissionBlockedPanel layout="card" headingLevel={2} announceBody lang={lang} state="blocked_not_requestable" category={t('menuUnavailable')} description={t('menuUnavailableBody')}
+    exitAction={homeHref ? <Button asChild size="sm" variant="secondary"><PlatformLink href={homeHref}>{t('goToHome')}</PlatformLink></Button> : undefined} />;
 }
 
 function MenuPermissionBlocked({ permission, heading }: { permission: Permission; heading: string }) {

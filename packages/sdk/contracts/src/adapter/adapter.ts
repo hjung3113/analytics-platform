@@ -27,6 +27,12 @@ export type Session = {
   scopes: readonly ScopeOption[];
   /** Catalog sites without any room grant; only a platform grant-table source emits this field. */
   requestableScopes?: readonly { id: string; label: string; totalRooms: number }[];
+  /**
+   * Every permission this server can ever give to someone (held or not). A menu whose permission is missing from the list can never be opened
+   * on this server, so the permission wall for it offers no request. Absent = the server does not say (a mock grants everything): every
+   * permission counts as grantable.
+   */
+  grantablePermissions?: readonly string[];
 };
 
 export type ScopeCheck = { status: 'valid' | 'forbidden' | 'unknown_scope'; grantedRooms: string[] };
