@@ -51,7 +51,7 @@ export interface MilestoneCreatePanelProps {
   actors: ReadonlyArray<{ id: string; display_name: string }>;
   /** Concrete Managed System uuid to preselect; the `all` scope passes null. */
   defaultManagedSystemId: string | null;
-  /** The row or list that opened this creation, after its access checks settle. */
+  /** Called with the created milestone's id and its Managed System. */
   onCreated: (id: string, managedSystemId: string) => void;
   /** Share the create form's guarded exit with the list's row selection. */
   registerExit?: (request: ((proceed: () => void) => void) | null) => void;

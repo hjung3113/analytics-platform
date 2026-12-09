@@ -1,11 +1,11 @@
-import { StrictMode, Suspense, useState } from 'react';
+import { StrictMode, Suspense } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { KernelFormSurfaceHost } from '@ap/components';
 import { featureQueryClient, setFeatureApi } from '@ap/feature-bridge';
 import { settleFetch } from '@ap/feature-bridge/testing';
 import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
-import { PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
+import { useLeaveRequest } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
@@ -97,41 +97,23 @@ describe('Permission request exit and draft lifecycle', () => {
     const { navigate } = usePlatform();
     return <button onClick={() => navigate('/notifications')}>Go elsewhere</button>;
   }
-  function RequestLocation({ main }: { main: boolean }) {
-    const { setGlobal } = useHostPlatform();
-    const [paneId, setPaneId] = useState('first-pane');
-    return <>
-      <button onClick={() => setGlobal({ scopeId: 'other-scope' })}>Change Scope</button>
-      <button onClick={() => setPaneId('second-pane')}>Change pane</button>
-      {main ? <TestRoutes /> : (
-        <PaneScreenProvider paneId={paneId} screen={{ menuId: 'permission-requests', params: {}, query: 'capability=workspace.read' }}
-          onChange={() => {}} onLeave={() => {}}>
-          <TestRoutes />
-        </PaneScreenProvider>
-      )}
-      <Leave />
-    </>;
-  }
   function mountRequest(query: string, options: {
-    waitForMe?: () => Promise<void> | undefined;
     post?: (body: unknown) => Response;
     systems?: typeof systems;
     linkedGroup?: () => Promise<void>;
     check?: () => Promise<void>;
-    meStatus?: () => number;
     declared?: () => Promise<Response>;
     alreadyHeld?: () => boolean;
-    inPane?: boolean;
   } = {}) {
     setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
-    const session = switchableAdapter('developer');
+    const fixed = testSession(['platform:view'], { user: { id: 'developer' } });
+    const session = { adapter: testAdapter({ session: () => fixed }) };
     stubFetch(async (url, method, init) => {
       const { pathname } = new URL(url, window.location.origin);
       if (method === 'POST') return options.post?.(typeof init?.body === 'string' ? JSON.parse(init.body) : undefined) ?? json({}, 400);
       switch (pathname) {
         case '/api/features/me':
-          await options.waitForMe?.();
-          return json({ actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'developer' }, workspace_id: 'workspace' }, options.meStatus?.());
+          return json({ actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'developer' }, workspace_id: 'workspace' });
         case '/api/features/managed-systems':
           return json({ items: options.systems ?? [], total: options.systems?.length ?? 0 });
         case '/api/features/me/permissions/declared-capabilities':
@@ -154,7 +136,7 @@ describe('Permission request exit and draft lifecycle', () => {
     });
     window.history.replaceState(null, '', `/permission-requests?${query}`);
     render(<StrictMode><I18nProvider><PlatformProvider adapter={session.adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-      <KernelFormSurfaceHost><RequestLocation main={!options.inPane} /><LeaveQuestion /></KernelFormSurfaceHost>
+      <KernelFormSurfaceHost><TestRoutes /><Leave /><LeaveQuestion /></KernelFormSurfaceHost>
     </PlatformProvider></I18nProvider></StrictMode>);
     return session;
   }
@@ -294,15 +276,15 @@ it('keeps the milestone purpose while changing the System and Analytics Area', a
   </PlatformProvider></I18nProvider>);
   fireEvent.click(await screen.findByRole('button', { name: '마일스톤 생성' }));
   await waitFor(() => expect(screen.getByRole('combobox', { name: '시스템' }).textContent).toContain('Alpha'));
-  const purpose = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '이 마일스톤의 목적' });
+  const purpose = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: '이 마일스톤의 목적' });
   const explanation = 'Purpose for the milestone';
-  fireEvent.change(purpose, { target: { value: explanation } });
+  fireEvent.change(purpose(), { target: { value: explanation } });
 
   await chooseSystem('Beta');
-  expect.soft(purpose.value).toBe(explanation);
+  expect.soft(purpose().value).toBe(explanation);
   const area = screen.getByRole('combobox', { name: '분석 영역' });
   fireEvent.click(area);
   fireEvent.click(await screen.findByRole('option', { name: 'Beta reports' }));
   expect(area.textContent).toContain('Beta reports');
-  expect(purpose.value).toBe(explanation);
+  expect(purpose().value).toBe(explanation);
 });
