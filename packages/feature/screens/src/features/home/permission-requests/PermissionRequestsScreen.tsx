@@ -522,7 +522,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
                 onClick={() => onManualCapabilityChange(capabilities.filter(selected => selected !== capability))}
               >
                 <span className="min-w-0 wrap-anywhere">{label}</span>
-                <X aria-hidden />
+                <X className="size-3 shrink-0 text-text-muted" aria-hidden />
               </Button>
             );
           })}
