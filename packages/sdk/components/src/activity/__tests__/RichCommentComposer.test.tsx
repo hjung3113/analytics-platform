@@ -306,6 +306,21 @@ describe('RichCommentComposer', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ type: 'doc', content: [expect.objectContaining({ type: 'table' })] });
   });
 
+  it('opens no `/` block menu while the comment surface carries the structural set', async () => {
+    stubSelectionGeometry();
+    // jsdom has no hit testing; ProseMirror asks for it when the click of `type` focuses the editor.
+    Object.defineProperty(document, 'elementFromPoint', { value: () => null, configurable: true, writable: true });
+    try {
+      renderComposer();
+      const editor = await findEditor();
+      await userEvent.type(editor, '/');
+      expect(editor).toHaveTextContent('/');
+      expect(screen.queryByRole('listbox', { name: '블록 추가' })).not.toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  });
+
   it('reports a refused link URL and submits the comment without a link', async () => {
     vi.spyOn(window, 'prompt').mockReturnValue('javascript:alert(1)');
     const { onSubmit } = renderComposer();

@@ -172,7 +172,7 @@ const click = (node: HTMLElement) => act(() => node.click());
 function pasteComment(value: string) {
   const editor = find('[role="textbox"][aria-label="댓글 작성"]');
   const event = new Event('paste', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'clipboardData', { value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? '' : value } });
+  Object.defineProperty(event, 'clipboardData', { value: { files: [], items: [], getData: (type: string) => type === 'text/plain' ? value : '' } });
   act(() => { editor.dispatchEvent(event); });
 }
 const properties = () => find('[data-detail-region="properties"]');

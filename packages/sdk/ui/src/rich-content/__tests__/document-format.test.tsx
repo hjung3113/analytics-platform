@@ -1,7 +1,7 @@
 // One `document` format (#3764 WP-5a), SDK side: which capabilities a surface resolves to, what the editor loads for
 // it, and that the reader draws the structural nodes on every surface that carries them. The editor chrome of the
 // comment surfaces (compact toolbar, no `/` menu or drag handle) is unchanged here; WP-5b changes it.
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import type { Editor } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
 import { getExtensionsForSurface } from '../allowlist-local';
@@ -79,7 +79,7 @@ describe('reader', () => {
 });
 
 describe('editor on the comment surfaces', () => {
-  async function editorFor(surface: 'comment' | 'internal-comment') {
+  async function editorFor(surface: 'comment' | 'internal-comment' | 'voc-description') {
     let live: Editor | null = null;
     render(<RichEditor surface={surface} toolbar={(editor) => { live = editor; return null; }} />);
     await waitFor(() => expect(live).not.toBeNull());
@@ -111,5 +111,15 @@ describe('editor on the comment surfaces', () => {
     const toolbar = await screen.findByRole('toolbar', { name: '본문 서식' });
     expect(within(toolbar).getAllByRole('button').map((button) => button.getAttribute('aria-label')).sort()).toEqual([...labels].sort());
     expect(screen.queryByRole('button', { name: '블록 끌어 옮기기' })).toBeNull();
+  });
+
+  it.each(['comment', 'internal-comment'] as const)('%s opens no `/` block menu while voc-description does', async (surface) => {
+    const editor = await editorFor(surface);
+    act(() => { editor.commands.focus(); editor.commands.insertContent('/'); });
+    expect(screen.queryByRole('listbox', { name: '블록 추가' })).toBeNull();
+    cleanup();
+    const control = await editorFor('voc-description');
+    act(() => { control.commands.focus(); control.commands.insertContent('/'); });
+    expect(await screen.findByRole('listbox', { name: '블록 추가' })).toBeInTheDocument();
   });
 });
