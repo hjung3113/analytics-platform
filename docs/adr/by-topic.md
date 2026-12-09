@@ -226,6 +226,7 @@ SDK 소유와 배포, 디자인 시스템, 저장소·패키지 구조, 테스�
 - [0056](0056-sdk-release-github-release-tarballs.md) — SDK 배포물은 `sdk-v*` GitHub Release에 붙인 다섯 패키지의 빌드된 tarball이다
 - [0090](0090-repo-structure-by-branch.md) — 저장소는 갈래별 구조로 정리한다: FeedbackOps를 루트 `apps/`·`packages/`로 펼치고, `packages/`는 `sdk/`·`adapters/`로 묶고, 공간 id를 `mars`·`bravo`로 바꾸고, docs는 종류별 폴더 + 06 계약 분할(대안: #712 D1–D5의 A/B/C — D1 B, D2 C, D3 B, D4 A, D5 C 선택)
 - [0127](0127-sdk-rich-editor-extensions-and-inline-attachment-images.md) — SDK 리치 에디터 선택 확장·첨부 ID 기반 본문 이미지, FO ADR-0011 부분 대체·ADR-0052 보충
+- [0183](0183-input-edit-contract.md) — 입력·수정 계약: 있는 값은 제자리 편집, 글은 읽는 사람 기준 한 문서 형식, 스프레드시트 오가기, 변경 사유·되돌리기·저장하지 않은 변경 규칙
 
 ## 릴리스·운영·CI
 
