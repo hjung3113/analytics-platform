@@ -361,7 +361,7 @@ describe('VF item decisions (#3426 part b)', () => {
     expect(vfStorage().length).toBe(storageBefore);
 
     // Round-trip via rule link -> switches to 결과·결함 tab, closes VF drawer.
-    fireEvent.click(drawer().getByRole('button', { name: 'rule-1 열기' }));
+    fireEvent.click(drawer().getByRole('button', { name: '규칙 결과 열기' }));
     expect(tab('결과·결함')).toHaveAttribute('aria-selected', 'true');
     // Return to VF tab and reopen VF-002.
     fireEvent.mouseDown(tab(/로그 검증 항목/), { button: 0 });

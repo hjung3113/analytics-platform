@@ -143,7 +143,7 @@ export type VfItemDetailParts = {
   /** The Round's after-save receipt above the detail, judged against the detail's latest read; absent where no scan runs. */
   postSave?: ((detail: ReadState<VfReview>) => ReactNode) | undefined;
   onWithdraw(reason: VfBlock): void;
-  /** Rule ids by rule result id, for the rule result links. */
+  /** Localized VF link text by rule result id, from the Round's loaded rule results. */
   ruleLabels: Record<string, string>;
   onOpenRule(ruleResultId: string): void;
   /** `VI-n 제목` of the 사람 등록 항목 the Round has already loaded, by issue id; a linked issue outside it keeps a generic label. */

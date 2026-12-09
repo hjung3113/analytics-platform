@@ -147,6 +147,8 @@ export const vfItemText = {
   copyFailed: { ko: '링크를 복사하지 못했습니다.', en: 'Could not copy the link.' },
   classification: { ko: '분류', en: 'Classification' },
   description: { ko: '설명', en: 'Description' },
+  openRuleResult: { ko: '규칙 결과 열기', en: 'Open rule result' },
+  openNumberedRuleResult: (number: number) => ({ ko: `규칙 결과 ${number} 열기`, en: `Open rule result ${number}` }),
   decidability: { ko: '결정 가능 여부', en: 'Decidability' },
   reviewState: {
     decidable: { ko: '결정 가능', en: 'Decidable' },

@@ -179,11 +179,24 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const openVfRule = (ruleId: string) => props.setState?.({
     view: undefined, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: ruleId, issue: undefined,
   });
-  const [loadedRules, setLoadedRules] = useState<{ attemptId: string; labels: Record<string, string> }>({ attemptId: '', labels: {} });
+  const [loadedRules, setLoadedRules] = useState<{ attemptId: string; labels: Record<string, { code: string; description: string | null }> }>({ attemptId: '', labels: {} });
   const onRulesLoaded = useCallback((attemptId: string, rules: RuleResult[]) => {
-    const labels = Object.fromEntries(rules.map(rule => [rule.id, rule.ruleId]));
+    const labels = Object.fromEntries(rules.map(rule => [rule.id, { code: rule.ruleId, description: rule.expected }]));
     setLoadedRules(old => old.attemptId === attemptId && JSON.stringify(old.labels) === JSON.stringify(labels) ? old : { attemptId, labels });
   }, []);
+  const { ruleCodes, vfRuleLabels } = useMemo(() => {
+    const rules = loadedRules.attemptId === attempt?.id ? Object.entries(loadedRules.labels) : [];
+    return {
+      ruleCodes: Object.fromEntries(rules.map(([id, { code }]) => [id, code])),
+      vfRuleLabels: Object.fromEntries(rules.map(([id, { code, description }]) => {
+        // Reuse the result table's description from the protected rule-results page.
+        const name = description?.trim();
+        if (code && name) return [id, `${code} · ${name}`];
+        if (code) return [id, vfText.openRule(code)[lang]];
+        return [id, name ?? ''];
+      })),
+    };
+  }, [loadedRules, attempt?.id, lang]);
   const [result, setResult] = usePageValue(props, 'result', 'problems', ['rulesPage', 'rule']);
   const [required, setRequired] = usePageValue(props, 'required', 'false', ['rulesPage', 'rule']);
   const [sort, setSort] = usePageValue(props, 'sort', 'ruleId', ['rulesPage', 'rule']);
@@ -278,7 +291,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const vfReview = vfAccess.withdrawn ? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
     <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
       target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
-      ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} issueLabels={issueLabels} drawerAvailable={!overlay}
+      ruleLabels={vfRuleLabels} issueLabels={issueLabels} drawerAvailable={!overlay}
       resolveVfReport={props.resolveVfReport}
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
@@ -316,7 +329,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
           <ReadView query={latest} empty={tx(vfText.noSnapshot)}>{() => <p role="status" className="text-sm text-text-secondary">{tx(vfText.noSnapshot)}</p>}</ReadView>)}
       </TabsContent>
       <TabsContent value="diagnostics" className="min-w-0 flex-1 flex-col data-[state=active]:flex">{view === 'diagnostics' && <>
-        {requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Diagnostics {...props} round={r} attempt={attempt} ruleLabels={loadedRules.attemptId === attempt?.id ? loadedRules.labels : {}} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}
+        {requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Diagnostics {...props} round={r} attempt={attempt} ruleLabels={ruleCodes} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}
         {!requestId ? <Diagnostics {...props} round={r} attempt={undefined} ruleLabels={{}} /> : null}
       </>}</TabsContent>
       <TabsContent value="discussion"><RoundDiscussion api={api} round={r} canContribute={canContribute} controller={discussion} /></TabsContent>

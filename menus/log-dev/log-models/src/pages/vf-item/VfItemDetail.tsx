@@ -77,8 +77,12 @@ function VfItemBody({ item, ruleLabels, onOpenRule }: { item: VfDetail; ruleLabe
       {item.candidateReasonCode ? <FieldRow layout="detail" label={tx(vfItemText.description)}><span className="break-all font-mono text-xs">{item.candidateReasonCode}</span></FieldRow> : null}
       {references.length ? <FieldRow layout="detail" label={tx(vfText.evidenceRef)}><span className="break-all font-mono text-xs">{references.join(' · ')}</span></FieldRow> : null}
       {item.ruleResultIds.length ? <FieldRow layout="detail" label={tx(vfText.ruleResult)} className="[&>dd]:min-w-0"><div className="flex flex-wrap gap-1">
-        {item.ruleResultIds.map(id => <Button key={id} type="button" variant="link" size="toolbar" title={ruleLabels[id] ? undefined : id}
-          className="h-auto min-w-0 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" onClick={() => onOpenRule(id)}>{tx(vfText.openRule(ruleLabels[id] ?? id))}</Button>)}
+        {item.ruleResultIds.map((id, index) => {
+          const label = own(ruleLabels, id);
+          const fallback = item.ruleResultIds.length === 1 ? vfItemText.openRuleResult : vfItemText.openNumberedRuleResult(index + 1);
+          return <Button key={id} type="button" variant="link" size="toolbar" title={label ? undefined : id}
+            className="h-auto min-w-0 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" onClick={() => onOpenRule(id)}>{label || tx(fallback)}</Button>;
+        })}
       </div></FieldRow> : null}
     </FieldList>
     {item.reviewState === 'hold' ? <Callout tone="amber" size="compact" title={tx(vfText.holdReason)}>{[item.holdReasonCode, tx(vfText.holdNext)].filter(Boolean).join(' · ')}</Callout> : null}

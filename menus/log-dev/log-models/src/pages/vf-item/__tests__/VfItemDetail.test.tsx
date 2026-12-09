@@ -54,7 +54,7 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
 
     expect(region('body').getByText('분류').nextElementSibling).toHaveTextContent('결함 후보');
     expect(region('body').getByText('설명').nextElementSibling).toHaveTextContent('end_event_missing');
-    expect(region('body').getByRole('button', { name: 'rule-1 열기' })).toBeVisible();
+    expect(region('body').getByRole('button', { name: '규칙 결과 열기' })).toBeVisible();
     expect(region('body').getByRole('button', { name: '결정 바꾸기' })).toBeVisible();
 
     expect(property('종류')).toHaveTextContent('단일');
