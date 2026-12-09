@@ -53,7 +53,7 @@ export type PlatformQueryOptions = {
   enabled?: boolean;
   /** `'context'` (default) puts the global Context in the identity; `'session'` leaves it out. */
   identity?: 'context' | 'session';
-  /** Outside the identity: a change refetches like `refetch()`. Default `0`. */
+  /** Outside the identity: changing it requests an answer from a read started after the change. Default `0`. */
   refreshEpoch?: number;
 };
 
@@ -63,7 +63,7 @@ export type PlatformQueryOptions = {
  * hidden immediately and late responses are discarded. The revision covers server-side changes the URL cannot show
  * (session switch, dev response scenario). identity 'context' (default) includes the global Context; 'session' drops it —
  * a period/room/condition change neither refetches nor hides the result (destination single-row lookup, docs/06 §22).
- * `refreshEpoch` is outside the identity: a change refetches like `refetch()` (prior result kept, `refreshing`).
+ * A `refreshEpoch` change lets an in-flight read settle before fetching again, with the available result kept as `refreshing`.
  * The key carries a per-instance id, because `run` is the caller's: no sharing across instances.
  */
 export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiResponse<T>>, options: PlatformQueryOptions = {}): QueryState<T> {
@@ -114,16 +114,6 @@ function useDropOnIdle(client: QueryClient, openKey: QueryKey, hash: string, isI
     if (query && query.getObserversCount() === 0) client.removeQueries({ queryKey: openKey, exact: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `hash` stands for the structurally compared `openKey`
   }, [client, hash, isIdle]);
-}
-
-/** Calls `refetch` when `refreshEpoch` changes after the first render, through the same guard as `refetch()`. */
-function useRefreshEpoch(refreshEpoch: number, refetch: () => void): void {
-  const seen = useRef(refreshEpoch);
-  useEffect(() => {
-    if (seen.current === refreshEpoch) return;
-    seen.current = refreshEpoch;
-    refetch();
-  }, [refreshEpoch, refetch]);
 }
 
 /**
@@ -193,8 +183,17 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const guard = useRef({ ready });
   useLayoutEffect(() => { guard.current = { ready }; });
   const { refetch: engineRefetch } = query;
-  // Re-enabling may join a peer's in-flight read. If it predates this gate, read again once it settles.
-  const needsFreshAnswer = active && answer !== undefined && !fresh && query.fetchStatus === 'idle';
+  const [epoch, setEpoch] = useState({ value: refreshEpoch, after: 0 });
+  const epochChanged = !Object.is(epoch.value, refreshEpoch);
+  useEffect(() => {
+    if (!epochChanged) return;
+    setEpoch({ value: refreshEpoch, after: ready ? lastRequest : epoch.after });
+    if (ready && cancelled) setCancelledKey(null);
+  }, [epochChanged, refreshEpoch, ready, epoch.after, cancelled]);
+
+  // A read may predate reopening the gate or changing the epoch. Let it settle before starting one fresh read.
+  const needsFreshAnswer = active && answer !== undefined && answer.request <= Math.max(discardThrough, epoch.after) && query.fetchStatus === 'idle';
+  const waitingForEpoch = epochChanged || (answer !== undefined && answer.request <= epoch.after);
   useEffect(() => {
     if (needsFreshAnswer) void engineRefetch({ cancelRefetch: false });
   }, [needsFreshAnswer, engineRefetch]);
@@ -205,7 +204,6 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     void engineRefetch({ cancelRefetch: false });
   }, [engineRefetch]);
   const pause = useCallback(() => setCancelledKey(hash), [hash]);
-  useRefreshEpoch(refreshEpoch, refetch);
 
   const extra = (result: Accepted<T> | null) => !options || !keepScope ? {} : {
     resultParams: result?.params,
@@ -213,7 +211,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   };
   if (idle !== null) return { status: 'idle', response: null, missing: idle, completedAt: null, refetch, ...extra(null) };
   const response = shown?.answer.response ?? null;
-  const status = cancelled ? 'done' : !shown ? 'loading' : active && (query.isFetching || kept) ? 'refreshing' : 'done';
+  const status = cancelled ? 'done' : !shown ? 'loading' : active && (query.isFetching || kept || waitingForEpoch) ? 'refreshing' : 'done';
   const cancel = active && query.fetchStatus !== 'idle' ? pause : undefined;
   const previousResult = prior && !revoked && (response?.outcome === 'error' || response?.outcome === 'timeout')
     ? { response: prior.answer.response, completedAt: prior.at, params: prior.params } : undefined;
