@@ -216,6 +216,65 @@ describe('Validation issue attachment files in Strict Mode', () => {
     expect(within(region).queryByRole('button', { name: /삭제$/ })).toBeNull();
   });
 
+  it('restores the issue drawer scroll when attachments answer after the follow window', async () => {
+    const { queries, query } = mount('admin');
+    const comment = 'Activity before the attachments return';
+    await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait);
+    await within(activityRegion()).findByRole('link', { name: SEED_NAME }, wait);
+    await pasteComment(comment);
+
+    // jsdom has no layout. The stand-in has no scroll room; the detail has 300 px until its file rows add height.
+    const main = document.querySelector<HTMLElement>('[data-detail-main-scroll]')!;
+    const visibleGrid = () => main.querySelector('[data-detail-regions]:not([hidden])');
+    const room = () => {
+      const grid = visibleGrid();
+      if (!grid?.querySelector('[data-detail-region="activity"]')) return 0;
+      return grid.querySelector(`[data-detail-region="body"] a[download="${SEED_NAME}"]`) ? 400 : 300;
+    };
+    let offset = 0;
+    Object.defineProperty(main, 'scrollTop', {
+      get() { offset = Math.min(offset, room()); return offset; },
+      set(value: number) { offset = Math.max(0, Math.min(value, room())); },
+    });
+    const savedOffset = 360;
+    act(() => { main.scrollTop = savedOffset; main.dispatchEvent(new Event('scroll')); });
+    expect(main.scrollTop).toBe(savedOffset);
+
+    let releaseDetail = () => {};
+    let releaseFiles = () => {};
+    const detailPending = new Promise<void>(resolve => { releaseDetail = resolve; });
+    const filesPending = new Promise<void>(resolve => { releaseFiles = resolve; });
+    queries.mockImplementation(async (request, signal) => {
+      const params = request.params as { categories?: string[] };
+      if (request.endpoint === 'logLifecycle.validationIssueDetail') await detailPending;
+      if (request.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.includes('attachment')) await filesPending;
+      return query(request, signal);
+    });
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    try {
+      fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+      await waitFor(() => expect(activityRegion().closest('[hidden]')).not.toBeNull(), wait);
+      act(() => { main.dispatchEvent(new Event('scroll')); });
+      expect(main.scrollTop).toBe(0);
+
+      await act(async () => releaseDetail());
+      expect(await within(activityRegion()).findByText(comment, {}, wait)).toBeVisible();
+      expect(within(await attachmentRegion()).queryByRole('link', { name: SEED_NAME })).toBeNull();
+      expect(main.scrollTop).toBe(300);
+
+      const pastFollowWindowMs = 1200;
+      act(() => { vi.advanceTimersByTime(pastFollowWindowMs); });
+      await act(async () => releaseFiles());
+      expect(await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait)).toBeVisible();
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(main.scrollTop).toBe(savedOffset);
+    } finally {
+      releaseDetail();
+      releaseFiles();
+      vi.useRealTimers();
+    }
+  });
+
   it('uploads, cites 3–7, sends the reference and reopens its window', async () => {
     const { actions, queries } = mount('admin');
     upload(await attachmentRegion());

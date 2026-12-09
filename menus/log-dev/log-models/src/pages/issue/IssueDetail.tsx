@@ -1,4 +1,4 @@
-import { DetailDrawer, FileAttachmentRegion, LoadingBlock, StateMessage, useCursorWalk, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
+import { DetailDrawer, FileAttachmentRegion, LoadingBlock, StateMessage, useCursorWalk, useDetailPartLoading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
 import { useState, type ReactNode } from 'react';
@@ -31,6 +31,11 @@ export function IssueDetail(props: Props) {
   return <PeopleNamesScope><IssueDetailBody {...props} /></PeopleNamesScope>;
 }
 
+function IssueAttachmentLoading({ loading }: { loading: boolean }) {
+  useDetailPartLoading(loading);
+  return null;
+}
+
 function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, citations, epoch, triage, source, hostRoundId, returnFocusRef, onClose }: Props) {
   const { lang, t, tx } = useI18n();
   const { can, linkTo, route } = usePlatform();
@@ -50,6 +55,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   const readable = issue && !pages.blocked ? issue : null;
   const filesParams = { issueId, categories: ['attachment'] };
   const firstFiles = api.useRead<IssueActivityPage>('validationIssueActivity', filesParams, !!readable, binding);
+  const loadingFiles = firstFiles.status === 'loading';
   const filePages = useCursorWalk({
     binding, first: firstFiles, newestFirst: true,
     useNext: cursor => api.useRead<IssueActivityPage>('validationIssueActivity', { ...filesParams, cursor }, cursor !== undefined && !!readable, binding),
@@ -66,7 +72,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   const { fetch } = useMenuFetch(issueAttachmentPreviewEndpoint);
   const preview = useFileAttachments({
     files: filePages.blocked ? [] : files, canCite: !!citations && canContribute && !commentLocked,
-    archivedAttachmentIds, citationCheckPending: firstFiles.status === 'loading',
+    archivedAttachmentIds, citationCheckPending: loadingFiles,
     draft: citations?.draft ?? null, updateDraft: update => citations?.updateDraft(update),
     linkFile: id => attach.run({ issueId, attachmentIds: [id] }), linkPending: attach.pending,
     fetchPreview: (request, signal) => fetch({ ...request, issueId }, signal),
@@ -76,7 +82,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   if (firstFiles.status === 'error' && !firstFiles.denied || filePages.error) {
     fileStatus = <div className="flex flex-wrap items-center gap-2"><p role="alert" className="t-caption">{tx(fileMessages.listFailed)}</p>
       <Button type="button" size="sm" variant="outline" onClick={filePages.error ? filePages.retry : firstFiles.retry}>{t('retry')}</Button></div>;
-  } else if (canContribute && firstFiles.status === 'loading') {
+  } else if (canContribute && loadingFiles) {
     fileStatus = <LoadingBlock rows={1} height={32} />;
   } else if (filePages.cursor) {
     fileStatus = <Button type="button" size="sm" variant="outline" disabled={filePages.loading} onClick={filePages.load}>{tx(fileMessages.more)}</Button>;
@@ -121,6 +127,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           <Button size="sm" variant="outline" onClick={pages.retry}>{tx(issueText.retry)}</Button>
         </div> : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
+        <IssueAttachmentLoading loading={loadingFiles} />
         {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute} canDelete={canDelete}
           onPreview={preview.openFile} link={preview.link} status={fileStatus}
           linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} deletePending={remove.pending}
