@@ -397,11 +397,13 @@ export type PlatformAdapter = {
    * Optional capability: a host without notice restore omits the member and stays a valid `PlatformAdapter`.
    * Undoes a `deleteNotice`: the notice is listed in management again; console:access. `expectedVersion` is the version
    * the delete answered (the revision rose on the delete), so a write that happened in between is `conflict`; a notice
-   * that is not deleted is `not_found`. Answers the restored notice. Home shows it again only while its original `until`
+   * that is not deleted is `not_found`. Answers `{ id }` and the new `version` only, like `deleteNotice`: a delete or
+   * restore receipt holds no notice body, so a replay answers ids and revision and never what the row holds now.
+   * Home shows it again only while its original `until`
    * lies in the future and the request names its target (`scopeId`; a global notice answers a null target): restore
    * changes neither.
    */
-  restoreNotice?(input: RestoreNoticeInput, signal?: AbortSignal): Promise<ActionResponse<Notice>>;
+  restoreNotice?(input: RestoreNoticeInput, signal?: AbortSignal): Promise<ActionResponse<{ id: string }>>;
   /**
    * Optional. Stores one file and answers an opaque id. The server decides size, file type, name and permission.
    * The default profile (also used when omitted) accepts up to 32 MiB and requires a declared MIME from a closed set.

@@ -873,12 +873,18 @@ actor's `core.idempotency_keys` rows before `core.actors`.
 `0165_notice_deletions.sql` adds `platform.notice_deletions` (drizzle `db/schema/platform.ts`, owner
 `modules/platform-notices`): the delete tombstone of a notice. A delete moves the whole `platform.notices` row here in
 the write's transaction (same id and columns, `revision` + 1, plus `deleted_at` and `deleted_by` → `core.actors`) and
-removes it from `platform.notices`; restore moves it back with the same id and `revision` + 1. No index: the primary
-key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
+removes it from `platform.notices`; restore moves it back with the same id and `revision` + 1. The move is the shared
+`src/lib/tombstone/row-move.ts` (the later restore users — saved views, validation and permission requests — reuse it):
+inside the write's transaction it copies the row with `INSERT … SELECT … ON CONFLICT DO NOTHING RETURNING` and then
+`DELETE … RETURNING`, so `created_at` keeps the microseconds PostgreSQL stored (a JavaScript `Date` would keep
+milliseconds). Each table's primary key is enforced on its own: when the destination already holds a row with that id (a
+seeded or imported row), the copy inserts nothing, nothing is removed, and the write answers `conflict` without reading
+the occupying row. No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
 with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
 (ADR-0177) runs the previous backend, which reads `platform.notices` without the filter and would list and serve
 deleted notices again; `platform.notices` itself is unchanged, so that backend is right. The table holds the notice
-body and has no read path (no audit detail, no receipt body); only restore reads it, scoped to the workspace.
+body and has no read path (no audit detail; a delete or restore receipt holds ids and revision only, never the
+notice body); only restore reads it, scoped to the workspace.
 Tombstones are kept — no purge job (`.planning/backlog.md`). Integration teardown deletes `platform.notice_deletions`
 (`author_actor_id` and `deleted_by`) before `platform.notices` and `core.actors`.
 

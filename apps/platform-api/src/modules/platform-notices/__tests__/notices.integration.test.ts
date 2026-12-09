@@ -416,7 +416,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         outcome: 'ok',
         replayed: false,
         version: 'v3',
-        data: { ...ans(created).data, version: 'v3' },
+        data: { id },
       });
       expect(restored.res.headers['cache-control']).toBe('no-store');
       expect(JSON.stringify(restored.answer)).not.toMatch(/author|createdAt|updatedAt|deletedAt/);
@@ -594,6 +594,100 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       expect((await tombstonesOf(`${PREFIX} soft-headers`))[0]?.deleted_at).toBeInstanceOf(Date);
       expect(await cacheRow(owner.id, key)).toBeUndefined();
     });
+
+    it('a delete and a restore receipt hold ids and revision only; a replay after a later write answers them without touching the row', async () => {
+      const receiptsBefore = await cacheCount(owner);
+      const id = idOf(await write('save', draft('soft-body')));
+      const deleteKey = randomUUID();
+      const restoreKey = randomUUID();
+      await write('delete', { id, expectedVersion: 'v1' }, { key: deleteKey });
+      await write('restore', { id, expectedVersion: 'v2' }, { key: restoreKey });
+      await write('delete', { id, expectedVersion: 'v3' }, { key: randomUUID() });
+      for (const key of [deleteKey, restoreKey]) {
+        expect(JSON.stringify((await cacheRow(owner.id, key))?.response_body)).not.toMatch(/soft-body|본문|"content"|"title"/);
+      }
+      // The restore was followed by another delete: its stored answer is still a replay, and names nothing more.
+      const retry = await write('restore', { id, expectedVersion: 'v2' }, { key: restoreKey });
+      expect(retry.answer).toEqual({ ...ans(retry), outcome: 'ok', replayed: true, data: { id }, version: 'v3' });
+      expect((await tombstonesOf(`${PREFIX} soft-body`))[0]?.revision).toBe(4);
+      expect(await rowsOf(`${PREFIX} soft-body`)).toHaveLength(0);
+      expect((await auditEvents(id)).map((r) => r.event_type)).toEqual([
+        'platform_notice_created',
+        'platform_notice_deleted',
+        'platform_notice_restored',
+        'platform_notice_deleted',
+      ]);
+      expect(await cacheCount(owner)).toBe(receiptsBefore + 4);
+    });
+
+    it('a delete and a restore keep the stored created_at to the microsecond', async () => {
+      // `created_at` ends in `.123456`: a row copied through a JavaScript `Date` would come back as `.123000`.
+      const id = randomUUID();
+      await migrateHandle.pool.query(
+        `insert into platform.notices (id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, until, created_at)
+         values ($1, $2, $3, $4, $4, 'c', 'c', '2099-01-01 00:00:00', timestamptz '2026-01-02 03:04:05.123456+00')`,
+        [id, WORKSPACE_ID, owner.id, `${PREFIX} soft-micro`],
+      );
+      const createdAt = async (table: 'notices' | 'notice_deletions') =>
+        (
+          await migrateHandle.pool.query(`select created_at::text as t from platform.${table} where id = $1`, [id])
+        ).rows[0]?.t;
+      expect(await createdAt('notices')).toBe('2026-01-02 03:04:05.123456+00');
+      await write('delete', { id, expectedVersion: 'v1' });
+      expect(await createdAt('notice_deletions')).toBe('2026-01-02 03:04:05.123456+00');
+      await write('restore', { id, expectedVersion: 'v2' });
+      expect(await createdAt('notices')).toBe('2026-01-02 03:04:05.123456+00');
+    });
+
+    it.each(['restore', 'delete'] as const)(
+      '%s is a conflict when the other table already holds a row with the notice id: both rows stay, no receipt, no audit',
+      async (path) => {
+        const id = randomUUID();
+        const liveTitle = `${PREFIX} soft-clash-live`;
+        const tombTitle = `${PREFIX} soft-clash-tomb`;
+        const insert = (table: 'notices' | 'notice_deletions', title: string) =>
+          migrateHandle.pool.query(
+            `insert into platform.${table} (id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, until${
+              table === 'notice_deletions' ? ', deleted_at, deleted_by' : ''
+            }) values ($1, $2, $3, $4, $4, 'c', 'c', '2099-01-01 00:00:00'${
+              table === 'notice_deletions' ? ', now(), $3' : ''
+            })`,
+            [id, WORKSPACE_ID, owner.id, title],
+          );
+        if (path === 'restore') {
+          await insert('notices', liveTitle);
+          await write('delete', { id, expectedVersion: 'v1' });
+          await insert('notices', liveTitle);
+        } else {
+          await insert('notices', liveTitle);
+          await insert('notice_deletions', tombTitle);
+        }
+        const snapshot = async () =>
+          (
+            await migrateHandle.pool.query(
+              `select 'live' as t, to_jsonb(n) - 'updated_at' as r from platform.notices n where id = $1
+               union all select 'tomb', to_jsonb(d) - 'updated_at' from platform.notice_deletions d where id = $1`,
+              [id],
+            )
+          ).rows;
+        const before = await snapshot();
+        const receipts = await cacheCount(owner);
+        const audits = (await auditEvents(id)).length;
+        // The tombstone carries the revision the delete raised it to.
+        const version = path === 'restore' ? 'v2' : 'v1';
+        const refused = await write(path, { id, expectedVersion: version });
+        expect(refused.answer).toEqual({
+          ...ans(refused),
+          outcome: 'conflict',
+          replayed: false,
+          data: null,
+          version,
+        });
+        expect(await snapshot()).toEqual(before);
+        expect(await auditEvents(id)).toHaveLength(audits);
+        expect(await cacheCount(owner)).toBe(receipts);
+      },
+    );
   });
 
   describe('authorization and transport ordering', () => {

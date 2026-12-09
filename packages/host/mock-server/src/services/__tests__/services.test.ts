@@ -274,7 +274,9 @@ describe('notices', () => {
     expect((await restoreNotice({ id: 'N-mock-2', expectedVersion: 'v2', idempotencyKey: key(25) }, undefined, as('viewer'))).outcome).toBe('forbidden');
     const input = { id: 'N-mock-2', expectedVersion: 'v2', idempotencyKey: key(26) };
     const restored = await restoreNotice(input, undefined, as('admin'));
-    expect(restored).toMatchObject({ outcome: 'ok', version: 'v3', data: { id: 'N-mock-2', version: 'v3', title: { en: 'MEM master correction' } } });
+    expect(restored).toMatchObject({ outcome: 'ok', version: 'v3' });
+    // A restore answers ids and revision only, like delete: its receipt must not hold the notice body (#3764 C8).
+    expect(restored.data).toEqual({ id: 'N-mock-2' });
     expect(await restoreNotice(input, undefined, as('admin'))).toMatchObject({ outcome: 'ok', replayed: true, data: restored.data });
     expect(await ids()).toEqual(before);
     expect((await restoreNotice({ ...input, idempotencyKey: key(27) }, undefined, as('admin'))).outcome).toBe('not_found');

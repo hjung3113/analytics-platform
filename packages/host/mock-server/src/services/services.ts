@@ -273,8 +273,9 @@ export const deleteNotice = (input: DeleteNoticeInput, signal?: AbortSignal, opt
   });
 
 /** Undoes the soft delete: the row loses `deletedAt`, its revision rises again, and it is listed again. */
-export const restoreNotice = (input: RestoreNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<Notice>> =>
-  noticeWrite<Notice>(input, signal, opts, 'notice.restore', checkDelete, (_pinned, body) => {
+/** Like the real server (#3764): the answer, and so its receipt, holds ids and revision only, never the notice body. */
+export const restoreNotice = (input: RestoreNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<{ id: string }>> =>
+  noticeWrite<{ id: string }>(input, signal, opts, 'notice.restore', checkDelete, (_pinned, body) => {
     const index = notices.findIndex(row => row.id === body['id']);
     if (index < 0 || !notices[index]!.deletedAt) return answer('not_found');
     const current = notices[index]!;
@@ -283,7 +284,7 @@ export const restoreNotice = (input: RestoreNoticeInput, signal?: AbortSignal, o
     const { deletedAt: _deleted, ...rest } = current;
     const stored: StoredNotice = { ...rest, revision, version: `v${revision}` };
     notices = notices.map((row, i) => (i === index ? stored : row));
-    return answer('ok', { data: toNotice(stored), version: stored.version });
+    return answer('ok', { data: { id: current.id }, version: stored.version });
   });
 
 // ───────────────────────────── file upload ─────────────────────────────

@@ -29,7 +29,6 @@ import {
   toNotice,
   updateNotice,
 } from './notice-store.js';
-import type { Tombstone } from './notice-store.js';
 import {
   type NoticeOperation,
   type NoticeWriteHeaders,
@@ -202,22 +201,32 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
         if (input.kind === 'delete') {
           // The revision rises like an edit's, so the answer carries the version to restore under.
           const deleted = await deleteNotice(tx, current, actor.actor_id);
+          // A tombstone already holds this id (a seeded or imported row): nothing moved. A conflict carries no data and
+          // is never recorded.
+          if (deleted.kind === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
           await auditNotice('platform_notice_deleted', current.id, {
             revision_before: current.revision,
           });
           return answer<{ id: string }>(correlationId, 'ok', {
             data: { id: current.id },
-            version: versionOf(deleted.revision),
+            version: versionOf(deleted.row.revision as number),
           });
         }
         if (input.kind === 'restore') {
-          const restored = await restoreNotice(tx, current as Tombstone);
+          const restored = await restoreNotice(tx, current);
+          // A live row already holds this id: nothing moved, the tombstone stays.
+          if (restored.kind === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
+          const revision = restored.row.revision as number;
           await auditNotice('platform_notice_restored', current.id, {
             revision_before: current.revision,
-            revision_after: restored.revision,
+            revision_after: revision,
           });
-          const notice = toNotice(restored);
-          return answer<Notice>(correlationId, 'ok', { data: notice, version: notice.version });
+          // Ids and revision only, like delete: the receipt holds no notice body, so a replay after a later write
+          // (another delete) answers this without naming what the row holds now.
+          return answer<{ id: string }>(correlationId, 'ok', {
+            data: { id: current.id },
+            version: versionOf(revision),
+          });
         }
         const updated = await updateNotice(tx, current, input.draft);
         await auditNotice('platform_notice_updated', current.id, {

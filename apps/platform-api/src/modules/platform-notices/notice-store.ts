@@ -4,6 +4,7 @@
 import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 
 import { noticeDeletions, notices } from '../../db/schema/platform.js';
+import { type RowMove, moveRow, type RowMoveResult } from '../../lib/tombstone/row-move.js';
 import type { Tx } from '../../db/tx.js';
 import type { HomeNotice, Notice, NoticeDraft } from './types.js';
 import { versionOf } from './types.js';
@@ -99,40 +100,74 @@ export async function updateNotice(tx: Tx, current: Row, draft: NoticeDraft): Pr
   return row as Row;
 }
 
+/** The columns a move copies between a live notice and its tombstone, unchanged: `[destination, source]`. */
+type MoveColumn = RowMove['columns'][number];
+/** Live → tombstone. `created_at` is copied as stored (microsecond precision kept); the tombstone stamps who deleted when. */
+const TO_TOMBSTONE: ReadonlyArray<MoveColumn> = [
+  [noticeDeletions.id, notices.id],
+  [noticeDeletions.workspaceId, notices.workspaceId],
+  [noticeDeletions.authorActorId, notices.authorActorId],
+  [noticeDeletions.titleKo, notices.titleKo],
+  [noticeDeletions.titleEn, notices.titleEn],
+  [noticeDeletions.contentKo, notices.contentKo],
+  [noticeDeletions.contentEn, notices.contentEn],
+  [noticeDeletions.scopeId, notices.scopeId],
+  [noticeDeletions.until, notices.until],
+  [noticeDeletions.createdAt, notices.createdAt],
+  [noticeDeletions.deletedAt, sql`now()`],
+];
+/** Tombstone → live: the original creation instant returns with the row. */
+const TO_LIVE: ReadonlyArray<MoveColumn> = [
+  [notices.id, noticeDeletions.id],
+  [notices.workspaceId, noticeDeletions.workspaceId],
+  [notices.authorActorId, noticeDeletions.authorActorId],
+  [notices.titleKo, noticeDeletions.titleKo],
+  [notices.titleEn, noticeDeletions.titleEn],
+  [notices.contentKo, noticeDeletions.contentKo],
+  [notices.contentEn, noticeDeletions.contentEn],
+  [notices.scopeId, noticeDeletions.scopeId],
+  [notices.until, noticeDeletions.until],
+  [notices.createdAt, noticeDeletions.createdAt],
+];
+
 /**
  * A delete (#3764): in this transaction the row moves into the tombstone table with the revision an edit would have
- * produced, and leaves `notices`. Answers the tombstone; `revision` is the version a restore must name.
+ * produced, and leaves `notices`. `occupied`: a tombstone with this id already exists (a seeded or imported row);
+ * nothing changed.
  */
-export async function deleteNotice(tx: Tx, current: Row, deletedBy: string): Promise<Tombstone> {
-  const [tombstone] = await tx
-    .insert(noticeDeletions)
-    .values({
-      ...current,
-      revision: current.revision + 1,
-      updatedAt: sql`now()`,
-      deletedAt: sql`now()`,
-      deletedBy,
-    })
-    .returning();
-  await tx
-    .delete(notices)
-    .where(and(eq(notices.workspaceId, current.workspaceId), eq(notices.id, current.id)));
-  return tombstone as Tombstone;
+export async function deleteNotice(
+  tx: Tx,
+  current: Row,
+  deletedBy: string,
+): Promise<RowMoveResult> {
+  return moveRow(tx, {
+    from: notices,
+    to: noticeDeletions,
+    columns: [
+      ...TO_TOMBSTONE,
+      [noticeDeletions.revision, sql`${notices.revision} + 1`],
+      [noticeDeletions.updatedAt, sql`now()`],
+      [noticeDeletions.deletedBy, sql`${deletedBy}::uuid`],
+    ],
+    where: sql`${eq(notices.workspaceId, current.workspaceId)} and ${eq(notices.id, current.id)}`,
+  });
 }
 
 /** Undoes a delete: the row returns to `notices` with the same id and one more revision, and the tombstone is removed. */
-export async function restoreNotice(tx: Tx, current: Tombstone): Promise<Row> {
-  const { deletedAt: _deletedAt, deletedBy: _deletedBy, ...row } = current;
-  const [restored] = await tx
-    .insert(notices)
-    .values({ ...row, revision: current.revision + 1, updatedAt: sql`now()` })
-    .returning();
-  await tx
-    .delete(noticeDeletions)
-    .where(
-      and(eq(noticeDeletions.workspaceId, current.workspaceId), eq(noticeDeletions.id, current.id)),
-    );
-  return restored as Row;
+export async function restoreNotice(
+  tx: Tx,
+  current: Pick<Tombstone, 'workspaceId' | 'id'>,
+): Promise<RowMoveResult> {
+  return moveRow(tx, {
+    from: noticeDeletions,
+    to: notices,
+    columns: [
+      ...TO_LIVE,
+      [notices.revision, sql`${noticeDeletions.revision} + 1`],
+      [notices.updatedAt, sql`now()`],
+    ],
+    where: sql`${eq(noticeDeletions.workspaceId, current.workspaceId)} and ${eq(noticeDeletions.id, current.id)}`,
+  });
 }
 
 /**
