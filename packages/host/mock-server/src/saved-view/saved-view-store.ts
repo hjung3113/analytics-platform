@@ -113,6 +113,8 @@ const viewMenuId = (v: { kind: string; menuId?: string }) => (v.kind === 'menu-v
 const isMember = (g: GroupRecord, a: Actor) => g.memberIds.includes(a.userId);
 const isManager = (g: GroupRecord, a: Actor) => g.managerIds.includes(a.userId);
 const sharedGroups = (v: Pick<SavedView, 'visibility'>, groups: readonly GroupRecord[]) => { const vis = v.visibility; return vis.kind === 'groups' ? groups.filter(g => vis.groupIds.includes(g.id)) : []; };
+const audienceWithOwner = (ownerId: string, visibility: ViewVisibility, groups: readonly GroupRecord[]) =>
+  new Set([ownerId, ...(visibility.kind === 'people' ? visibility.userIds : []), ...groups.flatMap(g => [...g.managerIds, ...g.memberIds])]);
 const isOfficial = (v: Pick<SavedView, 'visibility'>) => v.visibility.kind === 'official';
 
 function groupCapabilities(g: GroupRecord, a: Actor): GroupCapabilities {
@@ -268,6 +270,13 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
       } catch { /* Ignore malformed storage keys. */ }
     }
     return actors;
+  }
+
+  function actorsDefaultingTo(storage: StoragePort, menuId: string | null, view: Pick<SavedView, 'id' | 'ownerId'>): string[] {
+    const candidates = defaultActors(storage, menuId);
+    for (const person of seed.directory) candidates.add(person.userId);
+    candidates.add(view.ownerId);
+    return [...candidates].filter(userId => readDefault(storage, { userId, menuId }) === view.id);
   }
 
   function withReceipt<T extends SavedViewDeletionReceipt>(
@@ -464,10 +473,7 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
       if (view.ownerId !== c.actor.userId) return fail('forbidden');
       if (opts?.expectedVersion !== undefined && opts.expectedVersion !== view.version) return fail('conflict', 'view-changed');
       if (bucket.deleted.some(row => row.view.id === id)) return fail('conflict');
-      const candidates = defaultActors(c.storage, at.menuId);
-      for (const person of seed.directory) candidates.add(person.userId);
-      candidates.add(view.ownerId);
-      const defaultActorIds = [...candidates].filter(userId => readDefault(c.storage, { userId, menuId: at.menuId }) === id);
+      const defaultActorIds = actorsDefaultingTo(c.storage, at.menuId, view);
       for (const userId of defaultActorIds) c.tx.defaults.set(savedViewDefaultStorageKey(userId, at.menuId), null);
       const version = view.version + 1;
       bucket.deleted.push({ view: { ...view, version }, defaultActorIds });
@@ -490,8 +496,7 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
       const visibility = view.visibility;
       const groups = sharedGroups(view, c.groups);
       const groupIds = new Set(groups.map(group => group.id));
-      const people = visibility.kind === 'people' ? visibility.userIds : [];
-      const reach = new Set([view.ownerId, ...people, ...groups.flatMap(g => [...g.managerIds, ...g.memberIds])]);
+      const reach = audienceWithOwner(view.ownerId, visibility, groups);
       let notRestored = visibility.kind === 'groups' ? visibility.groupIds.length - groups.length : 0;
       for (const userId of defaultActorIds) {
         const key = { userId, menuId: at.menuId };
@@ -547,7 +552,15 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
         // ADR-0099 §6: a group the actor cannot see is "unknown" like a missing one — its existence is not revealed.
         if (!visibility.groupIds.every(g => { const rec = c.groups.find(x => x.id === g); return rec && (!fresh.includes(g) || c.actor.admin || isMember(rec, c.actor) || isManager(rec, c.actor)); })) return fail('invalid', 'unknown group');
       }
-      return commit(c, { ...stored, visibility }, c.actor, c.groups);
+      const next = { ...stored, visibility };
+      const result = commit(c, next, c.actor, c.groups);
+      if (!result.ok) return result;
+      const menuId = viewMenuId(stored);
+      const reach = audienceWithOwner(stored.ownerId, visibility, sharedGroups(next, c.groups));
+      for (const userId of actorsDefaultingTo(c.storage, menuId, stored)) {
+        if (!reach.has(userId)) c.tx.defaults.set(savedViewDefaultStorageKey(userId, menuId), null);
+      }
+      return result;
     }),
     requestOfficial: (id, { expectedVersion }) => run(c => {
       const t = target(c, id, expectedVersion, e => e.view.ownerId === c.actor.userId, 'owner'); if (!t.ok) return t;

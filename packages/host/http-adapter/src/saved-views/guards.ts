@@ -230,7 +230,7 @@ export const responseGuards = {
   get: nullable(listItem),
   save: result(entry),
   update: result(entry),
-  remove: result(strict({ id, version: int })),
+  remove: result(nullable(strict({ id, version: int }))),
   restore: result(strict({ id, version: int, notRestored: v => int(v) && Number(v) >= 0 })),
   setDefault: result(lit(null)),
   getDefaultId: nullable(str),

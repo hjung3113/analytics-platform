@@ -414,7 +414,7 @@ export const savedViewResponseSchemas = {
   get: savedViewListItemSchema.nullable(),
   save: entryResult,
   update: entryResult,
-  remove: result(z.strictObject({ id, version })),
+  remove: result(z.strictObject({ id, version }).nullable()),
   restore: result(z.strictObject({ id, version, notRestored: z.number().int().nonnegative() })),
   setDefault: nullResult,
   getDefaultId: z.string().nullable(),

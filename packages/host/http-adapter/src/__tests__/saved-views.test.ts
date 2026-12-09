@@ -55,6 +55,10 @@ describe('strict table state across contract, schemas and HTTP guards (#2492)', 
   });
 });
 
+const deleteKey = '4b228058-628e-496c-9494-b4de99045760';
+const legacyDelete = { version: 1, op: 'remove', id: 'v1' };
+const schemaRejection = { code: 'validation.malformed_request', message: 'invalid saved view command' };
+
 type Case = { op: string; run: (s: Awaited<ReturnType<typeof open>>['store']) => Promise<unknown>; body: Record<string, unknown>; reply: unknown };
 const cases: Case[] = [
   { op: 'listMyMenus', run: async (s) => s.listMyMenus?.('u1'), body: {}, reply: [myMenuEntry] },
@@ -63,7 +67,7 @@ const cases: Case[] = [
   { op: 'save', run: (s) => s.save(menuDraft as never), body: { draft: menuDraft }, reply: ok(entry) },
   { op: 'update', run: (s) => s.update('v1', { name: 'n' }, v1), body: { id: 'v1', patch: { name: 'n' }, expectedVersion: 1 }, reply: ok(entry) },
   {
-    op: 'remove', run: (s) => s.remove('v1'), body: { id: 'v1' }, reply: ok({ id: 'v1', version: 2 }),
+    op: 'remove', run: (s) => s.remove('v1', { idempotencyKey: deleteKey }), body: { id: 'v1', idempotencyKey: deleteKey }, reply: ok({ id: 'v1', version: 2 }),
   },
   {
     op: 'remove', run: (s) => s.remove('v1', { expectedVersion: 1, idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' }),
@@ -140,6 +144,45 @@ describe('HTTP saved-view store (#1105)', () => {
     expect(JSON.stringify(call.body)).not.toMatch(/userId"?:"u1"|ownerId/);
     expect(savedViewCommandSchema.safeParse(call.body).success).toBe(true);
     expect(savedViewResponseSchemas[op as keyof typeof savedViewResponseSchemas].safeParse(reply).success).toBe(true);
+  });
+
+  it('keys a delete without options and accepts a legacy acknowledgement without resending', async () => {
+    const { store, sent } = await open(() => json(ok(null)));
+    expect(await store.remove('v1')).toEqual(ok(null));
+    expect(sent().map(call => call.body)).toEqual([
+      { ...legacyDelete, idempotencyKey: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i) },
+    ]);
+  });
+
+  it('falls back once to the previous strict delete request on a pre-write schema rejection', async () => {
+    const { store, sent } = await open(call =>
+      !('idempotencyKey' in (call.body as object))
+        ? json(ok(null))
+        : json(schemaRejection, { status: 422 }),
+    );
+    expect(await store.remove('v1', { idempotencyKey: deleteKey })).toEqual(ok(null));
+    expect(sent().map(call => call.body)).toEqual([
+      { ...legacyDelete, idempotencyKey: deleteKey }, legacyDelete,
+    ]);
+  });
+
+  it('stops after the single legacy retry even when the same rejection repeats', async () => {
+    const { store, sent } = await open(() => json(schemaRejection, { status: 422 }));
+    expect(await store.remove('v1', { idempotencyKey: deleteKey })).toEqual({ ok: false, reason: 'invalid', detail: 'malformed' });
+    expect(sent().map(call => call.body)).toEqual([
+      { ...legacyDelete, idempotencyKey: deleteKey }, legacyDelete,
+    ]);
+  });
+
+  it.each([
+    ['a version-checked delete', schemaRejection, 422, v1, { ok: false, reason: 'invalid', detail: 'malformed' }],
+    ['an unrelated 422', { ...schemaRejection, message: 'malformed request' }, 422, {}, { ok: false, reason: 'invalid', detail: 'malformed' }],
+    ['a 503 carrying the schema rejection body', schemaRejection, 503, {}, { ok: false, reason: 'unavailable' }],
+    ['a receipt with an extra field', ok({ id: 'v1', version: 2, extra: true }), 200, {}, { ok: false, reason: 'unavailable' }],
+  ] as const)('does not retry %s', async (_case, body, status, options, expected) => {
+    const { store, sent } = await open(() => json(body, { status }));
+    expect(await store.remove('v1', { idempotencyKey: deleteKey, ...options })).toEqual(expected);
+    expect(sent()).toHaveLength(1);
   });
 
   it('does not send a My Menus request for another actor', async () => {
@@ -259,7 +302,7 @@ describe('HTTP saved-view store (#1105)', () => {
     const transport = createTransport({ fetch: remote.fetch, base: '' });
     const sessionStore = createSessionStore(initial, { transport, pollMs: 300_000, timeoutMs: 30_000 });
     const views = createHttpSavedViews({ transport, store: sessionStore, timeoutMs: 30_000, fireAndForgetTimeoutMs: 30_000 });
-    return { ...views, sessionStore, releaseCommand, releaseBootstrap };
+    return { ...views, sessionStore, releaseCommand, releaseBootstrap, ...remote };
   }
   const actorChange = () => {
     const body = bootstrapBody('v2');
@@ -277,6 +320,17 @@ describe('HTTP saved-view store (#1105)', () => {
     releaseBootstrap();
     await rechecked;
     await expect(listed).rejects.toMatchObject({ code: 'session_expired' });
+  });
+
+  it('does not retry a delete schema rejection after CSRF rotation', async () => {
+    const remote = gated(() => json(schemaRejection, { status: 422 }), () => json(bootstrapBody('v1', 't2')));
+    const deletion = remote.store.remove('v1', { idempotencyKey: deleteKey });
+    const rechecked = remote.sessionStore.recheck();
+    remote.releaseBootstrap();
+    await rechecked;
+    remote.releaseCommand();
+    expect(await deletion).toEqual({ ok: false, reason: 'unavailable' });
+    expect(remote.sent()).toHaveLength(1);
   });
 
   it('a 422 that crossed a CSRF rotation is unavailable, a current one stays invalid', async () => {

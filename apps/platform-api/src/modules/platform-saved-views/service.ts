@@ -391,7 +391,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
           visibility: view.visibilityKind,
         });
       }
-      return ok({ id, version });
+      return ok(cmd.idempotencyKey === undefined ? null : { id, version });
     }));
 
   const restore = (session: SavedViewSession, cmd: CommandOf<'restore'>) =>

@@ -362,6 +362,10 @@ describe('saved-view commands', () => {
     expect(schema.safeParse(bad).success).toBe(false);
   });
 
+  it('accepts the legacy delete acknowledgement', () => {
+    expect(savedViewResponseSchemas.remove.parse(ok(null))).toEqual(ok(null));
+  });
+
   it('rejects forged identity and unknown op/version', () => {
     expect(parse({ ...V, op: 'list', key: { userId: 'u9', menuId: 'm1' } }).success).toBe(false);
     expect(parse({ ...V, op: 'save', draft: { ...condDraft, ownerId: 'u9' } }).success).toBe(false);

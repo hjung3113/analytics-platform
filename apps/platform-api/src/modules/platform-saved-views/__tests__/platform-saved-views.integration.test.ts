@@ -308,6 +308,14 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     await q('delete from core.rate_limits');
   });
 
+  it('acknowledges a legacy delete with null while moving the row to a tombstone', async () => {
+    const { id, version } = await save(alice);
+    expect(await call(alice, 'remove', { id })).toEqual({ ok: true, value: null });
+    expect(await call(alice, 'get', { id })).toBeNull();
+    expect((await q('select version from platform.saved_view_deletions where id = $1', [id])).rows)
+      .toEqual([{ version: version + 1 }]);
+  });
+
   it('moves a shared view, both audiences, and a default out and back', async () => {
     const view = await save(alice);
     const group = (await call(alice, 'createGroup', { name: 'Undo audience', memberIds: [carol.id] })).value.group;
@@ -318,7 +326,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     // The product edits one audience kind at a time. Exercise preservation of both real child tables.
     await q('insert into platform.saved_view_people (view_id, actor_id) values ($1, $2)', [id, bob.id]);
     expect(await call(carol, 'setDefault', { key: KEY, id })).toEqual({ ok: true, value: null });
-    expect(await call(alice, 'remove', { id, expectedVersion: shared.version })).toEqual({
+    expect(await call(alice, 'remove', { id, expectedVersion: shared.version, idempotencyKey: randomUUID() })).toEqual({
       ok: true, value: { id, version: shared.version + 1 },
     });
     for (const [live, tombstone] of [
@@ -344,7 +352,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
   it('keeps the tombstone when a same-name condition set occupies its null menu', async () => {
     const view = await save(alice, condDraft('Undo name collision'));
     const { id } = view;
-    const deleted = await call(alice, 'remove', { id });
+    const deleted = await call(alice, 'remove', { id, idempotencyKey: randomUUID() });
     const replacement = await save(alice, condDraft(view.name));
     const cmd = { id, expectedVersion: deleted.value.version, idempotencyKey: randomUUID() };
     expect(await call(alice, 'restore', cmd)).toEqual({ ok: false, reason: 'conflict', detail: 'name-collision' });
@@ -360,7 +368,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     const group = (await call(alice, 'createGroup', { name: scenario, memberIds: [bob.id] })).value.group;
     await call(alice, 'setVisibility', { id, expectedVersion: view.version, visibility: { kind: 'groups', groupIds: [group.id] } });
     expect(await call(bob, 'setDefault', { key: KEY, id })).toEqual({ ok: true, value: null });
-    const deleted = await call(alice, 'remove', { id });
+    const deleted = await call(alice, 'remove', { id, idempotencyKey: randomUUID() });
     let newerDefault: string | null = null;
     if (scenario === 'deleted group') {
       await q('delete from platform.saved_view_groups where id = $1', [group.id]);
@@ -377,16 +385,37 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     expect((await q('select view_id from platform.saved_view_deletion_group_shares where view_id = $1', [id])).rows).toEqual([]);
   });
 
-  it.each(['owner', 'workspace'] as const)('hides a tombstone outside the caller’s %s', async (boundary) => {
+  it('restores a recipient default after its replacement is explicitly unshared', async () => {
+    const view = await save(alice);
+    const visibility = { kind: 'people', userIds: [bob.id] };
+    const shared = (await call(alice, 'setVisibility', { id: view.id, expectedVersion: view.version, visibility })).value.view;
+    expect(await call(bob, 'setDefault', { key: KEY, id: shared.id })).toEqual({ ok: true, value: null });
+    const deleted = await call(alice, 'remove', { id: shared.id, idempotencyKey: randomUUID() });
+    const replacement = await save(alice);
+    const newer = (await call(alice, 'setVisibility', { id: replacement.id, expectedVersion: replacement.version, visibility })).value.view;
+    expect(await call(bob, 'setDefault', { key: KEY, id: newer.id })).toEqual({ ok: true, value: null });
+    expect((await call(alice, 'setVisibility', { id: newer.id, expectedVersion: newer.version, visibility: { kind: 'private' } })).ok).toBe(true);
+    expect(await call(alice, 'restore', { id: shared.id, expectedVersion: deleted.value.version, idempotencyKey: randomUUID() })).toEqual({
+      ok: true, value: { id: shared.id, version: deleted.value.version + 1, notRestored: 0 },
+    });
+    expect(await call(bob, 'getDefaultId', { key: KEY })).toBe(shared.id);
+  });
+
+  it.each([
+    ['owner', 'matching', 0],
+    ['owner', 'stale', -1],
+    ['workspace', 'matching', 0],
+    ['workspace', 'stale', -1],
+  ] as const)('hides a tombstone outside the caller’s %s with a %s version', async (boundary, _version, offset) => {
     const { id } = await save(alice);
-    const deleted = await call(alice, 'remove', { id });
-    const cmd = { id, expectedVersion: deleted.value.version, idempotencyKey: randomUUID() };
+    const deleted = await call(alice, 'remove', { id, idempotencyKey: randomUUID() });
     if (boundary === 'workspace') {
       await q('update platform.saved_view_deletions set workspace_id = $1 where id = $2', [foreignWorkspaceId, id]);
     }
-    expect(await call(boundary === 'owner' ? admin : alice, 'restore', cmd)).toEqual({
-      ok: false, reason: 'invalid', detail: 'not-found',
-    });
+    const caller = boundary === 'owner' ? admin : alice;
+    expect(await call(caller, 'restore', {
+      id, expectedVersion: deleted.value.version + offset, idempotencyKey: randomUUID(),
+    })).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
   });
 
   it.each(['remove', 'restore'] as const)('returns conflict when the destination id is occupied on %s', async (op) => {
