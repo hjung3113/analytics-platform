@@ -31,3 +31,9 @@
 - 소유 문서: [입력·수정 계약](../contract/components.md#입력수정-계약-decided-adr-0183-3764), [DESIGN.md «입력 폼 화면»](../../DESIGN.md#입력-폼-화면), [상세 표면 계약 §20](../contract/components.md#20-detail-surface-contract)(드로어는 조회, 수정은 제자리).
 - 이 ADR은 [ADR-0127](0127-sdk-rich-editor-extensions-and-inline-attachment-images.md)의 표면별 capability를 읽는 사람 기준 두 집합으로 좁힌다(편집기 확장 구조는 그대로). `comment`·`internal-comment` 표면이 넓어지는 것은 계약 변경이므로 SDK `changes/`와 서버 허용 목록(`feature/shared`, `contracts`)·`contract-schemas`가 함께 바뀐다.
 - 후속 구현은 #3764 작업 묶음(WP-1…14)으로 나뉜다. 각 묶음은 이 계약의 절을 인용하고 새 조각의 공개 API를 계약에 덧붙인다.
+
+## 추가 결정 — 쓰기 시도의 주인
+
+되돌릴 수 있는 즉시 쓰기는 `PlatformProvider`의 쓰기 시도 저장소와 `useWriteAttempts`를 쓴다. 화면을 떠나거나 두 곳에서 같은 행을 열어도 같은 시도를 이어 보고, 확정 성공을 읽기 갱신과 한 번의 토스트에 연결한다. 상태와 세대 경계는 [되돌리기와 확인](../contract/components.md#되돌리기와-확인)에 둔다.
+
+TanStack mutation cache는 Provider와 수명이 맞지만 전송에 성공한 거절의 분류, 같은 대상의 중복 전송 차단, 알 수 없는 답 뒤의 키 재사용을 따로 구현해야 한다. `useMenuAction`과 그 전송 경로인 `launchWrite`는 훅 인스턴스가 시도를 관리하고 화면을 떠난 뒤에는 그 화면에 답을 전달하지 않는다. 이 쓰기는 새로 열린 화면에서도 같은 진행 상태와 완료를 받아야 한다. 별도의 되돌리기 타이머를 두면 토스트의 노출 시간과 멈춤, 밀려남을 두 곳에서 판단해야 하므로 운영 셸의 토스트가 실행 창을 관리한다.
