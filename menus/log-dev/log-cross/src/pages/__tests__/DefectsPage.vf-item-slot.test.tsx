@@ -271,4 +271,22 @@ describe('DefectsPage with an injected VF item view (#3809)', () => {
 
     expect(document.activeElement).toBe(itemLink('reconfirm', 'VF-006'));
   });
+
+  it('clears the highlight when the open row leaves its table', async () => {
+    setVfItemView(StubView);
+    let decided = false;
+    mount(() => decided
+      ? page([defect('VF-004')], [reconfirm('VF-006')])
+      : page([defect('VF-001')], [reconfirm('VF-004'), reconfirm('VF-006')]));
+    await waitFor(() => expect(itemLink('reconfirm', 'VF-004')).not.toBeNull());
+    click(itemLink('reconfirm', 'VF-004')!);
+    expect(itemLink('reconfirm', 'VF-004')?.closest('[role="row"]')?.getAttribute('aria-current')).toBe('true');
+
+    decided = true;
+    click(stubButton('stub decided'));
+    await waitFor(() => expect(itemLink('defects', 'VF-004')).not.toBeNull());
+    expect(itemLink('reconfirm', 'VF-004')).toBeNull();
+    expect(container.querySelector('[role="row"][aria-current="true"]')).toBeNull();
+    expect(stub.props?.selection?.itemId).toBe('VF-004');
+  });
 });

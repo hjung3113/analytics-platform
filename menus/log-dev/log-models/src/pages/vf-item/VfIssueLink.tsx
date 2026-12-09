@@ -89,7 +89,7 @@ function land(landing: RefObject<Landing | null>): Reread | null {
  * regions: a write owned inside the row would be dropped there (the Kernel never delivers to an unmounted owner), and so would
  * the answer and the typed input that a read retry brings back. The `ok` landing also passes from the offer to the link.
  */
-export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged: () => void) {
+export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged?: () => void) {
   const { user } = usePlatform();
   const actions = { create: api.useAction('vfItemCreateIssue'), link: api.useAction('vfItemLinkIssue') };
   const findIssueNo = useIssueNoLookup();
@@ -114,12 +114,12 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged:
     try {
       const result = await run();
       if (landing.current === mark) landing.current = settled(mark, result.outcome);
-      if (rereads(result.outcome)) onChanged();
+      if (rereads(result.outcome)) onChanged?.();
       // A link (`ok`, `conflict`) ends the offer; `unknown` keeps it open with the input, in case the item is still unlinked.
       if (result.outcome === 'ok' || result.outcome === 'conflict') update({ open: false, title: '', issueNo: '' });
       answer(answerOf(result));
     } catch {
-      // A delivery the Kernel rejects (session or host replaced) writes nothing and re-reads nothing; say the link did not happen.
+      // A rejected delivery clears the landing. An already-sent write may still finish and invalidate reads.
       if (landing.current === mark) landing.current = null;
       answer({ message: vfItemText.linkError });
     } finally {

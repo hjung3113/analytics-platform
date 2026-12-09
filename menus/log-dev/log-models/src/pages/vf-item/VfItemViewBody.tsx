@@ -1,6 +1,6 @@
 import { PeopleNamesScope, useI18n, usePlatform, useScopeValidationId, useTimeNotation } from '@ap/kernel';
 import { MenuQueryHost, sharedText, useVfAccess, useVfWriteController, vfText, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { useCallback, useEffect, useEffectEvent, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ISSUE_CONTRIBUTE, ISSUE_LINK, isUuid, isVfItemId } from '../../endpoints';
 import { adapterEpoch, lifecycleApi } from '../lifecycleApi';
 import { VfItemDetail } from './VfItemDetail';
@@ -41,7 +41,7 @@ export default function VfItemViewBody(props: VfItemViewProps) {
   </PeopleNamesScope></MenuQueryHost>;
 }
 
-function VfItemGeneration({ target, selection, sessionGeneration, onClose, onDecided, returnFocusRef }:
+function VfItemGeneration({ target, selection, sessionGeneration, onClose, returnFocusRef }:
   VfItemViewProps & { target: VfItemSelection; sessionGeneration: string }) {
   const { projectId, roundId, requestId, attemptId, itemId } = target;
   const { can, navigate, resolveLink, toast } = usePlatform();
@@ -59,13 +59,6 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, onDec
   const writes = useVfWriteController({
     api: lifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, afterSave: 'settle',
   });
-  const notifyDecided = useEffectEvent(onDecided);
-  // Settle mode supplies a fresh receipt only after a decision is confirmed, including a same-key recheck.
-  const saved = writes.postSave;
-  useEffect(() => {
-    if (saved?.kind === 'settled') notifyDecided();
-  }, [saved]);
-
   function roundLink(page: Record<string, string>, options?: { returnTo: true }) {
     const link = resolveLink('log-model-round', {
       params: { projectId, roundId }, page: { request: requestId, attempt: attemptId, ...page }, ...options,
@@ -83,7 +76,7 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, onDec
     api={lifecycleApi} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
     target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw}
     fullPageHref={roundLink({ vfItem: itemId })} ruleLabels={NO_LABELS} issueLabels={NO_LABELS}
-    onOpenRule={id => openInRound('rule', id)} onOpenIssue={id => openInRound('issue', id)} onIssueChanged={onDecided}
+    onOpenRule={id => openInRound('rule', id)} onOpenIssue={id => openInRound('issue', id)}
     onClose={onClose} returnFocusRef={returnFocusRef}
   /> : null}</>;
 }

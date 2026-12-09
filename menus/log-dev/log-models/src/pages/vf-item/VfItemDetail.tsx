@@ -13,10 +13,11 @@ import { VfActivity } from './VfActivity';
 import { VfConflictOnly, VfDecide } from './VfDecide';
 import { VfIssueLink, showsIssueRow, useVfIssueOffer, type VfIssueRights } from './VfIssueLink';
 
-type Props = Omit<VfItemDetailParts, 'roundSeq'> & {
+type Props = Omit<VfItemDetailParts, 'roundSeq' | 'onIssueChanged'> & {
   api: LifecycleApi;
   issueRights: VfIssueRights;
   roundSeq?: number;
+  onIssueChanged?: () => void;
   fullPageHref?: string | undefined;
 };
 
@@ -75,8 +76,9 @@ function VfItemBody({ item, ruleLabels, onOpenRule }: { item: VfDetail; ruleLabe
       <FieldRow layout="detail" label={tx(vfItemText.classification)}>{tx(vfText.kindLabel[item.reviewKind])}</FieldRow>
       {item.candidateReasonCode ? <FieldRow layout="detail" label={tx(vfItemText.description)}><span className="break-all font-mono text-xs">{item.candidateReasonCode}</span></FieldRow> : null}
       {references.length ? <FieldRow layout="detail" label={tx(vfText.evidenceRef)}><span className="break-all font-mono text-xs">{references.join(' · ')}</span></FieldRow> : null}
-      {item.ruleResultIds.length ? <FieldRow layout="detail" label={tx(vfText.ruleResult)}><div className="flex flex-wrap gap-1">
-        {item.ruleResultIds.map(id => <Button key={id} type="button" variant="link" size="toolbar" className="h-auto whitespace-normal text-left" onClick={() => onOpenRule(id)}>{tx(vfText.openRule(ruleLabels[id] ?? id))}</Button>)}
+      {item.ruleResultIds.length ? <FieldRow layout="detail" label={tx(vfText.ruleResult)} className="[&>dd]:min-w-0"><div className="flex flex-wrap gap-1">
+        {item.ruleResultIds.map(id => <Button key={id} type="button" variant="link" size="toolbar" title={ruleLabels[id] ? undefined : id}
+          className="h-auto min-w-0 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" onClick={() => onOpenRule(id)}>{tx(vfText.openRule(ruleLabels[id] ?? id))}</Button>)}
       </div></FieldRow> : null}
     </FieldList>
     {item.reviewState === 'hold' ? <Callout tone="amber" size="compact" title={tx(vfText.holdReason)}>{[item.holdReasonCode, tx(vfText.holdNext)].filter(Boolean).join(' · ')}</Callout> : null}
@@ -121,7 +123,7 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
  */
 export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose, fullPageHref }: Props) {
   const { tx } = useI18n();
-  const { route, toast } = usePlatform();
+  const { absoluteUrl, route, toast } = usePlatform();
   const { reads, deleteDraft, observeRead } = writes;
   const [read, setRead] = useState<DetailRead | null>(null);
   const [kept, setKept] = useState(false);
@@ -201,7 +203,7 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   return <>{reader}<DetailDrawer identity={itemId} title={<span className="break-all font-mono">{itemId}</span>} titleLines={2}
     subtitle={tx(vfText.item)} onClose={onClose} returnFocusRef={returnFocusRef}
     copyPage={route?.menu.id === 'log-model-round' ? {} : null}
-    {...(fullPageHref ? { fullPageHref, headerActions: <DetailPanelHeaderActions copyUrl={fullPageHref}
+    {...(fullPageHref ? { fullPageHref, headerActions: <DetailPanelHeaderActions copyUrl={absoluteUrl(fullPageHref)}
       messages={{ copy: tx(vfItemText.copyLink), success: tx(vfItemText.linkCopied), error: tx(vfItemText.copyFailed) }}
       notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }} /> } : {})}
     tabs={[{ id: 'detail', label: tx(vfText.drawerTitle), regions }]} /></>;

@@ -395,6 +395,6 @@ log-dev (기존 Space)
 
 **내 로그 검증 대기 (`log-my-queue`).** 종류·대기 사유·대기 시작 시각·Round별 대기 건수를 표시한다. 대기 시작이 오래된 순이 기본이다. 항목 링크는 같은 큐에서 Round 탭과 같은 로그 검증 항목 서랍을 연다. 결정이 저장되면 목록을 다시 읽어 처리한 항목을 뺀다. 빈 목록에는 결정할 로그 검증 항목이 없고 보류 건은 결정 대상이 아니라는 안내를 보인다. 조회 실패·접근 거부를 빈 목록으로 표시하지 않는다.
 
-두 큐는 서랍 선택을 페이지 메모리에만 두고, 페이지가 유지되는 동안 위 세대 규칙으로 초안과 미확인 쓰기를 관리한다. 같은 항목을 닫았다 열어도 초안을 유지하고, 미확인 쓰기는 같은 요청으로만 재확인한다. 다른 항목을 열거나 읽기가 거부되거나 `ok/null`을 받으면 세대가 끝난다. 저장에 성공하면 다음 항목 탐색 없이 해당 큐를 다시 읽는다. «링크 복사»는 Round의 항목 링크를 복사하고 규칙 링크는 Round의 `rule` 키로 이동한다.
+두 큐는 서랍 선택을 페이지 메모리에만 두고, 페이지가 유지되는 동안 위 세대 규칙으로 초안과 미확인 쓰기를 관리한다. 서랍을 연 행은 표에서 강조되며, 서랍을 닫거나 행이 표에서 빠지면 강조가 해제된다. 같은 항목을 닫았다 열어도 초안을 유지하고, 미확인 쓰기는 같은 요청으로만 재확인한다. 다른 항목을 열거나 읽기가 거부되거나 `ok/null`을 받으면 세대가 끝난다. 이미 보낸 결정·사람 등록 항목 만들기·연결 요청의 Kernel 무효화는 상세 세대가 끝난 뒤에도 열린 큐를 다시 읽는다. 결정 저장 뒤에는 다음 항목을 탐색하지 않는다. «링크 복사»는 배포 경로를 포함한 Round의 항목 링크를 복사하고 규칙 링크는 Round의 `rule` 키로 이동한다.
 
 시안에서 승인한 동작의 근거는 [#3417 v2 Artifact](https://claude.ai/artifact/DdqpXL3fhmL3jvmcinUqXo)다. 캡처의 Round 탭·진입은 `round-a.png`·`round-a-header.png`·`round-a-gate.png`·`round-a-link-filters.png`, 항목 서랍은 `round-a-detail.png`·`round-a-conflict.png`·`round-a-next.png`·`round-a-hold.png`, 적용 확인과 처리 상태는 `round-a-apply-confirm.png`·`round-a-claimed.png`·`round-a-done.png`를 참조한다. 두 목록의 채움·빈 상태는 `defects-list.png`·`defects-empty.png`, `my-queue-list.png`·`my-queue-empty.png`다.

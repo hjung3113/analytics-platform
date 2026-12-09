@@ -4,7 +4,6 @@ export type VfItemSelection = { projectId: string; roundId: string; requestId: s
 export type VfItemViewProps = {
   selection: VfItemSelection | null;
   onClose: () => void;
-  onDecided: () => void;
   returnFocusRef: RefObject<HTMLElement | null>;
 };
 
