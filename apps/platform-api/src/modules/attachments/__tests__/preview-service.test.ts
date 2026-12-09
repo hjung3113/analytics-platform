@@ -152,6 +152,38 @@ describe('attachment preview storage', () => {
     expect(window.rows[0]?.cells).toEqual(delimiter === 'tab' ? ['name', 'value'] : ['name\tvalue']);
   });
 
+  it('preserves the signed encoding on an exact-cut legacy checkpoint after a full-read fallback', async () => {
+    const head = Buffer.from('name,value\nfirst,1\n');
+    const offset = head.length;
+    const bytes = Buffer.alloc(PREVIEW_TEXT_DETECT_BYTES, 'x');
+    head.copy(bytes);
+    bytes.write('second,2\nlast,', offset);
+    // The older UTF-8 prefix detector left this incomplete sequence pending. At EOF it detects CP949.
+    bytes.set([0xe1, 0xa1], bytes.length - 2);
+    const { preview, get, row } = fixture(bytes);
+    const payload = Buffer.from(JSON.stringify({
+      attachmentId: row.id, sha256: row.sha256, size: bytes.length, delimiter: 'comma', row: 3, offset, encoding: 'utf-8',
+    })).toString('base64url');
+    const mac = createHmac('sha256', SIGNING_KEY).update('attachment-preview-v1.').update(payload).digest('base64url');
+    const request = { from: 3, limit: 1, resume: `${payload}.${mac}` };
+    const probe = { start: offset - 1, end: offset };
+    const suffix = { start: offset };
+
+    const ranged = await preview(request);
+    expect(get.mock.calls).toEqual([[KEY, probe], [KEY, suffix]]);
+    expect(ranged).toMatchObject({ encoding: 'utf-8', rows: [{ row: 3, cells: ['second', '2'] }], nextFrom: 4 });
+    const next = continuation(ranged);
+
+    get.mockClear();
+    get.mockImplementationOnce(async () => ({
+      stream: Readable.from([bytes.subarray(probe.start, probe.end + 1)]), size: 2, mimeType: 'text/csv',
+    })).mockResolvedValueOnce({ stream: Readable.from([]), size: 0, mimeType: 'text/csv' });
+    const fallback = await preview(request);
+    expect(get.mock.calls).toEqual([[KEY, probe], [KEY, suffix], [KEY]]);
+    expect({ encoding: fallback.encoding, rows: fallback.rows, next: continuation(fallback) })
+      .toEqual({ encoding: ranged.encoding, rows: ranged.rows, next });
+  });
+
   it('keeps row coordinates and the full read for requests without a token', async () => {
     const { preview, get } = fixture();
     const answer = await preview({ from: 3 });

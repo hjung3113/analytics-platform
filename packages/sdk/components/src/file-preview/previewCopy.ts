@@ -3,7 +3,8 @@ import type { FilePreviewWindow } from '@ap/contracts';
 import type { FilePreviewRange } from './rowRange';
 import { isPreviewRefusal, WINDOW_ROWS, type FilePreviewFetch, type PreviewData, type PreviewRefusal, type PreviewRow } from './usePreviewWindows';
 
-export function readCopyRows(data: PreviewData, { rowFrom, rowTo }: Pick<FilePreviewRange, 'rowFrom' | 'rowTo'>) {
+export function readCopyRows(data: PreviewData, { rowFrom, rowTo }: Pick<FilePreviewRange, 'rowFrom' | 'rowTo'>, recordCount?: number) {
+  if (recordCount !== undefined && recordCount > WINDOW_ROWS) return 'copyLimit';
   if (rowFrom === 1 && rowTo === 1 && data.pinned) return [data.pinned];
   const selected: PreviewRow[] = [];
   let minimumCount = 0;

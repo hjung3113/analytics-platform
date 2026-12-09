@@ -1038,7 +1038,7 @@ describe('FilePreview row copy', () => {
       if (gesture === 'contextmenu') {
         fireEvent.mouseDown(button, { ctrlKey: true, button: 0, buttons: 1 });
         expect(fireEvent.contextMenu(button, { ctrlKey: true, button: 0, buttons: 1 })).toBe(false);
-        fireEvent.click(button);
+        fireEvent.click(button, { detail: 1 });
       } else {
         fireEvent.click(button, { [gesture]: true });
       }
@@ -1054,6 +1054,22 @@ describe('FilePreview row copy', () => {
     expect(onCite).toHaveBeenCalledExactlyOnceWith(
       { sheet: null, delimiter: 'comma', rowFrom: 2, rowTo: 3 }, { attachmentId: file.id, sha256 },
     );
+  });
+
+  it.each(['{Enter}', ' '] as const)('selects the focused row with %j after a context-menu-only press', async key => {
+    mount(async () => textWindow([1, 2, 3]));
+    await screen.findByText('Value 3');
+    fireEvent.click(rowButton(2));
+    const button = rowButton(3);
+    expect(fireEvent.contextMenu(button, { ctrlKey: true, button: 0, buttons: 1 })).toBe(false);
+    expect(button).toHaveFocus();
+    expect(rowButton(2)).toHaveAttribute('aria-pressed', 'true');
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.keyboard(key);
+
+    expect(rowButton(2)).toHaveAttribute('aria-pressed', 'false');
+    expect(button).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('keeps modifier clicks as citation row replacements when copy is off', async () => {
@@ -1089,6 +1105,37 @@ describe('FilePreview row copy', () => {
     fireEvent.click(rowButton(601), { shiftKey: true });
     fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
     expect(await screen.findByText(/한 번에 최대 100행까지 복사할 수 있습니다.*원본 내려받기/)).toBeVisible();
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(fetchWindow.mock.calls.filter(([request]) => request.from === 1)).toHaveLength(1);
+  }, 30_000);
+
+  it('gives the copy limit and download hint when an evicted boundary contains sparse rows', async () => {
+    const size = 100;
+    const windows = 7;
+    const secondFrom = 1099;
+    const fetchWindow = vi.fn<FetchWindow>(async ({ from }) => {
+      if (from === 1) {
+        const rows = [1, ...Array.from({ length: size - 1 }, (_, index) => 1000 + index)];
+        return sheetWindow('Raw data', rows, secondFrom);
+      }
+      return sheetWindow('Raw data', Array.from({ length: size }, (_, index) => from + index),
+        from < secondFrom + (windows - 2) * size ? from + size : null);
+    });
+    mountDownloadable(fetchWindow);
+    await screen.findByText('Raw data 1000');
+    fireEvent.click(rowButton(1000));
+    const region = screen.getByRole('region', { name: '파일 행' });
+    for (let page = 1; page < windows; page++) {
+      scrollPreview(region, page * size * 24 - 240, page * size);
+      await screen.findByText('Raw data ' + (secondFrom + (page - 1) * size));
+    }
+    expect(screen.queryByText('Raw data 1000')).not.toBeInTheDocument();
+    scrollPreview(region, (size + 20) * 24, windows * size);
+    fireEvent.click(rowButton(secondFrom + 20), { shiftKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
+
+    expect(screen.getByText(/선택한 행 전체를 읽을 수 없습니다|한 번에 최대 100행/))
+      .toHaveTextContent(/한 번에 최대 100행까지 복사할 수 있습니다.*원본 내려받기/);
     expect(execCommand).not.toHaveBeenCalled();
     expect(fetchWindow.mock.calls.filter(([request]) => request.from === 1)).toHaveLength(1);
   }, 30_000);

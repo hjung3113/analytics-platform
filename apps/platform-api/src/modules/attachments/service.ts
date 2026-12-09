@@ -614,7 +614,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
         source: got.stream,
         extension,
         sourceSize: got.size,
-        window: checkpoint ? { ...request, delimiter: checkpoint.delimiter } : request,
+        window: checkpoint ? { ...request, encoding: checkpoint.encoding, delimiter: checkpoint.delimiter } : request,
         ...(start ? { start } : {}),
         deadlineAt: expiresAt,
         signal,

@@ -11,7 +11,8 @@ import { copyWithClipboardEvent, hasAsyncClipboard, writeClipboard } from '../ta
 import { FilePreviewGrid } from './FilePreviewGrid';
 import { FILE_PREVIEW_MESSAGES } from './messages';
 import {
-  isPreviewDelimiter, readInitialRange, selectedBounds, type FilePreviewInitialRange, type FilePreviewRange, type RowSelection,
+  isPreviewDelimiter, readInitialRange, selectedBounds, type FilePreviewInitialRange, type FilePreviewRange,
+  type RowPickOptions, type RowPosition, type RowSelection,
 } from './rowRange';
 import { fetchCopyHeader, readCopyRows, serializePreviewRows, type CopyHeader } from './previewCopy';
 import { WINDOW_ROWS, usePreviewWindows, type FilePreviewFetch, type PreviewOptions, type PreviewPage } from './usePreviewWindows';
@@ -34,7 +35,9 @@ function encodingLabel(encoding: (typeof PREVIEW_ENCODINGS)[number]) {
   return encoding === 'utf-8-bom' ? 'UTF-8 BOM' : encoding.toUpperCase();
 }
 
-type PreviewSelection = RowSelection & { origin: 'reference' | 'user' };
+type PreviewSelection =
+  | (RowSelection & { origin: 'reference' })
+  | { origin: 'user'; anchor: RowPosition; end: RowPosition };
 
 type PreviewBodyProps = Omit<FilePreviewProps, 'open' | 'onOpenChange'> & { dialog: HTMLDivElement | null };
 
@@ -52,7 +55,7 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
     savedEnd: reference?.rowTo,
   });
   const [selection, setSelection] = useState<PreviewSelection | null>(() =>
-    reference ? { origin: 'reference', anchor: reference.rowFrom, end: reference.rowTo } : null);
+    reference ? { origin: 'reference', anchor: { row: reference.rowFrom }, end: { row: reference.rowTo } } : null);
   const [usingLocator, setUsingLocator] = useState(!!initialRange);
   const [showTextSettings, setShowTextSettings] = useState(false);
   const header = useRef<HTMLDivElement>(null);
@@ -100,14 +103,16 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
     dispatch({ type: 'change', options: nextQuery });
   }
 
-  const pick = useCallback((row: number, { extend, from, modifier }: { extend: boolean; from?: number; modifier?: boolean }) => {
+  const pick = useCallback((end: RowPosition, { extend, from, modifier }: RowPickOptions) => {
     setUsingLocator(false);
     setSelection(current => {
       const modifiesCopy = copyRows && modifier;
-      if (modifiesCopy && current?.anchor === row && current.end === row) return null;
-      if (!extend && !modifiesCopy) return { origin: 'user', anchor: row, end: row };
-      const anchor = current && (from === undefined || from === current.end) ? current.anchor : from ?? row;
-      return { origin: 'user', anchor, end: row };
+      if (modifiesCopy && current?.anchor.row === end.row && current.end.row === end.row) return null;
+      if (!extend && !modifiesCopy) return { origin: 'user', anchor: end, end };
+      if (!current || (from && from.row !== current.end.row)) return { origin: 'user', anchor: from ?? end, end };
+      // A citation opens its read at the saved anchor, the first position in the grid.
+      const anchor = current.origin === 'user' ? current.anchor : { row: current.anchor.row, index: 0 };
+      return { origin: 'user', anchor, end };
     });
   }, [copyRows]);
 
@@ -127,7 +132,8 @@ function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPickin
       if (!signal.aborted) setCopyNote({ selection, text });
     };
 
-    const rows = rangeLoaded ? readCopyRows(data, bounds) : 'copyRowsUnavailable';
+    const recordCount = selection.origin === 'user' ? Math.abs(selection.anchor.index - selection.end.index) + 1 : undefined;
+    const rows = rangeLoaded ? readCopyRows(data, bounds, recordCount) : 'copyRowsUnavailable';
     if (rows === 'copyLimit') {
       const limit = m('copyLimit', { max: WINDOW_ROWS });
       announce(downloadHref ? `${limit} ${m('copyDownloadHint')}` : limit);
