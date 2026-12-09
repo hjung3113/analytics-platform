@@ -166,10 +166,25 @@ it.each([100, 1000])('ends the wait on the clock, 30 s after the follow started,
 });
 
 it.each([
-  ['the place holds', 'reached', (_: HTMLElement, grow: (room: number) => void) => grow(900)],
   ['a wheel inside the element', 'input', (element: HTMLElement) => element.dispatchEvent(new Event('wheel'))],
   ['the element leaves the document', 'detached', (element: HTMLElement) => element.remove()],
 ] as const)('tells why it ended after the wait ran out: %s → %s', (_, reason, act) => {
+  const frame = handFrames();
+  try {
+    const { element } = clamped(200);
+    const onEnd = vi.fn();
+    followScrollOffset(element, 600, { until: { ms: 1000 }, waitWhile: () => true, onEnd });
+    let at = 0;
+    for (; at <= 30_000; at += 1000) frame(at);
+    // In the 1 s budget after the wait: the follow ends for another reason before the budget runs out.
+    act(element);
+    frame(at += 50);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith({ reason, waitedOut: true });
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('after the wait ran out, ends as reached only once the place has held through a frame after the write that reached it', () => {
   const frame = handFrames();
   try {
     const { element, grow } = clamped(200);
@@ -177,10 +192,48 @@ it.each([
     followScrollOffset(element, 600, { until: { ms: 1000 }, waitWhile: () => true, onEnd });
     let at = 0;
     for (; at <= 30_000; at += 1000) frame(at);
-    // In the 1 s budget after the wait: the follow ends for another reason before the budget runs out.
-    act(element, grow);
+    grow(900);
+    // This frame's write reaches the place: the follow stays, so a layout change or a late focus in the next frame is still seen.
+    frame(at += 50);
+    expect(element.scrollTop).toBe(600);
+    expect(onEnd).not.toHaveBeenCalled();
     frame(at += 50);
     expect(onEnd).toHaveBeenCalledTimes(1);
-    expect(onEnd).toHaveBeenCalledWith({ reason, waitedOut: true });
+    expect(onEnd).toHaveBeenCalledWith({ reason: 'reached', waitedOut: true });
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('a restore (restoreScrollOffset, the workspace maximize release) that has just reached its place still follows a room that shrinks for one frame and grows back', () => {
+  const { element, grow } = clamped(200);
+  restoreScrollOffset(element, 600);
+  frames(1);
+  grow(900);
+  frames(1);
+  expect(element.scrollTop).toBe(600);
+  // The dock re-fits for one frame: the room shrinks to 300 and the browser clamps the offset, then the room comes back.
+  grow(300);
+  element.scrollTop = element.scrollTop;
+  frames(1);
+  grow(900);
+  frames(2);
+  expect(element.scrollTop).toBe(600);
+});
+
+it('reports reached, not expired, when the last allowed write of the budget is the one that reaches the place', () => {
+  const frame = handFrames();
+  try {
+    const { element, grow } = clamped(200);
+    const onEnd = vi.fn();
+    followScrollOffset(element, 600, { until: { ms: 1000 }, waitWhile: () => true, onEnd });
+    let at = 0;
+    for (; at < 30_000; at += 1000) frame(at);
+    // From the deadline the budget counts at most 50 ms a frame: the 21st frame ends it.
+    for (let i = 0; i < 20; i += 1, at += 1000) frame(at);
+    expect(onEnd).not.toHaveBeenCalled();
+    grow(900);
+    frame(at);
+    expect(element.scrollTop).toBe(600);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith({ reason: 'reached', waitedOut: true });
   } finally { vi.unstubAllGlobals(); }
 });

@@ -324,6 +324,30 @@ it('keeps following while the focused control shows at the clamped place, and gi
   expect(shown(control, main())).toBe(true);
 });
 
+it('keeps following for a frame after the write that reached the place, so a control focused then (without scrolling) is revealed', () => {
+  const { rerender } = render(<Fixture regions={withActivity(false)} />);
+  layout({ main: 900 });
+  scroll(main(), 600);
+  rerender(<Fixture regions={standIn(true)} />);
+  layout({ main: 0 });
+  scroll(main());
+  layout({ main: 200 });
+  rerender(<Fixture regions={withActivity(true)} />);
+  frames(1);
+  expect(main().scrollTop).toBe(200);
+  layout({ main: 900 });
+  rerender(<Fixture regions={withActivity(false)} />);
+  frames(1);
+  expect(main().scrollTop).toBe(600);
+  // Right after that frame, the content focuses a control at 250 without scrolling it into view: the place 600 hides it.
+  const control = screen.getByRole('button', { name: '상태 변경' });
+  stubLayout(control, { area: main, y: 250 });
+  act(() => { control.focus({ preventScroll: true }); });
+  frames(1);
+  expect(main().scrollTop).toBe(250);
+  expect(shown(control, main())).toBe(true);
+});
+
 it('leaves the place as it is when the focused control stays partly in view there', () => {
   const { rerender } = render(<Fixture regions={withActivity(false)} />);
   layout({ main: 900 });

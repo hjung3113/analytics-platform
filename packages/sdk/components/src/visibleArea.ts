@@ -212,7 +212,8 @@ export type FollowEnd = { reason: 'reached' | 'gaveWay' | 'expired' | 'input' | 
 
 /**
  * Puts `element` at `offset` and keeps it there while its content is still growing. The browser clamps `scrollTop` to the scroll room that
- * exists when it is written, so this writes now and again each frame until the offset holds, `until` has passed, the element has left the
+ * exists when it is written, so this writes now and again each frame until the offset has held through a frame after the write that reached
+ * it (so a layout change or a late focus right after it is still seen), `until` has passed, the element has left the
  * document, or the user takes over: a wheel, touch, key or pointer press inside the element (seen in the capture phase, so a child that
  * stops the event still counts).
  *
@@ -278,10 +279,14 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
     frame = 0;
     if (!element.isConnected) return end('detached');
     if (!listening) listen();
+    // Reached only when the place held through a whole frame since the last write: a write that reaches it now is followed for one more
+    // frame, which sees a layout change or a late focus after it.
+    const heldThrough = holds();
     // Measured also once the place holds (the content may have moved focus since the last write); a focus it hid shows now, and stays.
     if (write()) return end('gaveWay');
-    if (holds()) return end('reached');
-    if (over(now)) return end('expired');
+    if (heldThrough) return end('reached');
+    // The last allowed write: its own result tells reached from expired.
+    if (over(now)) return end(holds() ? 'reached' : 'expired');
     frame = requestAnimationFrame(step);
   };
   write();
