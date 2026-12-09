@@ -2,7 +2,7 @@ import { fileMessages, itemBadgeMessages, itemMessages } from '../../messages';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, ActorName, attachmentReferenceError, FileAttachmentEntry, RichCommentComposer, useActorNameList, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead, type useFileAttachments } from '@ap/components';
+import { ActivityStream, ActorName, attachmentReferenceError, FileAttachmentEntry, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead, type useFileAttachments } from '@ap/components';
 import { useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
@@ -151,12 +151,11 @@ export function ItemActivity({ item, hasFiles, files, comments }: {
   const olderFailure = failure?.outcome === 'forbidden' || failure?.outcome === 'too_large' || failure?.recovery ? failure : undefined;
 
   // Each actor's first name is the tab stop to the id; repeats point at it (one stop per person).
-  const names = useActorNameList(pages.rows.map(entry => entry.actorId));
-  const entries: ActivityStreamEntry[] = pages.rows.map((entry, index) => {
+  const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
     const Icon = ICON[entry.kind];
     return {
       id: entry.id, at: entry.at, icon: <Icon aria-hidden />, title: tx(entryTitle(entry)),
-      actor: <ActorName id={entry.actorId} {...names(index)} />, content: <EntryContent entry={entry} onPreview={files.openFile} />,
+      actor: <ActorName id={entry.actorId} />, content: <EntryContent entry={entry} onPreview={files.openFile} />,
       references: entry.kind === 'comment' ? entry.references?.map(files.readChip) : undefined,
     };
   });

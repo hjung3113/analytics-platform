@@ -2,8 +2,9 @@ import { useMessages } from '@ap/kernel';
 import { cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
 import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useCtrlPrimaryPress } from '../selectionGesture';
 import { FILE_PREVIEW_MESSAGES } from './messages';
-import { selectedBounds, type RowSelection } from './rowRange';
+import { selectedBounds, type RowPickOptions, type RowPosition, type RowSelection } from './rowRange';
 import { pageAt, type PreviewPage, type PreviewRow } from './usePreviewWindows';
 import { visiblePartAnchor } from './visibleAnchor';
 
@@ -19,7 +20,9 @@ interface FilePreviewGridProps {
   rows: PreviewRows;
   dialog: HTMLDivElement | null;
   selection: RowSelection | null;
-  onPick?: (row: number, options: { extend: boolean; from?: number }) => void;
+  onPick?: (position: RowPosition, options: RowPickOptions) => void;
+  onCopy?: () => void;
+  copyModifiers: boolean;
   rowDescriptionId?: string;
   revealRow?: number;
   hasNext: boolean;
@@ -27,7 +30,7 @@ interface FilePreviewGridProps {
   onNext: () => void;
   onRevisit: (page: PreviewPage) => void;
 }
-type PendingMove = { index: number; from: number; extend: boolean; source: HTMLButtonElement };
+type PendingMove = { index: number; from: RowPosition; extend: boolean; source: HTMLButtonElement };
 
 const ESTIMATED_ROW_HEIGHT = 24;
 const INITIAL_VIEWPORT = { width: 0, height: 20 * ESTIMATED_ROW_HEIGHT };
@@ -136,9 +139,10 @@ const PreviewCell = memo(function PreviewCell({ value, ...popover }: PreviewCell
   </td>;
 });
 
-export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptionId, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
+export function FilePreviewGrid({ rows, dialog, selection, onPick, onCopy, copyModifiers, rowDescriptionId, revealRow, hasNext, phase, onNext, onRevisit }: FilePreviewGridProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
   const fullValueLabel = m('fullValue');
+  const ctrlPress = useCtrlPrimaryPress();
   const viewport = useRef<HTMLDivElement>(null);
   const revealed = useRef(false);
   const [focused, setFocused] = useState<{ index: number; row: PreviewRow }>();
@@ -240,7 +244,7 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptio
     }
     const button = viewport.current?.querySelector<HTMLButtonElement>(`button[data-source-row="${target.row}"]`);
     if (!button) return;
-    if (move.extend) onPick?.(target.row, { extend: move.extend, from: move.from });
+    if (move.extend) onPick?.({ row: target.row, index: move.index }, { extend: move.extend, from: move.from });
     const grid = viewport.current;
     if (grid?.offsetHeight) {
       const targetHeight = button.closest('tr')?.offsetHeight ?? 0;
@@ -282,7 +286,7 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptio
     event.preventDefault();
     const next = index + (event.key === 'ArrowDown' ? 1 : -1);
     if (next < 0 || (next >= rows.count && !hasNext)) return;
-    setMove({ index: next, from, extend: event.shiftKey, source: event.currentTarget });
+    setMove({ index: next, from: { row: from, index }, extend: event.shiftKey, source: event.currentTarget });
   }
 
   function renderRow(entry: PreviewRow, index: number, pinned = false) {
@@ -306,9 +310,20 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptio
             setFocused({ index, row: entry });
           }}
           onBlur={() => setFocused(undefined)}
-          onClick={event => {
+          onMouseDown={copyModifiers ? ctrlPress.down : undefined}
+          onContextMenu={copyModifiers ? event => {
+            if (!ctrlPress.menu(event)) return;
+            event.preventDefault();
+            event.currentTarget.focus();
             setMove(null);
-            onPick(row, { extend: event.shiftKey });
+            onPick({ row, index }, { extend: event.shiftKey, modifier: true });
+          } : undefined}
+          onClick={event => {
+            const followsContextMenu = copyModifiers && ctrlPress.tail();
+            // Keyboard activation clears the pending press and has a click count of zero.
+            if (followsContextMenu && event.detail > 0) return;
+            setMove(null);
+            onPick({ row, index }, { extend: event.shiftKey, modifier: event.ctrlKey || event.metaKey });
           }}
           onKeyDown={event => moveFocus(event, index, row)}
           className={cn('t-mono min-h-6 w-full px-2 py-1 text-right focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
@@ -335,6 +350,12 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, rowDescriptio
     className="@container min-h-0 overflow-auto rounded-md border border-border-subtle [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:outline-focus-ring"
     // eslint-disable-next-line shadcn/no-inline-styles -- native focus scrolling needs the measured sticky band height
     style={{ scrollPaddingTop: pinnedHeight }}
+    onKeyDown={event => {
+      if (!onCopy || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'c') return;
+      if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target) || window.getSelection()?.toString()) return;
+      event.preventDefault();
+      onCopy();
+    }}
     onScroll={event => {
       const grid = event.currentTarget;
       if (hasNext && Math.ceil(grid.scrollTop + grid.clientHeight) >= grid.scrollHeight) onNext();

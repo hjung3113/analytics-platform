@@ -13,6 +13,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { defined } from '../../../test-support/defined.js';
 import { randomUUID, uid } from '../../../test-support/ids.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -395,7 +396,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
           .items.map((i: Any) => i.userId)
           .sort(),
       ).toEqual([alice.id, bob.id].sort());
-      expect(lookup.json().items.every((i: Any) => i.affiliation === '')).toBe(true);
+      expect(lookup.json().items.every((i: Any) => i.affiliation === 'Mock Department')).toBe(true);
       const found = await call(alice, 'searchPeople', { query: 'Bob Lee' });
       expect(found.map((p: Any) => p.userId)).toContain(bob.id);
       const shared = await call(alice, 'setVisibility', {
@@ -1338,6 +1339,72 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
   });
 
   describe('people', () => {
+    describe('department affiliation', () => {
+      const displayName = `${PREFIX} Directory Colleague`;
+      const members: { userId: string; displayName: string; affiliation: string }[] = [];
+      const excludedIds: string[] = [];
+
+      beforeAll(async () => {
+        const rows = [
+          { department: '  Platform  ', affiliation: 'Platform' },
+          { department: 'Operations', affiliation: 'Operations' },
+          { department: null, affiliation: '' },
+          { department: '  ', affiliation: '' },
+          { department: 'External', workspaceId: foreignWorkspaceId },
+          { department: 'Automation', actorType: 'system' },
+        ];
+        for (const [index, row] of rows.entries()) {
+          const externalId = `${PREFIX}-directory-${index}`;
+          const { rows: inserted } = await migrate.pool.query<{ id: string }>(
+            `insert into core.actors (workspace_id, external_id, email, display_name, role_level, actor_type, department)
+             values ($1, $2, $3, $4, 'user', $5, $6) returning id`,
+            [
+              row.workspaceId ?? WORKSPACE_ID,
+              externalId,
+              `${externalId}@local`,
+              displayName,
+              row.actorType ?? 'internal_member',
+              row.department,
+            ],
+          );
+          const { id } = defined(inserted[0], 'directory actor');
+          actorIds.push(id);
+          if (row.affiliation === undefined) excludedIds.push(id);
+          else members.push({ userId: id, displayName, affiliation: row.affiliation });
+        }
+      });
+
+      it('distinguishes same-named members by department in search and excludes other workspaces and system actors', async () => {
+        const found = await call(alice, 'searchPeople', { query: displayName });
+        expect(found).toEqual(expect.arrayContaining(members));
+        expect(found).toHaveLength(members.length);
+      });
+
+      it('returns each department on exact lookup and omits other-workspace and system ids', async () => {
+        const lookup = await send(alice, '/api/v1/platform/people/lookup', {
+          ids: [...members.map((member) => member.userId), ...excludedIds],
+        });
+        expect(lookup.statusCode).toBe(200);
+        expect(lookup.json().items).toEqual(expect.arrayContaining(members));
+        expect(lookup.json().items).toHaveLength(members.length);
+      });
+
+      it('includes the directory affiliation when listing group members', async () => {
+        const created = await call(alice, 'createGroup', {
+          name: `${PREFIX} Directory Group`,
+          memberIds: members.map((member) => member.userId),
+        });
+        expect(created.ok).toBe(true);
+        const groups = await call(alice, 'listGroups');
+        const listed = defined(
+          groups.find((entry: Any) => entry.group.id === created.value.group.id),
+          'directory group',
+        );
+        expect(listed.members).toEqual(expect.arrayContaining(members));
+        expect(listed.members).toHaveLength(members.length);
+      });
+    });
+
     it('lookup is exact: unknown, non-uuid, system and other-workspace ids are omitted; 200 ids are accepted; a search keeps an exact id hit', async () => {
       const system = await q(
         `insert into core.actors (workspace_id, external_id, email, display_name, role_level, actor_type) values ($1, $2, $3, $4, 'user', 'system') returning id`,

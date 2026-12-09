@@ -214,6 +214,28 @@ describe('source row numbers', () => {
 });
 
 describe('delimiter', () => {
+  it.each(['.txt', '.log'] as const)('detects consistent tab columns in %s', async extension => {
+    const window = await preview(chunked(Buffer.from('\uFEFFname\tvalue\r\n\r\nEQ-A01\t2'), [4]), { extension });
+    expect(window).toMatchObject({
+      delimiter: 'tab',
+      rows: [{ row: 1, cells: ['name', 'value'] }, { row: 2, cells: [''] }, { row: 3, cells: ['EQ-A01', '2'] }],
+    });
+  });
+
+  it('keeps prose with inconsistent tabs intact', async () => {
+    const window = await preview(chunked(Buffer.from('name\tvalue\nprose\twith\tmore tabs'), [4]), { extension: '.txt' });
+    expect(window.delimiter).toBe('none');
+    expect(window.rows[1]?.cells).toEqual(['prose\twith\tmore tabs']);
+  });
+
+  it('honors an explicit delimiter on a TSV-shaped text file', async () => {
+    const window = await preview(chunked(Buffer.from('name\tvalue\nEQ-A01\t2'), [4]), {
+      extension: '.txt', window: { from: 1, limit: 2, delimiter: 'none' },
+    });
+    expect(window.delimiter).toBe('none');
+    expect(window.rows[0]?.cells).toEqual(['name\tvalue']);
+  });
+
   it('reads .txt as one cell per line, quotes and tabs kept as text', async () => {
     const window = await preview(chunked(fixture('lines.txt'), [5]), { extension: '.txt' });
     expect(window.delimiter).toBe('none');

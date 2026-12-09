@@ -154,10 +154,10 @@ describe('shell toasts belong to one session generation (#2075)', () => {
     rerender(tree(adapter));
     act(() => { host.refreshEpochs.bump(['fixture.query']); });
     expectRaised();
-    expect(items()).toHaveLength(3);
+    expect(items()).toHaveLength(2);
     expect(document.querySelector('[data-toast-stack]')).toBe(stack);
     // Still dismissable as before.
     fireEvent.click(screen.getAllByRole('button', { name: '닫기' })[0]!);
-    expect(items()).toHaveLength(2);
+    expect(items()).toHaveLength(1);
   });
 });

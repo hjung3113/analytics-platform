@@ -48,14 +48,14 @@ import {
 } from './parent-kinds.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
-import { isTextPreviewExtension, previewText, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './preview-text.js';
+import { isTextPreviewExtension, previewText } from './preview-text.js';
 import { PREVIEW_BUDGET_MS } from './preview-window.js';
 import { previewXlsx } from './preview-xlsx.js';
 import { attachmentArchivedSql } from './repo-read.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
-import { dataFileExtension } from '@ap/contract-schemas/data-file-policy';
+import { dataFileExtension, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
 import type { RoleLevel } from '@ap/feature-shared';
 
 export interface UploadAttachmentActor {
@@ -576,7 +576,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     if (!isTextPreviewExtension(extension)) return { ok: false, code: 'preview.unsupported' };
     const file = { attachmentId: row.id, sha256: row.sha256, size: Number(row.size_bytes) };
     const delimiter = request.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[extension];
-    let start = previewResume.decode(file, { ...request, delimiter });
+    const checkpoint = previewResume.decode(file, { ...request, delimiter });
+    let start = checkpoint;
     const deadline = new AbortController();
     const timeout = new Error('preview budget exceeded');
     const timer = setTimeout(() => deadline.abort(timeout), expiresAt - performance.now());
@@ -612,7 +613,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       const read = await previewText({
         source: got.stream,
         extension,
-        window: request,
+        sourceSize: got.size,
+        window: checkpoint ? { ...request, encoding: checkpoint.encoding, delimiter: checkpoint.delimiter } : request,
         ...(start ? { start } : {}),
         deadlineAt: expiresAt,
         signal,
@@ -621,7 +623,10 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       if (!read.ok) return read;
       const { nextOffset, window } = read;
       const resume = window.nextFrom !== null && nextOffset !== null && nextOffset > 0 && nextOffset < file.size
-        ? previewResume.encode(file, delimiter, { row: window.nextFrom, offset: nextOffset, encoding: window.encoding })
+        ? previewResume.encode(file, {
+          row: window.nextFrom, offset: nextOffset, encoding: window.encoding, delimiter: window.delimiter,
+          detectedDelimiter: checkpoint?.detectedDelimiter ?? (delimiter === undefined),
+        })
         : undefined;
       return { ok: true, preview: { attachmentId: file.attachmentId, sha256: file.sha256, ...window, ...(resume ? { resume } : {}) } };
     } catch (err) {

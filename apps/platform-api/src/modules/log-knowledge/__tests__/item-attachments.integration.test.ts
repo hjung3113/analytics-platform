@@ -122,13 +122,15 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
   const download = (id: string, who = reader) => app.inject({ method: 'GET', url: `/attachments/${id}/download`, headers: { cookie: who.cookie } });
 
   /** An uploaded, still unlinked, hashed file of `by` with bytes in storage, stored by the `intake` profile. */
-  async function upload(by: Person, intake: 'data-file' | 'default' = 'data-file'): Promise<string> {
+  async function upload(
+    by: Person, intake: 'data-file' | 'default' = 'data-file', { name = FILE_NAME, bytes = BYTES } = {},
+  ): Promise<string> {
     const id = randomUUID();
-    const key = `${workspace}/${id}/${FILE_NAME}`;
-    objects.set(key, Buffer.from(BYTES));
+    const key = `${workspace}/${id}/${name}`;
+    objects.set(key, Buffer.from(bytes));
     await sql(
       'insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [id, FILE_NAME, BYTES.length, 'text/plain', key, by.id, HASH, intake],
+      [id, name, Buffer.byteLength(bytes), 'text/plain', key, by.id, HASH, intake],
     );
     attachments.push(id);
     return id;
@@ -234,9 +236,11 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
         payload: { endpoint: 'logKnowledge.itemAttachmentPreview', context: {}, params: { itemId, attachmentId, from: 1, limit: 1, ...params } },
       });
 
+    const rawLogHeader = 'Equipment\tEvent\n';
     async function linkedPreviewFile(itemId: string) {
-      const fileId = await upload(admin);
-      objects.set(`${workspace}/${fileId}/${FILE_NAME}`, Buffer.from('a\tb\nc\td\ne\tf\nxx'));
+      const fileId = await upload(admin, 'data-file', {
+        name: 'raw-log.txt', bytes: rawLogHeader + 'EQ-A01\tSTEP_IN\nEQ-A01\tSTEP_OUT\n',
+      });
       await linkRow(fileId, itemId);
       return fileId;
     }
@@ -248,7 +252,7 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       expect(answer.statusCode, answer.body).toBe(200);
       expect(answer.json()).toMatchObject({ outcome: 'ok' });
       const window = attachmentPreviewSchema.parse(answer.json().data);
-      expect(window).toMatchObject({ attachmentId: fileId, sha256: HASH, delimiter: 'tab', rows: [{ row: 1, cells: ['a', 'b'] }], nextFrom: 2 });
+      expect(window).toMatchObject({ attachmentId: fileId, sha256: HASH, delimiter: 'tab', rows: [{ row: 1, cells: ['Equipment', 'Event'] }], nextFrom: 2 });
       if (window.format !== 'text' || !window.resume || window.nextFrom === null) throw new Error('expected a text continuation');
       const get = storage.get.bind(storage);
       const storageRead = vi.spyOn(storage, 'get').mockImplementation(async (key, range, signal) => {
@@ -260,8 +264,9 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       });
       try {
         const resumed = await queryPreview(itemId, fileId, { from: window.nextFrom, resume: window.resume });
-        expect(resumed.json()).toMatchObject({ outcome: 'ok', data: { rows: [{ row: 2, cells: ['c', 'd'] }] } });
-        expect(storageRead.mock.calls.map(([, range]) => range)).toEqual([{ start: 3, end: 4 }, { start: 4 }]);
+        expect(resumed.json()).toMatchObject({ outcome: 'ok', data: { rows: [{ row: 2, cells: ['EQ-A01', 'STEP_IN'] }] } });
+        const offset = Buffer.byteLength(rawLogHeader);
+        expect(storageRead.mock.calls.map(([, range]) => range)).toEqual([{ start: offset - 1, end: offset }, { start: offset }]);
       } finally {
         storageRead.mockRestore();
       }

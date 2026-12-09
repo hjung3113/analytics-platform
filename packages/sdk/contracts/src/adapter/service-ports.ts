@@ -45,7 +45,7 @@ export type UploadFileProfile = keyof typeof UPLOAD_FILE_MAX_BYTES_BY_PROFILE;
 export const UPLOAD_RELOGIN_REQUIRED = 'upload_relogin_required';
 
 /** The data-file type rule lives in its own import-free module, which the core server runs through a contract-schemas leaf. */
-export { DATA_FILE_EXTENSIONS, DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, DATA_FILE_UPLOAD_TIMEOUT_MS, dataFileContentMismatch, dataFileExtension } from './data-file-policy.js';
+export { DATA_FILE_EXTENSIONS, DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, DATA_FILE_UPLOAD_TIMEOUT_MS, dataFileContentMismatch, dataFileExtension, detectTextPreviewDelimiter, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './data-file-policy.js';
 
 /** The default profile requires a declared MIME. Data-file may omit it: the server checks extension and content. */
 export type UploadFileInput = {

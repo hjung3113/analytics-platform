@@ -12,6 +12,7 @@ export const lifecycleMessages = {
   diagnosticRuleLabel: { ko: '진단 출처 규칙', en: 'Diagnostic source rule' },
   rowCount: (count: number) => ({ ko: `${count}건`, en: `${count} ${count === 1 ? 'item' : 'items'}` }),
   detailTab: { ko: '상세', en: 'Detail' },
+  ownerCandidates: { ko: '담당자 후보', en: 'Owner candidates' },
   unassigned: { ko: '미지정', en: 'Not set' },
   unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' },
   roundSourceReadonly: { ko: '이 Round의 샘플 목록을 읽기 전용으로 보여 줍니다. 근거 위치 담기와 조사 저장은 로그 탐색에서 합니다.', en: 'Displays this Round’s sample set in read-only mode. Add evidence locations and save investigations in Log explorer.' },

@@ -617,20 +617,20 @@ describe('지식 Item 상세 frame (#3808)', () => {
     });
   });
 
-  it('names each uploader once as a tab stop and points a later file of the same person at that id (ActorName list)', async () => {
+  it('names each uploader in every file row without a separate tab stop or id (#3764)', async () => {
     const FILE_C: ItemFile = { ...FILE_B, id: '0000000a-0000-4000-8000-000000000003', fileName: 'again.log', uploadedBy: FILE_A.uploadedBy };
     recOf(ITEM)!.files = [FILE_A, FILE_B, FILE_C];
     mount();
     await loaded();
     const rows = within(detailSection('첨부')).getAllByRole('listitem');
-    const first = rows[0]!.querySelector('[aria-describedby]') as HTMLElement;
-    expect(first.getAttribute('tabindex')).toBe('0');
-    const descriptionId = first.getAttribute('aria-describedby')!;
-    expect(document.getElementById(descriptionId)!.textContent).toBe(FILE_A.uploadedBy);
-    const repeat = rows[2]!.querySelector(`[title="${FILE_A.uploadedBy}"]`) as HTMLElement;
-    expect(repeat.hasAttribute('tabindex')).toBe(false);
-    expect(repeat.getAttribute('aria-describedby')).toBe(descriptionId);
-    expect(rows[1]!.querySelector('[aria-describedby][tabindex="0"]')).not.toBeNull();
+    for (const [index, label] of ['사용자 actor-bb', '사용자 actor-aa', '사용자 actor-bb'].entries()) {
+      const row = rows[index]!;
+      const name = within(row).getByText(label);
+      expect(name.hasAttribute('tabindex')).toBe(false);
+      expect(name.hasAttribute('title')).toBe(false);
+      expect(name.hasAttribute('aria-describedby')).toBe(false);
+      expect(row.textContent).not.toContain(index === 1 ? FILE_B.uploadedBy : FILE_A.uploadedBy);
+    }
   });
 
   it('lists the Item’s files in «첨부» right after 근거: name, time and uploader, never a hash or key (#3808 f2)', async () => {
@@ -641,7 +641,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(files.querySelector('h3')!.textContent).toBe('첨부2');
     const rows = within(files).getAllByRole('listitem');
     expect(rows.map(row => row.querySelector('[title]')?.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
-    expect(rows[0]!.querySelector(`[title="${FILE_A.uploadedBy}"]`)).not.toBeNull();
+    expect(within(rows[0]!).getByText('사용자 actor-bb').hasAttribute('title')).toBe(false);
     expect(rows[0]!.textContent).toMatch(/\d/);
     expect(detailSection('근거').compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(files.compareDocumentPosition(detailSection('대상')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

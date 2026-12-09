@@ -1027,6 +1027,15 @@ Migration `0159_knowledge_item_attachments.sql` adds the parent kind `knowledge_
 
 Migration `0161_attachment_erase.sql` adds `erase_requested_at` and `bytes_erased_at` (`timestamptz`, nullable) to `voc.voc_attachments` with the partial index `voc_attachments_erase_idx` (rows whose bytes still wait for the purge) and the check `voc_attachments_erase_check`: an erase request needs `archived_at`, and `bytes_erased_at` needs an erase request. The admin file delete of a validation issue sets the request with `archived_at` (Attachments `eraseLinkedAttachment`); the hourly `core.attachments_purge` deletes the object and sets `bytes_erased_at`, keeping the row that the `deleted` event and comment citations reference by FK. Existing rows read NULL (nothing to erase). Additive: no grant change (`platform_app` keeps its table-level UPDATE). Contract: [api/attachments.md](../../../docs/architecture/platform-api/api/attachments.md).
 
+## Received Round logs (#3933)
+
+**Not built.** Storage planned by [ADR-0184](../../../docs/adr/0184-received-logs-stored-as-archive-attachments.md); the migration node writes the As-built paragraph here with the migration number it takes at rebase time.
+
+- `log_lifecycle.round_log_file` (append-only, trigger + no UPDATE/DELETE grant): `workspace_id`, `round_id` (composite same-workspace FK to `validation_round`, `RESTRICT`), `seq` (1..n per Round), `attachment_id`, `entry_name`, `file_ref` (`attachmentId#entryName`, unique per Round), `content_sha256` (inflated entry), `line_count`, `byte_count` (inflated), `uploaded_by`, `at`. Written only by `roundOpen` with `logUploads`, in the same transaction as the Round row and the attachment links.
+- `voc.voc_attachments`: intake profile `log-archive` added to `voc_attachments_intake_profile_check`; parent kinds `validation_round_log` (a Round's received log archive; `parent_id` = Round id) and `development_project` (project materials) added to `voc_attachments_parent_kind_check`. Both are additive CHECK widenings in the pattern of 0158 and 0159.
+- `execution_attempt.worker_kind`, `worker_name` (nullable; set by `claim` from the display-only `worker` field).
+- `development_event_kind_check`: `result_sent` added (additive CHECK widening).
+
 ## usageNextScreens from-menu index (#605, migration 0095)
 
 `platform.usage_events` gains `usage_events_next_from_idx (workspace_id, name, source, from_menu_id)` — a plain

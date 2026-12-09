@@ -1,18 +1,21 @@
 import { dataFileExtension, PREVIEW_DELIMITERS, PREVIEW_ENCODINGS, type RowReference } from '@ap/contracts';
-import { formatFileSize, useMessages } from '@ap/kernel';
+import { formatFileSize, useMessages, usePlatformOptional } from '@ap/kernel';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   Tabs, TabsContent, TabsList, TabsTrigger,
 } from '@ap/ui';
-import { FileText, Quote } from 'lucide-react';
+import { Copy, Download, FileText, Quote } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { copyWithClipboardEvent, hasAsyncClipboard, writeClipboard } from '../table/clipboard';
 import { FilePreviewGrid } from './FilePreviewGrid';
 import { FILE_PREVIEW_MESSAGES } from './messages';
 import {
-  isPreviewDelimiter, readInitialRange, selectedBounds, type FilePreviewInitialRange, type FilePreviewRange, type RowSelection,
+  isPreviewDelimiter, readInitialRange, selectedBounds, type FilePreviewInitialRange, type FilePreviewRange,
+  type RowPickOptions, type RowPosition, type RowSelection,
 } from './rowRange';
-import { usePreviewWindows, type FilePreviewFetch, type PreviewOptions, type PreviewPage } from './usePreviewWindows';
+import { fetchCopyHeader, readCopyRows, serializePreviewRows, type CopyHeader } from './previewCopy';
+import { WINDOW_ROWS, usePreviewWindows, type FilePreviewFetch, type PreviewOptions, type PreviewPage } from './usePreviewWindows';
 
 type CitationSource = Pick<RowReference, 'attachmentId' | 'sha256'>;
 
@@ -22,6 +25,8 @@ export interface FilePreviewProps {
   onOpenChange: (open: boolean) => void;
   fetchWindow: FilePreviewFetch;
   formatHint?: 'text' | 'sheet';
+  /** Allow copying preview rows as TSV and HTML. Defaults to true. */
+  copyRows?: boolean;
   rowPicking?: { maxRows: number; onCite: (range: FilePreviewRange, source: CitationSource) => void };
   initialRange?: FilePreviewInitialRange;
 }
@@ -30,12 +35,15 @@ function encodingLabel(encoding: (typeof PREVIEW_ENCODINGS)[number]) {
   return encoding === 'utf-8-bom' ? 'UTF-8 BOM' : encoding.toUpperCase();
 }
 
-type PreviewSelection = RowSelection & { origin: 'reference' | 'user' };
+type PreviewSelection =
+  | (RowSelection & { origin: 'reference' })
+  | { origin: 'user'; anchor: RowPosition; end: RowPosition };
 
 type PreviewBodyProps = Omit<FilePreviewProps, 'open' | 'onOpenChange'> & { dialog: HTMLDivElement | null };
 
-function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, dialog }: PreviewBodyProps) {
+function PreviewBody({ file, fetchWindow, formatHint, copyRows = true, rowPicking, initialRange, dialog }: PreviewBodyProps) {
   const m = useMessages(FILE_PREVIEW_MESSAGES);
+  const platform = usePlatformOptional();
   const clippedHintId = useId();
   const reference = readInitialRange(initialRange);
   const options: PreviewOptions = {};
@@ -47,7 +55,7 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
     savedEnd: reference?.rowTo,
   });
   const [selection, setSelection] = useState<PreviewSelection | null>(() =>
-    reference ? { origin: 'reference', anchor: reference.rowFrom, end: reference.rowTo } : null);
+    reference ? { origin: 'reference', anchor: { row: reference.rowFrom }, end: { row: reference.rowTo } } : null);
   const [usingLocator, setUsingLocator] = useState(!!initialRange);
   const [showTextSettings, setShowTextSettings] = useState(false);
   const header = useRef<HTMLDivElement>(null);
@@ -66,6 +74,15 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
     selection?.origin === 'user' || (data.pages[0]?.first === bounds.rowFrom && data.includesSavedEnd)
   );
   const canCite = rangeLoaded && !overLimit;
+  const selectable = copyRows || !!rowPicking;
+  const downloadHref = data ? platform?.adapter.fileDownloadHref?.(file.id) : undefined;
+  const [copyNote, setCopyNote] = useState<{ selection: PreviewSelection; text: string }>();
+  const copyAttempt = useRef<AbortController | null>(null);
+  const copyHeader = useRef<{ read: typeof read; header: CopyHeader } | undefined>(undefined);
+  useLayoutEffect(() => () => {
+    copyAttempt.current?.abort();
+    copyHeader.current = undefined;
+  }, [read, denied, copyRows]);
   const badLocator = !denied && usingLocator && (
     !reference || state.phase === 'failed' || (state.phase === 'ready' && initialSelection && !needsRange && !rangeLoaded)
   );
@@ -86,19 +103,99 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
     dispatch({ type: 'change', options: nextQuery });
   }
 
-  const pick = useCallback((row: number, { extend, from }: { extend: boolean; from?: number }) => {
+  const pick = useCallback((end: RowPosition, { extend, from, modifier }: RowPickOptions) => {
     setUsingLocator(false);
     setSelection(current => {
-      if (!extend) return { origin: 'user', anchor: row, end: row };
-      const anchor = current && (from === undefined || from === current.end) ? current.anchor : from ?? row;
-      return { origin: 'user', anchor, end: row };
+      const modifiesCopy = copyRows && modifier;
+      if (modifiesCopy && current?.anchor.row === end.row && current.end.row === end.row) return null;
+      if (!extend && !modifiesCopy) return { origin: 'user', anchor: end, end };
+      if (!current || (from && from.row !== current.end.row)) return { origin: 'user', anchor: from ?? end, end };
+      // A citation opens its read at the saved anchor, the first position in the grid.
+      const anchor = current.origin === 'user' ? current.anchor : { row: current.anchor.row, index: 0 };
+      return { origin: 'user', anchor, end };
     });
-  }, []);
+  }, [copyRows]);
 
   function cite() {
     if (!rowPicking || !bounds || !data || !canCite) return;
     const { attachmentId, sha256, sheet, delimiter } = data.format;
     rowPicking.onCite({ ...bounds, sheet, delimiter }, { attachmentId, sha256 });
+  }
+
+  async function copy() {
+    if (!copyRows || !selection || !bounds || !data) return;
+    copyAttempt.current?.abort();
+    const controller = new AbortController();
+    copyAttempt.current = controller;
+    const { signal } = controller;
+    const announce = (text: string) => {
+      if (!signal.aborted) setCopyNote({ selection, text });
+    };
+
+    const recordCount = selection.origin === 'user' ? Math.abs(selection.anchor.index - selection.end.index) + 1 : undefined;
+    const rows = rangeLoaded ? readCopyRows(data, bounds, recordCount) : 'copyRowsUnavailable';
+    if (rows === 'copyLimit') {
+      const limit = m('copyLimit', { max: WINDOW_ROWS });
+      announce(downloadHref ? `${limit} ${m('copyDownloadHint')}` : limit);
+      return;
+    }
+    if (rows === 'copyRowsUnavailable') {
+      announce(m(rows));
+      return;
+    }
+
+    let fetchedHeader = copyHeader.current?.read === read ? copyHeader.current.header : undefined;
+    const header = data.pinned ?? fetchedHeader?.row;
+    const payload = header ? serializePreviewRows(header, rows) : fetchCopyHeader(data, fetchWindow, signal).then(first => {
+      if (typeof first === 'string') dispatch({ type: 'copy-header-refused', read, signal });
+      if (signal.aborted || !first || typeof first === 'string') throw new Error(m('copyHeaderUnavailable'));
+      fetchedHeader = first;
+      copyHeader.current = { read, header: first };
+      return serializePreviewRows(first.row, rows);
+    });
+    const copied = () => {
+      const status = [m('copied', { count: rows.length })];
+      if (fetchedHeader?.truncated.columns) status.push(m('columns'));
+      if (fetchedHeader?.truncated.cells) status.push(m('cells'));
+      if (fetchedHeader?.encodingReplaced) status.push(m('replaced'));
+      return status.join(' ');
+    };
+    const copyFailed = m('copyFailed');
+    if (payload instanceof Promise) {
+      announce(m('copyHeaderLoading'));
+      void payload.catch(() => {}); // The clipboard can reject before consuming the header read.
+    }
+
+    let write: Promise<void> | undefined;
+    if (hasAsyncClipboard()) {
+      try {
+        write = writeClipboard(payload);
+      } catch (error) {
+        if (!(error instanceof TypeError)) {
+          announce(copyFailed);
+          return;
+        }
+        // A synchronous ClipboardItem refusal can still use the copy event.
+      }
+    }
+    try {
+      if (write) {
+        try {
+          await write;
+          await payload;
+          announce(copied());
+        } catch {
+          await payload;
+          announce(copyFailed);
+        }
+        return;
+      }
+      const loaded = payload instanceof Promise ? await payload : payload;
+      // If the browser needs a fresh gesture after the header read, the next attempt uses the cached header.
+      if (!signal.aborted) announce(copyWithClipboardEvent(loaded) ? copied() : copyFailed);
+    } catch {
+      announce(m('copyHeaderUnavailable'));
+    }
   }
 
   const extension = dataFileExtension(file.name);
@@ -117,9 +214,11 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
     ? <span className="t-caption ml-auto shrink-0 tabular-nums">{m('rowCount', { count: data.count })}</span>
     : null;
   const hasRows = !!data && data.count > 0;
-  const showClippedHint = !!rowPicking && hasRows;
+  const showClippedHint = selectable && hasRows;
   const grid = hasRows ? <FilePreviewGrid
-    rows={data} dialog={dialog} selection={selection} onPick={rowPicking ? pick : undefined}
+    rows={data} dialog={dialog} selection={selection} onPick={selectable ? pick : undefined}
+    onCopy={copyRows && bounds ? copy : undefined}
+    copyModifiers={copyRows}
     rowDescriptionId={showClippedHint ? clippedHintId : undefined}
     revealRow={initialSelection ? reference?.rowFrom : undefined} hasNext={hasNext}
     phase={state.phase} onNext={next} onRevisit={revisit}
@@ -135,6 +234,9 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
         {!denied && <DialogDescription className="shrink-0">
           <span className="t-caption">{formatFileSize(file.sizeBytes)}</span>
         </DialogDescription>}
+        {downloadHref && <Button asChild variant="outline" size="toolbar" className="ml-auto shrink-0">
+          <a href={downloadHref} download={file.name}><Download className="size-4" aria-hidden />{m('download')}</a>
+        </Button>}
       </div>
     </DialogHeader>
     {canDecode && <div className="flex shrink-0 items-center gap-2">
@@ -198,7 +300,7 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
       <span className="t-caption">{m('rangeUnavailable')}</span>
       <Button type="button" variant="outline" size="toolbar" onClick={() => change({})}>{m('fromStart')}</Button>
     </div>}
-    {(rowPicking || rangeLabel) && <DialogFooter className="shrink-0 sm:items-center">
+    {(rowPicking || rangeLabel || (copyRows && hasRows)) && <DialogFooter className="shrink-0 sm:items-center">
       <div className="min-w-0 grow break-keep">
         <span aria-live="polite" className="t-caption tabular-nums">
           {rangeLabel && m('selection', { range: rangeLabel, count })}
@@ -206,9 +308,15 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
           {overLimit && <> {m('rangeLimit', { max: rowPicking.maxRows })}</>}
         </span>
         {showClippedHint && <span id={clippedHintId} className="t-caption ml-2 text-text-muted">{m('clippedHint')}</span>}
+        {copyRows && <span aria-live="polite" className="t-caption block">
+          {!denied && copyNote?.selection === selection && copyNote.text}
+        </span>}
       </div>
       {rowPicking && <Button type="button" size="sm" disabled={!canCite} onClick={cite}>
         <Quote className="size-4" aria-hidden />{m('cite')}
+      </Button>}
+      {copyRows && !denied && <Button type="button" variant="outline" size="sm" disabled={!bounds || !data} onClick={() => void copy()}>
+        <Copy className="size-4" aria-hidden />{m('copy')}
       </Button>}
     </DialogFooter>}
   </>;

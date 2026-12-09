@@ -3,7 +3,7 @@ import { SearchX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ApiResponse } from '@ap/contracts';
 import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
-import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useActorNameList, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
+import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
@@ -160,7 +160,6 @@ function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, wa
   const attach = useMenuAction(itemAttachFiles);
   const remove = useMenuAction(itemDeleteFile);
   const { fetch } = useMenuFetch(itemAttachmentPreviewEndpoint);
-  const uploaders = useActorNameList(detail.files.map(file => file.uploadedBy));
   const files = useFileAttachments({
     files: detail.files, canCite: canComment && !comments.locked, draft, updateDraft,
     archivedAttachmentIds: new Set(detail.archivedAttachmentIds),
@@ -173,7 +172,7 @@ function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, wa
         appearance="card" canAttach={canAttach} canDelete={canDelete} onPreview={files.openFile} link={files.link}
         linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} disabledReason={waitingReason}
         deletePending={remove.pending} deleteFile={(attachmentId, reason) => remove.run({ id: itemId, attachmentId, reason })}
-        renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <ActorName id={file.uploadedBy} {...uploaders(detail.files.indexOf(file))} /></>} />} />,
+        renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <ActorName id={file.uploadedBy} /></>} />} />,
       properties: <ItemProperties detail={detail} write={write} />,
       activity: <ItemActivity item={detail.item} hasFiles={detail.files.length > 0} files={files} comments={comments} />,
     }} />
