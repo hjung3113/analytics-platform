@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act as rtlAct, act as reactAct, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { usePlatform } from '@ap/kernel';
 import { stubCompactTableGeometry } from '@ap/components/testing';
@@ -136,16 +136,19 @@ function act(req: MenuAction): ActionResponse<never> {
 }
 /** While set, every itemDetail read waits for it (#1365: the window between a revision pick and its reply). */
 let holdDetail: Promise<void> | null = null;
+let overrideRead: ((req: MenuQuery) => ApiResponse<never> | undefined) | undefined;
 const adapter = testAdapter({
   menuQuery: async (req: MenuQuery) => {
     queries.push(req);
+    const override = overrideRead?.(req);
+    if (override) return override;
     const p = req.params as { itemId?: string; revisionNo?: number; q?: string | null; page?: number; pageSize?: number; filters?: ColumnFilter[] };
-    if (req.endpoint === 'logKnowledge.itemDetail') { if (holdDetail) await holdDetail; if (failLatest && p.revisionNo === undefined) return { outcome: 'error', message: 'boom' } as unknown as ApiResponse<never>; const r = recOf(p.itemId); return ok(r ? detailOf(r, p.revisionNo) : null); }
+    if (req.endpoint === 'logKnowledge.itemDetail') { if (holdDetail) await holdDetail; if (failLatest && p.revisionNo === undefined) return { ...ok(null), outcome: 'error', message: 'network_error', recovery: { retryable: true } }; const r = recOf(p.itemId); return ok(r ? detailOf(r, p.revisionNo) : null); }
     if (req.endpoint === 'logKnowledge.items') return ok(listOf(p));
     if (req.endpoint === 'logKnowledge.itemActivity') { const r = recOf(p.itemId); return ok(r ? activityOf(r) : null); }
     if (req.endpoint === 'logKnowledge.models' || req.endpoint === 'logKnowledge.softwareVersions') {
       const pool: Record<string, unknown>[] = req.endpoint === 'logKnowledge.models' ? MODELS : SOFTWARE;
-      if (ownerFailure && p.pageSize === 1) return { ...ok(null), outcome: 'error' };
+      if (ownerFailure && p.pageSize === 1) return { ...ok(null), outcome: 'error', message: 'network_error', recovery: { retryable: true } };
       const byId = cond(p.filters, 'id')?.value, byModel = cond(p.filters, 'modelId')?.value, byActive = cond(p.filters, 'active')?.value;
       const q = (p.q ?? '').toLowerCase();
       const rows = pool.filter(r => (!byId || byId.includes(r.id as string)) && (!byModel || byModel.includes(r.modelId as string)) && (!byActive || byActive.includes(String(r.active))) && (q === '' || `${r.code} ${r.name}`.toLowerCase().includes(q)))
@@ -910,7 +913,7 @@ describe('revising from an older rev reads the latest', () => {
   it('shows an inline error with 다시 시도 inside the drawer when the latest read fails, and recovers', async () => {
     failLatest = true;
     mountDetail(ITEM(1), '&rev=1&drawer=revise');
-    expect(await within(await screen.findByRole('complementary', { name: '상세 패널' }, slow)).findByText(/최신 리비전을 불러오지 못했습니다/, {}, slow)).toBeTruthy();
+    expect(await within(await screen.findByRole('complementary', { name: '상세 패널' }, slow)).findByText('데이터를 불러오지 못했습니다', {}, slow)).toBeTruthy();
     expect(url().get('drawer')).toBe('revise');
     failLatest = false;
     fireEvent.click(within(drawer()).getByRole('button', { name: '다시 시도' }));
@@ -920,7 +923,7 @@ describe('revising from an older rev reads the latest', () => {
   it('the error drawer closes with 닫기', async () => {
     failLatest = true;
     mountDetail(ITEM(1), '&rev=1&drawer=revise');
-    await within(await screen.findByRole('complementary', { name: '상세 패널' }, slow)).findByText(/최신 리비전을 불러오지 못했습니다/, {}, slow);
+    await within(await screen.findByRole('complementary', { name: '상세 패널' }, slow)).findByText('데이터를 불러오지 못했습니다', {}, slow);
     fireEvent.click(within(drawer()).getByRole('button', { name: '닫기' }));
     await waitFor(() => expect(url().get('drawer')).toBeNull(), slow);
   });
@@ -1257,10 +1260,65 @@ describe('Item drawer address navigation guards (#2037 MEN-17)', () => {
 it('MEN-49 distinguishes an unknown owner lookup and supports retry', async () => {
   ownerFailure = true;
   mountList(`${published}&focus=new&owner=${MODEL_A}`);
-  expect(await screen.findByText('소유 대상(owner)을 확인하지 못했습니다.')).toBeTruthy();
+  expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
   expect(screen.queryByText(/활성 모델이 아니어서/)).toBeNull();
   ownerFailure = false;
-  fireEvent.click(screen.getByRole('button', { name: '소유 대상 다시 확인' }));
-  await waitFor(() => expect(screen.queryByText('소유 대상(owner)을 확인하지 못했습니다.')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  await waitFor(() => expect(screen.queryByText('데이터를 불러오지 못했습니다')).toBeNull());
   expect(await screen.findByRole('heading', { name: '기술 Item 등록' })).toBeTruthy();
+});
+
+describe('Item sibling outcomes', () => {
+  it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다']] as const)('shows owner verification %s and allows manual selection', async (outcome, title) => {
+    overrideRead = req => req.endpoint === 'logKnowledge.models' && (req.params as { pageSize?: number }).pageSize === 1 ? { ...ok(null), outcome } : undefined;
+    onTestFinished(() => { overrideRead = undefined; });
+    mountList(`${published}&focus=new&owner=${MODEL_A}`);
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '소유 대상 다시 확인' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '소유 대상 직접 선택' }));
+    expect(await screen.findByRole('heading', { name: '기술 Item 등록' })).toBeTruthy();
+  });
+
+  it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다'], ['empty', '최신 리비전이 없습니다.']] as const)('shows latest Revision %s and leaves the previous Revision accessible', async (outcome, title) => {
+    overrideRead = req => req.endpoint === 'logKnowledge.itemDetail' && (req.params as { revisionNo?: number }).revisionNo === undefined ? { ...ok(null), outcome } : undefined;
+    onTestFinished(() => { overrideRead = undefined; });
+    mountDetail(ITEM(1), '&rev=1&drawer=revise');
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(within(drawer()).queryByRole('button', { name: '다시 시도' })).toBeNull();
+    fireEvent.click(within(drawer()).getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(url().get('drawer')).toBeNull());
+    expect(url().get('rev')).toBe('1');
+  });
+
+  it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다']] as const)('hides the retained latest Revision after a %s re-read', async (outcome, title) => {
+    mountDetail(ITEM(1), '&rev=1&drawer=revise');
+    await waitFor(() => expect((field(/^제목/) as HTMLInputElement).value).toBe('챔버 압력 로그 지연 (보완)'), slow);
+    type(/^변경 사유/, '내 수정');
+    nextError = { outcome: 'conflict' };
+    submit('새 리비전 저장');
+    await within(drawer()).findByText('다른 사람이 먼저 고쳤습니다', {}, slow);
+
+    overrideRead = req => req.endpoint === 'logKnowledge.itemDetail' && (req.params as { revisionNo?: number }).revisionNo === undefined ? { ...ok(null), outcome } : undefined;
+    onTestFinished(() => { overrideRead = undefined; });
+    fireEvent.click(within(drawer()).getByRole('button', { name: '최신 불러오기' }));
+    expect(await within(drawer()).findByText(title)).toBeTruthy();
+    expect(within(drawer()).queryByLabelText(/^제목/)).toBeNull();
+    expect(within(drawer()).queryByRole('button', { name: '새 리비전 저장' })).toBeNull();
+  });
+
+  describe.each(['models', 'softwareVersions'] as const)('%s options', endpoint => {
+    it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다'], ['empty', null]] as const)('shows %s and keeps the Item title editable', async (outcome, title) => {
+      overrideRead = req => req.endpoint === `logKnowledge.${endpoint}` && (req.params as { pageSize?: number }).pageSize === 50 ? { ...ok(null), outcome } : undefined;
+      onTestFinished(() => { overrideRead = undefined; });
+      mountList(`${published}&focus=new${endpoint === 'softwareVersions' ? `&owner=${MODEL_A}` : ''}`);
+      await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
+      if (endpoint === 'softwareVersions') fireEvent.click(within(drawer()).getByRole('radio', { name: 'SW 버전' }));
+      const emptyText = endpoint === 'models' ? '결과가 없습니다' : '이 모델에 활성 SW 버전이 없습니다';
+      expect(await within(drawer()).findByText(title ?? emptyText)).toBeTruthy();
+      expect(within(drawer()).queryByRole('button', { name: '다시 시도' })).toBeNull();
+      type(/^제목/, '새 사례');
+      expect((field(/^제목/) as HTMLInputElement).value).toBe('새 사례');
+    });
+  });
 });

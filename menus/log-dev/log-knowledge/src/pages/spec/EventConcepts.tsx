@@ -1,3 +1,4 @@
+import { OutcomeView } from '@ap/components';
 import { useId, useState } from 'react';
 import { useI18n, PlatformLink, usePlatform } from '@ap/kernel';
 import { Button } from '@ap/ui';
@@ -7,14 +8,13 @@ import { targetBodyOf, SUBJECT_RELATION_LABEL } from '../items/subjectModel';
 import { conceptFieldErrors, CONCEPT_RELATION_LABEL, groupByConcept } from './conceptModel';
 import { Pager, SpecField, SpecSelect } from './SpecControls';
 import { useConceptActions, useConceptMappings, useSpecSubjectItems } from './useConceptData';
-import { isAnswered, type Text } from '@ap/contracts';
+import type { Text } from '@ap/contracts';
 export function EventRelatedItems({ modelId, identity }: { modelId: string; identity: string }) {
-  const { t, tx } = useI18n(), { linkTo } = usePlatform(), [page, setPage] = useState(0), query = useSpecSubjectItems(modelId, identity, true, page);
+  const { tx } = useI18n(), { linkTo } = usePlatform(), [page, setPage] = useState(0), query = useSpecSubjectItems(modelId, identity, true, page);
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
   return <section className="grid gap-2"><h3 className="font-semibold">{tx(specMessages.relatedItems)}</h3>
     {!response ? <p role="status">{tx(specMessages.loadingRelatedItems)}</p>
-      : response.outcome === 'forbidden' ? <p role="status">{tx(specMessages.relatedItemsPermissionDenied)}</p>
-      : !isAnswered(response.outcome) ? <div role="alert"><p>{tx(specMessages.couldNotLoadRelatedItems)}</p><Button size="sm" variant="secondary" onClick={query.refetch}>{t('retry')}</Button></div>
+      : response.outcome !== 'ok' ? <OutcomeView response={response} onRetry={query.refetch} compact emptyText={tx(specMessages.noRelatedItems)}>{() => null}</OutcomeView>
       : !data?.rows.length ? <p role="status" className="text-text-secondary">{tx(specMessages.noRelatedItems)}</p>
       : <><ul className="grid gap-2">{data.rows.map(item => <li key={item.id} className="grid justify-items-start gap-1"><PlatformLink href={linkTo('log-knowledge-item', { params: { itemId: item.id } })}>KI-{item.itemNo} · {item.title}</PlatformLink><span className="text-xs text-text-secondary">{tx(SUBJECT_RELATION_LABEL[item.subjectRelation])}</span></li>)}</ul>{data.total > 200 && <Pager page={page} size={200} total={data.total} onChange={setPage} />}</>}
   </section>;

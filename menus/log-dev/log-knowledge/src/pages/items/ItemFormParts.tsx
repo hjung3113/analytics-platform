@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { ApiResponse, PageResult, Text } from '@ap/contracts';
+import { OutcomeView } from '@ap/components';
 import { useI18n, useMenuFetch, type Key } from '@ap/kernel';
 import { Button, Combobox, DirtyConfirmation, FieldLabel, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { ITEM_LIMITS, EVIDENCE_SOURCE_KINDS, modelsEndpoint, softwareVersionsEndpoint, type CatalogPageParams, type EvidenceSourceKind } from '../../endpoints';
@@ -40,13 +41,6 @@ function useChosenOption(endpoint: typeof modelsEndpoint | typeof softwareVersio
   return { known, remember: setPicked };
 }
 
-/** The menu owns failed-read recovery; Combobox owns paging controls. */
-function PickerPaging({ picker, label }: { picker: Pick<ReturnType<typeof useOptionPicker>, 'failed' | 'retry'>; label: Text }) {
-  const { t, tx } = useI18n();
-  if (picker.failed) return <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{tx(itemMessages.optionLoadFailed(label))}</span><Button type="button" size="sm" variant="ghost" onClick={picker.retry}>{t('retry')}</Button></div>;
-  return null;
-}
-
 type PickerShared = { id: string; invalid: boolean; describedBy: string | undefined };
 function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared & { value: string; onChange: (value: string) => void }) {
   const { t, tx } = useI18n();
@@ -55,8 +49,8 @@ function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared
   return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.modelOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.model)))} searchPlaceholder={tx(modelsMessages.searchPlaceholder)} listboxLabel={tx(modelsMessages.list)}
-    emptyText={picker.loading ? t('loading') : picker.failed ? tx(catalogMessages.loadFailed) : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} />
-    <PickerPaging picker={picker} label={commonMessages.model} /></>;
+    emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} />
+    {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(catalogMessages.noResults)}>{() => null}</OutcomeView>}</>;
 }
 /** Active SW versions of one model; keyed by the model by the caller, so a model change starts a fresh list. */
 function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: PickerShared & { modelId: string; value: string; onChange: (value: string) => void }) {
@@ -66,8 +60,8 @@ function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: 
   return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.softwareOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.swVersion)))} searchPlaceholder={tx(itemMessages.searchVersions)} listboxLabel={tx(modelsMessages.swList)}
-    emptyText={picker.loading ? t('loading') : picker.failed ? tx(catalogMessages.loadFailed) : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} />
-    <PickerPaging picker={picker} label={commonMessages.swVersion} /></>;
+    emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(itemMessages.noActiveSoftware)} aria-invalid={invalid} aria-describedby={describedBy} />
+    {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(itemMessages.noActiveSoftware)}>{() => null}</OutcomeView>}</>;
 }
 
 /** 소유 종류 (모델 | SW 버전) → 모델 → (SW 버전). Changing the model clears the SW version; switching to 모델 drops it. */

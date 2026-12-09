@@ -2,8 +2,8 @@ import { commonMessages, itemBadgeMessages, itemMessages, modelsMessages } from 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Plus } from 'lucide-react';
 import { type ApiResponse, type ColumnFilterSpec, type PageResult, type TableQuery, type Text, isAnswered } from '@ap/contracts';
-import { useI18n, PlatformLink, useMenuFetch, usePlatform, type Lang } from '@ap/kernel';
-import { ManagementLayout, PageKeyWarning, PlatformDataTable, PlatformPage, RowAction, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
+import { useI18n, PlatformLink, useMenuFetch, useMenuQuery, usePlatform, type Lang } from '@ap/kernel';
+import { ManagementLayout, OutcomeView, PageKeyWarning, PlatformDataTable, PlatformPage, RowAction, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField } from '@ap/components';
 import { Button, Callout, SearchInput } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, ITEM_SORT_IDS, itemFilterSpecs, itemsEndpoint, modelsEndpoint, type CatalogPageParams, type ItemRow, type ModelRow } from '../../endpoints';
 import { OwnerChip, StateBadge, TypeBadge } from './ItemBadges';
@@ -50,32 +50,23 @@ function useModelNames(ids: readonly string[]): ReadonlyMap<string, string> {
   return names;
 }
 
-type OwnerPreset = { state: 'none' } | { state: 'pending' } | { state: 'ok'; id: string } | { state: 'refused' } | { state: 'failed'; retry: () => void };
-/**
- * The `owner` address value is accepted as the create form's owner only after it resolves to an active model (the picker offers active
- * ones only). A malformed, unknown or inactive id gives `refused`; failed reads remain unknown and can be retried.
- */
+type OwnerPreset =
+  | { state: 'none' | 'pending' | 'refused' }
+  | { state: 'ok'; id: string }
+  | { state: 'failed'; response: ApiResponse<unknown>; retry: () => void };
+
+/** Accept an address owner only after the catalog confirms it is an active model. */
 function useOwnerPreset(raw: string | null): OwnerPreset {
-  const { fetch } = useMenuFetch(modelsEndpoint) as unknown as ReturnType<typeof useMenuFetch<CatalogPageParams, PageResult<ModelRow>>>;
-  const fetchRef = useRef(fetch);
-  useEffect(() => { fetchRef.current = fetch; });
-  const [attempt, setAttempt] = useState(0);
-  const [done, setDone] = useState<{ raw: string; attempt: number; state: 'ok' | 'refused' | 'failed' } | null>(null);
-  useEffect(() => {
-    if (raw === null || !isUuid(raw)) return;
-    const controller = new AbortController();
-    void fetchRef.current({ q: null, page: 0, pageSize: 1, sorting: [{ id: 'createdAt', desc: false }], filters: [{ id: 'id', op: 'in', value: [raw] }] }, controller.signal).then(res => {
-      if (controller.signal.aborted) return;
-      const row = (isAnswered(res.outcome)) ? res.data?.rows.find(r => r.id === raw) : undefined;
-      setDone({ raw, attempt, state: !isAnswered(res.outcome) || !res.data ? 'failed' : row?.active ? 'ok' : 'refused' });
-    }).catch(() => { if (!controller.signal.aborted) setDone({ raw, attempt, state: 'failed' }); });
-    return () => controller.abort();
-  }, [raw, attempt]);
+  const enabled = raw !== null && isUuid(raw);
+  const { response, refetch } = useMenuQuery(modelsEndpoint, {
+    q: null, page: 0, pageSize: 1, sorting: [{ id: 'createdAt', desc: false }],
+    filters: [{ id: 'id', op: 'in', value: raw === null ? [] : [raw] }],
+  }, enabled);
   if (raw === null) return { state: 'none' };
-  if (!isUuid(raw)) return { state: 'refused' };
-  if (done?.raw !== raw || done.attempt !== attempt) return { state: 'pending' };
-  if (done.state === 'failed') return { state: 'failed', retry: () => setAttempt(n => n + 1) };
-  return done.state === 'ok' ? { state: 'ok', id: raw } : { state: 'refused' };
+  if (!enabled) return { state: 'refused' };
+  if (!response) return { state: 'pending' };
+  if (!isAnswered(response.outcome)) return { state: 'failed', response, retry: refetch };
+  return response.data?.rows.some(row => row.id === raw && row.active) ? { state: 'ok', id: raw } : { state: 'refused' };
 }
 
 function ItemTable({ q }: { q: string }) {
@@ -143,7 +134,7 @@ export default function ItemList() {
   return <PlatformPage description={tx(itemMessages.listDescription)}
     primaryAction={canWrite ? <Button type="button" size="sm" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{tx(modelsMessages.newItem)}</Button> : undefined}>
     {creating && owner.state === 'refused' && <PageKeyWarning sentences={[tx(itemMessages.ownerInactive)]} onRecover={() => setPage({ owner: null })} />}
-    {creating && owner.state === 'failed' && <Callout tone="amber" title={tx(itemMessages.ownerCheck)}><p role="alert">{tx(itemMessages.ownerCheckFailed)}</p><Button variant="secondary" size="sm" onClick={owner.retry}>{tx(itemMessages.retryOwner)}</Button><Button variant="secondary" size="sm" onClick={() => setPage({ owner: null })}>{tx(itemMessages.chooseOwnerManually)}</Button></Callout>}
+    {creating && owner.state === 'failed' && <Callout tone="amber" title={tx(itemMessages.ownerCheck)}><OutcomeView response={owner.response} onRetry={owner.retry} compact>{() => null}</OutcomeView><Button variant="secondary" size="sm" onClick={() => setPage({ owner: null })}>{tx(itemMessages.chooseOwnerManually)}</Button></Callout>}
     {creating && owner.state !== 'pending' && owner.state !== 'failed' && <ItemWriteDrawer target={{ mode: 'create', ownerModelId: owner.state === 'ok' ? owner.id : '' }} onClose={() => setPage({ focus: null, owner: null })} />}
     <ManagementLayout table={<ItemTable q={q} />} />
   </PlatformPage>;

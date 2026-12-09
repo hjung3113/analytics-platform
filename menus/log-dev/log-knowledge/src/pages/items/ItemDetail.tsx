@@ -3,7 +3,7 @@ import { SearchX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ApiResponse } from '@ap/contracts';
 import { formatSummaryTime, PeopleNamesScope, PlatformLink, useActorLabels, useI18n, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
-import { DetailDrawer, DetailRegions, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
+import { DetailDrawer, DetailRegions, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
@@ -95,14 +95,17 @@ function WriteDrawerOwner({
 
   const shownIsLatest = detail ? detail.revision.revisionNo === detail.item.latestRevisionNo : false;
   const latestQuery = useMenuQuery(itemDetailEndpoint, { itemId } satisfies ItemDetailParams, kind === 'revise' && !!detail && !shownIsLatest);
-  const fresh = latestQuery.response?.outcome === 'ok' ? latestQuery.response.data : null;
+  const latestAnswer = latestQuery.response;
+  const fresh = latestAnswer?.outcome === 'ok' ? latestAnswer.data : null;
+  const canRetainLatest = !latestAnswer || latestAnswer.outcome === 'error' || latestAnswer.outcome === 'timeout';
   // A failed re-read after a conflict keeps the form (and its draft) on the last good latest instead of unmounting it.
   // One source per render (the shown detail when it is the latest, else the re-read), so the two can never alternate in an update loop.
   const source = detail ? (shownIsLatest ? detail : fresh) : null;
   const [kept, setKept] = useState(source);
   const [retain, setRetain] = useState(false);
   if (source && source !== kept) setKept(source);
-  const latest = shownIsLatest ? detail! : fresh ?? (retain ? kept : null);
+  else if (!source && !canRetainLatest && kept) setKept(null);
+  const latest = shownIsLatest ? detail! : fresh ?? (retain && canRetainLatest ? kept : null);
 
   const archived = detail?.item.publicationState === 'archived';
   const target: ItemWriteTarget | null = !detail
@@ -121,10 +124,10 @@ function WriteDrawerOwner({
   if (kind === 'revise' && archived) return null;
   if (kind === 'revise' && !latest) {
     return <DetailDrawer id={itemNoLabel(detail.item.itemNo)} title={tx(itemMessages.editItem)} copyPage={null} onClose={close}
-      tabs={[{ id: 'form', label: tx(commonMessages.content), content: latestQuery.response === null || latestQuery.response === undefined
+      tabs={[{ id: 'form', label: tx(commonMessages.content), content: !latestAnswer
         ? <p role="status" className="text-sm text-text-muted">{tx(itemMessages.loadingLatestRevision)}</p>
-        : <div className="grid gap-3"><p role="alert" className="text-sm text-text-danger-label">{tx(itemMessages.latestRevisionFailed)}</p>
-          <div className="flex gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => latestQuery.refetch()}>{t('retry')}</Button><Button type="button" size="sm" variant="ghost" onClick={close}>{t('close')}</Button></div></div> }]} />;
+        : <div className="grid gap-3"><OutcomeView response={latestAnswer.outcome === 'ok' ? { ...latestAnswer, outcome: 'empty' } : latestAnswer} onRetry={latestQuery.refetch} compact emptyText={tx(itemMessages.noLatestRevision)}>{() => null}</OutcomeView>
+          <div className="flex gap-2"><Button type="button" size="sm" variant="ghost" onClick={close}>{t('close')}</Button></div></div> }]} />;
   }
   if (!target) return null;
   return <ItemWriteDrawer target={target} draftState={draftState} onClose={close} />;
