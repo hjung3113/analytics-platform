@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { ActionResult, FieldError, Text } from '@ap/contracts';
+import type { ActionResult, ApiResponse, FieldError, Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
-import { QueryView } from '@ap/components';
+import { QueryView, OutcomeView } from '@ap/components';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import type { ModelSpecData, SpecDraftData } from '../../endpoints';
 import { modelSpecEndpoint, modelSpecRevisionsEndpoint, specDraftCreate, specDraftEndpoint, specDraftSave, specPublish, specReject, SPEC_SAVE_LIMITS } from '../../endpoints';
@@ -69,6 +69,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   const [savedSource, setSavedSource] = useState(source);
   const [version, setVersion] = useState(''), [loaded, setLoaded] = useState<string | null>(null);
   const [problem, setProblem] = useState<Text | 'invalid' | null>(null), [rejectedFields, setRejectedFields] = useState<readonly FieldError[]>([]);
+  const [recheck, setRecheck] = useState<ApiResponse<unknown> | null>(null);
   const [conflict, setConflict] = useState(false), [recovering, setRecovering] = useState(false);
   const [confirm, setConfirm] = useState(false), [discard, setDiscard] = useState(false), [reason, setReason] = useState('');
   const [rejectOpen, setRejectOpen] = useState(false), [fileFormat, setFileFormat] = useState<'paste' | 'tsv'>('paste');
@@ -142,12 +143,18 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     try {
       publication.refetch();
       const [fresh, revisions] = await Promise.all([latest.fetch({ modelId }), history.fetch({ modelId, page: 0, pageSize: 200 })]);
-      if (fresh.outcome !== 'ok' || revisions.outcome !== 'ok' || !revisions.data) { setProblem(specMessages.couldNotCheckTheLatestState); return; }
+      // A retry of this check would replay both reads. Prefer a terminal refusal over a retryable sibling.
+      if (revisions.outcome === 'forbidden' || revisions.outcome === 'too_large') { setRecheck(revisions); return; }
+      if (fresh.outcome !== 'ok') { setRecheck(fresh); return; }
+      if (revisions.outcome !== 'ok') { setRecheck(revisions); return; }
+      setRecheck(null);
+      if (!revisions.data) { setProblem(specMessages.couldNotCheckTheLatestState); return; }
       const published = fresh.data && !('effective' in fresh.data && fresh.data.effective) ? fresh.data as ModelSpecData : null;
       const existing = revisions.data.rows.find(r => r.state === 'draft');
       if (existing) {
         const read = await openDraft.fetch({ revisionId: existing.id });
-        if (read.outcome !== 'ok' || !read.data) { setProblem(specMessages.couldNotReadTheOpenDraft); return; }
+        if (read.outcome !== 'ok') { setRecheck(read); return; }
+        if (!read.data) { setProblem(specMessages.couldNotReadTheOpenDraft); return; }
         setProblem(null); setRecovery({ kind: 'draft', revisionNo: read.data.revision.revisionNo, text: specText(read.data), draft: read.data });
         return;
       }
@@ -186,7 +193,8 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   const textError = fieldErrors['text'] ?? fieldErrors['input'] ?? fieldErrors['format'];
   const editorFields = <div className="grid min-w-0 content-start gap-4" aria-busy={pending || undefined}>
     {problemText && <Callout tone="red" title={tx(specMessages.actionDidNotComplete)}><p role="alert" className="whitespace-pre-wrap text-sm">{problemText}</p></Callout>}
-    {conflict && !deciding && <Button variant="secondary" disabled={pending} aria-busy={recovering || undefined} onClick={() => { void recover().catch(() => setRecovering(false)); }}>{recovering ? tx(specMessages.checking) : tx(specMessages.checkTheLatestRelease)}</Button>}
+    {conflict && !deciding && !recheck && <Button variant="secondary" disabled={pending} aria-busy={recovering || undefined} onClick={() => { void recover().catch(() => setRecovering(false)); }}>{recovering ? tx(specMessages.checking) : tx(specMessages.checkTheLatestRelease)}</Button>}
+    {recheck && <OutcomeView compact response={recheck} onRetry={() => { if (!pending) void recover().catch(() => setRecovering(false)); }}>{() => null}</OutcomeView>}
     {recovery && <div role="group" aria-label={recovery.kind === 'published' ? tx(specMessages.currentRelease(recovery.revisionNo)) : tx(specMessages.openDraftByAnotherUser(recovery.revisionNo))} className="grid gap-2 rounded-md border p-3">
       <p className="text-sm font-medium">{recovery.kind === 'published' ? tx(specMessages.currentRelease(recovery.revisionNo)) : tx(specMessages.openDraftByAnotherUser(recovery.revisionNo))}</p>
       <pre className="max-h-60 overflow-auto whitespace-pre text-xs">{recovery.text}</pre>

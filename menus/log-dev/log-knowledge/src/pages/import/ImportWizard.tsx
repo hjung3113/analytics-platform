@@ -1,3 +1,4 @@
+import { OutcomeView } from '@ap/components';
 import { commonMessages, importMessages } from '../../messages';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, Info, X } from 'lucide-react';
@@ -95,6 +96,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   /** A staged job saved by an earlier visit and not loaded yet; `failed` once cancelling it was refused. */
   const [resume, setResume] = useState<{ jobId: string; failed?: boolean } | null>(saved?.jobId ? { jobId: saved.jobId } : null);
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [readFailure, setReadFailure] = useState<{ jobId: string; response: ApiResponse<ImportDetail> } | null>(null);
   const [error, setError] = useState<{ text: Text; busy?: boolean } | null>(null);
   const [working, setWorking] = useState<Text | null>(null);
   const [leaving, setLeaving] = useState<{ error?: Text } | null>(null);
@@ -123,7 +125,10 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  const activeJobId = job?.id ?? resume?.jobId ?? null;
+  const activeJobId = job?.id ?? resume?.jobId ?? readFailure?.jobId ?? null;
+  const jobOutcome = readFailure?.response.outcome;
+  const jobRefused = jobOutcome === 'forbidden' || jobOutcome === 'too_large';
+  const jobBlocked = readFailure !== null && !((jobOutcome === 'error' || jobOutcome === 'timeout') && readFailure.response.recovery?.retryable);
   const finished = phase === 'finished';
   const hasDraft = text.trim() !== '' || activeJobId !== null;
   // The draft (text, file name, staged job) survives leaving through the menu; it ends with the apply or an explicit 그만두기.
@@ -148,8 +153,22 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   });
 
   const read = useCallback(async (jobId: string): Promise<Plan | null> => {
-    const all = await fetchAllRows(page => fetchDetail({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] }));
-    if (!all.ok) { setError({ text: importMessages.jobReadFailed }); return null; }
+    let failed: ApiResponse<ImportDetail> | undefined;
+    const all = await fetchAllRows(async page => {
+      const response = await fetchDetail({ jobId, ...page, sorting: [{ id: 'rowNo', desc: false }] });
+      if (response.outcome !== 'ok' || !response.data) failed = response;
+      return response;
+    });
+    if (!all.ok && failed) {
+      setReadFailure({ jobId, response: failed.outcome === 'ok' ? { ...failed, outcome: 'empty' } : failed });
+      if (failed.outcome === 'forbidden' || failed.outcome === 'too_large') {
+        setPlan(null);
+        setResult(null);
+      }
+      return null;
+    }
+    if (!all.ok) return null;
+    setReadFailure(null);
     setPlan(all);
     return all;
   }, [fetchDetail]);
@@ -171,9 +190,9 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   const submit = async () => {
     setError(null); setWorking(importMessages.checking);
     try {
-      if (job) {
+      if (activeJobId) {
         if (!(await cancelJob())) { setError({ text: importMessages.cancelBeforeCheckFailed }); return; }
-        setPlan(null);
+        setPlan(null); setReadFailure(null);
       }
       const res = await paste.run({ text, ...(sourceName ? { sourceName } : {}) });
       if (res.outcome === 'invalid') { setError(pasteRefusalCopy(res.fieldErrors)); return; }
@@ -262,11 +281,17 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         setResume(null); setEnd({ kind: 'failed' }); setPhase('stopped'); setStep(4); setRevision(n => n + 1);
         return;
       }
-      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); setText(''); setSourceName(null); setError({ text: importMessages.cannotResume }); return; }
+      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); setReadFailure(null); setText(''); setSourceName(null); setError({ text: importMessages.cannotResume }); return; }
       setResume(null);
       if (status === 'mapped') await check(loaded); else { setStep(2); setRevision(n => n + 1); }
     } finally { setWorking(null); }
   };
+  async function retryJobRead() {
+    if (!readFailure || busy || running.current) return;
+    if (step === 1 && resume) { await resumeJob(); return; }
+    setWorking(kernelText('loading'));
+    try { await read(readFailure.jobId); } finally { setWorking(null); }
+  }
   /** 새로 시작: cancels the saved job, then drops the saved text. `force` starts over even though the job could not be cancelled. */
   const startFresh = async (force = false) => {
     if (!resume) return;
@@ -277,7 +302,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         setError({ text: importMessages.cancelDraftFailed });
         return;
       }
-      setResume(null); setText(''); setSourceName(null);
+      setResume(null); setReadFailure(null); setText(''); setSourceName(null);
     } finally { setWorking(null); }
   };
 
@@ -308,7 +333,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     body = <div className="grid gap-4">
       {resume && <Notice tone="blue" title={tx(importMessages.canResume)}
         action={<div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" disabled={busy} onClick={() => { void resumeJob(); }}>{tx(importMessages.resume)}</Button>
+          {!jobBlocked && <Button type="button" size="sm" disabled={busy} onClick={() => { void resumeJob(); }}>{tx(importMessages.resume)}</Button>}
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(); }}>{tx(importMessages.freshStart)}</Button>
           {resume.failed && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(true); }}>{tx(importMessages.freshAnyway)}</Button>}
         </div>}>{tx(importMessages.resumeHelp)}</Notice>}
@@ -400,7 +425,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
       {ended && <p className="t-caption text-text-muted">{tx(importMessages.jobStatus)} {tx(JOB_STATUS_COPY[status])}</p>}
       {ended && <ImportRowsTable key={`result:${revision}`} mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />}
     </div>;
-  } else body = <p className="text-sm text-text-muted">{t('loading')}</p>;
+  } else body = jobRefused ? null : <p className="text-sm text-text-muted">{t('loading')}</p>;
 
   // The loop's own terminal status stands in when re-reading the job failed, so the retry button is never lost.
   const partial = finished && (result?.job.status ?? (end?.kind === 'done' ? end.status : job?.status)) === 'partial_failure';
@@ -412,12 +437,12 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     <div className="flex items-center gap-2">
       {working && <span role="status" className="t-caption text-text-muted">{tx(working)}</span>}
       {step === 1 && <Button type="button" disabled={busy || checkBlocked !== undefined} {...(checkBlocked !== undefined && !busy ? { disabledReason: checkBlocked } : {})} onClick={() => { void submit(); }}>{tx(importMessages.check)}</Button>}
-      {step === 2 && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>
+      {step === 2 && !jobBlocked && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>
         <Button type="button" disabled={busy} onClick={() => setStep(nextStep(2, counts.conflict))}>{tx(importMessages.next)}</Button></>}
-      {step === 3 && <Button type="button" data-next-step disabled={busy || unresolved.length > 0} onClick={() => setStep(nextStep(3, conflicts.length))}>{tx(importMessages.next)}</Button>}
-      {step === 4 && phase === 'ready' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{t('apply')}</Button>}
-      {step === 4 && phase === 'stopped' && end?.kind !== 'conflict' && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.applyAgain)}</Button>}
-      {partial && <Button type="button" variant="secondary" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.retryFailed)}</Button>}
+      {step === 3 && !jobBlocked && <Button type="button" data-next-step disabled={busy || unresolved.length > 0} onClick={() => setStep(nextStep(3, conflicts.length))}>{tx(importMessages.next)}</Button>}
+      {step === 4 && phase === 'ready' && !jobBlocked && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{t('apply')}</Button>}
+      {step === 4 && phase === 'stopped' && end?.kind !== 'conflict' && !jobBlocked && <Button type="button" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.applyAgain)}</Button>}
+      {partial && !jobBlocked && <Button type="button" variant="secondary" disabled={busy} onClick={() => { void runApply(); }}>{tx(importMessages.retryFailed)}</Button>}
       {finished && <Button type="button" onClick={() => onExit(true)}>{tx(importMessages.backToCatalog)}</Button>}
     </div>
   </footer>;
@@ -431,6 +456,9 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     <StepBar step={step} conflicts={job ? conflicts.length : 1} />
     <section aria-labelledby={`${uid}-heading`} className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4">
       <h3 id={`${uid}-heading`} ref={heading} tabIndex={-1} className="mb-3 text-sm font-semibold text-text-primary outline-none">{headingText}</h3>
+      {readFailure && <OutcomeView compact response={readFailure.response} onRetry={() => {
+        void retryJobRead().catch(() => undefined);
+      }}>{() => null}</OutcomeView>}
       {error && <div className="mb-3"><Notice tone={error.busy ? 'amber' : 'red'} title={error.busy ? tx(importMessages.checkUnavailable) : tx(importMessages.couldNotContinue)}>{tx(error.text)}</Notice></div>}
       {body}
     </section>

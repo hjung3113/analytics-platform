@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
-import type { ActionResult, FieldError, Text } from '@ap/contracts';
+import type { ActionResult, ApiResponse, FieldError, Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch } from '@ap/kernel';
-import { DetailDrawer } from '@ap/components';
+import { DetailDrawer, OutcomeView } from '@ap/components';
 import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { modelSpecEndpoint, specChangeAdd, specChangeConfirm, specChangeRetire, specChangesEndpoint, SPEC_CHANGE_LIMITS, type SoftwareRow, type SpecChangeAddInput, type SpecChangeKind, type SpecChangeRow, type SpecTargetKind } from '../../endpoints';
 import { commonMessages, modelsMessages, specMessages } from '../../messages';
@@ -36,8 +36,10 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
   const latest = useMenuFetch(modelSpecEndpoint), changes = useMenuFetch(specChangesEndpoint);
   const initial: ChangeInput = { softwareId: row?.softwareId ?? selectedSoftware ?? software[0]?.id ?? '', end: row?.endsBeforeSoftwareId ?? 'none', targetKind: row?.targetKind ?? 'event' as SpecTargetKind, changeKind: row?.changeKind ?? 'behavior' as SpecChangeKind,
     target: JSON.stringify(row ? targetOf(row) : { module: '', event: '' }, null, 2), before: JSON.stringify(row?.change.before ?? {}, null, 2), after: JSON.stringify(row?.change.after ?? {}, null, 2), note: row?.note ?? '', evidenceRef: row?.evidenceRef ?? '' };
+  const [recheck, setRecheck] = useState<{ response: ApiResponse<unknown>; source: 'spec' | 'change' } | null>(null);
   const [currentRow, setCurrentRow] = useState(row);
-  const shownRow = currentRow ?? row;
+  const changeReadRefused = recheck?.source === 'change' && (recheck.response.outcome === 'forbidden' || recheck.response.outcome === 'too_large');
+  const shownRow = changeReadRefused ? undefined : currentRow ?? row;
   const [input, setInput] = useState(initial), [replace, setReplace] = useState(false), [version, setVersion] = useState(String(row?.version ?? ''));
   const [problem, setProblem] = useState<Text | 'invalid' | null>(null), [conflict, setConflict] = useState(false), [recovering, setRecovering] = useState(false), [discard, setDiscard] = useState(false);
   const [rejectedFields, setRejectedFields] = useState<readonly FieldError[]>([]);
@@ -105,11 +107,18 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
     setRecovering(true);
     try {
       const basis = await latest.fetch({ modelId });
-      if (basis.outcome !== 'ok' || !basis.data) { setProblem(specMessages.couldNotCheckTheLatestSpecification); return; }
+      if (basis.outcome !== 'ok') { setRecheck({ response: basis, source: 'spec' }); return; }
+      setRecheck(null);
+      if (!basis.data) { setProblem(specMessages.couldNotCheckTheLatestSpecification); return; }
       if (row) {
         let page = 0, found: SpecChangeRow | undefined;
         do { const result = await changes.fetch({ modelId, status: 'all', page, pageSize: 200 });
-          if (result.outcome !== 'ok' || !result.data) { setProblem(specMessages.couldNotCheckTheLatestChange); return; }
+          if (result.outcome !== 'ok') {
+            setRecheck({ response: result, source: 'change' });
+            setCurrentRow(undefined);
+            return;
+          }
+          if (!result.data) { setProblem(specMessages.couldNotCheckTheLatestChange); return; }
           found = result.data.rows.find(c => c.id === row.id);
           if (found || (page + 1) * 200 >= result.data.total) break; page++;
         } while (page < 100);
@@ -132,7 +141,8 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
         check.handleSubmit(input)(event);
       }}>
         {problemText && <Callout tone="amber" title={tx(specMessages.reviewRequired)}><p role="alert" className="whitespace-pre-wrap text-sm">{problemText}</p></Callout>}
-        {conflict && <Button type="button" disabled={pending} variant="secondary" onClick={() => { void recover().catch(() => setRecovering(false)); }}>{tx(specMessages.recoverChange)}</Button>}
+        {conflict && !recheck && <Button type="button" disabled={pending} variant="secondary" onClick={() => { void recover().catch(() => setRecovering(false)); }}>{tx(specMessages.recoverChange)}</Button>}
+        {recheck && <OutcomeView compact response={recheck.response} onRetry={() => { if (!pending) void recover().catch(() => setRecovering(false)); }}>{() => null}</OutcomeView>}
         {shownRow && <><p className="text-sm">{shownRow.softwareLabel}{tx(specMessages.onward)} · r{shownRow.basedOnRevNo} · {shownRow.needsRevalidation ? tx(specMessages.needsRevalidation) : tx(specMessages.reviewed)}</p><ChangeComparison row={shownRow} /></>}
         {mode === 'confirm' ? <p className="text-sm">{tx(specMessages.revalidationExplanation)}</p> : <>
           {mode === 'retire' && <label className="flex items-center gap-2 text-sm"><Checkbox checked={replace} onCheckedChange={value => setReplace(value === true)} disabled={disabled} />{tx(specMessages.replaceWithNewChange)}</label>}

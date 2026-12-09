@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act as rtlAct, act as reactAct, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { usePlatform } from '@ap/kernel';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
@@ -9,6 +10,7 @@ import { CATALOG_MANAGE_PERMISSION, type AssessmentDimension, type ItemActivityE
 import ModelProfile from '../models/ModelProfile';
 import ItemDetail from './ItemDetail';
 import ItemList from './ItemList';
+import { OwnerPicker } from './ItemFormParts';
 import { activityEntries, detailSection, findDetailSection, knowledgeRegistry, treeWith } from '../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage', 'knowledge:item-publish'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
@@ -576,7 +578,7 @@ describe('assessment conflict reload (#2109)', () => {
   async function conflict(beforeSend: () => void = () => {}) {
     reloadFails = false;
     const selected = testAdapter({ ...adapter, menuQuery: req => req.endpoint === 'logKnowledge.itemDetail' && reloadFails
-      ? Promise.resolve({ ...ok(null), outcome: 'error', message: 'boom' } as ApiResponse<never>) : adapter.menuQuery(req) });
+      ? Promise.resolve({ ...ok(null), outcome: 'error', message: 'boom', recovery: { retryable: true } } as ApiResponse<never>) : adapter.menuQuery(req) });
     window.history.replaceState(null, '', `/log/knowledge/items/${ITEM(1)}?v=1&drawer=assess`);
     render(tree(<ItemDetail params={{ itemId: ITEM(1) }} />, selected));
     await findControl();
@@ -1321,4 +1323,102 @@ describe('Item sibling outcomes', () => {
       expect((field(/^제목/) as HTMLInputElement).value).toBe('새 사례');
     });
   });
+});
+
+describe.each([
+  { endpoint: 'models', kind: 'model', name: 'Alpha 100', id: MODEL_A, search: '모델 코드·이름 검색' },
+  { endpoint: 'softwareVersions', kind: 'software', name: 'v2.0 · Major', id: SW_A2, search: '버전 검색' },
+] as const)('$endpoint chosen name', ({ endpoint, kind, name, id, search }) => {
+  it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다']] as const)('drops the old name and option on %s without clearing the form', async (outcome, title) => {
+    overrideRead = req => {
+      const params = req.params as { pageSize?: number; q?: string };
+      return req.endpoint === `logKnowledge.${endpoint}` && params.pageSize === 50 && params.q ? { ...ok(null), outcome } : undefined;
+    };
+    onTestFinished(() => { overrideRead = undefined; });
+    function Form() {
+      const [form, setForm] = useState({ ownerKind: kind, modelId: kind === 'software' ? MODEL_A : '', softwareId: '' });
+      const [text, setText] = useState('');
+      return <><OwnerPicker uid="owner" form={form} error={undefined} onChange={patch => setForm(prior => ({ ...prior, ...patch }))} />
+        <label>제목<input value={text} onChange={event => setText(event.target.value)} /></label></>;
+    }
+    window.history.replaceState(null, '', '/log/knowledge/items?v=1');
+    render(tree(<Form />));
+    const picker = screen.getAllByRole('combobox')[kind === 'model' ? 0 : 1]!;
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole('option', { name }, slow));
+    await waitFor(() => expect(picker.textContent).toBe(name), slow);
+    const titleField = screen.getByRole('textbox', { name: '제목' }) as HTMLInputElement;
+    fireEvent.change(titleField, { target: { value: '입력 유지' } });
+    fireEvent.click(picker);
+    fireEvent.change(await screen.findByPlaceholderText(search), { target: { value: 'refused' } });
+    await screen.findByText(title, {}, slow);
+    expect(picker.textContent).toBe(id);
+    expect(screen.queryByRole('option', { name })).toBeNull();
+    expect(titleField.value).toBe('입력 유지');
+  });
+});
+
+it('does not back-fill a preselected owner when the list that named it is refused', async () => {
+  let verifyingAddress = true;
+  overrideRead = req => {
+    const params = req.params as { pageSize?: number; q?: string };
+    if (req.endpoint !== 'logKnowledge.models') return undefined;
+    if (params.pageSize === 1) {
+      if (!verifyingAddress) return ok({ rows: [], total: 0 });
+      verifyingAddress = false;
+      return undefined;
+    }
+    return params.pageSize === 50 && params.q ? { ...ok(null), outcome: 'forbidden' } : undefined;
+  };
+  onTestFinished(() => { overrideRead = undefined; });
+  mountList(`${published}&focus=new&owner=${MODEL_A}`);
+  await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
+  const findPicker = () => within(drawer()).getAllByRole('combobox')[0]!;
+  await waitFor(() => expect(findPicker().textContent).toContain('Alpha 100'), slow);
+  const picker = findPicker();
+  const byIdReads = () => queries.filter(req => req.endpoint === 'logKnowledge.models' && (req.params as { pageSize?: number }).pageSize === 1);
+  const before = byIdReads().length;
+  fireEvent.click(picker);
+  fireEvent.change(await screen.findByPlaceholderText('모델 코드·이름 검색'), { target: { value: 'refused' } });
+  await within(drawer()).findByText('이 Scope에 접근 권한이 없습니다');
+  expect(picker.textContent).toBe(MODEL_A);
+  expect(byIdReads()).toHaveLength(before);
+});
+
+it('drops the previous Item detail when a same-target refresh is too large', async () => {
+  mountDetail(ITEM(1), '&drawer=assess');
+  await findControl();
+  choose('검증됨');
+  typeReason('보존할 사유');
+  nextError = { outcome: 'conflict' };
+  overrideRead = req => req.endpoint === 'logKnowledge.itemDetail' ? { ...ok(null), outcome: 'too_large' } : undefined;
+  onTestFinished(() => { overrideRead = undefined; });
+  sendAssess();
+  expect(await screen.findByText('조회 범위가 너무 큽니다', {}, slow)).toBeTruthy();
+  expect(screen.queryByRole('region', { name: '관찰 사실' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+});
+
+
+it('drops a chosen owner label and waits for the new generation before any owner back-fill', async () => {
+  function Form() {
+    const [form, setForm] = useState({ ownerKind: 'model' as const, modelId: '', softwareId: '' });
+    return <OwnerPicker uid="owner" form={form} error={undefined} onChange={patch => setForm(prior => ({
+      ...prior, modelId: patch.modelId ?? prior.modelId, softwareId: patch.softwareId ?? prior.softwareId,
+    }))} />;
+  }
+  window.history.replaceState(null, '', '/log/knowledge/items?v=1');
+  const { rerender } = render(tree(<Form />));
+  fireEvent.click(screen.getByRole('combobox', { name: /소유 대상/ }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Alpha 100' }, slow));
+  expect(screen.getByRole('combobox', { name: /소유 대상/ }).textContent).toBe('Alpha 100');
+  const nextReads: MenuQuery[] = [];
+  const nextAdapter = testAdapter({ ...adapter, menuQuery: req => {
+    nextReads.push(req);
+    return new Promise(() => {});
+  } });
+  rerender(tree(<Form />, nextAdapter));
+  await waitFor(() => expect(nextReads.some(req => req.endpoint === 'logKnowledge.models')), slow);
+  expect(screen.getByRole('combobox', { name: /소유 대상/ }).textContent).toBe(MODEL_A);
+  expect(nextReads.filter(req => req.endpoint === 'logKnowledge.models').map(req => (req.params as { pageSize?: number }).pageSize)).toEqual([50]);
 });

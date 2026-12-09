@@ -171,3 +171,41 @@ describe('spec sibling outcomes', () => {
     });
   });
 });
+
+it('retries only proposed mappings while history and suggestions are refused', async () => {
+  const requests: MenuQuery[] = [];
+  mount('&tab=concept', undefined, req => {
+    if (req.endpoint !== 'logKnowledge.conceptMappings' && req.endpoint !== 'logKnowledge.conceptSuggestions') return undefined;
+    requests.push(req);
+    return (req.params as { reviewState?: string }).reviewState === 'proposed'
+      ? { ...ok(null), outcome: 'error', recovery: { retryable: true } }
+      : { ...ok(null), outcome: 'forbidden' };
+  });
+  const slow = { timeout: 8000 };
+  const retry = await screen.findByRole('button', { name: '다시 시도' }, slow);
+  await waitFor(() => expect(requests).toHaveLength(4), slow);
+  const proposed = requests.find(req => (req.params as { reviewState?: string }).reviewState === 'proposed');
+  fireEvent.click(retry);
+  await waitFor(() => expect(requests.slice(4)).toEqual([proposed]), slow);
+}, 30_000);
+
+it('keeps the concept write conflict and reason when the re-check is refused', async () => {
+  conflict = true;
+  let refused = false;
+  mount('&tab=concept', undefined, req => refused && req.endpoint === 'logKnowledge.conceptMappings' && (req.params as { pageSize?: number }).pageSize === 200
+    ? { ...ok(null), outcome: 'forbidden' } : undefined);
+  const slow = { timeout: 8000 };
+  const card = within(await screen.findByRole('article', { name: '검토 a' }, slow));
+  fireEvent.click(card.getByRole('button', { name: '거절' }));
+  const reason = card.getByLabelText(/거절 사유/) as HTMLTextAreaElement;
+  fireEvent.change(reason, { target: { value: '조건 다름' } });
+  fireEvent.click(card.getByRole('button', { name: '거절하기' }));
+  const recovery = await card.findByRole('button', { name: '최신 불러오기' }, slow);
+  refused = true;
+  fireEvent.click(recovery);
+  expect(await card.findByText('이 Scope에 접근 권한이 없습니다', {}, slow)).toBeTruthy();
+  expect(card.getByText('다른 사람이 먼저 바꿨습니다. 입력은 유지됩니다.')).toBeTruthy();
+  expect(reason.value).toBe('조건 다름');
+  expect(card.queryByText('로봇 이동')).toBeNull();
+  expect(card.queryByRole('button', { name: /최신 불러오기|다시 시도/ })).toBeNull();
+}, 30_000);

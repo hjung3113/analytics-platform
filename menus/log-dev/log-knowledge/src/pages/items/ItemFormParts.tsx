@@ -6,7 +6,7 @@ import { useI18n, useMenuFetch, type Key } from '@ap/kernel';
 import { Button, Combobox, DirtyConfirmation, FieldLabel, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { ITEM_LIMITS, EVIDENCE_SOURCE_KINDS, modelsEndpoint, softwareVersionsEndpoint, type CatalogPageParams, type EvidenceSourceKind } from '../../endpoints';
 import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
-import { useOptionPicker, toOption, type Option } from '../useCatalogOptions';
+import { useOptionPicker, usePickerMemory, toOption, type Option } from '../useCatalogOptions';
 import { emptyEvidence, evidenceKey, type EvidenceRow, type WriteForm } from './itemWriteModel';
 import { evidenceKindLabel, rowsText } from './itemModel';
 import { isAnswered } from '@ap/contracts';
@@ -22,30 +22,35 @@ export function Field({ id, label, error, hint, required, badge, children }: { i
 }
 
 /** The chosen option's label survives a changing list; a value given without a label (an address `owner`) is read once by id. */
-function useChosenOption(endpoint: typeof modelsEndpoint | typeof softwareVersionsEndpoint, value: string, options: readonly Option[]) {
+function useChosenOption(endpoint: typeof modelsEndpoint | typeof softwareVersionsEndpoint, value: string, { options, labelGeneration }: ReturnType<typeof useOptionPicker>) {
   const { fetch } = useMenuFetch(endpoint as unknown as Parameters<typeof useMenuFetch<CatalogPageParams, PageResult<{ id: string; name: string; code: string; active: boolean }>>>[0]);
   const fetchRef = useRef(fetch);
   useEffect(() => { fetchRef.current = fetch; });
-  const [picked, setPicked] = useState<Option | null>(null);
+  const [initialGeneration] = useState(labelGeneration);
+  const { remembered: picked, remember } = usePickerMemory<Option | null>(labelGeneration, null);
+  // Only the original address preselection can use this fallback. A new access generation waits for its own picker rows.
+  const canBackfill = initialGeneration === labelGeneration;
   const known = options.find(o => o.value === value) ?? (picked?.value === value ? picked : null);
   useEffect(() => {
-    if (value === '' || known) return;
+    if (value === '' || known || !canBackfill) return;
     const controller = new AbortController();
     void (async () => {
       const res: ApiResponse<PageResult<{ id: string; name: string; code: string; active: boolean }>> = await fetchRef.current({ q: null, page: 0, pageSize: 1, sorting: [{ id: 'createdAt', desc: false }], filters: [{ id: 'id', op: 'in', value: [value] }] }, controller.signal);
       const row = isAnswered(res.outcome) ? res.data?.rows.find(r => r.id === value) : undefined;
-      if (row && !controller.signal.aborted) setPicked(toOption(row));
-    })().catch(() => undefined);
+      if (row && !controller.signal.aborted) remember(toOption(row));
+    })().catch(() => {
+      // The list still owns its outcome. An interrupted fallback leaves the raw selected ID in the form.
+    });
     return () => controller.abort();
-  }, [value, known]);
-  return { known, remember: setPicked };
+  }, [value, known, canBackfill, labelGeneration, remember]);
+  return { known, remember };
 }
 
 type PickerShared = { id: string; invalid: boolean; describedBy: string | undefined };
 function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared & { value: string; onChange: (value: string) => void }) {
   const { t, tx } = useI18n();
   const picker = useOptionPicker(modelsEndpoint);
-  const { known, remember } = useChosenOption(modelsEndpoint, value, picker.options);
+  const { known, remember } = useChosenOption(modelsEndpoint, value, picker);
   return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.modelOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.model)))} searchPlaceholder={tx(modelsMessages.searchPlaceholder)} listboxLabel={tx(modelsMessages.list)}
@@ -56,7 +61,7 @@ function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared
 function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: PickerShared & { modelId: string; value: string; onChange: (value: string) => void }) {
   const { t, tx } = useI18n();
   const picker = useOptionPicker(softwareVersionsEndpoint, true, [{ id: 'modelId', op: 'in', value: [modelId] }]);
-  const { known, remember } = useChosenOption(softwareVersionsEndpoint, value, picker.options);
+  const { known, remember } = useChosenOption(softwareVersionsEndpoint, value, picker);
   return <><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.softwareOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.swVersion)))} searchPlaceholder={tx(itemMessages.searchVersions)} listboxLabel={tx(modelsMessages.swList)}

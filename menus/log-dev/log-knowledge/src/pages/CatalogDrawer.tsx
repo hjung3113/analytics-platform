@@ -12,7 +12,7 @@ import {
 } from '../endpoints';
 import { ACTIVE_ONLY, failureText, fieldErrorText, impactText, mapFieldErrors, type Banner, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, commonMessages as k, PARENT_LABEL_TEXT, TAB_LABEL_TEXT } from '../messages';
-import { toOption, useOptionPicker, type NamedCatalogRow, type Option } from './useCatalogOptions';
+import { toOption, useOptionPicker, usePickerMemory, type NamedCatalogRow, type Option } from './useCatalogOptions';
 import { closeGuardCopy, useCloseGuard, type GuardedLeave } from './items/ItemFormParts';
 import { withFieldsSummary } from './fieldRejection';
 
@@ -87,7 +87,7 @@ function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: Picke
   const { t, tx, lang } = useI18n();
   const label = tx(PARENT_LABEL_TEXT[kind]);
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
-  const [picked, setPicked] = useState<NamedCatalogRow | undefined>();
+  const { remembered: picked, remember: setPicked } = usePickerMemory<NamedCatalogRow | undefined>(picker.labelGeneration, undefined);
   return <><Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : id} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
     onChange={next => { setPicked(picker.rows.find(row => row.id === next)); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(c.noResults)}
@@ -99,19 +99,22 @@ function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: Picke
 function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: PickerProps & { values: string[]; onChange: (values: string[]) => void; known: ReadonlyMap<string, string> }) {
   const { t, tx, lang } = useI18n();
   const picker = useOptionPicker(processesEndpoint);
-  const [seen, setSeen] = useState(() => new Map<string, NamedCatalogRow>());
-  useEffect(() => {
-    setSeen(prev => {
-      const next = new Map(prev);
-      for (const row of picker.rows) next.set(row.id, row);
-      return next;
-    });
-  }, [picker.rows]);
+  const [initialGeneration] = useState(picker.labelGeneration);
+  const knownIsCurrent = initialGeneration === picker.labelGeneration;
+  const [cache, setCache] = useState(() => ({ generation: picker.labelGeneration, rows: picker.rows, seen: new Map<string, NamedCatalogRow>() }));
+  const seen = cache.generation === picker.labelGeneration ? cache.seen : new Map<string, NamedCatalogRow>();
+  if (cache.generation !== picker.labelGeneration || cache.rows !== picker.rows) {
+    const next = new Map(seen);
+    for (const row of picker.rows) next.set(row.id, row);
+    setCache({ generation: picker.labelGeneration, rows: picker.rows, seen: next });
+  }
   const rememberedOption = (id: string): Option => {
     const row = seen.get(id);
-    return row ? toOption(row, lang) : { value: id, label: known.get(id) ?? id, disabled: false };
+    const name = knownIsCurrent ? known.get(id) : undefined;
+    return row ? toOption(row, lang) : { value: id, label: name ?? id, disabled: false };
   };
-  const options = [...picker.options, ...values.filter(v => !picker.options.some(o => o.value === v)).map(rememberedOption)];
+  const rememberedValues = values.filter(value => (knownIsCurrent || seen.has(value)) && !picker.options.some(o => o.value === value));
+  const options = [...picker.options, ...rememberedValues.map(rememberedOption)];
   const process = tx(k.process);
   return <><MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
     search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading}
@@ -124,13 +127,14 @@ function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: Pi
 
 function ModelSoftware({ modelId }: { modelId: string }) {
   const params = useMemo<CatalogPageParams>(() => ({ q: null, page: 0, pageSize: 20, sorting: [{ id: 'createdAt', desc: true }], filters: [{ id: 'modelId', op: 'in', value: [modelId] }] }), [modelId]);
-  const { response } = useMenuQuery(softwareVersionsEndpoint, params);
+  const { response, refetch } = useMenuQuery(softwareVersionsEndpoint, params);
   const rows = response?.outcome === 'ok' ? (response.data as PageResult<SoftwareRow>).rows : null;
   const total = response?.outcome === 'ok' ? (response.data as PageResult<SoftwareRow>).total : 0;
   const { t, tx } = useI18n();
   const { linkTo } = usePlatform();
   const href = linkTo('log-knowledge-catalog', { page: { tab: 'software', filter: encodeFilterParams([ACTIVE_ONLY, { id: 'modelId', op: 'in', value: [modelId] }]) } });
-  if (!rows) return <p className="text-sm text-text-muted">{response ? tx(c.swLoadFailed) : t('loading')}</p>;
+  if (!response) return <p className="text-sm text-text-muted">{t('loading')}</p>;
+  if (!rows) return <OutcomeView compact response={response} onRetry={refetch} emptyText={tx(c.swEmpty)}>{() => null}</OutcomeView>;
   return <div className="grid gap-3">
     {rows.length === 0 ? <p className="text-sm text-text-muted">{tx(c.swEmpty)}</p>
       : <ul className="grid gap-1.5">{rows.map(r => <li key={r.id} className="flex items-center gap-2 text-sm">

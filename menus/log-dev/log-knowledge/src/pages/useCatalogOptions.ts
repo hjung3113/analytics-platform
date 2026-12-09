@@ -75,12 +75,19 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
   useEffect(() => { filtersRef.current = extraFilters; });
   const [search, setSearch] = useState('');
   const [nonce, setNonce] = useState(0);
-  const initial = useMemo(() => ({ identity, search: '', rows: [] as PickerRow[], total: 0, page: -1, loading: false, answer: null as ApiResponse<unknown> | null }), [identity]);
+  const initial = useMemo(() => ({ identity, search: '', rows: [] as PickerRow[], total: 0, page: -1, loading: false, labelGeneration: {}, answer: null as ApiResponse<unknown> | null }), [identity]);
   const [stored, setState] = useState(initial);
   const state = stored.identity === identity ? stored : initial;
   const run = useCallback(async (text: string, page: number, signal: AbortSignal) => {
-    setState(s => ({ ...s, loading: true, answer: null }));
-    const fail = (answer: ApiResponse<unknown>) => setState(s => ({ ...s, search: text, rows: [], total: 0, page: -1, loading: false, answer }));
+    const update = (next: (previous: typeof initial) => typeof initial) => {
+      setState(s => s.identity === identity ? next(s) : s);
+    };
+    update(s => ({ ...s, loading: true, answer: null }));
+    const fail = (answer: ApiResponse<unknown>) => {
+      const refused = answer.outcome === 'forbidden' || answer.outcome === 'too_large';
+      update(s => ({ ...s, search: text, rows: [], total: 0, page: -1, loading: false, answer,
+        labelGeneration: refused ? {} : s.labelGeneration }));
+    };
     try {
       const params: CatalogPageParams = { q: text.trim() === '' ? null : text.trim(), page, pageSize: PICKER_PAGE, sorting: [{ id: 'name', desc: false }], filters: [{ id: 'active', op: 'in', value: ['true'] }, ...(filtersRef.current ?? [])] };
       const res = await fetchRef.current(params, signal);
@@ -88,7 +95,7 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
       if (!isAnswered(res.outcome)) { fail(res); return; }
       if (res.outcome === 'ok' && !res.data) { fail({ ...res, outcome: 'error' }); return; }
       const { rows = [], total = 0 } = res.data ?? {};
-      setState(s => {
+      update(s => {
         if (page > 0 && s.search !== text) return s;
         const existing = new Set(s.rows.map(r => r.id));
         const next = page === 0 ? rows : [...s.rows, ...rows.filter(r => !existing.has(r.id))];
@@ -98,7 +105,7 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
       // An adapter rejection has no verified recovery action.
       if (!signal.aborted) fail({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: '' });
     }
-  }, []);
+  }, [identity]);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!enabled) return;
@@ -117,5 +124,14 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
   };
   const hasMore = state.search === search && (state.page + 1) * PICKER_PAGE < state.total;
   const options = useMemo(() => endpoint === softwareVersionsEndpoint ? state.rows.map(toSoftwareOption) : toOptions(state.rows, lang), [endpoint, state.rows, lang]);
-  return { options, rows: state.rows, search, setSearch, loading: state.loading, answer: state.answer, hasMore, loadMore, retry: () => setNonce(n => n + 1) };
+  return { options, rows: state.rows, search, setSearch, loading: state.loading, labelGeneration: state.labelGeneration, answer: state.answer, hasMore, loadMore, retry: () => setNonce(n => n + 1) };
+}
+
+/** Names copied out of a picker answer have the same lifetime as that answer's access generation. */
+export function usePickerMemory<T>(generation: object, empty: T) {
+  const [memory, setMemory] = useState({ generation, value: empty });
+  const current = memory.generation === generation;
+  if (!current) setMemory({ generation, value: empty });
+  const remember = useCallback((value: T) => setMemory({ generation, value }), [generation]);
+  return { remembered: current ? memory.value : empty, remember };
 }

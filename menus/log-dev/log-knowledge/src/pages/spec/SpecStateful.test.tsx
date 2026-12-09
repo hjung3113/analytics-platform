@@ -265,6 +265,6 @@ it.each([false, true])('MEN-47 recovers the displayed row or explains a failed r
     action: () => ({ outcome: 'conflict' }), changes: () => fail ? { ...ok(null), outcome: 'error' } : ok({ rows: [fresh], total: 1 }) });
   fireEvent.click(await screen.findByRole('button', { name: '확인' }));
   fireEvent.click(await screen.findByRole('button', { name: '최신 확인 후 다시 검토' }));
-  if (fail) expect(await screen.findByText('최신 변경점을 확인하지 못했습니다. 다시 시도해 주세요.')).toBeTruthy();
+  if (fail) expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
   else { expect(await screen.findByText('latest observation')).toBeTruthy(); expect(screen.getByText(/재검토 기준.*r6/)).toBeTruthy(); }
 });

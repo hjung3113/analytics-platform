@@ -45,12 +45,14 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   // A computed proposal is persisted once before review; retry never creates it twice.
   const [staged, setStaged] = useState<ConceptProposeResult | null>(null);
   const [materialized, setMaterialized] = useState<ConceptMappingRow[] | null>(null), [freshRow, setFreshRow] = useState<ConceptMappingRow | null>(null);
+  const [recheck, setRecheck] = useState<ApiResponse<unknown> | null>(null);
   const rejectButton = useRef<HTMLButtonElement>(null);
   const active = freshRow ?? row, source = active ?? suggestion!.source, key = source.targetKey;
   const relation = active?.relationKind ?? 'equivalent', relationLabel = CONCEPT_RELATION_LABEL[relation];
   const partners = active ? all.filter(r => r.conceptId === active.conceptId && r.modelId !== modelId) : [];
   const score = active?.similarityScore ?? suggestion?.score, basis = active?.similarityBasis ?? suggestion?.basis;
   const allowed = can(SPEC_PUBLISH_PERMISSION), pending = busy || actions.pending;
+  const readRefused = recheck?.outcome === 'forbidden' || recheck?.outcome === 'too_large';
   async function decide(action: 'confirm' | 'reject') {
     const draft = reviewDraft(action, reason);
     if (!draft.ok) { setErrors([draft.error === 'required' ? specMessages.conceptRejectionReasonRequired : specMessages.conceptRejectionReasonTooLong]); return; }
@@ -107,7 +109,13 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
     setBusy(true);
     try {
       const response = await read.fetch({ ...(active ? { conceptId: active.conceptId } : staged ? { conceptId: staged.conceptId } : {}), page: 0, pageSize: 200 });
-      if (response.outcome !== 'ok' || !response.data) { setErrors([specMessages.couldNotReloadRetry]); return; }
+      if (response.outcome !== 'ok') {
+        setRecheck(response);
+        if (response.outcome === 'forbidden' || response.outcome === 'too_large') { setFreshRow(null); setMaterialized(null); }
+        return;
+      }
+      setRecheck(null);
+      if (!response.data) { setErrors([specMessages.couldNotReload]); return; }
       if (active) { const next = recoverConflict(active, response.data.rows); if (next.status === 'retry') setFreshRow(next.row); else { setErrors([specMessages.proposalAlreadyReviewedOrGone]); reload(); return; } }
       else if (staged) {
         const fresh = response.data.rows.filter(r => r.id === staged.mappingId || r.id === staged.pairMappingId);
@@ -121,6 +129,7 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   }
   const waiting = !active || active.reviewState === 'proposed';
   return <article aria-label={`${tx(specMessages.review)} ${row?.id ?? `suggestion-${key}-${suggestion!.candidate.modelId}-${suggestion!.candidate.targetKey}`}`} className="grid gap-3 border-b border-border-subtle py-4">
+    {!readRefused && <>
     <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={waiting ? 'warning' : active?.reviewState === 'confirmed' ? 'success' : 'neutral'}>{waiting ? tx(specMessages.proposalAwaitingHumanReview) : active?.reviewState === 'confirmed' ? tx(specMessages.confirmed) : tx(specMessages.rejected)}</StatusBadge><h4 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">{active?.conceptLabel ?? suggestion?.source.name}</h4><span className="text-sm">{tx(relationLabel)}</span>{active?.targetState === 'target_gone' && <StatusBadge tone="warning">{tx(commonMessages.targetGone)}</StatusBadge>}</div>
     <div className="grid grid-cols-2 gap-3"><Definition modelName={active?.modelName ?? all.find(r => r.modelId === modelId)?.modelName ?? tx(specMessages.currentModel)} targetKey={key} name={active?.targetName ?? suggestion?.source.name ?? null} spec={definitions.get(modelId)?.response?.data ?? current} query={definitions.get(modelId)} />
       <div className="grid gap-2">{suggestion ? <Definition modelName={suggestion.candidate.modelName} targetKey={suggestion.candidate.targetKey} name={suggestion.candidate.name} spec={definitions.get(suggestion.candidate.modelId)?.response?.data ?? null} query={definitions.get(suggestion.candidate.modelId)} /> : partners.length ? partners.map(p => <Definition key={p.id} modelName={p.modelName} targetKey={p.targetKey} name={p.targetName} spec={definitions.get(p.modelId)?.response?.data ?? null} query={definitions.get(p.modelId)} />) : <p className="bg-surface-sunken p-3 text-sm text-text-secondary">{tx(specMessages.noTargetFromAnotherModelYet)}</p>}</div>
@@ -130,9 +139,11 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
       : tx(specMessages.similarNameSuggestion(Math.round(score * 100)))
       : tx(specMessages.humanProposalExplanation)}{basis?.field_overlap != null && ` · ${tx(specMessages.fieldOverlap)} ${Math.round(basis.field_overlap * 100)}%`}</p>
     {active?.rejectReason && <p className="text-sm">{active.rejectReason}</p>}
-    <div role="alert" aria-live="assertive" className={conflict ? 'flex flex-wrap items-center gap-2 text-sm text-text-warning-label' : 'sr-only'}><span>{conflict ? tx(specMessages.conceptWriteConflict) : ''}</span>{conflict && <Button size="sm" variant="secondary" disabled={pending} onClick={() => void recover()}>{tx(specMessages.reloadLatest)}</Button>}</div>
+    </>}
+    <div role="alert" aria-live="assertive" className={conflict ? 'flex flex-wrap items-center gap-2 text-sm text-text-warning-label' : 'sr-only'}><span>{conflict ? tx(specMessages.conceptWriteConflict) : ''}</span>{conflict && !recheck && <Button size="sm" variant="secondary" disabled={pending} onClick={() => void recover()}>{tx(specMessages.reloadLatest)}</Button>}</div>
+    {recheck && <OutcomeView compact response={recheck} onRetry={() => { if (!pending) void recover(); }}>{() => null}</OutcomeView>}
     <p role="alert" aria-live="assertive" className={errors.length ? 'text-sm text-text-danger-label' : 'sr-only'}>{errors.map(tx).join(' ')}</p>
-    {waiting && allowed && <><div className="flex gap-2">{(!active || canConfirm(active)) && <Button size="sm" variant="secondary" disabled={pending || conflict || !actions.ready} onClick={() => void decide('confirm')}>{tx(specMessages.confirmRelation(relationLabel))}</Button>}{(!active || canReject(active)) && <Button ref={rejectButton} size="sm" variant="secondary" disabled={pending || conflict || !actions.ready} onClick={() => setRejecting(true)}>{tx(specMessages.reject)}</Button>}</div>
+    {waiting && allowed && <><div className="flex gap-2">{!readRefused && (!active || canConfirm(active)) && <Button size="sm" variant="secondary" disabled={pending || conflict || !actions.ready} onClick={() => void decide('confirm')}>{tx(specMessages.confirmRelation(relationLabel))}</Button>}{!readRefused && (!active || canReject(active)) && <Button ref={rejectButton} size="sm" variant="secondary" disabled={pending || conflict || !actions.ready} onClick={() => setRejecting(true)}>{tx(specMessages.reject)}</Button>}</div>
       {rejecting && <div className="grid gap-2"><SpecField id={`${uid}-reason`} label={tx(specMessages.rejectionReason)} value={reason} onChange={setReason} required requiredText={t('requiredMark')} multiline disabled={pending} /><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={pending || conflict} onClick={() => void decide('reject')}>{tx(specMessages.rejectProposal)}</Button><Button size="sm" variant="ghost" disabled={pending} onClick={() => { setRejecting(false); rejectButton.current?.focus(); }}>{t('cancel')}</Button></div></div>}
     </>}
   </article>;
@@ -196,7 +207,7 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
   const failed = response && !isAnswered(response.outcome);
   const emptyQueue = response && !failed && suggest && isAnswered(suggest.outcome) && cards.length === 0
     ? <EmptyQueue event={event} response={response.outcome === 'empty' ? response : suggest} onFilterClear={clearFilter}
-      onPropose={() => setPage({ tab: 'spec', event: null, drawer: null, change: null })} onRetry={reload} />
+      onPropose={() => setPage({ tab: 'spec', event: null, drawer: null, change: null })} onRetry={response.outcome === 'empty' ? mappings.refetch : suggestions.refetch} />
     : null;
   return <section aria-label={tx(specMessages.conceptReview)} className="grid gap-3">
     {conceptIds.map(id => <MembershipLoader key={id} conceptId={id} onLoad={onMembers} />)}
@@ -205,7 +216,7 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
     <h2 ref={sectionHeading} tabIndex={-1} className="t-section-title">{tx(specMessages.conceptReview)}</h2><p className="text-sm">{tx(specMessages.conceptReviewExplanation)}</p>
     {event && <div className="flex items-center gap-2 text-sm"><StatusBadge tone="info">{tx(specMessages.event)} · {eventName ?? tx(specMessages.eventAbsentFromSpec)}</StatusBadge><Button size="icon-sm" variant="ghost" aria-label={tx(specMessages.clearFilter)} onClick={clearFilter}>×</Button></div>}
     {!response && <p role="status">{tx(specMessages.loadingConceptProposals)}</p>}
-    {failed && <OutcomeView compact response={response} onRetry={reload}>{() => null}</OutcomeView>}
+    {failed && <OutcomeView compact response={response} onRetry={mappings.refetch}>{() => null}</OutcomeView>}
     {response && !failed && <>
       {!suggest && <p role="status">{tx(specMessages.loadingAdditionalSuggestions)}</p>}
       {suggest && !isAnswered(suggest.outcome) && <OutcomeView compact response={suggest} onRetry={suggestions.refetch}>{() => null}</OutcomeView>}

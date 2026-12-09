@@ -54,7 +54,6 @@ export const searchMessages = {
   after: { ko: '나중', en: 'After' },
   searchOrder: { ko: '순서 검색', en: 'Search order' },
   recentLoading: { ko: '최근 본 기술 Item과 모델을 불러오는 중…', en: 'Loading recently viewed Items and models…' },
-  recentFailed: { ko: '최근 본 항목을 불러오지 못했습니다.', en: 'Could not load recent items.' },
   recentItems: { ko: '최근 본 기술 Item', en: 'Recently viewed technical Items' },
   frequentModels: { ko: '자주 보는 모델', en: 'Frequently viewed models' },
   resultsTitle: (hasMore: boolean): Text => ({ ko: `검색 결과${hasMore ? ' · 더 있음' : ''}`, en: `Search results${hasMore ? ' · more available' : ''}` }),
@@ -226,7 +225,6 @@ export const catalogMessages = {
   loadMore: { ko: '더 보기', en: 'Load more' },
   clearAll: { ko: '모두 지우기', en: 'Clear all' },
   remove: (name: string): Text => ({ ko: `${name} 빼기`, en: `Remove ${name}` }),
-  swLoadFailed: { ko: 'SW 버전을 불러오지 못했습니다.', en: 'Could not load SW versions.' },
   swEmpty: { ko: '등록된 SW 버전이 없습니다.', en: 'No SW versions registered.' },
   moreCount: (count: number): Text => ({ ko: `외 ${count}개`, en: `+${count} more` }),
   viewInSwTab: { ko: 'SW 버전 탭에서 보기', en: 'View in SW versions tab' },
@@ -398,7 +396,6 @@ export const specMessages = {
   proposalSavedReviewStale: { ko: '제안은 저장됐습니다. 최신 불러오기로 검토 목록을 확인하세요.', en: 'Proposal saved. Reload the review list.' },
   reviewTargetNotFound: { ko: '검토 대상을 찾을 수 없습니다.', en: 'Review target not found.' },
   reviewResultUnknown: { ko: '결과를 확인하지 못했습니다. 최신 상태를 불러온 뒤 확인하세요.', en: 'Could not verify the result. Reload the latest state.' },
-  couldNotReloadRetry: { ko: '최신 상태를 불러오지 못했습니다. 다시 시도해 주세요.', en: 'Could not reload. Retry.' },
   proposalAlreadyReviewedOrGone: { ko: '이 제안은 이미 처리됐거나 사라졌습니다.', en: 'This proposal was already reviewed or removed.' },
   missingReviewTargets: { ko: '검토 대상을 찾을 수 없습니다. 목록을 다시 확인하세요.', en: 'Review targets could not be found. Reload the list.' },
   couldNotReload: { ko: '최신 상태를 불러오지 못했습니다.', en: 'Could not reload.' },
@@ -843,7 +840,6 @@ export const itemMessages = {
   commentError: { ko: '댓글을 남기지 못했습니다.', en: 'Could not post the comment.' },
   commentArchived: { ko: '보관된 Item에는 댓글을 남길 수 없습니다. 활동은 계속 볼 수 있습니다.', en: 'Archived Items take no comments. Their activity stays readable.' },
   commentNoRight: { ko: '댓글을 남기려면 Item 조회 권한을 관리자에게 요청하세요.', en: 'Ask your admin for Item read permission to comment.' },
-  keptDetail: { ko: '마지막으로 불러온 내용을 보여 줍니다. 작성 중인 입력은 유지됩니다.', en: 'Showing the last loaded content. Your input is kept.' },
 } as const;
 
 const importMessagesMakerName = { ko: '설비사명', en: 'Maker name' };
@@ -864,7 +860,6 @@ export const importMessages = {
   applyResults: { ko: '적용 결과', en: 'Apply results' },
   steps: { ko: '가져오기 단계', en: 'Import steps' },
   notApplicable: { ko: '(해당 없음)', en: '(Not applicable)' },
-  jobReadFailed: { ko: '가져오기 작업을 읽지 못했습니다. 잠시 후 다시 시도하세요.', en: 'Could not load the import job. Try again shortly.' },
   jobChanged: { ko: '다른 곳에서 먼저 이 작업이 바뀌었습니다. 다시 눌러 주세요.', en: 'This job changed elsewhere. Try again.' },
   checking: { ko: '검사하는 중…', en: 'Checking…' },
   cancelBeforeCheckFailed: { ko: '이전 검사 작업을 취소하지 못해 새로 검사하지 않았습니다. 잠시 후 다시 시도하세요.', en: 'Could not cancel the previous check. Try again shortly.' },
