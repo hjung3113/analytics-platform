@@ -9,8 +9,7 @@
  */
 import { COMMENT_BODY_MAX, defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type RichContentDocument, type Text } from '@ap/contracts';
 import { itemStateMessages } from './itemStateMessages';
-import type { RowReference, RowReferenceRead } from './row-reference';
-export type { RowReference, RowReferenceRead } from './row-reference';
+import type { RowReference, RowReferenceRead } from '@ap/contracts';
 
 /** The one UUID check of this menu's pages and mock: case-insensitive and anchored, so an upper-case id from a pasted link is accepted like the lower-case one (#1393 Q5, #3551). */
 export { isUuid } from '@ap/contracts';

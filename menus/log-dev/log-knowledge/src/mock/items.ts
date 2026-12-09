@@ -5,7 +5,8 @@
  * `index.ts`; the write actions (`itemActions.ts`, #1197 s3a) change this same store through the mutators at the end.
  */
 import { all, byId } from './store';
-import type { ItemActivityEntry, ItemRelation, RowReference } from '../endpoints';
+import type { RowReference } from '@ap/contracts';
+import type { ItemActivityEntry, ItemRelation } from '../endpoints';
 
 export type ItemRec = {
   id: string; itemNo: number; ownerModelId: string | null; ownerSoftwareId: string | null;

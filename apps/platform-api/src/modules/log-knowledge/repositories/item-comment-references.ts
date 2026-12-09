@@ -1,7 +1,7 @@
 // Row citations of a 지식 Item comment (#3808 f, the 지식 Item side of #3807 d): the write-time file judgment, the insert
 // and the read payload. The input shape is `lib/input/row-references.ts`; the comment insert and the audit stay in
 // `item-comment-actions.ts`.
-import type { RowReference } from '@ap/feature-shared';
+import type { RowReference } from '@ap/contract-schemas/row-reference';
 import { type SQL, sql } from 'drizzle-orm';
 
 import { itemCommentReferences } from '../../../db/schema/knowledge.js';

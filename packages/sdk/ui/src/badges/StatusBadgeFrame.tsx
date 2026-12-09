@@ -24,6 +24,7 @@ export interface StatusBadgeFrameProps {
   tone?: StatusBadgeTone;
   children: React.ReactNode;
   indicator?: React.ReactNode;
+  dot?: boolean;
   textClassName?: string;
   tintClassName?: string;
   className?: string;
@@ -43,38 +44,52 @@ const APPEARANCE_CLASS: Record<StatusBadgeAppearance, string> = {
   link: 'inline-flex h-5 items-center rounded px-1.5 text-tiny font-medium leading-none',
 };
 
-const TONE_CLASS: Record<StatusBadgeTone, { text: string; tint: string }> = {
+const TONE_STYLE: Record<StatusBadgeTone, { text: string; tint: string; token: string; dot: string }> = {
   success: {
     text: 'text-text-success-label',
+    token: '--text-success',
+    dot: 'bg-accent-success',
     // eslint-disable-next-line shadcn/no-arbitrary-values -- status tint keeps the exact rgb alpha its #750 12% contrast ratios were measured on
     tint: 'bg-[rgb(var(--text-success)/0.12)]',
   },
   warning: {
     text: 'text-text-warning-label',
+    token: '--text-warning',
+    dot: 'bg-text-warning',
     // eslint-disable-next-line shadcn/no-arbitrary-values -- status tint keeps the exact rgb alpha its #750 12% contrast ratios were measured on
     tint: 'bg-[rgb(var(--text-warning)/0.12)]',
   },
   muted: {
-    text: 'text-text-muted',
+    text: 'text-text-secondary',
+    token: '--text-muted',
+    dot: 'bg-text-muted',
     // eslint-disable-next-line shadcn/no-arbitrary-values -- status tint keeps the exact rgb alpha its #750 12% contrast ratios were measured on
     tint: 'bg-[rgb(var(--text-muted)/0.12)]',
   },
   danger: {
     text: 'text-text-danger-label',
+    token: '--text-danger',
+    dot: 'bg-accent-danger',
     // eslint-disable-next-line shadcn/no-arbitrary-values -- status tint keeps the exact rgb alpha its #750 12% contrast ratios were measured on
     tint: 'bg-[rgb(var(--text-danger)/0.12)]',
   },
   'internal-todo': {
     text: 'text-status-internal-todo-label',
     tint: 'bg-status-internal-todo/12',
+    token: '--status-internal-todo',
+    dot: 'bg-status-internal-todo',
   },
   'internal-doing': {
     text: 'text-status-internal-doing-label',
     tint: 'bg-status-internal-doing/12',
+    token: '--status-internal-doing',
+    dot: 'bg-status-internal-doing',
   },
   'internal-done': {
     text: 'text-status-internal-done-label',
     tint: 'bg-status-internal-done/12',
+    token: '--status-internal-done',
+    dot: 'bg-status-internal-done',
   },
 };
 
@@ -85,18 +100,23 @@ export function StatusBadgeFrame({
   tone,
   children,
   indicator,
+  dot = false,
   textClassName,
   tintClassName,
   className,
   style,
   token,
 }: StatusBadgeFrameProps) {
-  const toneClasses = tone !== undefined ? TONE_CLASS[tone] : undefined;
-  const usesTokenTint = tone !== undefined && token !== undefined;
+  const toneStyle = tone !== undefined ? TONE_STYLE[tone] : undefined;
+  const dotTone = dot && indicator === undefined ? toneStyle : undefined;
+  // The dot's tone token tints the badge only when the caller supplies neither a token nor its own tint class.
+  const tintToken = token ?? (tintClassName === undefined ? dotTone?.token : undefined);
+  const dataToken = tintToken;
+  const usesTokenTint = tone !== undefined && tintToken !== undefined;
   const tintStyle = usesTokenTint
     ? ({
         ...(style ?? {}),
-        '--status-badge-tint': `rgb(var(${token}) / 0.12)`,
+        '--status-badge-tint': `rgb(var(${tintToken}) / 0.12)`,
       } as React.CSSProperties)
     : style;
 
@@ -106,14 +126,16 @@ export function StatusBadgeFrame({
       aria-label={ariaLabel}
       className={cn(
         APPEARANCE_CLASS[appearance],
-        textClassName ?? toneClasses?.text,
-        usesTokenTint ? 'bg-(--status-badge-tint)' : (tintClassName ?? toneClasses?.tint),
+        textClassName ?? toneStyle?.text,
+        usesTokenTint ? 'bg-(--status-badge-tint)' : (tintClassName ?? toneStyle?.tint),
         className,
       )}
       {...(tintStyle !== undefined ? { style: tintStyle } : {})}
-      {...(token !== undefined ? { 'data-token': token } : {})}
+      {...(dataToken !== undefined ? { 'data-token': dataToken } : {})}
     >
-      {indicator}
+      {dotTone ? (
+        <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-(--radius-pill) ${dotTone.dot}`} />
+      ) : indicator}
       {children}
     </span>
   );
