@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId } from '@ap/contracts';
@@ -120,6 +120,51 @@ describe('menu and pane consumers are not woken by shell-only state', () => {
 });
 
 describe('each shell-only hook wakes only its own consumers', () => {
+  it.each([false, true])('keeps the menu snapshot stable through a save toast (overflow: %s)', async overflow => {
+    let completeSave = () => {};
+    let beforeNavigationRender: typeof menu | undefined;
+    function Save() {
+      const { navigate, pathname, toast } = usePlatform();
+      const [saved, setSaved] = useState(false);
+      useLayoutEffect(() => {
+        completeSave = () => {
+          toast('Saved');
+          setSaved(true);
+        };
+      }, [toast]);
+      useLayoutEffect(() => {
+        if (saved && pathname === '/mars/main') queueMicrotask(() => { beforeNavigationRender = menu; });
+      }, [pathname, saved]);
+      useEffect(() => {
+        if (!saved || pathname !== '/mars/main') return;
+        navigate('/mars/plain');
+      }, [navigate, pathname, saved]);
+      return null;
+    }
+    mount(<><MenuConsumer /><ToastConsumer /><Save /></>);
+    const initial = menu;
+    expect(measure(() => { menu.toast('Older'); }).menu).toBe(0);
+    expect(measure(() => { menu.toast('Second'); }).menu).toBe(0);
+    expect(measure(() => { menu.toast('Third'); }).menu).toBe(0);
+    expect(toasts.map(toast => toast.text)).toEqual(['Second', 'Third']);
+    const second = toasts[0];
+    if (!second) throw new Error('Expected the second toast');
+    expect(measure(() => { menu.dismissToast(second.id); }).menu).toBe(0);
+    if (overflow) expect(measure(() => { menu.toast('One more'); }).menu).toBe(0);
+    expect(menu).toBe(initial);
+
+    await waitFor(async () => {
+      // Model an async save settling outside act, with navigation in the save's passive effect.
+      completeSave();
+      await waitFor(() => expect(beforeNavigationRender).toBeDefined());
+    });
+    expect(beforeNavigationRender?.setPage).toBe(initial.setPage);
+    expect(beforeNavigationRender?.pageParam).toBe(initial.pageParam);
+    expect(beforeNavigationRender).toBe(initial);
+    await waitFor(() => expect(menu.pathname).toBe('/mars/plain'));
+    expect(toasts.map(toast => toast.text)).toEqual([overflow ? 'One more' : 'Third', 'Saved']);
+  });
+
   it('useToastList follows toasts only', () => {
     mount();
     const raised = measure(() => { menu.toast('hello', { tone: 'warning' }); });
