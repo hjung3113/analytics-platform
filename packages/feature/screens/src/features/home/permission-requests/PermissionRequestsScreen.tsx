@@ -89,6 +89,8 @@ const SKELETON_KEYS = ['skeleton-0', 'skeleton-1', 'skeleton-2'];
 const SELECTION_COPY = GROUPED_SELECTION_MESSAGES.ko;
 // The request target kind: a feature capability (today's form) or a Site·공정 `scope.read` target (ADR-0154).
 type TargetKind = 'capability' | PermissionScopeTargetKind;
+const REFUSAL_REASON_ROWS = 5;
+
 type PermissionRequestsProps = {
   permissionGroup?: string;
   groupLink?: (id: string) => string;
@@ -98,11 +100,14 @@ type PermissionRequestsProps = {
 };
 
 export function PermissionRequestsScreen(props: PermissionRequestsProps = {}): React.ReactElement {
+  // «다시 요청» on a refused row refills the form below; a new count remounts it even when the same row is asked again.
+  const [again, setAgain] = React.useState<{ capability: string; managedSystemId?: string; count: number } | null>(null);
+  const formProps: PermissionRequestsProps = again === null ? props : { ...props, initialCapability: again.capability, ...(again.managedSystemId ? { initialManagedSystemId: again.managedSystemId } : {}) };
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
-      <NewRequestForm key={JSON.stringify([props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} />
-      <MyRequests />
+      <NewRequestForm key={JSON.stringify([formProps.initialCapability, formProps.initialManagedSystemId, props.returnTo, again?.count])} {...formProps} focusReasonOnMount={again !== null} />
+      <MyRequests onRequestAgain={(capability, managedSystemId) => setAgain(previous => ({ capability, ...(managedSystemId ? { managedSystemId } : {}), count: (previous?.count ?? 0) + 1 }))} />
     </div>
   );
 }
@@ -117,7 +122,7 @@ function useManagedSystemsQuery() {
   });
 }
 
-function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo }: PermissionRequestsProps): React.ReactElement {
+function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo, focusReasonOnMount = false }: PermissionRequestsProps & { focusReasonOnMount?: boolean }): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const roleLevel = useMeBridge().data?.actor.role_level;
   const isRoleLevel = (value: string | undefined): value is RoleLevel =>
@@ -150,6 +155,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const systemRef = React.useRef<HTMLButtonElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
+  // After «다시 요청» the capability and system are already filled; the one thing left to write is the reason.
+  React.useEffect(() => { if (focusReasonOnMount) reasonRef.current?.focus(); }, [focusReasonOnMount]);
 
   // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. A declared
   // capability is granted workspace-wide only, so it never asks for a Managed System.
@@ -576,7 +583,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   );
 }
 
-function MyRequests(): React.ReactElement {
+function MyRequests({ onRequestAgain }: { onRequestAgain: (capability: string, managedSystemId?: string) => void }): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const resolveReturn = useHostPermissionRequestReturn();
   const declared = useDeclaredCapabilities();
@@ -587,6 +594,8 @@ function MyRequests(): React.ReactElement {
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
   });
+  // The newest few refused rows read their reviewer reason up front; older ones stay a plain «거절됨» (one small read per row).
+  const refusedWithReason = new Set((list.data?.requests ?? []).filter(row => row.status === 'rejected').slice(0, REFUSAL_REASON_ROWS).map(row => row.id));
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
   // Where focus goes after the next commit: the confirm's 취소, a row's 요청 철회 (else the heading), or the row.
   const [focusTarget, setFocusTarget] = React.useState<
@@ -699,6 +708,20 @@ function MyRequests(): React.ReactElement {
               <p className="line-clamp-2 text-sm text-text-primary">{row.reason}</p>
               {row.batch_id && row.status === 'needs_more_info' ? <BatchMoreInfo batchId={row.batch_id} rowId={row.id} /> : null}
               {row.status === 'needs_more_info' && <MoreInfoNote id={row.id} batch={Boolean(row.batch_id)} />}
+              {row.status === 'rejected' && refusedWithReason.has(row.id) && <RefusalNote id={row.id} />}
+              {row.status === 'rejected' && requestedScopeTargetLabel(row) === null ? (
+                <div className="pt-1" data-row-actions="">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    aria-label={`${COPY.requestAgain}: ${getCapabilityDisplayLabel(row.requested_capability, declared)} · ${systemName(row.requested_managed_system_id)}`}
+                    onClick={() => onRequestAgain(row.requested_capability, row.requested_managed_system_id ?? undefined)}
+                  >
+                    {COPY.requestAgain}
+                  </Button>
+                </div>
+              ) : null}
               {returnAction ? (
                 <div className="pt-1" data-row-actions="">
                   <Button type="button" variant="secondary" size="sm" onClick={returnAction}>
@@ -783,6 +806,17 @@ function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
 
 // The latest admin question comes from the owner detail, fetched only for a row that asks for more information.
 // While it loads or if it fails, the row shows the hint alone.
+/** The reviewer's reason for a refused request: a rejection or an explicit deny shows the same «거절됨», so the reason is what tells them apart. */
+function RefusalNote({ id }: { id: string }): React.ReactElement | null {
+  const detail = useQuery({
+    queryKey: permissionRequestOwnerDetailKey(id),
+    queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
+    retry: false,
+  });
+  const reason = detail.data?.latest_admin_decision?.reason;
+  return reason === undefined ? null : <p className="text-sm text-text-primary">{COPY.refusalReason}: {reason}</p>;
+}
+
 function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement {
   const detail = useQuery({
     queryKey: permissionRequestOwnerDetailKey(id),

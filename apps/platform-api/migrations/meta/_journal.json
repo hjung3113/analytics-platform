@@ -1149,6 +1149,13 @@
       "when": 1796766881445,
       "tag": "0163_knowledge_item_attachment_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 164,
+      "version": "7",
+      "when": 1796810000000,
+      "tag": "0164_permission_request_decision_read",
+      "breakpoints": true
     }
   ]
 }

@@ -512,8 +512,9 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
 
   it('owner reads the Admin reason of a rejection or explicit deny, only for a rejected request and never another audit row', async () => {
     const owner = await actor('user');
-    const open = await request({ owner: owner.id });
-    expect(permissionRequestOwnerDetailSchema.parse((await get(`/permission-requests/${open.id}`, owner)).json()).latest_admin_decision).toBeNull();
+    const bystander = await actor('user');
+    const open = await request({ owner: bystander.id });
+    expect(permissionRequestOwnerDetailSchema.parse((await get(`/permission-requests/${open.id}`, bystander)).json()).latest_admin_decision).toBeNull();
     for (const [action, reason] of [['reject', '업무 범위 밖이라 거절합니다'], ['deny', '보안 정책상 명시적으로 거부합니다']] as const) {
       const { id } = await request({ owner: owner.id, capability: action === 'deny' ? 'survey.export' : 'voc.read' });
       const decided = await app.inject({
