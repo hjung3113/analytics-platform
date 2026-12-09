@@ -15,7 +15,7 @@ test.describe('공지 삭제 · 되돌리기 (#3764)', () => {
     await signInAs(page, 'admin');
     await page.goto('/notices');
     // The list has loaded once either the ended group's toggle or an active row exists; the active list itself is hidden while empty.
-    await expect(page.getByRole('button', { name: /종료됨/ }).or(page.getByRole('list', { name: '진행 중인 공지' }).getByRole('button').first())).toBeVisible();
+    await expect(page.getByRole('button', { name: /종료됨/ }).or(page.getByRole('list', { name: '진행 중인 공지' }).getByRole('button')).first()).toBeVisible();
     // The fixture sits among the ended notices unless the browser's date precedes its end. That group starts collapsed.
     const ended = page.getByRole('button', { name: /종료됨/ });
     if ((await ended.count()) > 0 && (await ended.getAttribute('aria-expanded')) === 'false') await ended.click();

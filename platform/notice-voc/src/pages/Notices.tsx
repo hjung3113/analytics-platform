@@ -95,9 +95,12 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
     const attempt = selected ? deletion.of(selected) : undefined;
     const failure = noticeDeleteFailure(attempt);
     const sending = attempt?.phase === 'sending';
-    const open = expiredOpen ?? (selected !== null && expired.includes(selected));
+    const failureOf = (notice: Notice) => noticeDeleteFailure(deletion.of(notice));
+    // Keep failure recovery reachable without overwriting the user's expansion choice.
+    const hasEndedFailure = expired.some(failureOf);
+    const open = hasEndedFailure || (expiredOpen ?? (selected !== null && expired.includes(selected)));
     const row = (notice: Notice, ended: boolean) => {
-      const rowFailure = notice.id === focus ? null : noticeDeleteFailure(deletion.of(notice));
+      const rowFailure = notice.id === focus ? null : failureOf(notice);
       return <li key={notice.id}>
         <button type="button" data-notice-id={notice.id} aria-current={notice.id === focus ? 'true' : undefined} onClick={() => setPage({ focus: notice.id })}
           className={cn('flex w-full flex-col gap-0.5 border-b border-border-subtle px-3 py-2 text-left hover:bg-surface-row-hover', notice.id === focus && 'bg-surface-row-selected', ended && 'text-text-muted')}>
@@ -143,7 +146,8 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
         {active.length === 0 && <p className="border-b border-border-subtle p-3 text-sm text-text-muted">{m('noticesNoActiveNotices')}</p>}
         <ul aria-label={m('noticesActiveNotices')}>{active.map(n => row(n, false))}</ul>
         {expired.length > 0 && <div>
-          <button type="button" aria-expanded={open} onClick={() => setExpiredOpen(!open)} className="flex w-full items-center gap-1 px-3 py-2 text-xs text-text-muted hover:bg-surface-row-hover">
+          <button type="button" aria-expanded={open} aria-disabled={hasEndedFailure || undefined}
+            onClick={() => { if (!hasEndedFailure) setExpiredOpen(!open); }} className="flex w-full items-center gap-1 px-3 py-2 text-xs text-text-muted hover:bg-surface-row-hover">
             {open ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
             {m('noticesEnded', { length: expired.length })}
           </button>

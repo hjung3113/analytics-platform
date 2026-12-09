@@ -739,6 +739,34 @@ describe('notice delete attempts', () => {
     expect(within(row('n-soon')).queryByRole('img', { name: '공지 삭제 실패' })).toBeNull();
   });
 
+  it('exposes a refused ended notice while keeping the active notice selected and focused', async () => {
+    const gate = deferred<DeleteAnswer>();
+    mount(ADMIN, '/notices?focus=n-old', { del: () => gate.promise });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const ended = screen.getByRole('button', { name: /종료됨 2/ });
+    fireEvent.click(ended);
+    const other = row('n-late');
+    other.focus();
+    fireEvent.click(other);
+    expect(ended.getAttribute('aria-expanded')).toBe('false');
+
+    await act(async () => gate.resolve(conflict));
+    const failed = row('n-old');
+    expect(within(failed).getByRole('img', { name: '공지 삭제 실패' })).toBeTruthy();
+    expect(other.getAttribute('aria-current')).toBe('true');
+    expect(focus()).toBe('n-late');
+    expect(document.activeElement).toBe(other);
+
+    fireEvent.click(failed);
+    expect(within(failed).queryByRole('img', { name: '공지 삭제 실패' })).toBeNull();
+    const recovery = within(screen.getByRole('article', { name: '제목 n-old' }));
+    expect(recovery.getByText('다른 곳에서 먼저 바뀌었습니다')).toBeTruthy();
+    fireEvent.click(recovery.getByRole('button', { name: '최신 내용 불러오기' }));
+    await settleQueries();
+    expect(ended.getAttribute('aria-expanded')).toBe('false');
+    expect(focus()).toBe('n-old');
+  });
+
   it('T5 retries an unknown answer with the same key after selecting away and back', async () => {
     const gate = deferred<DeleteAnswer>();
     const { deleteNotice } = mount(ADMIN, '/notices?focus=n-soon', { del: () => gate.promise });
