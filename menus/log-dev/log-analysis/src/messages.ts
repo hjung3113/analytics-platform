@@ -287,6 +287,7 @@ export const EXPLORER_MESSAGES = {
   knowledgeCreateReady: { ko: '새 초안에 근거 위치 {count}개를 넘깁니다. 발행·승인은 별도 진행.', en: 'Hands off {count} evidence locations to a new draft. Publishing and approval are separate.' },
   knowledgeAppendReady: { ko: '선택한 초안에 근거 위치만 추가 · 기존 관찰 유지', en: 'Adds evidence locations only to the selected draft · Existing observation kept' },
   knowledgeConflictTitle: { ko: '초안 버전 충돌', en: 'Draft version conflict' },
+  knowledgeConflictUnrecovered: { ko: '다른 변경으로 초안 버전이 달라졌습니다. 아무 위치도 추가하지 않았습니다.', en: 'The draft version changed due to another update. No locations were added.' },
   knowledgeConflictBody: { ko: '다른 변경으로 초안 버전이 달라졌습니다. 아무 위치도 추가하지 않았습니다. 목록을 다시 확인하고 대상을 고르세요.', en: 'The draft version changed due to another update. No locations were added. Reload the list and select a target.' },
   knowledgeSubmitCreate: { ko: '새 초안으로 넘기기', en: 'Hand off to new draft' },
   dirtyCloseTitle: { ko: '작성 중인 내용이 사라집니다. 닫을까요?', en: 'Unsaved changes will be lost. Close anyway?' },

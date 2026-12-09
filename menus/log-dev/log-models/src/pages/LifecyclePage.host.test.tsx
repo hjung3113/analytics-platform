@@ -1014,7 +1014,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
   });
 
   it.each([
-    ['forbidden', denied, '이 항목의 활동을 읽을 권한이 없습니다.'],
+    ['forbidden', denied, '이 Scope에 접근 권한이 없습니다'],
     ['hidden', () => ok(null), '이 항목의 활동을 찾을 수 없거나 읽을 수 없습니다.'],
     ['readable empty', () => ok({ rows: [] }), '표시할 활동이 없습니다.'],
   ] as const)('distinguishes %s activity and drops older private activity upon a session switch', async (_, answer, message) => {

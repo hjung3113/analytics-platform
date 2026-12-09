@@ -11,6 +11,7 @@ import { hierarchyTreeKey } from './treeKeyboard';
 import { useHierarchyNavState } from './useHierarchyNavState';
 import { itemAt } from '../itemAt';
 import { OutcomeView } from '../StateView';
+import { resolveOutcomeRecovery } from '../state/outcomeRecovery';
 
 export type HierarchyNavProps = {
   menuId: string;
@@ -66,6 +67,8 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
   const restoring = snapshot.routeId !== currentNodeId;
   const pathLoad = currentNodeId === null ? undefined : snapshot.ancestors[currentNodeId];
   const searching = snapshot.query.trim() !== '' && source.searchNodes !== undefined;
+  const restoreResponse = pathLoad?.response;
+  const restoreBlocksSearch = restoring && !(searching && restoreResponse && resolveOutcomeRecovery(restoreResponse).kind !== 'retry');
   const waitingSearch = searching && snapshot.query.trim() !== snapshot.readyQuery;
   const parentId = snapshot.path.at(-1)?.id ?? null;
   const currentKey = searching ? searchKey(snapshot.readyQuery) : childrenKey(parentId);
@@ -90,14 +93,14 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
   }, [state, snapshot.query, snapshot.readyQuery]);
 
   const rows = useMemo<Row[]>(() => {
-    if (restoring || waitingSearch) return [];
+    if (restoreBlocksSearch || waitingSearch) return [];
     if (!searching && mode === 'tree') {
       const tree = treeRows(snapshot);
       // Root-only status (loading/error/forbidden/…) is content-height, not a fixed virtual row.
       return tree.length === 1 && itemAt(tree, 0).kind === 'state' ? [] : tree;
     }
     return (activePage?.value?.nodes ?? []).map((node, index) => ({ kind: 'node', node, depth: 0, index: index + 1, total: activePage?.value?.totalCount }));
-  }, [restoring, waitingSearch, searching, mode, snapshot, activePage]);
+  }, [restoreBlocksSearch, waitingSearch, searching, mode, snapshot, activePage]);
   const pitch = searching ? 42 : 34;
   const { ref: scrollRef, maxHeight } = useSidebarListSpace(rows.length, pitch);
   const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scrollRef.current, estimateSize: index => itemAt(rows, index).kind === 'state' ? pitch * 3 : pitch, overscan: 3, getItemKey: index => itemAt(rows, index).kind === 'node' ? (itemAt(rows, index) as NodeRow).node.id : (itemAt(rows, index) as StateRow).key });
@@ -109,18 +112,18 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
 
   const expandedParents = useMemo(() => rows.flatMap(row => row.kind === 'node' && row.node.hasChildren && snapshot.expanded.has(row.node.id) ? [row.node.id] : []), [rows, snapshot.expanded]);
   const needed = useMemo(() => {
-    if (restoring) return currentNodeId === null ? [] : [ancestorKey(currentNodeId)];
+    if (restoreBlocksSearch) return currentNodeId === null ? [] : [ancestorKey(currentNodeId)];
     if (waitingSearch) return [];
     if (searching) return [currentKey];
     return mode === 'tree' ? [childrenKey(null), ...expandedParents.map(childrenKey), ...routeSteps.map(step => childrenKey(step.parent))] : [currentKey];
-  }, [restoring, currentNodeId, waitingSearch, searching, currentKey, mode, expandedParents, routeSteps]);
+  }, [restoreBlocksSearch, currentNodeId, waitingSearch, searching, currentKey, mode, expandedParents, routeSteps]);
   const visibleSearchIds = useMemo(() => searching && !waitingSearch ? windowRows.flatMap(item => { const row = itemAt(rows, item.index); return row.kind === 'node' ? [row.node.id] : []; }) : [], [searching, waitingSearch, windowRows, rows]);
   const searchIdsKey = JSON.stringify(visibleSearchIds);
   const neededKey = JSON.stringify(needed);
   useEffect(() => {
     if (snapshot.source !== source) return;
     state.retain(new Set([...needed, ...visibleSearchIds.map(ancestorKey)]));
-    if (restoring) {
+    if (restoreBlocksSearch) {
       if (currentNodeId !== null && !pathLoad) state.loadAncestors(source, currentNodeId);
       if (currentNodeId === null || pathLoad?.status === 'ready') {
         const path = pathLoad?.value ?? [];
@@ -134,7 +137,7 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
       state.loadPage(source, childrenKey(null), null, null, pageSize);
       expandedParents.forEach(id => state.loadPage(source, childrenKey(id), id, null, pageSize));
     } else state.loadPage(source, currentKey, parentId, null, pageSize);
-  }, [state, source, snapshot.source, neededKey, needed, restoring, currentNodeId, pathLoad, waitingSearch, searching, currentKey, snapshot.readyQuery, mode, expandedParents, parentId, pageSize, snapshot.pages, snapshot.ancestors, searchIdsKey, visibleSearchIds]);
+  }, [state, source, snapshot.source, neededKey, needed, restoreBlocksSearch, currentNodeId, pathLoad, waitingSearch, searching, currentKey, snapshot.readyQuery, mode, expandedParents, parentId, pageSize, snapshot.pages, snapshot.ancestors, searchIdsKey, visibleSearchIds]);
   useEffect(() => {
     if (snapshot.source !== source) return;
     if (routeSteps.length === 0 || missingRoute) return;
@@ -219,7 +222,7 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
     {!searching && mode === 'drill' && snapshot.path.length > 0 && !restoring && <button type="button" className={cn(navRowVariants(), 'w-full text-left break-keep')} aria-label={t('hierarchyBack')} onClick={event => { if (event.detail === 0) pendingFocus.current = 'first'; state.update({ path: snapshot.path.slice(0, -1) }); }}>
       <ChevronLeft className="size-4 shrink-0" aria-hidden /><ClippedLabel label={snapshot.path.at(-1)!.label} className="font-semibold text-text-primary" />
     </button>}
-    {missingRoute ? failure({ status: 'deleted' }, () => { if (currentNodeId) { state.retryPages(routeSteps.map(step => childrenKey(step.parent))); state.retryAncestors(currentNodeId); state.update({ routeId: undefined }); } }) : restoring ? failure(pathLoad, () => { if (currentNodeId) state.retryAncestors(currentNodeId); }) : waitingSearch ? failure(undefined, () => {}) : <>
+    {missingRoute ? failure({ status: 'deleted' }, () => { if (currentNodeId) { state.retryPages(routeSteps.map(step => childrenKey(step.parent))); state.retryAncestors(currentNodeId); state.update({ routeId: undefined }); } }) : restoreBlocksSearch ? failure(pathLoad, () => { if (currentNodeId) state.retryAncestors(currentNodeId); }) : waitingSearch ? failure(undefined, () => {}) : <>
       <div ref={scrollRef} data-hierarchy-scroll className="shell-scroll h-(--hierarchy-height) overflow-y-auto" role={mode === 'tree' && !searching ? 'tree' : 'list'} aria-label={label} style={{ '--hierarchy-height': `${Math.min(virtual.getTotalSize(), maxHeight)}px` } as CSSProperties}>
         <div role="presentation" className="relative h-(--hierarchy-total) w-full" style={{ '--hierarchy-total': `${virtual.getTotalSize()}px` } as CSSProperties}>
           {windowRows.map(item => {
