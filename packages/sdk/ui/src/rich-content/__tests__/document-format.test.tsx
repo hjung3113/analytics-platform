@@ -117,6 +117,18 @@ describe('editor on the comment surfaces', () => {
     expect(editor.getJSON().content?.map((node) => node.type)).toEqual(['heading', 'blockquote', 'horizontalRule', 'taskList', 'table', 'codeBlock', 'paragraph']);
   });
 
+  // The stored language is a free string; the editor must not turn it into arbitrary class names either.
+  it.each(['comment', 'voc-description'] as const)('%s editor draws no injected class from a code-block language', async (surface) => {
+    const editor = await editorFor(surface);
+    editor.commands.setContent({ type: 'doc', content: [
+      { type: 'codeBlock', attrs: { language: 'x fixed inset-0' }, content: [{ type: 'text', text: 'a' }] },
+      code,
+    ] });
+    const classes = [...editor.view.dom.querySelectorAll('pre code')].map(node => node.getAttribute('class') ?? '');
+    expect(classes.join(' ')).not.toMatch(/fixed|inset-0/);
+    expect(classes[1]).toContain('language-kotlin');
+  });
+
   it('comment loads neither the mention nor the attachment extension', async () => {
     const names = new Set((await editorFor('comment')).extensionManager.extensions.map((extension) => extension.name));
     expect(names.has('mention')).toBe(false);

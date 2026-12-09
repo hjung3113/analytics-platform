@@ -96,7 +96,7 @@ export function readerBlockSchemas(doc: JSONContent, anchorPrefix?: string) {
 }
 
 /** The language is a free string on the wire (<=32 characters); only a plain token may become a class name. */
-function languageClass(language: unknown): string {
+export function languageClass(language: unknown): string {
   return typeof language === 'string' && /^[\w+#.-]{1,32}$/.test(language) ? `language-${language}` : '';
 }
 
