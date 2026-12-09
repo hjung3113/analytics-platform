@@ -592,8 +592,10 @@ function useSavedViewController(
   const remove = useCallback(async (id: string): Promise<Result<null>> => {
     const at = gen;
     if (!enabled || stale(at)) return OFF;
-    let result: Result<null>;
-    try { result = await store.remove(id); } catch { return OFF; }
+    let answer: Awaited<ReturnType<typeof store.remove>>;
+    try { answer = await store.remove(id); } catch { return OFF; }
+    // The store may answer the deletion receipt; this hook's own contract stays «null» until the Undo wiring reads it (PR C).
+    const result: Result<null> = answer.ok ? { ok: true, value: null } : answer;
     if (result.ok) publishChange();
     if (result.ok && !stale(at)) { if (live.current.selectedId === id) clearSelection(); refresh(); }
     return result;

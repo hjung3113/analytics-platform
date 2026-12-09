@@ -1,17 +1,21 @@
 import {
   canTransition, projectSavedViewVisibility, readMenuViewPanels, summarizeOfficialViewRequest, validateSavedView,
   type ApprovalRequestInfo, type GroupCapabilities, type GroupMember, type Result, type SavedView, type SavedViewDraft, type SavedViewEntry, type SavedViewKey,
-  type SavedViewListItem, type SavedViewPatch, type SavedViewStore, type ViewCapabilities, type ViewGroupEntry, type ViewVisibility,
+  type SavedViewDeletionReceipt, type SavedViewRestoreReceipt, type SavedViewListItem, type SavedViewPatch, type SavedViewStore, type ViewCapabilities, type ViewGroupEntry, type ViewVisibility,
 } from '@ap/contracts';
 import { ROLE_KEY, defaultSavedViewSeed, type Actor, type GroupRecord, type SavedViewSeed } from './saved-view-seed';
 import { searchDirectory } from '../services/people';
 
 // Not the feature `savedViewsSlot` (sidebar list): this is the SDK saved-view port's browser-local simulation of a server ACL (#1011).
-type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & Partial<Pick<Storage, 'key' | 'length'>>;
 type Locks = { request<T>(name: string, callback: () => T | Promise<T>): Promise<T> };
 const tuple = (...parts: (string | null)[]) => JSON.stringify([1, ...parts]);
 export const savedViewsStorageKey = (ownerId: string, menuId: string | null) => 'platform:saved-views:v1:' + tuple(ownerId, menuId);
-export const savedViewDefaultStorageKey = (userId: string, menuId: string | null) => 'platform:saved-view-default:v1:' + tuple(userId, menuId);
+const DEFAULT_KEY_PREFIX = 'platform:saved-view-default:v1:';
+export const savedViewDefaultStorageKey = (userId: string, menuId: string | null) => DEFAULT_KEY_PREFIX + tuple(userId, menuId);
+const defaultActorsKey = (menuId: string | null) => 'platform:saved-view-default-actors:v1:' + tuple(menuId);
+const receiptKey = (actorId: string, key: string) => 'platform:saved-view-receipt:v1:' + tuple(actorId, key);
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const savedViewGroupsStorageKey = () => 'platform:saved-view-groups:v1:' + tuple();
 /** One origin lock serializes every mutation of every key (views, defaults, groups) across tabs. */
 const LOCK = 'platform:saved-views:v1';
@@ -42,17 +46,24 @@ function sameContent(left: unknown, right: unknown): boolean {
 }
 
 type Read<T> = { future: boolean; value: T | null };
-/** `value: null` = never written (the seed applies); a malformed envelope reads as empty and is replaced on the next write. */
-function readEnvelope<T>(storage: StoragePort, name: string, field: string, item: (v: unknown) => boolean, decode: (v: unknown) => unknown = v => v): Read<T[]> {
+/** `value: null` means never written (the seed applies). Malformed envelopes read as empty. */
+function readStoredEnvelope(storage: StoragePort, name: string): Read<Record<string, unknown>> {
   const raw = storage.getItem(name);
   if (raw === null) return { future: false, value: null };
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { return { future: false, value: [] }; }
-  if (!isObject(parsed)) return { future: false, value: [] };
-  if (typeof parsed.schemaVersion === 'number' && parsed.schemaVersion > 1) return { future: true, value: [] };
-  const list = parsed[field];
-  if (parsed.schemaVersion !== 1 || !Array.isArray(list)) return { future: false, value: [] };
-  return { future: false, value: list.map(decode).filter(item) as T[] };
+  try { parsed = JSON.parse(raw); } catch { return { future: false, value: {} }; }
+  if (!isObject(parsed)) return { future: false, value: {} };
+  if (typeof parsed.schemaVersion === 'number' && parsed.schemaVersion > 1) return { future: true, value: {} };
+  return { future: false, value: parsed.schemaVersion === 1 ? parsed : {} };
+}
+
+function readItems<T>(value: unknown, item: (v: unknown) => boolean, decode: (v: unknown) => unknown = v => v): T[] {
+  return Array.isArray(value) ? value.map(decode).filter(item) as T[] : [];
+}
+
+function readEnvelope<T>(storage: StoragePort, name: string, field: string, item: (v: unknown) => boolean): Read<T[]> {
+  const { future, value } = readStoredEnvelope(storage, name);
+  return { future, value: value && readItems<T>(value[field], item) };
 }
 const finiteJson = (v: unknown): boolean => typeof v === 'number' ? Number.isFinite(v) : typeof v === 'object' && v !== null ? Object.values(v).every(finiteJson) : true;
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string');
@@ -127,6 +138,8 @@ type LocalSavedViewStoreOptions = {
 type StoredContent = Exclude<SavedView, { kind: 'menu-view' }>
   | (Omit<Extract<SavedView, { kind: 'menu-view' }>, 'panels' | 'panelsUnreadable'> & { panels?: unknown });
 type Stored = StoredContent & { pending?: StoredContent };
+type Deletion = { view: Stored; defaultActorIds: string[] };
+type Bucket = { views: Stored[]; deleted: Deletion[] };
 /** The owner and an approver see the proposed change; everyone else the approved copy. */
 const shownTo = (v: Stored, showProposal: boolean): StoredContent => {
   const { pending, ...published } = v;
@@ -189,7 +202,7 @@ function evaluate(stored: Stored, a: Actor, groups: readonly GroupRecord[], appr
   return { view, capabilities };
 }
 
-type Tx = { buckets: Map<string, { ownerId: string; menuId: string | null; views: Stored[] }>; groups: GroupRecord[] | null; defaults: Map<string, string | null> };
+type Tx = { buckets: Map<string, { ownerId: string; menuId: string | null; views: Stored[]; deleted: Deletion[] }>; groups: GroupRecord[] | null; defaults: Map<string, string | null>; metadata: Map<string, string> };
 
 /** Browser-local simulation of a server ACL behind the SavedViewStore port. Mutations need the origin lock and fail closed without it. */
 export function createLocalSavedViewStore({ getStorage = () => localStorage, locks = typeof navigator === 'undefined' ? undefined : navigator.locks, now = Date.now, getActor, menuPermissionsOf = () => undefined, spaceOf = () => undefined, sessionPermissions, seed = defaultSavedViewSeed }: LocalSavedViewStoreOptions = {}): SavedViewStore {
@@ -212,9 +225,15 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
     }, forced, objectOnly ? undefined : menuPermissionsOf);
   /** The permission vocabulary is the real session's (what the Kernel judges menus by); the mock role fills it in before a session exists. */
   const actorNow = (): Actor => { const a = (getActor ?? (() => storedActor(getStorage(), seed.actors, fallbackRole)))(); const p = sessionPermissions?.(); return p ? { ...a, permissions: p } : a; };
-  const readBucket = (storage: StoragePort, ownerId: string, menuId: string | null) => {
-    const r = readEnvelope<Stored>(storage, savedViewsStorageKey(ownerId, menuId), 'views', storedView(ownerId, menuId), withoutConditionSetMenuFields);
-    return { future: r.future, views: r.value ?? seed.views(ownerId, menuId) };
+  const readBucket = (storage: StoragePort, ownerId: string, menuId: string | null, includeDeleted = false) => {
+    const { future, value } = readStoredEnvelope(storage, savedViewsStorageKey(ownerId, menuId));
+    const row = storedView(ownerId, menuId);
+    const deletion = (v: unknown) => isObject(v) && row(v.view) && isStrings(v.defaultActorIds);
+    return {
+      future,
+      views: value ? readItems<Stored>(value.views, row, withoutConditionSetMenuFields) : seed.views(ownerId, menuId),
+      deleted: includeDeleted ? readItems<Deletion>(value?.deleted, deletion) : [],
+    };
   };
   const readGroups = (storage: StoragePort) => {
     const r = readEnvelope<GroupRecord>(storage, savedViewGroupsStorageKey(), 'groups', storedGroup);
@@ -234,21 +253,63 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
     try { const v = JSON.parse(storage.getItem(savedViewDefaultStorageKey(key.userId, key.menuId)) ?? 'null'); return isObject(v) && v.schemaVersion === 1 && typeof v.id === 'string' ? v.id : null; } catch { return null; }
   };
 
-  async function run<T>(work: (c: { storage: StoragePort; actor: Actor; groups: GroupRecord[]; tx: Tx; bucket: (ownerId: string, menuId: string | null) => Stored[] | null }) => Result<T>): Promise<Result<T>> {
+  const readDefaultActors = (storage: StoragePort, menuId: string | null) =>
+    readEnvelope<string>(storage, defaultActorsKey(menuId), 'actors', v => typeof v === 'string');
+
+  function defaultActors(storage: StoragePort, menuId: string | null): Set<string> {
+    const actors = new Set(readDefaultActors(storage, menuId).value ?? []);
+    // Discover slots written before the index was introduced.
+    for (let i = 0; i < (storage.length ?? 0); i++) {
+      const name = storage.key?.(i);
+      if (!name?.startsWith(DEFAULT_KEY_PREFIX)) continue;
+      try {
+        const parts: unknown = JSON.parse(name.slice(DEFAULT_KEY_PREFIX.length));
+        if (Array.isArray(parts) && parts[0] === 1 && typeof parts[1] === 'string' && parts[2] === menuId) actors.add(parts[1]);
+      } catch { /* Ignore malformed storage keys. */ }
+    }
+    return actors;
+  }
+
+  function withReceipt<T extends SavedViewDeletionReceipt>(
+    c: { storage: StoragePort; actor: Actor; tx: Tx }, op: 'remove' | 'restore', id: string,
+    opts: { expectedVersion?: number; idempotencyKey?: string } | undefined, work: () => Result<T>,
+  ): Result<T> {
+    const key = opts?.idempotencyKey;
+    if (key === undefined) return work();
+    if (!UUID_V4.test(key)) return fail('invalid', 'invalid-idempotency-key');
+    const name = receiptKey(c.actor.userId, key.toLowerCase());
+    const request = JSON.stringify([op, id, opts?.expectedVersion ?? null]);
+    const raw = c.storage.getItem(name);
+    if (raw !== null) {
+      const receipt: unknown = JSON.parse(raw);
+      if (!isObject(receipt) || receipt.request !== request) return fail('invalid', 'idempotency-key-reused');
+      const value = receipt.value;
+      if (!isObject(value) || value.id !== id || !Number.isSafeInteger(value.version)
+        || (op === 'restore' && (!Number.isSafeInteger(value.notRestored) || Number(value.notRestored) < 0))) return fail('unavailable');
+      return { ok: true, value: value as T };
+    }
+    const result = work();
+    if (result.ok) c.tx.metadata.set(name, JSON.stringify({ request, value: result.value }));
+    return result;
+  }
+
+  async function run<T>(work: (c: { storage: StoragePort; actor: Actor; groups: GroupRecord[]; tx: Tx; bucket: (ownerId: string, menuId: string | null) => Stored[] | null; loadBucket: (ownerId: string, menuId: string | null) => Bucket | null }) => Result<T>): Promise<Result<T>> {
     if (!locks) return fail('unavailable');
     try {
       return await locks.request(LOCK, () => {
         const storage = getStorage(); const actor = actorNow();
         const g = readGroups(storage);
-        const tx: Tx = { buckets: new Map(), groups: null, defaults: new Map() };
-        const bucket = (ownerId: string, menuId: string | null) => {
+        const tx: Tx = { buckets: new Map(), groups: null, defaults: new Map(), metadata: new Map() };
+        const loadBucket = (ownerId: string, menuId: string | null) => {
           const name = savedViewsStorageKey(ownerId, menuId);
-          const held = tx.buckets.get(name); if (held) return held.views;
-          const read = readBucket(storage, ownerId, menuId); if (read.future) return null;
-          tx.buckets.set(name, { ownerId, menuId, views: read.views }); return read.views;
+          const held = tx.buckets.get(name); if (held) return held;
+          const read = readBucket(storage, ownerId, menuId, true); if (read.future) return null;
+          const entry = { ownerId, menuId, views: read.views, deleted: read.deleted };
+          tx.buckets.set(name, entry);
+          return entry;
         };
         if (g.future) return fail('unavailable');
-        const result = work({ storage, actor, groups: g.groups, tx, bucket });
+        const result = work({ storage, actor, groups: g.groups, tx, loadBucket, bucket: (ownerId, menuId) => loadBucket(ownerId, menuId)?.views ?? null });
         if (!result.ok) return result;
         const marked = [...tx.buckets.values()].flatMap(({ ownerId, menuId, views }): MenuBucket[] =>
           menuId !== null && views.some(view => view.kind === 'menu-view' && view.myMenu) ? [[ownerId, menuId]] : []);
@@ -261,9 +322,26 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
           // Write discovery first. If a row write fails, the extra bucket cannot expose any uncommitted view.
           if (known.size > size) storage.setItem(MY_MENU_BUCKETS, JSON.stringify({ schemaVersion: 1, buckets: [...known.values()] }));
         }
-        for (const [name, b] of tx.buckets) storage.setItem(name, JSON.stringify({ schemaVersion: 1, views: b.views }));
-        if (tx.groups) storage.setItem(savedViewGroupsStorageKey(), JSON.stringify({ schemaVersion: 1, groups: tx.groups }));
-        for (const [name, id] of tx.defaults) { if (id === null) storage.removeItem(name); else storage.setItem(name, JSON.stringify({ schemaVersion: 1, id })); }
+        const writes = new Map<string, string | null>(tx.metadata);
+        for (const [name, b] of tx.buckets) {
+          writes.set(name, JSON.stringify({ schemaVersion: 1, views: b.views, ...(b.deleted.length ? { deleted: b.deleted } : {}) }));
+        }
+        if (tx.groups) writes.set(savedViewGroupsStorageKey(), JSON.stringify({ schemaVersion: 1, groups: tx.groups }));
+        for (const [name, id] of tx.defaults) writes.set(name, id === null ? null : JSON.stringify({ schemaVersion: 1, id }));
+        const applied: [string, string | null][] = [];
+        const put = (name: string, value: string | null) => value === null ? storage.removeItem(name) : storage.setItem(name, value);
+        try {
+          for (const [name, value] of writes) {
+            const original = storage.getItem(name);
+            put(name, value);
+            applied.push([name, original]);
+          }
+        } catch (error) {
+          for (const [name, original] of applied.reverse()) {
+            try { put(name, original); } catch { /* Continue restoring the other slots if storage rejects a rollback. */ }
+          }
+          throw error;
+        }
         return result;
       });
     } catch { return fail('unavailable'); }
@@ -378,20 +456,73 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
       }
       return commit(c, { ...next, approval, ...(approvalNote === undefined ? {} : { approvalNote }) } as StoredContent, c.actor, c.groups);
     }),
-    remove: id => run(c => {
-      const at = parseId(id); const views = at ? c.bucket(at.ownerId, at.menuId) : null;
-      const view = views?.find(v => v.id === id);
-      if (!views || !view || !ev(view, c.actor, c.groups)) return fail('invalid', 'not-found');
+    remove: (id, opts) => run(c => withReceipt<SavedViewDeletionReceipt>(c, 'remove', id, opts, () => {
+      const at = parseId(id);
+      const bucket = at ? c.loadBucket(at.ownerId, at.menuId) : null;
+      const view = bucket?.views.find(v => v.id === id);
+      if (!at || !bucket || !view || !ev(view, c.actor, c.groups)) return fail('invalid', 'not-found');
       if (view.ownerId !== c.actor.userId) return fail('forbidden');
-      views.splice(views.indexOf(view), 1);
-      return { ok: true, value: null };
-    }),
+      if (opts?.expectedVersion !== undefined && opts.expectedVersion !== view.version) return fail('conflict', 'view-changed');
+      if (bucket.deleted.some(row => row.view.id === id)) return fail('conflict');
+      const candidates = defaultActors(c.storage, at.menuId);
+      for (const person of seed.directory) candidates.add(person.userId);
+      candidates.add(view.ownerId);
+      const defaultActorIds = [...candidates].filter(userId => readDefault(c.storage, { userId, menuId: at.menuId }) === id);
+      for (const userId of defaultActorIds) c.tx.defaults.set(savedViewDefaultStorageKey(userId, at.menuId), null);
+      const version = view.version + 1;
+      bucket.deleted.push({ view: { ...view, version }, defaultActorIds });
+      bucket.views.splice(bucket.views.indexOf(view), 1);
+      return { ok: true, value: { id, version } };
+    })),
+    restore: (id, opts) => run(c => withReceipt<SavedViewRestoreReceipt>(c, 'restore', id, opts, () => {
+      const at = parseId(id);
+      if (!at || at.ownerId !== c.actor.userId) return fail('invalid', 'not-found');
+      const bucket = c.loadBucket(at.ownerId, at.menuId);
+      if (!bucket) return fail('unavailable');
+      const deletion = bucket.deleted.find(row => row.view.id === id);
+      if (!deletion) return fail('invalid', 'not-found');
+      const { view, defaultActorIds } = deletion;
+      if (opts.expectedVersion !== view.version) return fail('conflict', 'view-changed');
+      if (bucket.views.some(v => v.id !== id && v.kind === view.kind && v.name === view.name)) return fail('conflict', 'name-collision');
+      if (bucket.views.some(v => v.id === id)) return fail('conflict');
+      const version = view.version + 1;
+      const updatedAt = now();
+      const visibility = view.visibility;
+      const groups = sharedGroups(view, c.groups);
+      const groupIds = new Set(groups.map(group => group.id));
+      const people = visibility.kind === 'people' ? visibility.userIds : [];
+      const reach = new Set([view.ownerId, ...people, ...groups.flatMap(g => [...g.managerIds, ...g.memberIds])]);
+      let notRestored = visibility.kind === 'groups' ? visibility.groupIds.length - groups.length : 0;
+      for (const userId of defaultActorIds) {
+        const key = { userId, menuId: at.menuId };
+        if (readDefault(c.storage, key) !== null || (visibility.kind !== 'official' && !reach.has(userId))) {
+          notRestored++;
+        } else {
+          c.tx.defaults.set(savedViewDefaultStorageKey(userId, at.menuId), id);
+        }
+      }
+      bucket.views.push({
+        ...view, version, updatedAt,
+        visibility: visibility.kind === 'groups' ? { kind: 'groups', groupIds: visibility.groupIds.filter(groupId => groupIds.has(groupId)) } : visibility,
+        ...(view.pending ? { pending: { ...view.pending, version, updatedAt } } : {}),
+      });
+      bucket.deleted.splice(bucket.deleted.indexOf(deletion), 1);
+      return { ok: true, value: { id, version, notRestored } };
+    })),
     setDefault: (key, id) => run(c => {
       if (key.kind === 'custom-group') return fail('invalid', 'custom-group-default');
       if (key.userId !== c.actor.userId) return fail('forbidden');
       if (id !== null) {
         const item = find(c.storage, c.actor, id, c.groups);
         if (!item || item.denied || item.view.kind === 'custom-group' || viewMenuId(item.view) !== key.menuId) return fail('invalid', 'not-a-visible-view-of-this-menu');
+      }
+      if (id !== null) {
+        const index = readDefaultActors(c.storage, key.menuId);
+        if (index.future) return fail('unavailable');
+        const actors = index.value ?? [];
+        if (!actors.includes(key.userId)) {
+          c.tx.metadata.set(defaultActorsKey(key.menuId), JSON.stringify({ schemaVersion: 1, actors: [...actors, key.userId] }));
+        }
       }
       c.tx.defaults.set(savedViewDefaultStorageKey(key.userId, key.menuId), id);
       return { ok: true, value: null };

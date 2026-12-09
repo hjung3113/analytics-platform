@@ -6,11 +6,13 @@
 
 import { createHash } from 'node:crypto';
 
+import { sql } from 'drizzle-orm';
 import { savedViewDraftSchema } from '@ap/contract-schemas';
 
 import type { Db } from '../../db/client.js';
-import type { Tx } from '../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/index.js';
+import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { canonicalJson } from '../platform-port/session-version.js';
@@ -104,6 +106,7 @@ const asMember = (row: repo.PersonRow) => ({
 export function createSavedViewService(deps: SavedViewServiceDeps) {
   const now = deps.now ?? Date.now;
   const audit = createAuditService();
+  const idempotency = createIdempotencyService();
 
   async function actorOf(session: SavedViewSession, tx: Tx): Promise<ActorContext> {
     const permissionActor = { actor_id: session.actorId, workspace_id: session.workspaceId, role_level: session.roleLevel };
@@ -131,7 +134,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
    */
   async function write<T>(
     session: SavedViewSession,
-    work: (tx: Tx, standings: Standings, actor: ActorContext) => Promise<ResultOf<T>>,
+    work: (tx: DrizzleTx, standings: Standings, actor: ActorContext) => Promise<ResultOf<T>>,
   ): Promise<ResultOf<T>> {
     try {
       return await deps.db.transaction(async (tx) => {
@@ -166,7 +169,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
     actor: ActorContext,
     standings: Standings,
     id: string,
-    expectedVersion: number,
+    expectedVersion: number | undefined,
     entitled: (view: ViewRecord) => boolean,
     allowed: (view: ViewRecord, caps: ReturnType<typeof capabilitiesOf>) => boolean = () => true,
     options: { official?: boolean; approvalDecision?: boolean } = {},
@@ -178,7 +181,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
     if (options.official && view.kind === 'custom-group') return fail('invalid', 'custom-group-approval');
     const caps = capabilitiesOf(view, actor, standings);
     if (!entitled(view)) return fail('forbidden', options.approvalDecision ? undefined : caps.reason);
-    if (view.version !== expectedVersion) return fail('conflict');
+    if (expectedVersion !== undefined && view.version !== expectedVersion) return fail('conflict');
     if (!allowed(view, caps)) return fail('forbidden', caps.reason);
     return ok(view);
   }
@@ -339,22 +342,84 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       return ok(entryOf(written, actor, standings));
     });
 
-  const remove = (session: SavedViewSession, id: string) =>
-    write(session, async (tx, standings, actor) => {
-      const uuid = asUuid(id);
-      const view = uuid ? await repo.viewById(tx, actor.workspaceId, uuid) : null;
-      if (!view || !isReachable(view, actor, standings)) return fail('invalid', 'not-found');
-      if (view.ownerId !== actor.id) return fail('forbidden');
-      await repo.deleteView(tx, actor.workspaceId, view.id);
+  async function withReceipt<T>(
+    tx: DrizzleTx, actor: ActorContext, cmd: CommandOf<'remove'> | CommandOf<'restore'>,
+    work: () => Promise<ResultOf<T>>,
+  ): Promise<ResultOf<T>> {
+    if (!cmd.idempotencyKey) return work();
+    const key = cmd.idempotencyKey.toLowerCase();
+    const hash = hashOf({
+      op: `savedView.${cmd.op}`, workspaceId: actor.workspaceId,
+      id: asUuid(cmd.id) ?? cmd.id, expectedVersion: cmd.expectedVersion ?? null,
+    });
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${actor.id}), hashtext(${key}))`);
+    const hit = await idempotency.lookup(tx, actor.id, key, hash);
+    if (hit.kind === 'match') return hit.body as ResultOf<T>;
+    if (hit.kind === 'mismatch') return fail('invalid', 'idempotency-key-reused');
+    const result = await work();
+    if (result.ok) await idempotency.record(tx, actor.id, key, hash, 200, result);
+    return result;
+  }
+
+  async function reachOf(tx: Tx, workspaceId: string, people: readonly string[], groupIds: readonly string[]) {
+    if (groupIds.length === 0) return people;
+    const groups = await repo.groupsOf(tx, workspaceId);
+    return [...people, ...groups.filter(g => groupIds.includes(g.id))
+      .flatMap(g => [...g.members.map(m => m.id), ...g.managerIds])];
+  }
+
+  const remove = (session: SavedViewSession, cmd: CommandOf<'remove'>) =>
+    write(session, (tx, standings, actor) => withReceipt(tx, actor, cmd, async () => {
+      const t = await target(tx, actor, standings, cmd.id, cmd.expectedVersion, v => v.ownerId === actor.id);
+      if (!t.ok) {
+        if (t.reason === 'conflict') return fail('conflict', 'view-changed');
+        if (t.reason === 'forbidden') return fail('forbidden');
+        return t;
+      }
+      const view = t.value;
+      const id = view.id;
+      const version = view.version + 1;
+      if (await repo.deletionIdOccupied(tx, id)) return fail('conflict');
+      await repo.moveChildrenToDeletion(tx, actor.workspaceId, id);
+      const moved = await repo.moveView(tx, actor, id, 'delete', version, now());
+      if (moved === 'missing') return fail('invalid', 'not-found');
+      if (moved === 'occupied') return fail('conflict');
       if (view.visibilityKind !== 'private') {
-        await record(tx, actor, 'saved_view_deleted', 'saved_view', view.id, 'saved view deleted', {
-          view_id: view.id,
+        await record(tx, actor, 'saved_view_deleted', 'saved_view', id, 'saved view deleted', {
+          view_id: id,
           version: view.version,
           visibility: view.visibilityKind,
         });
       }
-      return ok(null);
-    });
+      return ok({ id, version });
+    }));
+
+  const restore = (session: SavedViewSession, cmd: CommandOf<'restore'>) =>
+    write(session, (tx, _standings, actor) => withReceipt(tx, actor, cmd, async () => {
+      const id = asUuid(cmd.id);
+      const deleted = id ? await repo.deletionOf(tx, actor, id) : null;
+      if (!id || !deleted) return fail('invalid', 'not-found');
+      if (cmd.expectedVersion !== deleted.version) return fail('conflict', 'view-changed');
+      if (deleted.name_occupied) return fail('conflict', 'name-collision');
+      const version = deleted.version + 1;
+      const moved = await repo.moveView(tx, actor, id, 'restore', version, now());
+      if (moved === 'missing') return fail('invalid', 'not-found');
+      if (moved === 'occupied') return fail('conflict');
+      await repo.restoreAudience(tx, actor.workspaceId, id);
+      const restored = await repo.viewById(tx, actor.workspaceId, id);
+      if (!restored) throw new Error('restored saved view is missing');
+      const visibility = deleted.visibility_kind;
+      const reachableActors = visibility === 'official' ? null
+        : [actor.id, ...await reachOf(tx, actor.workspaceId, restored.people, restored.groupIds)];
+      await repo.restoreDefaults(tx, actor.workspaceId, id, reachableActors);
+      const notRestored = await repo.discardDeletedChildren(tx, actor.workspaceId, id);
+      if (visibility !== 'private') {
+        await record(tx, actor, 'saved_view_restored', 'saved_view', id, 'saved view restored', {
+          view_id: id, version, visibility, not_restored: notRestored,
+        });
+      }
+      return ok({ id, version, notRestored });
+    }));
 
   const setDefault = (session: SavedViewSession, menuId: string | null, id: string | null, kind?: 'custom-group') =>
     write(session, async (tx, standings, actor) => {
@@ -428,12 +493,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         now(),
       );
       await repo.replaceAudience(tx, actor.workspaceId, view.id, people, groupIds);
-      const reach =
-        visibility.kind === 'groups'
-          ? (await repo.groupsOf(tx, actor.workspaceId))
-              .filter((g) => groupIds.includes(g.id))
-              .flatMap((g) => [...g.members.map((m) => m.id), ...g.managerIds])
-          : people;
+      const reach = await reachOf(tx, actor.workspaceId, people, groupIds);
       await repo.dropDefaultsExcept(tx, actor.workspaceId, view.id, [view.ownerId, ...reach]);
       await record(
         tx,
@@ -932,7 +992,9 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       case 'update':
         return update(session, cmd);
       case 'remove':
-        return remove(session, cmd.id);
+        return remove(session, cmd);
+      case 'restore':
+        return restore(session, cmd);
       case 'setDefault':
         return setDefault(session, cmd.key.menuId, cmd.id, cmd.key.kind);
       case 'getDefaultId':

@@ -145,6 +145,7 @@ export const withinCommandBounds = (body: unknown): boolean => withinDepth(body)
 /** The wire key allows an empty `menuId` (unlike a menu-view draft); only unsafe Unicode is refused. */
 const key = strict({ menuId: nullable(text) }, { kind: lit('custom-group') });
 const expected = { expectedVersion: int };
+const replayKey = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 const cmd = (op: string, shape: Record<string, Guard>, optional: Record<string, Guard> = {}): Guard => strict({ version: lit(1), op: lit(op), ...shape }, optional);
 const importRow = strict({ legacyKey: (v) => typeof v === 'string' && v.length >= 1 && v.length <= TOKEN_MAX && isWellFormedText(v), draft: isSavedViewDraft });
 const importDefault = strict({ key, legacyKey: (v) => typeof v === 'string' && v.length >= 1 && v.length <= TOKEN_MAX && isWellFormedText(v) });
@@ -160,7 +161,8 @@ const commandGuards: Guard[] = [
   cmd('get', { id: cmdId }),
   cmd('save', { draft: isSavedViewDraft }),
   cmd('update', { id: cmdId, patch, ...expected }),
-  cmd('remove', { id: cmdId }),
+  cmd('remove', { id: cmdId }, { ...expected, idempotencyKey: replayKey }),
+  cmd('restore', { id: cmdId, ...expected, idempotencyKey: replayKey }),
   cmd('setDefault', { key, id: nullable(cmdId) }),
   cmd('getDefaultId', { key }),
   cmd('setVisibility', { id: cmdId, visibility, ...expected }),
@@ -228,7 +230,8 @@ export const responseGuards = {
   get: nullable(listItem),
   save: result(entry),
   update: result(entry),
-  remove: result(lit(null)),
+  remove: result(strict({ id, version: int })),
+  restore: result(strict({ id, version: int, notRestored: v => int(v) && Number(v) >= 0 })),
   setDefault: result(lit(null)),
   getDefaultId: nullable(str),
   setVisibility: result(entry),

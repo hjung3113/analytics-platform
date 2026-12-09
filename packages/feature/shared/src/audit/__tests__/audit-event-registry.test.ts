@@ -118,6 +118,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'saved_view_official_withdrawn',
   'saved_view_visibility_changed',
   'saved_view_deleted',
+  'saved_view_restored',
   'saved_view_group_created',
   'saved_view_group_updated',
   'saved_view_import_submitted',

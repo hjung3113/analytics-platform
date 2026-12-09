@@ -62,7 +62,17 @@ const cases: Case[] = [
   { op: 'get', run: (s) => s.get('v1'), body: { id: 'v1' }, reply: null },
   { op: 'save', run: (s) => s.save(menuDraft as never), body: { draft: menuDraft }, reply: ok(entry) },
   { op: 'update', run: (s) => s.update('v1', { name: 'n' }, v1), body: { id: 'v1', patch: { name: 'n' }, expectedVersion: 1 }, reply: ok(entry) },
-  { op: 'remove', run: (s) => s.remove('v1'), body: { id: 'v1' }, reply: ok(null) },
+  {
+    op: 'remove', run: (s) => s.remove('v1'), body: { id: 'v1' }, reply: ok({ id: 'v1', version: 2 }),
+  },
+  {
+    op: 'remove', run: (s) => s.remove('v1', { expectedVersion: 1, idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' }),
+    body: { id: 'v1', expectedVersion: 1, idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' }, reply: ok({ id: 'v1', version: 2 }),
+  },
+  {
+    op: 'restore', run: (s) => s.restore!('v1', { expectedVersion: 2, idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' }),
+    body: { id: 'v1', expectedVersion: 2, idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' }, reply: ok({ id: 'v1', version: 3, notRestored: 1 }),
+  },
   { op: 'setDefault', run: (s) => s.setDefault(key, 'v1'), body: { key: { menuId: 'home' }, id: 'v1' }, reply: ok(null) },
   { op: 'getDefaultId', run: (s) => s.getDefaultId(key), body: { key: { menuId: 'home' } }, reply: 'v1' },
   { op: 'setVisibility', run: (s) => s.setVisibility('v1', { kind: 'people', userIds: ['u2'] }, v1), body: { id: 'v1', visibility: { kind: 'people', userIds: ['u2'] }, expectedVersion: 1 }, reply: ok(entry) },

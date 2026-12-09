@@ -275,6 +275,7 @@ const commands: Record<string, unknown> = {
   listMyMenus: { ...V, op: 'listMyMenus' },
   list: { ...V, op: 'list', key }, get: { ...V, op: 'get', id: 'v1' }, save: { ...V, op: 'save', draft: menuDraft },
   update: { ...V, op: 'update', id: 'v1', patch: { name: 'n', panels: null }, expectedVersion: 3 }, remove: { ...V, op: 'remove', id: 'v1' },
+  restore: { ...V, op: 'restore', id: 'v1', expectedVersion: 2, idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' },
   setDefault: { ...V, op: 'setDefault', key: { menuId: null }, id: null }, getDefaultId: { ...V, op: 'getDefaultId', key },
   setVisibility: { ...V, op: 'setVisibility', id: 'v1', visibility: { kind: 'groups', groupIds: ['g1'] }, expectedVersion: 1 },
   requestOfficial: { ...V, op: 'requestOfficial', id: 'v1', expectedVersion: 1 }, decide: { ...V, op: 'decide', id: 'v1', decision: 'reject', note: 'why', expectedVersion: 1 },
@@ -288,7 +289,7 @@ const fail = (reason: string) => ({ ok: false, reason, detail: 'd' });
 const responses: Record<SavedViewOp, [unknown, unknown]> = {
   listMyMenus: [[myMenuEntry], [denied]],
   list: [[entry, denied], [{ id: 'v2', denied: true, reason: 'r', name: 'leak' }]], get: [null, { ...entry, view: { ...view, ownerId: 1 } }],
-  save: [ok(entry), fail('nope')], update: [fail('conflict'), ok(null)], remove: [ok(null), ok(entry)], setDefault: [ok(null), { ok: true }],
+  save: [ok(entry), fail('nope')], update: [fail('conflict'), ok(null)], remove: [ok({ id: 'v1', version: 2 }), ok(entry)], restore: [ok({ id: 'v1', version: 3, notRestored: 0 }), ok({ id: 'v1', version: 3, notRestored: -1 })], setDefault: [ok(null), { ok: true }],
   getDefaultId: [null, 5], setVisibility: [ok(entry), { ok: true, value: entry, extra: 1 }], requestOfficial: [ok(entry), ok({})], decide: [fail('forbidden'), fail('x')],
   withdraw: [ok(entry), ok(null)],
   revoke: [ok(entry), ok(undefined)], listApprovalRequests: [[approval], [{ ...approval, requestedBy: undefined }]], listGroups: [[group], [{ ...group, members: [{ userId: 'u' }] }]],
@@ -302,7 +303,7 @@ type Parsed<K extends SavedViewOp> = z.infer<(typeof savedViewResponseSchemas)[K
 export const _assignable = (a: {
   listMyMenus: Parsed<'listMyMenus'>;
   list: Parsed<'list'>; get: Parsed<'get'>; save: Parsed<'save'>; update: Parsed<'update'>; remove: Parsed<'remove'>; setDefault: Parsed<'setDefault'>; getDefaultId: Parsed<'getDefaultId'>;
-  withdraw: Parsed<'withdraw'>;
+  withdraw: Parsed<'withdraw'>; restore: Parsed<'restore'>;
   setVisibility: Parsed<'setVisibility'>; requestOfficial: Parsed<'requestOfficial'>; decide: Parsed<'decide'>; revoke: Parsed<'revoke'>; listApprovalRequests: Parsed<'listApprovalRequests'>;
   listGroups: Parsed<'listGroups'>; createGroup: Parsed<'createGroup'>; updateGroup: Parsed<'updateGroup'>; searchPeople: Parsed<'searchPeople'>;
 }): { [K in keyof typeof a]: Resolved<K> } => a;
@@ -313,6 +314,14 @@ const withDraft = (draft: unknown) => ({ ...V, op: 'save', draft });
 const deep = (n: number): unknown => (n === 0 ? 1 : { a: deep(n - 1) });
 
 describe('saved-view commands', () => {
+  it('validates delete replay keys and the required restore version', () => {
+    const input = { ...V, id: 'v1', idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' };
+    expect(parse({ ...input, op: 'remove' }).success).toBe(true);
+    expect(parse({ ...input, op: 'remove', idempotencyKey: 'not-a-uuid' }).success).toBe(false);
+    expect(parse({ ...input, op: 'restore', expectedVersion: 2 }).success).toBe(true);
+    expect(parse({ ...input, op: 'restore' }).success).toBe(false);
+  });
+
   it('accepts myMenu only on menu-view records and accepts false only in a patch', () => {
     const draft = { ...menuDraft, myMenu: true };
     expect(savedViewDraftSchema.parse(draft)).toEqual(draft);
@@ -339,7 +348,7 @@ describe('saved-view commands', () => {
 
   it('ops are exactly the store methods plus importLocal', () => {
     expect(Object.keys(commands).sort()).toEqual([...Object.keys(savedViewResponseSchemas)].sort());
-    const storeMethods = ['listMyMenus', 'list', 'get', 'save', 'update', 'remove', 'setDefault', 'getDefaultId', 'setVisibility', 'requestOfficial', 'withdraw', 'decide', 'revoke', 'listApprovalRequests', 'listGroups', 'createGroup', 'updateGroup', 'searchPeople'];
+    const storeMethods = ['listMyMenus', 'list', 'get', 'save', 'update', 'remove', 'restore', 'setDefault', 'getDefaultId', 'setVisibility', 'requestOfficial', 'withdraw', 'decide', 'revoke', 'listApprovalRequests', 'listGroups', 'createGroup', 'updateGroup', 'searchPeople'];
     expect(Object.keys(savedViewResponseSchemas).filter((op) => op !== 'importLocal').sort()).toEqual([...storeMethods].sort());
   });
 

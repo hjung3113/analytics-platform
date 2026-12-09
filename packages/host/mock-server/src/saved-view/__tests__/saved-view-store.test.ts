@@ -36,6 +36,31 @@ const visible = (items: readonly SavedViewListItem[]): SavedViewEntry[] => items
 const byName = (items: readonly SavedViewListItem[], name: string) => visible(items).find(i => i.view.name === name)!;
 const ok = <T,>(r: { ok: true; value: T } | { ok: false; reason: string }): T => { if (!r.ok) throw new Error(r.reason); return r.value; };
 
+it('restores a shared view and skips a recipient’s newer default across stores', async () => {
+  const s = store();
+  const view = ok(await s.save(draft('Undo shared'))).view;
+  const shared = ok(await s.setVisibility(view.id, { kind: 'people', userIds: [ADMIN] }, { expectedVersion: view.version })).view;
+  as('admin');
+  ok(await s.setDefault(key(ADMIN), view.id));
+  as('engineer');
+  const idempotencyKey = '4b228058-628e-496c-9494-b4de99045760';
+  expect(await s.remove(view.id, { expectedVersion: view.version })).toEqual({ ok: false, reason: 'conflict', detail: 'view-changed' });
+  const removed = await s.remove(view.id, { expectedVersion: shared.version, idempotencyKey });
+  expect(removed).toEqual({ ok: true, value: { id: view.id, version: shared.version + 1 } });
+  expect(await store().remove(view.id, { expectedVersion: shared.version, idempotencyKey })).toEqual(removed);
+  as('admin');
+  const restoreOpts = { expectedVersion: shared.version + 1, idempotencyKey: '4b228058-628e-496c-9494-b4de99045761' };
+  expect(await s.restore?.(view.id, restoreOpts)).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
+  const newer = ok(await s.save(draft('New default'))).view;
+  ok(await s.setDefault(key(ADMIN), newer.id));
+  as('engineer');
+  expect(await s.restore?.(view.id, restoreOpts)).toEqual({ ok: true, value: { id: view.id, version: shared.version + 2, notRestored: 1 } });
+  expect(await store().restore?.(view.id, restoreOpts)).toEqual({ ok: true, value: { id: view.id, version: shared.version + 2, notRestored: 1 } });
+  as('admin');
+  expect(await s.getDefaultId(key(ADMIN))).toBe(newer.id);
+  expect(await s.get(view.id)).toMatchObject({ view: { id: view.id, visibility: { kind: 'people', userIds: [ADMIN] } } });
+});
+
 it('delegates official decisions only for the granted space and never to the delegated owner', async () => {
   let grantRevoked = false;
   const s = createLocalSavedViewStore({
