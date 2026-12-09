@@ -65,7 +65,7 @@ describe('notice write routes (judged before the database)', () => {
     expect(bad.json()).toMatchObject({ code: 'csrf.invalid' });
   });
 
-  it.each(['/notices/save', '/notices/delete'])(
+  it.each(['/notices/save', '/notices/delete', '/notices/restore'])(
     '%s answers 401 for a stale or unknown session before judging CSRF, and never reaches the database',
     async (url) => {
       const { app: instance, reads } = await build({ admin: true });
@@ -83,7 +83,7 @@ describe('notice write routes (judged before the database)', () => {
     },
   );
 
-  it.each(['/notices/save', '/notices/delete'])(
+  it.each(['/notices/save', '/notices/delete', '/notices/restore'])(
     '%s answers forbidden (HTTP 200 ActionResponse) before looking at the body',
     async (url) => {
       const { app: instance } = await build({ admin: false });

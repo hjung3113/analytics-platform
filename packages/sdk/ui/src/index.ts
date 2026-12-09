@@ -101,10 +101,12 @@ export { richContentPlainText } from './rich-content/plain-text';
 export { COMMENT_BODY_MAX } from './rich-content/comment-limit';
 export { SeverityIndicator, type SeverityIndicatorProps, type SeverityEnum } from './indicators/SeverityIndicator';
 export { ProgressMeter, type ProgressMeterProps } from './indicators/ProgressMeter';
+export { Stepper, type StepperProps, type StepperStepId } from './indicators/Stepper';
 export { UserAvatar, type UserAvatarProps, type AvatarUser } from './identity/UserAvatar';
 export { UserChip, type UserChipProps } from './identity/UserChip';
 export { ObjectRow, type ObjectRowProps, type ObjectRowDensity, type ObjectRowSeverity } from './data/ObjectRow';
 export { RowSelectionBar } from './data/RowSelectionBar';
+export { ShortHash, type ShortHashProps } from './data/ShortHash';
 export { PermissionBlockedPanel, type PermissionBlockedPanelProps, type PermissionState } from './permissions/PermissionBlockedPanel';
 
 // Feature-screen consumption surface (#466, ADR-0046): names the feature screens' `@ap/feature-ui` exports that the platform itself does not use yet.

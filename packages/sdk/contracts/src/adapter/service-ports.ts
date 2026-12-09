@@ -33,6 +33,8 @@ export type CreateNoticeInput = NoticeDraft & { idempotencyKey: string };
 export type UpdateNoticeInput = NoticeDraft & { id: string; expectedVersion: string; idempotencyKey: string };
 export type SaveNoticeInput = CreateNoticeInput | UpdateNoticeInput;
 export type DeleteNoticeInput = { id: string; expectedVersion: string; idempotencyKey: string };
+/** Restore: the id and the version the delete answered (the revision rose on the delete). */
+export type RestoreNoticeInput = DeleteNoticeInput;
 
 /** Per-profile limits for pre-checks. The server makes the final decision. */
 export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864 } as const;

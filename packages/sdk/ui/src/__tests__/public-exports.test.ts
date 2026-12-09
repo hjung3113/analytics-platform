@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import * as ui from '../index';
-import type { ButtonProps, CreateDecisionUndoToastActionOptions, DecisionImpactConfirmDialogProps, DecisionReasonFieldProps, DecisionRuleKind, DecisionUndoToastAction, FormFieldProps, FormLayoutProps, FormSurfaceGuardProps, FormSurfaceOptions, GroupedSelectionGroup, GroupedSelectionItem, GroupedSelectionListProps, GroupedSelectionMessages, GroupedSelectionOptionMessages, GroupedSelectionPreset, KeyboardShortcutProps, LineErrorListMessages, LineErrorListProps, LineValidationError, LineValidationRule, RequiredMarkProps, SkeletonBlock, SkeletonBlocksProps, SkeletonRowsProps, ValidateLinesOptions, UseValidatedSubmitOptions, UseValidatedSubmitResult, ValidationErrors } from '../index';
+import type { ButtonProps, CreateDecisionUndoToastActionOptions, DecisionImpactConfirmDialogProps, DecisionReasonFieldProps, DecisionRuleKind, DecisionUndoToastAction, FormFieldProps, FormLayoutProps, FormSurfaceGuardProps, FormSurfaceOptions, GroupedSelectionGroup, GroupedSelectionItem, GroupedSelectionListProps, GroupedSelectionMessages, GroupedSelectionOptionMessages, GroupedSelectionPreset, KeyboardShortcutProps, LineErrorListMessages, LineErrorListProps, LineValidationError, LineValidationRule, RequiredMarkProps, ShortHashProps, SkeletonBlock, SkeletonBlocksProps, SkeletonRowsProps, StepperProps, UseValidatedSubmitOptions, UseValidatedSubmitResult, ValidateLinesOptions, ValidationErrors } from '../index';
 
 // Types are erased at runtime, so `Object.keys(ui)` cannot see them: this alias fails `tsc` if one stops being exported.
-export type PublicTypes = [ButtonProps, CreateDecisionUndoToastActionOptions, DecisionImpactConfirmDialogProps, DecisionReasonFieldProps, DecisionRuleKind, DecisionUndoToastAction, FormFieldProps, FormLayoutProps, FormSurfaceGuardProps, FormSurfaceOptions<{ field: string }>, GroupedSelectionGroup, GroupedSelectionItem, GroupedSelectionListProps, GroupedSelectionMessages, GroupedSelectionOptionMessages, GroupedSelectionPreset, KeyboardShortcutProps, LineErrorListMessages, LineErrorListProps, LineValidationError, LineValidationRule, RequiredMarkProps, SkeletonBlock, SkeletonBlocksProps, SkeletonRowsProps, ValidateLinesOptions, UseValidatedSubmitOptions<{ field: string }>, UseValidatedSubmitResult<{ field: string }>, ValidationErrors<{ field: string }>];
+export type PublicTypes = [ButtonProps, CreateDecisionUndoToastActionOptions, DecisionImpactConfirmDialogProps, DecisionReasonFieldProps, DecisionRuleKind, DecisionUndoToastAction, FormFieldProps, FormLayoutProps, FormSurfaceGuardProps, FormSurfaceOptions<{ field: string }>, GroupedSelectionGroup, GroupedSelectionItem, GroupedSelectionListProps, GroupedSelectionMessages, GroupedSelectionOptionMessages, GroupedSelectionPreset, KeyboardShortcutProps, LineErrorListMessages, LineErrorListProps, LineValidationError, LineValidationRule, RequiredMarkProps, ShortHashProps, SkeletonBlock, SkeletonBlocksProps, SkeletonRowsProps, StepperProps, UseValidatedSubmitOptions<{ field: string }>, UseValidatedSubmitResult<{ field: string }>, ValidateLinesOptions, ValidationErrors<{ field: string }>];
 
 // An accidental drop or addition changes the platform's public primitive API (06 §13); change this list on purpose.
 const PUBLIC_EXPORTS = [
@@ -25,7 +25,8 @@ const PUBLIC_EXPORTS = [
   'RequiredMark',
   'Select', 'SelectContent', 'SelectGroup', 'SelectItem', 'SelectLabel', 'SelectScrollDownButton', 'SelectScrollUpButton', 'SelectSeparator', 'SelectTrigger', 'SelectValue',
   'Skeleton',
-  'StatusBadge',
+  'ShortHash',
+  'StatusBadge', 'Stepper',
   'Table', 'TableCaption', 'TableHeader', 'TableBody', 'TableRow', 'TableHead', 'TableCell',
   'Tabs', 'TabsContent', 'TabsList', 'TabsTrigger',
   'FocusTooltip',

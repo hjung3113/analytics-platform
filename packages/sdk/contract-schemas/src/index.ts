@@ -24,6 +24,7 @@ export { MENU_DECLARATION_SNAPSHOT_SCHEMA_VERSION, menuDeclarationSnapshotSchema
 export { columnFilterSchema, columnFilterSpecSchema } from './column-filter.ts';
 export {
   createNoticeInputSchema,
+  restoreNoticeInputSchema,
   deleteNoticeInputSchema,
   groupMemberSchema,
   jsonValueSchema,
@@ -260,6 +261,7 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   updateNoticeInput: ports.updateNoticeInputSchema,
   saveNoticeInput: ports.saveNoticeInputSchema,
   deleteNoticeInput: ports.deleteNoticeInputSchema,
+  restoreNoticeInput: ports.restoreNoticeInputSchema,
   uploadedFile: ports.uploadedFileSchema,
   attachmentPreviewRequest: attachmentPreviewRequestSchema,
   attachmentPreview: attachmentPreviewSchema,

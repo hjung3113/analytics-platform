@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, Check, ChevronDown, Clock3, Minus, UserRound, X } from 'lucide-react';
-import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
+import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Stepper, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { GATE_TEXT, REASON_TEXT, STAGES, STAGE_TEXT, STATE_TEXT, type ReadState, type WriteResult } from './contracts';
 import { sharedText, writeErrorText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
@@ -16,7 +16,21 @@ export function StateBadge({ value }: { value: string | null | undefined }) {
 }
 export function GateBadge({ decision }: { decision?: string | null | undefined }) { const { tx } = useHostText(); return <StatusBadge tone="neutral" variant="outline"><UserRound className="size-3" aria-hidden />{tx(GATE_TEXT[decision ?? 'none'] ?? GATE_TEXT.none ?? { ko: '미결정', en: 'Undecided' })}</StatusBadge>; }
 export function StageBadge({ stage }: { stage: string }) { const { tx } = useHostText(); const index = STAGES.indexOf(stage as typeof STAGES[number]); const label = STAGE_TEXT[stage]; return stage === 'cancelled' ? <StatusBadge tone="neutral"><X className="size-3" aria-hidden />{label ? tx(label) : stage}</StatusBadge> : <span className="text-sm">{label ? tx(label) : undefined} <span className="text-xs text-text-muted">· {index + 1}/5</span></span>; }
-export function StageStepper({ stage }: { stage: string }) { const { tx } = useHostText(); return <ol aria-label={tx(sharedText.stage)} className="flex flex-wrap items-center gap-3 py-1">{STAGES.map((s, i) => <li key={s} aria-current={stage === s ? 'step' : undefined} className="flex flex-1 items-center gap-2 text-xs"><span className={stage === s ? 'flex size-6 shrink-0 items-center justify-center rounded-full border border-accent-primary text-accent-primary' : 'flex size-6 shrink-0 items-center justify-center rounded-full border border-border-subtle text-text-muted'}>{STAGES.indexOf(stage as typeof STAGES[number]) > i ? <><Check className="size-3" aria-hidden /><span className="sr-only">{tx(sharedText.stageDone)}</span></> : i + 1}</span><span className={stage === s ? 'font-semibold text-accent-primary' : 'text-text-secondary'}>{STAGE_TEXT[s] ? tx(STAGE_TEXT[s]) : s}</span>{i < 4 ? <span className="h-px flex-1 bg-border-subtle" /> : null}</li>)}</ol>; }
+export function StageStepper({ stage }: { stage: string }) {
+  const { tx } = useHostText();
+  const currentIndex = STAGES.findIndex(id => id === stage);
+  const steps = STAGES.map(id => {
+    const label = STAGE_TEXT[id];
+    return { id, label: label ? tx(label) : id };
+  });
+  return <Stepper
+    aria-label={tx(sharedText.stage)}
+    completedLabel={tx(sharedText.stageDone)}
+    steps={steps}
+    current={stage}
+    completed={STAGES.filter((_, index) => index < currentIndex)}
+  />;
+}
 export function ReadView<T>({ query, empty, children }: { query: ReadState<T>; empty?: string; children(data: T): ReactNode }) {
   const { tx } = useHostText();
   if (query.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{tx(sharedText.loading)}</p>;

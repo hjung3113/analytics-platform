@@ -245,6 +245,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'platform_notice_created',
   'platform_notice_updated',
   'platform_notice_deleted',
+  'platform_notice_restored',
   'api_token.issue',
   'api_token.revoke',
   'api_token.auth_failed',

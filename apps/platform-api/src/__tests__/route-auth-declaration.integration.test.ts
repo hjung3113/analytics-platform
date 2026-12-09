@@ -51,6 +51,7 @@ const MOVED_ROUTES: Array<[method: 'GET' | 'POST', url: string]> = [
   ['POST', '/api/v1/platform/annotations'],
   ['POST', '/api/v1/platform/annotations/delete'],
   ['GET', '/api/v1/platform/notices'],
+  ['POST', '/api/v1/platform/notices/restore'],
   ['POST', '/api/v1/platform/saved-views/commands'],
   ['POST', '/api/v1/platform/people/lookup'],
   ['GET', '/api/v1/log-knowledge/imports/00000000-0000-4000-8000-000000000001/report.csv'],

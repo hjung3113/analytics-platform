@@ -7,16 +7,23 @@ import type { HostText } from '../../lib/host/host-text';
 
 const CONTROL_OR_LINE_BREAK = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
-/** The server counts the trimmed reason in Unicode code points (`vfHumanReason`), not UTF-16 units as HTML `maxLength` would. */
-export function vfReasonTooLong(value: string): boolean {
-  return [...value.trim()].length > VF_REASON_MAX_LENGTH;
+/**
+ * The unit the server counts the trimmed reason in, which HTML `maxLength` cannot express. A decision reason (`itemDecide`,
+ * `vfDecisionReason`) is bound for a VF apply claim, so it counts UTF-16 code units like VF's parser. The follow-up cancel
+ * reason (`vfHumanReason`) never enters a claim and counts Unicode code points.
+ */
+export type VfReasonUnit = 'utf16' | 'codePoint';
+
+export function vfReasonTooLong(value: string, unit: VfReasonUnit): boolean {
+  const trimmed = value.trim();
+  return (unit === 'utf16' ? trimmed.length : [...trimmed].length) > VF_REASON_MAX_LENGTH;
 }
 
-/** Shared client-side validation for one-line VF reasons (`itemDecide` and `vfFollowupCancel`). */
-export function vfReasonValidationError(value: string, lang: keyof HostText, requiredMessage: HostText): string | undefined {
+/** Shared client-side validation for one-line VF reasons (`itemDecide` counts `utf16`, `vfFollowupCancel` `codePoint`). */
+export function vfReasonValidationError(value: string, lang: keyof HostText, requiredMessage: HostText, unit: VfReasonUnit): string | undefined {
   if (requiredDecisionReasonError(value)) return requiredMessage[lang];
   if (CONTROL_OR_LINE_BREAK.test(value)) return vfText.reasonMalformed[lang];
-  if (vfReasonTooLong(value)) return vfText.reasonTooLong(VF_REASON_MAX_LENGTH)[lang];
+  if (vfReasonTooLong(value, unit)) return vfText.reasonTooLong(VF_REASON_MAX_LENGTH)[lang];
   return undefined;
 }
 

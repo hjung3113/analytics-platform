@@ -6,6 +6,12 @@ import { CONSOLE_ACCESS, assessmentProblem, describeAction, describeResponse, mi
 /** Each preference check reads back what it wrote, so every one declares the three preference methods. */
 const PREFERENCES: readonly PortMethod[] = ['readPreferences', 'patchPreferences', 'importPreferences'];
 const NOTICES: readonly PortMethod[] = ['listNotices', 'saveNotice', 'deleteNotice'];
+/**
+ * `restoreNotice` is an optional capability (#3764). An adapter that resolves its members from the active actor cannot
+ * be probed at plan time, so each restore check looks for the member where it runs, inside the actor: absent is a skip
+ * that says so, never a failure.
+ */
+const NO_RESTORE = { skipped: 'the adapter provides no restoreNotice inside the actor context (an optional capability): nothing to judge' };
 const UPLOAD: readonly PortMethod[] = ['uploadFile'];
 const MEMBER_KEYS = ['affiliation', 'displayName', 'userId'];
 /** A key in the preference grammar that no earlier run wrote (columns:<preferenceKey>, ADR-0098). */
@@ -215,6 +221,85 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
     },
   });
   checks.push({
+    id: 'port · restoreNotice undoes a delete under the version; the notice is listed again',
+    uses: ['listNotices', 'saveNotice', 'deleteNotice', 'restoreNotice'],
+    mode: 'console',
+    run: async () => {
+      // The known fixture when it is live, at the version its last successful write left; null while the notice is not known to be live.
+      // Every write to it, a wrongly accepted stale one included, is tracked before its outcome is judged, so the
+      // `finally` below deletes at the version the fixture holds now.
+      const fixture: { live: { id: string; version: string } | null } = { live: null };
+      const judge = async (): Promise<string | null> => {
+        /** Any successful write to the fixture advances it: the `finally` below must delete at the version it holds now. */
+        const written = (answer: { outcome: string; version: string | null }) => {
+          if (answer.outcome === 'ok' && typeof answer.version === 'string') fixture.live = { id: notice.id, version: answer.version };
+        };
+        const created = await adapter.saveNotice({ ...draft(), idempotencyKey: crypto.randomUUID() });
+        const stored = created.data;
+        if (created.outcome === 'ok' && typeof stored?.id === 'string' && stored.id !== '' && typeof stored.version === 'string') {
+          fixture.live = { id: stored.id, version: stored.version };
+        }
+        const createdBad = noticeProblem(created, 'saveNotice (create)');
+        if (createdBad) return createdBad;
+        const notice = created.data!;
+        const gone = await adapter.deleteNotice({ id: notice.id, expectedVersion: notice.version, idempotencyKey: crypto.randomUUID() });
+        if (gone.outcome !== 'ok' || gone.data?.id !== notice.id) return `deleteNotice: expected ok with the notice id, got ${describeAction(gone)}`;
+        fixture.live = null;
+        if (gone.version === null || gone.version === notice.version) return 'deleteNotice: the ok answer carries a version the delete advanced';
+        const listed = await adapter.listNotices();
+        const listMissing = missingEnvelopeKey(listed, 'assessments') ?? missingEnvelopeKey(listed, 'trust');
+        if (listMissing) return `listNotices after the delete: ${listMissing}`;
+        // Only a successful `ok` / `empty` list proves the notice is absent; a failed read proves nothing.
+        if (listed.outcome !== 'ok' && listed.outcome !== 'empty') return `listNotices after the delete: expected ok or empty, got ${describeResponse(listed)}`;
+        if (listed.data?.items.some(item => item.id === notice.id)) return 'a deleted notice is still listed';
+        const restored = await adapter.restoreNotice!({ id: notice.id, expectedVersion: gone.version, idempotencyKey: crypto.randomUUID() });
+        // Captured before anything else is judged: from here the notice is live, and the `finally` below deletes it
+        // whatever the following reads answer or throw.
+        written(restored);
+        // The success data is the id and nothing else: the receipt rule keeps the notice body out of a restore answer.
+        if (restored.outcome !== 'ok' || restored.data?.id !== notice.id || restored.version === null) return `restoreNotice: expected ok with the notice id, got ${describeAction(restored)}`;
+        if (Object.keys(restored.data).length !== 1) return `restoreNotice: expected ok with the notice id only (data is { id }, no notice body), got ${describeAction(restored)}`;
+        // Three distinct versions: once restored, the version the notice had before the delete names no state it is in, so
+        // a write held from before the delete must conflict and never land.
+        if (new Set([notice.version, gone.version, restored.version]).size !== 3) return 'the versions before the delete, after it and after the restore are not three distinct versions — a pre-delete version would be valid again';
+        const again = await adapter.listNotices();
+        if (again.outcome !== 'ok' || !again.data?.items.some(item => item.id === notice.id)) return 'listNotices does not return the restored notice';
+        if (again.data.items.filter(item => item.id === notice.id && item.version === restored.version).length !== 1) return 'the listed restored notice carries the version restore answered';
+        const stale = await adapter.saveNotice({ ...draft(), id: notice.id, expectedVersion: notice.version, idempotencyKey: crypto.randomUUID() });
+        // A defective host may have accepted it: the fixture then holds the version that write answered. Tracked
+        // before the outcome is judged; the failure below is kept over the cleanup's.
+        written(stale);
+        if (stale.outcome !== 'conflict') return `an update under the pre-delete version after the restore: expected conflict, got ${describeAction(stale)}`;
+        if (stale.version !== restored.version) return 'a conflict answers the current version';
+        const resting = await adapter.restoreNotice!({ id: notice.id, expectedVersion: restored.version, idempotencyKey: crypto.randomUUID() });
+        written(resting);
+        if (resting.outcome !== 'not_found') return `restoring a notice that is not deleted: expected not_found, got ${describeAction(resting)}`;
+        return null;
+      };
+      if (typeof adapter.restoreNotice !== 'function') return NO_RESTORE;
+      let problem: string | null = null;
+      try {
+        problem = await judge();
+      } finally {
+        // Same test ownership as the replay check below: the fixture does not outlive the check, passed, failed or
+        // thrown, so a run against a persistent test server leaves no live global notice behind. A cleanup that fails
+        // is reported only when the judge found nothing, and a thrown judge keeps its own error.
+        const live = fixture.live;
+        if (live !== null) {
+          let cleanupProblem: string | null = null;
+          try {
+            const cleanup = await adapter.deleteNotice({ id: live.id, expectedVersion: live.version, idempotencyKey: crypto.randomUUID() });
+            if (cleanup.outcome !== 'ok') cleanupProblem = `the notice fixture could not be deleted: ${describeAction(cleanup)}`;
+          } catch (error) {
+            cleanupProblem = `the notice fixture could not be deleted: ${String(error)}`;
+          }
+          if (problem === null) problem = cleanupProblem;
+        }
+      }
+      return problem;
+    },
+  });
+  checks.push({
     id: 'port · saveNotice with the same idempotency key replays without a second write',
     uses: NOTICES,
     mode: 'console',
@@ -248,12 +333,14 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
   for (const [method, send] of [
     ['saveNotice', () => adapter.saveNotice({ ...draft(), idempotencyKey: crypto.randomUUID() })],
     ['deleteNotice', () => adapter.deleteNotice({ id: 'conformance-none', expectedVersion: 'v1', idempotencyKey: crypto.randomUUID() })],
+    ['restoreNotice', () => adapter.restoreNotice!({ id: 'conformance-none', expectedVersion: 'v1', idempotencyKey: crypto.randomUUID() })],
   ] as const) {
     checks.push({
       id: `port · ${method} without console:access → forbidden`,
       uses: [method],
       mode: 'permission',
       run: () => harness.withoutPermission(CONSOLE_ACCESS, async () => {
+        if (method === 'restoreNotice' && typeof adapter.restoreNotice !== 'function') return NO_RESTORE;
         const r = await send();
         return r.outcome === 'forbidden' ? null : `${method} requires ${CONSOLE_ACCESS}: expected forbidden, got ${describeAction(r)}`;
       }),

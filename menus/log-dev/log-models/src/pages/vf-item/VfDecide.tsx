@@ -68,7 +68,7 @@ export function VfDecide({ item, canDecide, draft, pending, writeResult, unconfi
   const input: VfDraft = draft ?? { choice: '', reason: '', baseVersion: version, baseBinding: item.binding ?? null };
   const showForm = itemDecidable && !conflict && (!!draft || !item.currentDecision);
   const choiceError = checked && !input.choice;
-  const reasonError = vfReasonValidationError(input.reason, lang, vfText.reasonRequired);
+  const reasonError = vfReasonValidationError(input.reason, lang, vfText.reasonRequired, 'utf16');
   // An unconfirmed write is shown (with its retry) by the status above the detail, not here.
   const nonConflictError = writeResult && writeResult.outcome !== 'ok' && writeResult.outcome !== 'unknown' && !vfConflictCode(writeResult) ? writeResult : null;
   const roundClosedError = nonConflictError?.outcome === 'invalid' && nonConflictError.fieldErrors[0]?.code === 'round_closed';
@@ -137,7 +137,7 @@ export function VfDecide({ item, canDecide, draft, pending, writeResult, unconfi
         {choiceError ? <p id={`${formId}-choice-error`} role="alert" className="text-xs text-text-danger-label">{tx(vfText.selectDecision)}</p> : null}
       </fieldset>
       <DecisionReasonField kind="judgment" id={`${formId}-reason`} value={input.reason} disabled={locked}
-        onChange={reason => updateDraft({ reason })} error={checked || vfReasonTooLong(input.reason) ? reasonError : undefined} messages={{ reasonLabel: tx(vfText.reasonOneLine), requiredMark: tx(sharedText.requiredMark) }} />
+        onChange={reason => updateDraft({ reason })} error={checked || vfReasonTooLong(input.reason, 'utf16') ? reasonError : undefined} messages={{ reasonLabel: tx(vfText.reasonOneLine), requiredMark: tx(sharedText.requiredMark) }} />
       {failure}
       <Button type="submit" size="toolbar" variant="primary" className="w-full" disabled={locked}>{pending ? tx(vfText.saving) : tx(vfText.save)}</Button>
     </form> : null}

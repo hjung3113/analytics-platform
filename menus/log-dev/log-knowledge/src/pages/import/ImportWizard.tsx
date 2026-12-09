@@ -1,11 +1,11 @@
 import { commonMessages, importMessages } from '../../messages';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Check, Info, X } from 'lucide-react';
+import { Info, X } from 'lucide-react';
 import { type ActionResult, type ActionSpec, type ApiResponse, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  Button, Callout, FieldLabel, ProgressMeter, StatusBadge, Textarea, cn, copyText,
+  Button, Callout, FieldLabel, ProgressMeter, StatusBadge, Stepper, Textarea, copyText,
   Table, TableCaption, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from '@ap/ui';
 import {
@@ -33,20 +33,18 @@ function Notice({ tone, title, children, action }: { tone: 'amber' | 'red' | 'bl
   return <Callout tone={tone} icon={tone === 'blue' ? <Info className="size-4" aria-hidden /> : undefined} title={title} action={action}>{children}</Callout>;
 }
 
-function StepBar({ step, conflicts }: { step: StepId; conflicts: number }) {
+function ImportSteps({ step, conflicts }: { step: StepId; conflicts: number }) {
   const { tx } = useI18n();
-  return <ol aria-label={tx(importMessages.steps)} className="grid grid-cols-4 gap-2">
-    {STEPS.map(id => {
-      const skipped = stepSkipped(id, conflicts), current = id === step, past = id < step && !skipped;
-      return <li key={id} aria-current={current ? 'step' : undefined}
-        className={cn('flex items-center gap-2 border-t-2 px-1 pt-2 text-sm', current ? 'border-accent-primary font-semibold text-text-primary' : past ? 'border-accent-success text-text-secondary' : 'border-border-subtle text-text-muted')}>
-        <span aria-hidden className={cn('grid size-5 shrink-0 place-items-center rounded-pill text-xs', past ? 'bg-accent-success-soft text-text-success-label' : current ? 'bg-accent-primary-soft text-text-primary' : 'bg-surface-sunken')}>
-          {past ? <Check className="size-3" /> : id}
-        </span>
-        <span>{tx(STEP_LABEL[id])}{skipped && step > 2 ? <span className="t-caption ml-1.5 text-text-muted">{tx(importMessages.notApplicable)}</span> : null}</span>
-      </li>;
-    })}
-  </ol>;
+  return <Stepper
+    aria-label={tx(importMessages.steps)}
+    completedLabel={tx(importMessages.completed)}
+    current={step}
+    completed={STEPS.filter(id => id < step && !stepSkipped(id, conflicts))}
+    steps={STEPS.map(id => ({
+      id,
+      label: <>{tx(STEP_LABEL[id])}{stepSkipped(id, conflicts) && step > 2 ? <span className="t-caption ml-1.5 text-text-muted">{tx(importMessages.notApplicable)}</span> : null}</>,
+    }))}
+  />;
 }
 
 function Counts({ items }: { items: readonly (readonly [string, number, 'success' | 'warning' | 'danger' | 'neutral' | 'info'])[] }) {
@@ -428,7 +426,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         <p className="t-caption text-text-muted">{tx(importMessages.description)}</p></div>
       <Button type="button" variant="ghost" size="sm" disabled={phase === 'running'} onClick={requestExit}><X className="size-4" aria-hidden />{tx(importMessages.backToList)}</Button>
     </div>
-    <StepBar step={step} conflicts={job ? conflicts.length : 1} />
+    <ImportSteps step={step} conflicts={job ? conflicts.length : 1} />
     <section aria-labelledby={`${uid}-heading`} className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4">
       <h3 id={`${uid}-heading`} ref={heading} tabIndex={-1} className="mb-3 text-sm font-semibold text-text-primary outline-none">{headingText}</h3>
       {error && <div className="mb-3"><Notice tone={error.busy ? 'amber' : 'red'} title={error.busy ? tx(importMessages.checkUnavailable) : tx(importMessages.couldNotContinue)}>{tx(error.text)}</Notice></div>}

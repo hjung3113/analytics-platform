@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { PREFERENCE_KEYS_MAX, PREFERENCE_VALUE_MAX_BYTES, UPLOAD_FILE_MAX_BYTES } from '@ap/contracts';
-import { deleteNotice, importPreferences, listNotices, lookupPeople, patchPreferences, readPreferences, resetNotices, resetPreferences, resetUploads, saveNotice, storedUploads, uploadFile } from '../services';
+import { deleteNotice, importPreferences, listNotices, lookupPeople, patchPreferences, readPreferences, resetNotices, resetPreferences, resetUploads, restoreNotice, saveNotice, storedNotices, storedUploads, uploadFile } from '../services';
 import { getRole, setRole, setScenario } from '../../server';
 import { createMockAdapter } from '../../adapter';
 import type { RoleId } from '../../world';
@@ -257,6 +257,47 @@ describe('notices', () => {
     expect(await deleteNotice({ id: 'N-mock-1', expectedVersion: 'v1', idempotencyKey: 'abcdefab-1234-4234-8234-00000000000b' }, undefined, as('admin'))).toMatchObject({ outcome: 'ok', replayed: true });
     expect((await deleteNotice({ id: 'N-mock-1', expectedVersion: 'v1', idempotencyKey: 'abcdefab-1234-4234-8234-00000000000c' }, undefined, as('admin'))).outcome).toBe('not_found');
     expect((await deleteNotice({ id: 'N-mock-2', expectedVersion: 'v1', idempotencyKey: 'abcdefab-1234-4234-8234-00000000000d', author: 'x' } as never, undefined, as('admin'))).outcome).toBe('invalid');
+  });
+
+  it('delete keeps the row soft-deleted and hidden; restore brings it back under the version the delete answered', async () => {
+    const ids = async () => (await listNotices(undefined, as('admin'))).data?.items.map(n => n.id);
+    const key = (n: number) => `abcdefab-1234-4234-8234-${String(n).padStart(12, '0')}`;
+    const before = await ids();
+    const deleted = await deleteNotice({ id: 'N-mock-2', expectedVersion: 'v1', idempotencyKey: key(20) }, undefined, as('admin'));
+    expect(deleted).toMatchObject({ outcome: 'ok', data: { id: 'N-mock-2' }, version: 'v2' });
+    expect(await ids()).toEqual(before?.filter(id => id !== 'N-mock-2'));
+    expect(storedNotices().some(row => row.id === 'N-mock-2')).toBe(true);
+    expect((await saveNotice({ ...draft, id: 'N-mock-2', expectedVersion: 'v2', idempotencyKey: key(21) }, undefined, as('admin'))).outcome).toBe('not_found');
+    expect((await deleteNotice({ id: 'N-mock-2', expectedVersion: 'v2', idempotencyKey: key(22) }, undefined, as('admin'))).outcome).toBe('not_found');
+    expect((await restoreNotice({ id: 'N-mock-2', expectedVersion: 'v1', idempotencyKey: key(23) }, undefined, as('admin'))).outcome).toBe('conflict');
+    expect((await restoreNotice({ id: 'N-mock-1', expectedVersion: 'v1', idempotencyKey: key(24) }, undefined, as('admin'))).outcome).toBe('not_found');
+    expect((await restoreNotice({ id: 'N-mock-2', expectedVersion: 'v2', idempotencyKey: key(25) }, undefined, as('viewer'))).outcome).toBe('forbidden');
+    const input = { id: 'N-mock-2', expectedVersion: 'v2', idempotencyKey: key(26) };
+    const restored = await restoreNotice(input, undefined, as('admin'));
+    expect(restored).toMatchObject({ outcome: 'ok', version: 'v3' });
+    // A restore answers ids and revision only, like delete: its receipt must not hold the notice body (#3764 C8).
+    expect(restored.data).toEqual({ id: 'N-mock-2' });
+    expect(await restoreNotice(input, undefined, as('admin'))).toMatchObject({ outcome: 'ok', replayed: true, data: restored.data });
+    expect(await ids()).toEqual(before);
+    expect((await restoreNotice({ ...input, idempotencyKey: key(27) }, undefined, as('admin'))).outcome).toBe('not_found');
+  });
+
+  it('a receipt names its operation: delete and restore with one key and an identical body are a reuse, not a replay', async () => {
+    const key = (n: number) => `abcdefab-1234-4234-8234-${String(n).padStart(12, '0')}`;
+    const deleted = await deleteNotice({ id: 'N-mock-1', expectedVersion: 'v1', idempotencyKey: key(30) }, undefined, as('admin'));
+    expect(deleted).toMatchObject({ outcome: 'ok', replayed: false, data: { id: 'N-mock-1' } });
+    // The same request as the other operation: the stored delete answer is not restore's to replay.
+    expect(await restoreNotice({ id: 'N-mock-1', expectedVersion: 'v1', idempotencyKey: key(30) }, undefined, as('admin'))).toMatchObject({
+      outcome: 'invalid',
+      fieldErrors: [{ path: ['idempotencyKey'], code: 'reused' }],
+    });
+    const restored = await restoreNotice({ id: 'N-mock-1', expectedVersion: 'v2', idempotencyKey: key(31) }, undefined, as('admin'));
+    expect(restored).toMatchObject({ outcome: 'ok', replayed: false, version: 'v3' });
+    expect(await deleteNotice({ id: 'N-mock-1', expectedVersion: 'v2', idempotencyKey: key(31) }, undefined, as('admin'))).toMatchObject({
+      outcome: 'invalid',
+      fieldErrors: [{ path: ['idempotencyKey'], code: 'reused' }],
+    });
+    expect(storedNotices().find(row => row.id === 'N-mock-1')?.deletedAt).toBeUndefined();
   });
 });
 

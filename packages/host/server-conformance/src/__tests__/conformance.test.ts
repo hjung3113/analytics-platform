@@ -118,7 +118,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
   const prefsAnswer = (store: { values: Record<string, JsonValue>; importedAt: string | null }): ApiResponse<PreferencesSnapshot> =>
     ({ ...envelope, outcome: 'ok', data: { values: { ...store.values }, importedAt: store.importedAt } });
   const PREF_KEY = /^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$/;
-  type StoredNotice = Notice & { n: number };
+  type StoredNotice = Notice & { n: number; deleted?: boolean };
   const noticeRows: StoredNotice[] = [];
   let noticeSeq = 0;
   const noticeReplays = new Map<string, ActionResponse<Notice>>();
@@ -624,7 +624,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
         return [breaks.has('people-console-data') ? ({ ...person, role: 'admin' } as GroupMember) : person];
       });
     },
-    listNotices: async () => ({ ...envelope, outcome: 'ok', data: { items: noticeRows.map(toNotice) } }),
+    listNotices: async () => ({ ...envelope, outcome: 'ok', data: { items: noticeRows.filter(r => !r.deleted).map(toNotice) } }),
     saveNotice: async input => {
       if (!noticeWriter()) return noticeAnswer('forbidden');
       const body = input as Record<string, unknown>;
@@ -653,11 +653,24 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
     },
     deleteNotice: async input => {
       if (!noticeWriter()) return noticeAnswer('forbidden');
-      const index = noticeRows.findIndex(r => r.id === input.id);
+      const index = noticeRows.findIndex(r => r.id === input.id && !r.deleted);
       if (index < 0) return noticeAnswer('not_found');
       if (noticeRows[index]!.version !== input.expectedVersion) return noticeAnswer('conflict', { version: noticeRows[index]!.version });
-      noticeRows.splice(index, 1);
-      return noticeAnswer('ok', { data: { id: input.id }, version: input.expectedVersion });
+      noticeRows[index]!.deleted = true;
+      noticeRows[index]!.n += 1;
+      noticeRows[index]!.version = `v${noticeRows[index]!.n}`;
+      return noticeAnswer('ok', { data: { id: input.id }, version: noticeRows[index]!.version });
+    },
+    restoreNotice: async input => {
+      if (!noticeWriter()) return noticeAnswer('forbidden');
+      const row = noticeRows.find(r => r.id === input.id);
+      if (!row || !row.deleted) return noticeAnswer('not_found');
+      if (row.version !== input.expectedVersion) return noticeAnswer('conflict', { version: row.version });
+      row.deleted = false;
+      row.n += 1;
+      row.version = `v${row.n}`;
+      // The receipt rule (#3764): a restore answers the id and the version, never the notice body.
+      return noticeAnswer('ok', { data: { id: input.id }, version: row.version });
     },
     uploadFile: async input => {
       const type = input.file.type;
@@ -1243,10 +1256,12 @@ describe('server conformance kit (#145)', () => {
       'port · saveNotice rejects an impossible date',
       'port · saveNotice replays a UUID key regardless of letter case',
       'port · notices: create, update under the version, stale update conflicts, delete, delete again not_found',
+      'port · restoreNotice undoes a delete under the version; the notice is listed again',
       'port · saveNotice with the same idempotency key replays without a second write',
       'port · saveNotice rejects a supplied author, id on create and unknown keys',
       'port · saveNotice without console:access → forbidden',
       'port · deleteNotice without console:access → forbidden',
+      'port · restoreNotice without console:access → forbidden',
       'port · uploadFile stores one file and answers its id with the size and type recorded',
       'port · uploadFile with the same idempotency key replays without a second object; the same key with another file conflicts',
       'port · uploadFile refuses a file over the size limit as invalid, and stores nothing',
@@ -2169,7 +2184,7 @@ describe('declared gaps: implemented ports, site grants, siteless destinations (
 
   it('shows the new ports as visibly skipped when a server has not implemented them yet', async () => {
     const h = fresh();
-    const NEW = ['readPreferences', 'patchPreferences', 'importPreferences', 'lookupPeople', 'listNotices', 'saveNotice', 'deleteNotice', 'uploadFile'];
+    const NEW = ['readPreferences', 'patchPreferences', 'importPreferences', 'lookupPeople', 'listNotices', 'saveNotice', 'deleteNotice', 'restoreNotice', 'uploadFile'];
     const implemented = ALL_METHODS.filter(m => !NEW.includes(m));
     const boom = async () => { throw new Error('not implemented'); };
     const adapter = { ...h.adapter, ...Object.fromEntries(NEW.map(m => [m, boom])) } as PlatformAdapter;
@@ -2180,6 +2195,298 @@ describe('declared gaps: implemented ports, site grants, siteless destinations (
     expect(skipped).toContain('port · lookupPeople answers exact ids with GroupMember fields only; unknown ids are absent — not implemented: lookupPeople');
     expect(skipped).toContain('port · saveNotice without console:access → forbidden — not implemented: saveNotice');
     expect(results.find(r => r.id === 'port · defaultRangeTo() is a naive wall-clock')?.status).toBe('passed');
+  });
+
+  it('restoreNotice is an optional capability: a host that omits the member skips its checks and nothing fails', async () => {
+    const h = fresh();
+    const { restoreNotice: _omitted, ...adapter } = h.adapter;
+    const results = await runServerConformance({ ...h, adapter });
+    expect(results.filter(r => r.status === 'failed')).toEqual([]);
+    const skipped = results.filter(r => r.status === 'skipped').map(r => r.id);
+    for (const id of [
+      'port · restoreNotice undoes a delete under the version; the notice is listed again — not implemented: restoreNotice',
+      'port · restoreNotice without console:access → forbidden — not implemented: restoreNotice',
+    ]) expect(skipped).toContain(id);
+    expect(skipped.filter(id => id.includes('restoreNotice'))).toHaveLength(2);
+    expect(results.find(r => r.id.startsWith('port · notices: create, update under the version'))?.status).toBe('passed');
+  });
+  it.each([
+    ['a failed post-delete list keeps the notice', 'listNotices'],
+    ['a version that never advances', 'versions'],
+    ['a delete that does not answer ok', 'deleteNotOk'],
+    ['a restore that answers the pre-delete version', 'preDeleteVersion'],
+    ['a stale pre-delete write that is accepted', 'staleAccepted'],
+  ] as const)('the restore check fails on %s', async (_label, breaks) => {
+    const h = fresh();
+    // Each break is tied to one notice id, not to call order: other checks run alongside. `listNotices` fails between
+    // this notice's delete and its restore, then reads on; `restoreNotice` restores for real but reports the delete's
+    // version, or the pre-delete one (`preDeleteVersion` also lists that version, as a host that stores v1 again would);
+    // the delete answers not_found yet keeps its version; `saveNotice` accepts an update under the pre-delete version
+    // once the notice is restored.
+    let brokenId: string | null = null;
+    let restoredId: string | null = null;
+    let deletedVersion: string | null = null;
+    let liveVersion: string | null = null;
+    let reportedVersion: string | null = null;
+    const base = h.adapter;
+    const listNotices = base.listNotices;
+    const adapter: PlatformAdapter = {
+      ...base,
+      listNotices: async signal => {
+        const fail = { outcome: 'forbidden', data: null, message: 'broken', trust: null, assessments: [] } as never;
+        if (brokenId !== null) return fail;
+        const r = await listNotices(signal);
+        // A host that stores the pre-delete version again lists that version for the restored notice.
+        const reported = reportedVersion;
+        if (reported === null || r.outcome !== 'ok' || r.data === null) return r;
+        const listed: typeof r = { ...r, data: { items: r.data.items.map(item => item.id === restoredId ? { ...item, version: reported } : item) } };
+        return listed;
+      },
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (breaks === 'listNotices' && r.outcome === 'ok') brokenId = input.id;
+        const firstOkDelete = r.outcome === 'ok' && deletedVersion === null;
+        if (r.outcome === 'ok') deletedVersion = r.version;
+        return breaks === 'deleteNotOk' && firstOkDelete ? { ...r, outcome: 'not_found' } : r;
+      },
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        brokenId = null;
+        if (r.outcome !== 'ok') return r;
+        restoredId = input.id;
+        liveVersion = r.version;
+        if (breaks === 'versions') return { ...r, version: input.expectedVersion, data: { id: input.id } };
+        // The pre-delete version is the one before the delete's: the stub stamps `v<n>`.
+        if (breaks === 'preDeleteVersion' && deletedVersion !== null) {
+          reportedVersion = `v${Number(deletedVersion.slice(1)) - 1}`;
+          return { ...r, version: reportedVersion, data: { id: input.id } };
+        }
+        return r;
+      },
+      saveNotice: async (input, signal) => {
+        // Any update of the restored notice under a version that is not the live one: the stale pre-delete one.
+        if (breaks === 'staleAccepted' && liveVersion !== null && 'expectedVersion' in input && input.id === restoredId && input.expectedVersion !== liveVersion) {
+          return { outcome: 'ok', data: { id: input.id, version: liveVersion, title: { ko: '수정', en: 'Edited' }, content: input.content, scopeId: input.scopeId, until: input.until }, version: liveVersion, fieldErrors: [], replayed: false, correlationId: 'stale' };
+        }
+        return base.saveNotice(input, signal);
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    expect(results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'))?.status).toBe('failed');
+  });
+
+  it('the restore check deletes its fixture at the restored version, so no global notice outlives the run', async () => {
+    const h = fresh();
+    const base = h.adapter;
+    const restored: string[] = [];
+    const deleted: string[] = [];
+    const adapter: PlatformAdapter = {
+      ...base,
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (r.outcome === 'ok') deleted.push(`${input.id}@${input.expectedVersion}`);
+        return r;
+      },
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        if (r.outcome === 'ok') restored.push(`${input.id}@${r.version}`);
+        return r;
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    expect(results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'))?.status).toBe('passed');
+    expect(restored).toHaveLength(1);
+    expect(deleted).toContain(restored[0]);
+  });
+
+  it.each([
+    ['a failed list after the restore', 'fails'],
+    ['a list call that throws after the restore', 'throws'],
+  ] as const)('the restore check deletes its restored fixture when a later read %s, and keeps the original failure (C10)', async (_label, breaks) => {
+    const h = fresh();
+    const base = h.adapter;
+    let restoredId: string | null = null;
+    const deleted: string[] = [];
+    const listNotices = base.listNotices;
+    const adapter: PlatformAdapter = {
+      ...base,
+      listNotices: async signal => {
+        if (restoredId === null) return listNotices(signal);
+        if (breaks === 'throws') throw new Error('host went away');
+        return { outcome: 'failed', data: null, message: 'broken', trust: null, assessments: [] } as never;
+      },
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        if (r.outcome === 'ok') restoredId = input.id;
+        return r;
+      },
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (r.outcome === 'ok' && input.id === restoredId) deleted.push(`${input.id}@${input.expectedVersion}`);
+        return r;
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    const check = results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'));
+    expect(check?.status).toBe('failed');
+    // The failure is what the check found after the restore, not a cleanup problem.
+    if (breaks === 'fails') expect(check?.failure).toContain('listNotices does not return the restored notice');
+    else expect(check?.failure).toContain('host went away');
+    expect(deleted).toHaveLength(1);
+    const [gone] = deleted;
+    expect(gone).toMatch(/^N-\d+@v3$/);
+    // The stub no longer lists the restored notice: the fixture is gone although the check failed.
+    restoredId = null;
+    expect((await listNotices()).data?.items.some(item => gone!.startsWith(item.id))).toBe(false);
+  });
+
+  it('the restore check deletes its fixture at the version a wrongly accepted stale write left, and keeps its original failure (C10)', async () => {
+    const h = fresh();
+    const base = h.adapter;
+    const deleted: string[] = [];
+    let restoredId: string | null = null;
+    let liveVersion: string | null = null;
+    const adapter: PlatformAdapter = {
+      ...base,
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        if (r.outcome === 'ok') {
+          restoredId = input.id;
+          liveVersion = r.version;
+        }
+        return r;
+      },
+      saveNotice: async (input, signal) => {
+        // A defective host: an update under the pre-delete version lands and advances the version.
+        const stale = liveVersion !== null && 'expectedVersion' in input && input.id === restoredId && input.expectedVersion !== liveVersion;
+        return stale ? base.saveNotice({ ...input, expectedVersion: liveVersion! }, signal) : base.saveNotice(input, signal);
+      },
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (r.outcome === 'ok' && input.id === restoredId) deleted.push(`${input.id}@${input.expectedVersion}`);
+        return r;
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    const check = results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'));
+    expect(check?.status).toBe('failed');
+    // The stale write itself is the failure, not a fixture left behind by the cleanup.
+    expect(check?.failure).toContain('an update under the pre-delete version after the restore: expected conflict');
+    // v1 created, v2 deleted, v3 restored, v4 the stale write: the fixture is deleted at its true current version.
+    expect(deleted).toEqual([expect.stringMatching(/^N-\d+@v4$/)]);
+    restoredId = null;
+    liveVersion = null;
+    expect((await base.listNotices()).data?.items.some(item => deleted[0]!.startsWith(item.id))).toBe(false);
+  });
+
+  it.each([
+    ['the first delete is refused', 'deleteNotice: expected ok with the notice id', 'v1'],
+    ['the second restore succeeds', 'restoring a notice that is not deleted: expected not_found', 'v4'],
+  ] as const)('the restore check cleans up when %s and keeps the original failure (C10)', async (defect, failure, version) => {
+    const h = fresh();
+    const base = h.adapter;
+    let fixtureId: string | undefined;
+    let refused = false;
+    const deletedVersions: string[] = [];
+    const adapter: PlatformAdapter = {
+      ...base,
+      saveNotice: async (input, signal) => {
+        const answer = await base.saveNotice(input, signal);
+        if (answer.outcome === 'ok' && !('id' in input)) fixtureId = answer.data?.id;
+        return answer;
+      },
+      deleteNotice: async (input, signal) => {
+        if (defect === 'the first delete is refused' && !refused) {
+          refused = true;
+          return { outcome: 'conflict', data: null, version: input.expectedVersion, fieldErrors: [], replayed: false, correlationId: 'ref' };
+        }
+        const answer = await base.deleteNotice(input, signal);
+        if (answer.outcome === 'ok') deletedVersions.push(input.expectedVersion);
+        return answer;
+      },
+      restoreNotice: async (input, signal) => {
+        const answer = await base.restoreNotice!(input, signal);
+        if (defect !== 'the second restore succeeds' || answer.outcome !== 'not_found') return answer;
+        const live = (await base.listNotices(signal)).data?.items.find(item => item.id === input.id);
+        if (!live) throw new Error('expected a live fixture');
+        const updated = await base.saveNotice({
+          id: live.id, title: live.title, content: live.content, scopeId: live.scopeId, until: live.until,
+          expectedVersion: live.version, idempotencyKey: input.idempotencyKey,
+        }, signal);
+        return { ...updated, data: updated.data && { id: updated.data.id } };
+      },
+    };
+    const check = planServerConformance({ ...h, adapter }).find(c => c.id.startsWith('port · restoreNotice undoes a delete'))!;
+    expect(await h.asConsole!(() => check.run())).toContain(failure);
+    expect(deletedVersions).toEqual(version === 'v1' ? ['v1'] : ['v1', 'v4']);
+    expect(fixtureId).toBeDefined();
+    expect((await base.listNotices()).data?.items.some(item => item.id === fixtureId)).toBe(false);
+  });
+
+  it('the restore check rejects a restore that answers the full notice instead of the id only (C15)', async () => {
+    const h = fresh();
+    const base = h.adapter;
+    const deleted: string[] = [];
+    let restoredId: string | null = null;
+    const adapter: PlatformAdapter = {
+      ...base,
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        if (r.outcome !== 'ok') return r;
+        const id = r.data?.id ?? input.id;
+        // The answer shape before #3764: the restored notice body in `data`.
+        restoredId = input.id;
+        return {
+          ...r,
+          data: { id, title: { ko: '적합성', en: 'Conformance' }, content: { ko: '적합성', en: 'Conformance' }, scopeId: null, until: '2099-01-01T00:00:00', version: r.version! },
+        } as typeof r;
+      },
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (r.outcome === 'ok' && input.id === restoredId) deleted.push(`${input.id}@${input.expectedVersion}`);
+        return r;
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    const check = results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'));
+    expect(check?.status).toBe('failed');
+    expect(check?.failure).toContain('the notice id only');
+    // The rejected host still restored the row: the check deleted it at the version it answered.
+    expect(deleted).toEqual([expect.stringMatching(/^N-\d+@v3$/)]);
+  });
+
+
+  it('an actor-bound adapter that omits restoreNotice and declares no implemented list skips its checks instead of failing', async () => {
+    const h = fresh();
+    // The real harness pattern: one adapter object whose members resolve inside the actor the kit is acting as. A probe
+    // outside an actor throws, so plan time cannot tell the member is absent; only the actor context can.
+    const { restoreNotice: _omitted, ...bare } = h.adapter;
+    // Depth-counted like the real harness's `previous`: the kit nests actor contexts (a probe inside a batch).
+    let depth = 0;
+    const enter = async <T>(fn: () => Promise<T>) => {
+      depth += 1;
+      try { return await fn(); } finally { depth -= 1; }
+    };
+    const adapter = new Proxy({} as PlatformAdapter, {
+      get: (_target, key) => {
+        if (depth === 0) throw new Error('conformance call outside an actor');
+        const value = Reflect.get(bare, key);
+        return typeof value === 'function' ? (value as (...args: never[]) => unknown).bind(bare) : value;
+      },
+    });
+    const results = await runServerConformance({
+      ...h, adapter,
+      asGranted: fn => h.asGranted(() => enter(fn)),
+      asConsole: fn => h.asConsole(() => enter(fn)),
+      asOtherAnnotator: fn => h.asOtherAnnotator(() => enter(fn)),
+      withoutPermission: (permission, fn) => h.withoutPermission(permission, () => enter(fn)),
+    });
+    expect(results.filter(r => r.status === 'failed')).toEqual([]);
+    for (const id of [
+      'port · restoreNotice undoes a delete under the version; the notice is listed again',
+      'port · restoreNotice without console:access → forbidden',
+    ]) expect(results.find(r => r.id === id), id).toMatchObject({ status: 'skipped' });
+    expect(results.find(r => r.id.startsWith('port · notices: create, update under the version'))?.status).toBe('passed');
   });
 
   it('skips the site checks on a server with no site grants, and only those', async () => {

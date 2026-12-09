@@ -156,6 +156,11 @@ const TABLE = {
     reply: ACTION_OK,
     call: (a) => a.deleteNotice(NOTICE_DELETE),
   },
+  restoreNotice: {
+    http: { method: 'POST', path: '/api/v1/platform/notices/restore', csrf: true, body: NOTICE_DELETE },
+    reply: ACTION_OK,
+    call: (a) => a.restoreNotice?.(NOTICE_DELETE),
+  },
   uploadFile: {
     http: { method: 'POST', path: '/api/v1/platform/files', csrf: true },
     reply: { ...ACTION_OK, data: UPLOADED },
@@ -240,12 +245,15 @@ describe('method table', () => {
     const { adapter, sent } = await ready(() => json(ACTION_OK));
     await adapter.saveNotice({ ...NOTICE_CREATE, id: 'N-1', expectedVersion: 'v3' });
     await adapter.deleteNotice(NOTICE_DELETE);
-    const [save, remove] = sent() as [Call, Call];
+    await adapter.restoreNotice?.({ ...NOTICE_DELETE, idempotencyKey: 'k-3' });
+    const [save, remove, restore] = sent() as [Call, Call, Call];
     expect(save.headers['Idempotency-Key']).toBe('k-1');
     expect(save.headers['If-Match']).toBe('v3');
     expect(remove.headers['Idempotency-Key']).toBe('k-2');
     expect(remove.headers['If-Match']).toBe('v1');
-    expect(sent().map((c) => c.headers['X-CSRF-Token'])).toEqual(['t1', 't1']);
+    expect(restore.headers['Idempotency-Key']).toBe('k-3');
+    expect(restore.headers['If-Match']).toBe('v1');
+    expect(sent().map((c) => c.headers['X-CSRF-Token'])).toEqual(['t1', 't1', 't1']);
   });
 
   it('a create sends no If-Match', async () => {

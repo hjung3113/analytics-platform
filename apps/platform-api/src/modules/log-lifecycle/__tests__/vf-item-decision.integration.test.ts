@@ -32,7 +32,7 @@ const stale = 'b'.repeat(64);
 const binding = { verdictRevision: 'rev-1', snapshotDigest: digest, claimDigest: digest, membershipDigest: digest, evidenceDigest: digest, ruleDigest: digest };
 const ref = { artifactId: 'a', sha256: digest, mediaType: 'application/json', locator: 'artifact:a', contentClass: 'synthetic' } as const;
 const item = { itemId: 'item-1', itemKind: 'single', reviewKind: 'defect_candidate', checkIds: ['R1'], memberCount: 1, contentRef: ref, membersRef: ref, evidenceRefs: [ref], ...binding } as const;
-const input = (requestId: string) => ({ ...binding, requestId, itemId: item.itemId, expectedVersion: 0, choice: 'confirm', reason: '  검토 완료  ' });
+const input = (requestId: string) => ({ ...binding, requestId, itemId: item.itemId, expectedVersion: 0, choice: 'confirm', reason: '검토 완료' });
 const body = (value: Record<string, unknown>, idempotencyKey = randomUUID()) => ({ action, context: {}, input: value, idempotencyKey });
 type Person = { id: string; headers: { cookie: string; 'x-csrf-token': string } };
 
@@ -196,8 +196,8 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
     expect((await audit(requestId)).rows).toEqual([{ subject_type: 'execution_request', actor_id: reviewer.id,
       detail: { decisionId: payload.idempotencyKey, itemId: item.itemId, choice: 'confirm', verdictRevision: binding.verdictRevision, decisionVersion: 1 } }]);
     expect(await answer(payload)).toMatchObject({ outcome: 'ok', replayed: true, data: first.data });
-    const trimmed = { ...payload, input: { ...payload.input, reason: '검토 완료' } };
-    expect(await answer(trimmed)).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse', data: null, version: null, replayed: false });
+    const uppercaseId = { ...payload, input: { ...payload.input, requestId: requestId.toUpperCase() } };
+    expect(await answer(uppercaseId)).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse', data: null, version: null, replayed: false });
     await close(roundId);
     const otherKey = randomUUID();
     await sql(`insert into core.idempotency_keys (actor_id, key, request_hash, response_status, response_body, created_at)
@@ -210,11 +210,11 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
         .toEqual([{ key: otherKey }]);
     };
     await expire();
-    expect(await answer(trimmed)).toMatchObject({ outcome: 'ok', replayed: false, data: first.data });
-    expect(await answer(trimmed)).toMatchObject({ outcome: 'ok', replayed: true, data: first.data });
+    expect(await answer(uppercaseId)).toMatchObject({ outcome: 'ok', replayed: false, data: first.data });
+    expect(await answer(uppercaseId)).toMatchObject({ outcome: 'ok', replayed: true, data: first.data });
     await expire();
-    await invalid({ ...trimmed, input: { ...trimmed.input, expectedVersion: 1 } }, 'idempotencyKey', 'decision_id_reused');
-    await invalid(trimmed, 'idempotencyKey', 'decision_id_reused', second.headers);
+    await invalid({ ...uppercaseId, input: { ...uppercaseId.input, expectedVersion: 1 } }, 'idempotencyKey', 'decision_id_reused');
+    await invalid(uppercaseId, 'idempotencyKey', 'decision_id_reused', second.headers);
     expect(await counts(requestId, payload.idempotencyKey)).toEqual({ decisions: 1, pointers: 1, receipts: 0, audit: 1 });
   });
 
