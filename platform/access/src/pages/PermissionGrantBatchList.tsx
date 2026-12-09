@@ -18,24 +18,34 @@ export function PermissionGrantBatchList(parts: PermissionGrantBatchParts) {
 function GrantBatch({ copy, rows, canRun, run, onSuccess, reasonMaxLength }: PermissionGrantBatchParts) {
   const [ids, setIds] = useState<Record<string, boolean>>({});
   const anchor = useRef<string | null>(null);
+  const runSignal = useRef<AbortSignal | null>(null);
+  const [selectionLocked, setSelectionLocked] = useState(false);
   const selection = useTableSelection({
     enabled: true, selectAllResults: false, rows, getRowId, total: rows.length, resultOk: true,
   }, { ids, setIds, all: null, setAll: ignoreSelectAll });
+  function removeSelection(removed: readonly string[]) {
+    if (anchor.current !== null && removed.includes(anchor.current)) anchor.current = null;
+    selection.onRowSelectionChange(current => {
+      const next = { ...current };
+      for (const id of removed) delete next[id];
+      return next;
+    });
+  }
   const bar = <BatchActionBar rows={rows} selectedIds={selection.selectedIds}
     getRowId={getRowId} getRowLabel={getRowLabel}
     actions={[{
       id: 'revoke', label: copy.action, tone: 'danger', reason: 'required', reasonMaxLength,
-      canRun: row => canRun(row.id), run: (row, reason) => run(row.id, reason),
+      canRun: row => canRun(row.id), run: (row, reason) => run(row.id, reason, runSignal.current),
     }]}
     onClear={() => {
       anchor.current = null;
       selection.clear();
     }} onSuccess={onSuccess}
-    onRowsSucceeded={succeeded => selection.onRowSelectionChange(current => {
-      const next = { ...current };
-      for (const id of succeeded) delete next[id];
-      return next;
-    })} />;
+    onRunChange={signal => {
+      runSignal.current = signal;
+      setSelectionLocked(signal !== null);
+    }}
+    onRowsSucceeded={removeSelection} onRowsUnavailable={removeSelection} />;
   return <table className="w-full table-fixed text-left">
     <colgroup><col className="w-12" /><col /></colgroup>
     <thead className="bg-surface-band text-sm text-text-secondary">
@@ -48,14 +58,15 @@ function GrantBatch({ copy, rows, canRun, run, onSuccess, reasonMaxLength }: Per
     <tbody>
       {rows.map(row => <tr key={row.id} className="border-b border-border-subtle">
         <td className="px-3">
-          <Checkbox aria-label={copy.select(row.label)} checked={selection.rowSelection[row.id] === true}
+          <Checkbox aria-label={copy.select(row.label)} checked={selection.rowSelection[row.id] === true} disabled={selectionLocked}
             onClick={event => {
-              if (!event.shiftKey || anchor.current === null) return;
+              if (runSignal.current || !event.shiftKey || anchor.current === null) return;
               if (selection.setDisplayedRange(anchor.current, row.id, { selected: !selection.rowSelection[row.id] })) {
                 event.preventDefault();
               }
             }}
             onCheckedChange={checked => {
+              if (runSignal.current) return;
               anchor.current = row.id;
               selection.onRowSelectionChange(current => ({ ...current, [row.id]: checked === true }));
             }} />

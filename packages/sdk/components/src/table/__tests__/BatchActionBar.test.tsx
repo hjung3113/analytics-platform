@@ -128,3 +128,67 @@ describe('BatchActionBar', () => {
     expect(run).not.toHaveBeenCalled();
   });
 });
+
+it.each(['clear selection', 'unmount'])('queues visible names at a 429 and cancels on %s', async stop => {
+  const run = vi.fn<BatchAction<(typeof rows)[number]>['run']>()
+    .mockResolvedValueOnce({ ok: false, reason: 'Limited', retryAfterSeconds: 4 })
+    .mockResolvedValue(ok);
+  const onClear = vi.fn();
+  const { unmount } = render(<BatchActionBar rows={rows} selectedIds={['0', '1']} getRowId={row => row.id}
+    getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', run, canRun: () => null }]}
+    onRowsSucceeded={vi.fn()} onClear={onClear} />, { wrapper: I18nProvider });
+
+  vi.useFakeTimers();
+  try {
+    reason();
+    submit();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText('4초 뒤 이어서 처리합니다')).toBeVisible();
+    expect(screen.getAllByText(/대기 중/).map(item => item.textContent)).toEqual(['Hyun · 대기 중', 'Mina · 대기 중']);
+    await act(() => vi.advanceTimersByTimeAsync(3999));
+    expect(run).toHaveBeenCalledTimes(1);
+    if (stop === 'unmount') unmount();
+    else {
+      fireEvent.click(screen.getByRole('button', { name: '선택 해제' }));
+      expect(onClear).toHaveBeenCalledOnce();
+      expect(screen.queryByText('4초 뒤 이어서 처리합니다')).not.toBeInTheDocument();
+    }
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(run).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('checks that each queued row is still selected at send time', async () => {
+  let resolveFirst!: (result: typeof ok) => void;
+  const first = new Promise<typeof ok>(resolve => { resolveFirst = resolve; });
+  const run = vi.fn().mockReturnValueOnce(first).mockResolvedValue(ok);
+  let setSelected!: (ids: string[]) => void;
+  function Harness() {
+    const [ids, setIds] = useState(['0', '1']);
+    setSelected = setIds;
+    return <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+      actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', run, canRun: () => null }]}
+      onRowsSucceeded={vi.fn()} />;
+  }
+  render(<Harness />, { wrapper: I18nProvider });
+  reason();
+  submit();
+  act(() => setSelected(['0', '2']));
+  await act(async () => { resolveFirst(ok); });
+  expect(run.mock.calls).toEqual([[rows[0], 'Annual review']]);
+});
+
+it('drops a selected row that disappears before the operator starts a batch', () => {
+  const run = vi.fn().mockResolvedValue(ok);
+  const onRowsUnavailable = vi.fn();
+  const grantBar = (shown: typeof rows) => <BatchActionBar rows={shown} selectedIds={['0']} getRowId={row => row.id}
+    getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', run, canRun: () => null }]}
+    onRowsSucceeded={vi.fn()} onRowsUnavailable={onRowsUnavailable} />;
+  const { rerender } = render(grantBar(rows), { wrapper: I18nProvider });
+  expect(onRowsUnavailable).not.toHaveBeenCalled();
+  rerender(grantBar(rows.slice(1)));
+  expect(onRowsUnavailable).toHaveBeenCalledExactlyOnceWith(['0']);
+  expect(run).not.toHaveBeenCalled();
+});

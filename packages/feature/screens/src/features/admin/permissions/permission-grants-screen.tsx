@@ -7,8 +7,9 @@ import * as React from 'react';
 import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
 import { useMeBridge } from '../../../lib/api/me';
 import { grantTargetRefusal } from './permission-grant-target';
-import { adminDataBoundary, canReadAdminLists } from '../../../lib/api/admin-read-denial';
+import { adminDataBoundary, canAcceptAdminWrite, canReadAdminLists } from '../../../lib/api/admin-read-denial';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
+import { ApiError, isRateLimited, rateLimitWaitSeconds } from '../../../lib/api/types';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { permissionGrantsListKey, useRevokePermission } from './useRevokePermission';
 
@@ -40,12 +41,19 @@ import {
 const PERMISSION_GRANTS_PANEL_ID = 'permission-grants-list-panel';
 const REVOKE_REASON_MAX_LENGTH = 2_000;
 
+type BatchRevokeResult = { ok: true } | {
+  ok: false;
+  reason: string;
+  retryAfterSeconds?: number;
+  retry?: { kind: 'active' | 'confirm'; run(signal: AbortSignal): Promise<BatchRevokeResult> };
+};
+
 export type PermissionGrantBatchParts = {
   copy: typeof ADMIN_PERMISSIONS_COPY.batchRevoke;
   reasonMaxLength: number;
   rows: readonly { id: string; label: string; content: React.ReactNode }[];
-  canRun(id: string): string | null;
-  run(id: string, reason: string | undefined): Promise<{ ok: true } | { ok: false; reason: string }>;
+  canRun(id: string): string | { kind: 'unavailable' } | null;
+  run(id: string, reason: string | undefined, signal: AbortSignal | null): Promise<BatchRevokeResult>;
   onSuccess(count: number): void;
 };
 
@@ -64,7 +72,6 @@ export function PermissionGrantsScreen({
 }: PermissionGrantsScreenProps = {}) {
   const { hostOwnsTitle } = useHostSeam();
   const client = useQueryClient();
-  const revokeKeys = React.useRef<{ boundary: object; rows: Map<string, { reason: string; key: string }> } | null>(null);
   const { notify } = useHostNotice();
   const {
     grants,
@@ -237,48 +244,71 @@ export function PermissionGrantsScreen({
 
   const rows = visiblePermissions.map(permission => {
     const { item } = permission;
-    const actorName = actorNames[item.actor_id];
+    const actorName = actorNames[item.actor_id] ?? GLOSSARY.unknownUser;
+    const permissionName = permissionDisplayName(item, declared);
+    const scopeTarget = permission.kind === 'grants' ? scopeTargetLabelOf(permission.item) : null;
+    const scopeName = scopeTarget ?? (item.managed_system_id
+      ? (managedSystemNames[item.managed_system_id] ?? GLOSSARY.managedSystem)
+      : SCOPE_SELECTOR_COPY.workspaceAll);
+    const title = `${actorName} · ${permissionName}`;
     return {
       id: item.id,
-      label: `${actorName ?? GLOSSARY.unknownUser} · ${batchCapabilityLabel(item.capability, declared)}`,
+      label: `${title} · ${scopeName}`,
       content: <ActivePermissionRow
         key={item.id}
         permission={permission}
-        declared={declared}
-        actorName={actorName}
-        managedSystemName={item.managed_system_id ? managedSystemNames[item.managed_system_id] : undefined}
+        title={title}
+        scopeName={scopeName}
+        hasScopeTarget={scopeTarget !== null}
         selected={selectedId === item.id}
         onSelect={() => handleSelect(item.id)}
       />,
     };
   });
   const batchCopy = ADMIN_PERMISSIONS_COPY.batchRevoke;
+  const canRun: PermissionGrantBatchParts['canRun'] = id => {
+    if (!canReadAdminLists(client)) return batchCopy.denied;
+    const active = client.getQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey)?.find(grant => grant.id === id);
+    if (!active) return { kind: 'unavailable' };
+    if (active.expires_at !== null && Date.parse(active.expires_at) <= Date.now()) return batchCopy.inactive;
+    return null;
+  };
+
+  async function runBatchRevoke(id: string, reason: string | undefined, signal: AbortSignal | null): Promise<BatchRevokeResult> {
+    if (!reason || reason.length > REVOKE_REASON_MAX_LENGTH) return { ok: false, reason: batchCopy.reasonInvalid };
+    if (!signal) return { ok: false, reason: batchCopy.denied };
+    const boundary = adminDataBoundary(client);
+    const idempotencyKey = mintIdempotencyKey();
+    const approvedReason = reason;
+    async function send(sendSignal: AbortSignal, kind: 'active' | 'confirm'): Promise<BatchRevokeResult> {
+      const canSend = () => !sendSignal.aborted && canAcceptAdminWrite(client, boundary)
+        && (kind === 'confirm' || canRun(id) === null);
+      if (!canSend()) return { ok: false, reason: batchCopy.denied };
+      try {
+        await revokeBatchRow.mutateAsync({ kind: 'grants', id, reason: approvedReason, idempotencyKey, canSend, signal: sendSignal });
+        return { ok: true };
+      } catch (error) {
+        const reason = mapUnknownError(error).message;
+        if (sendSignal.aborted || !canAcceptAdminWrite(client, boundary)) return { ok: false, reason };
+        if (isRateLimited(error)) {
+          return { ok: false, reason, retryAfterSeconds: rateLimitWaitSeconds(error), retry: { kind, run: next => send(next, kind) } };
+        }
+        // A disconnected response, invalid success body or gateway failure can follow a committed revoke.
+        if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) {
+          return { ok: false, reason, retry: { kind: 'confirm', run: next => send(next, 'confirm') } };
+        }
+        return { ok: false, reason };
+      }
+    }
+    return send(signal, 'active');
+  }
+
   const batch = renderBatch && activeTab === 'grants' && admin.allowed ? renderBatch({
     rows,
     copy: batchCopy,
     reasonMaxLength: REVOKE_REASON_MAX_LENGTH,
-    canRun: id => {
-      if (!canReadAdminLists(client)) return batchCopy.denied;
-      const active = client.getQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey)?.find(grant => grant.id === id);
-      if (!active || (active.expires_at !== null && Date.parse(active.expires_at) <= Date.now())) return batchCopy.inactive;
-      return null;
-    },
-    run: async (id, reason) => {
-      if (!reason || reason.length > REVOKE_REASON_MAX_LENGTH) return { ok: false, reason: batchCopy.reasonInvalid };
-      const boundary = adminDataBoundary(client);
-      if (revokeKeys.current?.boundary !== boundary) revokeKeys.current = { boundary, rows: new Map() };
-      const keys = revokeKeys.current.rows;
-      const previous = keys.get(id);
-      const idempotencyKey = previous?.reason === reason ? previous.key : mintIdempotencyKey();
-      keys.set(id, { reason, key: idempotencyKey });
-      try {
-        await revokeBatchRow.mutateAsync({ kind: 'grants', id, reason, idempotencyKey });
-        keys.delete(id);
-        return { ok: true };
-      } catch (error) {
-        return { ok: false, reason: mapUnknownError(error).message };
-      }
-    },
+    canRun,
+    run: runBatchRevoke,
     onSuccess: count => { notify({ tone: 'success', message: batchCopy.success(count) }); },
   }) : null;
 
@@ -359,39 +389,38 @@ export function PermissionGrantsScreen({
   );
 }
 
-function batchCapabilityLabel(capability: string, declared: readonly DeclaredCapabilityItem[]) {
-  if (!isDeclaredCapabilityId(capability)) return getCapabilityDisplayLabel(capability);
-  const name = declared.find(item => item.id === capability)?.display_name;
-  return name && name !== capability ? name : ADMIN_PERMISSIONS_COPY.permission;
+function permissionDisplayName(item: ActivePermission['item'], declared: readonly DeclaredCapabilityItem[]) {
+  if (!isDeclaredCapabilityId(item.capability)) return getCapabilityDisplayLabel(item.capability);
+  const name = declared.find(entry => entry.id === item.capability)?.display_name;
+  return name && name !== item.capability && item.in_declarations !== false ? name : ADMIN_PERMISSIONS_COPY.permission;
 }
 
 function ActivePermissionRow({
   permission,
-  declared,
-  actorName,
-  managedSystemName,
+  title,
+  scopeName,
+  hasScopeTarget,
   selected,
   onSelect,
 }: {
   permission: ActivePermission;
-  declared: readonly DeclaredCapabilityItem[];
-  actorName?: string | undefined;
-  managedSystemName?: string | undefined;
+  title: string;
+  scopeName: string;
+  hasScopeTarget: boolean;
   selected: boolean;
   onSelect: () => void;
 }) {
   const { kind, item } = permission;
   const when = kind === 'grants' ? item.granted_at : item.created_at;
   const expiration = kind === 'grants' ? item.expires_at : null;
-  const scopeTarget = kind === 'grants' ? scopeTargetLabelOf(item) : null;
   // ADR-0154 decision 3: a grant whose Site·공정 left the catalog stays listed and revocable.
-  const outOfCatalog = kind === 'grants' && scopeTarget !== null && item.in_catalog === false;
+  const outOfCatalog = kind === 'grants' && hasScopeTarget && item.in_catalog === false;
   // ADR-0157 decision 7: a grant or deny of a capability the bundle no longer declares stays listed and revocable.
   const undeclared = item.in_declarations === false;
 
   return (
     <ObjectRow
-      title={`${actorName ?? GLOSSARY.unknownUser} · ${getCapabilityDisplayLabel(item.capability, declared)}`}
+      title={title}
       selected={selected}
       onClick={onSelect}
       {...(outOfCatalog || undeclared
@@ -406,14 +435,9 @@ function ActivePermissionRow({
         : {})}
       meta={
         <>
-          <span className="font-mono text-text-muted">{item.capability}</span>
-          <span>·</span>
-          <span>
-            {scopeTarget ??
-              (item.managed_system_id
-                ? (managedSystemName ?? GLOSSARY.managedSystem)
-                : SCOPE_SELECTOR_COPY.workspaceAll)}
-          </span>
+          <span className="font-mono text-text-muted" aria-hidden="true">{item.capability}</span>
+          <span aria-hidden="true">·</span>
+          <span>{scopeName}</span>
           <span>·</span>
           <FeatureTimestamp at={when} notation="list" />
           {expiration ? (

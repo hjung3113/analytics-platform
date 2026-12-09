@@ -1,4 +1,5 @@
 import {
+  CancelledError,
   type QueryClient,
   type UseMutationResult,
   queryOptions,
@@ -7,10 +8,10 @@ import {
 } from '@tanstack/react-query';
 
 import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, canReadAdminLists, isCurrentAdminData, readAdminList } from '../../../lib/api/admin-read-denial';
+import type { ApiError } from '../../../lib/api/types';
 import { errorMapper } from '../../../lib/api/errorMapper';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
-import type { ApiError } from '../../../lib/api/types';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
 import { useHostNotice } from '../../../lib/host/host-seam';
 import type { PermissionGrantAdminItem, RevokePermissionResult } from '@ap/feature-shared';
@@ -81,6 +82,8 @@ export interface RevokePermissionArgs {
   id: string;
   reason: string;
   idempotencyKey: string;
+  canSend?(): boolean;
+  signal?: AbortSignal;
 }
 
 export function useRevokePermission(
@@ -91,8 +94,13 @@ export function useRevokePermission(
   const { notify } = useHostNotice();
 
   return useMutation({
-    mutationFn: ({ kind, id, reason, idempotencyKey }: RevokePermissionArgs) =>
-      revokePermission(kind, id, reason, idempotencyKey),
+    mutationFn: ({ kind, id, reason, idempotencyKey, canSend, signal }: RevokePermissionArgs) => {
+      if (canSend && !canSend()) {
+        // onMutate and an offline mutation can yield before the command is sent.
+        throw new CancelledError();
+      }
+      return revokePermission(kind, id, reason, idempotencyKey, signal);
+    },
     onMutate: () => adminDataBoundary(queryClient),
     onSuccess: async (_result, args, boundary) => {
       if (!canAcceptAdminWrite(queryClient, boundary)) return;
@@ -116,6 +124,7 @@ export function useRevokePermission(
       ]);
     },
     onError: async (error: ApiError, args, boundary) => {
+      if (error instanceof CancelledError || args.signal?.aborted) return;
       if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, args.kind === 'grants' ? permissionGrantsListKey : permissionDeniesListKey, error);
       if (feedback === 'toast') notify({ tone: 'error', message: errorMapper(error.envelope).message });

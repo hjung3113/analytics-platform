@@ -16,6 +16,7 @@ const messages = {
   invalid: { ko: '값의 형식을 확인해 주세요.', en: 'Check the value format.' },
   rowErrors: { ko: '{count}개 행에 오류가 있습니다. 표시된 셀을 고쳐 주세요.', en: 'Rows with errors: {count}. Fix the marked cells.' },
   oversized: { ko: '표는 최대 {cap}행까지 입력할 수 있습니다. 파일로 첨부하세요.', en: 'The table accepts up to {cap} rows. Please attach a file.' },
+  mergedCells: { ko: '병합된 셀이 있는 표입니다. 병합을 풀고 다시 붙여넣어 주세요.', en: 'This table contains merged cells. Unmerge them and paste again.' },
   extraColumns: { ko: '{count}개 열만 입력할 수 있습니다. 붙여넣은 열을 확인해 주세요.', en: 'Only {count} columns are accepted. Check the columns you pasted.' },
 };
 
@@ -85,7 +86,7 @@ export function PastedRowsInput<Value = string>({
   const plainPaste = useRef(false);
   const [rows, setRows] = useState<DraftRow[]>(() => initialRows?.length
     ? initialRows.map((cells, id) => ({ id, cells: cells.map(singleLine) })) : [{ id: 0, cells: [] }]);
-  const [notice, setNotice] = useState<'oversized' | 'extraColumns' | 'rowErrors' | null>(null);
+  const [notice, setNotice] = useState<'oversized' | 'mergedCells' | 'extraColumns' | 'rowErrors' | null>(null);
   const table = useRef<HTMLTableElement>(null);
   const { errors } = inspect(rows, columns, t);
   const errorsByRow = new Map<number, PastedRowError[]>();
@@ -126,8 +127,8 @@ export function PastedRowsInput<Value = string>({
     const incoming = clipboardRows(event.clipboardData, maxRows - row);
     if (incoming.kind === 'plain') return;
     event.preventDefault();
-    if (incoming.kind === 'oversized') {
-      setNotice('oversized');
+    if (incoming.kind !== 'rows') {
+      setNotice(incoming.kind);
       return;
     }
     if (incoming.rows.some(cells => cells.length + column > columns.length)) {

@@ -1,4 +1,4 @@
-type ClipboardRows = { kind: 'rows'; rows: string[][] } | { kind: 'oversized' } | { kind: 'plain' };
+type ClipboardRows = { kind: 'rows'; rows: string[][] } | { kind: 'oversized' } | { kind: 'mergedCells' } | { kind: 'plain' };
 
 export function clipboardRows(clipboard: Pick<DataTransfer, 'getData'>, maxRows: number): ClipboardRows {
   const html = clipboard.getData('text/html');
@@ -8,7 +8,9 @@ export function clipboardRows(clipboard: Pick<DataTransfer, 'getData'>, maxRows:
     template.innerHTML = html;
     const table = template.content.querySelector('table');
     if (table) {
+      if (table.querySelector('td[rowspan], td[colspan], th[rowspan], th[colspan]')) return { kind: 'mergedCells' };
       if (table.rows.length > maxRows) return { kind: 'oversized' };
+      for (const br of table.querySelectorAll('br')) br.replaceWith(' ');
       return { kind: 'rows', rows: Array.from(table.rows, row => Array.from(row.cells, cell => cell.textContent ?? '')) };
     }
   }

@@ -1004,7 +1004,7 @@ export const importMessages = {
   unevenColumns: { ko: '줄마다 칸 수가 달라 읽을 수 없습니다. 엑셀에서 열을 그대로 복사했는지 확인하세요.', en: 'Rows have different numbers of cells. Check that you copied complete columns from Excel.' },
   pasteTooLarge: { ko: '내용이 너무 큽니다. 나누어 붙여넣어 주세요.', en: 'The list is too large. Paste it in smaller batches.' },
   retryLater: { ko: '잠시 후 다시 시도하세요.', en: 'Try again shortly.' },
-  unreadablePaste: { ko: '붙여넣은 내용을 읽지 못했습니다. 엑셀에서 머리글 행과 함께 다시 복사해 주세요.', en: 'Could not read the pasted list. Copy it from Excel again with the header row.' },
+  unreadablePaste: { ko: '가져올 내용을 읽지 못했습니다. 격자에는 데이터 행만 붙여넣으세요. CSV 파일을 열 때는 첫 줄에 머리글을 넣으세요.', en: 'Could not read the import data. Paste only data rows into the grid. When opening a CSV file, include the header on the first line.' },
   ambiguousModelWhy: { ko: '카탈로그에 같은 이름으로 읽히는 모델이 둘 이상 있어 어느 쪽인지 정할 수 없습니다.', en: 'More than one catalog model matches this name.' },
   ambiguousModelFix: { ko: '카탈로그에서 두 모델 중 하나의 이름을 바꾼 뒤 「다시 검사」를 누르세요.', en: 'Rename one of the models in the catalog, then select Recheck.' },
   ambiguousParentWhy: { ko: '카탈로그에 같은 이름으로 읽히는 설비사 또는 공정이 둘 이상 있어 어느 쪽인지 정할 수 없습니다.', en: 'More than one catalog maker or process matches this name.' },

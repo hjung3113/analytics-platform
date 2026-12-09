@@ -218,3 +218,10 @@ describe('runApplyLoop', () => {
     expect(step).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ['ko', /격자에는 데이터 행만.*CSV.*첫 줄.*머리글/],
+  ['en', /only data rows into the grid.*CSV.*header.*first line/],
+] as const)('explains header recovery for grid paste and CSV open in %s', (lang, recovery) => {
+  expect(pasteRefusalText([], lang).text).toMatch(recovery);
+});

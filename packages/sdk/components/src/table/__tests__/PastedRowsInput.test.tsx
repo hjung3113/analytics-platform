@@ -104,3 +104,25 @@ describe('PastedRowsInput', () => {
     expect(onChange).toHaveBeenLastCalledWith([['A', 1]], []);
   });
 });
+
+it.each([
+  '<table><tr><td rowspan="2">Merged</td><td>5</td></tr><tr><td>6</td></tr></table>',
+  '<table><tr><td>Part</td><td>5</td></tr><tr><td colspan="2">Merged</td></tr></table>',
+])('rejects a merged HTML range without replacing existing cells (%s)', html => {
+  const { first, onChange } = setup();
+  paste(first, 'Keep first\t1\nKeep second\t2');
+  onChange.mockClear();
+  paste(first, 'Fallback\t9', html);
+  expect(first).toHaveValue('Keep first');
+  expect(screen.getByRole('textbox', { name: '1 · Count' })).toHaveValue('1');
+  expect(screen.getByRole('textbox', { name: '2 · Sample' })).toHaveValue('Keep second');
+  expect(screen.getByRole('textbox', { name: '2 · Count' })).toHaveValue('2');
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByRole('status')).toHaveTextContent(/병합된 셀이 있는 표입니다|table contains merged cells/i);
+});
+
+it('keeps an HTML line break inside the same spreadsheet cell as a space', () => {
+  const { first, onChange } = setup();
+  paste(first, '', '<table><tr><td>Dry<br><b>Clean</b></td><td>2</td></tr></table>');
+  expect(onChange).toHaveBeenLastCalledWith([['Dry Clean', 2]], []);
+});
