@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { canonicalJson } from '../../platform-port/index.js';
-import { parseVfHumanInput, vfHumanReason, vfRowId } from './vf-human-input.js';
+import { parseVfHumanInput, vfDecisionReason, vfRowId } from './vf-human-input.js';
 import { vfBindingFields, vfItemIdField } from './vf-review-snapshot.js';
 const schema = z.object({
   requestId: vfRowId,
@@ -13,7 +13,7 @@ const schema = z.object({
   ...vfBindingFields,
   expectedVersion: z.number().int('malformed').nonnegative('malformed').safe('malformed'),
   choice: z.enum(VF_ITEM_DECISION_CHOICES),
-  reason: vfHumanReason,
+  reason: vfDecisionReason,
 }).strict();
 
 export const VF_DECISION_INPUT_KEYS = Object.keys(schema.shape);
