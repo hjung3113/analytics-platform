@@ -396,7 +396,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
           .items.map((i: Any) => i.userId)
           .sort(),
       ).toEqual([alice.id, bob.id].sort());
-      expect(lookup.json().items.every((i: Any) => i.affiliation === '')).toBe(true);
+      expect(lookup.json().items.every((i: Any) => i.affiliation === 'Mock Department')).toBe(true);
       const found = await call(alice, 'searchPeople', { query: 'Bob Lee' });
       expect(found.map((p: Any) => p.userId)).toContain(bob.id);
       const shared = await call(alice, 'setVisibility', {

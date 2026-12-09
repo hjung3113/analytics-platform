@@ -1,4 +1,3 @@
-import type { GroupMember, PeopleSearch } from '@ap/contracts';
 import type { ComponentType, ReactNode, RefObject } from 'react';
 import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
 import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
@@ -169,14 +168,17 @@ export type VfItemDetailParts = {
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose(): void;
 };
+/** A person as the owner picker returns them; structurally the platform's `GroupMember` (the host's picker and search speak that type). The feature package keeps its own shape so it depends on no contracts package. */
+export type OwnerChoice = { userId: string; displayName: string; affiliation: string };
+export type OwnerSearch = (query: string, signal: AbortSignal) => Promise<readonly OwnerChoice[]>;
 export type ProjectOwnerInput = {
   Picker: ComponentType<{
-    id: string; label: string; value: GroupMember | null; onChange(value: GroupMember | null): void;
+    id: string; label: string; value: OwnerChoice | null; onChange(value: OwnerChoice | null): void;
     required: boolean; disabled: boolean; error: string | undefined;
-    search: PeopleSearch; initialOptions: readonly GroupMember[]; initialOptionsLabel: string;
+    search: OwnerSearch; initialOptions: readonly OwnerChoice[]; initialOptionsLabel: string;
   }>;
-  search: PeopleSearch;
-  initialOptions: readonly GroupMember[];
+  search: OwnerSearch;
+  initialOptions: readonly OwnerChoice[];
   initialOptionsLabel: string;
 };
 export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
