@@ -40,6 +40,60 @@ it('provides named catalog SW versions for a model where a development project c
   }
 });
 
+it.each(['children', 'search', 'ancestors'] as const)('reads A-100 catalog software in hierarchy %s', async op => {
+  const role = getRole();
+  setRole('engineer');
+  try {
+    const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
+    const read = (endpoint: string, params: Record<string, unknown>) => {
+      const { spec } = MOCK_ENDPOINTS.find(entry => entry.spec.id === endpoint)!;
+      return adapter.menuQuery({ endpoint, context: projectContext(spec, emptyGlobal), params });
+    };
+    const models = await read('logLifecycle.models', { q: 'A-100' });
+    expect(models).toMatchObject({ outcome: 'ok', data: { rows: [{ code: 'A-100' }] } });
+    const [model] = (models.data as { rows: { id: string; vendorId: string }[] }).rows;
+    const versions = await read('logKnowledge.softwareVersions', {
+      filters: [{ id: 'modelId', op: 'in', value: [model!.id] }],
+    });
+    expect(versions.outcome).toBe('ok');
+    const { rows } = versions.data as { rows: { id: string; versionLabel: string }[] };
+    expect(rows.map(row => row.versionLabel)).toEqual(expect.arrayContaining(['v1.0', 'v2.0']));
+    const vendor = `v/${model!.vendorId}`;
+    const process = `${vendor}/p/none`;
+    const modelPath = `${process}/m/${model!.id}`;
+    const leaf = ({ id, versionLabel }: typeof rows[number]) => ({
+      id: `${modelPath}/s/${id}`, parentId: modelPath, kind: 'software', label: versionLabel, hasChildren: false,
+    });
+    const hierarchy = (params: Record<string, unknown>) => read('logLifecycle.hierarchy', { op, ...params });
+    switch (op) {
+      case 'children':
+        expect(await hierarchy({ parentId: process })).toMatchObject({
+          outcome: 'ok', data: { nodes: [{ id: modelPath, hasChildren: true }] },
+        });
+        expect(await hierarchy({ parentId: modelPath })).toMatchObject({
+          outcome: 'ok', data: { nodes: expect.arrayContaining(rows.map(row => expect.objectContaining(leaf(row)))) },
+        });
+        break;
+      case 'search': {
+        const major = rows.find(row => row.versionLabel === 'v2.0')!;
+        expect(await hierarchy({ query: 'v2.0' })).toMatchObject({
+          outcome: 'ok', data: { nodes: [leaf(major)] },
+        });
+        break;
+      }
+      case 'ancestors': {
+        const major = rows.find(row => row.versionLabel === 'v2.0')!;
+        expect(await hierarchy({ nodeId: leaf(major).id })).toMatchObject({
+          outcome: 'ok', data: [{ id: vendor }, { id: process }, { id: modelPath }],
+        });
+        break;
+      }
+    }
+  } finally {
+    setRole(role);
+  }
+});
+
 it('reads the current catalog version label for the same A-100 project software id', async () => {
   const role = getRole();
   setRole('admin');

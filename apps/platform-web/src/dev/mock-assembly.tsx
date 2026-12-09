@@ -34,8 +34,8 @@ import { metricsAuditEvents } from '@ap/menu-metrics/mock';
 // Fixture people of menu mocks for the one mock people list (MNU-01) — hand-wired, outside the generator's import regions.
 import { setVfDefectsMockSoftwareLookup } from '@ap/menu-log-cross/mock';
 import { setVfMyQueueMockSoftwareLookup } from '@ap/menu-log-my-work/mock';
-import { logKnowledgePeople, mockSoftwareLabel, registerLifecycleMockCatalog } from '@ap/menu-log-knowledge/mock';
-import { logModelsPeople, setProjectMockSoftwareLookup } from '@ap/menu-log-models/mock';
+import { logKnowledgePeople, mockSoftwareLabel, mockSoftwareVersions, registerLifecycleMockCatalog } from '@ap/menu-log-knowledge/mock';
+import { logModelsPeople, setProjectMockSoftwareCatalog } from '@ap/menu-log-models/mock';
 export { setConformanceDataFiles, setConformanceItemFilesToDelete, stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
 export { setConformanceIssueFilesToDelete, setConformanceIssueUploads } from '@ap/menu-log-models/mock';
 export { setConformanceUpload } from '@ap/menu-topview-studio/mock';
@@ -84,7 +84,7 @@ setSampleWindowImport({ check: checkSampleWindowImport, inventory: buildInventor
 setTopviewMockSource({ equipmentOptions: eqvMockEquipmentOptions, context: eqvMockContext, events: eqvMockEvents });
 // Project writes resolve the chosen version from the same catalog that serves the picker.
 registerLifecycleMockCatalog();
-setProjectMockSoftwareLookup(mockSoftwareLabel);
+setProjectMockSoftwareCatalog(mockSoftwareVersions);
 setVfDefectsMockSoftwareLookup(mockSoftwareLabel);
 setVfMyQueueMockSoftwareLookup(mockSoftwareLabel);
 

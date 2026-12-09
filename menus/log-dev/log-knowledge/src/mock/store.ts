@@ -70,6 +70,10 @@ resetCatalog();
 export const all = (kind: Kind): Rec[] => recs.filter(r => r.kind === kind);
 export const byId = (id: unknown): Rec | undefined => (typeof id === 'string' ? recs.find(r => r.id === id.toLowerCase()) : undefined);
 
+export function mockSoftwareVersions(modelId: string) {
+  return all('software').filter(row => row.parentId === modelId).map(row => ({ id: row.id, versionLabel: row.code }));
+}
+
 export function mockSoftwareLabel(modelId: string, softwareId: string): string | null {
   const software = byId(softwareId);
   return software?.kind === 'software' && software.parentId === modelId ? software.code : null;
