@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronRight, Info, X } from 'lucide-react';
 import { Button } from '../components/Button';
 import { Checkbox } from '../components/shadcn/checkbox';
@@ -97,21 +97,6 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
   const [search, setSearch] = useState('');
   const [showHidden, setShowHidden] = useState(false);
   const [chipsOpen, setChipsOpen] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const chipRowRef = useRef<HTMLDivElement>(null);
-  const removedChip = useRef<{ button: HTMLButtonElement; index: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const pending = removedChip.current;
-    if (!pending || pending.button.isConnected) return;
-    removedChip.current = null;
-    const doc = pending.button.ownerDocument;
-    if (doc.activeElement !== doc.body) return;
-
-    // A folded chip can become visible after removal, so find the destination in the committed row.
-    const buttons = chipRowRef.current?.querySelectorAll<HTMLButtonElement>('[data-selection-chip]');
-    (buttons?.[pending.index] ?? buttons?.[pending.index - 1] ?? searchRef.current)?.focus();
-  }, [props.value]);
   const compact = props.density === 'compact';
   const chips = props.mode === 'multiple' && props.selectionSummary === 'chips';
   const presetPreview = props.mode === 'multiple' && props.presetPreview === true;
@@ -138,7 +123,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
   const fieldHeader = props.mode === 'single' && props.header === 'field';
   const loneGroup = fieldHeader && props.groups.length === 1 ? props.groups[0] : undefined;
   const status = <p className="text-xs text-text-secondary" role={props.announceSelection === false ? undefined : 'status'}>{statusText}</p>;
-  const searchField = <SearchInput inputRef={searchRef} size="toolbar" value={search} onValueChange={setSearch} placeholder={props.searchPlaceholder ?? copy.search} aria-label={props.searchPlaceholder ?? copy.search} clearLabel={copy.clearSearch} />;
+  const searchField = <SearchInput size="toolbar" value={search} onValueChange={setSearch} placeholder={props.searchPlaceholder ?? copy.search} aria-label={props.searchPlaceholder ?? copy.search} clearLabel={copy.clearSearch} />;
   const clearButton = props.mode === 'multiple'
     ? <Button type="button" variant="ghost" size="toolbar" disabled={!props.value.some(id => enabled.has(id))} onClick={() => props.onChange(props.value.filter(id => !enabled.has(id)))}>{copy.clear}</Button> : null;
   const presetButton = (preset: GroupedSelectionPreset, describedBy: string, className?: string) => <Tooltip key={preset.id}><TooltipTrigger asChild>
@@ -149,16 +134,9 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     const selectedItems = allItems.filter(item => selected.has(item.id));
     const shown = chipsOpen || selectedItems.length <= COLLAPSED_CHIPS ? selectedItems : selectedItems.slice(0, COLLAPSED_CHIPS);
     const chipClass = 'inline-flex h-6 max-w-full items-center gap-1 rounded-xs border border-border-subtle bg-surface-sunken px-2 text-xs';
-    const chipRow = chips && selectedItems.length > 0 ? <div ref={chipRowRef} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={statusText}>
+    const chipRow = chips && selectedItems.length > 0 ? <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={statusText}>
       {shown.map(item => enabled.has(item.id)
-        ? <button key={item.id} type="button" data-selection-chip="" aria-label={copy.removeSelection(item.label)} onClick={event => {
-          const button = event.currentTarget;
-          if (event.detail === 0 && button.ownerDocument.activeElement === button) {
-            const buttons = chipRowRef.current?.querySelectorAll<HTMLButtonElement>('[data-selection-chip]') ?? [];
-            removedChip.current = { button, index: Array.from(buttons).indexOf(button) };
-          }
-          toggle([item.id], false);
-        }}
+        ? <button key={item.id} type="button" aria-label={copy.removeSelection(item.label)} onClick={() => toggle([item.id], false)}
           className={cn(chipClass, 'pr-1 text-text-primary hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring')}>
           <span className="truncate">{item.label}</span><X className="size-3 shrink-0 text-text-muted" aria-hidden /></button>
         : <span key={item.id} className={cn(chipClass, 'text-text-muted')}><span className="truncate">{item.label}</span></span>)}

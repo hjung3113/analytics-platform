@@ -102,23 +102,6 @@ describe('GroupedSelectionList opt-in options (#2405)', () => {
     fireEvent.click(preset);
     expect(preset).toHaveAccessibleDescription('Adds Alpha and Beta 추가할 항목 없음');
   });
-  it.each([
-    { initial: ['i0', 'i1', 'i2'], removed: 1, next: 2, key: '{Enter}' },
-    { initial: ['i0', 'i1'], removed: 1, next: 0, key: ' ' },
-    { initial: ['i0'], removed: 0, next: null, key: '{Enter}' },
-    { initial: many[0]!.items.map(item => item.id), removed: 5, next: 6, key: '{Enter}' },
-  ])('hands off chip focus when keyboard removal of Item $removed leaves $initial', async ({ initial, removed, next, key }) => {
-    const user = userEvent.setup();
-    render(<Multiple groups={many} initial={initial} selectionSummary="chips" />);
-    const chip = (index: number) => screen.getByRole('button', { name: `Item ${index} 선택 해제` });
-    const removedChip = chip(removed);
-    removedChip.focus();
-
-    await user.keyboard(key);
-
-    expect(removedChip).not.toBeInTheDocument();
-    expect(next === null ? screen.getByRole('searchbox') : chip(next)).toHaveFocus();
-  });
   it('without the options keeps the original rows, header and visible disabled rows', () => {
     render(<Multiple />);
     expect(screen.getByRole('checkbox', { name: 'Blocked' })).toBeDisabled();
