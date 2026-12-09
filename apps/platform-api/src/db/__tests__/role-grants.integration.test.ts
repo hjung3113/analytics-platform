@@ -252,6 +252,17 @@ describe.skipIf(!runIntegration)('FO ADR-0008 role separation', () => {
     );
   });
 
+  it('grants platform_app execute on row_move_assert without granting it to PUBLIC', async () => {
+    const acl = await migrateHandle.pool.query<{ principal: string; privilege: string }>(`
+      select coalesce(r.rolname, 'PUBLIC') as principal, a.privilege_type as privilege
+      from pg_proc p cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      left join pg_roles r on r.oid = a.grantee
+      where p.oid = to_regprocedure('platform.row_move_assert(integer, integer)')
+    `);
+    expect(acl.rows).toContainEqual({ principal: 'platform_app', privilege: 'EXECUTE' });
+    expect(acl.rows).not.toContainEqual({ principal: 'PUBLIC', privilege: 'EXECUTE' });
+  });
+
   it('#1109 callable selection ACL contains only app and the existing mutator owner', async () => {
     const acl = await migrateHandle.pool.query<{ principal: string; privilege: string }>(`
       select coalesce(r.rolname,'PUBLIC') as principal,a.privilege_type as privilege

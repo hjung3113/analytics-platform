@@ -873,24 +873,27 @@ actor's `core.idempotency_keys` rows before `core.actors`.
 `0165_notice_deletions.sql` adds `platform.notice_deletions` (drizzle `db/schema/platform.ts`, owner
 `modules/platform-notices`): the delete tombstone of a notice. A delete moves the whole `platform.notices` row here in
 the write's transaction (same id and columns, `revision` + 1, plus `deleted_at` and `deleted_by` → `core.actors`) and
-removes it from `platform.notices`. Delete uses notice-specific SQL to write the required tombstone metadata in the
-same statement as the removal. Restore uses `src/lib/tombstone/row-move.ts` and increments the revision of the
-restored notice in the same transaction.
+removes it from `platform.notices`. Both directions use `src/lib/tombstone/row-move.ts`. Each move writes the next
+revision in the same statement. Delete also writes `deleted_at`, `deleted_by` and `updated_at`.
 
-`moveRow(tx, { from, to, columns, key, where })` takes an open transaction client (`DrizzleTx`). The caller lists
-same-name column pairs, including the shared primary-key column. Each column must belong to its table and appear
-once. The explicit key identifies the source row, the destination occupancy check and the inserted row. The helper
-reads the caller's scope first so a destination collision cannot hide a second match. More than one scoped row
-raises `RowMoveError` (`ambiguous`). A scope without the keyed row returns `missing`.
+`moveRow(tx, { from, to, columns, set?, key, where })` takes an open transaction client (`DrizzleTx`) and returns
+`moved`, `missing` or `occupied`. The caller locks the source row under the same scope before checking its revision
+and deriving any `set` values. List same-name column pairs in `columns`, including the shared single-column primary
+key. List destination columns with bound values or source-free SQL in `set`. Each destination column can appear once
+across the two lists. Columns omitted from both use destination defaults. Copied values stay in PostgreSQL, preserving
+stored precision. The helper uses `key` to select the only row it can move. The `where` filter references only `from`
+columns, and the helper leaves `from` unaliased.
 
-A single PostgreSQL statement deletes the scoped, keyed source if the destination is free and inserts the returned
-values, preserving stored microseconds. The statement returns both counts. If they differ, such as when a destination
-trigger suppresses the insert, the helper throws `RowMoveError` (`incomplete`). Let the error escape the transaction
-callback so the entire transaction rolls back. When both counts are zero, the helper re-reads the scoped source and
-destination. An absent source returns `missing`, an occupied destination returns `occupied`, and an existing source
-with a free destination raises `incomplete`. A concurrent insert that wins the destination key can raise a unique
-violation. SQL errors propagate to the caller. The notice delete statement also checks both counts and rolls back
-on a mismatch.
+One statement locks the scoped source, checks the destination key, deletes the source if the key is free, and inserts
+the returned values. An absent or out-of-scope source returns `missing` even if the destination key is taken. A scoped
+source with an occupied key returns `occupied`. A concurrent insert can still raise a unique violation.
+
+Migration `0166_row_move_assert.sql` adds `platform.row_move_assert(int, int)` with EXECUTE granted to `platform_app`.
+Unequal delete and insert counts raise inside PostgreSQL and abort the transaction. The helper surfaces the error as
+`RowMoveError` (`incomplete`). If the caller catches it and returns normally, PostgreSQL rolls back at commit, including
+earlier writes in that transaction. When the key is free and the scoped source exists but the delete is skipped,
+`moveRow` throws `RowMoveError` (`incomplete`) with the message `row move: removed 0 rows, expected 1`. The transaction
+can continue in this case. Other PostgreSQL errors propagate unchanged.
 
 No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
 with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
