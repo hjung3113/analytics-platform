@@ -705,7 +705,7 @@ Use `POST /api/v1/menu-action` with `menuId: 'log-model-round'`, `requiresScope:
 | `logLifecycle.vfFollowupCreate` | `{ requestId, kind, verdictRevision, decisionSetDigest? }`. The digest is required for `apply` and prohibited for `remerge` | `{ followupId, requestId, kind, state: 'queued', verdictRevision, decisionSetDigest }`, with a null digest for `remerge` |
 | `logLifecycle.vfFollowupCancel` | `{ followupId, reason }` | `{ followupId, state: 'cancelled' }` |
 
-`expectedVersion` is an integer in `input` (0 before the first decision). `choice` is `confirm|reject|close_unverified`. Trim the required one-line plain-text reason (1–1,000 characters) and reject line breaks, control characters and secret patterns. Use the worker input limits for identifiers and digests. Unknown keys get `unexpected_field`. For a new decision or follow-up creation, check that the Round is open before judging current item or projection state. A closed Round gets HTTP 200 `invalid` (`requestId / round_closed`). Authorized replay and cancellation of an open follow-up remain available.
+`expectedVersion` is an integer in `input` (0 before the first decision). `choice` is `confirm|reject|close_unverified`. Trim the one-line plain-text reason (1–1,000 characters; required in the form above, see the final form below for when it is optional) and reject line breaks, control characters and secret patterns. Use the worker input limits for identifiers and digests. Unknown keys get `unexpected_field`. For a new decision or follow-up creation, check that the Round is open before judging current item or projection state. A closed Round gets HTTP 200 `invalid` (`requestId / round_closed`). Authorized replay and cancellation of an open follow-up remain available.
 
 **Decision replay and precedence.** Run the existing [write port judgment order](../../../integration/real-server-checklist.md#menuaction-판정-순서). After request shape, permission and target access checks, the port takes its `(actor, key)` lock and rechecks authorization before looking up its 24-hour receipt. A same-Actor, same-input hit returns the saved answer with `replayed: true` and this call's `correlationId`. The receipt is a copy of the original answer written in the same transaction as the decision. The port compares the input hash before the handler normalizes it, so even a whitespace change to the reason can return the port's ID reuse error. A transport retry reuses the identical body and key.
 
@@ -729,6 +729,182 @@ Both commands use the existing port's replay and different-input rules. Replays 
 **Lock order.** For item decisions, take the port `(actor, key)` lock → Workspace decision-ID lock → original request row → item pointer. Follow-up creation takes the port lock → Workspace creation command-ID lock → original request row. Use distinct namespaces for the two Workspace locks in an advisory-lock key space separate from the port's. A first snapshot locks the original request. A remerge snapshot or an `unchanged` result locks the original request before the follow-up row so the current revision stays stable through the write. Cancellation takes the port lock and then the follow-up row. Claim, heartbeat and the other `/result` outcomes take only the follow-up row among these locks. Recheck applicable permissions and target access after waiting on a lock and before writing or returning a receipt or conflict.
 
 **Decision-set digest.** For apply, a current decision is applicable when its item exists, is decidable and matches the current revision and all five binding digests. Sort the applicable `{ item_id, decision_id, decision_digest }` entries by ASCII `item_id` ascending and hash the array with the same canonical JSON and SHA-256. This has the same form as the VF `ApplyBatch` decision-set digest. AP uses the same calculation for previews and for creation under the original request lock. An `apply` freezes the IDs, versions, digests and revision. The worker builds `user-verdicts.json` from the entire set.
+
+### VF review item model (#3933)
+
+**Status.** Decided in [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) and [ADR-0186](../../../adr/0186-decision-reuse-rules-and-auto-classification.md), not implemented yet: the nodes of #3933 build it. Until they do, the contract above holds unchanged (required `reviewKind`, required reason, the current size limits). This subsection and the next are the **final form of the contract handed to the VF repository**. They are additive: a worker that sends only the fields above keeps working, and its items read as «추천 없음» with the reason always required. Names: the vendor question list and its sheet are «설비사 질문»; «설비사 질의» stays the opinion's query text.
+
+**Snapshot item additions.** Each entry of `items[]` also accepts these optional fields. Unknown keys still get `unexpected_field`.
+
+| Field | Shape | Limit and rule |
+| --- | --- | --- |
+| `reviewKind` | `defect_candidate\|review_candidate` | Now optional. With `recommendation`, the server derives the stored `review_kind` (`defect` → `defect_candidate`, others → `review_candidate`). With neither, the item has no classification and reads as `review_candidate` |
+| `recommendation` | `{ recommendedClass: defect\|practice\|false_positive, rationale?, similarCases?, checks? }` | Stored on the item, never on a decision. No confidence number is accepted or shown |
+| `recommendation.rationale` | string | Up to 600 characters, one line, excerpt-class free text (ADR-0117 string checks) |
+| `recommendation.similarCases[]` | up to 3 of `{ kind: 'vf_item', requestId, itemId }` or `{ kind: 'knowledge_item', itemId }` | Checked for shape at submit. Resolved and visibility-filtered at read: a case the viewer cannot see is dropped, never refused at submit |
+| `recommendation.checks[]` | up to 10 of `{ checkId, expected?, observed? }` | `checkId` uses the ID syntax; `expected` and `observed` are up to 120 characters each, excerpt-class |
+| `stableKey` | `{ checkId, target }` | `checkId` uses the ID syntax (1–200). `target` is 1–200 characters of one-line plain text without `\|`, line breaks or control characters. **The normalization rule of the key (how a target is spelled) is owned by the VF domain.** AP applies none of its own: it stores `checkId|target` (up to 401 characters: 200, the separator, 200) exactly as given and compares it exactly as stored. Reason: only the domain knows when two spellings name the same target, and a platform-side rewrite would make the key differ from the one the VF repo computes and break the link between Rounds. Unique in the snapshot when set (`duplicate`) |
+| `logRefs[]` | up to 10 of `{ fileRef, lineRange: { start, end }, role }` | `role` is `defect\|related`. `fileRef` must be a file of the item's Round (`not_in_sample`); `lineRange` uses the VF line-range form (inclusive positive integers, `end >= start`, `malformed`) and `end` is at most the file's line count (`out_of_range`) |
+
+The stable key is compared exactly as stored. Equal target spelling across Models is never treated as the same concept.
+
+**Snapshot size.** The per-item limits above are the contract. The body limit and the normalized snapshot limit are **raised** so that 500 items at these limits fit; the new values are set in the implementing PR from a measured worst case and keep an upper bound, and this document does not state them. Until then the current limits hold. An over-limit request is refused whole (413 over the transport limit, 422 `validation.failed` with `too_long` over the normalized limit), never truncated.
+
+**Field errors** answer 422 `validation.failed`; the path is in `detail.fields`.
+
+| Path suffix | Code | When |
+| --- | --- | --- |
+| `items[i].stableKey` | `duplicate` | The same key, compared exactly as given, twice in one snapshot |
+| `items[i].stableKey.target` | `malformed` | Empty, over 200 characters, or contains `\|`, a line break or a control character |
+| `items[i].recommendation.rationale`, `…checks[j].expected`, `…checks[j].observed` | `too_long`, `secret_detected`, `malformed` | Over 600 / 120 characters, a secret pattern, or a line break or control character |
+| `items[i].recommendation.similarCases`, `items[i].recommendation.checks`, `items[i].logRefs` | `too_many` | More than 3 / 10 / 10 entries |
+| `items[i].recommendation.recommendedClass` | `malformed` | A value outside `defect\|practice\|false_positive` |
+| `items[i].logRefs[j].fileRef` | `not_in_sample` | The file is not a log file of the item's Round |
+| `items[i].logRefs[j]` | `malformed` | `start` > `end`, a non-positive integer, or an unknown `role` |
+| `items[i].logRefs[j].lineRange.end` | `out_of_range` | Beyond the file's line count |
+
+Example of one item with every new field:
+
+```json
+{
+  "itemId": "it-0142",
+  "itemKind": "single",
+  "reviewState": "decidable",
+  "checkIds": ["EQ-0123"],
+  "memberCount": 1,
+  "claimDigest": "…64 lowercase hex…",
+  "membershipDigest": "…",
+  "evidenceDigest": "…",
+  "ruleDigest": "…",
+  "contentRef": { "artifactId": "c-77", "sha256": "…", "mediaType": "text/plain", "locator": "artifact:c-77", "contentClass": "internal" },
+  "membersRef": { "artifactId": "m-77", "sha256": "…", "mediaType": "text/plain", "locator": "artifact:m-77", "contentClass": "internal" },
+  "evidenceRefs": [],
+  "recommendation": {
+    "recommendedClass": "practice",
+    "rationale": "Module 3 logs this warning at every lot change; the spec does not require the event.",
+    "similarCases": [{ "kind": "vf_item", "requestId": "6f1c9a5e-0d7b-4a3e-9c21-2b5d8e4f1a10", "itemId": "it-0088" }],
+    "checks": [{ "checkId": "EQ-0123", "expected": "No WARN at lot change", "observed": "WARN at 14:02:11" }]
+  },
+  "stableKey": { "checkId": "EQ-0123", "target": "Module3/LotChange" },
+  "logRefs": [{ "fileRef": "3d2f…#20261208_14.txt", "lineRange": { "start": 48211, "end": 48213 }, "role": "defect" }]
+}
+```
+
+**Human action `itemDecide`** (final form; `menuId`, `concurrency`, replay and precedence above are unchanged):
+
+| Field | Rule |
+| --- | --- |
+| `classification` | `defect\|practice\|false_positive\|close_unverified`. The server derives and stores `choice`: `defect` → `confirm`, `practice` and `false_positive` → `reject`, `close_unverified` → `close_unverified`. The digest is the digest of the derived `ReviewDecision`, so existing digest vectors and stored digests stay valid |
+| `reason` | Required when the classification differs from the item's `recommendation.recommendedClass`, when the item has no recommendation, for `close_unverified`, when the decision closes an open vendor check (the reason is the vendor's answer) and when it corrects a `rule` or `auto` decision. Optional otherwise. When an optional reason is omitted the server stores the fixed text «추천과 같음» (a human decision that matches the recommendation); an auto decision stores «자동 분류» and a rule decision stores the rule's reason. The stored `reason` is therefore always 1–1,000 characters: the DB check, the decision digest and VF `ReviewDecision` 0.1.0 stay valid. The VF reviewer must confirm that the fixed texts pass the VF `reason` rule (lead call, [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) decision 6). The judge is the server; the screen mirrors it |
+| `reuse?` | `{ scopeKind: software_version\|model\|vendor, expiresAt? }`; `expiresAt` defaults to 90 days and is at most 365 days ahead (`reuse / range` otherwise); the scope target is the item's own SW version, Model or vendor. Only with `practice` or `false_positive`; creates a decision rule in the same transaction (next subsection) |
+| `corrects?` | `auto\|rule`, sent when the decision replaces a decision of that source. Recorded in the audit detail |
+
+| Order and reason | AP response |
+| --- | --- |
+| 1. Shape and capability (as above) | 403 `forbidden`, or `invalid` with the field code |
+| 2. `reason` missing where required | HTTP 200 `invalid`, `reason / required` |
+| 3. `reuse` with `defect` or `close_unverified`, or `scopeKind: vendor` without `console:access` | HTTP 200 `invalid`, `reuse / unsupported_class`, `reuse / console_required` or `reuse / range`. Nothing is recorded in any of these cases. The screen offers scope `vendor` only to a session with `console:access` |
+| 4. The four VF reasons of the precedence table above | Unchanged |
+
+A decision with `defect` or `practice` on an item with an open vendor check closes that check in the same transaction. `false_positive` and `close_unverified` leave it open.
+
+**Vendor check actions.** Human session with `lifecycle.item.decide`, open Round, decidable item, same `menuId` and `concurrency: 'none'`.
+
+| Action | `input` | Success `data` | Refusals (`invalid`) |
+| --- | --- | --- | --- |
+| `logLifecycle.vfItemVendorAsk` | `{ requestId, itemId, question }`. `question` is one line of 1–1,000 characters, ADR-0117 string checks | `{ eventId, itemId, askedAt }` | `itemId / vendor_check_open` (already asked), `itemId / item_not_decidable`, `requestId / round_closed` |
+| `logLifecycle.vfItemVendorWithdraw` | `{ requestId, itemId }` | `{ itemId, withdrawnAt }` | `itemId / vendor_check_none`, `itemId / not_asker` (neither the actor who asked nor `console:access`), `requestId / round_closed` |
+
+**Queries** (same transport, cursor binding and ACL rules as the screen queries above):
+
+| Query | Parameters | Response |
+| --- | --- | --- |
+| `vfItemEvidence` · `log-model-round` | `requestId, itemId, logRefIndex` | `{ lines: [{ lineNo, text }], context: { fileRef, fromLine, toLine }, truncated: boolean }`. One audited read per call; a failed audit fails the read. Context is the same file, 20 lines before and after, cut at the file bounds |
+| `vfVendorChecks` · `log-model-round` | `projectId?, limit?, cursor?` | `{ rows, nextCursor, total }`. Open checks only: stable key, check IDs, target, question, evidence references |
+| `vfCheckAgreement` · `log-model-round` | `requestId` | `{ rows: [{ checkId, n, m }] }` for the check IDs of the request's items. The counts cover every Round of the Workspace the viewer can see, without a period limit; `streak` is per (model, stable key) and has no place here. An item with several `checkIds` counts once under each of them (lead call; the `checkId` of its stable key is one value the VF domain picks for the group and is not the unit of agreement). `n` and `m` only; a percentage is the screen's to show from `n >= 5` |
+| `vfItemHistory` · `log-model-round` | `requestId, itemId` | `{ rows }`: the latest 50 decisions of the same stable key across the project's Rounds, newest first, each Round visibility-checked; only this item's decisions when it has no key |
+| `vfReviewItems` additions | `view?: all\|diff` (default `diff` from the second Round) | Rows add `classification`, `source`, `stableKey`, `roundState: new\|continuing\|resolved\|regressed` (null without a key), `recommendation`, `vendorCheck: 'open'|null`, `sampled`. `counts` adds `vendorWait`, `resolved`, `autoClassified`, `sampled` |
+
+**Audit.** `lifecycle.item.decided` detail adds optional `source` (`human|rule|auto`), `ruleId` and `corrects`. `lifecycle.item.vendor_check.asked|answered|withdrawn` (subject: original request; detail: `itemId`, `stableKey`, no question text).
+
+### Decision rules and auto-classification (#3933)
+
+Same status as the previous subsection ([ADR-0186](../../../adr/0186-decision-reuse-rules-and-auto-classification.md)). Rights are in [05 Permission Policy](../05-permission-policy.md#vf-review-permissions).
+
+**Decision source.** `vf_item_decision` gains `source` (`human|rule|auto`, default `human`; legacy rows read as `human`), `rule_id` and `auto_basis` (`{ decisionIds: string[], streak: number }`). A DB check refuses `defect` and `close_unverified` on a row whose source is not `human`. Rule and auto rows are written only inside snapshot admission, under the original request lock, by the Workspace's `system` actor, and never on an item with an open vendor check: admission carries the open check over first and evaluates rules after that, because a vendor check is closed only by a human decision (lead call, [ADR-0186](../../../adr/0186-decision-reuse-rules-and-auto-classification.md) decision 2). **They do not imitate a human decision row**: the actor is the system actor and `source` names the rule or the auto basis. They are real rows of the same store — same CAS pointer, digest, history and effective decision set.
+
+**Apply claim, `decisions[]`.** The VF `ReviewDecision` with `recordedAt` as `submitted_at` gains these fields. They are **explicit contract fields on the wire**, not only audit text. AP writes them once at decision time and passes them through unchanged. A system decision never imitates a human one: its `actor_id` is the system actor and `actorKind` says so. The new fields are **not part of the decision digest** (the digest of the derived `ReviewDecision` above is unchanged, so stored digests and the decision-set digest stay valid); they travel next to it in the same object. The apply claim's `decisions[]` is also the input the VF worker builds its report from.
+
+| Field | Type | Required | Limit and rule |
+| --- | --- | --- | --- |
+| `actorKind` | `human\|system` | always | `human` for a person's decision, `system` for a rule or auto decision. `system` goes with the Workspace system actor's `actor_id` (a UUID, never a person's); `human` goes with a person's `actor_id`. Any other pair is an AP bug and is never sent |
+| `source` | `human\|rule\|auto` | always | `human` goes only with `actorKind: 'human'`; `rule` and `auto` only with `system` |
+| `ruleId` | UUID string | when `source` is `rule` | The applied decision rule. Omitted for other sources |
+| `autoBasis` | `{ decisionIds: string[], streak: integer }` | when `source` is `auto` | `decisionIds` are the UUIDs of the human decisions the auto decision rests on: all of source `human`, at least 5 and at most 50 (the newest 50 when the streak is longer). `streak` is the count AP computed at admission, a safe integer of at least 5. Omitted for other sources |
+
+The apply claim carries `choice` only. `classification` is not a wire field until VF raises the contract version ([ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) owner question 4), so `practice` and `false_positive` both read as `reject` in `user-verdicts.json`.
+
+**The VF worker must accept a non-person `actor_id` with `actorKind: 'system'`**, must not refuse or rewrite the decision, and writes it into `user-verdicts.json` as received. Its report must show human and system decisions apart: a count of each, and for a system decision its `source` with `ruleId` or `autoBasis.decisionIds`. Items with an open vendor check are excluded from the set for every source. A worker that cannot accept these fields ends the follow-up with `/result { outcome: 'failed', failureCode: 'decision_actor_unsupported' }` (ID syntax, 1–200 ASCII characters). `decision_actor_unsupported` is the only code of these fields and the only one a worker submits; AP produces `actorKind`, `source`, `ruleId` and `autoBasis`. A worker that rejects a non-person `actor_id` fails the apply for every request that holds a rule or auto decision.
+
+The examples show only the fields these decisions add; every `decisions[]` entry also carries the `ReviewDecision` fields (`run_id`, `verdict_revision`, the five digests, `decision_id`, `submitted_at`) and `decisionVersion`, `decisionDigest`.
+
+Rule decision (a human decision carries `"actorKind": "human"`, `"source": "human"` and a person's `actor_id`, and neither `ruleId` nor `autoBasis`):
+
+```json
+{
+  "contract_version": "0.1.0",
+  "run_id": "6f1c9a5e-0d7b-4a3e-9c21-2b5d8e4f1a10",
+  "item_id": "it-0142",
+  "choice": "reject",
+  "reason": "Same warning at every lot change; accepted behavior.",
+  "actor_id": "9e0a1c44-2b7d-4f3a-9c15-6d2e8b4a7f01",
+  "source": "rule",
+  "actorKind": "system",
+  "ruleId": "9b0e6d3a-1c2b-4d5e-8f60-7a9b8c7d6e5f"
+}
+
+```
+
+`actor_id` here is the Workspace system actor's UUID, not a person's.
+
+Auto decision:
+
+```json
+{
+  "contract_version": "0.1.0",
+  "run_id": "6f1c9a5e-0d7b-4a3e-9c21-2b5d8e4f1a10",
+  "item_id": "it-0143",
+  "choice": "reject",
+  "reason": "자동 분류",
+  "actor_id": "9e0a1c44-2b7d-4f3a-9c15-6d2e8b4a7f01",
+  "source": "auto",
+  "actorKind": "system",
+  "autoBasis": {
+    "decisionIds": [
+      "0c4b2a71-5e3d-4f28-9a17-3c6d9e2b8a01",
+      "1d5c3b82-6f4e-4a39-8b28-4d7e0f3c9b02",
+      "2e6d4c93-7a5f-4b4a-9c39-5e8f1a4dac03"
+    ],
+    "streak": 6
+  }
+}
+```
+
+`decisionIds` shows three of the qualifying ids for brevity; the wire carries all of them, and `streak` is the count AP computed at admission.
+
+**Rules and revocation.**
+
+| Action | `input` | Success `data` | Refusals (`invalid`) |
+| --- | --- | --- | --- |
+| `logLifecycle.vfDecisionRuleRevoke` | `{ ruleId, reason }` (reason 1–500) | `{ ruleId, revokedAt }` | `ruleId / not_revoker`, `ruleId / already_revoked` |
+| `queueSettingsUpdate` field | `autoClassSamplePercent`: integer 0–100 | as the action | `autoClassSamplePercent / range` |
+| `vfDecisionRules` · `log-model-round` | `stableKey?, includeRevoked?, limit?, cursor?` | `{ rows }`: key, classification, scope, reason, expiresAt, createdBy, origin decision, revoked |
+
+A rule always has `expiresAt`: at most 365 days ahead, no permanent rule, 90 days when `reuse` omits it. `reuse / range` answers a later date.
+
+**Audit.** `lifecycle.item.auto_classified` (subject: original request; detail `itemId`, `classification`, `streak`, `sampled`, `decisionVersion`; actor: system), `lifecycle.item.rule_created|rule_revoked` (ids, scope kind, expiry, classification; no reason text).
+
+**Gate.** Rule, auto and sample code lives outside `gate-actions.ts` and `gate-rules.ts`, writes no verdict, rule result, `gate_decision`, stage or development event, and a source test pins that the Gate files import none of it. `buildBasis` input and `gateDecide` are byte-identical.
 
 ### VF item discussion issue (#3809 d)
 
