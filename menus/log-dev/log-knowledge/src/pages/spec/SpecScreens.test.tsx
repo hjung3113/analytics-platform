@@ -45,6 +45,14 @@ function mount(search = '', draft: Record<string, unknown> | null = null, id = m
   }, menuAction: async req => { writes.push(req); if (createInvalid && req.action === 'logKnowledge.specDraftCreate') return { outcome: 'invalid', fieldErrors: [{ path: ['modelId'], code: 'draft_exists' }] } as unknown as ActionResponse<never>; return saveInvalid ? { outcome: 'invalid', fieldErrors: [{ path: ['text'], code: 'malformed' }] } as unknown as ActionResponse<never> : (conflict ? { outcome: 'conflict', currentVersion: '2' } : { outcome: 'ok', data: { revisionId: rev, version: '2' }, version: '2' }) as unknown as ActionResponse<never>; } });
   return mountWith({ registry, adapter, ui: <SpecScreen params={{ modelId: id }} />, slot: true });
 }
+/** Text a person can see: a name's id sits in a hidden element (`ActorName`, #3763), DOM text but out of the page. */
+function visibleText(root: Element): string {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('[hidden]')) text += node.textContent;
+  return text;
+}
+
 describe('production model spec screen', () => {
   it.each([
     [{ computable: false, reason: 'no_catalog' }, '명세 커버리지 계산 불가', '검증 규칙 카탈로그를 아직 받지 못했습니다'],
@@ -430,7 +438,7 @@ describe('production model spec screen', () => {
     const history = await screen.findByRole('tabpanel', { name: lang === 'ko' ? 'Revision 이력' : 'Revision history' });
     // The publisher is a person label since rq12 Q47 («사용자 admin»: the lookup knows no name for the fixture id).
     const line = `${lang === 'ko' ? '사용자' : 'User'} admin · 2026-11-01 09:00`;
-    expect(await within(history).findByText((_, node) => node?.tagName === 'P' && node.textContent === line)).toBeTruthy();
+    expect(await within(history).findByText((_, node) => node?.tagName === 'P' && visibleText(node) === line)).toBeTruthy();
   });
 
   // UX C3: every dialog names its close button in the active language.
@@ -498,13 +506,6 @@ describe('people on the model spec', () => {
   const AUTHOR = '0000000a-0000-4000-8000-000000000003', UNNAMED = 'bbbbbbbb-0000-4000-8000-000000000004';
   /** The person element of `scope` whose title is `id`, once its label is `text`. */
   const person = (scope: HTMLElement, id: string, text: string) => waitFor(() => expect(scope.querySelector(`[title="${id}"]`)?.textContent).toBe(text));
-  /** Text a person can see: text under a `hidden` element is out of the page. */
-  const visibleText = (root: Element) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let text = '';
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('[hidden]')) text += node.textContent;
-    return text;
-  };
 
   it('names the publisher in the header and each publisher in the Revision history, and keeps — for a draft without one', async () => {
     people = { [PUBLISHER]: '한지우', [EARLIER]: '강민서' };
@@ -533,16 +534,19 @@ describe('people on the model spec', () => {
     const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
     await person(changes, AUTHOR, '윤도현');
     await person(changes, UNNAMED, '사용자 bbbbbbbb');
-    for (const id of [AUTHOR, UNNAMED]) expect(changes.textContent).not.toContain(id);
+    for (const id of [AUTHOR, UNNAMED]) expect(visibleText(changes)).not.toContain(id);
   });
 
-  it('reads repeated change authors as plain text, with one «작성자 ID 보기» for the list (#3763 C6)', async () => {
+  it('makes only each change author\'s first name a tab stop; repeats point at its id element (#3763)', async () => {
     people = { [AUTHOR]: '윤도현' };
     extraChanges = [AUTHOR, AUTHOR, UNNAMED].map((createdBy, index) => ({ ...change, id: `00000007-0000-4000-8000-00000000001${index}`, createdBy }));
     mount('&tab=changes');
     const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
     await person(changes, AUTHOR, '윤도현');
-    expect([...changes.querySelectorAll(`[title="${AUTHOR}"], [title="${UNNAMED}"]`)].every(name => !name.hasAttribute('tabindex'))).toBe(true);
-    expect(within(changes).getAllByRole('button', { name: '작성자 ID 보기' })).toHaveLength(1);
+    const [first, ...repeats] = changes.querySelectorAll<HTMLElement>(`[title="${AUTHOR}"]`);
+    expect(first?.getAttribute('tabindex')).toBe('0');
+    expect(repeats.length).toBe(1);
+    expect(repeats.every(name => !name.hasAttribute('tabindex') && name.getAttribute('aria-describedby') === first?.getAttribute('aria-describedby'))).toBe(true);
+    expect(changes.querySelector(`[title="${UNNAMED}"]`)?.getAttribute('tabindex')).toBe('0');
   });
 });

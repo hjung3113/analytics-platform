@@ -18,8 +18,6 @@ export const COMPONENTS_MESSAGES = {
   fileAttachCancel: { ko: '올리기 취소', en: 'Cancel upload' },
   fileAttachDismiss: { ko: '목록에서 지우기', en: 'Remove from list' },
   fileDeleted: { ko: '삭제된 파일', en: 'Deleted file' },
-  actorIdsShow: { ko: '사람 ID 보기', en: 'Show people IDs' },
-  actorIdsList: { ko: '사람 ID', en: 'People IDs' },
   statusChangeTrigger: { ko: '상태 변경', en: 'Change status' },
   statusChangeTarget: { ko: '변경할 상태', en: 'New status' },
   statusChangeReason: { ko: '결정 사유 (한 줄)', en: 'Reason (one line)' },

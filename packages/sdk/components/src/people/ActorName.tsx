@@ -1,101 +1,72 @@
-import { useId, type ReactElement, type ReactNode } from 'react';
-import { useActorLabels, useMessages } from '@ap/kernel';
-import { Button, cn, FocusTooltip, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { useId, type ReactNode } from 'react';
+import { useActorLabels } from '@ap/kernel';
+import { cn, FocusTooltip } from '@ap/ui';
 
 /** What the name reads when there is no person (a missing or empty id). */
 const NO_PERSON = '—';
+
+/**
+ * How a name reaches its person's full id.
+ * - `own`: its own tab stop; keyboard focus opens the id as a tooltip; it holds the hidden id element that describes it.
+ * - `repeat`: a later name of a person already named in the same list: no tab stop, described by that earlier name's id
+ *   element (`descriptionId`), so the list keeps one tab stop per person.
+ * - `inControl`: inside a control (a row's button) that is the tab stop: no tab stop; it holds the id element
+ *   (`descriptionId`) the control points its `aria-describedby` at.
+ */
+export type ActorNameMode = 'own' | 'repeat' | 'inControl';
 
 export interface ActorNameProps {
   /** The person's user id. `null`, `undefined` or an empty string reads «—». */
   id: string | null | undefined;
   /** A display name the read already carries: shown as is, and nothing is looked up for it. Empty or absent → the Kernel rule. */
   name?: string | null;
-  /**
-   * `false` for a name that repeats down a list or sits inside a control: plain text with the id on pointer hover (`title`)
-   * only. Keyboard users then reach the id through the control (`ActorIdTip`) or the list's one `ActorIdsButton`.
-   * Default `true`: the name is its own tab stop with the id as tooltip and description.
-   */
-  tabStop?: boolean;
+  /** Default `own`. In a list, `useActorNameList` gives each row its mode. */
+  mode?: ActorNameMode;
+  /** The id of the hidden element holding the person's id: the one this name holds (`own`, `inControl`) or points at (`repeat`). */
+  descriptionId?: string;
   /** Classes of the name; «—» is plain text. */
   className?: string;
 }
 
-/** The id, hidden from the page but the description of what names it (`aria-describedby`), so it is read once. */
-function IdDescription({ id, describes }: { id: string; describes: string }) {
-  return <span id={describes} hidden>{id}</span>;
-}
-
 /**
  * A person's readable name by the Kernel rule (`useActorLabels`: the looked-up name, else «나», else «사용자 <id 앞 8자>»), so
- * inside a `PeopleNamesScope` it joins the screen's one lookup. The full id stays reachable without becoming text of the page:
- * pointer hover shows the native `title`, keyboard focus opens the same text as a tooltip, and a hidden element holding the id
- * is the name's description (`aria-describedby`).
+ * inside a `PeopleNamesScope` it joins the screen's one lookup. The full id stays reachable without becoming visible text:
+ * every name keeps it as the native `title` for pointer hover, and a hidden element holding it is the description
+ * (`aria-describedby`) of the name or of the control around it. Keyboard focus on an `own` name opens it as a tooltip.
  */
-export function ActorName({ id, name: carried, tabStop = true, className }: ActorNameProps): ReactNode {
+export function ActorName({ id, name: carried, mode = 'own', descriptionId, className }: ActorNameProps): ReactNode {
   const label = useActorLabels(id && !carried ? [id] : []);
-  const describes = useId();
+  const generated = useId();
   // Plain text, so it reads as part of the line around it, as a hand-written «—» did.
   if (!id) return NO_PERSON;
   const name = carried || label(id);
-  if (!tabStop) return <span className={className} title={id}>{name}</span>;
-  return <>
-    <FocusTooltip label={id} describedBy={describes}>
-      <span tabIndex={0} className={cn('rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring', className)}>{name}</span>
-    </FocusTooltip>
-    <IdDescription id={id} describes={describes} />
-  </>;
-}
-
-export interface ActorIdTipProps {
-  /** The person's user id; without one the control is drawn as it is. */
-  id: string | null | undefined;
-  /** One focusable control (a row's button or link) that already names the person, e.g. with `<ActorName tabStop={false} />`. */
-  children: ReactElement;
-}
-
-/**
- * The id on a control that already names a person: keyboard focus on the control opens the id as a tooltip, the control is
- * described by it, and its own action stays. No tab stop of its own: a list row keeps one stop.
- */
-export function ActorIdTip({ id, children }: ActorIdTipProps): ReactNode {
-  const describes = useId();
-  if (!id) return children;
-  return <>
-    <FocusTooltip label={id} describedBy={describes} nativeTitle={false}>{children}</FocusTooltip>
-    <IdDescription id={id} describes={describes} />
-  </>;
-}
-
-export interface ActorIdsButtonProps {
-  /** Every person the list names, repeats and empty values included; each person is listed once by id. */
-  ids: readonly (string | null | undefined)[];
-  /** The button's text when the list names a role, e.g. «작성자 ID 보기». Default «사람 ID 보기». */
-  label?: string;
-  className?: string;
+  const described = descriptionId ?? generated;
+  // Hidden from the page, still the description of what points at it.
+  const idElement = <span id={described} hidden>{id}</span>;
+  switch (mode) {
+    case 'repeat': return <span className={className} title={id} aria-describedby={descriptionId}>{name}</span>;
+    case 'inControl': return <><span className={className} title={id}>{name}</span>{idElement}</>;
+    case 'own': return <>
+      <FocusTooltip label={id} describedBy={described}>
+        <span tabIndex={0} className={cn('rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring', className)}>{name}</span>
+      </FocusTooltip>
+      {idElement}
+    </>;
+  }
 }
 
 /**
- * One tab stop for a list whose names repeat (`<ActorName tabStop={false} />` in each row): opens each person once, name and
- * full id, in a popover. Two people with the same name stay apart by id. Escape returns focus to the button. Nothing without
- * a person.
+ * For a list that names people row by row (in the order it renders them): each person's first name is `own`, a later name
+ * of the same person is a `repeat` described by that first name's id element. Rows without a person get nothing.
  */
-export function ActorIdsButton({ ids, label, className }: ActorIdsButtonProps): ReactNode {
-  const m = useMessages(COMPONENTS_MESSAGES);
-  const people = [...new Set(ids.filter((id): id is string => !!id))];
-  const name = useActorLabels(people);
-  if (people.length === 0) return null;
-  return <Popover>
-    <PopoverTrigger asChild>
-      <Button type="button" variant="ghost" size="sm" className={className}>{label ?? m('actorIdsShow')}</Button>
-    </PopoverTrigger>
-    <PopoverContent align="start" padding="compact" className="w-auto max-w-96">
-      <ul aria-label={m('actorIdsList')} className="grid gap-1 text-xs">
-        {people.map(id => <li key={id} className="grid gap-0.5">
-          <span className="text-text-primary">{name(id)}</span>
-          <span className="t-mono break-all text-text-secondary select-all">{id}</span>
-        </li>)}
-      </ul>
-    </PopoverContent>
-  </Popover>;
+export function useActorNameList(ids: readonly (string | null | undefined)[]): (index: number) => Pick<ActorNameProps, 'mode' | 'descriptionId'> {
+  const prefix = useId();
+  const first = new Map<string, number>();
+  ids.forEach((id, index) => { if (id && !first.has(id)) first.set(id, index); });
+  return index => {
+    const id = ids[index];
+    const firstIndex = id ? first.get(id) : undefined;
+    if (firstIndex === undefined) return {};
+    return { mode: firstIndex === index ? 'own' : 'repeat', descriptionId: `${prefix}-person-${firstIndex}` };
+  };
 }

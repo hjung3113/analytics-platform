@@ -271,14 +271,22 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
 });
 
 describe('the people who decided keep their full id reachable (#3763)', () => {
-  it('the decision row names one person as its own tab stop described by the id; activity names are plain text with the id on hover', () => {
+  it('the decision row names one person as its own tab stop described by the id', () => {
     const decided = decision('confirm', 1, '검토자 A');
     mount(detail({ decisions: [decided], currentDecision: decided, decisionVersion: 1, pending: false }));
     const name = within(property('현재 결정')).getByText('검토자 A');
     expect([name.getAttribute('tabindex'), name.getAttribute('title')]).toEqual(['0', ID]);
     const description = document.getElementById(name.getAttribute('aria-describedby') ?? '');
     expect([description?.hidden, description?.textContent]).toEqual([true, ID]);
-    const actor = region('activity').getByTitle(ID);
-    expect([actor.textContent, actor.hasAttribute('tabindex')]).toEqual(['검토자 A', false]);
+  });
+
+  it('in the activity, the decider\'s first name is the tab stop; later decisions by the same person point at its id', () => {
+    const decisions = [decision('confirm', 1, '검토자 A'), decision('reject', 2, '검토자 A')];
+    mount(detail({ decisions, currentDecision: decisions[1], decisionVersion: 2, pending: false }));
+    const [first, repeat] = region('activity').getAllByTitle(ID);
+    expect([first?.textContent, first?.getAttribute('tabindex'), repeat?.textContent, repeat?.hasAttribute('tabindex')]).toEqual(['검토자 A', '0', '검토자 A', false]);
+    expect(repeat?.getAttribute('aria-describedby')).toBe(first?.getAttribute('aria-describedby'));
+    const description = document.getElementById(first?.getAttribute('aria-describedby') ?? '');
+    expect([description?.hidden, description?.textContent]).toEqual([true, ID]);
   });
 });

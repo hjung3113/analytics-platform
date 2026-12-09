@@ -79,10 +79,3 @@ it('keeps a description the trigger names while closed and open, once (#3763)', 
   expect(button).toHaveAccessibleDescription('0000-ID');
 });
 
-it('can leave the native title to the trigger\'s content (#3763)', () => {
-  render(<FocusTooltip label="0000-ID" nativeTitle={false}><button type="button"><span title="0000-ID">이름</span></button></FocusTooltip>);
-  const button = screen.getByRole('button', { name: '이름' });
-  expect(button).not.toHaveAttribute('title');
-  act(() => { button.focus(); });
-  expect(screen.getByRole('tooltip')).toHaveTextContent('0000-ID');
-});

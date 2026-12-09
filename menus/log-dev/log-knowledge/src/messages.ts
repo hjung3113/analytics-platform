@@ -578,8 +578,6 @@ export const specMessages = {
   modelBasis: { ko: '모델 기준', en: 'Model basis' },
   releasedAt: { ko: '발행 시각', en: 'Released at' },
   releasedBy: { ko: '발행자', en: 'Released by' },
-  authorIds: { ko: '작성자 ID 보기', en: 'Show author IDs' },
-  publisherIds: { ko: '발행자 ID 보기', en: 'Show publisher IDs' },
   effectiveSpecification: { ko: '실효 명세', en: 'Effective specification' },
   sameAsModelSpecification: { ko: '모델 명세 그대로', en: 'Same as model specification' },
   connectedChanges: { ko: '연결된 변경점', en: 'Connected changes' },

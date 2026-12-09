@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { groupId, type GroupMember } from '@ap/contracts';
 import { createRegistry, I18nProvider, PeopleNamesScope, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
-import { ActorIdsButton, ActorIdTip, ActorName } from '../ActorName';
+import { ActorName, useActorNameList } from '../ActorName';
 
 const KNOWN = 'a1b2c3d4-0000-4000-8000-000000000001';
 const UNNAMED = 'abcdef12-3456-4000-8000-000000000002';
@@ -87,60 +87,50 @@ it('draws its keyboard focus outline clear of the glyphs, like other inline focu
   expect(screen.getByText('김개발')).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-focus-ring');
 });
 
-it('without a tab stop: plain text with the id on pointer hover only', async () => {
-  mount(<p><ActorName id={KNOWN} tabStop={false} /></p>);
+it('in a list, each person\'s first name is the tab stop with the tooltip; a repeat is not focusable and is described by that same id element', async () => {
+  const user = userEvent.setup();
+  const ids = [KNOWN, UNNAMED, KNOWN, null, KNOWN];
+  function Rows() {
+    const names = useActorNameList(ids);
+    return <ul>{ids.map((id, index) => <li key={index}><ActorName id={id} {...names(index)} /></li>)}</ul>;
+  }
+  mount(<PeopleNamesScope><Rows /><button type="button">다음 동작</button></PeopleNamesScope>);
   await flush();
+  const [first, ...repeats] = screen.getAllByText('김개발');
+  expect(repeats).toHaveLength(2);
+  expect(first).toHaveAttribute('tabindex', '0');
+  const description = document.getElementById(first!.getAttribute('aria-describedby') ?? '');
+  expect([description?.hidden, description?.textContent]).toEqual([true, KNOWN]);
+  for (const repeat of repeats) {
+    expect(repeat).not.toHaveAttribute('tabindex');
+    expect(repeat).toHaveAttribute('title', KNOWN);
+    expect(repeat.getAttribute('aria-describedby')).toBe(first!.getAttribute('aria-describedby'));
+  }
+  // One id element per person: the repeats render none of their own.
+  expect(document.querySelectorAll('[hidden]')).toHaveLength(2);
+  // Tab visits one name per person, then moves on; the first name opens the tooltip.
+  await user.tab();
+  expect(first).toHaveFocus();
+  expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN);
+  await user.tab();
+  expect(screen.getByText('사용자 abcdef12')).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: '다음 동작' })).toHaveFocus();
+});
+
+it('inside a control: no tab stop; it holds the id element the control is described by, and the id stays on pointer hover', async () => {
+  const user = userEvent.setup();
+  const select = vi.fn();
+  mount(<button type="button" aria-describedby="publisher" onClick={select}>r2 <ActorName id={KNOWN} mode="inControl" descriptionId="publisher" /></button>);
+  await flush();
+  const button = screen.getByRole('button', { name: 'r2 김개발' });
+  expect(button).toHaveAccessibleDescription(KNOWN);
   const name = screen.getByText('김개발');
   expect(name).not.toHaveAttribute('tabindex');
   expect(name).toHaveAttribute('title', KNOWN);
-  expect(name).not.toHaveAttribute('aria-describedby');
-});
-
-it('ActorIdTip: an existing control shows and describes the id on keyboard focus, one tab stop, its own action kept (C4)', async () => {
-  const user = userEvent.setup();
-  const select = vi.fn();
-  mount(<ul><li><ActorIdTip id={KNOWN}><button type="button" onClick={select}>r2 <ActorName id={KNOWN} tabStop={false} /></button></ActorIdTip></li></ul>);
-  await flush();
-  const button = screen.getByRole('button', { name: 'r2 김개발' });
-  // The name inside keeps the pointer title; the row's button gets none of its own.
-  expect(button).not.toHaveAttribute('title');
   await user.tab();
   expect(button).toHaveFocus();
-  expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN);
-  expect(button).toHaveAccessibleDescription(KNOWN);
   await user.keyboard('{Enter}');
   expect(select).toHaveBeenCalledTimes(1);
-  await user.tab();
-  expect(button).not.toHaveFocus();
-  expect(screen.queryByRole('tooltip')).toBeNull();
   expect(visibleText(document.body)).not.toContain(KNOWN);
-});
-
-it('ActorIdsButton: one tab stop for a list of repeated names; it lists each person once by id, namesakes apart (C6)', async () => {
-  const user = userEvent.setup();
-  const ids = [KNOWN, KNOWN, KNOWN, NAMESAKE, null, UNNAMED, KNOWN];
-  mount(<PeopleNamesScope><section aria-label="변경점">
-    <ul>{ids.map((id, index) => <li key={index}><ActorName id={id} tabStop={false} /></li>)}</ul>
-    <ActorIdsButton ids={ids} />
-    <button type="button">다음 동작</button>
-  </section></PeopleNamesScope>);
-  await flush();
-  const show = screen.getByRole('button', { name: '사람 ID 보기' });
-  await user.tab();
-  expect(show).toHaveFocus();
-  await user.tab();
-  expect(screen.getByRole('button', { name: '다음 동작' })).toHaveFocus();
-
-  await user.click(show);
-  const list = within(await screen.findByRole('list', { name: '사람 ID' }));
-  const rows = list.getAllByRole('listitem').map(row => row.textContent);
-  expect(rows).toEqual([`김개발${KNOWN}`, `김개발${NAMESAKE}`, `사용자 abcdef12${UNNAMED}`]);
-  await user.keyboard('{Escape}');
-  expect(screen.queryByRole('list', { name: '사람 ID' })).toBeNull();
-  expect(show).toHaveFocus();
-});
-
-it('ActorIdsButton draws nothing without a person', () => {
-  mount(<ActorIdsButton ids={[null, undefined, '']} />);
-  expect(screen.queryByRole('button')).toBeNull();
 });

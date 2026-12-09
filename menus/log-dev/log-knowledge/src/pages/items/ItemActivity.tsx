@@ -2,7 +2,7 @@ import { itemBadgeMessages, itemMessages } from '../../messages';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, ActorIdsButton, ActorName, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
+import { ActivityStream, ActorName, useActorNameList, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
 import { useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
@@ -135,17 +135,18 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
   // One fragment in every state, so a failed read never remounts the composer (its draft and unconfirmed send live in it).
   const composerAndOutcome = <>{composer}{outcome && <OutcomeView response={outcome} onRetry={pages.restart} emptyText={tx(itemMessages.activityEmpty)} compact>{() => null}</OutcomeView>}</>;
 
-  const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
+  // Each actor's first name is the tab stop to the id; repeats point at it (one stop per person).
+  const names = useActorNameList(pages.rows.map(entry => entry.actorId));
+  const entries: ActivityStreamEntry[] = pages.rows.map((entry, index) => {
     const Icon = ICON[entry.kind];
     return {
       id: entry.id, at: entry.at, icon: <Icon aria-hidden />, title: tx(entryTitle(entry)),
-      actor: <ActorName id={entry.actorId} tabStop={false} />, content: <EntryContent entry={entry} />,
+      actor: <ActorName id={entry.actorId} {...names(index)} />, content: <EntryContent entry={entry} />,
     };
   });
-  // Repeated actors read as plain names; their ids are one tab stop for the whole stream.
-  return <><ActorIdsButton ids={pages.rows.map(entry => entry.actorId)} className="justify-self-start" /><ActivityStream entries={entries} categories={offered.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}
+  return <ActivityStream entries={entries} categories={offered.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}
     category={category} onCategoryChange={id => { const next = offered.find(candidate => candidate === id); if (next) setCategory(next); }}
     hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
     onLoadOlder={pages.error ? pages.retry : pages.load}
-    status={status} onRetry={pages.restart} emptyText={outcome ? '' : tx(emptyText)} composer={composerAndOutcome} /></>;
+    status={status} onRetry={pages.restart} emptyText={outcome ? '' : tx(emptyText)} composer={composerAndOutcome} />;
 }
