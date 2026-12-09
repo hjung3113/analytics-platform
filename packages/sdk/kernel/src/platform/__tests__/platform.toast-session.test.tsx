@@ -351,4 +351,25 @@ describe('committed toast lifetimes', () => {
     act(() => { vi.advanceTimersByTime(1); });
     expect(listed()).toBe('');
   });
+
+  it.each(['backward', 'forward'] as const)('keeps the elapsed lifetime across a %s wall-clock jump', direction => {
+    setup();
+    let id = 0;
+    act(() => { id = host.toast('Timed'); });
+    act(() => { vi.advanceTimersByTime(3000); });
+    vi.setSystemTime(Date.now() + (direction === 'backward' ? -1 : 1) * 3600000);
+
+    // Adding a second entry reconciles the running timer before the hold captures its remaining time.
+    act(() => { host.toast('Other', { action: { label: 'Other action', onAction: vi.fn() } }); });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(listed()).toBe('TimedOther');
+    act(() => { host.holdToast(id, true); });
+    act(() => { vi.advanceTimersByTime(10000); });
+    expect(listed()).toBe('TimedOther');
+    act(() => { host.holdToast(id, false); });
+    act(() => { vi.advanceTimersByTime(1499); });
+    expect(listed()).toBe('TimedOther');
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(listed()).toBe('Other');
+  });
 });

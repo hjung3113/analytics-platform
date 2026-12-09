@@ -4,14 +4,15 @@ import { DetailDrawer } from '@ap/components';
 import { House, ListTodo, MessagesSquare, MessageSquarePlus, Rocket, Star } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, useI18n } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatform, useToastList, type HostPlatform } from '@ap/kernel/host';
 import type { FeatureSlot, PlatformSlots } from '@ap/kernel';
 import { AppShell } from '../AppShell';
 import { AppRail } from '../AppRail';
 import { AppSidebar } from '../AppSidebar';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace, testScreen } from '@ap/kernel/testing';
 import { carrySetId, groupId, menuPermission, spaceId, type GroupId, type Permission, type PlatformAdapter, type Session } from '@ap/contracts';
-import { useEffect, useState, type ReactNode } from 'react';
+import { startTransition, Suspense, use, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 
 function menu(id: string, group: GroupId, path: string, permission: Permission) {
   return { id, group, path, permission, primary: true, label: { ko: '운영 홈', en: 'Operations home' }, description: { ko: '', en: '' }, icon: House, requiresScope: false, context: noContext, pageType: 'overview' as const, features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] };
@@ -779,6 +780,105 @@ describe('toast action and caller-driven dismiss (#761 k2)', () => {
     const base = vi.getTimerCount();
     for (let i = 0; i < 3; i += 1) fireEvent.click(fire);
     expect(vi.getTimerCount()).toBe(base + 2);
+  });
+  it('keeps a committed eviction final when React replays an urgent add after a pending dismissal', async () => {
+    let reveal = () => {};
+    const gate = new Promise<void>(resolve => { reveal = resolve; });
+    let beginDismiss = () => {};
+    let host!: HostPlatform;
+    let second = 0;
+    const commits: number[][] = [];
+    function Probe() {
+      const currentHost = useHostPlatform();
+      const toasts = useToastList();
+      useLayoutEffect(() => {
+        host = currentHost;
+        commits.push(toasts.map(toast => toast.id));
+      }, [currentHost, toasts]);
+      return null;
+    }
+    function Dismiss() {
+      const [waiting, setWaiting] = useState(false);
+      useLayoutEffect(() => {
+        beginDismiss = () => startTransition(() => {
+          host.dismissToast(second);
+          setWaiting(true);
+        });
+      }, []);
+      return waiting ? <DismissGate /> : null;
+    }
+    function DismissGate() {
+      use(gate);
+      return <div>Dismissal committed</div>;
+    }
+    mount(<><Probe /><Suspense><Dismiss /></Suspense></>);
+    act(() => { vi.runOnlyPendingTimers(); });
+    const base = vi.getTimerCount();
+    // Restore the spies before the suite switches back to real timers.
+    using timerSpies = { [Symbol.dispose]: () => { vi.restoreAllMocks(); } };
+    const schedule = vi.spyOn(globalThis, 'setTimeout');
+    const cancel = vi.spyOn(globalThis, 'clearTimeout');
+    const onAction = vi.fn();
+    let first = 0;
+    let third = 0;
+    act(() => {
+      first = host.toast('First notice', { action: { label: 'Undo first', onAction }, durationMs: 100 });
+      second = host.toast('Second notice', { durationMs: 500 });
+    });
+    const stack = document.querySelector('[data-toast-stack]')!;
+    const announcements = () => Array.from(stack.querySelectorAll('[aria-live="polite"] p'), entry => entry.textContent);
+    expect(commits.at(-1)).toEqual([first, second]);
+    expect(vi.getTimerCount()).toBe(base + 2);
+    const firstTimer = schedule.mock.results[schedule.mock.calls.findIndex(([, delay]) => delay === 100)]?.value;
+    expect(firstTimer).toBeDefined();
+
+    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = globals.IS_REACT_ACT_ENVIRONMENT;
+    globals.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      beginDismiss();
+      flushSync(() => { third = host.toast('Third notice', { durationMs: 1000 }); });
+    } finally {
+      globals.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+    expect(commits.at(-1)).toEqual([second, third]);
+    expect(screen.queryByText('Dismissal committed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Undo first' })).toBeNull();
+    expect(vi.getTimerCount()).toBe(base + 2);
+    const afterEviction = commits.length;
+    await act(async () => { reveal(); });
+    expect(screen.getByText('Dismissal committed')).toBeInTheDocument();
+    expect.soft(commits.at(-1)).toEqual([third]);
+    expect.soft(commits.slice(afterEviction).flat()).not.toContain(first);
+    expect.soft(screen.queryByRole('button', { name: 'Undo first' })).toBeNull();
+    expect.soft(vi.getTimerCount()).toBe(base + 1);
+    expect(cancel.mock.calls.filter(([timer]) => timer === firstTimer)).toHaveLength(1);
+    expect(schedule.mock.calls.filter(([, delay]) => delay === 100)).toHaveLength(1);
+    expect.soft(announcements().map(message => message?.split(': ')[1])).toEqual(['First notice', 'Second notice', 'Third notice']);
+    expect(onAction).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(vi.getTimerCount()).toBe(base);
+  });
+  it.each([
+    { control: '되돌리기', movesAway: false },
+    { control: '닫기', movesAway: false },
+    { control: '되돌리기', movesAway: true },
+  ])('hands off focus on eviction ($control, moved away: $movesAway)', ({ control, movesAway }) => {
+    mount(<ActionProbe onAction={vi.fn()} />);
+    const fire = screen.getByRole('button', { name: 'fire' });
+    fireEvent.click(fire);
+    const item = document.querySelector<HTMLElement>('[data-toast-item]')!;
+    const focused = within(item).getByRole('button', { name: control });
+    act(() => { focused.focus(); });
+    expect(focused).toHaveFocus();
+    if (movesAway) act(() => { fire.focus(); });
+    const main = document.getElementById('platform-main')!;
+    using focusMain = vi.spyOn(main, 'focus');
+    fireEvent.click(fire);
+    fireEvent.click(fire);
+    expect(item).not.toBeInTheDocument();
+    expect(movesAway ? fire : main).toHaveFocus();
+    expect(focusMain).toHaveBeenCalledTimes(movesAway ? 0 : 1);
   });
   it('a held toast whose shell unmounts releases the hold and still expires', () => {
     function Host() {

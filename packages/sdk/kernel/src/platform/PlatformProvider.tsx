@@ -66,13 +66,22 @@ type ToastClock =
 type ToastEntry = { toast: Toast; clock: ToastClock | null };
 type ToastState = { gen: string; entries: readonly ToastEntry[] };
 
-function addToast(state: ToastState, entry: ToastEntry): ToastState {
-  const { entries } = state;
-  if (entries.length < MAX_VISIBLE_TOASTS) return { ...state, entries: [...entries, entry] };
-  const nonDanger = entries.findIndex(({ toast }) => toast.tone !== 'danger');
-  if (nonDanger < 0 && entry.toast.tone !== 'danger') return state;
-  const evicted = Math.max(0, nonDanger);
-  return { ...state, entries: [...entries.filter((_, index) => index !== evicted), entry] };
+function admitToasts(entries: readonly ToastEntry[]) {
+  if (entries.length <= MAX_VISIBLE_TOASTS) return { visible: entries, overflowIds: new Set<number>() };
+  const visible: ToastEntry[] = [];
+  const overflowIds = new Set<number>();
+  for (const entry of entries) {
+    if (visible.length === MAX_VISIBLE_TOASTS) {
+      const nonDanger = visible.findIndex(({ toast }) => toast.tone !== 'danger');
+      if (nonDanger < 0 && entry.toast.tone !== 'danger') {
+        overflowIds.add(entry.toast.id);
+        continue;
+      }
+      for (const evicted of visible.splice(Math.max(0, nonDanger), 1)) overflowIds.add(evicted.toast.id);
+    }
+    visible.push(entry);
+  }
+  return { visible, overflowIds };
 }
 
 function removeToast(state: ToastState, id: number): ToastState {
@@ -267,18 +276,18 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   // Toast text and actions can carry private data (#2075). Reset during render so descendants never see the old session's entries.
   const [toastState, setToastState] = useState<ToastState>(() => ({ gen, entries: [] }));
   if (toastState.gen !== gen) setToastState({ gen, entries: [] });
-  const toasts = useStable(toastState.gen === gen ? toastState.entries.map(entry => entry.toast) : NO_TOASTS, sameItems);
+  const { visible, overflowIds } = useMemo(() => admitToasts(toastState.entries), [toastState.entries]);
+  const toasts = useStable(toastState.gen === gen ? visible.map(entry => entry.toast) : NO_TOASTS, sameItems);
   const { open: paletteOpen, session: paletteSession, setOpen: setPaletteOpen } = useFocusGate(paletteFocus, session);
   const { open: switcherOpen, session: switcherSession, setOpen: setSwitcherOpen } = useFocusGate(switcherFocus, session);
   const toastId = useRef(1);
 
   useLayoutEffect(() => {
-    const { entries } = toastState;
-    if (toastState.gen !== gen || entries.length === 0) return;
-    const now = Date.now();
+    if (toastState.gen !== gen || visible.length === 0) return;
+    const now = performance.now();
     const readyIds = new Set<number>();
     const timers: ReturnType<typeof setTimeout>[] = [];
-    for (const { toast, clock } of entries) {
+    for (const { toast, clock } of visible) {
       if (clock?.phase === 'ready') readyIds.add(toast.id);
       if (clock?.phase === 'running') {
         const { deadline } = clock;
@@ -290,12 +299,14 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
         }, Math.max(0, deadline - now)));
       }
     }
-    // Capture only ids in this commit. A rebased update can include an earlier add that was still pending here.
-    if (readyIds.size > 0) {
+    // Adds only enqueue candidates. Record the committed overflow by ID so replay can neither choose a different victim
+    // for the same overflow nor restore one. Start clocks only for survivors of this commit, even if replay includes a pending add.
+    if (overflowIds.size > 0 || readyIds.size > 0) {
       setToastState(state => {
         if (state.gen !== gen) return state;
-        let changed = false;
-        const entries = state.entries.map(entry => {
+        const retained = overflowIds.size > 0 ? state.entries.filter(entry => !overflowIds.has(entry.toast.id)) : state.entries;
+        let changed = retained.length !== state.entries.length;
+        const entries = retained.map(entry => {
           if (entry.clock?.phase !== 'ready' || !readyIds.has(entry.toast.id)) return entry;
           changed = true;
           return { ...entry, clock: { phase: 'running' as const, deadline: now + entry.clock.remainingMs } };
@@ -304,7 +315,7 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       });
     }
     return () => { for (const timer of timers) clearTimeout(timer); };
-  }, [gen, toastState]);
+  }, [gen, toastState.gen, visible, overflowIds]);
 
   useLayoutEffect(() => {
     revisions.state = 'active';
@@ -335,14 +346,14 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       toast: { id, text, tone, ...(detail === undefined ? {} : { detail }), ...(action ? { action } : {}) },
       clock: Number.isFinite(duration) ? { phase: 'ready', remainingMs: duration } : null,
     };
-    setToastState(state => state.gen === gen ? addToast(state, entry) : state);
+    setToastState(state => state.gen === gen ? { ...state, entries: [...state.entries, entry] } : state);
     return id;
   }, [revisions, revision, gen]);
   const dismissToast = useCallback((id: number) => {
     setToastState(state => removeToast(state, id));
   }, []);
   const holdToast = useCallback((id: number, held: boolean) => {
-    const now = Date.now();
+    const now = performance.now();
     setToastState(state => {
       const entry = state.entries.find(item => item.toast.id === id);
       const clock = entry?.clock;
