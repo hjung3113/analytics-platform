@@ -6,7 +6,7 @@ import type { TipTapDoc } from './RichEditor';
 import { AttachmentRef, type AttachmentRefAttrs } from './extensions/attachmentRef';
 import { Mention } from './extensions/mention';
 import { AttachmentImage, readerBaseSchemas, readerBlockSchemas } from './content-schema';
-import { getExtensionsForSurface } from './allowlist-local';
+import { hasFullEditorChrome, rendersStructuralBlocks } from './allowlist-local';
 import { withOutlineAnchors } from './outline';
 import { sanitizeClient, type ClientSanitizeSurface } from './sanitizeClient';
 
@@ -102,7 +102,7 @@ export function RichContentRenderer({
     // each mode so legacy call sites stay safe without code changes.
     const effectiveSurface: ClientSanitizeSurface =
       surface ?? (mode === 'reporter_visible' ? 'public-update' : 'internal-comment');
-    const extended = getExtensionsForSurface(effectiveSurface).includes('heading');
+    const extended = rendersStructuralBlocks(effectiveSurface);
     const sanitized = sanitizeClient(doc, effectiveSurface);
     // stripMentions is moved inside useMemo so generateHTML is only re-invoked
     // when doc or mode actually change — not on every parent render.
@@ -125,7 +125,8 @@ export function RichContentRenderer({
       className={cn('rich-content max-w-none break-keep wrap-anywhere [&_a]:text-text-link [&_a]:underline-offset-4 [&_a]:hover:underline', size === 'sm' && 'text-sm', className)}
       data-mode={mode}
       data-rich-list-content=""
-      data-rich-extended={surface && getExtensionsForSurface(surface).includes('heading') || undefined}
+      data-rich-extended={surface && rendersStructuralBlocks(surface) || undefined}
+      data-rich-typography={surface && hasFullEditorChrome(surface) || undefined}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: BE sanitizer is authoritative per ADR-0011
       dangerouslySetInnerHTML={{ __html: html }}
     />

@@ -212,18 +212,21 @@
   .rich-content pre {
     white-space: pre-wrap;
   }
-  :is(.rich-editor[data-surface="voc-description"] .ProseMirror, .rich-content[data-rich-extended]) {
+  :is(.rich-editor[data-surface="voc-description"] .ProseMirror, .rich-content[data-rich-typography]) {
     @apply text-sm leading-relaxed break-keep;
     p { @apply my-2; }
-    h1 { @apply mt-4 mb-2 text-xl font-semibold; }
-    h2 { @apply mt-4 mb-2 text-lg font-semibold; }
-    h3 { @apply mt-3 mb-2 text-base font-semibold; }
     :is(ul, ol) { @apply my-2; }
-    blockquote { @apply my-3 border-l border-border-strong pl-3 text-text-secondary; }
-    hr { @apply my-4 border-border-subtle; }
     pre { @apply my-3 rounded-md bg-surface-popover p-3 font-mono text-xs whitespace-pre-wrap; }
     code { @apply rounded-sm bg-surface-popover font-mono; }
     img { @apply my-2 max-w-full h-auto rounded-md; }
+  }
+  /* Structural blocks: every surface that carries them; the typography above stays with the VOC description. */
+  :is(.rich-editor[data-surface="voc-description"] .ProseMirror, .rich-content[data-rich-extended]) {
+    h1 { @apply mt-4 mb-2 text-xl font-semibold; }
+    h2 { @apply mt-4 mb-2 text-lg font-semibold; }
+    h3 { @apply mt-3 mb-2 text-base font-semibold; }
+    blockquote { @apply my-3 border-l border-border-strong pl-3 text-text-secondary; }
+    hr { @apply my-4 border-border-subtle; }
     table { @apply my-3 w-full border-collapse table-fixed; }
     th, td { @apply relative border border-border-strong p-2 align-top wrap-anywhere; }
     th { @apply bg-surface-row-selected text-left font-semibold; }

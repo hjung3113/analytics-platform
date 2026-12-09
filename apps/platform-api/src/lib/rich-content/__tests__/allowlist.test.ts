@@ -82,18 +82,20 @@ describe('shared rich-content allowlist', () => {
       'italic',
       'link',
       'attachmentRef',
+      'codeBlock',
+      'table',
     ]);
-    expect(getExtensionsForSurface('public-update')).toEqual(['bold', 'italic', 'list']);
+    expect(getExtensionsForSurface('public-update')).toEqual(['bold', 'italic', 'list', 'codeBlock', 'table']);
     expect(getExtensionsForSurface('internal-comment')).toEqual([
-      'bold',
-      'italic',
-      'code',
-      'list',
-      'link',
-      'mention',
-      'attachmentRef',
+      'bold', 'italic', 'underline', 'code', 'list', 'link', 'mention', 'attachmentRef',
+      'heading', 'strike', 'highlight', 'color',
+      'blockquote', 'horizontalRule', 'codeBlock', 'taskList', 'table', 'details', 'tableOfContents',
     ]);
-    expect(getExtensionsForSurface('comment')).toEqual(['bold', 'italic', 'code', 'list', 'link']);
+    expect(getExtensionsForSurface('comment')).toEqual([
+      'bold', 'italic', 'underline', 'code', 'list', 'link',
+      'heading', 'strike', 'highlight', 'color',
+      'blockquote', 'horizontalRule', 'codeBlock', 'taskList', 'table', 'details', 'tableOfContents',
+    ]);
   });
 
   it('attachmentRef and mention are leaf nodes wherever they are allowed', () => {

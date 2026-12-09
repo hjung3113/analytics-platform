@@ -105,7 +105,7 @@ function pasteComment(value: string, html = '') {
   const editor = element(editorSelector);
   const event = new Event('paste', { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'clipboardData', {
-    value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? html : value },
+    value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? html : type === 'text/plain' ? value : '' },
   });
   act(() => editor.dispatchEvent(event));
 }

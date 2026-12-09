@@ -27,7 +27,8 @@ it.each(Object.entries(recipes))('publishes thin scrollbars through the %s recip
 it('contains pasted tables and wraps unbroken cell text in editor and reader CSS', async () => {
   const compiler = await compile(recipes.shared.join('\n'), { base, onDependency: () => {} });
   const css = compiler.build([]).replace(/\s+/g, ' ');
-  expect(css).toMatch(/th, td \{[^}]*overflow-wrap: anywhere;/);
+  // The compiler may print the nested `th, td` rule as one list or as two prefixed selectors; both wrap cell text.
+  expect(css).toMatch(/(?:th, td|\) td) \{[^}]*overflow-wrap: anywhere;/);
   expect(css).toMatch(/\.rich-editor\[data-surface="voc-description"\] \.ProseMirror \.tableWrapper, \.rich-content\[data-rich-extended\] \[data-rich-table-scroll\] \{[^}]*overflow-x: auto;/);
 });
 

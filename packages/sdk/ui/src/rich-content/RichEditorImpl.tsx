@@ -4,7 +4,7 @@ import { Node as ProseNode } from '@tiptap/pm/model';
 import * as React from 'react';
 import { cn } from '../utils/cn';
 import type { RichEditorProps, RichEditorToolbarApi, TipTapDoc } from './RichEditor';
-import { getExtensionsForSurface } from './allowlist-local';
+import { getExtensionsForSurface, hasFullEditorChrome } from './allowlist-local';
 import { buildExtensionsForSurface } from './editor-extensions';
 import { RichEditorToolbar } from './RichEditorToolbar';
 import { EditorExtras, type SlashMenuAssociation } from './EditorExtras';
@@ -75,7 +75,7 @@ export default function RichEditorImpl({
         'data-rich-list-content': '',
         'aria-multiline': 'true',
         ...(ariaLabel ? { 'aria-label': ariaLabel } : {}),
-        ...(getExtensionsForSurface(surface).includes('heading') ? {
+        ...(hasFullEditorChrome(surface) ? {
           'aria-expanded': slashMenu ? 'true' : 'false',
           ...(slashMenu ? { 'aria-controls': slashMenu.id, 'aria-activedescendant': slashMenu.activeId } : {}),
         } : {}),
@@ -215,18 +215,18 @@ export default function RichEditorImpl({
     [editor, surface, toolbarStickyOffset],
   );
 
-  const supportsHeading = getExtensionsForSurface(surface).includes('heading');
+  const fullChrome = hasFullEditorChrome(surface);
   const toolbarContent = toolbar
     ? toolbar(editor, toolbarApi)
-    : editor && <RichEditorToolbar editor={editor} surface={surface} stickyOffset={toolbarStickyOffset} minimal={!supportsHeading}
-      {...(supportsHeading && onAttach ? { attach: toolbarApi.attach } : {})} />;
+    : editor && <RichEditorToolbar editor={editor} surface={surface} stickyOffset={toolbarStickyOffset} minimal={!fullChrome}
+      {...(fullChrome && onAttach ? { attach: toolbarApi.attach } : {})} />;
 
   return (
     <>
       {toolbarContent}
       {uploadError && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">첨부 파일을 올리지 못했습니다. 다시 시도해 주세요.</p>}
       {overLimit && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">내용이 너무 깁니다. 줄여야 저장할 수 있습니다.</p>}
-      {editor && supportsHeading && <EditorExtras editor={editor} surface={surface} actionMessages={actionMessages} onMenuChange={setSlashMenu} />}
+      {editor && fullChrome && <EditorExtras editor={editor} surface={surface} actionMessages={actionMessages} onMenuChange={setSlashMenu} />}
       {/*
         `minHeight` sizes this wrapper, but the editable element TipTap renders
         inside it (`.ProseMirror`) is only as tall as its content. Everything
@@ -240,7 +240,7 @@ export default function RichEditorImpl({
       */}
       <EditorContent
         editor={editor}
-        data-rich-gutter={!disabled && supportsHeading ? '' : undefined}
+        data-rich-gutter={!disabled && fullChrome ? '' : undefined}
         className={cn(
           'flex max-w-none flex-col focus:outline-hidden [&_.ProseMirror]:flex-1 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
           minHeight ? 'min-h-(--rich-editor-min-height)' : undefined,
