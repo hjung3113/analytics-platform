@@ -216,7 +216,7 @@ describe('onboarding mock import and registration', () => {
 
   it.each([
     ['another user\'s upload', async () => { setRole('admin'); const id = await upload(batch()); setRole('engineer'); return id; }, [{ path: ['uploadId'], code: 'not_found' }]],
-    ['an unknown upload id', async () => 'F-mock-404', [{ path: ['uploadId'], code: 'not_found' }]],
+    ['an unknown upload id', async () => '00000005-0000-4000-8000-000000000404', [{ path: ['uploadId'], code: 'not_found' }]],
     ['a file that is not JSON', async () => upload('{not json'), [{ path: ['file'], code: 'not_json' }]],
     ['a file the validator refuses', async () => upload(batch({ bad: true })), [{ path: ['file', 'occurrences', '0'], code: 'schema' }]],
   ])('importSampleWindow refuses %s as invalid and stores nothing', async (_what, uploadId, fieldErrors) => {
@@ -287,7 +287,7 @@ describe('onboarding mock import and registration', () => {
   it('both writes need eqv-studio:window-import', async () => {
     setRole('viewer');
     expect((await act('eqv.registerEquipment', { equipmentId: 'eqnew03', label: 'x', vendorId: 'synth-maker', modelId: 'synth-model' })).outcome).toBe('forbidden');
-    expect((await act('eqv.importSampleWindow', { equipmentId: 'eqsynth03', uploadId: 'F-mock-1' })).outcome).toBe('forbidden');
+    expect((await act('eqv.importSampleWindow', { equipmentId: 'eqsynth03', uploadId: '00000005-0000-4000-8000-000000000001' })).outcome).toBe('forbidden');
   });
 });
 

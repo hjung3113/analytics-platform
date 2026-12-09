@@ -2,6 +2,16 @@
 import { stageLifecycleFixture } from './fixtures';
 import { stageValidationIssue } from './issues';
 import { stageVfIssueSample, stageVfSample } from './vf-review/model';
+
+let conformanceIssueUploads: string[] = [];
+let conformanceIssueFilesToDelete: { issueId: string; attachmentId: string }[] = [];
+export function setConformanceIssueUploads(uploadIds: readonly string[]): void {
+  conformanceIssueUploads = [...uploadIds];
+}
+export function setConformanceIssueFilesToDelete(files: readonly { issueId: string; attachmentId: string }[]): void {
+  conformanceIssueFilesToDelete = [...files];
+}
+
 // #1447 lifecycle actions are stateful; stage fresh mock-only targets for each conformance request.
 const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
   projectCreate: () => ({ modelId: stageLifecycleFixture({ withoutProject: true }).modelId, kind: 'new', ownerActorId: 'admin' }),
@@ -21,6 +31,16 @@ const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
   // #1808 human validation records: each request gets a fresh Round and issue.
   validationIssueRegister: () => { const t = stageLifecycleFixture(); return { projectId: t.projectId, firstRoundId: t.roundId, title: '적합성 항목', body: '적합성 설명' }; },
   validationIssueComment: () => ({ issueId: stageValidationIssue(stageLifecycleFixture()).issueId, body: '적합성 댓글' }),
+  validationIssueAttachFiles: () => {
+    const uploadId = conformanceIssueUploads.shift();
+    if (uploadId === undefined) throw new Error('Conformance issue uploads must be staged before sampling validationIssueAttachFiles');
+    return { issueId: stageValidationIssue(stageLifecycleFixture()).issueId, attachmentIds: [uploadId] };
+  },
+  validationIssueDeleteFile: () => {
+    const file = conformanceIssueFilesToDelete.shift();
+    if (file === undefined) throw new Error('Conformance issue files must be linked before sampling validationIssueDeleteFile');
+    return { ...file, reason: 'Conformance file removal' };
+  },
   validationIssueCorrect: () => ({ issueId: stageValidationIssue(stageLifecycleFixture()).issueId, field: 'body', body: '적합성 정정' }),
   validationIssueLinkOccurrence: () => { const t = stageLifecycleFixture(); return { issueId: stageValidationIssue(t).issueId, roundId: t.roundId }; },
   validationIssueLinkEvidence: () => ({ occurrenceId: stageValidationIssue(stageLifecycleFixture()).occurrenceId, refs: [{ fileRef: 's3://synthetic/sample-01.log', line: 1, fileSha256: 'a'.repeat(64) }] }),

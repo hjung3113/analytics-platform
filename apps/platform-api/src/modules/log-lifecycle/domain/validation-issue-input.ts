@@ -1,30 +1,15 @@
 import { z } from 'zod';
 import { COMMENT_BODY_MAX, normalizeCommentDocument } from '@ap/contract-schemas/rich-content';
-import { type TipTapDoc, VALIDATION_ISSUE_FILE_DELETE_REASON_MAX, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
+import { type TipTapDoc, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { commentSecretField } from '../../../lib/rich-content/comment-secret.js';
 import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 import { parseEvidenceRefs } from './evidence-ref-intake.js';
-import { reasonHasEmail } from './file-delete-reason.js';
+import { fileDeleteReason } from '../../../lib/input/file-delete-reason.js';
+import { prose } from '../../../lib/input/prose.js';
 import { rowReferenceList } from '../../../lib/input/row-references.js';
-import { cleanText, looksSecret } from '../../../lib/secret-text.js';
+import { looksSecret } from '../../../lib/secret-text.js';
 import { ISSUE_STATES } from './validation-issue-states.js';
 
-// Same normalisation as opinion-input: title is one line; prose keeps LF and TAB.
-function clean(value: string, oneLine: boolean): string {
-  return [...value].filter((c) => {
-    const n = c.codePointAt(0) ?? 0;
-    return !(n < 32 || (n >= 127 && n <= 159)) || (!oneLine && (n === 9 || n === 10));
-  }).join('').trim();
-}
-function prose(max: number, required: boolean, oneLine = false) {
-  return z.string().transform((raw, ctx) => {
-    const { text: value, secret } = cleanText(raw, (s) => clean(s, oneLine));
-    if (secret) ctx.addIssue({ code: 'custom', message: 'secret_detected' });
-    if ([...value].length > max) ctx.addIssue({ code: 'custom', message: 'too_long' });
-    if (required && value.length === 0) ctx.addIssue({ code: 'custom', message: 'required' });
-    return value;
-  });
-}
 const id = z.string().uuid();
 const optionalBody = prose(L.body, false).nullish().transform(v => v || null);
 const commentBody = prose(COMMENT_BODY_MAX, true);
@@ -92,14 +77,7 @@ const schemas = {
   linkEvidence: z.object({ occurrenceId: id, refs: evidence }).strict(),
   // #3807 b: the attach-id rule of `roundEvidenceAttach`, capped at VALIDATION_ISSUE_FILES_PER_ATTACH.
   attachFiles: z.object({ issueId: id, attachmentIds: attachmentIdList(id, VALIDATION_ISSUE_FILES_PER_ATTACH) }).strict(),
-  // #3807 h: the admin delete. The reason's e-mail check is judged here; its file-name check needs the row, so the
-  // service judges it under the lock (domain/file-delete-reason.ts).
-  deleteFile: z.object({
-    issueId: id, attachmentId: id,
-    reason: prose(VALIDATION_ISSUE_FILE_DELETE_REASON_MAX, true).superRefine((reason, ctx) => {
-      if (reasonHasEmail(reason)) ctx.addIssue({ code: 'custom', message: 'contains_email' });
-    }),
-  }).strict(),
+  deleteFile: z.object({ issueId: id, attachmentId: id, reason: fileDeleteReason }).strict(),
   commentIssue,
   commentRound: z.object({ roundId: id, ...comment }).strict(),
   correctField: z.object({ issueId: id, field: z.enum(VALIDATION_ISSUE_FIELDS), body: z.string(), correctsEventId: id.nullish().transform(v => v ?? null) }).strict()

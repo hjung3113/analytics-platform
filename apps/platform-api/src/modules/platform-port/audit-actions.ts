@@ -138,6 +138,7 @@ export const AUDIT_ACTION_BY_EVENT_TYPE: Record<AuditEventType, PlatformAuditAct
   'knowledge.item.assessed': 'update',
   'knowledge.item.commented': 'update',
   'knowledge.item.files_attached': 'update',
+  'knowledge.item.file_deleted': 'delete',
   'knowledge.item.restored': 'update',
   'knowledge.item.archived': 'retire',
   'knowledge.spec.draft_saved': 'update',

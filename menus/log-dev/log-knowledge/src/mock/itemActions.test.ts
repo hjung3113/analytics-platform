@@ -235,20 +235,21 @@ describe('registration with the mock adapter', () => {
   const send = (a: ReturnType<typeof adapter>, name: string, input: Row, expectedVersion?: string) =>
     a.menuAction({ action: `logKnowledge.${name}`, context: {}, input, idempotencyKey: key(), ...(expectedVersion === undefined ? {} : { expectedVersion }) });
 
-  it('registers the five publish actions and the reader comment action with their invalidations', () => {
+  it('registers the five publish actions, the reader comment action and the admin file delete with their invalidations', () => {
     expect(() => adapter()).not.toThrow();
     const specs = logKnowledgeActionsMock.filter(a => a.spec.id.startsWith('logKnowledge.item')).map(a => a.spec);
     expect(specs).toEqual([...itemActionSpecs]);
-    expect(specs.map(s => s.id)).toEqual(['itemCreate', 'itemRevise', 'itemAssess', 'itemDerive', 'itemSetArchived', 'itemComment', 'itemAttachFiles'].map(n => `logKnowledge.${n}`));
+    expect(specs.map(s => s.id)).toEqual(['itemCreate', 'itemRevise', 'itemAssess', 'itemDerive', 'itemSetArchived', 'itemComment', 'itemAttachFiles', 'itemDeleteFile'].map(n => `logKnowledge.${n}`));
     for (const spec of specs.slice(0, 5)) {
       expect(spec).toMatchObject({ menuId: 'log-knowledge-items', permission: 'knowledge:item-publish', requiresScope: false });
       expect(spec.invalidates).toEqual(spec.id === 'logKnowledge.itemSetArchived'
         ? [itemsEndpoint, itemDetailEndpoint]
         : [itemsEndpoint, itemDetailEndpoint, itemActivityEndpoint]);
     }
-    expect(specs.at(-2)).toMatchObject({ permission: 'platform:view', invalidates: [itemActivityEndpoint] });
-    expect(specs.at(-1)).toMatchObject({ permission: 'knowledge:item-publish', invalidates: [itemActivityEndpoint] });
-    expect(specs.map(s => s.concurrency)).toEqual(['none', 'version', 'version', 'none', 'version', 'none', 'none']);
+    expect(specs.at(-3)).toMatchObject({ permission: 'platform:view', invalidates: [itemActivityEndpoint] });
+    expect(specs.at(-2)).toMatchObject({ permission: 'knowledge:item-publish', invalidates: [itemActivityEndpoint] });
+    expect(specs.at(-1)).toMatchObject({ permission: 'console:access', invalidates: [itemActivityEndpoint, itemDetailEndpoint] });
+    expect(specs.map(s => s.concurrency)).toEqual(['none', 'version', 'version', 'none', 'version', 'none', 'none', 'none']);
   });
 
   it.each(itemCommentDocuments)('applies the comment document contract to $name', async ({ input, saved, error }) => {

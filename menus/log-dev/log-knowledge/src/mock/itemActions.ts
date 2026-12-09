@@ -18,7 +18,7 @@ import { isUuid,
   ASSESSMENT_DIMENSIONS, EVIDENCE_SOURCE_KINDS, ITEM_LIMITS, ITEM_TYPE_CODES, PROCESSING_STATES, VERIFICATION_STATES,
   itemAssess, itemCreate, itemDerive, itemRevise, itemSetArchived,
 } from '../endpoints';
-import { appendAssessment, appendRevision, insertDerivedLink, insertItem, itemById, latestRevision, setPublicationState, type EvidenceRec, type ItemRec, type RevisionContent } from './items';
+import { activeItemFiles, appendAssessment, appendRevision, insertDerivedLink, insertItem, itemById, latestRevision, setPublicationState, type EvidenceRec, type ItemRec, type RevisionContent } from './items';
 import { byId } from './store';
 import { parseSubjects } from './conceptInput';
 import { itemModelId, judgeSubjects } from './subjectLinks';
@@ -151,7 +151,7 @@ const archivedState = (input: Input): FieldError[] => (itemById(input.id)?.publi
  * none for an Item not yet created) whose SHA-256 is its `contentHash`. The pointer's value rules (owner, row span) are not mirrored here.
  */
 function attachmentEvidenceErrors(rec: ItemRec | undefined, evidence: unknown): FieldError[] {
-  const hashOf = new Map((rec?.attachments ?? []).map(file => [file.attachmentId, file.sha256]));
+  const hashOf = new Map((rec ? activeItemFiles(rec) : []).map(file => [file.attachmentId, file.sha256]));
   return (Array.isArray(evidence) ? (evidence as Input[]) : []).flatMap((e, i): FieldError[] => {
     if (e.sourceKind !== 'attachment') return [];
     // The mock's upload ids are opaque (not uuids), so the reference is compared as given.
