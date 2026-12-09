@@ -33,7 +33,7 @@ const digest = 'a'.repeat(64);
 const binding = { verdictRevision: 'rev-1', snapshotDigest: digest, claimDigest: digest, membershipDigest: digest, evidenceDigest: digest, ruleDigest: digest };
 const ref = { artifactId: 'a', sha256: digest, mediaType: 'application/json', locator: 'artifact:a', contentClass: 'synthetic' } as const;
 const item = { itemId: 'item-1', itemKind: 'single', reviewKind: 'defect_candidate', checkIds: ['R1'], memberCount: 1, contentRef: ref, membersRef: ref, evidenceRefs: [ref], ...binding } as const;
-const decisionInput = (requestId: string) => ({ ...binding, requestId, itemId: item.itemId, expectedVersion: 0, choice: 'confirm', reason: '  검토 완료  ' });
+const decisionInput = (requestId: string) => ({ ...binding, requestId, itemId: item.itemId, expectedVersion: 0, choice: 'confirm', reason: '검토 완료' });
 const postBody = (action: string, input: Record<string, unknown>, idempotencyKey = randomUUID()) => ({ action, context: {}, input, idempotencyKey });
 const create = (requestId: string, overrides = {}, key = randomUUID()) =>
   postBody('logLifecycle.vfFollowupCreate', { requestId, kind: 'remerge', verdictRevision: binding.verdictRevision, ...overrides }, key);

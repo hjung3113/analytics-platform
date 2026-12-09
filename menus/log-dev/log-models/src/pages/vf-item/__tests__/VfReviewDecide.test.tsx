@@ -563,10 +563,11 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
   });
 
   it.each([
-    { label: '1,000 astral code points', value: '😀'.repeat(1000), accepted: true },
+    { label: '500 astral code points (1,000 UTF-16 units)', value: '😀'.repeat(500), accepted: true },
+    { label: '501 astral code points (1,002 UTF-16 units)', value: '😀'.repeat(501), accepted: false },
     { label: '1,000 code points padded with spaces', value: `  ${'가'.repeat(1000)}  `, accepted: true },
     { label: '1,001 code points', value: '가'.repeat(1001), accepted: false },
-  ])('F6: checks the reason length as the server does — $label', async ({ value, accepted }) => {
+  ])('F6: checks the reason length as the server does (UTF-16 units, as VF counts) — $label', async ({ value, accepted }) => {
     const detail = makeDetail('VF-002');
     const { itemDecide } = setup({ sessionGeneration: 'gen-f6-length', read: params => done(makeReview({ selected: params.itemId ? detail : null })) });
     const reason = drawer().getByLabelText(/사유 \(한 줄\)/);
