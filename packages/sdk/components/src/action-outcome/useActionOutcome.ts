@@ -1,22 +1,36 @@
 import { useCallback } from 'react';
 import type { Result } from '@ap/contracts';
-import { UNDO_WINDOW_MS, useMessages, usePlatformOptional } from '@ap/kernel';
+import { UNDO_WINDOW_MS, useMessages } from '@ap/kernel';
+import { useHostPlatformOptional } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
 
 /** A success toast leaves after this long; the Kernel pauses it under the pointer or focus. */
 export const ACTION_OUTCOME_DURATION_MS = 4000;
 /** The failure of the write that `report` received; passed to `onError` as is. */
 export type ActionOutcomeError = Extract<Result<unknown>, { ok: false }>;
-/** Reverses the write. The toast is gone before this runs; its own outcome is said in a second toast. */
+/**
+ * Reverses the write. The toast is gone before this runs; its own outcome is said in a second toast. A returned failure (`ok: false`)
+ * is a confirmed refusal; a throw or a rejection is read as «not confirmed», so a caller whose write may have landed without an
+ * answer must not throw for it.
+ */
 export interface ActionOutcomeUndo {
-  /** Defaults to «되돌리기». */
+  /** Defaults to «되돌리기»; blank falls back to it too. */
   label?: string;
+  /**
+   * Outlives its screen: the Kernel keeps the toast after the menu that raised it is gone, so the callback must not depend on the
+   * screen still being mounted (no state of a departed screen, no port that dies with it). It stops with the session generation
+   * the toast was raised in: after a session change or once the `PlatformProvider` is gone it is not invoked.
+   */
   run: () => Promise<Result<unknown>>;
 }
-/** Opens what the write made. */
+/**
+ * Opens what the write made. Only for a result the screen also shows elsewhere: the toast closes itself after 4 s and «열기» is
+ * a shortcut, never the one way to reach what was made.
+ */
 export interface ActionOutcomeOpen {
-  /** Defaults to «열기». */
+  /** Defaults to «열기»; blank falls back to it too. */
   label?: string;
+  /** The same lifetime as `ActionOutcomeUndo.run`: it outlives its screen, not its session generation. */
   run: () => void;
 }
 /**
@@ -42,28 +56,32 @@ export interface ActionOutcome {
 }
 
 export function useActionOutcome(): ActionOutcome {
-  const platform = usePlatformOptional();
+  const platform = useHostPlatformOptional();
   const m = useMessages(COMPONENTS_MESSAGES);
   const report = useCallback(<T,>(result: Result<T>, spec: ActionOutcomeSpec<T>): void => {
     if (!result.ok) { spec.onError(result); return; }
     if (!platform) return;
-    const { toast, dismissToast } = platform;
+    // The generation is the one of this render, i.e. of the toast about to be raised; a later generation makes the actions inert.
+    const { toast, dismissToast, isCurrentGeneration } = platform;
     const text = typeof spec.success === 'function' ? spec.success(result.value) : spec.success;
     const { undo, open } = spec;
     if (undo) {
       let started = false;
       const id = toast(text, {
         action: {
-          label: undo.label ?? m('actionOutcomeUndo'),
+          label: undo.label?.trim() ? undo.label : m('actionOutcomeUndo'),
           onAction: () => {
             // The toast is gone with the click, but a second call of the same action must not run the undo again.
-            if (started) return;
+            if (started || !isCurrentGeneration()) return;
             started = true;
             dismissToast(id);
             const failed = (message: string) => toast(m('actionOutcomeUndoFailed', { message }), { tone: 'danger', durationMs: ACTION_OUTCOME_DURATION_MS });
-            undo.run().then(
-              outcome => { if (outcome.ok) toast(m('actionOutcomeUndone'), { durationMs: ACTION_OUTCOME_DURATION_MS }); else failed(outcome.detail ?? m('actionOutcomeUndoRefused')); },
-              (error: unknown) => failed(error instanceof Error && error.message ? error.message : m('actionOutcomeUndoRefused')),
+            const unconfirmed = () => toast(m('actionOutcomeUndoUnknown'), { tone: 'danger', durationMs: ACTION_OUTCOME_DURATION_MS });
+            // The async wrapper turns a synchronous throw into a rejection, so every way `run` can end meets in one place.
+            (async () => undo.run())().then(
+              outcome => { if (isCurrentGeneration()) { if (outcome.ok) toast(m('actionOutcomeUndone'), { durationMs: ACTION_OUTCOME_DURATION_MS }); else failed(outcome.detail ?? m('actionOutcomeUndoRefused')); } },
+              // Not a confirmed refusal: the write may or may not have been reversed, so the copy leaves its status open.
+              () => { if (isCurrentGeneration()) unconfirmed(); },
             );
           },
         },
@@ -71,7 +89,7 @@ export function useActionOutcome(): ActionOutcome {
       });
       return;
     }
-    toast(text, open ? { action: { label: open.label ?? m('actionOutcomeOpen'), onAction: open.run }, durationMs: ACTION_OUTCOME_DURATION_MS } : { durationMs: ACTION_OUTCOME_DURATION_MS });
+    toast(text, open ? { action: { label: open.label?.trim() ? open.label : m('actionOutcomeOpen'), onAction: () => { if (isCurrentGeneration()) open.run(); } }, durationMs: ACTION_OUTCOME_DURATION_MS } : { durationMs: ACTION_OUTCOME_DURATION_MS });
   }, [platform, m]);
   return { report };
 }

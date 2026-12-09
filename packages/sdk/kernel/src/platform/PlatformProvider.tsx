@@ -306,6 +306,21 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   }, [gen]);
   const isCurrentGeneration = useCallback(() => revisions.state === 'active' && revisions.get() === revision
     && !retiredGens.current.has(gen) && adapter.session() === session, [revisions, revision, gen, adapter, session]);
+  // The cap is two. A toast retires (timer, duration, owner) with the commit that evicts it, not with the call that raised its
+  // successor: raised inside a transition that suspends, the third toast is not on screen yet and the first still is, with its timer.
+  // Toast ids only rise, so a duration key older than the newest committed toast of its list is the one that commit dropped.
+  useLayoutEffect(() => {
+    const newest = toasts[toasts.length - 1]?.id;
+    if (newest === undefined) return;
+    const shown = new Set(toasts.map(toast => toast.id));
+    for (const old of durations.current.keys()) {
+      if (old >= newest || shown.has(old)) continue;
+      clearTimeout(timers.current.get(old));
+      timers.current.delete(old);
+      durations.current.delete(old);
+      toastOwners.current.delete(old);
+    }
+  }, [toasts]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
     const { tone = 'info', detail, action, durationMs } = options;
     // A call from an older generation (a callback that resolved after a session change notice or an adapter swap) shows nothing: the
@@ -315,14 +330,8 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     if (revisions.state === 'released' || revisions.get() !== revision || retiredGens.current.has(gen)) return -1;
     const id = toastId.current++;
     toastOwners.current.set(id, gen);
-    // Live ids are the duration keys (set here, deleted on expiry/dismiss); the cap drops all but the newest one.
-    for (const old of [...durations.current.keys()].slice(0, -1)) {
-      clearTimeout(timers.current.get(old));
-      timers.current.delete(old);
-      durations.current.delete(old);
-      toastOwners.current.delete(old);
-    }
     const entry: Toast = { id, text, tone, ...(detail === undefined ? {} : { detail }), ...(action ? { action } : {}) };
+    // Live ids are the duration keys (set here, deleted on expiry, dismiss or committed eviction).
     setToastList(held => held.gen === gen ? { gen, list: [...held.list.slice(-1), entry] } : held);
     // An action toast stays by default: the user has to reach and read it first (06 Toast paragraph).
     durations.current.set(id, durationMs ?? (action ? Infinity : 5000));

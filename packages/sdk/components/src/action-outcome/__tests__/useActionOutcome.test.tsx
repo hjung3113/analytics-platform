@@ -2,10 +2,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { groupId, type Result } from '@ap/contracts';
+import { groupId, type PlatformAdapter, type Result, type Session } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, UNDO_WINDOW_MS, useI18n, type Toast } from '@ap/kernel';
-import { noContext, testAdapter, testSpace, useToastsForTest } from '@ap/kernel/testing';
-import { useActionOutcome, type ActionOutcome, type ActionOutcomeSpec } from '../useActionOutcome';
+import { noContext, testAdapter, testSession, testSpace, useToastsForTest } from '@ap/kernel/testing';
+import { useActionOutcome, type ActionOutcomeError, type ActionOutcomeSpec, type ActionOutcome } from '../useActionOutcome';
 
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'main' })],
@@ -15,8 +15,9 @@ const registry = createRegistry({
 
 let outcome!: ActionOutcome;
 let live: readonly Toast[] = [];
-function Driver() {
-  outcome = useActionOutcome();
+function Driver({ withHook = true }: { withHook?: boolean }) {
+  const hook = useActionOutcome();
+  if (withHook) outcome = hook;
   const toasts = useToastsForTest();
   live = toasts;
   return <ul aria-label="toasts">{toasts.map(toast => <li key={toast.id} data-tone={toast.tone}>{toast.text}{toast.action && <button type="button" onClick={toast.action.onAction}>{toast.action.label}</button>}</li>)}</ul>;
@@ -25,9 +26,18 @@ function English() {
   const { setLang } = useI18n();
   return <button type="button" onClick={() => setLang('en')}>to english</button>;
 }
-const mount = (english = false) => render(<I18nProvider><PlatformProvider adapter={testAdapter()} registry={registry}><Driver />{english && <English />}</PlatformProvider></I18nProvider>);
+const tree = (adapter: PlatformAdapter, withHook = true, english = false) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Driver withHook={withHook} />{english && <English />}</PlatformProvider></I18nProvider>;
+const mount = (english = false) => render(tree(testAdapter(), true, english));
 const listed = () => [...screen.getByRole('list', { name: 'toasts' }).children].map(li => li.textContent);
 const ok = <T,>(value: T): Result<T> => ({ ok: true, value });
+/** An adapter whose session changes by notice while the Provider stays mounted. */
+function sessionAdapter() {
+  let session: Session = testSession(['platform:view']);
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  return { adapter, change: () => act(async () => { session = testSession(['platform:view'], { user: { id: 'u2', name: 'u2' } }); listeners.forEach(listener => listener()); }) };
+}
+const undoSpec = (run: () => Promise<Result<unknown>>): ActionOutcomeSpec<number> => ({ success: '숨겼습니다.', undo: { run }, onError: vi.fn() });
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -92,6 +102,35 @@ describe('useActionOutcome', () => {
     expect(listed()).toEqual([]);
   });
 
+  it.each([
+    { how: 'throws before returning a promise', run: () => { throw new Error('network'); } },
+    { how: 'rejects', run: async () => { throw new Error('network'); } },
+  ])('undo that $how: no escape, and one danger toast that leaves the status open', async ({ run }) => {
+    mount();
+    act(() => { outcome.report(ok(1), undoSpec(run)); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '되돌리기' })); });
+    expect(listed()).toEqual(['되돌렸는지 확인하지 못했습니다. 화면을 새로 고쳐 확인해 주세요.']);
+    expect(screen.getByRole('listitem')).toHaveAttribute('data-tone', 'danger');
+    expect(screen.queryByRole('button')).toBeNull();
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(listed()).toEqual([]);
+  });
+
+  it.each([
+    { which: 'undo', label: '', expected: '되돌리기' } as const,
+    { which: 'undo', label: '  \t', expected: '되돌리기' } as const,
+    { which: 'open', label: '', expected: '열기' } as const,
+    { which: 'open', label: ' ', expected: '열기' } as const,
+  ])('a blank $which label falls back to «$expected»', ({ which, label, expected }) => {
+    mount();
+    act(() => {
+      outcome.report(ok(1), which === 'undo'
+        ? { success: '숨겼습니다.', undo: { label, run: async () => ok(null) }, onError: vi.fn() }
+        : { success: '요청을 만들었습니다.', open: { label, run: vi.fn() }, onError: vi.fn() });
+    });
+    expect(screen.getByRole('button', { name: expected })).toBeInTheDocument();
+  });
+
   it('open: one 4 s toast with «열기» whose click runs the opener', () => {
     mount();
     const run = vi.fn();
@@ -109,6 +148,36 @@ describe('useActionOutcome', () => {
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
     act(() => { outcome.report(ok(1), { success: 'Created.', open: { run: vi.fn() }, onError: vi.fn() }); });
     expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument();
+  });
+
+  it('after a session change (Provider still mounted) an action kept from the old toast neither runs nor speaks', async () => {
+    const { adapter, change } = sessionAdapter();
+    render(tree(adapter));
+    const undo = vi.fn(async () => ok(null));
+    const open = vi.fn();
+    act(() => {
+      outcome.report(ok(1), undoSpec(undo));
+      outcome.report(ok(1), { success: '요청을 만들었습니다.', open: { run: open }, onError: vi.fn() });
+    });
+    const [first, second] = live;
+    await change();
+    await act(async () => { first!.action!.onAction(); second!.action!.onAction(); });
+    expect(undo).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(listed()).toEqual([]);
+  });
+
+  it('the screen may leave while its toast stays: the action still runs and its answer is still said', async () => {
+    const run = vi.fn(async () => ok(null));
+    const adapter = testAdapter();
+    const view = render(tree(adapter));
+    act(() => { outcome.report(ok(1), undoSpec(run)); });
+    const action = live[0]!.action!.onAction;
+    view.rerender(tree(adapter, false));
+    expect(listed()).toEqual(['숨겼습니다.되돌리기']);
+    await act(async () => { action(); });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(listed()).toEqual(['되돌렸습니다']);
   });
 
   it('a failed write raises no toast and goes to onError with the failure', () => {
@@ -134,11 +203,41 @@ describe('useActionOutcome', () => {
     expect(vi.getTimerCount()).toBe(timers);
   });
 
+  it('settled, then the Provider unmounts before the answer is read: the answer raises nothing', async () => {
+    let finish!: (result: Result<unknown>) => void;
+    const run = vi.fn(() => new Promise<Result<unknown>>(resolve => { finish = resolve; }));
+    const view = mount();
+    act(() => { outcome.report(ok(1), undoSpec(run)); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '되돌리기' })); });
+    finish(ok(null));
+    // One microtask: the answer's reader is queued, and the Provider unmounts before it runs.
+    await Promise.resolve();
+    view.unmount();
+    const timers = vi.getTimerCount();
+    await act(async () => { await Promise.resolve(); });
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+
   it('the type refuses a spec without onError, and one with both undo and open', () => {
     type Undo = { run: () => Promise<Result<unknown>> };
+    type Open = { run: () => void };
     type WithoutOnError = { success: string; undo: Undo };
-    type WithBoth = { success: string; undo: Undo; open: { run: () => void }; onError: (error: never) => void };
+    type WithBoth = { success: string; undo: Undo; open: Open; onError: (error: ActionOutcomeError) => void };
     expectTypeOf<WithoutOnError extends ActionOutcomeSpec<number> ? true : false>().toEqualTypeOf<false>();
     expectTypeOf<WithBoth extends ActionOutcomeSpec<number> ? true : false>().toEqualTypeOf<false>();
+  });
+
+  // Checked by the package typecheck (a `@ts-expect-error` that no longer errors fails it), not at run time.
+  it('at the call boundary: a valid spec passes, a spec without onError and one with both actions are refused', () => {
+    const accept = (_spec: ActionOutcomeSpec<number>) => {};
+    const onError = (error: ActionOutcomeError) => { void error; };
+    accept({ success: '숨겼습니다.', undo: { run: async () => ok<unknown>(null) }, onError });
+    accept({ success: '만들었습니다.', open: { run: () => {} }, onError });
+    // @ts-expect-error onError is required
+    accept({ success: '숨겼습니다.', undo: { run: async () => ok<unknown>(null) } });
+    // @ts-expect-error undo and open are mutually exclusive
+    accept({ success: '숨겼습니다.', undo: { run: async () => ok<unknown>(null) }, open: { run: () => {} }, onError });
+    // @ts-expect-error the error handler takes ActionOutcomeError
+    accept({ success: '숨겼습니다.', onError: (error: string) => { void error; } });
   });
 });

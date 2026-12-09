@@ -207,4 +207,37 @@ describe('toasts per session generation (#2075)', () => {
       expect(listed()).toBe('');
     } finally { vi.useRealTimers(); }
   });
+
+  it('a third toast queued by a transition that suspends does not disarm a toast still on screen', async () => {
+    const { adapter } = sessionAdapter(testSession(['platform:view']));
+    let raise = () => {};
+    // Never resolves: «셋째» stays queued behind the suspension for the whole test.
+    const gate = new Promise<void>(() => {});
+    function Suspender() { use(gate); return null; }
+    function Suspend() {
+      const [waiting, setWaiting] = useState(false);
+      useLayoutEffect(() => {
+        raise = () => startTransition(() => { host.toast('셋째'); setWaiting(true); });
+      }, []);
+      return waiting ? <Suspender /> : null;
+    }
+    const commits: string[] = [];
+    function Log() {
+      const toasts = useToastList();
+      useLayoutEffect(() => { commits.push(toasts.map(toast => toast.text).join(',')); }, [toasts]);
+      return null;
+    }
+    vi.useFakeTimers();
+    try {
+      render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <Probe /><Log /><ToastProbe /><Suspense fallback={null}><Suspend /></Suspense>
+      </PlatformProvider></I18nProvider>);
+      act(() => { host.toast('첫째'); host.toast('둘째', { durationMs: 6000 }); });
+      await act(async () => { raise(); });
+      // «셋째» is queued behind a suspended transition: the screen still shows the first two, so the first keeps its timer.
+      expect(commits.at(-1)).toBe('첫째,둘째');
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(commits.at(-1)).toBe('둘째');
+    } finally { vi.useRealTimers(); }
+  });
 });

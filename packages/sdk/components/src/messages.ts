@@ -11,6 +11,7 @@ export const COMPONENTS_MESSAGES = {
   actionOutcomeUndone: { ko: '되돌렸습니다', en: 'Undone' },
   actionOutcomeUndoFailed: { ko: '{message} 변경은 그대로 남아 있습니다.', en: '{message} The change stays.' },
   actionOutcomeUndoRefused: { ko: '되돌리지 못했습니다.', en: 'Could not undo.' },
+  actionOutcomeUndoUnknown: { ko: '되돌렸는지 확인하지 못했습니다. 화면을 새로 고쳐 확인해 주세요.', en: 'Could not confirm whether the undo was applied. Refresh the screen to check.' },
   fileAttachUnavailable: { ko: '이 환경에서는 파일을 올릴 수 없습니다.', en: 'File uploads are unavailable here.' },
   fileAttachTooLarge: { ko: '{limit}를 넘는 파일은 올릴 수 없습니다.', en: 'Files over {limit} cannot be uploaded.' },
   fileAttachWrongType: { ko: '올릴 수 있는 파일 형식은 {extensions}입니다.', en: 'Accepted file types: {extensions}.' },
