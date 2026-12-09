@@ -63,9 +63,9 @@ describe('StatusBadgeFrame leading dot', () => {
     { tone: 'internal-doing', token: '--status-internal-doing', dotClass: 'bg-status-internal-doing' },
     { tone: 'internal-done', token: '--status-internal-done', dotClass: 'bg-status-internal-done' },
     { tone: 'danger', token: '--text-danger', dotClass: 'bg-accent-danger' },
-    { tone: 'muted', token: '--text-muted', dotClass: 'bg-text-muted' },
+    { tone: 'muted', token: '--text-muted', dotClass: 'bg-accent-neutral' },
     { tone: 'success', token: '--text-success', dotClass: 'bg-accent-success' },
-    { tone: 'warning', token: '--text-warning', dotClass: 'bg-text-warning' },
+    { tone: 'warning', token: '--text-warning', dotClass: 'bg-accent-warn' },
   ] as const)('renders a decorative $tone dot before the compact label', ({ tone, token, dotClass }) => {
     const { getByText } = render(<StatusBadgeFrame appearance="compact" tone={tone} dot>x</StatusBadgeFrame>);
     const frame = getByText('x');

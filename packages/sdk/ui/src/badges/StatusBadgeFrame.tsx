@@ -1,4 +1,5 @@
 import type * as React from 'react';
+import { STATUS_TONE_COLOR } from '../components/statusTone.js';
 import { cn } from '../utils/cn.js';
 
 export type StatusBadgeAppearance =
@@ -44,53 +45,41 @@ const APPEARANCE_CLASS: Record<StatusBadgeAppearance, string> = {
   link: 'inline-flex h-5 items-center rounded px-1.5 text-tiny font-medium leading-none',
 };
 
-const TONE_STYLE: Record<StatusBadgeTone, { text: string; tint: string; token: string; dot: string }> = {
+// Backgrounds and tint tokens are this badge's own; the label and dot colours come from the shared tone table (`muted` is its `neutral`).
+const TONE_COLOR: Record<StatusBadgeTone, { label: string; dot: string }> = {
+  success: STATUS_TONE_COLOR.success,
+  warning: STATUS_TONE_COLOR.warning,
+  muted: STATUS_TONE_COLOR.neutral,
+  danger: STATUS_TONE_COLOR.danger,
+  'internal-todo': STATUS_TONE_COLOR['internal-todo'],
+  'internal-doing': STATUS_TONE_COLOR['internal-doing'],
+  'internal-done': STATUS_TONE_COLOR['internal-done'],
+};
+
+const TONE_TINT: Record<StatusBadgeTone, { tint: string; token: string }> = {
   success: {
-    text: 'text-text-success-label',
     token: '--text-success',
-    dot: 'bg-accent-success',
     // eslint-disable-next-line shadcn/no-arbitrary-values -- status tint keeps the exact rgb alpha its #750 12% contrast ratios were measured on
     tint: 'bg-[rgb(var(--text-success)/0.12)]',
   },
   warning: {
-    text: 'text-text-warning-label',
     token: '--text-warning',
-    dot: 'bg-text-warning',
     // eslint-disable-next-line shadcn/no-arbitrary-values -- status tint keeps the exact rgb alpha its #750 12% contrast ratios were measured on
     tint: 'bg-[rgb(var(--text-warning)/0.12)]',
   },
   muted: {
-    text: 'text-text-secondary',
     token: '--text-muted',
-    dot: 'bg-text-muted',
     // eslint-disable-next-line shadcn/no-arbitrary-values -- status tint keeps the exact rgb alpha its #750 12% contrast ratios were measured on
     tint: 'bg-[rgb(var(--text-muted)/0.12)]',
   },
   danger: {
-    text: 'text-text-danger-label',
     token: '--text-danger',
-    dot: 'bg-accent-danger',
     // eslint-disable-next-line shadcn/no-arbitrary-values -- status tint keeps the exact rgb alpha its #750 12% contrast ratios were measured on
     tint: 'bg-[rgb(var(--text-danger)/0.12)]',
   },
-  'internal-todo': {
-    text: 'text-status-internal-todo-label',
-    tint: 'bg-status-internal-todo/12',
-    token: '--status-internal-todo',
-    dot: 'bg-status-internal-todo',
-  },
-  'internal-doing': {
-    text: 'text-status-internal-doing-label',
-    tint: 'bg-status-internal-doing/12',
-    token: '--status-internal-doing',
-    dot: 'bg-status-internal-doing',
-  },
-  'internal-done': {
-    text: 'text-status-internal-done-label',
-    tint: 'bg-status-internal-done/12',
-    token: '--status-internal-done',
-    dot: 'bg-status-internal-done',
-  },
+  'internal-todo': { tint: 'bg-status-internal-todo/12', token: '--status-internal-todo' },
+  'internal-doing': { tint: 'bg-status-internal-doing/12', token: '--status-internal-doing' },
+  'internal-done': { tint: 'bg-status-internal-done/12', token: '--status-internal-done' },
 };
 
 /** Shared status badge geometry with caller-owned state maps and tone colors. */
@@ -107,7 +96,7 @@ export function StatusBadgeFrame({
   style,
   token,
 }: StatusBadgeFrameProps) {
-  const toneStyle = tone !== undefined ? TONE_STYLE[tone] : undefined;
+  const toneStyle = tone !== undefined ? { ...TONE_TINT[tone], ...TONE_COLOR[tone] } : undefined;
   const dotTone = dot && indicator === undefined ? toneStyle : undefined;
   // The dot's tone token tints the badge only when the caller supplies neither a token nor its own tint class.
   const tintToken = token ?? (tintClassName === undefined ? dotTone?.token : undefined);
@@ -126,7 +115,7 @@ export function StatusBadgeFrame({
       aria-label={ariaLabel}
       className={cn(
         APPEARANCE_CLASS[appearance],
-        textClassName ?? toneStyle?.text,
+        textClassName ?? toneStyle?.label,
         usesTokenTint ? 'bg-(--status-badge-tint)' : (tintClassName ?? toneStyle?.tint),
         className,
       )}
