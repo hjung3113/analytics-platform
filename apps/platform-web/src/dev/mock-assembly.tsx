@@ -1,3 +1,4 @@
+import { WP8_GRANTS_MOCK_PATH } from './wp8-grants-mock';
 import { EQUIPMENT_AXES } from '../equipmentAxes';
 // <gen:menu-mock-imports>
 import { analyticsMock } from '@ap/menu-analytics/mock';
@@ -175,6 +176,10 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
       performance.mark('platform:mock-menu-query', { detail: { endpoint: request.endpoint } });
       return adapter.menuQuery(request, signal);
     } },
+    ...(import.meta.env.DEV && import.meta.env.VITE_AP_WP8_MOCK === '1'
+      && window.location.pathname.endsWith('/operations/permission-grants')
+      ? { featureApi: { basePath: WP8_GRANTS_MOCK_PATH, onSessionLost: () => {} } }
+      : {}),
     topBarTools: <DevTools />,
     sidebarNotice: <MockNotice />,
     savedViews,

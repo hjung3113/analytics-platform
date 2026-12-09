@@ -1,0 +1,91 @@
+import { I18nProvider } from '@ap/kernel';
+import { useState } from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PastedRowsInput, type PastedRowError } from '../PastedRowsInput';
+
+afterEach(cleanup);
+
+const columns = [
+  { label: 'Sample', required: true },
+  { label: 'Count', parse: Number, validate: (value: string) => /^\d+$/.test(value) ? null : 'Enter a number' },
+];
+
+function paste(target: HTMLElement, plain: string, html = '') {
+  fireEvent.paste(target, { clipboardData: { getData: (type: string) => type === 'text/html' ? html : plain } });
+}
+
+function setup(maxRows = 50) {
+  const onChange = vi.fn();
+  render(<PastedRowsInput columns={columns} maxRows={maxRows} onChange={onChange} />, { wrapper: I18nProvider });
+  const first = screen.getByRole('textbox', { name: '1 · Sample' });
+  return { first, onChange };
+}
+
+describe('PastedRowsInput', () => {
+  it('fills a 30-row TSV range and parses every valid row', () => {
+    const { first, onChange } = setup();
+    paste(first, Array.from({ length: 30 }, (_, i) => `Sample ${i + 1}\t${i + 1}`).join('\n'));
+    expect(screen.getByRole('textbox', { name: '30 · Sample' })).toHaveValue('Sample 30');
+    expect(onChange).toHaveBeenLastCalledWith(Array.from({ length: 30 }, (_, i) => [`Sample ${i + 1}`, i + 1]), []);
+  });
+
+  it('keeps separators and escaped quotes inside a quoted TSV cell', () => {
+    const { first, onChange } = setup(1);
+    paste(first, '"a\tb\n""c"""\t7');
+    expect(onChange).toHaveBeenLastCalledWith([['a\tb\n"c"', 7]], []);
+  });
+
+  it('reads an HTML table with literal cell text', () => {
+    const { first, onChange } = setup();
+    paste(first, '', '<table><tr><td>A &amp; B</td><td>2</td></tr></table>');
+    expect(onChange).toHaveBeenLastCalledWith([['A & B', 2]], []);
+  });
+
+  it('shows a row error before submit and keeps invalid rows out of the valid result', () => {
+    function Form() {
+      const [errors, setErrors] = useState<readonly PastedRowError[]>([]);
+      return <>
+        <PastedRowsInput columns={columns} maxRows={50} onChange={(_rows, issues) => setErrors(issues)} />
+        <button disabled={errors.length > 0}>Save</button>
+      </>;
+    }
+    render(<Form />, { wrapper: I18nProvider });
+    paste(screen.getByRole('textbox', { name: '1 · Sample' }), 'A\t2\nB\tbroken');
+    const invalid = screen.getByRole('textbox', { name: '2 · Count' });
+    expect(invalid).toHaveAccessibleDescription('Count: Enter a number');
+    expect(within(screen.getByRole('table')).getByText('Count: Enter a number')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('keeps the existing grid and offers attachment when the row cap is exceeded', () => {
+    const { first } = setup(2);
+    fireEvent.change(first, { target: { value: 'Keep me' } });
+    paste(first, 'A\t1\nB\t2\nC\t3');
+    expect(screen.getByRole('status')).toHaveTextContent(/2.*(파일로 첨부하세요|attach a file)/i);
+    expect(first).toHaveValue('Keep me');
+    expect(screen.queryByRole('textbox', { name: '2 · Sample' })).not.toBeInTheDocument();
+  });
+
+  it('supports typing, adding, and removing rows', () => {
+    const { first, onChange } = setup();
+    fireEvent.change(first, { target: { value: 'Typed' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '1 · Count' }), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: /행 추가|Add row/ }));
+    expect(screen.getByRole('textbox', { name: '2 · Count' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /2행 삭제|Remove row 2/ }));
+    expect(screen.queryByRole('textbox', { name: '2 · Count' })).not.toBeInTheDocument();
+    expect(onChange).toHaveBeenLastCalledWith([['Typed', 4]], []);
+  });
+
+  it.each(['ctrlKey', 'metaKey'])('leaves the native plain-text paste alone for %s+Shift+V', modifier => {
+    const { first, onChange } = setup();
+    fireEvent.keyDown(first, { key: 'v', shiftKey: true, [modifier]: true });
+    paste(first, 'A\t1', '<table><tr><td>HTML</td><td>8</td></tr></table>');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox', { name: '2 · Sample' })).not.toBeInTheDocument();
+    fireEvent.keyUp(first, { key: 'v' });
+    paste(first, 'A\t1');
+    expect(onChange).toHaveBeenLastCalledWith([['A', 1]], []);
+  });
+});

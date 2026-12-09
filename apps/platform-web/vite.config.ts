@@ -67,6 +67,11 @@ async function loadMockAddressStatePlugin(): Promise<Plugin> {
   return module.mockAddressStatePlugin();
 }
 
+async function loadWp8GrantsMockPlugin(): Promise<Plugin> {
+  const { module } = await runnerImport<{ wp8GrantsMockPlugin: () => Plugin }>(fileURLToPath(new URL('./src/dev/wp8-grants-mock.ts', import.meta.url)), { configFile: false, logLevel: 'error' });
+  return module.wp8GrantsMockPlugin();
+}
+
 export default defineConfig(async ({ mode, command, isPreview = false }) => {
   const choice = chooseAssembly({ mode, command, isPreview, env: process.env });
   const mockDevServer = choice.kind === 'mock' && command === 'serve' && !isPreview && mode !== 'test';
@@ -80,7 +85,7 @@ export default defineConfig(async ({ mode, command, isPreview = false }) => {
     // Vite keys its command lock and optimized dependencies by cache directory.
     ...(legacyE2e && choice.kind === 'mock' && { cacheDir: 'node_modules/.vite-address-v1' }),
     base: process.env.AP_BASE_PATH ?? '/',
-    plugins: [eqvCoreZod(), tailwindcss(), ...(guardGraph(mode) ? [prodGraphGuard()] : []), ...(writesSnapshot(mode, command) ? [await loadSnapshotPlugin()] : []), ...(mockDevServer ? [await loadMockAddressStatePlugin()] : [])],
+    plugins: [eqvCoreZod(), tailwindcss(), ...(guardGraph(mode) ? [prodGraphGuard()] : []), ...(writesSnapshot(mode, command) ? [await loadSnapshotPlugin()] : []), ...(mockDevServer ? [await loadMockAddressStatePlugin()] : []), ...(mockDevServer && process.env.VITE_AP_WP8_MOCK === '1' ? [await loadWp8GrantsMockPlugin()] : [])],
     // Bare `echarts/*` entries are imported only inside a lazy chunk: without this list a warm dep cache that predates a new entry makes the dev server re-optimize and reload the page mid-interaction (#580 DIAG1).
     optimizeDeps: { exclude: ['zod'], include: ['echarts/core', 'echarts/charts', 'echarts/components', 'echarts/features', 'echarts/renderers'].map(entry => `@ap/components > ${entry}`) },
     resolve: { alias: { '@': FEATURE_SRC, ...assemblyAlias(choice) } },

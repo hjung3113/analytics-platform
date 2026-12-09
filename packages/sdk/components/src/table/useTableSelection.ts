@@ -60,7 +60,7 @@ type Input<T> = {
   enabled: boolean;
   /** `selectAllResults` opt-in. */
   selectAllResults: boolean;
-  rows: T[];
+  rows: readonly T[];
   getRowId: (row: T) => string;
   /** Total of the shown result; only meaningful when `resultOk`. */
   total: number;
@@ -99,6 +99,22 @@ export function useTableSelection<T>(
     setAll({ excluded, total: all.total });
   }, [all, rowSelection, rows, getRowId, setIds, setAll]);
 
+  /** Apply a caller's range-selection gesture to the displayed row order. */
+  const setDisplayedRange = useCallback((fromId: string, toId: string, { selected }: { selected: boolean }) => {
+    if (!active) return false;
+    const ordered = rows.map(getRowId);
+    const from = ordered.indexOf(fromId);
+    const to = ordered.indexOf(toId);
+    if (from < 0 || to < 0) return false;
+    const range = ordered.slice(Math.min(from, to), Math.max(from, to) + 1);
+    onRowSelectionChange(previous => {
+      const next = { ...previous };
+      for (const id of range) next[id] = selected;
+      return next;
+    });
+    return true;
+  }, [active, getRowId, onRowSelectionChange, rows]);
+
   const clear = useCallback(() => { setIds({}); setAll(null); }, [setIds, setAll]);
   const selectedIds = useMemo(() => all || !active ? [] : Object.keys(ids).filter(k => ids[k]), [all, active, ids]);
   const pageFullySelected = rows.length > 0 && rows.every(row => !!rowSelection[getRowId(row)]);
@@ -114,5 +130,5 @@ export function useTableSelection<T>(
   /** Header checkbox in `all` mode: checked, or indeterminate once rows are excluded; null = the table's own page-select state. */
   const headerState: 'all' | 'partial' | null = all ? (all.excluded.size > 0 ? 'partial' : 'all') : null;
 
-  return { rowSelection, onRowSelectionChange, selectedIds, selection, count, all, excludedIds, offerAll, selectAll, clear, headerState };
+  return { rowSelection, onRowSelectionChange, setDisplayedRange, selectedIds, selection, count, all, excludedIds, offerAll, selectAll, clear, headerState };
 }

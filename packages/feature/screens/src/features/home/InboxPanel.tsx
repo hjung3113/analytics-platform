@@ -33,6 +33,7 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { HostLink, useHostPermissionRequestReturn, useHostSeam } from '../../lib/host/host-seam';
 
 type InboxFilter = 'unread' | 'all';
+const BULK_READ_PAGE_SIZE = 100;
 
 const ACTOR_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -139,8 +140,9 @@ export function InboxPanel({
   const reportMutationError = (error: ApiError): void => {
     notifyError(mapUnknownError(error).message);
   };
+  const listKey = [...notificationsQueryKey, 'list', recent ? 'recent' : filter] as const;
   const list = useInfiniteQuery({
-    queryKey: [...notificationsQueryKey, 'list', recent ? 'recent' : filter] as const,
+    queryKey: listKey,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal, meta }) =>
       fetchNotifications({
@@ -198,6 +200,48 @@ export function InboxPanel({
       reportMutationError(error);
     },
   });
+  const bulkReadActive = React.useRef(false);
+  const markAllRead = useMutation({
+    mutationFn: async () => {
+      const cache = queryClient.getQueryCache();
+      const original = cache.find({ queryKey: listKey, exact: true });
+      const isCurrent = () => original !== undefined && cache.find({ queryKey: listKey, exact: true }) === original;
+      const ids = new Set<string>();
+      const seenCursors = new Set<string>();
+      let cursor: string | undefined;
+      // Snapshot all unread IDs before changing the list that supplies the cursor.
+      do {
+        if (!isCurrent()) return null;
+        const page = await fetchNotifications({
+          unread: true, limit: BULK_READ_PAGE_SIZE, ...(cursor ? { cursor } : {}),
+          meta: queryClient.getQueryDefaults(notificationsQueryKey).meta,
+        });
+        for (const row of page.items) if (row.read_at === null) ids.add(row.id);
+        if (!page.page.has_more) break;
+        cursor = page.page.cursor;
+        if (!cursor || seenCursors.has(cursor)) throw new Error(HOME_INBOX_COPY.markAllReadUnexpected);
+        seenCursors.add(cursor);
+      } while (cursor);
+      let succeeded = 0;
+      let failed = 0;
+      for (const id of ids) {
+        if (!isCurrent()) return null;
+        try {
+          await markNotificationRead(id);
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      if (!isCurrent()) return null;
+      await invalidateNotifications();
+      return isCurrent() ? { succeeded, failed } : null;
+    },
+    onSettled: () => { bulkReadActive.current = false; },
+  });
+  const unreadCount = list.data?.pages[0]?.unread_count ?? 0;
+  const bulkResult = markAllRead.data;
+  const showMarkAllRead = !list.isError && (unreadCount > 0 || markAllRead.isPending);
   const archive = useMutation<NotificationDto, ApiError, string>({
     mutationFn: archiveNotification,
     onMutate: (id) => updatePendingActionCount(id, 1),
@@ -245,31 +289,51 @@ export function InboxPanel({
     target.focus();
     focusAfterAction.current = null;
   });
-  const rowActionPending = (id: string): boolean => (pendingActionCounts[id] ?? 0) > 0;
+  const rowActionPending = (id: string): boolean => markAllRead.isPending || (pendingActionCounts[id] ?? 0) > 0;
 
   return (
     <section ref={sectionRef} className="space-y-3" data-testid="home-inbox-list">
-      {recent ? null : (
-        <ToggleGroup
-          type="single"
-          value={filter}
-          onValueChange={(value) => {
-            if (value === 'unread' || value === 'all') setFilter(value);
-          }}
-          variant="outline"
-          size="sm"
-          appearance="filter"
-          className="w-fit"
-          aria-label={HOME_INBOX_COPY.filterLabel}
-        >
-          <ToggleGroupItem value="unread" appearance="selected-filter">
-            {HOME_INBOX_COPY.unread}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="all" appearance="selected-filter">
-            {HOME_INBOX_COPY.all}
-          </ToggleGroupItem>
-        </ToggleGroup>
+      {(!recent || showMarkAllRead) && (
+        <div className="flex items-center justify-between gap-2">
+          {!recent && (
+            <ToggleGroup
+              type="single"
+              value={filter}
+              onValueChange={(value) => {
+                if (value === 'unread' || value === 'all') setFilter(value);
+              }}
+              variant="outline"
+              size="sm"
+              appearance="filter"
+              className="w-fit"
+              aria-label={HOME_INBOX_COPY.filterLabel}
+            >
+              <ToggleGroupItem value="unread" appearance="selected-filter">
+                {HOME_INBOX_COPY.unread}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="all" appearance="selected-filter">
+                {HOME_INBOX_COPY.all}
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+          {showMarkAllRead && (
+            <Button type="button" variant="subtle" size="sm" className="ml-auto"
+              disabled={markAllRead.isPending || Object.keys(pendingActionCounts).length > 0}
+              onClick={() => {
+                if (bulkReadActive.current) return;
+                bulkReadActive.current = true;
+                markAllRead.mutate();
+              }}>
+              {markAllRead.isPending ? HOME_INBOX_COPY.markAllReading : HOME_INBOX_COPY.markAllRead}
+            </Button>
+          )}
+        </div>
       )}
+      {(bulkResult || markAllRead.isError) && <p role="status" className="text-sm text-text-secondary">
+        {bulkResult && HOME_INBOX_COPY.markAllReadDone(bulkResult.succeeded)}
+        {bulkResult && bulkResult.failed > 0 && <> {HOME_INBOX_COPY.markAllReadFailed(bulkResult.failed)}</>}
+        {markAllRead.isError && HOME_INBOX_COPY.markAllReadUnexpected}
+      </p>}
 
       {list.isPending ? (
         <div className="space-y-2" aria-busy="true" data-testid="home-inbox-loading">
@@ -312,6 +376,7 @@ export function InboxPanel({
                 actorName={actorNames.get(String(notification.detail['actor_id'])) ?? null}
                 actionsDisabled={rowActionPending(notification.id)}
                 onMarkRead={() => {
+                  if (bulkReadActive.current) return;
                   rememberFocus(notification.id);
                   markRead.mutate(notification.id);
                 }}

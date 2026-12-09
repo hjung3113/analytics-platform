@@ -451,6 +451,8 @@ describe('InboxPanel', () => {
         fireEvent.pointerMove(archive, { pointerType: 'mouse' });
       } else {
         screen.getByRole('radio', { name: '전체' }).focus();
+        await user.tab();
+        expect(screen.getByRole('button', { name: '모두 읽음' })).toHaveFocus();
         for (let tab = 0; tab < 4; tab += 1) await user.tab();
         expect(archive).toHaveFocus();
       }
@@ -491,6 +493,19 @@ describe('InboxPanel', () => {
       'false',
     );
     expect(screen.getByRole('radio', { name: '전체' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('marks all unread notifications with one header action', async () => {
+    const first = makeNotification();
+    const second = makeNotification({ id: '33333333-3333-4333-8333-333333333333' });
+    const { calls } = installNotificationFetch([first, second]);
+    renderInbox();
+
+    fireEvent.click(await screen.findByRole('button', { name: '모두 읽음' }));
+    await screen.findByText('읽지 않은 알림이 없습니다.');
+    expect(calls.filter(({ method }) => method === 'POST')).toEqual([first, second].map(({ id }) => ({
+      path: `/notifications/${id}/read`, method: 'POST',
+    })));
   });
 
   it('marks an unread VOC as read and navigates to its detail route', async () => {

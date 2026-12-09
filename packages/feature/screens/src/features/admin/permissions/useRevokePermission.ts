@@ -85,6 +85,7 @@ export interface RevokePermissionArgs {
 
 export function useRevokePermission(
   onGrantRevoked?: (id: string) => void,
+  { feedback = 'toast' }: { feedback?: 'toast' | 'inline' } = {},
 ): UseMutationResult<RevokePermissionResult, ApiError, RevokePermissionArgs, object> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
@@ -100,7 +101,7 @@ export function useRevokePermission(
         dropReturnedGrant(queryClient, args.id);
         onGrantRevoked?.(args.id);
       }
-      notify({
+      if (feedback === 'toast') notify({
         tone: 'success',
         message:
           args.kind === 'grants'
@@ -117,7 +118,7 @@ export function useRevokePermission(
     onError: async (error: ApiError, args, boundary) => {
       if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, args.kind === 'grants' ? permissionGrantsListKey : permissionDeniesListKey, error);
-      notify({ tone: 'error', message: errorMapper(error.envelope).message });
+      if (feedback === 'toast') notify({ tone: 'error', message: errorMapper(error.envelope).message });
       if (error.code === 'conflict.permission_not_active' || error.code === 'not_found.record') {
         if (args.kind === 'grants') {
           dropReturnedGrant(queryClient, args.id);
