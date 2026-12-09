@@ -1,6 +1,6 @@
 import { PeopleNamesScope, useI18n, usePlatform, useScopeValidationId, useTimeNotation } from '@ap/kernel';
 import { MenuQueryHost, sharedText, useVfAccess, useVfWriteController, vfText, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { useCallback, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ISSUE_CONTRIBUTE, ISSUE_LINK, isUuid, isVfItemId } from '../../endpoints';
 import { adapterEpoch, lifecycleApi } from '../lifecycleApi';
 import { VfItemDetail } from './VfItemDetail';
@@ -18,12 +18,19 @@ function validTarget(selection: VfItemSelection): VfItemSelection | null {
 type SelectionState = { session: string; input: VfItemSelection | null; target: VfItemSelection | null };
 
 export default function VfItemViewBody(props: VfItemViewProps) {
-  const { selection } = props;
+  const { selection, onClose } = props;
   const { adapter, revision, user, global } = usePlatform();
   const validation = useScopeValidationId();
   const session = JSON.stringify([adapterEpoch(adapter), revision, user.id, global.scopeId, validation]);
   const { lang } = useI18n();
   const time = useTimeNotation();
+  const committedSession = useRef(session);
+  useLayoutEffect(() => {
+    if (committedSession.current === session) return;
+    committedSession.current = session;
+    if (selection !== null) onClose();
+  }, [session, selection, onClose]);
+
   // Closing retains the target. A session/Scope change retires the old selection until a fresh queue interaction.
   const [held, setHeld] = useState<SelectionState>(() => ({
     session, input: selection, target: selection && validTarget(selection),

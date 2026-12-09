@@ -57,6 +57,35 @@ function closeDetail() {
 }
 
 describe('useInPlaceDetail', () => {
+  it('exposes the open row key only for its own list', () => {
+    render(<Page rows={{ queue: ['a'], other: ['a'] }} />);
+    click(link('queue', 'a')!);
+
+    expect(detail().activeRowId('queue')).toBe('a');
+    expect(detail().activeRowId('other')).toBeNull();
+  });
+
+  it('clears the active row key when the detail closes', () => {
+    render(<Page rows={{ queue: ['a'] }} />);
+    click(link('queue', 'a')!);
+    closeDetail();
+
+    expect(detail().activeRowId('queue')).toBeNull();
+    expect(detail().selected).toBeNull();
+    expect(document.activeElement).toBe(link('queue', 'a'));
+  });
+
+  it('clears the active row key when the row leaves while keeping the detail open', () => {
+    const view = render(<Page rows={{ queue: ['a', 'b'] }} />);
+    click(link('queue', 'a')!);
+    view.rerender(<Page rows={{ queue: ['b'], other: ['a'] }} />);
+
+    expect(detail().activeRowId('queue')).toBeNull();
+    expect(detail().activeRowId('other')).toBeNull();
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(detail().returnFocusRef.current).toBe(link('queue', 'b'));
+  });
+
   it('opens the clicked row in place: the value is selected, the link does not navigate, the return target is the link', () => {
     render(<Page rows={{ queue: ['a', 'b'] }} />);
 

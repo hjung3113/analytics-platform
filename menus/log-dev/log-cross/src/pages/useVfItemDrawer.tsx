@@ -1,4 +1,3 @@
-import { useCallback } from 'react';
 import { useInPlaceDetail, type InPlaceDetailRows } from '@ap/components';
 import { vfItemView, type VfItemSelection } from '../vf-item-slot';
 
@@ -10,14 +9,9 @@ import { vfItemView, type VfItemSelection } from '../vf-item-slot';
  */
 export function useVfItemDrawer({ refresh, rows }: { refresh: () => void; rows: InPlaceDetailRows | null }) {
   const View = vfItemView();
-  const detail = useInPlaceDetail<{ list: string; key: string; item: VfItemSelection }>({ rows, enabled: View !== null, refresh });
-  const { control, selected } = detail;
-  const itemControl = useCallback((list: string, key: string, item: VfItemSelection) =>
-    control(list, key, { list, key, item }), [control]);
-  const activeRowId = (list: string) =>
-    selected && selected.list === list && rows?.[list]?.includes(selected.key) ? selected.key : null;
+  const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: View !== null, refresh });
   const view = View
-    ? <View selection={selected?.item ?? null} onClose={detail.close} onDecided={detail.refresh} returnFocusRef={detail.returnFocusRef} />
+    ? <View selection={detail.selected} onClose={detail.close} onDecided={detail.refresh} returnFocusRef={detail.returnFocusRef} />
     : null;
-  return { itemControl, activeRowId, view };
+  return { itemControl: detail.control, activeRowId: detail.activeRowId, view };
 }

@@ -355,6 +355,28 @@ it.each([
   expect(row()).not.toHaveAttribute('aria-current');
 }, 30_000);
 
+it.each([
+  { url: '/log/defects?v=1', item: 'VF-001' },
+  { url: QUEUE_URL, item: 'VF-002' },
+])('clears the drawer and active row when only Scope changes on $url', async ({ url, item }) => {
+  const { container } = mount(url);
+  await open(item);
+  const itemLink = () => screen.getByRole('link', { name: `Open log validation item ${item}` });
+  const row = itemLink().closest('[role="row"]');
+  expect(row).toHaveAttribute('aria-current', 'true');
+
+  act(() => {
+    window.history.replaceState(null, '', `${url}&scopeId=MEM`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: item })).toBeNull();
+    expect(itemLink().closest('[role="row"]')).toBe(row);
+    expect(container.querySelector('[role="row"][aria-current]')).toBeNull();
+  });
+}, 30_000);
+
 it.each(['current', 'previous'] as const)('resolves an unnamed %s Round decision actor in properties and activity', async decisionKind => {
   const adapter = mockAdapter();
   const read = adapter.menuQuery.bind(adapter);
