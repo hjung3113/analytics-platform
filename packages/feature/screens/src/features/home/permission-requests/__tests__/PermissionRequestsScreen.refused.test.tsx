@@ -1,11 +1,10 @@
-// A refused requester learns how it ended and can ask again from the row (#3764 WP-4 «Never dead»). fetch is mocked directly (house style).
-// A rejection carries the reviewer's reason; an explicit deny carries none (the operator's record) and offers no retry.
+// A refused requester learns how it ended (#3764 WP-4 «Never dead»). fetch is mocked directly (house style).
+// A rejection carries the reviewer's reason; an explicit deny carries none (the operator's record) and says so.
 
 import { configureApiClient } from '../../../../lib/api/client';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
-import { scopeCandidatesBody, scopeMineRowBody } from '../../../../test/fixtures/permission-scope';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionRequestsScreen } from '../PermissionRequestsScreen';
@@ -50,7 +49,6 @@ beforeEach(() => {
     const method = init?.method ?? 'GET';
     if (path === '/api/features/me/permissions/declared-capabilities') return json({ items: [] });
     if (path === '/api/features/managed-systems') return json({ items: [ms(MS_A, 'Alpha'), ms(MS_OLD, 'Gamma', true)], total: 2 });
-    if (path === '/api/features/permission-requests/scope-candidates') return json(scopeCandidatesBody());
     if (path === '/api/features/permission-requests/mine') return json({ requests: listRows });
     const detailId = /^\/api\/features\/permission-requests\/([^/]+)$/.exec(path)?.[1];
     if (detailId !== undefined && method === 'GET') { detailUrls.push(path); return detailFor(detailId); }
@@ -68,12 +66,6 @@ function mount(props: { initialManagedSystemId?: string; returnTo?: string } = {
   render(<QueryClientProvider client={client}><HostSeamProvider value={seam}><PermissionRequestsScreen {...props} /></HostSeamProvider></QueryClientProvider>);
   return { user: userEvent.setup() };
 }
-const again = () => screen.findByRole('button', { name: /^다시 요청/ });
-const againAt = (index: number) => {
-  const button = screen.getAllByRole('button', { name: /^다시 요청/ })[index];
-  if (!button) throw new Error(`no 다시 요청 button at ${index}`);
-  return button;
-};
 
 describe('rejected request', () => {
   it('shows the reviewer reason on the newest rows and asks no detail for other rows', async () => {
@@ -81,7 +73,6 @@ describe('rejected request', () => {
     mount();
     expect(await screen.findByText(`거절 사유: ${REASON}`)).toBeInTheDocument();
     expect(detailUrls).toEqual([`/api/features/permission-requests/${idOf(3)}`]);
-    expect(screen.getAllByRole('button', { name: /^다시 요청/ })).toHaveLength(1);
   });
 
   it('lets a sixth refusal reveal its reason on demand and offers a retry when the read fails', async () => {
@@ -96,66 +87,23 @@ describe('rejected request', () => {
     await user.click(await screen.findByRole('button', { name: /^사유 다시 불러오기/ }));
     await waitFor(() => expect(screen.getAllByText(`거절 사유: ${REASON}`)).toHaveLength(6));
   });
-
-  it('«다시 요청» fills the capability and system, keeps what was written, and leaves the focus in the reason', async () => {
-    listRows = [row(idOf(3), 'rejected')];
-    const { user } = mount();
-    await user.click(await again());
-    expect(await screen.findByRole('checkbox', { name: 'VOC 조회' })).toBeChecked();
-    expect(within(screen.getByTestId('permission-requests')).getByRole('combobox', { name: '시스템' })).toHaveTextContent('Alpha');
-    const reason = screen.getByRole('textbox', { name: /사유/ });
-    expect(reason).toHaveFocus();
-    await user.type(reason, '소속 팀장 확인을 받았습니다');
-    await user.click(screen.getByRole('button', { name: /^다시 요청/ }));
-    expect(screen.getByRole('textbox', { name: /사유/ })).toHaveValue('소속 팀장 확인을 받았습니다');
-    expect(screen.getByRole('textbox', { name: /사유/ })).toHaveFocus();
-  });
-
-  it('asks again for the exact scope of the refused row, never the page\'s system or a widened one', async () => {
-    listRows = [
-      row(idOf(3), 'rejected', { requested_capability: 'survey.export', requested_managed_system_id: null }),
-      row(idOf(4), 'rejected', { requested_capability: 'voc.read', requested_managed_system_id: MS_OLD }),
-    ];
-    const { user } = mount({ initialManagedSystemId: MS_A });
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /^다시 요청/ })).toHaveLength(2));
-    await user.click(againAt(1));
-    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: 'VOC 조회', checked: true })).toHaveLength(1));
-    expect(within(screen.getByTestId('permission-requests')).getByRole('combobox', { name: '시스템' })).not.toHaveTextContent(/Alpha|전체/);
-    await user.type(screen.getByRole('textbox', { name: /사유/ }), '다시 요청합니다');
-    await user.click(screen.getByRole('button', { name: '요청 보내기' }));
-    expect(await screen.findByText('시스템을 선택하세요.')).toBeInTheDocument();
-    await user.click(againAt(0));
-    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: /설문/, checked: true })).toHaveLength(1));
-    expect(within(screen.getByTestId('permission-requests')).getByRole('combobox', { name: '시스템' })).toHaveTextContent('전체');
-  });
-
-  it('asks again for a refused Site·공정 target with the same Site and 공정', async () => {
-    listRows = [scopeMineRowBody(idOf(5), 'rejected', 'site_room', 'SITE-A', 'RA2')];
-    const { user } = mount();
-    await user.click(await again());
-    expect(screen.getByRole('combobox', { name: '요청 대상' })).toHaveTextContent('Site·공정');
-    expect(screen.getByRole('combobox', { name: 'Site' })).toHaveTextContent('SITE-A');
-    expect(screen.getByRole('combobox', { name: '공정' })).toHaveTextContent('RA2');
-    expect(screen.getByRole('textbox', { name: /사유/ })).toHaveFocus();
-  });
 });
 
 describe('explicitly denied request', () => {
-  it('says it was denied by policy, shows no reason and offers no retry', async () => {
+  it('says it was denied by policy and shows no reason', async () => {
     listRows = [row(idOf(6), 'rejected')];
     detailFor = id => detailBody(id, decision('denied', null));
     mount();
     expect(await screen.findByText(/관리자가 명시적으로 거부했습니다/)).toBeInTheDocument();
     expect(screen.queryByText(/거절 사유/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /^다시 요청/ })).toBeNull();
   });
 });
 
 describe('requests that are not refused', () => {
-  it('offer no «다시 요청»', async () => {
+  it('read no refusal detail', async () => {
     listRows = [row(idOf(1), 'pending'), row(idOf(2), 'approved')];
     mount();
     await screen.findByText(`approved 사유 ${idOf(2).slice(-4)}`);
-    expect(screen.queryByRole('button', { name: /^다시 요청/ })).toBeNull();
+    expect(detailUrls).toEqual([]);
   });
 });

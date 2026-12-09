@@ -98,16 +98,12 @@ type PermissionRequestsProps = {
   returnTo?: string;
 };
 
-/** What «다시 요청» on a refused row asks the new-request form to refill: the exact target of that row, never the page's. */
-type Retry = { count: number; capability: string; systemId: string | null; scope: { kind: PermissionScopeTargetKind; site: string; room: string } | null };
-
 export function PermissionRequestsScreen(props: PermissionRequestsProps = {}): React.ReactElement {
-  const [retry, setRetry] = React.useState<Retry | null>(null);
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
-      <NewRequestForm key={JSON.stringify([props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} retry={retry} />
-      <MyRequests onRequestAgain={target => setRetry(previous => ({ ...target, count: (previous?.count ?? 0) + 1 }))} />
+      <NewRequestForm key={JSON.stringify([props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} />
+      <MyRequests />
     </div>
   );
 }
@@ -122,7 +118,7 @@ function useManagedSystemsQuery() {
   });
 }
 
-function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo, retry }: PermissionRequestsProps & { retry: Retry | null }): React.ReactElement {
+function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo }: PermissionRequestsProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const roleLevel = useMeBridge().data?.actor.role_level;
   const isRoleLevel = (value: string | undefined): value is RoleLevel =>
@@ -155,35 +151,6 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const systemRef = React.useRef<HTMLButtonElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
-  // «다시 요청» on a refused row: refill the target of that row (never the page's system, return intent or a widened scope), keep what was
-  // already written in the reason, and put the focus there. A system that is archived now must be chosen again, not silently widened.
-  const [systemRequired, setSystemRequired] = React.useState(false);
-  const [focusReason, setFocusReason] = React.useState(false);
-  const retryCount = retry?.count;
-  React.useEffect(() => {
-    if (!retry) return;
-    setRequestReturnTo(undefined);
-    setBatchError(null);
-    setCapabilityError(null);
-    setSystemError(null);
-    setReasonError(null);
-    if (retry.scope) {
-      setTargetKind(retry.scope.kind);
-      setScopeSite(retry.scope.site);
-      setScopeRoom(retry.scope.room);
-      setScopeError({ site: null, room: null });
-    } else {
-      const systemAvailable = retry.systemId !== null && (!managedSystems.isSuccess || activeSystems.some(ms => ms.id === retry.systemId));
-      setTargetKind('capability');
-      setOrigin(null);
-      setCapabilities([retry.capability]);
-      setManagedSystemId(retry.systemId === null ? WORKSPACE_WIDE : systemAvailable ? retry.systemId : '');
-      setSystemRequired(retry.systemId !== null && !systemAvailable);
-    }
-    setFocusReason(true);
-    // Only a new «다시 요청» press refills; later system loads or edits must not re-run it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [retryCount]);
 
   // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. A declared
   // capability is granted workspace-wide only, so it never asks for a Managed System.
@@ -193,12 +160,6 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const requestablePlatform = REQUESTABLE_CAPABILITIES.filter(capability => !isRoleLevel(roleLevel) || roleLevelMayHold(capability, roleLevel));
   const requestable: string[] = [...requestablePlatform, ...requestableDeclared.map(item => item.id)];
   const capabilities = chosenCapabilities ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
-  // The reason box exists only once a target is chosen, so «다시 요청» asks for the focus and this effect gives it after that render.
-  React.useEffect(() => {
-    if (!focusReason || !reasonRef.current) return;
-    reasonRef.current.focus();
-    setFocusReason(false);
-  }, [focusReason, capabilities.length, isScope]);
   const showFindingRoleNote = !isScope && capabilities.some(requiresScreenRole);
   const takesManagedSystem = (capability: string) => managedSystemScope(capability) !== 'none';
   // Held exclusions must not erase the group's chosen target or hide its control.
@@ -313,7 +274,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     }
     const missing = {
       capability: capabilities.length === 0,
-      system: systemMissing || noSystemsAvailable || (systemRequired && managedSystemId === ''),
+      system: systemMissing || noSystemsAvailable,
       reason: trimmedReason === '',
     };
     setCapabilityError(missing.capability ? COPY.capabilityMissing : null);
@@ -616,7 +577,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   );
 }
 
-function MyRequests({ onRequestAgain }: { onRequestAgain: (target: Omit<Retry, 'count'>) => void }): React.ReactElement {
+function MyRequests(): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const resolveReturn = useHostPermissionRequestReturn();
   const declared = useDeclaredCapabilities();
@@ -627,8 +588,8 @@ function MyRequests({ onRequestAgain }: { onRequestAgain: (target: Omit<Retry, '
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
   });
-  // The newest few refused rows read their reviewer reason up front; older ones stay a plain «거절됨» (one small read per row).
-  const refusedWithReason = new Set((list.data?.requests ?? []).filter(row => row.status === 'rejected').slice(0, REFUSAL_REASON_ROWS).map(row => row.id));
+  // The newest few refused rows read their reviewer reason up front; older ones reveal it on demand (one small read per row).
+  const refusedEager = new Set((list.data?.requests ?? []).filter(row => row.status === 'rejected').slice(0, REFUSAL_REASON_ROWS).map(row => row.id));
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
   // Where focus goes after the next commit: the confirm's 취소, a row's 요청 철회 (else the heading), or the row.
   const [focusTarget, setFocusTarget] = React.useState<
@@ -744,15 +705,8 @@ function MyRequests({ onRequestAgain }: { onRequestAgain: (target: Omit<Retry, '
               {row.status === 'rejected' && (
                 <RefusalNote
                   id={row.id}
-                  eager={refusedWithReason.has(row.id)}
+                  eager={refusedEager.has(row.id)}
                   label={requestedScopeTargetLabel(row) ?? `${getCapabilityDisplayLabel(row.requested_capability, declared)} · ${systemName(row.requested_managed_system_id)}`}
-                  onRequestAgain={() => onRequestAgain({
-                    capability: row.requested_capability,
-                    systemId: row.requested_managed_system_id,
-                    scope: row.requested_scope_kind === 'site' || row.requested_scope_kind === 'site_room'
-                      ? { kind: row.requested_scope_kind, site: row.requested_scope_site ?? '', room: row.requested_scope_room ?? '' }
-                      : null,
-                  })}
                 />
               )}
               {returnAction ? (
@@ -840,11 +794,11 @@ function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
 // The latest admin question comes from the owner detail, fetched only for a row that asks for more information.
 // While it loads or if it fails, the row shows the hint alone.
 /**
- * How a refused request ended, read from the owner detail. A rejection shows the reviewer's reason and offers «다시 요청»; an explicit deny
- * keeps its reason private and offers no retry (it would be refused again until an admin lifts the deny). The newest few rows read it up
- * front; older ones reveal it on demand so a long history costs no extra reads.
+ * How a refused request ended, read from the owner detail. A rejection shows the reviewer's reason; an explicit deny keeps its reason
+ * private and says so (the operator's record). The newest few rows read it up front; older ones reveal it on demand so a long history
+ * costs no extra reads, and a failed read can be retried.
  */
-function RefusalNote({ id, eager, label, onRequestAgain }: { id: string; eager: boolean; label: string; onRequestAgain: () => void }): React.ReactElement {
+function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: string }): React.ReactElement | null {
   const [revealed, setRevealed] = React.useState(false);
   const detail = useQuery({
     queryKey: permissionRequestOwnerDetailKey(id),
@@ -864,12 +818,7 @@ function RefusalNote({ id, eager, label, onRequestAgain }: { id: string; eager: 
   if (!detail.isSuccess) return <p className="text-xs text-text-muted">{COPY.refusalReasonLoading}</p>;
   const decision = detail.data.latest_admin_decision;
   if (decision?.outcome === 'denied') return <p className="text-sm text-text-primary">{COPY.refusalDenied}</p>;
-  return <>
-    <p className="text-sm text-text-primary">{decision?.reason ? `${COPY.refusalReason}: ${decision.reason}` : COPY.refusalNoReason}</p>
-    <div className="pt-1" data-row-actions="">
-      <Button type="button" variant="secondary" size="sm" aria-label={`${COPY.requestAgain}: ${label}`} onClick={onRequestAgain}>{COPY.requestAgain}</Button>
-    </div>
-  </>;
+  return <p className="text-sm text-text-primary">{decision?.reason ? `${COPY.refusalReason}: ${decision.reason}` : COPY.refusalNoReason}</p>;
 }
 
 function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement {

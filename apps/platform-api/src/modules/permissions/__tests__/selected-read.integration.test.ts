@@ -518,8 +518,8 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
     expect(permissionRequestOwnerDetailSchema.parse((await get(`/permission-requests/${open.id}`, bystander)).json()).latest_admin_decision).toBeNull();
     const other = await request({ owner: bystander.id, capability: 'survey.export' });
     await migrate.pool.query(
-      `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary, detail)
-       values ($1,$2,'permission_rejected','permission_request',$3,'Other request','{"reason":"another request reason"}'::jsonb)`,
+      `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary, detail, created_at)
+       values ($1,$2,'permission_rejected','permission_request',$3,'Other request','{"reason":"another request reason"}'::jsonb, now() + interval '1 hour')`,
       [WORKSPACE_ID, admin.id, other.id],
     );
     expect(permissionRequestOwnerDetailSchema.parse((await get(`/permission-requests/${open.id}`, bystander)).json()).latest_admin_decision).toBeNull();
