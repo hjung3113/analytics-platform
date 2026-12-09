@@ -44,6 +44,16 @@ export interface ComboboxOption {
 export interface ComboboxProps {
   /** Label of a selection that is outside the current options page. */
   getLabel?: (value: string) => string | undefined;
+  /** The inline presentation keeps the search and choices in the document flow. */
+  presentation?: 'popover' | 'inline';
+  /** Rich content for the collapsed trigger when a value is selected. */
+  selectedContent?: React.ReactNode;
+  /** Content below the listbox when it has no choices, including actionable status. */
+  emptyContent?: React.ReactNode;
+  /** Accessible name for the search input inside the popover. */
+  searchLabel?: string;
+  /** Removes a selection on Backspace when the search input is empty. */
+  onClear?: () => void;
   loading?: boolean;
   hasMore?: boolean;
   onLoadMore?: () => void;
@@ -79,7 +89,8 @@ export interface ComboboxProps {
 }
 
 export function Combobox({
-  getLabel, loading = false, hasMore = false, onLoadMore, loadingText = '불러오는 중…', moreLabel = '더 보기',
+  getLabel, presentation = 'popover', selectedContent, emptyContent, searchLabel, onClear,
+  loading = false, hasMore = false, onLoadMore, loadingText = '불러오는 중…', moreLabel = '더 보기',
   options,
   value,
   onChange,
@@ -99,7 +110,9 @@ export function Combobox({
   filterOptions = true,
   disabled,
 }: ComboboxProps) {
-  const [open, setOpen] = React.useState(false);
+  const inline = presentation === 'inline';
+  const [open, setOpen] = React.useState(inline);
+  const inlineInput = React.useRef<HTMLInputElement>(null);
   const [search, setSearch] = React.useState('');
   const [activeIndex, setActiveIndex] = React.useState<number>(-1);
   const ime = useImeEnterGuard();
@@ -143,7 +156,8 @@ export function Combobox({
   function selectOption(option: ComboboxOption) {
     if (option.disabled) return;
     onChange(option.value);
-    setOpen(false);
+    if (inline) inlineInput.current?.focus();
+    else setOpen(false);
     setSearch('');
     onSearchChange?.('');
     setActiveIndex(-1);
@@ -159,7 +173,19 @@ export function Combobox({
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     // The Enter that confirms a Korean composition is not a selection (#2215).
-    if (ime.isComposingEnter(e) || !open) return;
+    if (ime.isComposingEnter(e) || disabled) return;
+    if (e.key === 'Backspace' && search === '' && value !== null && onClear) {
+      e.preventDefault();
+      onClear();
+      return;
+    }
+    if (!open) {
+      if (inline && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        setOpen(true);
+      } else if (inline && e.key === 'Enter') e.preventDefault();
+      return;
+    }
 
     switch (e.key) {
       case 'ArrowDown': {
@@ -202,6 +228,11 @@ export function Combobox({
   // the popover and primes the first option as active.
   function handleTriggerKeyDown(e: React.KeyboardEvent<HTMLButtonElement>) {
     if (disabled) return;
+    if (e.key === 'Backspace' && value !== null && onClear) {
+      e.preventDefault();
+      onClear();
+      return;
+    }
     if (
       !open &&
       (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ')
@@ -212,13 +243,107 @@ export function Combobox({
     }
   }
 
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (!disabled) setOpen(next);
+  const searchInput = (
+    <input
+      ref={inline ? inlineInput : undefined}
+      // biome-ignore lint/a11y/noAutofocus: the popover focuses its search so the keyboard can immediately filter
+      autoFocus={!inline}
+      value={search}
+      onChange={e => {
+        setSearch(e.target.value);
+        onSearchChange?.(e.target.value);
+        if (inline) setOpen(true);
       }}
+      onClick={inline ? () => setOpen(true) : undefined}
+      onKeyDown={handleKeyDown}
+      onCompositionStart={ime.onCompositionStart}
+      onCompositionEnd={ime.onCompositionEnd}
+      placeholder={searchPlaceholder}
+      role={inline ? 'combobox' : undefined}
+      id={inline ? id : undefined}
+      aria-label={inline ? undefined : searchLabel}
+      aria-expanded={inline ? open && !disabled : undefined}
+      aria-required={inline ? ariaRequired : undefined}
+      aria-invalid={inline ? ariaInvalid : undefined}
+      aria-describedby={inline ? ariaDescribedBy : undefined}
+      aria-autocomplete="list"
+      aria-controls={inline && (!open || disabled) ? undefined : listboxId}
+      aria-activedescendant={open && !disabled ? activeOptionId : undefined}
+      disabled={disabled}
+      className={cn(
+        'w-full text-sm text-text-primary placeholder:text-text-muted',
+        inline
+          ? 'h-10 rounded-md border border-border-control aria-invalid:border-accent-danger bg-surface-field px-3 focus-visible:outline-2 focus-visible:outline-focus-ring disabled:opacity-50'
+          : 'bg-transparent outline-hidden',
+        inline && className,
+      )}
+    />
+  );
+  const results = <>
+    {/* biome-ignore lint/a11y/useFocusableInteractive: WAI-ARIA APG §combobox — listbox focus managed via aria-activedescendant on the search input; container itself does not need tabIndex */}
+    <ul
+      id={listboxId}
+      // biome-ignore lint/a11y/useSemanticElements: WAI-ARIA APG §combobox requires <ul role="listbox"> as scrollable container; native <select> does not support this layout
+      // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: <ul role="listbox"> is canonical ARIA listbox per APG §combobox; keyboard managed via search input onKeyDown
+      role="listbox"
+      aria-busy={loading || undefined}
+      aria-label={listboxLabel}
+      className="max-h-60 scrollbar-panel overflow-y-auto py-1"
     >
+      {filtered.length === 0 ? (
+        emptyContent === undefined && <li className="px-3 py-2 text-sm text-text-muted" role="presentation">
+          {loading ? loadingText : emptyText}
+        </li>
+      ) : (
+        filtered.map((option, idx) => (
+          // biome-ignore lint/a11y/useKeyWithClickEvents: WAI-ARIA APG §combobox — keyboard selection handled by search input onKeyDown (Enter selects activeIndex); onClick is the pointer path
+          <li
+            key={option.value}
+            id={`${optionIdPrefix}-opt-${idx}`}
+            // biome-ignore lint/a11y/useSemanticElements: WAI-ARIA APG §combobox requires <li role="option">; native <option> only works inside <select>
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: <li role="option"> is canonical ARIA listbox option per APG §combobox
+            role="option"
+            aria-selected={option.value === value}
+            aria-disabled={option.disabled || undefined}
+            tabIndex={-1}
+            className={cn(
+              'relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm text-text-primary outline-hidden',
+              'hover:bg-surface-row-hover focus:bg-surface-row-hover',
+              option.value === value && 'font-medium',
+              activeIndex === idx && 'bg-surface-row-hover ring-2 ring-inset ring-focus-ring',
+              option.disabled && 'cursor-not-allowed opacity-50',
+            )}
+            onMouseEnter={() => {
+              if (!option.disabled) setActiveIndex(idx);
+            }}
+            onClick={() => selectOption(option)}
+          >
+            <Check
+              className={cn(
+                'mr-2 h-4 w-4 shrink-0',
+                option.value === value ? 'opacity-100' : 'opacity-0',
+              )}
+            />
+            {option.label}
+          </li>
+        ))
+      )}
+    </ul>
+    {filtered.length === 0 && emptyContent}
+    {hasMore && <button type="button" disabled={loading || !onLoadMore} onClick={onLoadMore} className="w-full border-t border-border-subtle px-3 py-2 text-sm text-accent-primary disabled:opacity-50">{loading ? loadingText : moreLabel}</button>}
+    {footerText && (
+      <p className="border-t border-border-subtle px-3 py-2 text-xs text-text-muted">
+        {footerText}
+      </p>
+    )}
+  </>;
+  if (inline) return <div className="grid gap-1.5">
+    {searchInput}
+    {open && !disabled && <div className="rounded-md border border-border-subtle bg-surface-raised">{results}</div>}
+  </div>;
+
+  return (
+    <Popover open={open} onOpenChange={next => { if (!disabled) setOpen(next); }}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -237,6 +362,7 @@ export function Combobox({
           className={cn(
             'flex w-full items-center justify-between rounded-md border border-border-control aria-invalid:border-accent-danger bg-surface-field text-sm text-text-primary',
             density === 'compact' ? 'h-8 px-2 py-1' : 'h-10 px-3 py-2',
+            selectedContent !== undefined && 'h-auto min-h-10 py-1.5',
             font === 'mono' && 'font-mono',
             'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2',
             'disabled:cursor-not-allowed disabled:opacity-50',
@@ -244,85 +370,13 @@ export function Combobox({
             className,
           )}
         >
-          <span className="min-w-0 truncate">{selectedLabel ?? placeholder}</span>
+          <span className={cn("min-w-0 truncate", selectedContent && "text-left")}>{selectedContent ?? selectedLabel ?? placeholder}</span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className={cn('w-(--radix-popover-trigger-width) p-0', font === 'mono' && 'font-mono')}>
-        <div className="border-b border-border-subtle px-3 py-2">
-          <input
-            // biome-ignore lint/a11y/noAutofocus: WAI-ARIA APG §combobox requires search input to auto-focus when popup opens so keyboard users can immediately type to filter
-            autoFocus
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              onSearchChange?.(e.target.value);
-            }}
-            onKeyDown={handleKeyDown}
-            onCompositionStart={ime.onCompositionStart}
-            onCompositionEnd={ime.onCompositionEnd}
-            placeholder={searchPlaceholder}
-            aria-autocomplete="list"
-            aria-controls={listboxId}
-            aria-activedescendant={activeOptionId}
-            className="w-full bg-transparent text-sm text-text-primary placeholder:text-text-muted outline-hidden"
-          />
-        </div>
-        {/* biome-ignore lint/a11y/useFocusableInteractive: WAI-ARIA APG §combobox — listbox focus managed via aria-activedescendant on the search input; container itself does not need tabIndex */}
-        <ul
-          id={listboxId}
-          // biome-ignore lint/a11y/useSemanticElements: WAI-ARIA APG §combobox requires <ul role="listbox"> as scrollable container; native <select> does not support this layout
-          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: <ul role="listbox"> is canonical ARIA listbox per APG §combobox; keyboard managed via search input onKeyDown
-          role="listbox"
-          aria-busy={loading || undefined}
-          aria-label={listboxLabel}
-          className="max-h-60 scrollbar-panel overflow-y-auto py-1"
-        >
-          {filtered.length === 0 ? (
-            <li className="px-3 py-2 text-sm text-text-muted" role="presentation">
-              {loading ? loadingText : emptyText}
-            </li>
-          ) : (
-            filtered.map((option, idx) => (
-              // biome-ignore lint/a11y/useKeyWithClickEvents: WAI-ARIA APG §combobox — keyboard selection handled by search input onKeyDown (Enter selects activeIndex); onClick is the pointer path
-              <li
-                key={option.value}
-                id={`${optionIdPrefix}-opt-${idx}`}
-                // biome-ignore lint/a11y/useSemanticElements: WAI-ARIA APG §combobox requires <li role="option">; native <option> only works inside <select>
-                // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: <li role="option"> is canonical ARIA listbox option per APG §combobox
-                role="option"
-                aria-selected={option.value === value}
-                aria-disabled={option.disabled || undefined}
-                tabIndex={-1}
-                className={cn(
-                  'relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm text-text-primary outline-hidden',
-                  'hover:bg-surface-row-hover focus:bg-surface-row-hover',
-                  option.value === value && 'font-medium',
-                  activeIndex === idx && 'bg-surface-row-hover ring-2 ring-inset ring-focus-ring',
-                  option.disabled && 'cursor-not-allowed opacity-50',
-                )}
-                onMouseEnter={() => {
-                  if (!option.disabled) setActiveIndex(idx);
-                }}
-                onClick={() => selectOption(option)}
-              >
-                <Check
-                  className={cn(
-                    'mr-2 h-4 w-4 shrink-0',
-                    option.value === value ? 'opacity-100' : 'opacity-0',
-                  )}
-                />
-                {option.label}
-              </li>
-            ))
-          )}
-        </ul>
-        {hasMore && <button type="button" disabled={loading || !onLoadMore} onClick={onLoadMore} className="w-full border-t border-border-subtle px-3 py-2 text-sm text-accent-primary disabled:opacity-50">{loading ? loadingText : moreLabel}</button>}
-        {footerText && (
-          <p className="border-t border-border-subtle px-3 py-2 text-xs text-text-muted">
-            {footerText}
-          </p>
-        )}
+      <PopoverContent aria-label={searchLabel} className={cn('w-(--radix-popover-trigger-width) p-0', font === 'mono' && 'font-mono')}>
+        <div className="border-b border-border-subtle px-3 py-2">{searchInput}</div>
+        {results}
       </PopoverContent>
     </Popover>
   );

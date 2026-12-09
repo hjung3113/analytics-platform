@@ -5,7 +5,8 @@ import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
 import { GroupEditor } from './GroupEditor';
-import { personLabel, toggleMember, usePeopleSearch, type PeopleSearch } from './people';
+import { personLabel, usePeopleSearch, type PeopleSearch } from '../people/people';
+import { toggleMember } from './people';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 
 export type ShareMode = 'private' | 'people' | 'groups' | 'official';

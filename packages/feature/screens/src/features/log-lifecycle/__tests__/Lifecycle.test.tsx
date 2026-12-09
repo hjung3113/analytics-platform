@@ -105,15 +105,16 @@ describe('log lifecycle screens', () => {
     expect(container).not.toHaveTextContent(ID);
     expect(screen.getByText('aaaaaaaa…')).toBeVisible();
   });
-  it('exposes the original ID on shortened Discussion, Round spec and model labels', () => {
+  it('exposes the original ID on shortened Round spec and model labels while Discussion names stay plain', () => {
     const roundDetail = { ...gate(), specPin: { revisionId: ID, changeSetDigest: 'digest' } };
     render(<>
       <ActorName api={props().api} id={ID} />
       <ModelsScreen {...props({ models: { rows: [], total: 0 } })} state={{ modelId: ID }} />
       <RoundScreen {...props({ roundDetail, requests: { rows: [], total: 0 } })} state={{ view: 'history' }} project={project} roundId={ID} />
     </>);
+    expect(screen.getByText('aaaaaaaa…')).not.toHaveAttribute('title');
     expect(screen.getAllByTitle(ID).map(el => el.textContent)).toEqual([
-      'aaaaaaaa…', expect.stringContaining('aaaaaaaa…'), '명세 aaaaaaaa…',
+      expect.stringContaining('aaaaaaaa…'), '명세 aaaaaaaa…',
     ]);
   });
   it('shortens a model filter UUID in the models screen', () => {
