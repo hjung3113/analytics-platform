@@ -259,7 +259,7 @@ function CompactRow({ description, descriptionId, tipLabel, control, children }:
             <Info className="size-3.5" aria-hidden />
           </button>
         </TooltipTrigger>
-        <TooltipContent portal size="sm" className="max-w-72">{description}</TooltipContent>
+        <TooltipContent portal size="sm" className="max-w-72 wrap-anywhere">{description}</TooltipContent>
       </Tooltip></TooltipProvider>
       <div id={descriptionId} className="sr-only">{description}</div>
     </> : null}
