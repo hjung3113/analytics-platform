@@ -55,6 +55,12 @@ export function ScreenOutlet() {
     return <KernelMessage heading={tx(currentSpace.label)} tone="warning" icon={<Ban className="size-4" aria-hidden />} title={t('spaceDenied')}
       body={<>{tx(currentSpace.label)}. {t('askAccessOwner')}</>} />;
   }
+  // A requirement this server never gives (ADR-0069) decides the wall before the metric pair is judged: clearing the pair would only reveal a menu that cannot open.
+  const missingAll = menuPermissions(route.menu).filter(permission => !can(permission));
+  const grantable = session.grantablePermissions;
+  if (grantable !== undefined && missingAll.some(permission => !grantable.includes(permission))) return <KernelStatePage title={tx(route.menu.label)}>
+    <MenuUnavailable key={`${route.menu.id}|${sessionKey}`} />
+  </KernelStatePage>;
   if (metricInit.phase === 'confirm') {
     // This is a transient URL-stamping step; the final menu owns the pending arrival focus.
     return <div className="p-6"><StateMessage icon={<Link2Off className="size-4" aria-hidden />} title={m('metricConfirmingTitle')}
@@ -71,11 +77,9 @@ export function ScreenOutlet() {
       action={<Button size="sm" variant="secondary" onClick={event => { focusPageFallback(event.currentTarget); setGlobal({ metricId: null, metricVersion: null }, { replace: true }); }}>{m('metricClearPair')}</Button>} /></div>;
   }
   // Direct URL to a menu hidden by permission: the server check still answers (§17), distinct from "no data".
-  const missing = menuPermissions(route.menu).find(permission => !can(permission));
+  const missing = missingAll[0];
   if (missing !== undefined) return <KernelStatePage title={tx(route.menu.label)}>
-    {session.grantablePermissions !== undefined && !session.grantablePermissions.includes(missing)
-      ? <MenuUnavailable key={`${route.menu.id}|${sessionKey}`} />
-      : <MenuPermissionBlocked key={`${route.menu.id}|${sessionKey}`} permission={missing} heading={tx(route.menu.label)} />}
+    <MenuPermissionBlocked key={`${route.menu.id}|${sessionKey}`} permission={missing} heading={tx(route.menu.label)} />
   </KernelStatePage>;
   const Page = route.menu.component;
   // Every screen is a different instance per session generation (#2075): a session change notice (revision), another user or an adapter

@@ -16,9 +16,16 @@ const entry = (id: string, path: string, label: string, permission: Permission) 
 });
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'home' })],
-  permissions: [menuPermission('analytics:view')],
+  permissions: [menuPermission('analytics:view'), menuPermission('equipment:view')],
   groups: [{ id: groupId('overview'), space: spaceId('mars'), label: { ko: '개요', en: 'Overview' }, icon: House }],
-  menus: [{ ...entry('home', '/home', '홈', 'platform:view'), primary: true }, entry('analysis', '/analysis', '분석 화면', menuPermission('analytics:view'))],
+  menus: [
+    { ...entry('home', '/home', '홈', 'platform:view'), primary: true },
+    entry('analysis', '/analysis', '분석 화면', menuPermission('analytics:view')),
+    // Needs the requestable permission first and the never-given one as an additional requirement.
+    { ...entry('composite', '/composite', '복합 화면', menuPermission('equipment:view')), additionalPermissions: [menuPermission('analytics:view')] },
+    // Accepts a metric id without a version; a server that publishes no metric blocks the pair.
+    { ...entry('metric', '/metric', '지표 화면', menuPermission('analytics:view')), initializesMetric: true, context: { ...noContext, metric: 'apply' as const } },
+  ],
 });
 
 const pendingMounts = vi.fn();
@@ -30,8 +37,8 @@ const slot: AccessRequestSlot = {
   Dialog: () => null,
 };
 
-function mount(over: Partial<Session> = {}) {
-  window.history.replaceState(null, '', '/mars/analysis?v=1');
+function mount(over: Partial<Session> = {}, url = '/mars/analysis?v=1') {
+  window.history.replaceState(null, '', url);
   const session: Session = { ...testSession(['platform:view']), ...over };
   return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} slots={{ accessRequest: slot }}>
     <main id="platform-main" tabIndex={-1}><ScreenOutlet /></main>
@@ -69,5 +76,25 @@ describe('menu wall for a permission the server never gives', () => {
     const main = within(screen.getByRole('main'));
     expect(main.getByText('이 메뉴에 대한 권한이 없습니다')).toBeInTheDocument();
     expect(main.getByRole('link', { name: /권한 요청/ })).toBeInTheDocument();
+  });
+
+  it('names the server limit when any missing requirement can never be given, even if the first one can', () => {
+    mount({ grantablePermissions: ['platform:view', 'equipment:view'] }, '/mars/composite?v=1');
+    const main = within(screen.getByRole('main'));
+    expect(main.getByText('이 서버에서는 아직 열 수 없는 메뉴입니다')).toBeInTheDocument();
+    expect(main.queryByRole('link', { name: /권한 요청/ })).toBeNull();
+    expect(pendingMounts).not.toHaveBeenCalled();
+  });
+
+  it('asks for the first missing requirement when every missing one can be given', () => {
+    mount({ grantablePermissions: ['platform:view', 'equipment:view', 'analytics:view'] }, '/mars/composite?v=1');
+    expect(within(screen.getByRole('main')).getByRole('link', { name: /권한 요청/ })).toBeInTheDocument();
+  });
+
+  it('shows the server limit before the metric pair is judged, so «이 지표 쌍 지우기» never leads to a menu that cannot open', () => {
+    mount({ grantablePermissions: ['platform:view'] }, '/mars/metric?v=1&metricId=CT');
+    const main = within(screen.getByRole('main'));
+    expect(main.getByText('이 서버에서는 아직 열 수 없는 메뉴입니다')).toBeInTheDocument();
+    expect(main.queryByRole('button', { name: /지표 쌍 지우기/ })).toBeNull();
   });
 });
