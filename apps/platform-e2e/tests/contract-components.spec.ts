@@ -479,12 +479,14 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
       const row = numbers.parentElement as HTMLElement;
       const inside = (el: Element) => box(el).left >= tile.left - 0.5 && box(el).right <= tile.right + 0.5 && box(el).bottom <= tile.bottom + 0.5;
       const cut = [...node.querySelectorAll('.t-stat, .t-stat-2, .t-delta span.truncate')].filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent);
-      const fitsOneLine = numbers.offsetWidth + 6 + pill.offsetWidth <= row.clientWidth;
+      const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+      const fitsOneLine = box(numbers).width + gap + box(pill).width <= box(row).width + 0.01;
       return { cut, allInside: inside(pill) && inside(numbers), wrapped: box(pill).top >= box(numbers).bottom - 1, fitsOneLine };
     });
     expect(natural.cut).toEqual([]);
     expect(natural.allInside).toBe(true);
     expect(natural.wrapped).toBe(!natural.fitsOneLine);
+    await evidence(page, testInfo, 'kpi-values-whole');
     // Controlled case, independent of the mock's text: a pinned value pair and pill in a 220px tile (the pair and the pill each fit a line, not together).
     const forced = await card.evaluate(node => {
       const tile = node as HTMLElement;
@@ -493,15 +495,16 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
       const set = (selector: string, text: string) => { (tile.querySelector(selector) as HTMLElement).textContent = text; };
       set('.t-stat', '39.5');
       set('.t-stat-2', '67.2');
-      set('.t-delta span.truncate', 'P50 0.5min');
+      // A flat comparison has no amount span: pin the pill's text itself then.
+      const amount = tile.querySelector('.t-delta span.truncate') as HTMLElement | null;
+      if (amount) amount.textContent = 'P50 0.5min'; else (tile.querySelector('.t-delta') as HTMLElement).textContent = 'P50 0.5min';
       const box = (el: Element) => el.getBoundingClientRect();
       const numbers = [tile.querySelector('.t-stat'), tile.querySelector('.t-stat-2')].map(el => box(el as Element));
       const pill = box(tile.querySelector('.t-delta') as Element);
       const cut = [...tile.querySelectorAll('.t-stat, .t-stat-2, .t-delta span.truncate')].filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent);
-      return { cut, below: pill.top >= Math.max(...numbers.map(rect => rect.bottom)) - 1, inside: pill.right <= box(tile).right + 0.5 && numbers.every(rect => rect.right <= box(tile).right + 0.5) };
+      return { cut, below: pill.top >= Math.max(...numbers.map(rect => rect.bottom)) - 1, inside: [pill, ...numbers].every(rect => rect.left >= box(tile).left - 0.5 && rect.right <= box(tile).right + 0.5 && rect.bottom <= box(tile).bottom + 0.5) };
     });
     expect(forced).toEqual({ cut: [], below: true, inside: true });
-    await evidence(page, testInfo, 'kpi-values-whole');
   });
 
   test('권한 거부 네 개도 배너 하나와 패널 이름을 유지한다 (#1994)', async ({ page }, testInfo) => {
