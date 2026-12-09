@@ -47,16 +47,26 @@ export function parseTsv(text: string): string[][] {
 
 /** Inverse of `parseTsv`: a cell that holds a tab, a newline or a quote is quoted, so every cell reaches Excel in its own cell. */
 export function rowsToTsv(rows: readonly (readonly string[])[], { guardFormulas = false } = {}): string {
+  return Array.from(tsvLines(rows, { guardFormulas })).join('\n');
+}
+
+/** Encode a row at a time so a caller can stop before exceeding its output budget. */
+export function* tsvLines(rows: Iterable<readonly string[]>, { guardFormulas = false } = {}): IterableIterator<string> {
   const cell = (value: string) => {
     const text = guardFormulas ? guardFormula(value) : value;
     return /[\t\r\n"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
+  let previous: readonly string[] | undefined;
+  for (const row of rows) {
+    if (previous) yield previous.map(cell).join('\t');
+    previous = row;
+  }
   // A last row that is one empty cell would end in a bare newline, which reads back as no row: spell it out.
-  const lastIsBlank = rows.length > 0 && rows[rows.length - 1]?.length === 1 && rows[rows.length - 1]?.[0] === '';
-  return rows.map((row, index) => lastIsBlank && index === rows.length - 1 ? '""' : row.map(cell).join('\t')).join('\n');
+  if (previous) yield previous.length === 1 && previous[0] === '' ? '""' : previous.map(cell).join('\t');
 }
 
 /** The leading characters guarded by the SDK's spreadsheet exports. */
+// Policy twin in @ap/components: table/tableExport.ts.
 export const guardFormula = (value: string): string => /^[=+@\t\r-]/.test(value) ? `'${value}` : value;
 
 /** Ragged rows get empty cells up to the widest row. */
@@ -98,7 +108,7 @@ export interface SpannedCell extends CellSpan { text: string }
 
 const shapeSpan = (value: number): number => Number.isInteger(value) && value >= 1 ? value : 0;
 
-/** Lower bound before ProseMirror fills missing slots. Overlapping spans can only reduce coverage. */
+/** Takes the same positive integer spans as TableMap. Overlapping spans can only reduce coverage. */
 export function tableShapeFloor(rows: readonly (readonly CellSpan[])[]): { minNodes: number; area: number } {
   let widest = 0;
   let cells = 0;
@@ -168,13 +178,25 @@ export function boundingRect<T>(placed: readonly PlacedCell<T>[]): GridRect {
 
 /** The text grid of a rectangle: a cell's text sits in its first slot, every other slot (a merged cell's rest, a cell not placed) is empty. */
 export function textGrid<T>(placed: readonly PlacedCell<T>[], rect: GridRect, text: (cell: T) => string): string[][] {
-  if (placed.length === 0) return [];
-  const grid = Array.from({ length: rect.bottom - rect.top + 1 }, () => Array.from({ length: rect.right - rect.left + 1 }, () => ''));
-  for (const { cell, row, col } of placed) {
-    const line = grid[row - rect.top];
-    if (line && col >= rect.left && col <= rect.right) line[col - rect.left] = text(cell);
+  return Array.from(textGridRows(placed, rect, text));
+}
+
+/** Stream the grid from cells in row order, as returned by placeCells. */
+export function* textGridRows<T>(placed: readonly PlacedCell<T>[], rect: GridRect, text: (cell: T) => string): IterableIterator<string[]> {
+  if (placed.length === 0) return;
+  let next = 0;
+  for (let row = rect.top; row <= rect.bottom; row++) {
+    const line = Array.from({ length: rect.right - rect.left + 1 }, () => '');
+    let origin = placed[next];
+    while (origin && origin.row <= row) {
+      if (origin.row === row && origin.col >= rect.left && origin.col <= rect.right) {
+        line[origin.col - rect.left] = text(origin.cell);
+      }
+      next += 1;
+      origin = placed[next];
+    }
+    yield line;
   }
-  return grid;
 }
 
 /** Table cells to a rectangular grid: a merged cell keeps its text in its first slot and leaves the slots it covers empty, so the columns stay aligned in Excel. */

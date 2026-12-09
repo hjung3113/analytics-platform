@@ -116,12 +116,19 @@ it('T10 keeps displayed cell text in parity on all four paths', async () => {
   ]);
   const image = tableDoc([[p(text('Image')), { type: 'image', attrs: { id: second } }], [p(text('end'))]]);
   const breaks = tableDoc([[p(text('before'), { type: 'hardBreak' }, text('after'))], [p(text('end'))]]);
+  const checklist = tableDoc([[{
+    type: 'taskList', content: [
+      { type: 'taskItem', attrs: { checked: true }, content: [p(text('Check one'))] },
+      { type: 'taskItem', attrs: { checked: false }, content: [p(text('Check two'))] },
+    ],
+  }, p(), p(text('after'))], [p(text('end'))]]);
   const fixtures = [
     { doc: attachmentDoc, surface: 'internal-comment', names: attachments, expected: attachmentTsv },
     { doc: inlineAndBlocks, surface: 'internal-comment', expected: '"Hi @Ari!\n\nafter"\t"item\nlet x = 1;\nlet y = 2;"' },
     { doc: image, surface: 'voc-description', imageName: 'plot.png', expected: '"Image\nplot.png"\tend' },
     { doc: image, surface: 'voc-description', expected: '"Image\nattachment"\tend' },
     { doc: breaks, surface: 'comment', hardBreak: true, expected: '"before\nafter"\tend' },
+    { doc: checklist, surface: 'voc-description', expected: '"Check one\nCheck two\n\nafter"\tend' },
   ] as const;
   for (const fixture of fixtures) {
     const imageName = 'imageName' in fixture ? fixture.imageName : undefined;
@@ -146,4 +153,27 @@ it('T11 prefixes formula and tab-leading values on both reader paths and leaves 
   expect([reader.selection, reader.button]).toEqual(["'=1+1\t\"'\tvalue\"", "'=1+1\t\"'\tvalue\""]);
   const html = new DOMParser().parseFromString(reader.html!, 'text/html');
   expect(Array.from(html.querySelectorAll('td'), cell => cell.textContent)).toEqual(["'=1+1", "'\tvalue"]);
+});
+
+it('C5 guards a formula at the start of a checklist cell in reader TSV and HTML', async () => {
+  const doc = tableDoc([[{ type: 'taskList', content: [{ type: 'taskItem', content: [p(text('=1+1'))] }] }], [p(text('end'))]]);
+  const editor = await editorCopies(doc, 'voc-description');
+  const reader = await readerCopies(doc, 'voc-description');
+  expect([editor.selection, editor.button]).toEqual(['=1+1\tend', '=1+1\tend']);
+  expect([reader.selection, reader.button]).toEqual(["'=1+1\tend", "'=1+1\tend"]);
+  const html = new DOMParser().parseFromString(reader.html!, 'text/html');
+  expect(html.querySelector('td li p')?.textContent).toBe("'=1+1");
+  expect(html.querySelector('td li label')?.textContent).toBe('');
+});
+
+it('C5 copies inner table lines without adding a line for its copy controls', async () => {
+  const nestedTable = (tableDoc([[p(text('inside'))], [p(), p(text('after blank'))]]) as JSONContent).content![0]!;
+  const doc = tableDoc([[p(text('before')), nestedTable], [p(text('end'))]]);
+  const expected = '"before\ninside\n\nafter blank"\tend';
+  const editor = await editorCopies(doc, 'voc-description');
+  expect([editor.selection, editor.button]).toEqual([expected, expected]);
+  const reader = render(<RichContentRenderer doc={doc} mode="internal" surface="voc-description" />);
+  const [outer] = reader.getAllByRole('button', { name: '표 복사' });
+  await act(async () => { fireEvent.click(outer!); });
+  expect(writeText.mock.lastCall?.[0]).toBe(expected);
 });

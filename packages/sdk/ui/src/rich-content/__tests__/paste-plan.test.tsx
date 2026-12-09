@@ -1,7 +1,8 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { getSchema } from '@tiptap/core';
-import { Fragment, Slice } from '@tiptap/pm/model';
+import { DOMParser, Fragment, Slice } from '@tiptap/pm/model';
 import { EditorState, Transaction } from '@tiptap/pm/state';
+import { TableMap } from '@tiptap/pm/tables';
 import { expect, it, vi } from 'vitest';
 import { buildExtensionsForSurface } from '../editor-extensions';
 import { planPaste } from '../paste-plan';
@@ -76,6 +77,81 @@ it('keeps a paragraph and an HTML table together on the default path despite tab
   expect(apply).not.toHaveBeenCalled();
   expect(editor.state.doc.firstChild?.textContent).toBe('heading');
   expect(tablesOf(editor.getJSON())).toHaveLength(1);
+});
+
+it('C4 keeps a copied mention-only paragraph and a table on the default paste path', async () => {
+  for (const filler of ['', '&nbsp;']) {
+    const { editor, unmount } = await mountEditor('comment');
+    const apply = vi.spyOn(editor.state, 'apply');
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: `<p>${filler}</p>` + html }) });
+    expect(apply).toHaveBeenCalledOnce();
+    expect(tablesOf(editor.getJSON())).toHaveLength(1);
+    unmount();
+  }
+  const { editor } = await mountEditor('internal-comment');
+  const apply = vi.spyOn(editor.state, 'apply');
+  const actorId = '11111111-1111-4111-8111-111111111111';
+  const mention = editor.schema.nodes.mention!.create({ actor_id: actorId });
+  const paragraph = editor.schema.nodes.paragraph!.create(null, [mention, editor.schema.text('\u00a0')]);
+  const copied = editor.view.serializeForClipboard(new Slice(Fragment.from(paragraph), 0, 0));
+  fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: copied.dom.innerHTML + html, plain: 'instead\tdata' }) });
+  expect(apply).not.toHaveBeenCalled();
+  expect(editor.state.doc.firstChild?.firstChild).toMatchObject({ attrs: { actor_id: actorId } });
+  expect(tablesOf(editor.getJSON())).toHaveLength(1);
+});
+
+it('C1 inserts a fitting rowspan=0 table and stops each span at its row-group boundary', async () => {
+  const { editor } = await mountEditor('comment');
+  const group = '<tbody><tr><th colspan="19" rowspan="0">group</th><td>first</td></tr><tr><td>second</td></tr></tbody>';
+  fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: '<table>' + group.repeat(60) + '</table>' }) });
+  expect(screen.queryByText(/붙여넣은 표가 큽니다/)).toBeNull();
+  const table = editor.state.doc.firstChild!;
+  expect(table.type.name).toBe('table');
+  expect(table.childCount).toBe(120);
+  expect(table.firstChild?.firstChild?.attrs.rowspan).toBe(2);
+  expect(table.child(2).firstChild?.attrs.rowspan).toBe(2);
+  expect(TableMap.get(table)).toMatchObject({ width: 20, height: 120, problems: null });
+});
+
+it.each([
+  ['999999.5', 'insert', 999_999],
+  ['1000000.5', 'insert', 1_000_000],
+  ['1000001.5', 'refuse', 1_000_001],
+] as const)('C1 checks the HTML grid-area boundary for colspan="%s"', (colspan, verdict, width) => {
+  const state = EditorState.create({ schema });
+  const apply = vi.spyOn(state, 'apply');
+  const parsed = document.createElement('div');
+  parsed.innerHTML = `<table><tr><td colspan="${colspan}">x</td></tr></table>`;
+  const slice = DOMParser.fromSchema(schema).parseSlice(parsed);
+  expect(planPaste(state, slice, '', 'comment').kind).toBe(verdict);
+  if (verdict === 'refuse') expect(apply).not.toHaveBeenCalled();
+  else expect(apply).toHaveBeenCalledOnce();
+  expect(slice.content.firstChild?.firstChild?.firstChild?.attrs.colspan).toBe(width);
+});
+
+it('C1 refuses when individually bounded HTML grids together exceed the area cap', () => {
+  const state = EditorState.create({ schema });
+  const apply = vi.spyOn(state, 'apply');
+  const parsed = document.createElement('div');
+  parsed.innerHTML = '<table><tr><td colspan="500001">x</td></tr></table>'.repeat(2);
+  const slice = DOMParser.fromSchema(schema).parseSlice(parsed);
+  expect(planPaste(state, slice, '', 'comment').kind).toBe('refuse');
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('C3 refuses an HTML recovery payload over its UTF-8 byte budget without returning partial text', () => {
+  const byteLimit = 25 * 1024 * 1024;
+  const fits = '한'.repeat(Math.floor(byteLimit / 3)) + 'a';
+  for (const text of [fits, fits + 'b']) {
+    const table = schema.nodeFromJSON(tableDocFromRows([[text]]));
+    const state = EditorState.create({ schema });
+    const plan = planPaste(state, new Slice(Fragment.from(table), 0, 0), '', 'comment');
+    expect(plan.kind).toBe('refuse');
+    if (plan.kind !== 'refuse') return;
+    const payload = plan.paste.getText();
+    if (text === fits) expect(payload).toHaveLength(fits.length);
+    else expect(payload === null).toBe(true);
+  }
 });
 
 it('uses replaceSelection for an open data-pm-slice without clipboardData', async () => {

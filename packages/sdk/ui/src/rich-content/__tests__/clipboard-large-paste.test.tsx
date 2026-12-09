@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@tiptap/extension-drag-handle-react', () => ({ default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 import RichEditorImpl from '../RichEditorImpl';
 import type { RichEditorAttachmentResult, RichEditorSurface } from '../RichEditor';
+import * as tsv from '../tsv';
 import { rowsToTsv } from '../tsv';
 import { clipboard, grid, mountEditor, tablesOf } from './clipboard-helpers';
 
@@ -125,13 +126,24 @@ const noticeGone = () => expect(screen.queryByText(/붙여넣은 표가 큽니�
 
 describe('both clipboard shapes pass the same final-document check (C2)', () => {
   it('offers the file instead of inserting a 2,000x8 range that carries both an HTML table and TSV', async () => {
-    const editor = await mount('voc-description', async () => RESULT);
+    const onAttach = vi.fn(async (_file: File) => RESULT);
+    const editor = await mount('voc-description', onAttach);
     const before = JSON.stringify(editor.getJSON());
     const rows = grid(2000, 8);
-    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(rows), plain: rowsToTsv(rows) }) });
+    const plain = rowsToTsv(rows).replace('r0c0', 'plain-only value');
+    const html = htmlTable(rows).replace('r0c0', '<p>first</p><p>say "hi"</p>');
+    paste(editor, plain);
+    expect(await screen.findByRole('alert')).toHaveTextContent('붙여넣은 표가 큽니다(2,000행). 파일로 첨부할까요?');
+    expect(JSON.stringify(editor.getJSON())).toBe(before);
+    fireEvent.keyDown(editor.view.dom, { key: 'Escape' });
+    noticeGone();
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html, plain }) });
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('붙여넣은 표가 큽니다(2,000행). 파일로 첨부할까요?');
     expect(JSON.stringify(editor.getJSON())).toBe(before);
+    await userEvent.click(within(alert).getByRole('button', { name: '파일로 첨부' }));
+    await waitFor(() => expect(onAttach).toHaveBeenCalledOnce());
+    expect(await read(onAttach.mock.calls[0]![0])).toBe(rowsToTsv(rows).replace('r0c0', '"first\nsay ""hi"""'));
   });
 
   it('T1 refuses HTML alone and attaches the slice cells as quoted TSV', async () => {
@@ -221,6 +233,37 @@ describe('both clipboard shapes pass the same final-document check (C2)', () => 
     fireEvent.paste(over.editor.view.dom, { clipboardData: clipboard({ plain: rowsToTsv(emptyRows(98, 25)) }) });
     expect(await screen.findByRole('alert')).toHaveTextContent('붙여넣은 표가 큽니다(98행).');
     expect(JSON.stringify(over.editor.getJSON())).toBe(before);
+  });
+});
+
+describe('C3 recovery for an HTML grid beyond the area cap', () => {
+  it.each(['일반 텍스트로 붙여넣기', '파일로 첨부'] as const)('%s uses every source row without expanding the grid', async button => {
+    const expand = vi.spyOn(tsv, 'placeCells').mockReturnValue([]);
+    try {
+      const onAttach = vi.fn(async (_file: File) => RESULT);
+      const editor = await mount('voc-description', onAttach);
+      const before = editor.getJSON();
+      const html = '<table><tr><td colspan="1000">wide</td><td>first</td></tr>' + '<tr><td>rest</td></tr>'.repeat(999) + '</table>';
+      fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html, plain: 'different\tvalue' }) });
+      const notice = await screen.findByRole('alert');
+      const noticeText = notice.textContent;
+      expect(notice).toHaveTextContent('1,000행');
+      expect(editor.getJSON()).toEqual(before);
+      await userEvent.click(within(notice).getByRole('button', { name: button }));
+      expect(expand).not.toHaveBeenCalled();
+      const expected = 'wide\tfirst' + '\nrest'.repeat(999);
+      if (button === '파일로 첨부') {
+        expect(onAttach).toHaveBeenCalledOnce();
+        expect(await read(onAttach.mock.calls[0]![0])).toBe(expected);
+      } else {
+        expect(editor.getText({ blockSeparator: '\n' })).toBe(expected);
+        expect(onAttach).not.toHaveBeenCalled();
+      }
+      expect(noticeText).toContain('빈 칸을 채우지 않고 원래 셀의 텍스트만 사용합니다.');
+      noticeGone();
+    } finally {
+      expand.mockRestore();
+    }
   });
 });
 

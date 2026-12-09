@@ -4,7 +4,7 @@ import Link, { type LinkOptions } from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
 import Underline from '@tiptap/extension-underline';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
-import { TableKit } from '@tiptap/extension-table';
+import { TableCell, TableHeader, TableKit } from '@tiptap/extension-table';
 import { Details, DetailsSummary, DetailsContent } from '@tiptap/extension-details';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import FileHandler from '@tiptap/extension-file-handler';
@@ -18,6 +18,29 @@ import { richContentOutline } from './outline';
 import { isValidWriteHref } from './sanitizeClient';
 import { imageLabel, type TableCopyLabels } from './node-labels';
 import { SpreadsheetClipboard, type LargePaste } from './clipboard';
+
+// Tiptap's generic attribute parser leaves fractions and strings that TableMap cannot use.
+// Parse HTML's non-negative integer prefix without the browser's colSpan/rowSpan clamping.
+function htmlCellSpan(element: HTMLElement, attribute: 'colspan' | 'rowspan'): number {
+  const digits = /^\s*\+?(\d+)/.exec(element.getAttribute(attribute) ?? '')?.[1];
+  const span = digits === undefined ? 1 : Math.min(Number(digits), Number.MAX_SAFE_INTEGER);
+  if (span > 0 || attribute === 'colspan') return span || 1;
+  const row = element.closest('tr');
+  const group = row?.parentElement;
+  return row && group instanceof HTMLTableSectionElement ? group.rows.length - row.sectionRowIndex : 1;
+}
+
+const tableSpanAttributes = {
+  colspan: { default: 1, parseHTML: (element: HTMLElement) => htmlCellSpan(element, 'colspan') },
+  rowspan: { default: 1, parseHTML: (element: HTMLElement) => htmlCellSpan(element, 'rowspan') },
+};
+const HtmlTableCell = TableCell.extend({
+  addAttributes() { return { ...this.parent?.(), ...tableSpanAttributes }; },
+});
+const HtmlTableHeader = TableHeader.extend({
+  addAttributes() { return { ...this.parent?.(), ...tableSpanAttributes }; },
+});
+
 interface EditingOptions extends TableCopyLabels {
   resolveAttachmentUrl: (id: string) => string | null;
   onFiles: (editor: Editor, files: File[], pos?: number) => void;
@@ -90,7 +113,7 @@ export function buildExtensionsForSurface(surface: RichEditorSurface, placeholde
     Placeholder.configure({ placeholder }), ...(has('attachmentRef') ? [AttachmentRef] : []), ...(has('mention') ? [Mention.configure({ label: id => options.resolveMentionLabel?.(id) })] : []),
     ...(has('highlight') ? [PaletteHighlight] : []), ...(has('color') ? [PaletteColor] : []),
     ...(has('taskList') ? [TaskList, TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } })] : []),
-    ...(has('table') ? [TableKit.configure({ table: { resizable: true, cellMinWidth: 25 } }), SpreadsheetClipboard.configure({
+    ...(has('table') ? [TableKit.configure({ table: { resizable: true, cellMinWidth: 25 }, tableCell: false, tableHeader: false }), HtmlTableCell, HtmlTableHeader, SpreadsheetClipboard.configure({
       surface, onLargePaste: options.onLargePaste, resolveMentionLabel: options.resolveMentionLabel, resolveAttachmentName: options.resolveAttachmentName,
     })] : []),
     ...(has('details') ? [Details.configure({ persist: true }), DetailsSummary, DetailsContent] : []),

@@ -1,6 +1,6 @@
 import type { Fragment, Node as ProseNode } from '@tiptap/pm/model';
 import { attachmentLabel, imageLabel, mentionLabel, type TableCopyLabels } from './node-labels';
-import { cellTextOfBlocks, rowsFromSpannedCells, type SpannedCell } from './tsv';
+import { boundingRect, cellTextOfBlocks, placeCells, rowsFromSpannedCells, textGridRows, type SpannedCell } from './tsv';
 
 function inlineText(node: ProseNode, labels: TableCopyLabels): string {
   switch (node.type.name) {
@@ -44,12 +44,21 @@ export function spansOfCell(cell: ProseNode) {
 }
 
 /** The TSV rows of one table node, merged cells kept aligned. */
-export function tableNodeRows(table: ProseNode, labels?: TableCopyLabels): string[][] {
-  return tableRowsToGrid(rowsOfTable(table), labels);
+export function tableNodeRows(table: ProseNode, labels: TableCopyLabels = {}): string[][] {
+  return rowsFromSpannedCells(rowsOfTable(table).map(row => rowCells(row, labels)));
 }
 
-export function tableRowsToGrid(rows: readonly ProseNode[], labels: TableCopyLabels = {}): string[][] {
-  return rowsFromSpannedCells(rows.map(row => rowCells(row, labels)));
+/** Above the grid cap, retain source cells and their order without computing their positions. */
+export function* tableRowsForRecovery(rows: readonly ProseNode[], { sourceRowsOnly }: { sourceRowsOnly: boolean }): IterableIterator<string[]> {
+  if (sourceRowsOnly) {
+    for (const row of rows) {
+      const texts = row.children.map(cell => cellText(cell, {}));
+      yield texts.length ? texts : [''];
+    }
+    return;
+  }
+  const placed = placeCells(rows.map(row => row.children.map(cell => ({ cell, ...spansOfCell(cell) }))));
+  yield* textGridRows(placed, boundingRect(placed), ({ cell }) => cellText(cell, {}));
 }
 
 export const isTableContent = (node: ProseNode): boolean => node.type.name === 'table' || node.type.name === 'tableRow';

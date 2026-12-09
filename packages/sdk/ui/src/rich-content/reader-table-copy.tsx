@@ -8,8 +8,8 @@ import { Button } from '../components/Button';
 import { copyText } from '../utils/copyText';
 import { boundingRect, cellTextOfBlocks, guardFormula, placeCells, rowsToTsv, textGrid, type PlacedCell } from './tsv';
 
-const CELL_CONTAINERS = 'ul, ol, li, blockquote, details, div';
-const NON_TEXT_BLOCKS = '[data-rich-outline], hr, input';
+const CELL_CONTAINERS = 'ul, ol, li, blockquote, details, div, table, thead, tbody, tfoot, tr, td, th';
+const NON_TEXT_BLOCKS = '[data-rich-outline], [data-rich-table-copy-host], li[data-type="taskItem"] > label, colgroup, hr, input';
 
 function blockText(block: Element): string {
   let text = '';

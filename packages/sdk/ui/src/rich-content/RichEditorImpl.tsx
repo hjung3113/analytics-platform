@@ -12,6 +12,15 @@ import { RichEditorToolbar } from './RichEditorToolbar';
 import { EditorExtras, type SlashMenuAssociation } from './EditorExtras';
 import { normalizeClient } from './sanitizeClient';
 
+const pasteRecoveryMessages = {
+  sourceRowsOnly: '빈 칸을 채우지 않고 원래 셀의 텍스트만 사용합니다.',
+  outputTooLarge: '표의 텍스트가 한도를 넘습니다. 스프레드시트에서 범위를 나눠 복사해 주세요.',
+};
+
+type PasteOffer =
+  | (LargePaste & { kind: 'recoverable'; generation: number })
+  | { kind: 'outputTooLarge' };
+
 export default function RichEditorImpl({
   surface,
   actionMessages,
@@ -35,7 +44,7 @@ export default function RichEditorImpl({
   const [uploadError, setUploadError] = React.useState(false);
   // A pasted table too large for the document limits is not inserted: the author is asked what to do with its text (file or plain lines).
   // It carries the draft it was pasted into: a replaced or cleared document ends it (`draftGeneration`).
-  const [largePaste, setLargePaste] = React.useState<(LargePaste & { generation: number }) | null>(null);
+  const [largePaste, setLargePaste] = React.useState<PasteOffer | null>(null);
   // From the first document: no update event reports a value that arrives over the limit until the author edits (#3043).
   const [overLimit, setOverLimit] = React.useState(() => normalizeClient(value ?? defaultValue ?? { type: 'doc', content: [{ type: 'paragraph' }] }, surface).overLimit);
   // The last value handed to onChange: a parent that echoes this same object needs no comparison.
@@ -68,7 +77,7 @@ export default function RichEditorImpl({
       resolveAttachmentUrl: id => callbacks.current.resolveAttachmentUrl?.(id) ?? null,
       resolveMentionLabel: id => callbacks.current.resolveMentionLabel?.(id),
       onFiles: (editor, files, pos) => { void uploadFiles(editor, files, pos); },
-      onLargePaste: paste => setLargePaste({ ...paste, generation: draftGeneration.current }),
+      onLargePaste: paste => setLargePaste({ ...paste, kind: 'recoverable', generation: draftGeneration.current }),
     }), [surface, placeholder, uploadFiles],
   );
 
@@ -233,22 +242,30 @@ export default function RichEditorImpl({
     editor.view.dom.addEventListener('keydown', onKeyDown);
     return () => { editor.off('update', dismiss); editor.view.dom.removeEventListener('keydown', onKeyDown); };
   }, [editor, largePaste]);
-  const pastePlainText = () => {
-    if (!editor || !largePaste) return;
-    if (largePaste.generation !== draftGeneration.current) { setLargePaste(null); return; }
-    const lines = largePaste.getText().split(/\r\n|\r|\n/);
-    if (lines.at(-1) === '') lines.pop();
+  const recoverPastedText = () => {
+    if (largePaste?.kind !== 'recoverable') return null;
     setLargePaste(null);
+    if (largePaste.generation !== draftGeneration.current) return null;
+    const text = largePaste.getText();
+    if (text === null) setLargePaste({ kind: 'outputTooLarge' });
+    return text;
+  };
+  const pastePlainText = () => {
+    if (!editor) return;
+    const text = recoverPastedText();
+    if (text === null) return;
+    const lines = text.split(/\r\n|\r|\n/);
+    if (lines.at(-1) === '') lines.pop();
     editor.commands.insertContent(lines.map(line => line === '' ? { type: 'paragraph' } : { type: 'paragraph', content: [{ type: 'text', text: line }] }));
   };
   const attachPastedTable = async () => {
-    if (!largePaste) return;
-    const { getText, generation } = largePaste;
-    setLargePaste(null);
-    if (generation !== draftGeneration.current) return;
-    setUploadError(false);
-    // text/plain: the attachment service's MIME allowlist has no tab-separated-values; the .tsv name stays and previews read the tabs.
-    try { await toolbarApi.attach(new File([getText()], 'pasted-table.tsv', { type: 'text/plain' })); } catch { setUploadError(true); }
+    try {
+      const text = recoverPastedText();
+      if (text === null) return;
+      setUploadError(false);
+      // text/plain is accepted by the attachment service. The .tsv name identifies the delimiter for previews.
+      await toolbarApi.attach(new File([text], 'pasted-table.tsv', { type: 'text/plain' }));
+    } catch { setUploadError(true); }
   };
 
   const fullChrome = hasFullEditorChrome(surface);
@@ -262,10 +279,12 @@ export default function RichEditorImpl({
       {toolbarContent}
       {largePaste && (
         <div role="alert" onKeyDown={event => { if (event.key === 'Escape') setLargePaste(null); }} className="flex flex-wrap items-center gap-2 px-3 py-1 text-sm break-keep">
-          {/* eslint-disable-next-line ap/no-direct-locale-format -- the notice is a fixed Korean sentence, like every other editor notice in this file */}
-          <p>붙여넣은 표가 큽니다({largePaste.rowCount.toLocaleString('ko-KR')}행). {canAttachPaste ? '파일로 첨부할까요?' : '일반 텍스트로 붙여넣을까요?'}</p>
-          {canAttachPaste && <Button type="button" size="sm" variant="secondary" onClick={() => { void attachPastedTable(); }}>파일로 첨부</Button>}
-          <Button type="button" size="sm" variant="secondary" onClick={pastePlainText}>일반 텍스트로 붙여넣기</Button>
+          {largePaste.kind === 'outputTooLarge' ? <p>{pasteRecoveryMessages.outputTooLarge}</p> : <>
+            {/* eslint-disable-next-line ap/no-direct-locale-format -- the notice is a fixed Korean sentence, like every other editor notice in this file */}
+            <p>붙여넣은 표가 큽니다({largePaste.rowCount.toLocaleString('ko-KR')}행). {canAttachPaste ? '파일로 첨부할까요?' : '일반 텍스트로 붙여넣을까요?'}{largePaste.sourceRowsOnly && ` ${pasteRecoveryMessages.sourceRowsOnly}`}</p>
+            {canAttachPaste && <Button type="button" size="sm" variant="secondary" onClick={() => { void attachPastedTable(); }}>파일로 첨부</Button>}
+            <Button type="button" size="sm" variant="secondary" onClick={pastePlainText}>일반 텍스트로 붙여넣기</Button>
+          </>}
         </div>
       )}
       {uploadError && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">첨부 파일을 올리지 못했습니다. 다시 시도해 주세요.</p>}
