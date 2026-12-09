@@ -413,7 +413,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 `@ap/components`의 `ActorName`은 사람 id 하나를 이름으로 보인다. 문구는 Kernel `useActorLabels` 규칙 하나다(이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>», [Kernel §4](kernel.md#4-platform-kernel-responsibilities)). `usePeopleNames`를 거치므로 `PeopleNamesScope` 안에서는 화면의 조회 하나에 합쳐진다. 행마다 쓰는 목록은 화면을 범위로 감싼다. `id`가 `null`·`undefined`·빈 문자열이면 «—»를 주변 줄의 글자로 보이고 아무것도 묻지 않는다. 메뉴는 `<span title={id}>{label(id)}</span>`를 직접 만들지 않는다.
 
-전체 id는 모든 사용자에게 닿는다. 포인터는 지금처럼 native `title`로 보고, 이름은 Tab으로 닿으며 키보드 포커스(`:focus-visible`)에서 같은 id를 `@ap/ui` `FocusTooltip`으로 연다. id는 이름의 접근 가능한 설명(`aria-description`)이며 화면의 글자가 되지 않는다(읽기 흐름과 화면 글자에는 이름만 든다). 이름이 버튼·링크 같은 컨트롤 안에 있으면 `tabStop={false}`를 준다: 이름은 탭 정지를 갖지 않고, 컨트롤이 `aria-description={id}`로 사람 id를 설명으로 갖는다. 모양은 기존과 같다(글자 스타일은 감싼 자리를 따르고 `className`으로 더한다).
+전체 id는 모든 사용자에게 닿는다. 포인터는 지금처럼 native `title`로 보고, 이름은 Tab으로 닿으며 키보드 포커스(`:focus-visible`)에서 같은 id를 `@ap/ui` `FocusTooltip`으로 연다. 포커스 표시는 인라인 글자의 공유 모양(`focus-ring` outline, 글자에서 2px 바깥)이다. id는 이름의 접근 가능한 설명(`aria-description`)이며 화면의 글자가 되지 않는다(읽기 흐름과 화면 글자에는 이름만 든다). 이름이 버튼·링크 같은 컨트롤 안에 있으면 `tabStop={false}`를 준다: 이름은 탭 정지를 갖지 않고, 컨트롤이 `aria-description={id}`로 사람 id를 설명으로 갖는다. 모양은 기존과 같다(글자 스타일은 감싼 자리를 따르고 `className`으로 더한다).
 
 ### Domain Component
 

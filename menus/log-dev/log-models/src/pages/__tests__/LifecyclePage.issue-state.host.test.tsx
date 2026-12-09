@@ -566,6 +566,23 @@ describe('issue state and assignee in the item detail (3763f)', () => {
   });
 });
 
+describe('the basis comment choice reads person-written text (#3763)', () => {
+  it('shows each comment excerpt through the SDK user-text rule, still clamped to two lines', async () => {
+    const server = mount();
+    server.activity.push({ kind: 'comment', id: 'comment-basis', at: AT, actorId: OTHER, body: '다음 Round에서 다시 확인합니다.', bodyRichContent: null, correctsCommentId: null, references: [] });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    let excerpt: HTMLElement | undefined;
+    await waitFor(() => {
+      excerpt = [...properties().querySelectorAll<HTMLElement>('label span')].find(node => node.textContent?.includes('다음 Round에서 다시 확인합니다.'));
+      expect(excerpt).toBeDefined();
+    });
+    expect(excerpt?.classList.contains('user-text')).toBe(true);
+    expect(excerpt?.classList.contains('line-clamp-2')).toBe(true);
+  });
+});
+
 describe('people names and the assignee picker (3763i)', () => {
   const PICKED = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   /** The radio choices of the 담당 field (the group its label names). */

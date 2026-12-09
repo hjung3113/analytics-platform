@@ -31,6 +31,6 @@ export function ActorName({ id, tabStop = true, className }: ActorNameProps): Re
   if (!tabStop) return <span className={className} title={id}>{name}</span>;
   return <FocusTooltip label={id}>
     <span tabIndex={0} aria-description={id}
-      className={cn('rounded-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring', className)}>{name}</span>
+      className={cn('rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring', className)}>{name}</span>
   </FocusTooltip>;
 }

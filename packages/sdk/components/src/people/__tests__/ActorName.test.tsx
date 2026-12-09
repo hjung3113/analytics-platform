@@ -60,6 +60,13 @@ it('exposes the full id to keyboard and assistive technology, not only as a titl
   expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN);
 });
 
+it('draws its keyboard focus outline clear of the glyphs, like other inline focusables', async () => {
+  mount(<ActorName id={KNOWN} />);
+  await flush();
+  // The shared inline pattern: an outline (follows wrapped inline boxes, needs no offset colour) 2px outside the text.
+  expect(screen.getByText('김개발')).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-focus-ring');
+});
+
 it('inside a control: no tab stop of its own, and the id stays out of the control\'s name', async () => {
   mount(<button type="button" aria-description={KNOWN}>r2 <ActorName id={KNOWN} tabStop={false} /></button>);
   await flush();

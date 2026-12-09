@@ -121,7 +121,7 @@ function BasisCommentField({ fields, required, api, issue, binding }: { fields: 
   </div>;
   else if (comments.length === 0) status = <p className="t-caption">{tx(issueText.noBasisComments)}</p>;
   return <ChoiceField label={tx(issueText.basisComment)} required={required} error={fields.errors.basisCommentId} value={fields.values.basisCommentId ?? ''}
-    choices={comments.map(comment => ({ id: comment.id, label: <span className="line-clamp-2">{label(comment.actorId)} · {comment.body}</span> }))}
+    choices={comments.map(comment => ({ id: comment.id, label: <span className="user-text line-clamp-2">{label(comment.actorId)} · {comment.body}</span> }))}
     disabled={fields.disabled} onChange={value => fields.setValue('basisCommentId', value)}>
     {status}
     {pages.error ? <p className="t-caption">{tx(issueText.activityOlderError)}</p> : null}
