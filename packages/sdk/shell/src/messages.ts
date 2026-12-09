@@ -139,6 +139,8 @@ export const SHELL_MESSAGES = {
   savedViewDefaultCleared: { ko: '개인 기본 뷰를 해제했습니다.', en: 'Personal default cleared.' },
   savedViewDefaultSet: { ko: '개인 기본 뷰로 지정했습니다.', en: 'Set as your default.' },
   savedViewDeleted: { ko: '뷰를 삭제했습니다.', en: 'View deleted.' },
+  savedViewRenamed: { ko: '"{name}"로 이름을 바꿨습니다.', en: 'Renamed to "{name}".' },
+  savedViewRenameRequested: { ko: '이름 변경 "{name}"을 승인 요청으로 보냈습니다. 승인되면 다른 사람에게도 새 이름이 보입니다.', en: 'Sent the rename to "{name}" for approval. Others see the new name once it is approved.' },
   savedViewVisibilityPrivate: { ko: '나만 보기', en: 'Only me' },
   savedViewVisibilityShare: { ko: '공유 대상 지정…', en: 'Choose who can see it…' },
   savedViewVisibilityShareHint: { ko: '저장을 누르면 공유 대상을 고르는 창이 이어서 열립니다.', en: 'Save opens a second step to choose who can see it.' },

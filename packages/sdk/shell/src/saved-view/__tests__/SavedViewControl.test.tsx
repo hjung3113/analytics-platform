@@ -1867,3 +1867,48 @@ describe('My Menus sidebar', () => {
     await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 공유 뷰'));
   });
 });
+
+describe('renaming a saved view (#3764 UX-05)', () => {
+  async function openRename(rows: Parameters<typeof createFakeViewStore>[0], name: string) {
+    const user = userEvent.setup();
+    const store = createFakeViewStore(rows);
+    mount(store, `/?scopeId=MEM&${period}`);
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+    await user.click(await screen.findByRole('button', { name: `${name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: '이름 바꾸기' }));
+    const dialog = await screen.findByRole('dialog', { name: '뷰 이름 바꾸기' });
+    const field = within(dialog).getByRole('textbox', { name: '뷰 이름' });
+    await user.clear(field);
+    return { user, store, dialog, field };
+  }
+
+  it('renames through the store at the listed version, keeps the conditions and audience, and says so', async () => {
+    const shared = { ...L1, visibility: { kind: 'groups', groupIds: ['g1'] } } as never;
+    const { user, store, dialog, field } = await openRename([shared], '포토 뷰');
+    await user.type(field, '포토 주간 뷰');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ name: '포토 주간 뷰', visibility: { kind: 'groups', groupIds: ['g1'] }, context: L1.context }));
+    expect(await screen.findByRole('button', row('포토 주간 뷰'))).toBeVisible();
+    await waitFor(() => expect(toasts().join(' ')).toContain('"포토 주간 뷰"로 이름을 바꿨습니다'));
+  });
+
+  it('keeps the dialog and the typed name when the view changed elsewhere first', async () => {
+    const { user, store, dialog, field } = await openRename([L1], '포토 뷰');
+    store.rows.set('l1', { ...store.rows.get('l1')!, version: 9 } as never);
+    await user.type(field, '포토 새 이름');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('다른 곳에서 먼저 바뀌었습니다');
+    expect(field).toHaveValue('포토 새 이름');
+    expect(store.rows.get('l1')).toMatchObject({ name: '포토 뷰' });
+  });
+
+  it('a renamed official view that still waits for approval reads as a request, not as renamed', async () => {
+    const official = { ...L1, visibility: { kind: 'official' }, approval: 'pending' } as never;
+    const { user, store, dialog, field } = await openRename([official], '포토 뷰');
+    await user.type(field, '포토 공식 뷰');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(toasts().join(' ')).toContain('이름 변경 "포토 공식 뷰"을 승인 요청으로 보냈습니다'));
+    expect(toasts().join(' ')).not.toContain('로 이름을 바꿨습니다');
+    expect(store.rows.get('l1')).toMatchObject({ name: '포토 뷰' });
+  });
+});

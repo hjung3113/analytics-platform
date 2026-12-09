@@ -1,14 +1,14 @@
 import { useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { Check, ChevronDown, MoreHorizontal, Star } from 'lucide-react';
-import type { SavedView, SavedViewListItem } from '@ap/contracts';
+import type { Result, SavedView, SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
-  Input, Popover, PopoverAnchor, PopoverContent, PopoverTrigger,
+  Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger,
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { approvalText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
+import { approvalText, failureText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 import { itemAt } from '../itemAt';
 
@@ -69,6 +69,8 @@ export type ViewSelectorProps = {
   onToggleMyMenu?: (id: string) => void;
   onMakeDefault?: (id: string | null) => void;
   onDelete?: (id: string) => void;
+  /** Renames a view the user can edit; a failed result keeps the dialog and the typed name. Without it the row menu has no rename. */
+  onRename?: (id: string, name: string) => Promise<Result<unknown>>;
   onManage?: () => void;
 };
 
@@ -96,6 +98,7 @@ export function ViewSelector(props: ViewSelectorProps) {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const deleteReturn = useRef<{ id: string; index: number } | null>(null);
+  const [renameId, setRenameId] = useState<string | null>(null);
   const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest'] } | null>(null);
   const pendingFocus = useRef<(() => void) | undefined>(undefined);
   const pendingDialogFocus = useRef<(() => void) | undefined>(undefined);
@@ -193,6 +196,7 @@ export function ViewSelector(props: ViewSelectorProps) {
   const pendingSave: 'current' | 'copy' | 'new' | null = current && canEdit && props.onSave ? 'current' : (!current || canCopy) && props.onSaveAs ? (current ? 'copy' : 'new') : null;
   const newLabel = current && !canEdit && canCopy ? m('svSaveCopy') : m('svSaveNew');
   const deleting = views.find((item): item is Entry => !item.denied && item.view.id === deleteId);
+  const renaming = views.find((item): item is Entry => !item.denied && item.view.id === renameId && item.capabilities.canEdit);
   const detail = detailId === null ? null : views.find((v): v is Entry => !v.denied && v.view.id === detailId) ?? null;
 
   const saveMenu = (
@@ -231,7 +235,7 @@ export function ViewSelector(props: ViewSelectorProps) {
             search.current?.focus();
           }}
           onInteractOutside={event => {
-            if (deleteId !== null) event.preventDefault();
+            if (deleteId !== null || renameId !== null) event.preventDefault();
             else interactedOutside.current = true;
           }}
           onCloseAutoFocus={event => {
@@ -285,7 +289,7 @@ export function ViewSelector(props: ViewSelectorProps) {
                           </span>
                         </span>
                       </button>
-                      <RowMenu item={item} isDefault={item.view.id === defaultId} onDetails={() => { setDetailId(item.view.id); focusAfter.current = { kind: 'back' }; }} onToggleMyMenu={props.onToggleMyMenu} onMakeDefault={props.onMakeDefault} onDelete={props.onDelete ? () => { lastRow.current = { id: item.view.id, index: shown.indexOf(item) }; deleteReturn.current = lastRow.current; setDeleteId(item.view.id); } : undefined} />
+                      <RowMenu item={item} isDefault={item.view.id === defaultId} onDetails={() => { setDetailId(item.view.id); focusAfter.current = { kind: 'back' }; }} onToggleMyMenu={props.onToggleMyMenu} onMakeDefault={props.onMakeDefault} onDelete={props.onDelete ? () => { lastRow.current = { id: item.view.id, index: shown.indexOf(item) }; deleteReturn.current = lastRow.current; setDeleteId(item.view.id); } : undefined} onRename={props.onRename ? () => setRenameId(item.view.id) : undefined} />
                     </li>
                   ))}
                 </ul>
@@ -320,6 +324,10 @@ export function ViewSelector(props: ViewSelectorProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <Dialog open={renaming !== undefined} onOpenChange={next => { if (!next) setRenameId(null); }}>
+        {renaming && props.onRename && <RenameDialogBody key={renaming.view.id} entry={renaming} onRename={props.onRename} onDone={() => setRenameId(null)}
+          onCloseFocus={() => (list.current?.querySelector<HTMLElement>(`[data-more-for="${CSS.escape(renaming.view.id)}"]`) ?? trigger.current)?.focus()} />}
+      </Dialog>
       <Dialog open={pending !== null} onOpenChange={next => { if (!next) { setPending(null); (pendingFocus.current ?? focusTrigger)(); } }}>
         <DialogContent closeLabel={t('close')} onCloseAutoFocus={event => {
           event.preventDefault();
@@ -347,9 +355,51 @@ export function ViewSelector(props: ViewSelectorProps) {
   );
 }
 
-function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, onDelete }: {
+function RenameDialogBody({ entry, onRename, onDone, onCloseFocus }: {
+  entry: Entry; onRename: (id: string, name: string) => Promise<Result<unknown>>; onDone: () => void; onCloseFocus: () => void;
+}) {
+  const { t, tx } = useI18n();
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const fieldId = useId();
+  const [name, setName] = useState(entry.view.name);
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const missing = name.trim() === '';
+  const submit = async () => {
+    if (busy) return;
+    setTouched(true);
+    if (missing) return;
+    setBusy(true); setFailure(null);
+    const result = await onRename(entry.view.id, name.trim());
+    setBusy(false);
+    if (result.ok) onDone(); else setFailure(failureText(result, tx));
+  };
+  return (
+    <DialogContent closeLabel={t('close')} onCloseAutoFocus={event => { event.preventDefault(); onCloseFocus(); }}>
+      <DialogHeader>
+        <DialogTitle>{m('svRenameTitle')}</DialogTitle>
+        <DialogDescription>{m('svRenameBody')}</DialogDescription>
+      </DialogHeader>
+      <form className="space-y-3 break-keep text-sm" onSubmit={event => { event.preventDefault(); void submit(); }}>
+        <div className="space-y-1">
+          <Label htmlFor={fieldId}>{m('svName')}</Label>
+          <Input id={fieldId} value={name} aria-invalid={touched && missing ? true : undefined} aria-describedby={touched && missing ? `${fieldId}-error` : undefined} onChange={event => setName(event.target.value)} />
+          {touched && missing && <p id={`${fieldId}-error`} role="alert" className="text-xs text-text-danger-label">{m('svNameRequired')}</p>}
+        </div>
+        {failure && <p role="alert" className="text-xs text-text-danger-label">{failure}</p>}
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={onDone}>{t('cancel')}</Button>
+          <Button type="submit" disabled={busy}>{busy ? m('svSaving') : m('svRename')}</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  );
+}
+
+function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, onDelete, onRename }: {
   item: Extract<SavedViewListItem, { denied?: false }>; isDefault: boolean;
-  onDetails: () => void; onToggleMyMenu?: (id: string) => void; onMakeDefault?: (id: string | null) => void; onDelete?: () => void;
+  onDetails: () => void; onToggleMyMenu?: (id: string) => void; onMakeDefault?: (id: string | null) => void; onDelete?: () => void; onRename?: () => void;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const canDelete = onDelete && item.capabilities.canEdit;
@@ -362,6 +412,7 @@ function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, on
         <DropdownMenuItem onSelect={onDetails}>{m('svDetails')}</DropdownMenuItem>
         {onMakeDefault && <DropdownMenuItem onSelect={() => onMakeDefault(isDefault ? null : item.view.id)}>{m(isDefault ? 'svClearDefault' : 'svMakeDefault')}</DropdownMenuItem>}
         {onToggleMyMenu && item.capabilities.canEdit && item.view.kind === 'menu-view' && <DropdownMenuItem onSelect={() => onToggleMyMenu(item.view.id)}>{m(item.view.myMenu ? 'svRemoveFromMyMenus' : 'svAddToMyMenus')}</DropdownMenuItem>}
+        {onRename && item.capabilities.canEdit && <DropdownMenuItem onSelect={onRename}>{m('svRename')}</DropdownMenuItem>}
         {canDelete && <DropdownMenuItem onSelect={onDelete}>{m('svRemove')}</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>

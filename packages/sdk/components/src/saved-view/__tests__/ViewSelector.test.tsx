@@ -522,3 +522,60 @@ describe('ViewSelector picker heading (#3144)', () => {
     error.mockRestore();
   });
 });
+
+describe('ViewSelector rename (#3764 UX-05)', () => {
+  it('offers rename only with onRename and only on views I can edit', async () => {
+    const { unmount } = render(<Harness />);
+    let user = await open();
+    await user.click(screen.getByRole('button', { name: 'Alpha 동작' }));
+    expect(screen.queryByRole('menuitem', { name: '이름 바꾸기' })).toBeNull();
+    unmount();
+    render(<Harness onRename={vi.fn()} />);
+    user = await open();
+    await user.click(screen.getByRole('button', { name: 'Beta shared 동작' }));
+    expect(screen.queryByRole('menuitem', { name: '이름 바꾸기' })).toBeNull();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Alpha 동작' }));
+    expect(screen.getByRole('menuitem', { name: '이름 바꾸기' })).toBeVisible();
+  });
+
+  it('renames with the trimmed name, refuses an empty one, and returns focus to the row menu', async () => {
+    const onRename = vi.fn(async () => ({ ok: true as const, value: null }));
+    render(<Harness onRename={onRename} />);
+    const user = await open();
+    await user.click(screen.getByRole('button', { name: 'Alpha 동작' }));
+    await user.click(screen.getByRole('menuitem', { name: '이름 바꾸기' }));
+    const dialog = screen.getByRole('dialog', { name: '뷰 이름 바꾸기' });
+    const field = within(dialog).getByRole('textbox', { name: '뷰 이름' });
+    expect(field).toHaveValue('Alpha');
+    await user.clear(field);
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('이름을 입력하세요.');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(onRename).not.toHaveBeenCalled();
+    await user.type(field, '  Alpha weekly  ');
+    await user.keyboard('{Enter}');
+    expect(onRename).toHaveBeenCalledExactlyOnceWith('a', 'Alpha weekly');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha 동작' })).toHaveFocus());
+  });
+
+  it('keeps the dialog and the typed name when the rename fails, and cancel does not rename', async () => {
+    const onRename = vi.fn(async () => ({ ok: false as const, reason: 'conflict' as const }));
+    render(<Harness onRename={onRename} />);
+    const user = await open();
+    await user.click(screen.getByRole('button', { name: 'Alpha 동작' }));
+    await user.click(screen.getByRole('menuitem', { name: '이름 바꾸기' }));
+    const dialog = screen.getByRole('dialog', { name: '뷰 이름 바꾸기' });
+    const field = within(dialog).getByRole('textbox', { name: '뷰 이름' });
+    await user.clear(field);
+    await user.type(field, 'Alpha v2');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('다른 곳에서 먼저 바뀌었습니다');
+    expect(field).toHaveValue('Alpha v2');
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    expect(onRename).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha 동작' })).toHaveFocus());
+  });
+});
