@@ -145,6 +145,14 @@ export function useRevokePermission(
   });
 }
 
+type BatchRevokeRequest = {
+  id: string;
+  reason: string | undefined;
+  idempotencyKey: string;
+  boundary: object;
+  delivery: 'unapplied' | 'unknown';
+};
+
 export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, reasonMaxLength: number) {
   const client = useQueryClient();
   const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline' });
@@ -158,20 +166,17 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
     return null;
   }
 
-  function prepare(id: string, reason: string | undefined) {
-    return { id, reason, idempotencyKey: mintIdempotencyKey(), boundary: adminDataBoundary(client) };
+  function prepare(id: string, reason: string | undefined): BatchRevokeRequest {
+    return { id, reason, idempotencyKey: mintIdempotencyKey(), boundary: adminDataBoundary(client), delivery: 'unapplied' };
   }
 
-  async function send(
-    { id, reason, idempotencyKey, boundary }: ReturnType<typeof prepare>,
-    { signal, resend }: { signal: AbortSignal; resend: boolean },
-  ) {
-    if (!reason || reason.length > reasonMaxLength) return { kind: 'refused', message: copy.reasonInvalid } as const;
+  async function send(request: BatchRevokeRequest, { signal }: { signal: AbortSignal; resend: boolean }) {
+    const { id, reason, idempotencyKey, boundary } = request;
     const canWrite = () => !signal.aborted && canAcceptAdminWrite(client, boundary);
-    // A resend refused locally can still have applied on an earlier send.
-    const blocked = (message: string) => resend
+    const blocked = (message: string) => request.delivery === 'unknown'
       ? { kind: 'unknown', message } as const
       : { kind: 'refused', message } as const;
+    if (!reason || reason.length > reasonMaxLength) return blocked(copy.reasonInvalid);
     if (!canWrite()) return blocked(copy.denied);
     let sent = false;
     try {
@@ -180,7 +185,7 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
         beforeSend: () => {
           // A paused mutation can resume after its grant or admin approval has changed.
           if (!canWrite()) throw new RevokeSendRefused(copy.denied);
-          const refusal = resend ? null : canSend(id);
+          const refusal = request.delivery === 'unknown' ? null : canSend(id);
           if (refusal !== null) throw new RevokeSendRefused(refusal);
           sent = true;
         },
@@ -192,10 +197,14 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
       }
       const message = mapUnknownError(error).message;
       if (!sent) return blocked(message);
-      if (!canWrite()) return { kind: 'unknown', message } as const;
-      if (isRateLimited(error)) return { kind: 'retry-after', seconds: rateLimitWaitSeconds(error), message } as const;
+      // A 429 preserves what was known about the earlier sends of this same request.
+      if (isRateLimited(error)) {
+        if (!canWrite()) return blocked(copy.denied);
+        return { kind: 'retry-after', seconds: rateLimitWaitSeconds(error), message } as const;
+      }
       // A disconnected response, invalid success body or gateway failure can follow a committed revoke.
-      if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) {
+      if (!canWrite() || !(error instanceof ApiError) || error.status < 400 || error.status >= 500) {
+        request.delivery = 'unknown';
         return { kind: 'unknown', message } as const;
       }
       return { kind: 'refused', message } as const;

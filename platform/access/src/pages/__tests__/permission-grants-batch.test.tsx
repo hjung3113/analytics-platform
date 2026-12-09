@@ -124,8 +124,9 @@ it('keeps the action bar in the header and the failed grant ready to retry', asy
   expect(writes.slice(3)).toEqual([{ id: failedId, reason: '분기 점검' }]);
 });
 
-type GrantFixture = Omit<(typeof grants)[number], 'expires_at'> & {
+type GrantFixture = Omit<(typeof grants)[number], 'expires_at' | 'managed_system_id'> & {
   expires_at: string | null;
+  managed_system_id: string | null;
   scope_kind?: 'site' | 'space';
   scope_site?: string;
   scope_space?: string;
@@ -318,6 +319,75 @@ it('honors revoke Retry-After and uses the same key for the resumed request', as
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(writes.map(write => write.id)).toEqual([grants[0]!.id, limited, limited, grants[2]!.id]);
     expect(writes[2]?.key).toBe(writes[1]?.key);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['removed', 'expired'] as const)('skips a revoke when its first response was 429 and the grant is %s during the wait', async unavailable => {
+  const expiresAt = new Date(Date.now() + 60_000);
+  const rows = grants.map((row, index) => index === 0 && unavailable === 'expired' ? { ...row, expires_at: expiresAt.toISOString() } : row);
+  const limited = rows[0]!.id;
+  const next = rows[1]!.id;
+  const { start, writes, list, remaining } = await mountBatch(rows, id => {
+    if (id === limited && writes.length === 1) {
+      return Response.json({}, { status: 429, headers: { 'Retry-After': '3' } });
+    }
+    return revokeSuccess(id);
+  });
+  vi.useFakeTimers();
+  try {
+    start(0, 1);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(list.getByText('남은 행 2개')).toBeTruthy();
+    if (unavailable === 'removed') {
+      remaining.delete(limited);
+      await act(() => featureQueryClient.refetchQueries({ queryKey: ['permission-grants', 'admin'] }));
+      await act(() => vi.advanceTimersByTimeAsync(1));
+    } else {
+      vi.setSystemTime(expiresAt);
+    }
+    const waiting = list.getAllByRole('listitem').map(item => item.textContent);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(writes.map(write => write.id)).toEqual([limited, next]);
+    if (unavailable === 'removed') {
+      expect(waiting).toEqual([expect.stringMatching(/VOC 분류.*대기 중/)]);
+      expect(list.getByText('1개 완료 · 0개 실패')).toBeTruthy();
+      expect(list.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
+    } else {
+      expect(list.getByText('1개 완료 · 1개 실패')).toBeTruthy();
+      expect(list.getByRole('listitem').textContent).toMatch(/활성 상태/);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('replays the original key after a lost revoke response and a 429 even if the grant leaves the list', async () => {
+  const lost = grants[0]!.id;
+  let calls = 0;
+  const { start, writes, remaining, list } = await mountBatch(grants, id => {
+    calls++;
+    if (calls === 1) throw new TypeError('connection closed after commit');
+    if (calls === 2) return Response.json({}, { status: 429, headers: { 'Retry-After': '3' } });
+    return revokeSuccess(id);
+  });
+  start(0);
+  await list.findByText('0개 완료 · 1개 실패');
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(list.getByRole('button', { name: '실패한 행만 다시 시도' }));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(list.getByText('남은 행 1개')).toBeTruthy();
+    remaining.delete(lost);
+    await act(() => featureQueryClient.refetchQueries({ queryKey: ['permission-grants', 'admin'] }));
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(list.getByText('0개 선택')).toBeTruthy();
+    expect(list.getByText('남은 행 1개')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(writes[0]?.key).toEqual(expect.any(String));
+    expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+    expect(list.getByText('1개 완료 · 0개 실패')).toBeTruthy();
   } finally {
     vi.useRealTimers();
   }
@@ -557,6 +627,19 @@ it.each([
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('uses the listed system label in the revoke confirmation when its name cannot be resolved', async () => {
+  const systemId = '76543210-0000-4000-8000-000000000001';
+  const { list } = await mountBatch([{ ...grants[0]!, managed_system_id: systemId }], revokeSuccess);
+  expect(list.getByRole('checkbox', { name: /VOC 조회.*시스템.*선택/ })).toBeTruthy();
+  fireEvent.click(list.getByRole('button', { name: /VOC 조회.*시스템/ }));
+  const detail = within(await screen.findByRole('dialog', { name: /VOC 조회/ }));
+  fireEvent.change(detail.getByRole('textbox', { name: /사유/ }), { target: { value: '접근 검토' } });
+  fireEvent.click(detail.getByRole('button', { name: '권한 취소' }));
+  const confirmation = await screen.findByRole('alertdialog', { name: '권한 취소 확인', description: / · 시스템/ });
+  expect(screen.queryByRole('alertdialog', { description: /76543210/ })).toBeNull();
+  expect(confirmation.textContent).not.toContain('76543210');
 });
 
 it('clears the revoke wait and selection when a new session replaces the administrator', async () => {

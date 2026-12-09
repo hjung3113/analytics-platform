@@ -22,6 +22,8 @@ type WaitingAttempt<Request> = UnpreparedAttempt<Request> | PreparedAttempt<Requ
 type SettledAttempt<Request> = FailedAttempt<Request> | (AttemptRow & { state: 'settled-ok' | 'dropped-before-send' });
 export type BatchAttempt<Request> = WaitingAttempt<Request> | SettledAttempt<Request>;
 export type AttemptRecords<Request> = ReadonlyMap<string, BatchAttempt<Request>>;
+type Confirmation<Request> = Extract<FailedAttempt<Request>, { state: 'sent-unknown' }>;
+export type ConfirmationLedger<Request> = Map<string, ReadonlyMap<string, Confirmation<Request>>>;
 export type Selection = ReadonlyMap<string, string | undefined>;
 export type RunMode = 'new' | 'retry';
 
@@ -32,8 +34,15 @@ export function settledAttempts<Request>(records: AttemptRecords<Request>): Sett
   });
 }
 
-export function hasSentRequest<Request>(attempt: BatchAttempt<Request> | undefined): boolean {
-  return attempt?.state === 'sent-unknown' || (attempt?.state === 'waiting' && 'request' in attempt);
+export function rememberConfirmations<Request>(
+  ledger: ConfirmationLedger<Request>, actionId: string, records: AttemptRecords<Request>,
+): void {
+  const pending = new Map<string, Confirmation<Request>>();
+  for (const attempt of settledAttempts(records)) {
+    if (attempt.state === 'sent-unknown') pending.set(attempt.rowId, attempt);
+  }
+  if (pending.size > 0) ledger.set(actionId, pending);
+  else ledger.delete(actionId);
 }
 
 function canRetry<Request>(attempt: SettledAttempt<Request>, selection: Selection): attempt is FailedAttempt<Request> {
@@ -110,7 +119,7 @@ export function applyOutcome<Request>(attempt: PreparedAttempt<Request>, outcome
 export function waitingRows<Request>(records: AttemptRecords<Request>, selection: Selection): { rowId: string; label: string }[] {
   return Array.from(records.values()).flatMap(attempt => {
     if (attempt.state !== 'waiting' || !selection.has(attempt.rowId)) return [];
-    const label = hasSentRequest(attempt) ? attempt.label : selection.get(attempt.rowId);
+    const label = attempt.previous?.state === 'sent-unknown' ? attempt.label : selection.get(attempt.rowId);
     return label === undefined ? [] : [{ rowId: attempt.rowId, label }];
   });
 }

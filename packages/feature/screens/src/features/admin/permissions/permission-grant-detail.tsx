@@ -44,8 +44,10 @@ export function PermissionGrantDetail({
 }) {
   const { kind, item } = permission;
   const actorName = actorNames[item.actor_id] ?? GLOSSARY.unknownUser;
+  const systemName = item.managed_system_id ? managedSystemNames[item.managed_system_id] : undefined;
+  const systemScope = systemName === undefined ? GLOSSARY.managedSystem : `${GLOSSARY.managedSystem} ${systemName}`;
   const revokeScope = scopeTarget ?? (item.managed_system_id
-    ? `시스템 ${managedSystemNames[item.managed_system_id] ?? shortId(item.managed_system_id)}`
+    ? systemScope
     : ADMIN_PERMISSIONS_COPY.revokeScopeAll);
   const revokeImpact = ADMIN_PERMISSIONS_COPY.revokeImpact(
     actorName,
@@ -89,7 +91,7 @@ export function PermissionGrantDetail({
           ) : (
             <PermissionScope
               id={item.managed_system_id}
-              name={item.managed_system_id ? managedSystemNames[item.managed_system_id] : undefined}
+              name={systemName}
             />
           )}
         </FieldRow>

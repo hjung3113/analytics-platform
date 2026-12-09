@@ -276,3 +276,43 @@ it('resends an unknown request after its row leaves the list without checking ca
   expect(send).toHaveBeenCalledTimes(2);
   expect(send).toHaveBeenLastCalledWith(prepare.mock.results[0]?.value, expect.objectContaining({ resend: true }));
 });
+
+it.each(['clearing selection', 'running a different action'] as const)('confirms the original request after %s', async interruption => {
+  const { prepare, canSend, send } = attemptHarness();
+  send.mockResolvedValueOnce({ kind: 'unknown', message: 'Lost response' }).mockResolvedValueOnce(ok);
+  const reviewSend = vi.fn<BatchAction<Row, Request>['send']>().mockResolvedValue(ok);
+  function Harness() {
+    const [ids, setIds] = useState(['0']);
+    return <>
+      <button type="button" onClick={() => setIds(['0'])}>Select Hyun</button>
+      <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+        actions={[
+          { id: 'revoke', label: 'Revoke', reason: 'required', canSend, prepare, send },
+          { id: 'review', label: 'Review', reason: 'forbidden', ...actionCallbacks(async () => ok), send: reviewSend },
+        ]}
+        onRowsSucceeded={vi.fn()} onClear={() => setIds([])} />
+    </>;
+  }
+  render(<Harness />, { wrapper: I18nProvider });
+  submit();
+  reason();
+  submit();
+  expect(await screen.findByRole('listitem')).toHaveTextContent('Lost response');
+
+  if (interruption === 'clearing selection') {
+    fireEvent.click(screen.getByRole('button', { name: '선택 해제' }));
+    expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Select Hyun' }));
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByText('1개 완료 · 0개 실패')).toBeTruthy();
+    expect(reviewSend).toHaveBeenCalledOnce();
+  }
+  submit();
+  reason('Edited reason');
+  submit();
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(prepare).toHaveBeenCalledExactlyOnceWith(rows[0], 'Annual review');
+  expect(send.mock.calls[1]?.[0]).toBe(send.mock.calls[0]?.[0]);
+  expect(send.mock.calls[1]?.[1].resend).toBe(true);
+});

@@ -3,8 +3,8 @@ import { useMessages } from '@ap/kernel';
 import { Button, FormField, Input } from '@ap/ui';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
 import {
-  hasRetryableRows, hasSentRequest, planRun, settledAttempts, waitingRows,
-  type AttemptRecords, type RunMode,
+  hasRetryableRows, planRun, rememberConfirmations, settledAttempts, waitingRows,
+  type AttemptRecords, type ConfirmationLedger, type RunMode,
 } from './batchAttempts';
 import { runBatch } from './batchRun';
 
@@ -96,6 +96,7 @@ export function BatchActionBar<Row, Request>({
   const reasonId = useId();
   const reasonInput = useRef<HTMLInputElement>(null);
   const activeRun = useRef<ActiveRun<Request> | null>(null);
+  const confirmations = useRef<ConfirmationLedger<Request>>(new Map());
   const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
   const [phase, setPhase] = useState<RunPhase<Request>>({ kind: 'idle' });
   const pending = phase.kind !== 'idle';
@@ -114,7 +115,8 @@ export function BatchActionBar<Row, Request>({
   useLayoutEffect(() => { latest.current = current; });
   useLayoutEffect(() => {
     if (pending || !onRowsUnavailable) return;
-    const missing = selectedIds.filter(id => !byId.has(id) && !hasSentRequest(phase.batch?.records.get(id)));
+    const missing = selectedIds.filter(id => !byId.has(id) &&
+      !actions.some(target => confirmations.current.get(target.id)?.has(id)));
     if (missing.length > 0) onRowsUnavailable(missing);
   });
   useLayoutEffect(() => () => {
@@ -144,7 +146,9 @@ export function BatchActionBar<Row, Request>({
     if (activeRun.current || selection.size === 0) return;
     const sharedReason = target.reason === 'forbidden' ? undefined : enteredReason?.trim() || undefined;
     if (mode === 'new' && target.reason === 'required' && !sharedReason) return;
-    const prior: AttemptRecords<Request> = phase.batch?.actionId === target.id ? phase.batch.records : new Map();
+    const prior: AttemptRecords<Request> = (phase.batch?.actionId === target.id
+      ? phase.batch.records
+      : confirmations.current.get(target.id)) ?? new Map();
     const planned = planRun(selection, prior, sharedReason, mode);
     const controller = new AbortController();
     const unlock = () => onRunChange?.(null);
@@ -167,6 +171,7 @@ export function BatchActionBar<Row, Request>({
       },
     });
     if (!records || controller.signal.aborted) return;
+    rememberConfirmations(confirmations.current, target.id, records);
     activeRun.current = null;
     unlock();
     setPhase({ kind: 'idle', batch: { actionId: target.id, records } });
@@ -190,6 +195,7 @@ export function BatchActionBar<Row, Request>({
     setDraft(null);
     let batch: Batch<Request> | undefined;
     if (active && wait) {
+      rememberConfirmations(confirmations.current, wait.actionId, wait.records);
       const { succeeded, failures } = summarize(wait.records);
       const newlySucceeded = succeeded - active.succeededBefore;
       if (newlySucceeded > 0) onSuccess?.(newlySucceeded);
