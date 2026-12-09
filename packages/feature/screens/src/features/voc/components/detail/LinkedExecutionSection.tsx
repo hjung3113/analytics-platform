@@ -10,7 +10,7 @@ import { hasVisibleFollowUp } from './LinkedEntityTrailSection';
 
 export interface LinkedExecutionSectionProps {
   voc: VocDetailEnvelope;
-  linkedTask?: { title: string; status: TaskStatus } | null;
+  linkedTask?: { title: string; status: TaskStatus | null } | null;
   isReporterContext?: boolean;
 }
 
@@ -51,7 +51,7 @@ export function LinkedExecutionSection({
       {linkedTask !== null ? (
         <div className="flex items-center justify-between gap-3 rounded-sm border border-border-subtle bg-surface-card px-3 py-2">
           <span className="text-sm font-medium text-text-primary">{linkedTask.title}</span>
-          <InternalTaskBadge status={linkedTask.status} />
+          {linkedTask.status !== null && <InternalTaskBadge status={linkedTask.status} />}
         </div>
       ) : !hasVisibleFollowUp(voc, isReporterContext) ? (
         <EmptyState size="sm" title="연결된 실행 없음" />

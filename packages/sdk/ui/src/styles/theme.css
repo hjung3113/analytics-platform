@@ -90,6 +90,7 @@
   --color-accent-warn: rgb(var(--accent-warn));
   --color-accent-danger: rgb(var(--accent-danger));
   --color-accent-success: rgb(var(--accent-success));
+  --color-accent-neutral: rgb(var(--accent-neutral));
   --color-accent-voc: rgb(var(--accent-voc));
   --color-accent-task: rgb(var(--accent-task));
 
