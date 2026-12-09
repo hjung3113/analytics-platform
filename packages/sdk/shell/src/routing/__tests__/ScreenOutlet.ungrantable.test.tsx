@@ -29,9 +29,11 @@ const registry = createRegistry({
 });
 
 const pendingMounts = vi.fn();
+const pendingTargets: unknown[] = [];
 const slot: AccessRequestSlot = {
-  Pending: ({ children }: { target: unknown; children: (state: AccessRequestState) => ReactNode }) => {
+  Pending: ({ target, children }: { target: unknown; children: (state: AccessRequestState) => ReactNode }) => {
     pendingMounts();
+    pendingTargets.push(target);
     return <>{children({ pending: null, statusHref: '/permission-requests', requestHref: '/permission-requests' })}</>;
   },
   Dialog: () => null,
@@ -49,6 +51,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
   pendingMounts.mockReset();
+  pendingTargets.length = 0;
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
@@ -89,6 +92,7 @@ describe('menu wall for a permission the server never gives', () => {
   it('asks for the first missing requirement when every missing one can be given', () => {
     mount({ grantablePermissions: ['platform:view', 'equipment:view', 'analytics:view'] }, '/mars/composite?v=1');
     expect(within(screen.getByRole('main')).getByRole('link', { name: /권한 요청/ })).toBeInTheDocument();
+    expect(pendingTargets).toContainEqual({ kind: 'permission', permission: 'equipment:view' });
   });
 
   it('shows the server limit before the metric pair is judged, so «이 지표 쌍 지우기» never leads to a menu that cannot open', () => {
