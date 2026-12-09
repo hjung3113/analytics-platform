@@ -253,6 +253,14 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 - 기본 폼은 마지막 동작 줄 위에 `border-subtle`. 선과 동작 사이 4단위, 동작은 오른쪽 정렬. 긴 목록 폼의 동작은 요약 열 끝에 배치.
 - 요약 열은 `surface-sunken`, 안 여백 4단위와 항목 간격 2단위. 권한 그룹처럼 한 줄짜리 내부 섹션도 `surface-sunken`, 안 여백 3단위와 항목 간격 2단위.
 
+입력·수정의 동작 규칙(제자리 편집, 저장 시점, 서식 문서, 되돌리기·확인, 저장하지 않은 변경, 키보드, 제출·검증)은 [입력·수정 계약](docs/contract/components.md#입력수정-계약-decided-adr-0183-3764)이 소유한다. 이 문서는 그 규칙의 모양만 정한다.
+
+- **면 고르기:** 있는 값 고치기는 제자리, 짧은 만들기는 대화상자, 긴 글이 있는 만들기는 비모달 상세 패널의 «새로 만들기» 상태나 `FormLayout` 화면, 입력이 필요한 결정은 그 자리의 인라인 패널. 대화상자 위 대화상자, 드로어 위 드로어는 그리지 않는다.
+- **필수 표시:** 필수 칸에 글자 «필수»(`requiredMark="text"`), 선택 칸에는 표시가 없다. 별표는 쓰지 않는다.
+- **제자리 편집의 모양:** 읽기 모양과 편집 모양은 같은 상자 치수를 써서 화면이 움직이지 않는다. 편집 권한이 없으면 마우스를 올려도 상자와 연필이 나오지 않는다. 연필·테두리의 표현은 실제 화면 시안으로 정한 안을 따른다.
+- **토스트:** 성공 토스트는 약 4초 뒤(되돌리기가 있으면 8초) 스스로 닫히고, 동시에 두 개까지 보인다. 오류는 입력 가까이에 두고 토스트에만 두지 않는다.
+- **제출 단추:** 저장 중이 아니면 늘 누를 수 있다. 막는 이유는 단추 옆 글로 보인다.
+
 ### Compact analysis — Decided (#1141)
 
 Opt-in page density and embedded chart/table chrome follow [06 §12](docs/contract/layout.md#12-canonical-page-archetypes). Every page defaults to compact density; developers can declare `density="comfortable"` explicitly (owner 2026-11-01, #1217). This changes spacing only: table rows, fonts, controls and page headers keep their existing sizes. Gentle bar emphasis follows [06 §16](docs/contract/chart.md#16-analysis-chart-contract); native center/edge Dock previews follow [analysis board §4](docs/design/analysis-board.md#4-화면-구조-decided). [ADR-0103](docs/adr/0103-compact-analysis-and-snap-dock.md) records the composition boundary. Embedded chrome (no border/radius/outer padding) follows the container — panel or board pane — at any density, so a panel or pane shows one border ([#1166](docs/adr/0103-compact-analysis-and-snap-dock.md)). The page-level rows above the content (context extension, return row) use the same 16px inset as the content. In compact: the collapsed QueryBar row insets 16px so `조회 조건` lines up with the content's left edge (comfortable 12px); `StatCard` uses 12px inner padding and an 8px icon–body gap (comfortable 16px/12px; number sizes unchanged); sibling panels on a page are 12px apart; the same-context `갱신 중` label of a query view sits inside the view's top-right corner on a compact page (above the view it would fall in the previous panel). A table's status line shows the data-trust summary as one line (dot + short status + `자세히`, full items in the popover) only when the full line does not fit its own container (the space left after the result count and refreshing label; a hidden probe of the full line is measured, whatever is shown), and a mixed-version signal stays on the warning dot and the accessible name; a right- or left-pinned column keeps an opaque surface and a 20px fade on its inner edge while the row area overflows and is not scrolled to that end, so a half-clipped column does not read as cut text.
