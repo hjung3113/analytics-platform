@@ -179,6 +179,67 @@ describe('catalog import wizard', () => {
     expect(calls[0]?.input).toEqual({ text: '설비사명\nA', sourceName: 'missing-model.csv' });
   });
 
+  it.each(['untouched', 'edited'] as const)('checks an %s CSV draft from the current input', async mode => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
+    const text = 'model_name,vendor_name,process_names\r\nOriginal,Maker,"Etch, CMP"\r\n';
+    const file = Object.assign(new File([], 'models.csv'), { text: async () => text });
+    fireEvent.change(screen.getByLabelText('CSV 파일 선택'), { target: { files: [file] } });
+    await screen.findByText(/models\.csv/, {}, slow);
+    if (mode === 'edited') {
+      fireEvent.click(screen.getByRole('button', { name: '행 추가' }));
+      expect((await makerCell()).value).toBe('Maker');
+      fireEvent.change(screen.getByRole('textbox', { name: '2 · 설비사명' }), { target: { value: 'Maker' } });
+      fireEvent.change(screen.getByRole('textbox', { name: '2 · 모델명' }), { target: { value: 'Added' } });
+      expect(screen.queryByText(/models\.csv/)).toBeNull();
+    }
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
+    expect(actions()).toEqual(['importPaste', 'importValidate']);
+    expect(calls[0]?.input).toEqual(mode === 'edited'
+      ? { text: '설비사명\t공정명\t모델명\nMaker\tEtch, CMP\tOriginal\nMaker\t\tAdded' }
+      : { text, sourceName: 'models.csv' });
+  });
+
+  it('preserves a CSV with code columns for checking even though the name grid cannot edit it', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
+    const text = 'vendor_name,model_name,model_code\nMaker,Model,M1\n';
+    const file = Object.assign(new File([], 'codes.csv'), { text: async () => text });
+    fireEvent.change(screen.getByLabelText('CSV 파일 선택'), { target: { files: [file] } });
+    await screen.findByText(/codes\.csv/, {}, slow);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '행 추가' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
+    expect(calls[0]?.input).toEqual({ text, sourceName: 'codes.csv' });
+  });
+
+  it('keeps the process column absent when editing a CSV without it', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
+    const file = Object.assign(new File([], 'names.csv'), { text: async () => '설비사명,모델명\nMaker,Model' });
+    fireEvent.change(screen.getByLabelText('CSV 파일 선택'), { target: { files: [file] } });
+    await screen.findByText(/names\.csv/, {}, slow);
+    fireEvent.change(screen.getByRole('textbox', { name: '1 · 모델명' }), { target: { value: 'Edited' } });
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
+    expect(calls[0]?.input).toEqual({ text: '설비사명\t모델명\nMaker\tEdited' });
+  });
+
+  it.each([
+    ['editable', '설비사명,공정명,모델명\nMaker,Etch,Model\nvendor_name,process_names,model_name'],
+    ['file-only', 'vendor_name,model_name,model_code\nMaker,Model,M1\nvendor_name,model_name,model_code'],
+  ])('blocks a repeated template header in an %s CSV before staging', async (_mode, text) => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
+    const file = Object.assign(new File([], 'repeated.csv'), { text: async () => text });
+    fireEvent.change(screen.getByLabelText('CSV 파일 선택'), { target: { files: [file] } });
+    await screen.findByText(/repeated\.csv/, {}, slow);
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    expect(await screen.findByText('CSV의 첫 줄에만 머리글을 남겨 주세요.', {}, slow)).toBeTruthy();
+    expect(calls).toEqual([]);
+  });
+
   it('asks before leaving and cancels the staged job with its current version', async () => {
     open();
     await paste();

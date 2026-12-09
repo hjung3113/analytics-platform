@@ -95,6 +95,31 @@ it('goes directly from a clean check to the summary', async () => {
   expect(await screen.findByText('적용했습니다')).toBeTruthy();
 });
 
+it.each([
+  ['Korean', '설비사명\t공정명\t모델명'],
+  ['English', 'vendor_name\tprocess_names\tmodel_name'],
+])('asks for data rows when the paste contains only the %s template header', async (_language, header) => {
+  const commands = await open();
+  paste(screen.getByPlaceholderText(hint), header);
+  fireEvent.click(screen.getByRole('button', { name: '검사' }));
+
+  expect(screen.getByText('목록을 붙여넣거나 CSV 파일을 열면 검사할 수 있습니다.')).toBeTruthy();
+  expect(commands).not.toHaveBeenCalled();
+});
+
+it('stages and applies data rows only when a pasted range includes template headers', async () => {
+  const commands = await open();
+  const first = 'Preview Maker\tEtch\tPreview Model 1';
+  const second = 'Preview Maker\tEtch\tPreview Model 2';
+  paste(screen.getByPlaceholderText(hint), `설비사명\t공정명\t모델명\n${first}\nvendor_name\tprocess_names\tmodel_name\n${second}`);
+  fireEvent.click(screen.getByRole('button', { name: '검사' }));
+
+  const apply = await screen.findByRole('button', { name: '적용' });
+  expect(commands.mock.calls[0]?.[0].input).toEqual({ text: `설비사명\t공정명\t모델명\n${first}\n${second}` });
+  fireEvent.click(apply);
+  expect(await screen.findByText('적용했습니다')).toBeTruthy();
+});
+
 it('shows mock validation errors in the plan before applying', async () => {
   const commands = await open();
   const row = 'Preview Maker\tEtch\tPreview Model 1';

@@ -1,15 +1,19 @@
 import type { PlatformAdapter, Session } from '@ap/contracts';
 
 /**
- * Per-viewer draft of the catalog import wizard (#1195 c, FIX1 UX-2): the pasted text, the file name and the staged job id survive a
- * route change inside the app (the SDK has no leave guard). The kernel offers menus no draft store and menu code may not touch web
- * storage, so the draft lives in module memory: it outlives the screen but not a page reload (which `beforeunload` warns about).
+ * The catalog import input and staged job id survive a route change inside the app. This store also records the
+ * staged job synchronously when staging succeeds. It outlives the screen until a page reload (`beforeunload` warns about that).
  * The draft is owned by the adapter, session generation and Scope that created it.
  */
-export type ImportDraft = {
-  text: string; sourceName: string | null; jobId: string | null;
-  grid?: { rows: readonly (readonly string[])[]; hasErrors: boolean };
-};
+export type ImportGridDraft = { rows: readonly (readonly string[])[]; includeProcess: boolean };
+export type CsvPreview =
+  | { kind: 'grid'; grid: ImportGridDraft }
+  | { kind: 'original' }
+  | { kind: 'repeated-header' };
+export type ImportInput =
+  | { kind: 'grid'; grid: ImportGridDraft }
+  | { kind: 'csv'; text: string; sourceName: string; preview: CsvPreview };
+export type ImportDraft = { input: ImportInput; jobId: string | null };
 export type ImportDraftOwner = { adapter: PlatformAdapter; session: Session; revision: number; scopeId: string | null };
 
 let kept = new WeakMap<PlatformAdapter, { owner: ImportDraftOwner; draft: ImportDraft }>();

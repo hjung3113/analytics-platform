@@ -7,23 +7,68 @@ import { catalogMessages, commonMessages, importMessages, itemBadgeMessages, mod
 import { type ActionResult, type ApiResponse, type ColumnFilter, type FieldError, type Text, isAnswered } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import type { ImportApplyCounts, ImportApplyResult, ImportApplyStatus, ImportDetail, ImportJobStatus, ImportPlanState, ImportResolveInput, ImportRowView, ImportStepResult } from '../../endpoints';
+import type { CsvPreview } from './importDraft';
 
 export const PASTE_ROW_LIMIT = 1000;
 export const DETAIL_PAGE_SIZE = 200;
 export const RESOLVE_BATCH = 500;
 export const BUSY_WAIT_MS = 2000;
 export const BUSY_TRIES = 30;
-const importHeaders = [
-  importMessages.makerHeader.ko, importMessages.processHeader.ko, importMessages.modelHeader.ko,
-];
-const TEMPLATE_HEADER = importHeaders.join('\t');
-export function importGridText(rows: readonly (readonly string[])[]): string {
-  const lines = rows.filter(row => row.some(cell => cell.trim() !== '')).map(row =>
-    importHeaders.map((_, index) => {
+const { makerHeader, processHeader, modelHeader } = importMessages;
+const modelHeaders = [makerHeader, processHeader, modelHeader];
+const nameHeaders = [makerHeader, modelHeader];
+const headersFor = (includeProcess: boolean) => includeProcess ? modelHeaders : nameHeaders;
+const headerKey = (value: string) => value.normalize('NFKC').trim();
+const matchesHeader = (value: string, header: Text) => {
+  const key = headerKey(value);
+  return key === header.ko || key === header.en;
+};
+const isTemplateHeader = (row: readonly string[], headers: readonly Text[]) =>
+  row.length === headers.length && headers.every(header => row.some(value => matchesHeader(value, header)));
+
+export function importDataRows(rows: readonly (readonly string[])[], includeProcess: boolean) {
+  const headers = headersFor(includeProcess);
+  return rows.filter(row => row.some(cell => cell.trim() !== '') && !isTemplateHeader(row, headers));
+}
+
+export function importGridText(rows: readonly (readonly string[])[], includeProcess: boolean): string {
+  const headers = headersFor(includeProcess);
+  const lines = importDataRows(rows, includeProcess).map(row =>
+    headers.map((_, index) => {
       const cell = row[index] ?? '';
       return /["\t\r\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
     }).join('\t'));
-  return lines.length > 0 ? [TEMPLATE_HEADER, ...lines].join('\n') : '';
+  return lines.length > 0 ? [headers.map(header => header.ko).join('\t'), ...lines].join('\n') : '';
+}
+
+// Match the menu action's byte/record bounds and delimiter. The original still goes through server validation.
+const CSV_PREVIEW_MAX_BYTES = 256 * 1024;
+export async function previewImportCsv(text: string): Promise<CsvPreview> {
+  if (new TextEncoder().encode(text).length > CSV_PREVIEW_MAX_BYTES) return { kind: 'original' };
+  const firstLine = text.split(/\r\n|\n|\r/).find(line => line.trim() !== '');
+  const delimiter = firstLine?.includes('\t') ? '\t' : ',';
+  try {
+    const { parse } = await import('csv-parse/browser/esm/sync');
+    const [header, ...rows] = parse(text, {
+      bom: true, delimiter, skip_empty_lines: true, to: PASTE_ROW_LIMIT + 2,
+    }) as string[][];
+    if (!header || rows.length > PASTE_ROW_LIMIT) return { kind: 'original' };
+    const originalHeaders = header.map(headerKey);
+    if (rows.some(row => row.every((cell, index) => headerKey(cell) === originalHeaders[index]))) {
+      return { kind: 'repeated-header' };
+    }
+    const headers = headersFor(header.length === modelHeaders.length);
+    const positions = headers.map(name => header.findIndex(value => matchesHeader(value, name)));
+    if (header.length !== headers.length || positions.includes(-1)) return { kind: 'original' };
+    const ordered = rows.map(row => positions.map(index => row[index] ?? ''));
+    if (ordered.some(row => isTemplateHeader(row, headers))) return { kind: 'repeated-header' };
+    // Single-line cells and the grid serializer cannot round-trip line breaks or all-blank CSV records.
+    if (ordered.some(row => row.some(cell => /[\r\n]/.test(cell)) || row.every(cell => cell.trim() === ''))) return { kind: 'original' };
+    return { kind: 'grid', grid: { rows: ordered, includeProcess: headers === modelHeaders } };
+  } catch {
+    // A refused preview leaves the original file available for the server's specific validation message.
+    return { kind: 'original' };
+  }
 }
 
 // ---- steps ------------------------------------------------------------------------------------------------------
