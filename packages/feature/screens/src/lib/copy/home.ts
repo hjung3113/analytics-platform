@@ -127,6 +127,13 @@ export const HOME_INBOX_COPY = {
   loadMore: '더 불러오기',
   loadingMore: '불러오는 중…',
   markAsRead: '읽음으로 표시',
+  markAllRead: '모두 읽음',
+  markAllReading: '읽음으로 표시하는 중…',
+  markAllReadResume: (seconds: number) => `${seconds}초 뒤 이어서 처리합니다`,
+  markAllReadWaiting: (count: number) => `${count}개 알림 대기 중`,
+  markAllReadDone: (count: number) => `알림 ${count}개를 읽음으로 표시했습니다.`,
+  markAllReadFailed: (count: number) => `알림 ${count}개를 읽음으로 표시하지 못했습니다.`,
+  markAllReadUnexpected: '알림을 모두 읽음으로 표시하지 못했습니다.',
   archive: '보관',
   subjectUnavailable: '접근할 수 없는 항목',
   railNotificationsLabel: (unreadCount: number | undefined) =>

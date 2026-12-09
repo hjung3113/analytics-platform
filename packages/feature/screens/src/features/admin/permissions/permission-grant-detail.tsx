@@ -7,7 +7,7 @@ import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
 import { UNDECLARED_CAPABILITY_LABEL, getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { SCOPE_SELECTOR_COPY } from '../../../lib/copy/managed-system-scope';
-import { PERMISSION_SCOPE_COPY, scopeTargetLabelOf } from '../../../lib/copy/permission-scope';
+import { PERMISSION_SCOPE_COPY } from '../../../lib/copy/permission-scope';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../../../lib/format/datetime';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
@@ -22,6 +22,8 @@ export function PermissionGrantDetail({
   permission,
   actorNames,
   managedSystemNames,
+  scopeTarget,
+  permissionName,
   onClose,
   onGrantRevoked,
   onSuccess,
@@ -31,6 +33,8 @@ export function PermissionGrantDetail({
   permission: ActivePermission;
   actorNames: Record<string, string>;
   managedSystemNames: Record<string, string>;
+  scopeTarget: string | null;
+  permissionName: string;
   onClose: () => void;
   onGrantRevoked: (id: string) => void;
   onSuccess: () => void;
@@ -40,14 +44,13 @@ export function PermissionGrantDetail({
 }) {
   const { kind, item } = permission;
   const actorName = actorNames[item.actor_id] ?? GLOSSARY.unknownUser;
-  const scopeTarget = kind === 'grants' ? scopeTargetLabelOf(item) : null;
   const revokeScope = scopeTarget ?? (item.managed_system_id
     ? `시스템 ${managedSystemNames[item.managed_system_id] ?? shortId(item.managed_system_id)}`
     : ADMIN_PERMISSIONS_COPY.revokeScopeAll);
   const revokeImpact = ADMIN_PERMISSIONS_COPY.revokeImpact(
     actorName,
     revokeScope,
-    getCapabilityDisplayLabel(item.capability),
+    permissionName,
   );
 
   const body = (
@@ -117,7 +120,7 @@ export function PermissionGrantDetail({
   );
   const heading =
     kind === 'grants' ? ADMIN_PERMISSIONS_COPY.activeTitle : ADMIN_PERMISSIONS_COPY.deniesTab;
-  const title = `${actorName} · ${getCapabilityDisplayLabel(item.capability)}`;
+  const title = `${actorName} · ${permissionName}`;
 
   if (renderDetail) {
     return renderDetail({ title, subtitle: heading, body, requestClose: onClose });
@@ -132,7 +135,7 @@ export function PermissionGrantDetail({
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-text-muted">{heading}</p>
           <p className="truncate text-sm font-medium text-text-primary">
-            {actorName} · {getCapabilityDisplayLabel(item.capability)}
+            {title}
           </p>
         </div>
         <div className="flex items-center gap-1">

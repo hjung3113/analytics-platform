@@ -142,3 +142,7 @@ export type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from './filters
 export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view/ApprovalReviewPanel';
 
 export { OUTCOME_OPEN_CONDITIONS } from './messages';
+
+export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchActionResult } from './table/BatchActionBar';
+export { PastedRowsInput, type PastedRowError, type PastedRowsColumn, type PastedRowsInputHandle, type PastedRowsInputProps } from './table/PastedRowsInput';
+export { useTableSelection } from './table/useTableSelection';

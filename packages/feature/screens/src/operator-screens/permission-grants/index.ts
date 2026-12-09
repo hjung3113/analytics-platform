@@ -7,4 +7,5 @@
 export {
   PermissionGrantsScreen,
   type PermissionGrantsScreenProps,
+  type PermissionGrantBatchParts,
 } from '../../features/admin/permissions/permission-grants-screen';

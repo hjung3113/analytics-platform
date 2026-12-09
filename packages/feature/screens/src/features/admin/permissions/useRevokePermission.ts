@@ -1,4 +1,5 @@
 import {
+  CancelledError,
   type QueryClient,
   type UseMutationResult,
   queryOptions,
@@ -7,10 +8,10 @@ import {
 } from '@tanstack/react-query';
 
 import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, canReadAdminLists, isCurrentAdminData, readAdminList } from '../../../lib/api/admin-read-denial';
+import type { ApiError } from '../../../lib/api/types';
 import { errorMapper } from '../../../lib/api/errorMapper';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
-import type { ApiError } from '../../../lib/api/types';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
 import { useHostNotice } from '../../../lib/host/host-seam';
 import type { PermissionGrantAdminItem, RevokePermissionResult } from '@ap/feature-shared';
@@ -81,17 +82,26 @@ export interface RevokePermissionArgs {
   id: string;
   reason: string;
   idempotencyKey: string;
+  beforeSend?(): void;
+  signal?: AbortSignal;
+}
+
+export class RevokeSendRefused extends CancelledError {
+  constructor(readonly refusal: string | { kind: 'unavailable' }) {
+    super();
+  }
 }
 
 export function useRevokePermission(
   onGrantRevoked?: (id: string) => void,
+  { feedback = 'toast' }: { feedback?: 'toast' | 'inline' } = {},
 ): UseMutationResult<RevokePermissionResult, ApiError, RevokePermissionArgs, object> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
 
   return useMutation({
-    mutationFn: ({ kind, id, reason, idempotencyKey }: RevokePermissionArgs) =>
-      revokePermission(kind, id, reason, idempotencyKey),
+    mutationFn: ({ kind, id, reason, idempotencyKey, beforeSend, signal }: RevokePermissionArgs) =>
+      revokePermission(kind, id, reason, idempotencyKey, { ...(signal && { signal }), ...(beforeSend && { beforeSend }) }),
     onMutate: () => adminDataBoundary(queryClient),
     onSuccess: async (_result, args, boundary) => {
       if (!canAcceptAdminWrite(queryClient, boundary)) return;
@@ -100,7 +110,7 @@ export function useRevokePermission(
         dropReturnedGrant(queryClient, args.id);
         onGrantRevoked?.(args.id);
       }
-      notify({
+      if (feedback === 'toast') notify({
         tone: 'success',
         message:
           args.kind === 'grants'
@@ -115,9 +125,10 @@ export function useRevokePermission(
       ]);
     },
     onError: async (error: ApiError, args, boundary) => {
+      if (error instanceof CancelledError || args.signal?.aborted) return;
       if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, args.kind === 'grants' ? permissionGrantsListKey : permissionDeniesListKey, error);
-      notify({ tone: 'error', message: errorMapper(error.envelope).message });
+      if (feedback === 'toast') notify({ tone: 'error', message: errorMapper(error.envelope).message });
       if (error.code === 'conflict.permission_not_active' || error.code === 'not_found.record') {
         if (args.kind === 'grants') {
           dropReturnedGrant(queryClient, args.id);
