@@ -287,7 +287,8 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
     if (write()) return end('gaveWay');
     // Content still arriving can grow above the place and the browser's scroll anchoring then moves the offset with it: the follow goes
     // on, writing the place back, until the content has answered (or the wait ran out) and the place has held through a frame since.
-    if (heldThrough && !(!waitedOut && waitWhile?.() && now < waitDeadline)) return end('reached');
+    const arriving = !waitedOut && waitWhile?.() && now < waitDeadline;
+    if (heldThrough && !arriving) return end('reached');
     // The last allowed write: its own result tells reached from expired.
     if (over(now)) return end(holds() ? 'reached' : 'expired');
     frame = requestAnimationFrame(step);

@@ -164,7 +164,8 @@ export const DetailPartsContext = createContext<LoadingParts | null>(null);
  * 30 s ran out and the 1 s follow after them then ran out too with the place still out of reach, the shell's status notice says once that
  * it could not be restored; not when the reader took over the scroll in between. Outside detail regions it
  * does nothing; inside a `DetailDrawer` opened within another detail it reports to that drawer's regions only. `ActivityStream` reports
- * its own loading.
+ * its own loading. A consumer reports every read whose answer can change the height above the reader's place (a name or label that
+ * adds a line), not only the long ones: a read that answers after the others, once the follow has ended, moves the place.
  */
 export function useDetailPartLoading(loading: boolean): void {
   const parts = useContext(DetailPartsContext);
