@@ -3,15 +3,26 @@ import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core
 
 import type { DrizzleTx } from '../../db/tx.js';
 
-export interface RowMove {
+interface MoveColumns {
   from: PgTable;
   to: PgTable;
-  /** Same-name column pairs copied inside PostgreSQL, including the shared primary key. */
+  /** Same-name column pairs copied inside PostgreSQL. */
   columns: ReadonlyArray<readonly [destination: PgColumn, source: PgColumn]>;
   /** Bound values or source-free SQL. Columns in neither list take their destination defaults. */
   set?: ReadonlyArray<readonly [destination: PgColumn, value: SQL | string | number | boolean | null]>;
+}
+
+export interface RowMove extends MoveColumns {
+  /** The shared single-column primary key must be copied. */
   key: string | number;
   /** The caller's scope on the keyed row. Reference columns of `from` only. */
+  where: SQL;
+}
+
+export interface RowsMove extends MoveColumns {
+  /** A source column listed in `columns` and the bound value that selects the parent. */
+  parent: readonly [column: PgColumn, value: string | number];
+  /** Additional scope, including correlated subqueries over other tables. The source stays unaliased. */
   where: SQL;
 }
 
@@ -43,20 +54,16 @@ const primaryKey = (table: PgTable) => {
   return key.name;
 };
 
-type MoveTally = { found: boolean; occupied: boolean; deleted: number; inserted: number };
+type MoveCounts = { deleted: number; inserted: number };
+type MoveTally = MoveCounts & { found: boolean; occupied: boolean };
 
-/**
- * Moves one row inside an open transaction. Callers lock that row under the same scope before checking its revision
- * or deriving values for `set`. The `where` filter references only `from` columns, and this helper leaves `from`
- * unaliased. Copied columns stay in PostgreSQL and retain their stored precision.
- *
- * Unequal counts raise `incomplete` in PostgreSQL and leave the transaction aborted. If the caller catches the error
- * and returns normally, PostgreSQL still rolls back at commit. If a scoped row with a free destination is skipped
- * and both counts are zero, the helper throws `incomplete` with the transaction still usable.
- */
-export async function moveRow(tx: DrizzleTx, move: RowMove): Promise<RowMoveResult> {
-  const sourceKey = primaryKey(move.from);
-  const destinationKey = primaryKey(move.to);
+function buildMoveStatement(
+  move: MoveColumns,
+  predicate: SQL,
+  prefix = sql.empty(),
+  tallyFields = sql.empty(),
+  sharedKey?: string,
+): SQL {
   const listed = new Set<string>();
 
   function listDestination(column: PgColumn) {
@@ -76,7 +83,7 @@ export async function moveRow(tx: DrizzleTx, move: RowMove): Promise<RowMoveResu
     }
     if (from.name !== to.name) throw new Error(`row move: column names must match: ${from.name} and ${to.name}`);
   }
-  if (sourceKey !== destinationKey || !listed.has(destinationKey)) {
+  if (sharedKey !== undefined && !listed.has(sharedKey)) {
     throw new Error('row move: the shared primary-key column must be listed');
   }
   const assignments = move.set ?? [];
@@ -89,36 +96,28 @@ export async function moveRow(tx: DrizzleTx, move: RowMove): Promise<RowMoveResu
     ...assignments.map(([, value]) => sql`${value}`),
   ], comma);
 
-  const source = qualified(move.from);
-  const destination = qualified(move.to);
-  const key = quoted(sourceKey);
-  const occupied = sql`exists (select 1 from ${destination} where ${destination}.${key} = ${move.key})`;
+  return sql`
+    with ${prefix}moved as (
+      delete from ${qualified(move.from)}
+      where ${predicate}
+      returning *
+    ), ins as (
+      insert into ${qualified(move.to)} (${names}) select ${projection} from moved returning 1
+    ), counts as (
+      select (select count(*)::int from moved) as deleted,
+        (select count(*)::int from ins) as inserted
+    )
+    select ${tallyFields}counts.deleted, counts.inserted, platform.row_move_assert(counts.deleted, counts.inserted)
+    from counts
+  `;
+}
 
-  let tally: MoveTally | undefined;
+async function executeMove<Tally extends MoveCounts = MoveCounts>(tx: DrizzleTx, statement: SQL) {
   try {
-    const { rows } = await tx.execute<MoveTally>(sql`
-      with src_row as (
-        select ${source}.${key} from ${source}
-        where (${move.where}) and ${source}.${key} = ${move.key}
-        for update
-      ), occupant as (
-        select ${occupied} as occupied
-      ), moved as (
-        delete from ${source}
-        where ${source}.${key} in (select ${key} from src_row)
-          and not (select occupied from occupant)
-        returning *
-      ), ins as (
-        insert into ${destination} (${names}) select ${projection} from moved returning 1
-      ), counts as (
-        select (select count(*)::int from moved) as deleted,
-          (select count(*)::int from ins) as inserted
-      )
-      select exists (select 1 from src_row) as found, (select occupied from occupant) as occupied,
-        counts.deleted, counts.inserted, platform.row_move_assert(counts.deleted, counts.inserted)
-      from (values (1)) as singleton(n) cross join counts
-    `);
-    [tally] = rows;
+    const { rows } = await tx.execute<Tally>(statement);
+    const [tally] = rows;
+    if (tally === undefined) throw new Error('row move: statement returned no tally');
+    return tally;
   } catch (error) {
     const tag = 'row_move_incomplete:';
     if (error instanceof Error && 'code' in error && error.code === 'P0001' && error.message.startsWith(tag)) {
@@ -126,11 +125,61 @@ export async function moveRow(tx: DrizzleTx, move: RowMove): Promise<RowMoveResu
     }
     throw error;
   }
+}
 
-  if (tally === undefined) throw new Error('row move: statement returned no tally');
+/**
+ * Moves one row inside an open transaction. Callers lock that row under the same scope before checking its revision
+ * or deriving values for `set`. The `where` filter references only `from` columns, and this helper leaves `from`
+ * unaliased. Copied columns stay in PostgreSQL and retain their stored precision.
+ *
+ * Unequal counts raise `incomplete` in PostgreSQL and leave the transaction aborted. If the caller catches the error
+ * and returns normally, PostgreSQL still rolls back at commit. If a scoped row with a free destination is skipped
+ * and both counts are zero, the helper throws `incomplete` with the transaction still usable.
+ */
+export async function moveRow(tx: DrizzleTx, move: RowMove): Promise<RowMoveResult> {
+  const sourceKey = primaryKey(move.from);
+  const destinationKey = primaryKey(move.to);
+  if (sourceKey !== destinationKey) throw new Error('row move: the shared primary-key column must be listed');
+
+  const source = qualified(move.from);
+  const destination = qualified(move.to);
+  const key = quoted(sourceKey);
+  const statement = buildMoveStatement(
+    move,
+    sql`${source}.${key} in (select ${key} from src_row) and not (select occupied from occupant)`,
+    sql`src_row as (
+      select ${source}.${key} from ${source}
+      where (${move.where}) and ${source}.${key} = ${move.key}
+      for update
+    ), occupant as (
+      select exists (select 1 from ${destination} where ${destination}.${key} = ${move.key}) as occupied
+    ), `,
+    sql`exists (select 1 from src_row) as found, (select occupied from occupant) as occupied, `,
+    destinationKey,
+  );
+
+  const tally = await executeMove<MoveTally>(tx, statement);
   if (!tally.found) return 'missing';
   if (tally.occupied) return 'occupied';
   // PostgreSQL has already asserted that every removed row was inserted.
   if (tally.deleted === 1) return 'moved';
   throw new RowMoveError('incomplete', 'removed 0 rows, expected 1');
+}
+
+/**
+ * Moves the scoped children of one parent in a single statement. A destination constraint failure
+ * or a delete/insert count mismatch aborts the transaction. An empty move returns zero.
+ */
+export async function moveRows(tx: DrizzleTx, move: RowsMove): Promise<number> {
+  const [parent, value] = move.parent;
+  if (parent.table !== move.from || !move.columns.some(([, source]) => source === parent)) {
+    throw new Error('row move: the parent column must belong to the source and be listed');
+  }
+
+  const statement = buildMoveStatement(
+    move,
+    sql`${qualified(move.from)}.${quoted(parent.name)} = ${value} and (${move.where})`,
+  );
+  const tally = await executeMove(tx, statement);
+  return tally.inserted;
 }
