@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type RefObject } from 'react';
-import { shortId, encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult, isAnswered } from '@ap/contracts';
+import { shortId, encodeFilterParams, type ActionResult, type ActionSpec, type ApiResponse, type PageResult } from '@ap/contracts';
 import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { DetailDrawer } from '@ap/components';
+import { DetailDrawer, OutcomeView } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
   Button, Callout, Combobox, FieldLabel, Input, MultiCombobox, StatusBadge, useImeEnterGuard, useValidatedSubmit,
@@ -12,7 +12,7 @@ import {
 } from '../endpoints';
 import { ACTIVE_ONLY, failureText, fieldErrorText, impactText, mapFieldErrors, type Banner, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, commonMessages as k, PARENT_LABEL_TEXT, TAB_LABEL_TEXT } from '../messages';
-import { toOption, useOptionPicker, type NamedCatalogRow, type Option } from './useCatalogOptions';
+import { toOption, useOptionPicker, usePickerMemory, type NamedCatalogRow, type Option } from './useCatalogOptions';
 import { closeGuardCopy, useCloseGuard, type GuardedLeave } from './items/ItemFormParts';
 import { withFieldsSummary } from './fieldRejection';
 
@@ -27,7 +27,7 @@ const ACTIONS: Record<CatalogKind, { create: Write; update: Write; setActive: Wr
 const ENDPOINTS = { vendor: vendorsEndpoint, process: processesEndpoint, model: modelsEndpoint, software: softwareVersionsEndpoint } as const;
 const NO_ROW = 'new';
 
-type Lookup = { state: 'loading' } | { state: 'ready'; row: CatalogRow | null } | { state: 'missing' } | { state: 'error' };
+type Lookup = { state: 'loading' } | { state: 'ready'; row: CatalogRow | null } | { state: 'missing' } | { state: 'error'; response: ApiResponse<unknown> };
 type Held = { key: string; lookup: Lookup };
 
 /**
@@ -54,10 +54,18 @@ export function useCatalogRow(kind: CatalogKind, focus: string, rowsRef: RefObje
     const settle = (lookup: Lookup) => { if (!controller.signal.aborted) setHeld({ key, lookup }); };
     (async () => {
       const res: ApiResponse<PageResult<CatalogRow>> = await fetchRef.current({ q: null, page: 0, pageSize: 1, sorting: [{ id: 'createdAt', desc: false }], filters: [{ id: 'id', op: 'in', value: [focus.toLowerCase()] }] }, controller.signal);
-      if (!isAnswered(res.outcome)) { settle({ state: 'error' }); return; }
+      if (controller.signal.aborted) return;
+      if (res.outcome !== 'ok') {
+        rowsRef.current.delete(focus.toLowerCase());
+        settle({ state: 'error', response: res });
+        return;
+      }
       const found = res.data?.rows.find(r => r.id === focus.toLowerCase());
       if (found) { rowsRef.current.set(found.id, found); settle({ state: 'ready', row: found }); } else settle({ state: 'missing' });
-    })().catch(() => settle({ state: 'error' }));
+    })().catch(() => {
+      // An adapter rejection has no verified recovery action.
+      settle({ state: 'error', response: { outcome: 'error', data: null, assessments: [], trust: null, correlationId: '' } });
+    });
     return () => controller.abort();
   }, [kind, focus, key, n, rowsRef]);
   const lookup: Lookup = held.key === key ? held.lookup : focus === NO_ROW ? { state: 'ready', row: null } : { state: 'loading' };
@@ -79,50 +87,56 @@ function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: Picke
   const { t, tx, lang } = useI18n();
   const label = tx(PARENT_LABEL_TEXT[kind]);
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
-  const [picked, setPicked] = useState<NamedCatalogRow | undefined>();
+  const { remembered: picked, remember: setPicked } = usePickerMemory<NamedCatalogRow | undefined>(picker.labelGeneration, undefined);
   const fallbackId = value && picked?.id !== value && !picker.options.some(option => option.value === value) ? value : undefined;
-  return <div title={fallbackId}><Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
+  return <><div title={fallbackId}><Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
     onChange={next => { setPicked(picker.rows.find(row => row.id === next)); onChange(next); }} onSearchChange={picker.setSearch}
-    placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.loading ? t('loading') : picker.failed ? tx(c.loadFailed) : tx(c.noResults)}
-    aria-invalid={invalid} aria-describedby={describedBy} /></div>;
+    placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(c.noResults)}
+    aria-invalid={invalid} aria-describedby={describedBy} /></div>
+    {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(c.noResults)}>{() => null}</OutcomeView>}</>;
 }
 
 /** 공정 chooser: server search and load-more; chips of chosen processes keep their names while the list changes. */
 function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: PickerProps & { values: string[]; onChange: (values: string[]) => void; known: ReadonlyMap<string, string> }) {
   const { t, tx, lang } = useI18n();
   const picker = useOptionPicker(processesEndpoint);
-  const [seen, setSeen] = useState(() => new Map<string, NamedCatalogRow>());
-  useEffect(() => {
-    setSeen(prev => {
-      const next = new Map(prev);
-      for (const row of picker.rows) next.set(row.id, row);
-      return next;
-    });
-  }, [picker.rows]);
+  const [initialGeneration] = useState(picker.labelGeneration);
+  const knownIsCurrent = initialGeneration === picker.labelGeneration;
+  const [cache, setCache] = useState(() => ({ generation: picker.labelGeneration, rows: picker.rows, seen: new Map<string, NamedCatalogRow>() }));
+  const seen = cache.generation === picker.labelGeneration ? cache.seen : new Map<string, NamedCatalogRow>();
+  if (cache.generation !== picker.labelGeneration || cache.rows !== picker.rows) {
+    const next = new Map(seen);
+    for (const row of picker.rows) next.set(row.id, row);
+    setCache({ generation: picker.labelGeneration, rows: picker.rows, seen: next });
+  }
   const rememberedOption = (id: string): Option => {
     const row = seen.get(id);
-    return row ? toOption(row, lang) : { value: id, label: known.get(id) ?? shortId(id), disabled: false };
+    const name = knownIsCurrent ? known.get(id) : undefined;
+    return row ? toOption(row, lang) : { value: id, label: name ?? shortId(id), disabled: false };
   };
-  const options = [...picker.options, ...values.filter(v => !picker.options.some(o => o.value === v)).map(rememberedOption)];
+  const rememberedValues = values.filter(value => (knownIsCurrent || seen.has(value)) && !picker.options.some(o => o.value === value));
+  const options = [...picker.options, ...rememberedValues.map(rememberedOption)];
   const process = tx(k.process);
   const fallbackIds = values.filter(value => !seen.has(value) && !known.has(value) && !picker.options.some(option => option.value === value));
-  return <div title={fallbackIds.length > 0 ? fallbackIds.join(' · ') : undefined}><MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
-    search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading} error={picker.failed ? tx(c.processLoadFailed) : undefined} onRetry={picker.retry}
+  return <><div title={fallbackIds.length > 0 ? fallbackIds.join(' · ') : undefined}><MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
+    search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading}
     hasMore={picker.hasMore} onLoadMore={picker.loadMore}
-    listboxLabel={tx(k.list(process))} emptyText={tx(c.noResults)} loadingText={t('loading')} retryLabel={t('retry')} placeholder={tx(k.select(process))} searchPlaceholder={tx(k.searchIn(process))}
+    listboxLabel={tx(k.list(process))} emptyText={picker.answer ? '' : tx(c.noResults)} loadingText={t('loading')} retryLabel={t('retry')} placeholder={tx(k.select(process))} searchPlaceholder={tx(k.searchIn(process))}
     selectedSummaryLabel={n => tx(c.processCount(n))} moreLabel={tx(c.loadMore)} clearAllLabel={tx(c.clearAll)} removeLabel={name => tx(c.remove(name))}
-    aria-invalid={invalid} aria-describedby={describedBy} /></div>;
+    aria-invalid={invalid} aria-describedby={describedBy} /></div>
+    {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(c.noResults)}>{() => null}</OutcomeView>}</>;
 }
 
 function ModelSoftware({ modelId }: { modelId: string }) {
   const params = useMemo<CatalogPageParams>(() => ({ q: null, page: 0, pageSize: 20, sorting: [{ id: 'createdAt', desc: true }], filters: [{ id: 'modelId', op: 'in', value: [modelId] }] }), [modelId]);
-  const { response } = useMenuQuery(softwareVersionsEndpoint, params);
+  const { response, refetch } = useMenuQuery(softwareVersionsEndpoint, params);
   const rows = response?.outcome === 'ok' ? (response.data as PageResult<SoftwareRow>).rows : null;
   const total = response?.outcome === 'ok' ? (response.data as PageResult<SoftwareRow>).total : 0;
   const { t, tx } = useI18n();
   const { linkTo } = usePlatform();
   const href = linkTo('log-knowledge-catalog', { page: { tab: 'software', filter: encodeFilterParams([ACTIVE_ONLY, { id: 'modelId', op: 'in', value: [modelId] }]) } });
-  if (!rows) return <p className="text-sm text-text-muted">{response ? tx(c.swLoadFailed) : t('loading')}</p>;
+  if (!response) return <p className="text-sm text-text-muted">{t('loading')}</p>;
+  if (!rows) return <OutcomeView compact response={response} onRetry={refetch} emptyText={tx(c.swEmpty)}>{() => null}</OutcomeView>;
   return <div className="grid gap-3">
     {rows.length === 0 ? <p className="text-sm text-text-muted">{tx(c.swEmpty)}</p>
       : <ul className="grid gap-1.5">{rows.map(r => <li key={r.id} className="flex items-center gap-2 text-sm">
@@ -311,7 +325,7 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
   const row = lookup.state === 'ready' ? lookup.row : null;
   const body = lookup.state === 'loading' ? <p className="text-sm text-text-muted">{t('loading')}</p>
     : lookup.state === 'missing' ? <p role="alert" className="text-sm">{tx(c.rowMissing)}</p>
-    : lookup.state === 'error' ? <p role="alert" className="text-sm">{tx(c.rowLoadFailed)} <Button size="sm" variant="secondary" onClick={reload}>{t('retry')}</Button></p>
+    : lookup.state === 'error' ? <OutcomeView response={lookup.response} onRetry={reload} compact emptyText={tx(c.rowMissing)}>{() => null}</OutcomeView>
     : <CatalogForm key={`${focus}:${row?.version ?? 'new'}`} kind={kind} row={row} options={options} onWritten={onWritten} onReload={reload} onClose={requestClose} markDirty={guard.markDirty} released={released} />;
   const tabs = kind === 'model' && row
     ? [{ id: 'info', label: tx(k.info), content: body }, { id: 'software', label: tx(k.swVersion), content: <ModelSoftware modelId={row.id} /> }]

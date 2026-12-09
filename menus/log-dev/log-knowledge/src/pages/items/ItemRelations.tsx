@@ -1,4 +1,5 @@
-import { catalogMessages, commonMessages, itemMessages, searchMessages } from '../../messages';
+import { OutcomeView } from '@ap/components';
+import { catalogMessages, commonMessages, itemMessages, searchMessages, specMessages } from '../../messages';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronUp, Pencil, Plus, X } from 'lucide-react';
 import { useI18n, useMenuQuery } from '@ap/kernel';
@@ -80,14 +81,14 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
 }
 
 export function ItemRelations({ modelId, softwareId, ...props }: Omit<Parameters<typeof RelationEditor>[0], 'options' | 'specReady'> & { modelId: string; softwareId?: string }) {
-  const { t, tx } = useI18n();
+  const { tx } = useI18n();
   const query = useMenuQuery(modelSpecEndpoint, { modelId, ...(softwareId ? { softwareId } : {}) }, !!modelId);
   const response = query.response, malformed = !!response?.data && (!Array.isArray(response.data.events) || !Array.isArray(response.data.modules));
   const ready = !!response && isAnswered(response.outcome) && !malformed;
-  const data = ready ? response?.data : null;
+  const data = ready && response.outcome === 'ok' ? response.data : null;
   const options = data ? eventsOf(data).map(eventIdentity) : [];
   return <><RelationEditor {...props} options={options} specReady={ready} />
     {!!modelId && !response && <p role="status" className="text-xs text-text-secondary">{tx(itemMessages.loadingEventKeys)}</p>}
-    {response && !ready && <div className="flex items-center gap-2 text-xs text-text-secondary"><span>{tx(itemMessages.eventKeysFailed)}</span><Button type="button" size="sm" variant="ghost" onClick={query.refetch}>{t('retry')}</Button></div>}
+    {response && (!ready || response.outcome === 'empty') && <OutcomeView response={malformed && isAnswered(response.outcome) ? { ...response, outcome: 'error', data: null } : response} onRetry={query.refetch} compact emptyText={tx(specMessages.noReleasedSpecification)}>{() => null}</OutcomeView>}
   </>;
 }

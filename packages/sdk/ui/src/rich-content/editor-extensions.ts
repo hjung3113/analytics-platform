@@ -1,4 +1,4 @@
-import { type Editor, type MarkConfig, getExtensionField, ResizableNodeView } from '@tiptap/core';
+import { type Editor, type MarkConfig, getExtensionField, mergeAttributes, ResizableNodeView } from '@tiptap/core';
 import StarterKit, { type StarterKitOptions } from '@tiptap/starter-kit';
 import Link, { type LinkOptions } from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -12,7 +12,7 @@ import type { RichEditorSurface } from './RichEditor';
 import { getExtensionsForSurface, RICH_CONTENT_IMAGE_WIDTH, type UIRichContentExtensionCapability } from './allowlist-local';
 import { AttachmentRef } from './extensions/attachmentRef';
 import { Mention } from './extensions/mention';
-import { AttachmentImage, OutlineNode, PaletteHighlight, PaletteColor } from './content-schema';
+import { AttachmentImage, languageClass, OutlineNode, PaletteHighlight, PaletteColor } from './content-schema';
 import { lowlight } from './highlight';
 import { richContentOutline } from './outline';
 import { isValidWriteHref } from './sanitizeClient';
@@ -107,7 +107,12 @@ export function buildExtensionsForSurface(surface: RichEditorSurface, placeholde
         };
       },
     })] : []),
-    ...(has('codeBlock') ? [CodeBlockLowlight.configure({ lowlight, defaultLanguage: null, enableTabIndentation: true })] : []),
+    ...(has('codeBlock') ? [CodeBlockLowlight.extend({
+      // The stored language is a free string: only a plain token may become a class name (as in the reader).
+      renderHTML({ node, HTMLAttributes }) {
+        return ['pre', mergeAttributes(this.options.HTMLAttributes, HTMLAttributes), ['code', { class: languageClass(node.attrs.language) || null }, 0]];
+      },
+    }).configure({ lowlight, defaultLanguage: null, enableTabIndentation: true })] : []),
     ...(has('image') ? [image, FileHandler.configure({
       onPaste: (editor, files) => options.onFiles(editor, files),
       onDrop: (editor, files, pos) => options.onFiles(editor, files, pos),

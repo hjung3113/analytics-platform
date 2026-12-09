@@ -27,7 +27,7 @@ describe('opt-in rich editor security boundary', () => {
     { type: 'details', attrs: { open: 1 } },
     { type: 'tableCell', attrs: { colwidth: [10, 4097] } },
     { type: 'tableCell', attrs: { colspan: 21 } },
-    { type: 'codeBlock', attrs: { language: 'unknown' } },
+    { type: 'codeBlock', attrs: { language: 'x'.repeat(33) } },
     { type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'highlight', attrs: { color: '#fff' } }] }] },
     { type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'textStyle', attrs: { color: 'red' } }] }] },
   ])('rejects unbounded or untyped attrs %j', node => {

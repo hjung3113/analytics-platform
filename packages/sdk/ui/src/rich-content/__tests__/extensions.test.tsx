@@ -43,10 +43,10 @@ describe('SDK rich editor extensions', () => {
     const result = sanitizeClient({ type: 'doc', content: [
       { type: 'image', attrs: { id, src: 'https://evil', width: 99999 } },
       { type: 'image', attrs: { id: 'bad' } },
-      { type: 'codeBlock', attrs: { language: 'unknown' } },
+      { type: 'codeBlock', attrs: { language: 'x'.repeat(33) } },
       { type: 'taskItem', attrs: { checked: 'true' } },
     ] }, 'voc-description');
-    expect(result.content).toEqual([{ type: 'image', attrs: { id } }, { type: 'codeBlock', attrs: { language: null } }, { type: 'taskItem' }]);
+    expect(result.content).toEqual([{ type: 'image', attrs: { id } }, { type: 'codeBlock' }, { type: 'taskItem' }]);
   });
   it.each(['paste', 'drop'] as const)('uploads files from %s once, inserts only image ids inline, and emits no preview attrs', async method => {
     let editor: Editor | null = null;

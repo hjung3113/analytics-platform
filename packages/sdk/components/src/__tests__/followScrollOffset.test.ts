@@ -146,6 +146,30 @@ it('does not spend a time window while content is still arriving, and still ends
   } finally { vi.unstubAllGlobals(); }
 });
 
+it('keeps following a held offset while content is still arriving: a shift the browser makes when late content grows above the place is written back', () => {
+  const frame = handFrames();
+  try {
+    const { element } = clamped(900);
+    let loading = true;
+    const onEnd = vi.fn();
+    followScrollOffset(element, 425, { until: { ms: 1000 }, waitWhile: () => loading, onEnd });
+    for (let at = 0; at <= 100; at += 17) frame(at);
+    // The offset holds, but a part still loads: the follow goes on instead of ending as reached.
+    expect(element.scrollTop).toBe(425);
+    expect(onEnd).not.toHaveBeenCalled();
+    // The late content grows above the place and the browser's scroll anchoring moves the offset with it.
+    element.scrollTop = 443;
+    frame(117);
+    expect(element.scrollTop).toBe(425);
+    // The part answers: the place held through one more frame ends the follow as reached, at the reader's place.
+    loading = false;
+    for (let at = 134; at <= 200; at += 17) frame(at);
+    expect(element.scrollTop).toBe(425);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith({ reason: 'reached', waitedOut: false });
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it.each([100, 1000])('ends the wait on the clock, 30 s after the follow started, at %i ms between frames; then its 1 s of frames runs', gap => {
   const frame = handFrames();
   try {

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useRecentVisits } from '@ap/kernel';
-import { PageKeyWarning, PlatformPage, usePageKeyRules } from '@ap/components';
+import { OutcomeView, PageKeyWarning, PlatformPage, usePageKeyRules } from '@ap/components';
 import { Button, Callout, Checkbox, EmptyState, ListToolbar, ObjectRow, RadioGroup, RadioGroupItem, SearchInput, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
 import type { ApiResponse } from '@ap/contracts';
 import { isUuid, itemDetailEndpoint, modelProfileEndpoint, searchEndpoint, searchSuggestEndpoint, type ItemDetail, type ModelProfileData, type SearchDirection, type SearchKind, type SearchRelation } from '../../endpoints';
@@ -46,11 +46,10 @@ type RecentOverview = { items: ItemDetail[]; models: ModelProfileData[] };
 function apiFailure(response: ApiResponse<unknown>): ApiResponse<RecentOverview> {
   return { ...response, data: null } as ApiResponse<RecentOverview>;
 }
-function RecentSections({ data, loading, failed }: { data: RecentOverview | null; loading: boolean; failed: boolean }) {
+function RecentSections({ data, loading }: { data: RecentOverview | null; loading: boolean }) {
   const { tx } = useI18n(), { linkTo } = usePlatform();
   return <div className="grid gap-4">
     {loading && <p role="status" className="text-sm text-text-secondary">{tx(s.recentLoading)}</p>}
-    {failed && <p role="alert" className="text-sm text-text-danger-label">{tx(s.recentFailed)}</p>}
     {data && data.items.length > 0 && <section aria-label={tx(s.recentItems)} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
       <ListToolbar title={tx(s.recentItems)} />
       {data.items.slice(0, 5).map(detail => <ObjectRow key={detail.item.id} density="default"
@@ -151,7 +150,9 @@ export default function KnowledgeSearch() {
         <Button type="button" variant="ghost" size="icon-xs" aria-label={tx(s.turnOffDirection)} onClick={clearDirection}><X className="size-3" aria-hidden /></Button>
         </span><Button type="button" variant="link" size="sm" onClick={reset}>{tx(s.resetFilters)}</Button></div>}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : !address.active ? <>
-        <RecentSections data={history.response?.outcome === 'ok' ? history.response.data : null} loading={hasHistoryTargets && history.status === 'loading'} failed={hasHistoryTargets && history.response !== null && history.response.outcome !== 'ok'} />
+        {hasHistoryTargets && history.response
+          ? <OutcomeView compact response={history.response} onRetry={history.refetch}>{data => <RecentSections data={data} loading={false} />}</OutcomeView>
+          : <RecentSections data={null} loading={hasHistoryTargets && history.status === 'loading'} />}
         <section aria-label={tx(s.modelBrowser)} className="rounded-md border border-border-subtle bg-surface-card p-4">
           <p className="text-sm text-text-secondary">{tx(s.browseByModel)}</p>
           <Button asChild variant="link" size="sm"><PlatformLink href={linkTo('log-knowledge-models')}>{tx(s.modelBrowser)}</PlatformLink></Button>

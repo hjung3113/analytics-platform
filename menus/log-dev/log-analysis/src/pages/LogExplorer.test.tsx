@@ -4,24 +4,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter, type Session } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuQuery, usePlatform } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../index';
-import type { Investigation, SourceRow, SourceState } from '../endpoints';
+import { investigationDetailEndpoint, investigationsEndpoint, type Investigation, type SourceRow, type SourceState } from '../endpoints';
 import LogExplorer, { InvestigationScreen } from './LogExplorer';
 import { RoundSourceView } from '../view';
 import { HandoffOwnerFields } from './HandoffOwnerFields';
-import { recentSourcesReducer, SampleDialog } from './ExplorerPanels';
-it('shortens retained UUID owner choices until names are available', () => {
-  const modelId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
-  const softwareId = 'd837a419-1833-4fe3-9e36-058c8730bed9';
-  mount(<HandoffOwnerFields uid="owner-test" value={{ ownerKind: 'software', modelId, softwareId }} onChange={vi.fn()} disabled={false} errors={{}} />);
-  const labels = screen.getAllByRole('combobox').map(el => el.textContent);
-  expect(labels).toEqual(['af038e23…', 'd837a419…']);
-});
-
+import { recentSourcesReducer, RecordDrawer, SampleDialog } from './ExplorerPanels';
 const id = '14730000-0000-4000-8000-000000000001';
 const set = { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-b', order: 1, sha256: 'b'.repeat(64) }] };
 const row: SourceRow = { fileRef: 'source-b', fileOrder: 1, line: 1, text: '<script>private-source</script>', timestamp: '2026-11-08T09:00:01', truncated: false, timeReversal: true, synthetic: true };
@@ -85,6 +77,11 @@ beforeEach(() => {
   investigation = { id, title: '합성 샘플', origin: 'standalone', roundId: null, status: 'open', version: '1', createdAt: '2026-11-08T00:00:00Z', updatedAt: '2026-11-08T00:00:00Z', sampleSet: set, sampleSetState: 'inline', canInvestigate: true, handoff: { round: true, knowledgeDraft: false }, filters: {}, evidence: [] };
 });
 afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); });
+const refusedReads = [
+  ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+  ['too_large', '조회 범위가 너무 큽니다'],
+] as const;
+
 describe('confirmed list + right drawer (#1473, synthetic)', () => {
   it('keeps the picker, source label and basket count visible in the body with the head collapsed', async () => {
     const storage = memoryStorage(); storage.setItem('platform:page-head-collapsed:log-explorer', 'true'); vi.stubGlobal('localStorage', storage);
@@ -181,6 +178,24 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     await waitFor(() => expect(pager('이전 범위').disabled).toBe(true));
     expect(pager('다음 범위').disabled).toBe(false);
   });
+  it.each(['window', 'parsed'].flatMap(readName => [...refusedReads, ['empty', '조건에 맞는 결과가 없습니다'] as const].map(([outcome, title]) => ({ readName, outcome, title }))))(
+    'shows the SDK $outcome state for the explorer $readName read', async ({ readName, outcome, title }) => {
+      const normalRead = read.getMockImplementation()!;
+      await read.withImplementation(async (request, signal) => request.endpoint === `logExplorer.${readName}`
+        ? { ...ok(null), outcome } : normalRead(request, signal), async () => {
+        const onClose = vi.fn();
+        mount(<RecordDrawer investigation={investigation} set={set} selection={row} blocked={false} onDenied={vi.fn()} onClose={onClose} />);
+        const drawer = within(screen.getByRole('complementary', { name: '상세' }));
+        await drawer.findByText(title);
+        expect(drawer.queryByRole('button', { name: /다시 시도/ })).toBeNull();
+        if (outcome === 'forbidden') {
+          expect(drawer.queryByText('private-field')).toBeNull();
+          expect((drawer.getByRole('button', { name: '근거 위치 담기' }) as HTMLButtonElement).disabled).toBe(true);
+        }
+        fireEvent.click(drawer.getByRole('button', { name: '상세 닫기' }));
+        expect(onClose).toHaveBeenCalled();
+      });
+    });
   it('hides parser text when the window read refuses source access', async () => {
     deniedWindow = true; mount();
     fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 상세' }));
@@ -383,6 +398,27 @@ describe('recent Sources in the create dialog (#2543b)', () => {
     createdAt: updatedAt, updatedAt,
   });
 
+  it.each(['investigations', 'investigationDetail'].flatMap(readName => [
+    ...refusedReads,
+    ['empty', readName === 'investigations' ? '최근 Source가 없습니다.' : '조건에 맞는 결과가 없습니다'] as const,
+  ].map(([outcome, title]) => ({ readName, outcome, title }))))(
+    'shows the SDK $outcome state in the saved Source picker ($readName)', async ({ readName, outcome, title }) => {
+      const rows = [summary('recent-a', 'Source A', 'standalone', 'open', '2026-11-18T00:00:00Z')];
+      await read.withImplementation(async request => request.endpoint === `logExplorer.${readName}`
+        ? { ...ok(null), outcome } : ok({ rows, total: rows.length }), async () => {
+        dialog();
+        const picker = within(await screen.findByRole('dialog', { name: '조사 만들기' }));
+        if (readName === 'investigationDetail') fireEvent.click(await picker.findByRole('button', { name: 'Source A' }));
+        const notice = await picker.findByText(title);
+        if (outcome === 'empty') expect(notice.closest('[role="status"]')).toBeTruthy();
+        expect(picker.queryByRole('button', { name: '다시 시도' })).toBeNull();
+        const directInput = picker.getByText('직접 입력');
+        if (!directInput.closest('details')?.open) fireEvent.click(directInput);
+        const owner = picker.getByLabelText('Source 소유자') as HTMLInputElement;
+        fireEvent.change(owner, { target: { value: 'manual-owner' } });
+        expect(owner.value).toBe('manual-owner');
+      });
+    });
   it('shows at most five open standalone investigations, newest updated first', async () => {
     const rows = [
       summary('oldest', 'Source 1', 'standalone', 'open', '2026-11-01T00:00:00Z'),
@@ -447,6 +483,140 @@ describe('recent Sources in the create dialog (#2543b)', () => {
       fireEvent.change(owner, { target: { value: 'edited-owner' } });
       expect(owner.value).toBe('edited-owner');
       expect(read.mock.calls.some(([request]) => request.endpoint === 'logExplorer.investigationDetail' && (request.params as { investigationId: string }).investigationId === 'recent-1')).toBe(true);
+    });
+  });
+
+  it.each(['sourceOwner', 'files'] as const)('drops revoked Source values and keeps the manually entered %s through refresh', async manual => {
+    const rows = [summary('revoked', 'Revoked Source', 'standalone', 'open', '2026-11-18T00:00:00Z')];
+    const privateFile = { fileRef: 'private.log', order: 1, sha256: 'a'.repeat(64) };
+    const manualFile = { fileRef: 'typed.log', order: 1, sha256: 'c'.repeat(64) };
+    const detail: Investigation = { ...investigation, id: 'revoked', sampleSet: { sourceOwner: 'private-owner', files: [privateFile] } };
+    let refused = false;
+    let finishRefresh!: (response: ApiResponse<unknown>) => void;
+    function RefreshProbe() {
+      const recent = useMenuQuery(investigationsEndpoint, { status: 'open', page: 0, pageSize: 200 });
+      return <button onClick={recent.refetch}>Refresh Sources</button>;
+    }
+    await read.withImplementation(async request => {
+      if (request.endpoint === 'logExplorer.investigationDetail') return refused ? { ...ok(null), outcome: 'forbidden' } : ok(detail);
+      return refused ? new Promise(resolve => { finishRefresh = resolve; }) : ok({ rows, total: rows.length });
+    }, async () => {
+      mount(<><SampleDialog open onOpenChange={() => undefined} /><RefreshProbe /></>);
+      const picker = within(await screen.findByRole('dialog', { name: '조사 만들기' }));
+      const choice = await picker.findByRole('button', { name: 'Revoked Source' });
+      fireEvent.click(choice);
+      const owner = picker.getByLabelText('Source 소유자') as HTMLInputElement;
+      const files = picker.getByLabelText(/파일 참조/) as HTMLTextAreaElement;
+      await waitFor(() => expect(owner.value).toBe('private-owner'));
+      expect(files.value).toBe(privateFile.fileRef + '\t' + privateFile.sha256);
+      const title = picker.getByLabelText('조사 이름');
+      fireEvent.change(title, { target: { value: 'Typed title' } });
+      const typedFiles = manualFile.fileRef + '\t' + manualFile.sha256;
+      if (manual === 'sourceOwner') fireEvent.change(owner, { target: { value: 'typed-owner' } });
+      else fireEvent.change(files, { target: { value: files.value + '\n' + typedFiles } });
+      refused = true;
+      fireEvent.click(choice);
+      await picker.findByText('이 Scope에 접근 권한이 없습니다');
+      expect(owner.value).toBe(manual === 'sourceOwner' ? 'typed-owner' : '');
+      expect(files.value).toBe(manual === 'files' ? typedFiles : '');
+      expect(picker.queryByRole('button', { name: 'Revoked Source' })).toBeNull();
+
+      // Refetch the shared list without changing the identity of the open form.
+      fireEvent.click(screen.getByText('Refresh Sources'));
+      await waitFor(() => expect(finishRefresh).toBeDefined());
+      expect(picker.queryByRole('button', { name: 'Revoked Source' })).toBeNull();
+      await act(async () => finishRefresh(ok({ rows, total: rows.length })));
+      expect(picker.queryByRole('button', { name: 'Revoked Source' })).toBeNull();
+      const submit = picker.getByRole('button', { name: '조사 만들기' });
+      fireEvent.click(submit);
+      expect(write).not.toHaveBeenCalled();
+      if (manual === 'sourceOwner') fireEvent.change(files, { target: { value: typedFiles } });
+      else fireEvent.change(owner, { target: { value: 'typed-owner' } });
+      fireEvent.click(submit);
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+      expect(write.mock.calls[0]![0].input).toEqual({
+        title: 'Typed title', origin: 'standalone', sampleSet: { sourceOwner: 'typed-owner', files: [manualFile] },
+      });
+    });
+  });
+
+  it.each(['missing', 'archived', 'round', 'without sample set'] as const)('withdraws copied values when a recent Source becomes %s', async change => {
+    const sourceId = 'changed-source';
+    const rows = [summary(sourceId, 'Changed Source', 'standalone', 'open', '2026-11-18T00:00:00Z')];
+    const privateFile = { fileRef: 'private.log', order: 1, sha256: 'a'.repeat(64) };
+    const detail: Investigation = { ...investigation, id: sourceId, sampleSet: { sourceOwner: 'private-owner', files: [privateFile] } };
+    const changedDetails: Record<typeof change, Investigation | null> = {
+      missing: null,
+      archived: { ...detail, status: 'archived' },
+      round: { ...detail, origin: 'round' },
+      'without sample set': { ...detail, sampleSet: null },
+    };
+    const manualFile = { fileRef: 'typed.log', order: 1, sha256: 'c'.repeat(64) };
+    const manualLine = manualFile.fileRef + '\t' + manualFile.sha256;
+    let changed = false;
+    function RefreshSource() {
+      const source = useMenuQuery(investigationDetailEndpoint, { investigationId: sourceId });
+      return <button onClick={source.refetch}>Refresh detail</button>;
+    }
+    await read.withImplementation(async request => {
+      if (request.endpoint === 'logExplorer.investigations') return ok({ rows, total: rows.length });
+      return ok(changed ? changedDetails[change] : detail);
+    }, async () => {
+      mount(<><SampleDialog open onOpenChange={() => undefined} /><RefreshSource /></>);
+      const picker = within(await screen.findByRole('dialog', { name: '조사 만들기' }));
+      const choice = await picker.findByRole('button', { name: 'Changed Source' });
+      fireEvent.click(choice);
+      const owner = picker.getByLabelText('Source 소유자') as HTMLInputElement;
+      const files = picker.getByLabelText(/파일 참조/) as HTMLTextAreaElement;
+      await waitFor(() => expect(owner.value).toBe('private-owner'));
+      expect(files.value).toBe(privateFile.fileRef + '\t' + privateFile.sha256);
+      fireEvent.change(picker.getByLabelText('조사 이름'), { target: { value: 'Typed title' } });
+      fireEvent.change(files, { target: { value: files.value + '\n' + manualLine } });
+      changed = true;
+      fireEvent.click(change === 'missing' ? choice : screen.getByText('Refresh detail'));
+      await picker.findByText('선택한 Source를 불러오지 못했습니다. 직접 입력해 주세요.');
+      expect(owner.value).toBe('');
+      expect(files.value).toBe(manualLine);
+      expect(picker.queryByRole('button', { name: 'Changed Source' })).toBeNull();
+
+      const submit = picker.getByRole('button', { name: '조사 만들기' });
+      fireEvent.click(submit);
+      expect(write).not.toHaveBeenCalled();
+      fireEvent.change(owner, { target: { value: 'typed-owner' } });
+      fireEvent.click(submit);
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+      expect(write.mock.calls[0]![0].input).toEqual({
+        title: 'Typed title', origin: 'standalone', sampleSet: { sourceOwner: 'typed-owner', files: [manualFile] },
+      });
+    });
+  });
+
+  it('drops an unknown create retry that arrives after its Source has been revoked', async () => {
+    const rows = [summary('revoked', 'Revoked Source', 'standalone', 'open', '2026-11-18T00:00:00Z')];
+    const detail: Investigation = { ...investigation, id: 'revoked', sampleSet: set };
+    let refused = false;
+    let finishWrite!: (response: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void;
+    write.mockImplementationOnce(() => new Promise(resolve => { finishWrite = resolve; }));
+    await read.withImplementation(async request => {
+      if (request.endpoint === 'logExplorer.investigations') return ok({ rows, total: rows.length });
+      return refused ? { ...ok(null), outcome: 'forbidden' } : ok(detail);
+    }, async () => {
+      dialog();
+      const picker = within(await screen.findByRole('dialog', { name: '조사 만들기' }));
+      const choice = await picker.findByRole('button', { name: 'Revoked Source' });
+      fireEvent.click(choice);
+      await waitFor(() => expect((picker.getByLabelText('Source 소유자') as HTMLInputElement).value).toBe(set.sourceOwner));
+      fireEvent.change(picker.getByLabelText('조사 이름'), { target: { value: 'Typed title' } });
+      fireEvent.click(picker.getByRole('button', { name: '조사 만들기' }));
+      await waitFor(() => expect(finishWrite).toBeDefined());
+      refused = true;
+      fireEvent.click(choice);
+      await picker.findByText('이 Scope에 접근 권한이 없습니다');
+      await act(async () => finishWrite({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'late-create' }));
+      expect(picker.queryByRole('button', { name: '같은 요청 다시 시도' })).toBeNull();
+      expect(picker.queryByText(/같은 요청으로 다시 시도합니다/)).toBeNull();
+      fireEvent.click(picker.getByRole('button', { name: '조사 만들기' }));
+      expect(write).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -579,6 +749,40 @@ describe('recent Sources in the create dialog (#2543b)', () => {
     expect(recentSourcesReducer(shortPage, { type: 'page', identity, page: 2, responseKey: 'after-done', rows: [], total: 1000 })).toBe(shortPage);
   });
 
+  it('discards completed page 1 and earlier choices when page 1 is re-read and refused', async () => {
+    const prior = summary('prior', 'Earlier Source', 'standalone', 'open', '2026-11-18T00:00:00Z');
+    const later = summary('later', 'Later Source', 'standalone', 'open', '2026-11-19T00:00:00Z');
+    const rounds = Array.from({ length: 199 }, (_, index) => summary(`round-${index}`, `Round ${index}`, 'round', 'open', '2026-11-18T00:00:00Z'));
+    let phase: 'readable' | 'refused' | 'refreshing' = 'readable';
+    let finishRefresh!: (response: ApiResponse<unknown>) => void;
+    function RefreshProbe() {
+      const recent = useMenuQuery(investigationsEndpoint, { status: 'open', page: 1, pageSize: 200 });
+      return <button onClick={recent.refetch}>Refresh page 1</button>;
+    }
+    await read.withImplementation(async request => {
+      if ((request.params as { page: number }).page === 0) return ok({ rows: [prior, ...rounds], total: 201 });
+      if (phase === 'readable') return ok({ rows: [later], total: 201 });
+      if (phase === 'refused') return { ...ok(null), outcome: 'forbidden', correlationId: 'refused-page-one' };
+      return new Promise(resolve => { finishRefresh = resolve; });
+    }, async () => {
+      mount(<><SampleDialog open onOpenChange={() => undefined} /><RefreshProbe /></>);
+      const picker = within(await screen.findByRole('dialog', { name: '조사 만들기' }));
+      await picker.findByRole('button', { name: 'Later Source' });
+      expect(picker.getByRole('button', { name: 'Earlier Source' })).toBeTruthy();
+      const refresh = screen.getByText('Refresh page 1');
+      phase = 'refused';
+      fireEvent.click(refresh);
+      await picker.findByText('이 Scope에 접근 권한이 없습니다');
+      expect(picker.queryAllByRole('button', { name: /Earlier Source|Later Source/ })).toHaveLength(0);
+      phase = 'refreshing';
+      fireEvent.click(refresh);
+      await waitFor(() => expect(finishRefresh).toBeDefined());
+      expect(picker.queryAllByRole('button', { name: /Earlier Source|Later Source/ })).toHaveLength(0);
+      await act(async () => finishRefresh(ok({ rows: [], total: 0 })));
+      expect(picker.queryAllByRole('button', { name: /Earlier Source|Later Source/ })).toHaveLength(0);
+    });
+  });
+
   it('opens direct entry when there are no recent Sources', async () => {
     await read.withImplementation(async request => request.endpoint === 'logExplorer.investigations' ? ok({ rows: [], total: 0 }) : ok(null), async () => {
       dialog();
@@ -606,7 +810,7 @@ describe('recent Sources in the create dialog (#2543b)', () => {
   it('keeps direct entry usable after the recent list fails', async () => {
     await read.withImplementation(async () => ({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'recent-error', message: 'offline' }), async () => {
       dialog();
-      expect(await screen.findByText(/최근 Source를 불러오지 못했습니다/)).toBeTruthy();
+      expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
       fireEvent.click(screen.getByText('직접 입력'));
       expect(await screen.findByLabelText('Source 소유자')).toBeTruthy();
       expect(screen.getByLabelText(/파일 참조/)).toBeTruthy();
@@ -790,7 +994,7 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     read.mockImplementation(async (request, signal) => {
       if (request.endpoint === 'logExplorer.handoffCheck') {
         if (checkPaused) return new Promise(resolve => { releaseCheck = resolve; });
-        if (checkFailed) return { ...ok(null), outcome: 'error' };
+        if (checkFailed) return { ...ok(null), outcome: 'error', message: 'network_error', recovery: { retryable: true } };
         return ok(check);
       }
       if (request.endpoint === 'logExplorer.handoffModels') return ok({ rows: [{ id: modelId, code: 'MX-100', name: '식각 설비', vendorName: '제조사', active: true }], total: 1 });
@@ -850,10 +1054,32 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     expect(await within(dialog).findByText(state === 'source_forbidden' ? '원본 접근 권한이 없어 넘길 수 없습니다.' : '원본 연결을 확인할 수 없어 넘길 수 없습니다.')).toBeTruthy();
     expect(primary(dialog).disabled).toBe(true);
   });
+  it.each(['handoffCheck', 'handoffDrafts', 'handoffModels', 'handoffSoftware'].flatMap(readName => [
+    ...refusedReads,
+    ['empty', { handoffCheck: '조건에 맞는 결과가 없습니다', handoffDrafts: '덧붙일 내 초안이 없습니다.', handoffModels: '결과가 없습니다', handoffSoftware: '이 모델에 활성 SW 버전이 없습니다' }[readName]!] as const,
+  ].map(([outcome, title]) => ({ readName, outcome, title }))))(
+    'shows the SDK $outcome state for $readName inside the handoff dialog', async ({ readName, outcome, title }) => {
+      const normalRead = read.getMockImplementation()!;
+      await read.withImplementation(async (request, signal) => request.endpoint === `logExplorer.${readName}`
+        ? { ...ok(null), outcome } : normalRead(request, signal), async () => {
+        const dialog = await open();
+        const panel = within(dialog);
+        if (readName === 'handoffDrafts') fireEvent.keyDown(panel.getByRole('tab', { name: '내 초안에 덧붙이기' }), { key: 'Enter' });
+        if (readName === 'handoffSoftware') {
+          fireEvent.click(await panel.findByRole('combobox', { name: /소유 대상/ }));
+          fireEvent.click(await screen.findByRole('option', { name: /MX-100/ }));
+          fireEvent.click(panel.getByRole('radio', { name: 'SW 버전' }));
+        }
+        await panel.findByText(title);
+        expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
+        if (readName !== 'handoffCheck') expect(panel.getByText(/넘길 2 · 제외 1/)).toBeTruthy();
+        expect(panel.getByRole('tab', { name: '새 초안' })).toBeTruthy();
+      });
+    });
   it('retries a failed check', async () => {
     checkFailed = true; const dialog = await open();
-    await within(dialog).findByText('원본 연결을 확인할 수 없어 넘길 수 없습니다.');
-    checkFailed = false; fireEvent.click(within(dialog).getByRole('button', { name: '다시 확인' }));
+    await within(dialog).findByText('데이터를 불러오지 못했습니다');
+    checkFailed = false; fireEvent.click(within(dialog).getByRole('button', { name: '다시 시도' }));
     expect(await within(dialog).findByText('넘길 2 · 제외 1 · 해시 불일치 1')).toBeTruthy();
   });
   it('keeps confirm disabled while the check loads', async () => {

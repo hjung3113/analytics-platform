@@ -1,6 +1,7 @@
+import { OutcomeView } from '@ap/components';
 import { commonMessages, itemMessages } from '../../messages';
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { isAppRelativePath, isAnswered } from '@ap/contracts';
+import { isAppRelativePath } from '@ap/contracts';
 import { useI18n, PlatformLink, usePlatform } from '@ap/kernel';
 import { Button, Input, StatusBadge } from '@ap/ui';
 import { ITEM_PUBLISH_PERMISSION, type ItemSubject } from '../../endpoints';
@@ -37,7 +38,7 @@ export function SubjectChips({ subjects }: { subjects: readonly ItemSubject[] | 
 }
 export function SubjectPicker({ modelId, picks, onChange, disabled = false, subjects }: { modelId: string; picks: SubjectPick[]; onChange: (picks: SubjectPick[]) => void; disabled?: boolean; subjects?: readonly ItemSubject[] }) {
   const { can } = usePlatform(), uid = useId();
-  const { t, tx } = useI18n();
+  const { tx } = useI18n();
   const allowed = can(ITEM_PUBLISH_PERMISSION), query = useSubjectPickerSpec(modelId, allowed);
   const [search, setSearch] = useState('');
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
@@ -80,8 +81,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
     {!allowed ? <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.targetPermission)}</p>
       : !modelId ? <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.selectOwnerFirst)}</p>
       : !response ? <p role="status">{tx(itemMessages.loadingTargets)}</p>
-      : response.outcome === 'forbidden' ? <p role="status">{tx(itemMessages.specPermission)}</p>
-      : malformed || !isAnswered(response.outcome) ? <div role="alert"><p>{tx(itemMessages.targetLoadFailed)}</p><Button type="button" size="sm" variant="secondary" onClick={query.refetch}>{t('retry')}</Button></div>
+      : malformed || response.outcome !== 'ok' ? <OutcomeView response={malformed ? { ...response, outcome: 'error', data: null } : response} onRetry={query.refetch} compact emptyText={tx(itemMessages.noReleasedSpec)}>{() => null}</OutcomeView>
       : !spec ? <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.noReleasedSpec)}</p>
       : <><label htmlFor={`${uid}-search`} className="text-sm">{tx(itemMessages.searchTargets)}</label><Input id={`${uid}-search`} value={search} onChange={e => setSearch(e.target.value)} disabled={disabled} />
         <div className="max-h-64 overflow-auto">{tree.length ? branch(tree) : <p role="status" className="text-sm text-text-muted">{tx(itemMessages.noSearchResults)}</p>}</div></>}

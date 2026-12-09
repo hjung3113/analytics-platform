@@ -61,6 +61,8 @@ type Options = {
   /** Answers the next change instead of the fake server's own judgement. */
   respond?: (request: MenuAction) => ActionResponse<unknown> | undefined;
   rows?: () => unknown[];
+  readAnswer?: (query: MenuQuery) => ApiResponse<never> | undefined;
+  nextOccurrenceCursor?: string;
   /** The item's assignee before any change. */
   assignee?: string;
   /** Names the people lookup knows (3763i); omitted, the lookup knows nobody. */
@@ -76,12 +78,16 @@ function mount(options: Options = {}) {
     detailGate: null as Promise<void> | null,
     /** While set, activity reads wait for it: the activity can answer after the item, as on a real server. */
     activityGate: null as Promise<void> | null,
+    /** While set, the project's rounds read waits for it: the round labels in the detail can arrive after the item and its activity. */
+    roundsGate: null as Promise<void> | null,
+    /** While set, round detail reads wait for it (the detail's first Round name). */
+    roundDetailGate: null as Promise<void> | null,
     actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[],
   };
   const detail = (): ValidationIssueDetail => ({
     id: ISSUE, projectId: ID, firstRoundId: ID, title: '합성 항목', body: '합성 설명', expected: null, actual: null, repro: null,
     reporterActorId: OTHER, createdAt: AT, displayNo: 12, state: server.state, assigneeActorId: server.assignee, lastTransition: null,
-    stateVersion: String(server.version), allowedTransitions: options.moves ?? MOVES[server.state] ?? [], occurrences: { rows: [] },
+    stateVersion: String(server.version), allowedTransitions: options.moves ?? MOVES[server.state] ?? [], occurrences: { rows: [], ...(options.nextOccurrenceCursor ? { nextCursor: options.nextOccurrenceCursor } : {}) },
   });
   const session = testSession(['platform:view', ...(options.permissions ?? [ISSUE_CONTRIBUTE, ISSUE_TRIAGE])] as Parameters<typeof testSession>[0], { user: { id: ID } });
   const people = options.people ?? {};
@@ -90,9 +96,18 @@ function mount(options: Options = {}) {
     lookupPeople: async ids => ids.flatMap(id => people[id] ? [{ userId: id, displayName: people[id], affiliation: '' }] : []),
     menuQuery: async q => {
       server.queries.push(q as MenuQuery<Record<string, unknown>>);
+      const scripted = options.readAnswer?.(q);
+      if (scripted) return scripted;
       const p = q.params as Record<string, unknown>;
       if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
-      if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
+      if (q.endpoint === 'logLifecycle.roundDetail') {
+        if (server.roundDetailGate) await server.roundDetailGate;
+        return ok(round);
+      }
+      if (q.endpoint === 'logLifecycle.rounds') {
+        if (server.roundsGate) await server.roundsGate;
+        return ok({ rows: [] });
+      }
       if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
       if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: options.rows?.() ?? [] });
       if (q.endpoint === 'logLifecycle.validationIssueDetail') {
@@ -172,7 +187,7 @@ const click = (node: HTMLElement) => act(() => node.click());
 function pasteComment(value: string) {
   const editor = find('[role="textbox"][aria-label="댓글 작성"]');
   const event = new Event('paste', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'clipboardData', { value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? '' : value } });
+  Object.defineProperty(event, 'clipboardData', { value: { files: [], items: [], getData: (type: string) => type === 'text/plain' ? value : '' } });
   act(() => { editor.dispatchEvent(event); });
 }
 const properties = () => find('[data-detail-region="properties"]');
@@ -210,6 +225,54 @@ function focusFixup() {
 const detailReads = (server: ReturnType<typeof mount>) => server.queries.filter(q => q.endpoint === 'logLifecycle.validationIssueDetail').length;
 
 describe('issue state and assignee in the item detail (3763f)', () => {
+  it.each(['detail', 'occurrences', 'basis comments', 'older basis comments'].flatMap(site => [
+    ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['too_large', '조회 범위가 너무 큽니다'],
+    ['empty', site.includes('basis comments') ? '이 항목에 댓글이 없습니다. 근거가 되는 댓글을 먼저 남겨 주세요.' : '선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.'],
+  ].map(([outcome, title]) => ({ site, outcome: outcome as ApiResponse<never>['outcome'], title }))))(
+    'shows the SDK $outcome state for protected issue $site', async ({ site, outcome, title }) => {
+      const isBasis = site.includes('basis comments');
+      const isOlderBasis = site === 'older basis comments';
+      mount({
+        ...(site === 'occurrences' ? { nextOccurrenceCursor: 'fixture-cursor' } : {}),
+        readAnswer: q => {
+          const params = q.params as { cursor?: string; categories?: string[] };
+          if (isBasis && q.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.includes('comment')) {
+            if (isOlderBasis && !params.cursor) return ok({ rows: [{
+              kind: 'comment', id: OTHER, at: AT, actorId: ID, body: '기존 근거 댓글', bodyRichContent: null, correctsCommentId: null, references: [],
+            }], olderCursor: 'fixture-cursor' });
+            return { ...ok(null), outcome };
+          }
+          if (!isBasis && q.endpoint === 'logLifecycle.validationIssueDetail' && (params.cursor !== undefined) === (site === 'occurrences')) {
+            return { ...ok(null), outcome };
+          }
+        },
+      });
+      if (site === 'occurrences') {
+        await waitFor(() => expect(button('발생 더 보기')).toBeTruthy());
+        click(button('발생 더 보기'));
+      }
+      if (isBasis) {
+        await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+        click(button('상태 변경', properties()));
+        choose(radio('조사 중', properties()));
+      }
+      if (isOlderBasis) {
+        await waitFor(() => expect(visibleText(properties())).toContain('기존 근거 댓글'));
+        click(button('이전 댓글 더 보기', properties()));
+      }
+      const dialog = () => find('[role="dialog"]');
+      await waitFor(() => expect(visibleText(dialog())).toContain(title));
+      expect([...dialog().querySelectorAll('button')].some(node => !node.closest('[hidden]') && node.textContent?.trim() === '다시 시도')).toBe(false);
+      if (isOlderBasis && outcome !== 'too_large') expect(visibleText(properties())).not.toContain('기존 근거 댓글');
+      const keepsDetail = isBasis || (site === 'occurrences' && outcome === 'too_large');
+      if (keepsDetail) expect(visibleText(dialog())).toContain('합성 설명');
+      else expect(visibleText(dialog())).not.toContain('합성 설명');
+      if (outcome === 'empty') {
+        expect([...dialog().querySelectorAll('[role="status"]')].some(node => node.textContent?.includes(title))).toBe(true);
+      }
+      expect(find('button[aria-label="상세 닫기"]', dialog())).toBeTruthy();
+    });
   it('a triage holder moves the item with a reason and an assignee; the newest activity entry is the transition and the issue list is re-read', async () => {
     const server = mount();
     await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
@@ -425,6 +488,49 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       await act(async () => release());
       await waitFor(() => expect(visibleText(mainScroll())).toContain('합성 설명'));
       expect(mainScroll().scrollTop).toBe(600);
+    } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
+  });
+
+  it.each([['rounds', 'roundDetail'], ['roundDetail', 'rounds']] as const)('keeps the reader\'s place until the round labels of the detail have answered too, %s first and %s last (a late read grows the body above the place)', async (first, last) => {
+    // jsdom has no layout. The body scroll's room is 300 while the project's rounds read or the first Round's read is still out, 900 once both answered, and 0
+    // while only the loading stand-in shows; an offset beyond the room is clamped for good when read, as a browser does on layout.
+    const offsets = new Map<Element, number>();
+    const mainScroll = () => find('[data-detail-main-scroll]');
+    let server!: ReturnType<typeof mount>;
+    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && visibleText(element).includes('합성 설명') ? (server.roundsGate || server.roundDetailGate ? 300 : 900) : 0);
+    const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
+      get(this: HTMLElement) { return read(this); },
+      set(this: HTMLElement, value: number) { offsets.set(this, Math.max(0, Math.min(value, roomOf(this)))); } });
+    try {
+      server = mount({ permissions: [ISSUE_CONTRIBUTE] });
+      await waitFor(() => expect(find('[role="textbox"][aria-label="댓글 작성"]')).toBeTruthy());
+      await waitFor(() => expect(roomOf(mainScroll())).toBe(900));
+      act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+      let releaseDetail!: () => void;
+      let releaseRounds!: () => void;
+      let releaseRoundDetail!: () => void;
+      server.detailGate = new Promise(done => { releaseDetail = done; });
+      server.roundsGate = new Promise(done => { releaseRounds = done; });
+      server.roundDetailGate = new Promise(done => { releaseRoundDetail = done; });
+      pasteComment('합성 댓글');
+      click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+      await waitFor(() => expect(visibleText(mainScroll())).not.toContain('합성 설명'));
+      act(() => { mainScroll().dispatchEvent(new Event('scroll')); });
+      expect(mainScroll().scrollTop).toBe(0);
+      // The item answers; the rounds read is still out, so the place can only reach the room there is.
+      server.detailGate = null;
+      await act(async () => releaseDetail());
+      await waitFor(() => expect(visibleText(mainScroll())).toContain('합성 설명'));
+      expect(mainScroll().scrollTop).toBe(300);
+      // Each Round read answers later than the keeper's own 1 s window would last: the detail still reads, so the place is still followed.
+      const release = { rounds: releaseRounds, roundDetail: releaseRoundDetail };
+      const open = (name: 'rounds' | 'roundDetail') => { server[name === 'rounds' ? 'roundsGate' : 'roundDetailGate'] = null; return act(async () => release[name]()); };
+      await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+      await open(first);
+      await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+      await open(last);
+      await waitFor(() => expect(mainScroll().scrollTop).toBe(600));
     } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
   });
 

@@ -105,7 +105,7 @@ function pasteComment(value: string, html = '') {
   const editor = element(editorSelector);
   const event = new Event('paste', { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'clipboardData', {
-    value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? html : value },
+    value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? html : type === 'text/plain' ? value : '' },
   });
   act(() => editor.dispatchEvent(event));
 }
@@ -819,7 +819,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     expect(comments.map(a => a.input)).toEqual([{ issueId: B, bodyRichContent: plainDoc('다른 사람 첫 댓글') }, { issueId: B, bodyRichContent: plainDoc('탭 전환 초안') }]);
     expect(new Set(t.server.actions.map(a => a.idempotencyKey)).size).toBe(3);
   });
-  it.each([['denied', () => ({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'denied' }) as unknown as ApiResponse<never>, '이 항목을 읽을 권한이 없습니다'], ['hidden', () => ok(null), '찾을 수 없거나 읽을 수 없습니다']] as const)('shows no cached issue body after access is %s on a session change', async (_, revokedAnswer, feedback) => {
+  it.each([['denied', () => ({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'denied' }) as unknown as ApiResponse<never>, '이 Scope에 접근 권한이 없습니다'], ['hidden', () => ok(null), '찾을 수 없거나 읽을 수 없습니다']] as const)('shows no cached issue body after access is %s on a session change', async (_, revokedAnswer, feedback) => {
     let revoked = false;
     try {
       extraRead = q => q.endpoint.startsWith('logLifecycle.validationIssue') && revoked ? revokedAnswer() : q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 보호 본문')) : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
@@ -861,7 +861,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       expect(document.body.textContent).not.toContain('합성 보호 댓글');
       expect(reads()).toBe(before);
       network(true);
-      await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('이 항목을 읽을 권한이 없습니다'));
+      await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
       expect(reads()).toBe(before + 1);
       expect(document.body.textContent).not.toContain('합성 보호 본문');
       expect(document.body.textContent).not.toContain('합성 보호 댓글');
@@ -1014,7 +1014,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
   });
 
   it.each([
-    ['forbidden', denied, '이 항목의 활동을 읽을 권한이 없습니다.'],
+    ['forbidden', denied, '이 Scope에 접근 권한이 없습니다'],
     ['hidden', () => ok(null), '이 항목의 활동을 찾을 수 없거나 읽을 수 없습니다.'],
     ['readable empty', () => ok({ rows: [] }), '표시할 활동이 없습니다.'],
   ] as const)('distinguishes %s activity and drops older private activity upon a session switch', async (_, answer, message) => {

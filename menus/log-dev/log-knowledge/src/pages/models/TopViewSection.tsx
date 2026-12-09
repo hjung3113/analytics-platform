@@ -1,7 +1,7 @@
 import { shortId, type FieldError } from '@ap/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
-import { QueryView } from '@ap/components';
+import { OutcomeView, QueryView } from '@ap/components';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
 import {
   linkTopView, modelTopViewEndpoint, topViewRevisionOptionsEndpoint, unlinkTopView,
@@ -65,8 +65,6 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
   if (pickCheck.errors.pick) errors['revision'] = tx(m.pickRevision);
   // Field errors are their pickers' descriptions, not live alerts: `errorId` ties each one to its trigger.
   const errorId = (field: string) => (errors[field] ? `${uid}-${field}-error` : undefined);
-  // Three states of the Revision list, told apart: still loading, failed (retry), or loaded (possibly empty).
-  const optionsState = options.response === null ? 'loading' : options.response.outcome === 'ok' ? 'ready' : 'failed';
   const fromSoftwareId = start === START_DEFAULT ? null : start;
   const existing = links.find(l => l.fromSoftwareId === fromSoftwareId);
   const send = (row: (typeof rows)[number]) => {
@@ -87,9 +85,9 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
         <div className="grid gap-1.5"><FieldLabel htmlFor="topview-revision">Revision</FieldLabel>
           <Select value={pick} onValueChange={value => { setPick(value); pickCheck.clearError('pick'); setRejection(prev => prev?.kind === 'invalid' ? { ...prev, hideRevision: true } : prev); }}><SelectTrigger id="topview-revision" appearance="field" aria-invalid={errors['revision'] !== undefined} aria-describedby={errorId('revision')}><SelectValue placeholder={tx(m.pickPublished)} /></SelectTrigger>
             <SelectContent>{rows.map(r => <SelectItem key={revisionKey(r)} value={revisionKey(r)}><span className="t-mono" title={r.layoutId}>{shortId(r.layoutId)}</span>{' · '}<span className="t-mono" title={r.revision}>{shortRevision(r.revision)}</span>{` · ${formatListTime(r.publishedAt)}`}</SelectItem>)}</SelectContent></Select>
-          {optionsState === 'loading' && <p role="status" className="text-xs text-text-muted">{tx(m.revisionLoading)}</p>}
-          {optionsState === 'ready' && rows.length === 0 && <p className="text-xs text-text-muted">{tx(m.noRevision)}</p>}
-          {optionsState === 'failed' && <p role="alert" className="flex items-center gap-2 text-xs text-text-danger-label">{tx(m.revisionLoadFailed)}<Button type="button" size="toolbar" variant="secondary" onClick={() => options.refetch()}>{t('retry')}</Button></p>}
+          {!options.response && <p role="status" className="text-xs text-text-muted">{tx(m.revisionLoading)}</p>}
+          {options.response?.outcome === 'ok' && rows.length === 0 && <p className="text-xs text-text-muted">{tx(m.noRevision)}</p>}
+          {options.response && <OutcomeView response={options.response} onRetry={options.refetch} compact emptyText={tx(m.noRevision)}>{() => null}</OutcomeView>}
           {errors['revision'] && <p id={errorId('revision')} className="text-xs text-text-danger-label">{errors['revision']}</p>}
         </div>
         <div className="grid gap-1.5"><FieldLabel htmlFor="topview-start">{tx(m.startSw)}</FieldLabel>

@@ -28,9 +28,9 @@ function walkRead(query: QueryState<ItemActivityPage | null>): CursorWalkRead<It
   const response = query.response;
   // A failed answer read again is loading, not still failed; a readable answer stays while it is read again.
   if (!response || (query.status === 'refreshing' && response.outcome !== 'ok')) return { status: 'loading', data: null, retry: query.refetch };
-  if (response.outcome === 'forbidden') return { status: 'done', data: null, denied: true, retry: query.refetch };
+  if (response.outcome === 'forbidden') return { status: 'done', data: null, denied: true, response, retry: query.refetch };
   if (response.outcome === 'ok') return { status: 'done', data: response.data ?? null, retry: query.refetch };
-  return { status: 'error', data: null, code: response.message, retry: query.refetch };
+  return { status: 'error', data: null, code: response.message, response, retry: query.refetch };
 }
 
 /** The first page (the newest rows) plus the older pages the reader asked for, oldest first (SDK `useCursorWalk`). */
@@ -146,9 +146,9 @@ export function ItemActivity({ item, hasFiles, files, comments }: {
   else composer = <ItemComposer key={item.id} files={files} comments={comments} />;
 
   if (denied || hidden) composer = null;
-  // The composer slot is below the category controls. Keep those controls available to leave an empty or refused category.
-  // One fragment in every state, so a failed read never remounts the composer (its draft and unconfirmed send live in it).
-  const composerAndOutcome = <>{composer}{outcome && <OutcomeView response={outcome} onRetry={pages.restart} emptyText={tx(itemMessages.activityEmpty)} compact>{() => null}</OutcomeView>}</>;
+  const failure = pages.failureResponse;
+  // Keep the existing paging control for older transports without recovery on transient failures.
+  const olderFailure = failure?.outcome === 'forbidden' || failure?.outcome === 'too_large' || failure?.recovery ? failure : undefined;
 
   // Each actor's first name is the tab stop to the id; repeats point at it (one stop per person).
   const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
@@ -161,7 +161,7 @@ export function ItemActivity({ item, hasFiles, files, comments }: {
   });
   return <ActivityStream entries={entries} categories={offered.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}
     category={category} onCategoryChange={id => { const next = offered.find(candidate => candidate === id); if (next) setCategory(next); }}
-    hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
+    hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderFailure={olderFailure} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
     onLoadOlder={pages.error ? pages.retry : pages.load}
-    status={status} onRetry={pages.restart} emptyText={outcome ? '' : tx(emptyText)} composer={composerAndOutcome} />;
+    status={status} firstFailure={outcome} onRetry={pages.restart} emptyText={tx(emptyText)} composer={composer} />;
 }
