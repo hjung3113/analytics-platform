@@ -75,6 +75,41 @@ describe('HierarchyNav (#1448)', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Search' } });
     expect(await screen.findByRole('link', { name: 'Search result' })).toBeTruthy();
   });
+  it.each([
+    ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['too_large', '조회 범위가 너무 큽니다'],
+  ] as const)('searches after a supplied %s ancestor answer and returns to it on clear', async (outcome, title) => {
+    const response: ApiResponse<never> = { outcome, data: null, trust: null, assessments: [], correlationId: 'ancestor-read' };
+    const resolveAncestors = vi.fn(async (id: string) => {
+      if (id === 'selected') throw new HierarchyFailure(outcome === 'forbidden' ? 'forbidden' : 'error', undefined, response);
+      return [];
+    });
+    const searchNodes = vi.fn(async () => ({ nodes: [node('Search result')] }));
+    mount({ resolveAncestors, listChildren: async () => ({ nodes: [] }), searchNodes }, { currentNodeId: 'selected' });
+    await screen.findByText(title);
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'Search' } });
+    await screen.findByRole('link', { name: 'Search result' });
+    expect(searchNodes).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ query: 'Search' }));
+    expect(screen.queryByText(title)).toBeNull();
+    fireEvent.change(search, { target: { value: '' } });
+    await screen.findByText(title);
+    expect(screen.queryByRole('link', { name: 'Search result' })).toBeNull();
+    expect(resolveAncestors.mock.calls.filter(([id]) => id === 'selected')).toHaveLength(1);
+  });
+
+  it('keeps a deep-link failure without an envelope on the legacy restore branch during search', async () => {
+    const searchNodes = vi.fn(async () => ({ nodes: [node('Search result')] }));
+    mount({ resolveAncestors: async () => { throw new HierarchyFailure('forbidden'); }, listChildren: async () => ({ nodes: [] }), searchNodes },
+      { currentNodeId: 'selected' });
+    await screen.findByRole('button', { name: '다시 시도' });
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Search' } });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)); });
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy();
+    expect(searchNodes).not.toHaveBeenCalled();
+  });
+
   it('restores ancestors, marks location and scrolls without autofocus or tooltips', async () => {
     const source: HierarchySource = { resolveAncestors: async () => [node('parent', true)], listChildren: async () => ({ nodes: [node('selected')] }) };
     const { container } = mount(source, { currentNodeId: 'selected' });

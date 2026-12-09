@@ -2,7 +2,7 @@ import { itemBadgeMessages, itemMessages } from '../../messages';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
+import { ActivityStream, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
 import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
@@ -28,9 +28,9 @@ function walkRead(query: QueryState<ItemActivityPage | null>): CursorWalkRead<It
   const response = query.response;
   // A failed answer read again is loading, not still failed; a readable answer stays while it is read again.
   if (!response || (query.status === 'refreshing' && response.outcome !== 'ok')) return { status: 'loading', data: null, retry: query.refetch };
-  if (response.outcome === 'forbidden') return { status: 'done', data: null, denied: true, retry: query.refetch };
+  if (response.outcome === 'forbidden') return { status: 'done', data: null, denied: true, response, retry: query.refetch };
   if (response.outcome === 'ok') return { status: 'done', data: response.data ?? null, retry: query.refetch };
-  return { status: 'error', data: null, code: response.message, retry: query.refetch };
+  return { status: 'error', data: null, code: response.message, response, retry: query.refetch };
 }
 
 /** The first page (the newest rows) plus the older pages the reader asked for, oldest first (SDK `useCursorWalk`). */
@@ -131,9 +131,9 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
   else composer = <ItemComposer key={item.id} itemId={item.id} />;
 
   if (denied || hidden) composer = null;
-  // The composer slot is below the category controls. Keep those controls available to leave an empty or refused category.
-  // One fragment in every state, so a failed read never remounts the composer (its draft and unconfirmed send live in it).
-  const composerAndOutcome = <>{composer}{outcome && <OutcomeView response={outcome} onRetry={pages.restart} emptyText={tx(itemMessages.activityEmpty)} compact>{() => null}</OutcomeView>}</>;
+  const failure = pages.failureResponse;
+  // Keep the existing paging control for older transports without recovery on transient failures.
+  const olderFailure = failure?.outcome === 'forbidden' || failure?.outcome === 'too_large' || failure?.recovery ? failure : undefined;
 
   // The screen's one people lookup (`PeopleNamesScope` in `ItemDetail`): one person reads the same in the header, revisions and here.
   const label = useActorLabels(pages.rows.map(entry => entry.actorId));
@@ -146,7 +146,7 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
   });
   return <ActivityStream entries={entries} categories={offered.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}
     category={category} onCategoryChange={id => { const next = offered.find(candidate => candidate === id); if (next) setCategory(next); }}
-    hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
+    hasOlder={pages.cursor !== undefined} loadingOlder={pages.loading} olderFailure={olderFailure} olderError={pages.error ? tx(itemMessages.activityOlderError) : undefined}
     onLoadOlder={pages.error ? pages.retry : pages.load}
-    status={status} onRetry={pages.restart} emptyText={outcome ? '' : tx(emptyText)} composer={composerAndOutcome} />;
+    status={status} firstFailure={outcome} onRetry={pages.restart} emptyText={tx(emptyText)} composer={composer} />;
 }

@@ -321,11 +321,16 @@ export function recentSourcesReducer(state: RecentSourcesState, action: RecentSo
   if (action.type === 'reset') return { identity: action.identity, page: 0, rows: [], loaded: 0, status: 'idle', processedPage: null, responseKey: null };
   const current = state.identity === action.identity ? state : { identity: action.identity, page: 0, rows: [], loaded: 0, status: 'idle' as const, processedPage: null, responseKey: null };
   const firstPage = action.page === 0;
+  if (action.type === 'error' && action.clearRows && current.page === action.page) {
+    if (current.status === 'error' && current.responseKey === action.responseKey && current.loaded === 0) return current;
+    // A refusal revokes the entire accumulated list, even after its last page completed.
+    return { ...current, rows: [], loaded: 0, status: 'error', processedPage: firstPage ? null : action.page - 1, responseKey: action.responseKey };
+  }
   if (!firstPage && (current.status === 'done' || current.processedPage !== action.page - 1)) return current;
   if (current.processedPage === action.page && current.responseKey === action.responseKey) return current;
   if (action.type === 'error') {
-    if (current.status === 'done' && !action.clearRows) return current;
-    return { ...current, ...(action.clearRows ? { rows: [], loaded: 0 } : {}), status: 'error', responseKey: action.responseKey };
+    if (current.status === 'done') return current;
+    return { ...current, status: 'error', responseKey: action.responseKey };
   }
   const baseRows = firstPage ? [] : current.rows;
   const baseLoaded = firstPage ? 0 : current.loaded;
@@ -335,6 +340,16 @@ export function recentSourcesReducer(state: RecentSourcesState, action: RecentSo
   const loaded = baseLoaded + action.rows.length;
   const complete = standaloneCount >= RECENT_SOURCE_LIMIT || loaded >= action.total || action.rows.length < INVESTIGATION_LIST_PAGE_SIZE;
   return { ...current, page: complete ? action.page : action.page + 1, rows, loaded, status: complete ? 'done' : 'loading', processedPage: action.page, responseKey: action.responseKey };
+}
+
+function withoutCopiedFiles(text: string, files: SampleSet['files']): string {
+  const refs = new Set(files.map(file => file.fileRef));
+  const hashes = new Set(files.map(file => file.sha256.toLowerCase()));
+  return text.split('\n').flatMap(line => {
+    const fields = line.split('\t');
+    const manual = fields.map(field => refs.has(field.trim()) || hashes.has(field.trim().toLowerCase()) ? '' : field);
+    return manual.every(field => field === '') && fields.some(field => field !== '') ? [] : [manual.join('\t')];
+  }).join('\n');
 }
 
 export function SampleDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -353,7 +368,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   const recentPage = recentState.identity === recentIdentity ? recentState.page : 0;
   const recent = useMenuQuery(investigationsEndpoint, { status: 'open', page: recentPage, pageSize: INVESTIGATION_LIST_PAGE_SIZE }, { enabled: open });
   const recentAnswer = recent.status === 'done' ? recent.response : null;
-  const recentRows = recentState.identity === recentIdentity && recentAnswer?.outcome !== 'forbidden' ? recentState.rows : [];
+  const recentRows = recentState.identity === recentIdentity && recent.response?.outcome !== 'forbidden' ? recentState.rows : [];
   const recentStatus = recentState.identity === recentIdentity ? recentState.status : 'idle';
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const selectedSource = useMenuQuery(investigationDetailEndpoint, { investigationId: selectedSourceId ?? '' }, { enabled: open && !!selectedSourceId });
@@ -361,14 +376,39 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   const selectedAnswer = selectedSourceId && selectedSource.status === 'done' ? selectedSource.response : null;
   const [sourceError, setSourceError] = useState<MessageRef | null>(null);
   const prefilledSourceId = useRef<string | null>(null);
+  const [copied, setCopied] = useState<SampleSet | null>(null);
+  const [revokedSourceIds, setRevokedSourceIds] = useState<ReadonlySet<string>>(() => new Set());
+  const refusedSource = selectedAnswer?.outcome === 'forbidden' || selectedAnswer?.outcome === 'too_large';
   const [title, setTitle] = useState('');
   const [sourceOwner, setOwner] = useState('');
   const [text, setText] = useState('');
   const [error, setError] = useState<MessageRef | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, MessageRef>>({});
   // An unknown answer is uncertain: the next click resends the same request (same idempotency key), never a new create.
-  const [again, setAgain] = useState<null | (() => Promise<ActionResult<{ id: string }>>)>(null);
-  const recentSources = recentRows.filter(row => row.origin === 'standalone' && row.status === 'open')
+  const [retry, setAgain] = useState<{ run: () => Promise<ActionResult<{ id: string }>>; source: SampleSet | null } | null>(null);
+  const again = retry && (retry.source === null || retry.source === copied) ? retry : null;
+
+  function discardCopied() {
+    if (!copied) return;
+    if (sourceOwner.trim() === copied.sourceOwner) setOwner('');
+    setText(withoutCopiedFiles(text, copied.files));
+    setCopied(null);
+    if (retry?.source === copied) {
+      setAgain(null);
+      setError(null);
+    }
+  }
+
+  // A pending create may answer after its Source is revoked. Its retry still carries the old input.
+  if (retry && !again) {
+    setAgain(null);
+    setError(null);
+  }
+  if (selectedSourceId && refusedSource && !revokedSourceIds.has(selectedSourceId)) {
+    setRevokedSourceIds(new Set([...revokedSourceIds, selectedSourceId]));
+    discardCopied();
+  }
+  const recentSources = recentRows.filter(row => row.origin === 'standalone' && row.status === 'open' && !revokedSourceIds.has(row.id))
     .slice().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, RECENT_SOURCE_LIMIT);
   const recentLoading = recentStatus === 'idle' || recentStatus === 'loading' || recent.status === 'loading' || recent.status === 'refreshing';
   const recentNotice = recentAnswer && recentAnswer.outcome !== 'ok' && (recentAnswer.outcome !== 'empty' || recentSources.length === 0);
@@ -378,6 +418,8 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
       dispatchRecent({ type: 'reset', identity: recentIdentity });
       setSelectedSourceId(null);
       prefilledSourceId.current = null;
+      setCopied(null);
+      setRevokedSourceIds(new Set());
       setSourceError(null);
       setManualOpen(false);
       setTitle('');
@@ -404,7 +446,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   }, [open, recentStatus, recentSources.length]);
 
   useEffect(() => {
-    if (!open || !selectedSourceId || selectedSource.status !== 'done' || prefilledSourceId.current === selectedSourceId) return;
+    if (!open || !selectedSourceId || revokedSourceIds.has(selectedSourceId) || selectedSource.status !== 'done' || prefilledSourceId.current === selectedSourceId) return;
     if (selectedSource.response?.outcome !== 'ok') return;
     const source = selectedSource.response.data;
     if (!source || source.id !== selectedSourceId || source.origin !== 'standalone' || source.status !== 'open' || !source.sampleSet) {
@@ -412,16 +454,18 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
       return;
     }
     prefilledSourceId.current = selectedSourceId;
+    setCopied(source.sampleSet);
     setOwner(source.sampleSet.sourceOwner);
     setText(source.sampleSet.files.slice().sort((a, b) => a.order - b.order).map(file => file.fileRef + '\t' + file.sha256).join('\n'));
     setSourceError(null);
     setError(null);
     setFieldErrors({});
     setAgain(null);
-  }, [open, selectedSourceId, selectedSource.status, selectedSource.response]);
+  }, [open, selectedSourceId, selectedSource.status, selectedSource.response, revokedSourceIds]);
 
   function chooseRecentSource(id: string) {
     if (id === selectedSourceId && selectedAnswer?.outcome === 'ok') selectedSource.refetch();
+    if (id !== selectedSourceId) discardCopied();
     prefilledSourceId.current = null;
     setSelectedSourceId(id);
     setManualOpen(true);
@@ -430,9 +474,9 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
 
   const edit = (set: (value: string) => void) => (value: string) => { set(value); setAgain(null); setError(null); setFieldErrors({}); };
   const editSource = (set: (value: string) => void) => (value: string) => { if (selectedSourceId) prefilledSourceId.current = selectedSourceId; edit(set)(value); };
-  function settle(r: ActionResult<{ id: string }>) {
-    if (r.outcome === 'ok' && r.data) { setAgain(null); setTitle(''); setOwner(''); setText(''); setError(null); setFieldErrors({}); setSelectedSourceId(null); setManualOpen(false); onOpenChange(false); navigate(linkTo('log-explorer-view', { params: { investigationId: r.data.id } })); return; }
-    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain(() => r.retry!); setError(msg(r.outcome === 'unknown' ? 'createUnknown' : 'createRetryError')); return; }
+  function settle(r: ActionResult<{ id: string }>, source: SampleSet | null) {
+    if (r.outcome === 'ok' && r.data) { setAgain(null); setTitle(''); setOwner(''); setText(''); setCopied(null); setError(null); setFieldErrors({}); setSelectedSourceId(null); setManualOpen(false); onOpenChange(false); navigate(linkTo('log-explorer-view', { params: { investigationId: r.data.id } })); return; }
+    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain({ run: r.retry, source }); setError(msg(r.outcome === 'unknown' ? 'createUnknown' : 'createRetryError')); return; }
     setAgain(null);
     const mapped = sampleFieldErrors(r.fieldErrors, lang);
     setFieldErrors(mapped);
@@ -441,7 +485,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   }
   function submit() {
     setManualOpen(true);
-    if (again) { void again().then(settle).catch(() => undefined); return; }
+    if (again) { void again.run().then(result => settle(result, again.source)).catch(() => undefined); return; }
     const lines = text.trim() ? text.trim().split('\n') : [];
     const files = lines.map((line, i) => { const at = line.lastIndexOf('\t'); return { fileRef: at < 0 ? '' : line.slice(0, at).trim(), sha256: at < 0 ? '' : line.slice(at + 1).trim(), order: i + 1 }; });
     const localErrors: Record<string, MessageRef> = {};
@@ -469,7 +513,8 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     }
     if (Object.keys(localErrors).length) { setFieldErrors(localErrors); setError(null); return; }
     setFieldErrors({});
-    void create.run({ title: title.trim(), origin: 'standalone', sampleSet: { sourceOwner: sourceOwner.trim(), files } }).then(settle).catch(() => undefined);
+    const source = copied && (owner === copied.sourceOwner || withoutCopiedFiles(text, copied.files) !== text) ? copied : null;
+    void create.run({ title: titleValue, origin: 'standalone', sampleSet: { sourceOwner: owner, files } }).then(result => settle(result, source)).catch(() => undefined);
   }
   const fileErrorKeys = Object.keys(fieldErrors).filter(key => key.startsWith('file:'));
   const filesDescribedBy = [fieldErrors.files ? 'explorer-files-error' : '', ...fileErrorKeys.map(key => `explorer-files-line-${key.split(':')[1]}-${key.split(':')[2]}-error`)].filter(Boolean).join(' ') || undefined;

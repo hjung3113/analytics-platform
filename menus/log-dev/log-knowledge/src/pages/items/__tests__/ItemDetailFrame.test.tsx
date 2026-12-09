@@ -52,6 +52,7 @@ let rejectCursor = false;
 let hideOlder = false;
 /** The next older activity page fails once; `holdOlder` delays older pages until released. */
 let failOlder = false;
+let olderRefusal: 'forbidden' | 'too_large' | null = null;
 let holdOlder: Promise<void> | null = null;
 /** Every first activity page (no cursor) times out while set. */
 let failFirst = false;
@@ -126,6 +127,9 @@ const adapter = testAdapter({
       return { ...ok(null), outcome: 'error', message: 'cursor_invalid' } as ApiResponse<never>;
     }
     if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && hideOlder) return ok(null);
+    if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && olderRefusal) {
+      return { ...ok(null), outcome: olderRefusal, recovery: { retryable: true } };
+    }
     if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && failOlder) {
       failOlder = false;
       return { ...ok(null), outcome: 'error', message: 'client_timeout' } as ApiResponse<never>;
@@ -489,6 +493,28 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await waitFor(() => expect(region('activity').textContent).toContain('이 Item의 활동을 찾을 수 없거나 읽을 수 없습니다.'), slow);
     expect(within(region('activity')).queryAllByRole('listitem')).toHaveLength(0);
     expect(within(region('activity')).queryByRole('button', { name: '이전 활동' })).toBeNull();
+  });
+
+  it.each([
+    ['forbidden', '이 Scope에 접근 권한이 없습니다', 0],
+    ['too_large', '조회 범위가 너무 큽니다', PAGE],
+  ] as const)('uses the SDK notice and removes the older activity control on %s', async (outcome, title, remaining) => {
+    const rec = recOf(ITEM)!;
+    for (const n of [1, 2]) rec.activity.push({ kind: 'comment', id: `comment:notice-${n}`, at: tick(), actorId: user.id, body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
+    mount();
+    await loaded();
+    await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);
+    const activity = within(region('activity'));
+    olderRefusal = outcome;
+    try {
+      fireEvent.click(activity.getByRole('button', { name: '이전 활동' }));
+      await activity.findByText(title);
+    } finally {
+      olderRefusal = null;
+    }
+    expect(activity.queryAllByRole('listitem')).toHaveLength(remaining);
+    expect(activity.queryByRole('button', { name: '이전 활동' })).toBeNull();
+    expect(activity.queryByRole('button', { name: '다시 시도' })).toBeNull();
   });
 
   it('shows a failed older page as loading again while its retry runs', async () => {
