@@ -27,8 +27,6 @@ import { LeaseLostError, type QueueService } from './queue-service.js';
 import type { TokenWorkerCaller } from './worker-token.js';
 
 const VF_FOLLOWUP_BODY_LIMIT = 16 * 1024;
-// 20 profiles of 200 code points can take 48,000 bytes when JSON escapes surrogate pairs.
-const VF_FOLLOWUP_CLAIM_BODY_LIMIT = 64 * 1024;
 
 export const VALIDATION_QUEUE_ROUTE_PREFIX = '/api/v1/validation-queue';
 /** The token scope the worker routes need; token-only by design (ADR-0117 decision 9). */
@@ -126,7 +124,7 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
       return reply.code(413).send({ code: 'validation.failed', message: 'VF follow-up body exceeds its transport limit' });
     },
   };
-  app.post('/vf-followups/claim', { ...vfFollowupOptions, bodyLimit: VF_FOLLOWUP_CLAIM_BODY_LIMIT }, async (req, reply) =>
+  app.post('/vf-followups/claim', vfFollowupOptions, async (req, reply) =>
     guard(reply, async () => {
       const claimed = await opts.vfFollowups.claim(callerOf(req), req.body);
       return claimed ?? reply.code(204).send();
