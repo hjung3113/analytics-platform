@@ -1,4 +1,4 @@
-import { is, SQL, sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 
 import type { DrizzleTx } from '../../db/tx.js';
@@ -86,9 +86,7 @@ export async function moveRow(tx: DrizzleTx, move: RowMove): Promise<RowMoveResu
   const names = sql.join([...listed].map(quoted), comma);
   const projection = sql.join([
     ...move.columns.map(([, from]) => sql`moved.${quoted(from.name)}`),
-    ...assignments.map(([column, value]) =>
-      is(value, SQL) ? value : sql`cast(${value} as ${sql.raw(column.getSQLType())})`,
-    ),
+    ...assignments.map(([, value]) => sql`${value}`),
   ], comma);
 
   const source = qualified(move.from);
