@@ -196,7 +196,7 @@ FeedbackOps 합류, 플랫폼 기능 메뉴, VOC·과제·감사 화면.
 - [0181](0181-verification-item-decisions.md) — VF 검토 항목 결정, VF 검토 스냅샷 제출, 검토 묶음 적용·재병합 요청
 - [0182](0182-person-attached-log-evidence-files.md) — 사람 등록 항목에 올린 로그 근거 파일: 첨부로 보관, 읽기는 항목 권한, 열람마다 본문 없는 감사, 올리기는 댓글 권리, 삭제는 관리자·사유·tombstone(0119 개정)
 - [0184](0184-received-logs-stored-as-archive-attachments.md) — Round의 받은 로그: 압축 첨부(`log-archive`)로 보관, «파일, 줄» 참조는 풀어낸 본문 해시, Round를 열 때 파일 집합 고정, 읽기는 Round 가시성·열람마다 감사, 삭제는 관리자·사유·tombstone, 한도(0119·0117 개정)
-- [0185](0185-vf-review-item-classes-recommendation-stable-key.md) — 로그 검증 항목의 네 분류(결함·관행·오탐·미확인 종료), 작업자 추천은 결정과 별도 기록, 설비사 확인 대기, 안정 키와 차수 상태, «저장된 로그 파일, 줄 범위» 근거, 검사별 일치율(0181 개정)
+- [0185](0185-vf-review-item-classes-recommendation-stable-key.md) — 로그 검증 항목의 네 분류(결함·관행·오탐·미확인 종료), 작업자 추천은 결정과 별도 기록, 설비사 확인 대기, 안정 키와 차수 상태, «저장된 로그 파일, 줄 범위» 근거, 검사별 일치율, 판을 바꿔도 이어지는 사람의 결정(0181 개정)
 - [0186](0186-decision-reuse-rules-and-auto-classification.md) — 판단 규칙(«같은 조건이면 앞으로도»)과 자동 분류(관행·오탐, 연속 5회 일치, 표본 확인), 차수 비교 첫 화면, Gate와의 격리
 
 ## EV (설비 시각화)
