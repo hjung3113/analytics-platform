@@ -106,23 +106,29 @@ export function tableDocFromRows(rows: readonly (readonly string[])[]): JSONCont
 interface CellSpan { colspan: number; rowspan: number }
 export interface SpannedCell extends CellSpan { text: string }
 
-const shapeSpan = (value: number): number => Number.isInteger(value) && value >= 1 ? value : 0;
+const shapeSpan = (value: number): number => Number.isSafeInteger(value) && value >= 1 ? value : 0;
 
 /** Takes the same positive integer spans as TableMap. Overlapping spans can only reduce coverage. */
-export function tableShapeFloor(rows: readonly (readonly CellSpan[])[]): { minNodes: number; area: number } {
+export function spannedTableShape<Cell>(rows: readonly (readonly Cell[])[], spanOf: (cell: Cell) => CellSpan) {
   let widest = 0;
   let cells = 0;
   let covered = 0;
   let gridWidth = 0;
   let activeWidth = 0;
+  let spanHeight = rows.length;
+  let valid = true;
   const endingWidths: number[] = [];
   rows.forEach((row, index) => {
     activeWidth -= endingWidths[index] ?? 0;
     let width = 0;
     let startingWidth = 0;
-    for (const cell of row) {
+    for (const raw of row) {
+      const cell = spanOf(raw);
       const colspan = shapeSpan(cell.colspan);
-      const rowspan = Math.min(shapeSpan(cell.rowspan), rows.length - index);
+      const rowSpan = shapeSpan(cell.rowspan);
+      if (colspan === 0 || rowSpan === 0) valid = false;
+      const rowspan = Math.min(rowSpan, rows.length - index);
+      spanHeight = Math.max(spanHeight, index + rowSpan);
       width += colspan;
       covered += colspan * rowspan;
       if (rowspan > 1) {
@@ -137,7 +143,12 @@ export function tableShapeFloor(rows: readonly (readonly CellSpan[])[]): { minNo
     activeWidth += startingWidth;
   });
   const missing = Math.max(0, rows.length * widest - covered);
-  return { minNodes: 1 + rows.length + 2 * (cells + missing), area: rows.length * gridWidth };
+  return { width: gridWidth, height: rows.length, spanHeight, minNodes: 1 + rows.length + 2 * (cells + missing), valid };
+}
+
+export function tableShapeFloor(rows: readonly (readonly CellSpan[])[]): { minNodes: number; area: number } {
+  const { width, height, minNodes } = spannedTableShape(rows, cell => cell);
+  return { minNodes, area: height * width };
 }
 
 const span = (value: number): number => Math.min(1000, Math.max(1, Math.trunc(value) || 1));

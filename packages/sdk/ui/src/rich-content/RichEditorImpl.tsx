@@ -19,7 +19,8 @@ const pasteRecoveryMessages = {
 
 type PasteOffer =
   | (LargePaste & { kind: 'recoverable'; generation: number })
-  | { kind: 'outputTooLarge' };
+  | { kind: 'outputTooLarge' }
+  | { kind: 'overLimit' };
 
 export default function RichEditorImpl({
   surface,
@@ -77,7 +78,7 @@ export default function RichEditorImpl({
       resolveAttachmentUrl: id => callbacks.current.resolveAttachmentUrl?.(id) ?? null,
       resolveMentionLabel: id => callbacks.current.resolveMentionLabel?.(id),
       onFiles: (editor, files, pos) => { void uploadFiles(editor, files, pos); },
-      onLargePaste: paste => setLargePaste({ ...paste, kind: 'recoverable', generation: draftGeneration.current }),
+      onPasteRefused: paste => setLargePaste(paste ? { ...paste, kind: 'recoverable', generation: draftGeneration.current } : { kind: 'overLimit' }),
     }), [surface, placeholder, uploadFiles],
   );
 
@@ -277,7 +278,7 @@ export default function RichEditorImpl({
   return (
     <>
       {toolbarContent}
-      {largePaste && (
+      {largePaste && largePaste.kind !== 'overLimit' && (
         <div role="alert" onKeyDown={event => { if (event.key === 'Escape') setLargePaste(null); }} className="flex flex-wrap items-center gap-2 px-3 py-1 text-sm break-keep">
           {largePaste.kind === 'outputTooLarge' ? <p>{pasteRecoveryMessages.outputTooLarge}</p> : <>
             {/* eslint-disable-next-line ap/no-direct-locale-format -- the notice is a fixed Korean sentence, like every other editor notice in this file */}
@@ -288,7 +289,7 @@ export default function RichEditorImpl({
         </div>
       )}
       {uploadError && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">첨부 파일을 올리지 못했습니다. 다시 시도해 주세요.</p>}
-      {overLimit && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">내용이 너무 깁니다. 줄여야 저장할 수 있습니다.</p>}
+      {(overLimit || largePaste?.kind === 'overLimit') && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">내용이 너무 깁니다. 줄여야 저장할 수 있습니다.</p>}
       {editor && fullChrome && <EditorExtras editor={editor} surface={surface} actionMessages={actionMessages} onMenuChange={setSlashMenu} />}
       {/*
         `minHeight` sizes this wrapper, but the editable element TipTap renders

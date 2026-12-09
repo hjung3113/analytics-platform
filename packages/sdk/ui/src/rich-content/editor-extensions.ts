@@ -46,7 +46,7 @@ const HtmlTableHeader = TableHeader.extend({
 interface EditingOptions extends TableCopyLabels {
   resolveAttachmentUrl: (id: string) => string | null;
   onFiles: (editor: Editor, files: File[], pos?: number) => void;
-  onLargePaste?: (paste: LargePaste) => void;
+  onPasteRefused?: (paste: LargePaste | undefined) => void;
 }
 export function buildExtensionsForSurface(surface: RichEditorSurface, placeholder: string, options: EditingOptions) {
   const capabilities = new Set(getExtensionsForSurface(surface));
@@ -116,7 +116,7 @@ export function buildExtensionsForSurface(surface: RichEditorSurface, placeholde
     ...(has('highlight') ? [PaletteHighlight] : []), ...(has('color') ? [PaletteColor] : []),
     ...(has('taskList') ? [TaskList, TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } })] : []),
     ...(has('table') ? [TableKit.configure({ table: { resizable: true, cellMinWidth: 25 }, tableCell: false, tableHeader: false }), HtmlTableCell, HtmlTableHeader, SpreadsheetClipboard.configure({
-      surface, onLargePaste: options.onLargePaste, resolveMentionLabel: options.resolveMentionLabel, resolveAttachmentName: options.resolveAttachmentName,
+      surface, onPasteRefused: options.onPasteRefused, resolveMentionLabel: options.resolveMentionLabel, resolveAttachmentName: options.resolveAttachmentName,
     })] : []),
     ...(has('details') ? [Details.configure({ persist: true }), DetailsSummary, DetailsContent] : []),
     ...(has('tableOfContents') ? [OutlineNode.extend({

@@ -20,7 +20,7 @@ export function tsvOfSlice(slice: Slice, labels?: TableCopyLabels): string {
 
 export interface SpreadsheetClipboardOptions extends TableCopyLabels {
   surface: RichEditorSurface;
-  onLargePaste?: (paste: LargePaste) => void;
+  onPasteRefused?: (paste: LargePaste | undefined) => void;
 }
 
 export const SpreadsheetClipboard = Extension.create<SpreadsheetClipboardOptions>({
@@ -31,7 +31,6 @@ export const SpreadsheetClipboard = Extension.create<SpreadsheetClipboardOptions
   addOptions() { return { surface: 'comment' }; },
   addProseMirrorPlugins() {
     const { surface } = this.options;
-    const onLargePaste = () => this.options.onLargePaste;
     // The plain-paste escape: Ctrl/Cmd+Shift+V fires a keydown with Shift held, then a paste event. (Shift+Insert is an ordinary paste.)
     let plainPaste = false;
     return [new Plugin({
@@ -45,13 +44,11 @@ export const SpreadsheetClipboard = Extension.create<SpreadsheetClipboardOptions
         handlePaste: (view, event, slice) => {
           const escaped = plainPaste;
           plainPaste = false;
-          if (escaped) return false;
-
-          const plan = planPaste(view.state, slice, event.clipboardData?.getData('text/plain') ?? '', surface);
+          const plan = planPaste(view.state, slice, event.clipboardData?.getData('text/plain') ?? '', surface, { plainPaste: escaped });
           switch (plan.kind) {
             case 'default': return false;
             case 'insert': view.dispatch(plan.tr); return true;
-            case 'refuse': onLargePaste()?.(plan.paste); return true;
+            case 'refuse': this.options.onPasteRefused?.(plan.paste); return true;
           }
         },
         clipboardTextSerializer: slice => tsvOfSlice(slice, this.options),

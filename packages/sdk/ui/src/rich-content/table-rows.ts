@@ -61,8 +61,6 @@ export function* tableRowsForRecovery(rows: readonly ProseNode[], { sourceRowsOn
   yield* textGridRows(placed, boundingRect(placed), ({ cell }) => cellText(cell, {}));
 }
 
-export const isTableContent = (node: ProseNode): boolean => node.type.name === 'table' || node.type.name === 'tableRow';
-
 /** Consecutive bare rows form a table. Keep whole tables separate for the paste shape check. */
 export function tableOnlyGroups(content: Fragment, isEmptyParagraph: (node: ProseNode) => boolean): ProseNode[][] | null {
   const groups: ProseNode[][] = [];
