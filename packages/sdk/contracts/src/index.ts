@@ -29,6 +29,7 @@ export type {
   PreferencesSnapshot,
   SaveNoticeInput,
   UpdateNoticeInput,
+  RestoreNoticeInput,
   UploadedFile,
   UploadFileInput,
   UploadFileProfile,

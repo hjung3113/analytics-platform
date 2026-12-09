@@ -117,6 +117,7 @@ export const createNoticeInputSchema = z.strictObject({ ...noticeDraft, idempote
 export const updateNoticeInputSchema = z.strictObject({ ...noticeDraft, id: z.string().min(1), expectedVersion: z.string().min(1), idempotencyKey });
 export const saveNoticeInputSchema = z.union([createNoticeInputSchema, updateNoticeInputSchema]);
 export const deleteNoticeInputSchema = z.strictObject({ id: z.string().min(1), expectedVersion: z.string().min(1), idempotencyKey });
+export const restoreNoticeInputSchema = deleteNoticeInputSchema;
 
 /** Shared successful answer for all upload profiles. Data-file answers include the hash. */
 export const uploadedFileSchema = z.strictObject({

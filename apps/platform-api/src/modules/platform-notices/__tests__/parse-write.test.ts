@@ -16,7 +16,7 @@ const update = { ...draft, id: ID, expectedVersion: 'v3', idempotencyKey: KEY };
 const del = { id: ID, expectedVersion: 'v3', idempotencyKey: KEY };
 
 const parse = (
-  operation: 'save' | 'delete',
+  operation: 'save' | 'delete' | 'restore',
   body: unknown,
   headers: {
     idempotencyKey?: string | string[] | undefined;
@@ -41,6 +41,23 @@ describe('parseNoticeWrite', () => {
       ok: true,
       input: { kind: 'delete', id: ID, expectedVersion: 'v3' },
     });
+  });
+
+  it('restore parses like delete: kind restore, canonical key, no draft fields', () => {
+    expect(parse('restore', del, { idempotencyKey: KEY, ifMatch: 'v3' })).toEqual({
+      ok: true,
+      input: { kind: 'restore', idempotencyKey: KEY, id: ID, expectedVersion: 'v3' },
+      fingerprintInput: { id: ID, expectedVersion: 'v3' },
+    });
+    expect(parse('restore', { ...del, idempotencyKey: KEY.toUpperCase() }, { idempotencyKey: KEY.toUpperCase(), ifMatch: 'v3' })).toMatchObject({
+      ok: true,
+      input: { kind: 'restore', idempotencyKey: KEY },
+    });
+    expect(paths(parse('restore', { ...del, title: create.title }, { idempotencyKey: KEY, ifMatch: 'v3' }))).toEqual([
+      'title:unknown_key',
+    ]);
+    expect(parse('restore', del, { idempotencyKey: KEY })).toMatchObject({ ok: false, outcome: 'error' });
+    expect(parse('restore', del, { idempotencyKey: OTHER_KEY, ifMatch: 'v3' })).toMatchObject({ ok: false, outcome: 'error' });
   });
 
   it('canonicalizes a validated upper-case key after the raw header/body equality judgment', () => {
