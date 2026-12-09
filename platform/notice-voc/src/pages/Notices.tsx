@@ -1,12 +1,13 @@
 import { useMessages, useI18n, usePlatform, usePlatformQuery } from '@ap/kernel';
 import { NOTICE_VOC_MESSAGES } from '../messages';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, Inbox, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Notice, NoticeListPage } from '@ap/contracts';
 import { PlatformPage, QueryView, StateMessage } from '@ap/components';
 import { Button, cn } from '@ap/ui';
 import { groupNotices, longDate, pickText, seoulWallClock, shortDate } from '../notice-model';
-import { NoticeDeleteDialog, NoticeFormDialog, type WriteDone } from './NoticeDialogs';
+import { FailureMessage, NoticeDeleteDialog, NoticeFormDialog, type WriteDone } from './NoticeDialogs';
+import { noticeDeleteFailure, useNoticeDelete } from './useNoticeDelete';
 
 type Session = ReturnType<typeof usePlatform>['session'];
 /** A dialog remembers the session it was opened under: another session or lost write access closes it. */
@@ -15,13 +16,17 @@ type Dialog = ({ kind: 'form'; notice: Notice | null } | { kind: 'delete'; notic
 /**
  * 공지 (#1290 L): list + reading pane. Reads need `notice:view`; write controls show only with `console:access`
  * (a hint — the server decides). Only the Kernel notice ports are used, so the Home banner refresh the app assembly
- * wraps around `saveNotice`/`deleteNotice` applies. `clock` is the Seoul wall clock (injected by tests).
+ * wraps around the notice writes applies. `clock` is the Seoul wall clock (injected by tests).
  */
 export function NoticesScreen({ clock }: { clock: () => string }) {
   const m = useMessages(NOTICE_VOC_MESSAGES);
   const { lang } = useI18n();
   const { adapter, can, session, pageParam, setPage } = usePlatform();
-  const query = usePlatformQuery<NoticeListPage>(signal => adapter.listNotices(signal), { identity: 'session' });
+  const ko = lang === 'ko';
+  const deletion = useNoticeDelete(ko);
+  const { done: deleteDone } = deletion;
+  const query = usePlatformQuery<NoticeListPage>(signal => adapter.listNotices(signal), { identity: 'session', refreshEpoch: deletion.epoch });
+  const { status, completedAt, refetch } = query;
   const [openDialog, setDialog] = useState<Dialog | null>(null);
   const [expiredOpen, setExpiredOpen] = useState<boolean | null>(null);
   const canWrite = can('console:access');
@@ -31,30 +36,50 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
   useEffect(() => { if (openDialog && !dialog) setDialog(null); }, [openDialog, dialog]);
   const listRef = useRef<HTMLDivElement>(null);
   const regionRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
+  // A newly mounted screen starts at the Provider's latest completion.
+  const seenDelete = useRef(deleteDone?.seq ?? 0);
+  const [focusAfterRead, setFocusAfterRead] = useState<{ completedAt: number | null } | null>(null);
   const afterDelete = useRef<HTMLElement | null>(null);
   const openWith = (next: { kind: 'form'; notice: Notice | null } | { kind: 'delete'; notice: Notice }) => setDialog({ ...next, session });
 
   /** After a delete the focus goes to the next row, else to the list region, which stays mounted in the populated and the empty state. */
-  const focusTargetAfter = (id: string): HTMLElement | null => {
+  const noteDeleted = useCallback((id: string) => {
     const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>('[data-notice-id]') ?? []);
     const index = rows.findIndex(row => row.dataset.noticeId === id);
-    return (index >= 0 ? rows[index + 1] : undefined) ?? regionRef.current;
-  };
+    afterDelete.current = (index >= 0 ? rows[index + 1] : undefined) ?? regionRef.current;
+    setFocusAfterRead({ completedAt });
+  }, [completedAt]);
 
-  const onDone = (done: WriteDone) => {
-    if (done.kind === 'deleted') afterDelete.current = focusTargetAfter(done.id);
-    setDialog(null);
-    if (done.kind === 'cancel') return;
-    query.refetch();
-    if (done.kind === 'saved') setPage({ focus: done.id });
-    else if (done.kind === 'deleted') setPage({ focus: null });
-  };
-  const onDeleteClosed = (event: Event) => {
+  useEffect(() => {
+    if (!deleteDone || deleteDone.seq <= seenDelete.current) return;
+    seenDelete.current = deleteDone.seq;
+    if (deleteDone.id !== focus) return;
+    noteDeleted(deleteDone.id);
+    setPage({ focus: null });
+  }, [deleteDone, focus, noteDeleted, setPage]);
+
+  useEffect(() => {
+    if (!focusAfterRead || status !== 'done' || completedAt === focusAfterRead.completedAt) return;
     const target = afterDelete.current;
     afterDelete.current = null;
-    if (!target) return;
-    event.preventDefault();
-    target.focus();
+    setFocusAfterRead(null);
+    const holder = document.activeElement;
+    if (holder && holder !== document.body && holder.isConnected && !paneRef.current?.contains(holder)) return;
+    (target?.isConnected ? target : regionRef.current)?.focus();
+  }, [focusAfterRead, status, completedAt]);
+
+  const onDone = (done: WriteDone) => {
+    setDialog(null);
+    if (done.kind === 'cancel') return;
+    if (done.kind === 'saved') {
+      deletion.dismiss(done.id);
+      setPage({ focus: done.id });
+    } else if (done.kind === 'deleted' && done.id === focus) {
+      noteDeleted(done.id);
+      setPage({ focus: null });
+    }
+    refetch();
   };
 
   const rejected = (value: string) => <StateMessage tone="warning" icon={<AlertTriangle className="size-4" aria-hidden />}
@@ -67,20 +92,33 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
   const body = (items: readonly Notice[]) => {
     const { active, expired } = groupNotices(items, clock());
     const selected = focus !== null ? items.find(n => n.id === focus) ?? null : null;
+    const attempt = selected ? deletion.of(selected) : undefined;
+    const failure = noticeDeleteFailure(attempt);
+    const sending = attempt?.phase === 'sending';
     const open = expiredOpen ?? (selected !== null && expired.includes(selected));
-    const row = (notice: Notice, ended: boolean) => <li key={notice.id}>
-      <button type="button" data-notice-id={notice.id} aria-current={notice.id === focus ? 'true' : undefined} onClick={() => setPage({ focus: notice.id })}
-        className={cn('flex w-full flex-col gap-0.5 border-b border-border-subtle px-3 py-2 text-left hover:bg-surface-row-hover', notice.id === focus && 'bg-surface-row-selected', ended && 'text-text-muted')}>
-        <span className="flex items-center justify-between gap-2 text-xs text-text-muted"><span>{siteLabel(notice)}</span><span>{shortDate(notice.until)}</span></span>
-        <span className="text-sm">{pickText(notice.title, lang)}</span>
-      </button>
-    </li>;
+    const row = (notice: Notice, ended: boolean) => {
+      const rowFailure = notice.id === focus ? null : noticeDeleteFailure(deletion.of(notice));
+      return <li key={notice.id}>
+        <button type="button" data-notice-id={notice.id} aria-current={notice.id === focus ? 'true' : undefined} onClick={() => setPage({ focus: notice.id })}
+          className={cn('flex w-full flex-col gap-0.5 border-b border-border-subtle px-3 py-2 text-left hover:bg-surface-row-hover', notice.id === focus && 'bg-surface-row-selected', ended && 'text-text-muted')}>
+          <span className="flex items-center justify-between gap-2 text-xs text-text-muted"><span>{siteLabel(notice)}</span><span>{shortDate(notice.until)}</span></span>
+          <span className="flex items-center gap-2 text-sm">
+            {pickText(notice.title, lang)}
+            {rowFailure && <AlertTriangle className="size-3.5 shrink-0 text-text-muted" role="img"
+              aria-label={m(rowFailure.kind === 'retry' ? 'noticesDeleteUnconfirmed' : 'noticesDeleteFailed')} />}
+          </span>
+        </button>
+      </li>;
+    };
     let pane;
     if (focus !== null && !selected) {
       // 06 §6.4: an unknown value is rejected and kept in the address; only the user clears it.
       pane = rejected(focus);
     } else if (selected) {
-      pane = <article aria-label={pickText(selected.title, lang)} className="grid gap-3 p-4">
+      pane = <article ref={paneRef} aria-label={pickText(selected.title, lang)} className="grid gap-3 p-4">
+        {failure && <FailureMessage failure={failure} ko={ko} retryPending={sending}
+          onReload={() => { deletion.dismiss(selected.id); refetch(); }}
+          onRetry={() => deletion.remove(selected)} />}
         <div className="flex items-start justify-between gap-3">
           <div className="grid gap-1">
             <p className="text-xs text-text-muted">{m('noticesTargetSite')}: {siteLabel(selected)} · {m('noticesEnds')} {longDate(selected.until)}</p>
@@ -88,7 +126,10 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
           </div>
           {canWrite && <div className="flex shrink-0 gap-2">
             <Button size="sm" variant="secondary" onClick={() => openWith({ kind: 'form', notice: selected })}><Pencil className="size-3.5" aria-hidden />{m('noticesEdit')}</Button>
-            <Button size="sm" variant="secondary" onClick={() => openWith({ kind: 'delete', notice: selected })}><Trash2 className="size-3.5" aria-hidden />{m('noticesDelete')}</Button>
+            <Button size="sm" variant="secondary" loading={sending}
+              onClick={() => deletion.canRestore ? deletion.remove(selected) : openWith({ kind: 'delete', notice: selected })}>
+              <Trash2 className="size-3.5" aria-hidden />{m('noticesDelete')}
+            </Button>
           </div>}
         </div>
         <p className="whitespace-pre-wrap text-sm">{pickText(selected.content, lang)}</p>
@@ -127,7 +168,7 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
         </QueryView>}
     </div>
     {dialog?.kind === 'form' && <NoticeFormDialog key={dialog.notice?.id ?? 'new'} notice={dialog.notice} ko={lang === 'ko'} scopes={session.scopes} onDone={onDone} />}
-    {dialog?.kind === 'delete' && <NoticeDeleteDialog notice={dialog.notice} ko={lang === 'ko'} onDone={onDone} onCloseAutoFocus={onDeleteClosed} />}
+    {dialog?.kind === 'delete' && <NoticeDeleteDialog notice={dialog.notice} ko={ko} onDone={onDone} />}
   </PlatformPage>;
 }
 
