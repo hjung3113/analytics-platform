@@ -274,7 +274,7 @@ Module이 수행하는 동작 한 종류(예: Chuck·Dechuck·Pump·Vent·Transf
 _Avoid_: 동작(단독) — CLAS의 `설비 동작시간` 메뉴와 섞인다.
 
 **LL · TM · CH** (Module 이름 약어):
-설비 안 Module 이름의 약어. LL은 Load Lock(대기압 ↔ 진공 전환실), TM은 Transfer Module(이송 로봇실), CH는 Chamber(공정실)이고 뒤 숫자는 같은 종류 Module의 순번이다(LL1·LL2, CH1–CH3). CLAS 모듈별 동작 흐름의 행 이름이다(#3764 소유자 확인).
+CLAS 합성 동작 흐름에 쓰는 Module 행 이름의 약어. LL은 Load Lock(대기압 ↔ 진공 전환실), TM은 Transfer Module(이송 로봇실), CH는 Chamber(공정실)이고 뒤 숫자는 같은 종류 Module의 순번이다(LL1·LL2, CH1–CH3). 실데이터의 Module 이름이 다르면 이 항목을 그에 맞춘다(#3764 소유자 확인).
 
 **HTM**:
 Motion 동작 1회 소요시간의 상·하한 기준. 기준은 Motion에만 두며 키는 Maker + Model + PPID + Recipe + Module + Motion이다. 판정은 서버가 정상/상한 초과/하한 미달/판정 불가로 제공한다(판정 `HtmStatus`: normal·over·under·unjudgeable). 화면 문구는 `HTM` 그대로 쓴다.
