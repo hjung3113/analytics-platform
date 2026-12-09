@@ -2,6 +2,10 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@ap/kernel';
 import { Button, FormField, Input, cn } from '@ap/ui';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
+import {
+  applyOutcome, hasRetryableRows, isConfirmation, planRun, settledAttempts, waitingRows,
+  type AttemptRecords, type RowOutcome, type RunMode,
+} from './batchAttempts';
 
 const messages = {
   selected: { ko: '{count}개 선택', en: '{count} selected' },
@@ -18,7 +22,7 @@ const messages = {
   unexpected: { ko: '처리 결과를 확인하지 못했습니다.', en: 'Could not confirm the result.' },
 };
 
-type BatchActionRetry = { kind: 'active' | 'confirm'; run(signal: AbortSignal): Promise<BatchActionResult> };
+export type BatchActionRetry = { kind: 'active' | 'confirm'; run(signal: AbortSignal): Promise<BatchActionResult> };
 
 export type BatchActionResult = { ok: true } | {
   ok: false;
@@ -62,17 +66,17 @@ export type BatchActionBarProps<Row> = {
   className?: string;
 };
 
-type WaitingRow = { id: string; label: string };
-type Failure = WaitingRow & { reason: string; retry?: BatchActionRetry };
 type LeaveNotice = (succeeded: number, failures: readonly { label: string; reason: string }[]) => void;
+type Batch = { actionId: string; records: AttemptRecords };
+type RunPhase =
+  | { kind: 'idle' | 'running'; batch?: Batch }
+  | { kind: 'waiting'; seconds: number; batch: Batch };
 type ActiveRun = {
   controller: AbortController;
   unlock(): void;
   onLeaveDuringWait: LeaveNotice | undefined;
-  wait?: { report: Report; succeeded: number };
-};
-type RunPhase = { kind: 'idle' } | { kind: 'running' } | {
-  kind: 'waiting'; seconds: number; rows: (WaitingRow & { confirmation: boolean })[];
+  succeededBefore: number;
+  wait?: Batch;
 };
 
 const MAX_TIMER_SECONDS = 2_147_483;
@@ -89,14 +93,17 @@ function waitForRetry(seconds: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-type Report = {
-  actionId: string;
-  reason: string | undefined;
-  succeeded: number;
-  failures: Failure[];
-};
-
-const hasSettledResults = (report: Report) => report.succeeded > 0 || report.failures.length > 0;
+function summarize(records: AttemptRecords) {
+  let succeeded = 0;
+  const failures = [];
+  for (const attempt of settledAttempts(records)) {
+    if (attempt.state === 'settled-ok') succeeded++;
+    if (attempt.state === 'settled-failed' || attempt.state === 'sent-unknown') {
+      failures.push({ rowId: attempt.rowId, label: attempt.label, reason: attempt.message });
+    }
+  }
+  return { succeeded, failures };
+}
 
 export function BatchActionBar<Row>({
   rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, onClear, className,
@@ -106,7 +113,6 @@ export function BatchActionBar<Row>({
   const reasonInput = useRef<HTMLInputElement>(null);
   const activeRun = useRef<ActiveRun | null>(null);
   const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
-  const [report, setReport] = useState<Report | null>(null);
   const [phase, setPhase] = useState<RunPhase>({ kind: 'idle' });
   const pending = phase.kind !== 'idle';
   if (!pending && selectedIds.length === 0 && draft !== null) setDraft(null);
@@ -114,18 +120,17 @@ export function BatchActionBar<Row>({
   const reason = draft?.actionId === action?.id ? draft?.reason ?? '' : '';
   const reasonError = action?.reason === 'required' && draft?.actionId === action.id && draft.showReasonError && !reason.trim();
   const byId = new Map(rows.map(row => [getRowId(row), row]));
-  const retryAction = actions.find(item => item.id === report?.actionId);
-  const selection = new Set(selectedIds);
-  const retryRows = report?.failures.filter(failure =>
-    selection.has(failure.id) && (byId.has(failure.id) || failure.retry?.kind === 'confirm'),
-  ) ?? [];
+  const selection = new Map(selectedIds.map(id => {
+    const row = byId.get(id);
+    return [id, row === undefined ? undefined : getRowLabel(row)] as const;
+  }));
+  const retryAction = actions.find(item => item.id === phase.batch?.actionId);
   const current = { byId, selection, actions };
   const latest = useRef(current);
   useLayoutEffect(() => { latest.current = current; });
   useLayoutEffect(() => {
     if (pending || !onRowsUnavailable) return;
-    const confirmations = new Set(report?.failures.filter(row => row.retry?.kind === 'confirm').map(row => row.id));
-    const missing = selectedIds.filter(id => !byId.has(id) && !confirmations.has(id));
+    const missing = selectedIds.filter(id => !byId.has(id) && !isConfirmation(phase.batch?.records.get(id)));
     if (missing.length > 0) onRowsUnavailable(missing);
   });
   useLayoutEffect(() => () => {
@@ -134,10 +139,9 @@ export function BatchActionBar<Row>({
     active.controller.abort();
     activeRun.current = null;
     active.unlock();
-    const settled = active.wait?.report;
-    if (settled && hasSettledResults(settled)) {
-      active.onLeaveDuringWait?.(settled.succeeded, settled.failures);
-    }
+    if (!active.wait || !active.onLeaveDuringWait) return;
+    const { succeeded, failures } = summarize(active.wait.records);
+    if (succeeded > 0 || failures.length > 0) active.onLeaveDuringWait(succeeded, failures);
   }, []);
   useLayoutEffect(() => { if (reasonError) reasonInput.current?.focus(); }, [reasonError, action?.id]);
 
@@ -149,119 +153,85 @@ export function BatchActionBar<Row>({
       return;
     }
     if (target.reason === 'optional' && !current) setDraft({ actionId: target.id, reason: '' });
-    else void execute(target, selectedIds, reason);
+    else void execute(target, 'new', reason);
   }
 
-  async function execute(
-    target: BatchAction<Row>, candidates: readonly string[], enteredReason: string | undefined, previous?: Report,
-  ) {
-    if (activeRun.current || candidates.length === 0) return;
+  async function execute(target: BatchAction<Row>, mode: RunMode, enteredReason?: string) {
+    if (activeRun.current || selection.size === 0) return;
     const sharedReason = target.reason === 'forbidden' ? undefined : enteredReason?.trim() || undefined;
-    if (target.reason === 'required' && !sharedReason) return;
+    if (mode === 'new' && target.reason === 'required' && !sharedReason) return;
+    const prior = phase.batch?.actionId === target.id ? phase.batch.records : new Map();
+    const records = planRun(selection, prior, sharedReason, mode);
     const controller = new AbortController();
     const unlock = () => onRunChange?.(null);
-    const run: ActiveRun = { controller, unlock, onLeaveDuringWait };
+    const succeededBefore = mode === 'retry' ? summarize(prior).succeeded : 0;
+    const run: ActiveRun = { controller, unlock, onLeaveDuringWait, succeededBefore };
     activeRun.current = run;
     onRunChange?.(controller.signal);
     setPhase({ kind: 'running' });
-    setReport(null);
-    let succeeded = 0;
-    const unavailable: string[] = [];
-    const priorReport = report?.actionId === target.id ? report : null;
-    const priorFailures = new Map((previous?.failures ?? priorReport?.failures.filter(row => row.retry?.kind === 'confirm'))
-      ?.map(failure => [failure.id, failure]));
-    const reusePriorRetries = previous !== undefined || priorReport?.reason === sharedReason;
-    const snapshot = [...new Set(candidates)].flatMap(id => {
-      if (!selection.has(id)) return [];
-      const prior = priorFailures.get(id);
-      // A confirmation already absent from the list belongs to the explicit failed-row retry.
-      if (!previous && !byId.has(id) && prior?.retry?.kind === 'confirm') return [];
-      return [{ id, prior, retry: reusePriorRetries ? prior?.retry : undefined }];
-    });
-    const resultSoFar = (): Report => ({
-      actionId: target.id, reason: sharedReason, succeeded: (previous?.succeeded ?? 0) + succeeded,
-      failures: [...priorFailures.values()],
-    });
-    for (const [index, candidate] of snapshot.entries()) {
-      const { id, prior } = candidate;
-      let retry = candidate.retry;
+    for (const [id, planned] of records) {
+      if (planned.state !== 'waiting') continue;
+      let attempt = planned;
       while (!controller.signal.aborted) {
         const live = latest.current;
         const liveAction = live.actions.find(item => item.id === target.id);
         if (!liveAction || !live.selection.has(id)) break;
         const row = live.byId.get(id);
-        const displayedLabel = row === undefined ? undefined : getRowLabel(row);
-        const label = retry?.kind === 'confirm' ? prior?.label ?? displayedLabel : displayedLabel;
-        let result: BatchActionResult;
+        const label = isConfirmation(attempt) ? attempt.label : live.selection.get(id) ?? attempt.label;
+        let result: RowOutcome;
         try {
-          if (retry?.kind === 'confirm') {
-            result = await retry.run(controller.signal);
+          if (attempt.retry?.kind === 'confirm') {
+            result = await attempt.retry.run(controller.signal);
           } else {
-            const blocked = row === undefined ? { kind: 'unavailable' } : liveAction.canRun(row);
+            const blocked = row === undefined ? null : liveAction.canRun(row);
             if (row === undefined || (blocked !== null && typeof blocked !== 'string')) {
-              priorFailures.delete(id);
-              unavailable.push(id);
-              break;
+              result = { ok: false, unavailable: true };
+            } else if (typeof blocked === 'string') {
+              result = { ok: false, reason: blocked };
+            } else {
+              result = await (attempt.retry ? attempt.retry.run(controller.signal) : liveAction.run(row, attempt.reason));
             }
-            if (typeof blocked === 'string') {
-              if (label !== undefined) priorFailures.set(id, { id, label, reason: blocked });
-              break;
-            }
-            result = await (retry ? retry.run(controller.signal) : liveAction.run(row, sharedReason));
           }
         } catch {
           result = { ok: false, reason: t('unexpected') };
         }
         if (controller.signal.aborted) return;
-        if (result.ok) {
-          priorFailures.delete(id);
-          succeeded++;
-          onRowsSucceeded([id]);
+        const outcome = applyOutcome({ ...attempt, label }, result);
+        records.set(id, outcome.attempt);
+        if (!('seconds' in outcome)) {
+          if (outcome.attempt.state === 'settled-ok') onRowsSucceeded([id]);
           break;
         }
-        if (result.unavailable) {
-          priorFailures.delete(id);
-          unavailable.push(id);
-          break;
+        attempt = outcome.attempt;
+        const { seconds } = outcome;
+        const batch: Batch = { actionId: target.id, records: new Map(records) };
+        run.wait = batch;
+        setPhase({ kind: 'waiting', seconds, batch });
+        const retryAt = Date.now() + seconds * 1000;
+        while (!controller.signal.aborted && Date.now() < retryAt) {
+          await waitForRetry(Math.min(MAX_TIMER_SECONDS, (retryAt - Date.now()) / 1000), controller.signal);
         }
-        if (result.retryAfterSeconds !== undefined && Number.isFinite(result.retryAfterSeconds)) {
-          const seconds = Math.max(1, Math.ceil(result.retryAfterSeconds));
-          retry = result.retry ?? retry;
-          const waiting = snapshot.slice(index).flatMap(({ id: waitingId, prior: failure, retry: plannedRetry }) => {
-            const waitingRow = latest.current.byId.get(waitingId);
-            const confirmation = (waitingId === id ? retry : plannedRetry)?.kind === 'confirm';
-            const waitingLabel = waitingRow === undefined ? failure?.label : getRowLabel(waitingRow);
-            const name = waitingId === id ? label : waitingLabel;
-            return name === undefined ? [] : [{ id: waitingId, label: name, confirmation }];
-          });
-          const partial = resultSoFar();
-          run.wait = { report: partial, succeeded };
-          if (hasSettledResults(partial)) setReport(partial);
-          setPhase({ kind: 'waiting', seconds, rows: waiting });
-          const retryAt = Date.now() + seconds * 1000;
-          while (!controller.signal.aborted && Date.now() < retryAt) {
-            await waitForRetry(Math.min(MAX_TIMER_SECONDS, (retryAt - Date.now()) / 1000), controller.signal);
-          }
-          if (controller.signal.aborted) return;
-          delete run.wait;
-          setPhase({ kind: 'running' });
-          continue;
-        }
-        if (label !== undefined) {
-          priorFailures.set(id, { id, label, reason: result.reason, ...(result.retry ? { retry: result.retry } : {}) });
-        }
-        break;
+        if (controller.signal.aborted) return;
+        delete run.wait;
+        setPhase({ kind: 'running', batch });
       }
+      // The selection or action can change before a queued request is sent.
+      if (records.get(id)?.state !== 'waiting') continue;
+      if (attempt.previous) records.set(id, attempt.previous);
+      else records.delete(id);
     }
     if (controller.signal.aborted) return;
-    const completed = resultSoFar();
-    setReport(completed);
     activeRun.current = null;
     unlock();
-    setPhase({ kind: 'idle' });
+    setPhase({ kind: 'idle', batch: { actionId: target.id, records } });
+    const unavailable = Array.from(records.values())
+      .filter(attempt => attempt.state === 'dropped-before-send')
+      .map(attempt => attempt.rowId);
     if (unavailable.length > 0) onRowsUnavailable?.(unavailable);
-    if (succeeded > 0) onSuccess?.(succeeded);
-    if (!previous && completed.failures.length === 0) setDraft(null);
+    const completed = summarize(records);
+    const newlySucceeded = completed.succeeded - succeededBefore;
+    if (newlySucceeded > 0) onSuccess?.(newlySucceeded);
+    if (mode === 'new' && completed.failures.length === 0) setDraft(null);
   }
 
   function clear() {
@@ -271,19 +241,26 @@ export function BatchActionBar<Row>({
     active?.controller.abort();
     activeRun.current = null;
     active?.unlock();
-    setPhase({ kind: 'idle' });
     setDraft(null);
-    if (wait) {
-      if (wait.succeeded > 0) onSuccess?.(wait.succeeded);
-    } else setReport(null);
+    let batch: Batch | undefined;
+    if (active && wait) {
+      const { succeeded, failures } = summarize(wait.records);
+      const newlySucceeded = succeeded - active.succeededBefore;
+      if (newlySucceeded > 0) onSuccess?.(newlySucceeded);
+      if (succeeded > 0 || failures.length > 0) {
+        const settled = settledAttempts(wait.records);
+        batch = { actionId: wait.actionId, records: new Map(settled.map(attempt => [attempt.rowId, attempt])) };
+      }
+    }
+    setPhase({ kind: 'idle', batch });
     onClear?.();
   }
 
   const hasSelection = selection.size > 0;
-  const displayedSelectionCount = [...selection].filter(id => byId.has(id)).length;
-  const waitingRows = phase.kind === 'waiting'
-    ? phase.rows.filter(row => selection.has(row.id) && (byId.has(row.id) || row.confirmation))
-    : [];
+  const displayedSelectionCount = [...selection.values()].filter(label => label !== undefined).length;
+  const waiting = phase.kind === 'waiting' ? waitingRows(phase.batch.records, selection) : [];
+  const results = phase.batch && summarize(phase.batch.records);
+  const report = results && (phase.kind === 'idle' || results.succeeded > 0 || results.failures.length > 0) ? results : null;
   return <div className={cn((hasSelection || report) && 'space-y-2 border border-border-subtle bg-surface-card p-3', className)}>
     {hasSelection && <div className="flex flex-wrap items-end gap-2" aria-busy={pending}>
       <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>
@@ -305,20 +282,20 @@ export function BatchActionBar<Row>({
       {phase.kind === 'running' && t('running')}
       {phase.kind === 'waiting' && <>
         <span className="block">{t('resume', { seconds: phase.seconds })}</span>
-        <span className="block">{t('remaining', { count: waitingRows.length })}</span>
+        <span className="block">{t('remaining', { count: waiting.length })}</span>
       </>}
       {report && <span className="block">{t('results', { succeeded: report.succeeded, failed: report.failures.length })}</span>}
     </p>
     {phase.kind === 'waiting' && <ul className="space-y-1 text-sm text-text-secondary">
-      {waitingRows.map(row => <li key={row.id}>{row.label} · {t('waiting')}</li>)}
+      {waiting.map(row => <li key={row.rowId}>{row.label} · {t('waiting')}</li>)}
     </ul>}
-    {report && report.failures.length > 0 && <>
+    {report && phase.batch && report.failures.length > 0 && <>
       <ul className="space-y-1 text-sm text-accent-danger">
-        {report.failures.map(failure => <li key={failure.id}><strong>{failure.label}</strong> · {failure.reason}</li>)}
+        {report.failures.map(failure => <li key={failure.rowId}><strong>{failure.label}</strong> · {failure.reason}</li>)}
       </ul>
-      <Button type="button" variant="secondary" size="toolbar" disabled={pending || !retryAction || retryRows.length === 0}
+      <Button type="button" variant="secondary" size="toolbar" disabled={pending || !retryAction || !hasRetryableRows(phase.batch.records, selection)}
         onClick={() => {
-          if (retryAction) void execute(retryAction, retryRows.map(row => row.id), report.reason, report);
+          if (retryAction) void execute(retryAction, 'retry');
         }}>{t('retry')}</Button>
     </>}
   </div>;

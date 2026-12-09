@@ -378,6 +378,34 @@ it.each([
   }
 });
 
+it('confirms a listed grant with its original request after editing the batch reason', async () => {
+  const [lost, fresh] = grants;
+  let originalKey: string | null | undefined;
+  const { start, boxes, writes, list } = await mountBatch(grants, (id, key) => {
+    if (id === lost!.id && originalKey === undefined) {
+      originalKey = key;
+      throw new TypeError('connection closed after commit');
+    }
+    if (id === lost!.id && key !== originalKey) return Response.json({}, { status: 409 });
+    return revokeSuccess(id);
+  });
+
+  start(0);
+  await list.findByText('0개 완료 · 1개 실패');
+  expect(originalKey).toEqual(expect.any(String));
+  fireEvent.click(boxes[1]!);
+  fireEvent.change(list.getByRole('textbox', { name: /사유/ }), { target: { value: '새 접근 검토' } });
+  fireEvent.click(list.getByRole('button', { name: '2개 권한 회수' }));
+
+  await waitFor(() => expect(writes).toHaveLength(3));
+  expect(writes.slice(1)).toEqual([
+    { id: lost!.id, key: originalKey, reason: '접근 검토' },
+    { id: fresh!.id, key: expect.any(String), reason: '새 접근 검토' },
+  ]);
+  expect(writes[2]?.key).not.toBe(originalKey);
+  expect(await list.findByText('2개 완료 · 0개 실패')).toBeTruthy();
+});
+
 it('drops a grant removed while its revoke is paused before HTTP, without offering confirmation', async () => {
   const { start, writes, list, remaining } = await mountBatch(grants, revokeSuccess);
   const dropped = grants[0]!;
