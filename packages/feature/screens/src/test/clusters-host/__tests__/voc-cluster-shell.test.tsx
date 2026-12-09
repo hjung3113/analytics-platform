@@ -793,6 +793,8 @@ describe('VOC cluster route shells', () => {
       const badge = screen.getByTestId(`finding-status-badge-${status}`);
       expect(badge).toHaveTextContent(FINDING_STATUS_LABELS[status]);
       expect(badge).not.toHaveTextContent(status);
+      // rq17 Q66: the same lifecycle badge (tone dot) as the cluster status above it.
+      expect(badge.querySelector(':scope > [data-token] > [aria-hidden="true"]')).not.toBeNull();
     },
   );
 
