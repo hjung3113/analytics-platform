@@ -23,9 +23,10 @@ import { vfText } from './VfReview.messages';
 import type { VfOverview, VfReview } from './VfReview.types';
 import { useHostText } from '../../lib/host/host-text';
 
+/** Declared widths: the opinion column holds its grade, mark and «설비사 질의» chips in one row, and the Korean total fits the table beside an open detail drawer. */
 const RULE_COL_SIZE = {
-  ko: { rule: 300, result: 100, observed: 210, opinion: 100 },
-  en: { rule: 220, result: 136, observed: 158, opinion: 116 },
+  ko: { rule: 240, result: 100, observed: 136, opinion: 196 },
+  en: { rule: 200, result: 136, observed: 140, opinion: 220 },
 } as const;
 const DEFECT_COL_SIZE = { ko: { no: 72, state: 96, assignee: 110, comments: 90, occurrences: 120 }, en: { no: 72, state: 128, assignee: 120, comments: 108, occurrences: 248 } } as const;
 /** Wire values become display text only through these checks: an unknown state or a malformed number reads as such. */
