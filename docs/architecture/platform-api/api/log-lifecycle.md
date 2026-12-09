@@ -658,7 +658,7 @@ All routes are `POST`, set `tokenCallable: true`, and use the `/api/v1/validatio
 | Route | Body | Answers | Implementation |
 | --- | --- | --- | --- |
 | `/requests/:id/attempts/:attemptNo/vf-review-snapshots` | `{ schemaVersion: 1, verdictRevision, snapshotDigest, items, remerge? }`. For a remerge, `remerge: { followupId, attemptNo, baseVerdictRevision }` is required | 200 `{ requestId, attemptNo, verdictRevision, payloadDigest, itemCount, followupId }`. The first snapshot has `followupId: null` | #3422 handles the first snapshot and returns 409 `conflict.stale_write` for a body with `remerge`. #3424 adds the remerge branch, which needs the follow-up table and lease |
-| `/vf-followups/claim` | `{}` | 200 `{ request, attemptNo, leaseExpiresAt }` or 204. The request carries `{ id, kind, requestId, roundId, runId, verdictRevision, decisionSetDigest?, decisions? }`. Decision fields are present only for `apply` | #3424 |
+| `/vf-followups/claim` | `{ decisionProvenance?: true }`. The body is read non-strictly; only the boolean `true` declares the capability, and anything else or an absent field is the same as not declaring it (no 422) | 200 `{ request, attemptNo, leaseExpiresAt }` or 204. The request carries `{ id, kind, requestId, roundId, runId, verdictRevision, decisionSetDigest?, decisions? }`. Decision fields are present only for `apply`; their shape depends on the declaration ([Apply claim, `decisions[]`](#decision-rules-and-auto-classification-3933)) | #3424; the declaration is #3933 node kW |
 | `/vf-followups/:id/heartbeat` | `{ attemptNo }` | 200 `{ leaseExpiresAt }` or 409 `queue.lease_lost` | #3424 |
 | `/vf-followups/:id/result` | `{ attemptNo, outcome: 'succeeded', decisionSetDigest, exportDigest, reportRef }` for `apply`, `{ attemptNo, outcome: 'unchanged', verdictRevision }` for `remerge`, or `{ attemptNo, outcome: 'failed', failureCode }` for either kind | 200 `{ followupId, attemptNo, state, resultDigest }`. Submit a changed remerge through the snapshot route | #3424 |
 
@@ -670,7 +670,7 @@ The publication key is `(workspaceId, requestId, verdictRevision)`. After verify
 
 A new remerge snapshot must name a `remerge` follow-up and pass the **same result admission rule** as `/result` below. Its `baseVerdictRevision` must match both the request's pinned base and the current revision (409 `conflict.stale_write` on a mismatch). Append the snapshot and transition the follow-up to `succeeded` in one transaction. A late remerge can transition from `queued` or `expired` to `succeeded` and is audited with `late: true`. Snapshot admission can complete work from the original successful attempt or an eligible follow-up attempt after the Round closes.
 
-**Follow-up delivery.** Use the [existing queue lease rules](#worker-rest-token-only-v0) and the [follow-up state table](../../../design/features/log-lifecycle/README.md#상태-전이). A claim first processes accessible expired leases in the Workspace. It then claims one accessible `queued` row for an `open` Round in ascending creation time and ID order, skipping locked rows. A queued request in a closed Round is ineligible for new delivery and does not expire by itself. It keeps the open slot until a person cancels it, subject to the recovery and late-result rules for previously delivered attempts. If nothing is claimable, return 204. There is no execution window for follow-up claims. Leases use the Workspace's existing `leaseSeconds`. Each new delivery increments `attemptNo`. An expired lease at the delivery cap moves the request to `expired`. The latest lease-expired attempt requeued as `queued` can recover its lease by heartbeat before a new delivery, keeping its `attemptNo`. Heartbeats from a previously delivered attempt follow these lease rules after Round closure as well. This endpoint uses the existing queue's 409 `queue.lease_lost` for both cancellation and lease loss, including exhaustion. In either case the host stops dispatch for that attempt and runs the same local cleanup.
+**Follow-up delivery.** Use the [existing queue lease rules](#worker-rest-token-only-v0) and the [follow-up state table](../../../design/features/log-lifecycle/README.md#상태-전이). A claim first processes accessible expired leases in the Workspace. It then claims one accessible `queued` row for an `open` Round in ascending creation time and ID order, skipping locked rows. A queued request in a closed Round is ineligible for new delivery and does not expire by itself. It keeps the open slot until a person cancels it, subject to the recovery and late-result rules for previously delivered attempts. An `apply` whose frozen decision set holds a row of source `rule` or `auto` is claimable only by a claim that declared `decisionProvenance: true`; for any other claim that row is skipped without blocking the rows behind it, consumes no attempt and stays `queued` ([Worker capability](#decision-rules-and-auto-classification-3933)). If nothing is claimable, return 204. There is no execution window for follow-up claims. Leases use the Workspace's existing `leaseSeconds`. Each new delivery increments `attemptNo`. An expired lease at the delivery cap moves the request to `expired`. The latest lease-expired attempt requeued as `queued` can recover its lease by heartbeat before a new delivery, keeping its `attemptNo`. Heartbeats from a previously delivered attempt follow these lease rules after Round closure as well. This endpoint uses the existing queue's 409 `queue.lease_lost` for both cancellation and lease loss, including exhaustion. In either case the host stops dispatch for that attempt and runs the same local cleanup.
 
 **Result admission.** For both `/result` and a remerge snapshot, require the Actor that owns the named attempt. Accept the current `claimed` attempt, or accept the latest lease-expired attempt in `queued` or `expired` if it has not been taken over. The latter is a late result. Cancellation, another worker or attempt, and other ineligible states return 409 `queue.lease_lost` for an unseen result. If a late snapshot from remerge #1 is accepted first and advances the current revision, remerge #2 cannot publish a snapshot against the old base. Its snapshot gets 409 `conflict.stale_write` and #2 finishes with `/result { attemptNo, outcome: 'failed', failureCode }`.
 
@@ -705,7 +705,7 @@ Use `POST /api/v1/menu-action` with `menuId: 'log-model-round'`, `requiresScope:
 | `logLifecycle.vfFollowupCreate` | `{ requestId, kind, verdictRevision, decisionSetDigest? }`. The digest is required for `apply` and prohibited for `remerge` | `{ followupId, requestId, kind, state: 'queued', verdictRevision, decisionSetDigest }`, with a null digest for `remerge` |
 | `logLifecycle.vfFollowupCancel` | `{ followupId, reason }` | `{ followupId, state: 'cancelled' }` |
 
-`expectedVersion` is an integer in `input` (0 before the first decision). `choice` is `confirm|reject|close_unverified`. Trim the required one-line plain-text reason (1–1,000 characters) and reject line breaks, control characters and secret patterns. Use the worker input limits for identifiers and digests. Unknown keys get `unexpected_field`. For a new decision or follow-up creation, check that the Round is open before judging current item or projection state. A closed Round gets HTTP 200 `invalid` (`requestId / round_closed`). Authorized replay and cancellation of an open follow-up remain available.
+`expectedVersion` is an integer in `input` (0 before the first decision). `choice` is `confirm|reject|close_unverified`. Trim the one-line plain-text reason (1–1,000 characters; required in the form above, see the final form below for when it is optional) and reject line breaks, control characters and secret patterns (the pattern set is the one [shared with VF](#vf-review-item-model-3933)). Use the worker input limits for identifiers and digests. Unknown keys get `unexpected_field`. For a new decision or follow-up creation, check that the Round is open before judging current item or projection state. A closed Round gets HTTP 200 `invalid` (`requestId / round_closed`). Authorized replay and cancellation of an open follow-up remain available.
 
 **Decision replay and precedence.** Run the existing [write port judgment order](../../../integration/real-server-checklist.md#menuaction-판정-순서). After request shape, permission and target access checks, the port takes its `(actor, key)` lock and rechecks authorization before looking up its 24-hour receipt. A same-Actor, same-input hit returns the saved answer with `replayed: true` and this call's `correlationId`. The receipt is a copy of the original answer written in the same transaction as the decision. The port compares the input hash before the handler normalizes it, so even a whitespace change to the reason can return the port's ID reuse error. A transport retry reuses the identical body and key.
 
@@ -729,6 +729,195 @@ Both commands use the existing port's replay and different-input rules. Replays 
 **Lock order.** For item decisions, take the port `(actor, key)` lock → Workspace decision-ID lock → original request row → item pointer. Follow-up creation takes the port lock → Workspace creation command-ID lock → original request row. Use distinct namespaces for the two Workspace locks in an advisory-lock key space separate from the port's. A first snapshot locks the original request. A remerge snapshot or an `unchanged` result locks the original request before the follow-up row so the current revision stays stable through the write. Cancellation takes the port lock and then the follow-up row. Claim, heartbeat and the other `/result` outcomes take only the follow-up row among these locks. Recheck applicable permissions and target access after waiting on a lock and before writing or returning a receipt or conflict.
 
 **Decision-set digest.** For apply, a current decision is applicable when its item exists, is decidable and matches the current revision and all five binding digests. Sort the applicable `{ item_id, decision_id, decision_digest }` entries by ASCII `item_id` ascending and hash the array with the same canonical JSON and SHA-256. This has the same form as the VF `ApplyBatch` decision-set digest. AP uses the same calculation for previews and for creation under the original request lock. An `apply` freezes the IDs, versions, digests and revision. The worker builds `user-verdicts.json` from the entire set.
+
+### VF review item model (#3933)
+
+**Status.** Decided in [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) and [ADR-0186](../../../adr/0186-decision-reuse-rules-and-auto-classification.md), not implemented yet: the nodes of #3933 build it. Until they do, the contract above holds unchanged (required `reviewKind`, required reason, the current size limits). This subsection and the next are the **final form of the contract handed to the VF repository**. Only **snapshot submission** is additive: a worker that sends only the fields above keeps working, and its items read as «추천 없음» with the reason always required. The **apply claim is not additive for a worker that sends nothing**: it is made safe by a capability declaration in the claim body ([Worker capability](#decision-rules-and-auto-classification-3933)), and a worker that does not declare it keeps receiving the exact VF 0.1 shape (human-only sets) or nothing (sets with a `rule` or `auto` row). Names: the vendor question list and its sheet are «설비사 질문»; «설비사 질의» stays the opinion's query text.
+
+**Snapshot item additions.** Each entry of `items[]` also accepts these optional fields. Unknown keys still get `unexpected_field`.
+
+| Field | Shape | Limit and rule |
+| --- | --- | --- |
+| `reviewKind` | `defect_candidate\|review_candidate` | Now optional. With `recommendation`, the server derives the stored `review_kind` (`defect` → `defect_candidate`, others → `review_candidate`). With neither, the item has no classification and reads as `review_candidate`. It does not decide defect-queue membership (see the `vfDefects` row) |
+| `recommendation` | `{ recommendedClass: defect\|practice\|false_positive, rationale?, similarCases?, checks? }` | Stored on the item, never on a decision. No confidence number is accepted or shown |
+| `recommendation.rationale` | string | Up to 600 characters, one line, excerpt-class free text (ADR-0117 string checks) |
+| `recommendation.similarCases[]` | up to 3 of `{ kind: 'vf_item', requestId, itemId }` or `{ kind: 'knowledge_item', itemId }` | Checked for shape at submit. Resolved and visibility-filtered at read: a case the viewer cannot see is dropped, never refused at submit |
+| `recommendation.checks[]` | up to 10 of `{ checkId, expected?, observed? }` | `checkId` uses the ID syntax; `expected` and `observed` are up to 120 characters each, excerpt-class |
+| `stableKey` | `{ checkId, target }` | `checkId` uses the ID syntax (1–200). `target` is 1–200 characters of one-line plain text without `\|`, line breaks or control characters. **The normalization rule of the key (how a target is spelled) is owned by the VF domain.** AP applies none of its own: it stores `checkId\|target` (up to 401 characters: 200, the separator, 200) exactly as given and compares it exactly as stored. Reason: only the domain knows when two spellings name the same target, and a platform-side rewrite would make the key differ from the one the VF repo computes and break the link between Rounds. Unique in the snapshot when set (`duplicate`) |
+| `logRefs[]` | up to 10 of `{ fileRef, lineRange: { start, end }, role }` | `role` is `defect\|related`. `fileRef` must be a file of the item's Round (`not_in_sample`); `lineRange` uses the VF line-range form (inclusive positive integers, `end >= start`, `malformed`) and `end` is at most the file's line count (`out_of_range`) |
+
+The stable key is compared exactly as stored. Equal target spelling across Models is never treated as the same concept.
+
+**Snapshot size.** The per-item limits above are the contract. The body limit and the normalized snapshot limit are **raised** so that 500 items at these limits fit; the new values are set in the implementing PR from a measured worst case and keep an upper bound, and this document does not state them. Until then the current limits hold. An over-limit request is refused whole (413 over the transport limit, 422 `validation.failed` with `too_long` over the normalized limit), never truncated.
+
+**Field errors** answer 422 `validation.failed`; the path is in `detail.fields`.
+
+| Path suffix | Code | When |
+| --- | --- | --- |
+| `items[i].stableKey` | `duplicate` | The same key, compared exactly as given, twice in one snapshot |
+| `items[i].stableKey.target` | `malformed` | Empty, over 200 characters, or contains `\|`, a line break or a control character |
+| `items[i].recommendation.rationale`, `…checks[j].expected`, `…checks[j].observed` | `too_long`, `secret_detected`, `malformed` | Over 600 / 120 characters, a secret pattern, or a line break or control character |
+| `items[i].recommendation.similarCases`, `items[i].recommendation.checks`, `items[i].logRefs` | `too_many` | More than 3 / 10 / 10 entries |
+| `items[i].recommendation.recommendedClass` | `malformed` | A value outside `defect\|practice\|false_positive` |
+| `items[i].logRefs[j].fileRef` | `not_in_sample` | The file is not a log file of the item's Round |
+| `items[i].logRefs[j]` | `malformed` | `start` > `end`, a non-positive integer, or an unknown `role` |
+| `items[i].logRefs[j].lineRange.end` | `out_of_range` | Beyond the file's line count |
+
+Example of one item with every new field:
+
+```json
+{
+  "itemId": "it-0142",
+  "itemKind": "single",
+  "reviewState": "decidable",
+  "checkIds": ["EQ-0123"],
+  "memberCount": 1,
+  "claimDigest": "…64 lowercase hex…",
+  "membershipDigest": "…",
+  "evidenceDigest": "…",
+  "ruleDigest": "…",
+  "contentRef": { "artifactId": "c-77", "sha256": "…", "mediaType": "text/plain", "locator": "artifact:c-77", "contentClass": "internal" },
+  "membersRef": { "artifactId": "m-77", "sha256": "…", "mediaType": "text/plain", "locator": "artifact:m-77", "contentClass": "internal" },
+  "evidenceRefs": [],
+  "recommendation": {
+    "recommendedClass": "practice",
+    "rationale": "Module 3 logs this warning at every lot change; the spec does not require the event.",
+    "similarCases": [{ "kind": "vf_item", "requestId": "6f1c9a5e-0d7b-4a3e-9c21-2b5d8e4f1a10", "itemId": "it-0088" }],
+    "checks": [{ "checkId": "EQ-0123", "expected": "No WARN at lot change", "observed": "WARN at 14:02:11" }]
+  },
+  "stableKey": { "checkId": "EQ-0123", "target": "Module3/LotChange" },
+  "logRefs": [{ "fileRef": "3d2f…#20261208_14.txt", "lineRange": { "start": 48211, "end": 48213 }, "role": "defect" }]
+}
+```
+
+**Human action `itemDecide`** (final form; `menuId`, `concurrency`, replay and precedence above are unchanged):
+
+| Field | Rule |
+| --- | --- |
+| `classification` | `defect\|practice\|false_positive\|close_unverified`. The server derives and stores `choice`: `defect` → `confirm`, `practice` and `false_positive` → `reject`, `close_unverified` → `close_unverified`. The digest is the digest of the derived `ReviewDecision`, so existing digest vectors and stored digests stay valid |
+| `reason` | Required when the classification differs from the item's `recommendation.recommendedClass`, when the item has no recommendation, for `close_unverified`, when the decision closes an open vendor check (the reason is the vendor's answer) and when it corrects a `rule` or `auto` decision, and when `reuse` is sent (the rule's reason is the decision's reason). Optional otherwise. When an optional reason is omitted the server stores the fixed text «추천과 같음» (a human decision that matches the recommendation); an auto decision stores «자동 분류» and a rule decision stores the rule's reason. The stored `reason` is therefore always 1–1,000 characters: the DB check, the decision digest and VF `ReviewDecision` 0.1.0 stay valid. The VF reviewer must confirm that the fixed texts pass the VF `reason` rule (lead call, [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) decision 6). The judge is the server; the screen mirrors it |
+| `reuse?` | `{ scopeKind: software_version\|model\|vendor, expiresAt? }`; `expiresAt` defaults to 90 days and is at most 365 days ahead (`reuse / range` otherwise); the scope target is the item's own SW version, Model or vendor. Only with `practice` or `false_positive`; creates a decision rule in the same transaction (next subsection) |
+| `corrects?` | `auto\|rule`, sent when the decision replaces a decision of that source. Recorded in the audit detail |
+
+**Decision reason secret patterns, shared with VF.** Every `reason` AP stores on a decision (a person's reason, a rule's reason, the vendor's answer, a correction reason) is sent in the apply claim, and VF refuses a claim whose `reason` matches a VF secret pattern with `invalid_response` for the **whole** claim. The AP and VF pattern lists differ today, so a reason AP accepted can fail an entire apply (lead call, fixed in this release). Rules: AP and VF test against **one shared set of secret-pattern test vectors** (each vector is a text and whether it must be refused); the AP pattern set is stricter than or equal to VF's, so every vector VF refuses AP also refuses; AP refuses at write time (`reason`, `secret_detected`) everything VF would refuse, and the same check runs on a rule's `reason` and on the `reuse` reason. Reason: a refusal at write time is a field error a person can fix, a refusal at apply time ends the follow-up with no way for the person to see why. The vector file is to be created by node kS (implementation plan §6); this document names no path. VF takes a copy of the set and tests its own patterns against it.
+
+| Order and reason | AP response |
+| --- | --- |
+| 1. Shape and capability (as above) | 403 `forbidden`, or `invalid` with the field code |
+| 2. `reason` missing where required | HTTP 200 `invalid`, `reason / required` |
+| 3. `reuse` with `defect` or `close_unverified`, or `scopeKind: vendor` without `console:access` | HTTP 200 `invalid`, `reuse / unsupported_class`, `reuse / console_required` or `reuse / range`. Nothing is recorded in any of these cases. The screen offers scope `vendor` only to a session with `console:access` |
+| 4. The four VF reasons of the precedence table above | Unchanged |
+
+A decision with `defect` or `practice` on an item with an open vendor check closes that check in the same transaction. `false_positive` and `close_unverified` leave it open.
+
+**Vendor check actions.** Human session with `lifecycle.item.decide`, open Round, decidable item, same `menuId` and `concurrency: 'none'`.
+
+| Action | `input` | Success `data` | Refusals (`invalid`) |
+| --- | --- | --- | --- |
+| `logLifecycle.vfItemVendorAsk` | `{ requestId, itemId, question }`. `question` is one line of 1–1,000 characters, ADR-0117 string checks | `{ eventId, itemId, askedAt }` | `itemId / vendor_check_open` (already asked), `itemId / item_not_decidable`, `requestId / round_closed` |
+| `logLifecycle.vfItemVendorWithdraw` | `{ requestId, itemId }` | `{ itemId, withdrawnAt }` | `itemId / vendor_check_none`, `itemId / not_asker` (neither the actor who asked nor `console:access`), `requestId / round_closed` |
+
+**Queries** (same transport, cursor binding and ACL rules as the screen queries above):
+
+| Query | Parameters | Response |
+| --- | --- | --- |
+| `vfItemEvidence` · `log-model-round` | `requestId, itemId, logRefIndex` | `{ lines: [{ lineNo, text }], context: { fileRef, fromLine, toLine }, truncated: boolean }`. One audited read per call; a failed audit fails the read. Context is the same file, 20 lines before and after, cut at the file bounds |
+| `vfVendorChecks` · `log-model-round` | `projectId?, limit?, cursor?` | `{ rows, nextCursor, total }`. Open checks only: stable key, check IDs, target, question, evidence references |
+| `vfCheckAgreement` · `log-model-round` | `requestId` | `{ rows: [{ checkId, n, m }] }` for the check IDs of the request's items. The counts cover every Round of the Workspace the viewer can see, without a period limit; `streak` is per (model, stable key) and has no place here. An item with several `checkIds` counts once under each of them (lead call; the `checkId` of its stable key is one value the VF domain picks for the group and is not the unit of agreement). `n` and `m` only; a percentage is the screen's to show from `n >= 5` |
+| `vfItemHistory` · `log-model-round` | `requestId, itemId` | `{ rows }`: the latest 50 decisions of the same stable key across the project's Rounds, newest first, each Round visibility-checked; only this item's decisions when it has no key |
+| `vfReviewItems` additions | `view?: all\|diff` (default `diff` from the second Round) | Rows add `classification`, `source`, `stableKey`, `roundState: new\|continuing\|resolved\|regressed` (null without a key), `recommendation`, `vendorCheck: 'open'\|null`, `sampled`. `counts` adds `vendorWait`, `resolved`, `autoClassified`, `sampled` |
+
+**Audit.** `lifecycle.item.decided` detail adds optional `source` (`human|rule|auto`), `ruleId` and `corrects`. `lifecycle.item.vendor_check.asked|answered|withdrawn` (subject: original request; detail: `itemId`, `stableKey`, no question text).
+
+### Decision rules and auto-classification (#3933)
+
+Same status as the previous subsection ([ADR-0186](../../../adr/0186-decision-reuse-rules-and-auto-classification.md)). Rights are in [05 Permission Policy](../05-permission-policy.md#vf-review-permissions).
+
+**Decision source.** `vf_item_decision` gains `source` (`human|rule|auto`, default `human`; legacy rows read as `human`), `rule_id` and `auto_basis` (`{ decisionIds: string[], streak: number }`). A DB check refuses `defect` and `close_unverified` on a row whose source is not `human`. Rule and auto rows are written only inside snapshot admission, under the original request lock, by the Workspace's `system` actor, and never on an item with an open vendor check: admission carries the open check over first and evaluates rules after that, because a vendor check is closed only by a human decision (lead call, [ADR-0186](../../../adr/0186-decision-reuse-rules-and-auto-classification.md) decision 2). **They do not imitate a human decision row**: the actor is the system actor and `source` names the rule or the auto basis. They are real rows of the same store — same CAS pointer, digest, history and effective decision set.
+
+**Worker capability.** Provenance is opt-in per claim. A worker declares `decisionProvenance: true` in the `/vf-followups/claim` body, and only that claim receives the provenance fields. The reason: VF 0.1 parses every `decisions[]` entry as a closed object, so one unknown key fails the whole claim as `invalid_response` on the worker, the worker never learns the request ID, and the lease runs out. A system decision in the 0.1 shape is also indistinguishable from a human one in the VF report, so a worker that cannot read provenance must never be handed one.
+
+| Claim | `apply` whose frozen set is human-only | `apply` whose frozen set holds a `rule` or `auto` row |
+| --- | --- | --- |
+| Declares `decisionProvenance: true` | Delivered, the capable shape below on every row | Delivered, the capable shape below on every row |
+| Does not declare it | Delivered, the VF 0.1 shape below, unchanged | **Not delivered.** The request stays `queued`, consumes no attempt, does not block other rows and is claimable by a capable worker. The follow-up area shows `waitingReason: 'worker_capability'`, «작업자가 판단 규칙·자동 분류의 근거 전달을 지원하지 않습니다» |
+
+The set is frozen at creation and a decision's source never changes, so the rule is a pure function of the request and the claim. A request that no capable worker takes stays `queued` and visible until a person cancels it or a capable worker claims it; it never turns `expired` by waiting, because only deliveries consume attempts. The rule applies to every delivery of the request, including a recovery after lease expiry. A `remerge` carries no decisions and is unaffected.
+
+**Apply claim, `decisions[]`.** The base entry is the VF `ReviewDecision` with `recordedAt` as `submitted_at`, plus `decisionVersion` and `decisionDigest`. This is the exact VF 0.1 shape. **Without the declaration AP sends this shape and nothing more**: no `actorKind`, `source`, `ruleId` or `autoBasis` key on any row, human rows included, so a VF 0.1 worker keeps working unchanged. With the declaration every entry gains the fields below. They are explicit contract fields on the wire, not only audit text. AP writes them once at decision time and passes them through unchanged. A system decision never imitates a human one: its `actor_id` is the system actor and `actorKind` says so. The new fields are **not part of the decision digest** (the digest of the derived `ReviewDecision` above is unchanged, so stored digests and the decision-set digest stay valid); they travel next to it in the same object. The apply claim's `decisions[]` is also the input the VF worker builds its report from.
+
+| Field | Type | Required | Limit and rule |
+| --- | --- | --- | --- |
+| `actorKind` | `human\|system` | always, capable shape only | `human` for a person's decision, `system` for a rule or auto decision. `system` goes with the Workspace system actor's `actor_id` (a UUID, never a person's); `human` goes with a person's `actor_id`. Any other pair is an AP bug and is never sent |
+| `source` | `human\|rule\|auto` | always, capable shape only | `human` goes only with `actorKind: 'human'`; `rule` and `auto` only with `system` |
+| `ruleId` | UUID string | when `source` is `rule` | The applied decision rule. Omitted for other sources |
+| `autoBasis` | `{ decisionIds: string[], streak: integer }` | when `source` is `auto` | `decisionIds` are the UUIDs of the human decisions the auto decision rests on: all of source `human`, at least 5 and at most 50 (the newest 50 when the streak is longer). `streak` is the count AP computed at admission, a safe integer of at least 5. Omitted for other sources |
+
+The apply claim carries `choice` only. `classification` is not a wire field until VF raises the contract version ([ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) owner question 4), so `practice` and `false_positive` both read as `reject` in `user-verdicts.json`.
+
+**What the declaration promises.** A worker that declares `decisionProvenance: true` accepts a non-person `actor_id` with `actorKind: 'system'`, does not refuse or rewrite the decision, and checks the pairing invariants (`system` goes with `choice: 'reject'`, `ruleId` exactly for `rule`, `autoBasis` exactly for `auto` with 5–50 distinct UUIDs and `streak >= 5`). VF stores the provenance beside each decision and shows it in its report. It is not written into `user-verdicts.json` or `ReviewDecision`, whose 0.1.0 schema is closed (`additionalProperties: false`). The report shows human and system decisions apart: a count of each, and for a system decision its `source` with `ruleId` or `autoBasis.decisionIds`. Items with an open vendor check are excluded from the set for every source. A worker that declared the capability and then cannot accept a row ends the follow-up with `/result { outcome: 'failed', failureCode: 'decision_actor_unsupported' }` (ID syntax, 1–200 ASCII characters). A worker that did not declare it never receives a provenance field and can never reach this code.
+
+**Tests of the delivery rule** (node kW, fail-before: today every claim receives every row in one shape): capable and incapable claim, each with a human-only set and with a set holding a `rule` row and an `auto` row. Incapable with a human-only set gets the entries as the exact 0.1 JSON, asserted key by key and byte for byte against a stored 0.1 fixture the node adds, with no `actorKind`, `source`, `ruleId` or `autoBasis` anywhere in the response. Incapable with a system row gets 204 (or the next deliverable row), the request stays `queued` with `attemptNo` unchanged and `waitingReason: 'worker_capability'`, and the same request is then claimed by a capable worker. Capable gets the four fields on every row, human rows included, with the pairing invariants. A non-boolean-`true` value counts as not declared. A skipped request does not hide a human-only request queued behind it. Mutation: always send the capable shape, or deliver a system set to an incapable claim, and the matching test fails.
+
+The examples show the **capable** shape and only the fields these decisions add; every `decisions[]` entry also carries the `ReviewDecision` fields (`run_id`, `verdict_revision`, the five digests, `decision_id`, `submitted_at`) and `decisionVersion`, `decisionDigest`. For a claim that did not declare the capability, an entry has exactly these base fields and none of the added ones.
+
+Rule decision (a human decision carries `"actorKind": "human"`, `"source": "human"` and a person's `actor_id`, and neither `ruleId` nor `autoBasis`):
+
+```json
+{
+  "contract_version": "0.1.0",
+  "run_id": "6f1c9a5e-0d7b-4a3e-9c21-2b5d8e4f1a10",
+  "item_id": "it-0142",
+  "choice": "reject",
+  "reason": "Same warning at every lot change; accepted behavior.",
+  "actor_id": "9e0a1c44-2b7d-4f3a-9c15-6d2e8b4a7f01",
+  "source": "rule",
+  "actorKind": "system",
+  "ruleId": "9b0e6d3a-1c2b-4d5e-8f60-7a9b8c7d6e5f"
+}
+
+```
+
+`actor_id` here is the Workspace system actor's UUID, not a person's.
+
+Auto decision:
+
+```json
+{
+  "contract_version": "0.1.0",
+  "run_id": "6f1c9a5e-0d7b-4a3e-9c21-2b5d8e4f1a10",
+  "item_id": "it-0143",
+  "choice": "reject",
+  "reason": "자동 분류",
+  "actor_id": "9e0a1c44-2b7d-4f3a-9c15-6d2e8b4a7f01",
+  "source": "auto",
+  "actorKind": "system",
+  "autoBasis": {
+    "decisionIds": [
+      "0c4b2a71-5e3d-4f28-9a17-3c6d9e2b8a01",
+      "1d5c3b82-6f4e-4a39-8b28-4d7e0f3c9b02",
+      "2e6d4c93-7a5f-4b4a-9c39-5e8f1a4dac03"
+    ],
+    "streak": 6
+  }
+}
+```
+
+`decisionIds` shows three of the qualifying ids for brevity; the wire carries all of them, and `streak` is the count AP computed at admission.
+
+**Rules and revocation.**
+
+| Action | `input` | Success `data` | Refusals (`invalid`) |
+| --- | --- | --- | --- |
+| `logLifecycle.vfDecisionRuleRevoke` | `{ ruleId, reason }` (reason 1–500) | `{ ruleId, revokedAt }` | `ruleId / not_revoker`, `ruleId / already_revoked` |
+| `queueSettingsUpdate` field | `autoClassSamplePercent`: integer 0–100 | as the action | `autoClassSamplePercent / range` |
+| `vfDecisionRules` · `log-model-round` | `stableKey?, includeRevoked?, limit?, cursor?` | `{ rows }`: key, classification, scope, reason, expiresAt, createdBy, origin decision, revoked | — |
+
+A rule always has `expiresAt`: at most 365 days ahead, no permanent rule, 90 days when `reuse` omits it. `reuse / range` answers a later date.
+
+**Audit.** `lifecycle.item.auto_classified` (subject: original request; detail `itemId`, `classification`, `streak`, `sampled`, `decisionVersion`; actor: system), `lifecycle.item.rule_created|rule_revoked` (ids, scope kind, expiry, classification; no reason text).
+
+**Gate.** Rule, auto and sample code lives outside `gate-actions.ts` and `gate-rules.ts`, writes no verdict, rule result, `gate_decision`, stage or development event, and a source test pins that the Gate files import none of it. `buildBasis` input and `gateDecide` are byte-identical.
 
 ### VF item discussion issue (#3809 d)
 
@@ -769,11 +958,13 @@ Use the existing `POST /api/v1/menu-query` with the `logLifecycle.` prefix. Thes
 
 Validate the Round, request and attempt relationship. A missing selected item has `selected: null`. If the visible attempt has no snapshot, `verdictRevision` and `decisionSetDigest` are null and the item list and counts are empty. With a snapshot, `counts: { all, pending, stale, hold, missing }` are computed before filtering and pagination. `pending` selects decidable items with no valid current decision. `stale` is the subset of `pending` whose binding changed and whose previous decision is shown. `hold` and `missing` match their respective `reviewState`. The exception chips form a union and then intersect with `filter`. Invalidate a Round cursor on a revision change and read from the first page again.
 
-`apply` returns the current revision's included and excluded item keys, kinds, decision or exclusion reason from the same read (500 current items maximum, with a separate count for missing items). Exclusion reasons in priority order are `missing|hold|stale|pending`. To list missing item names in the confirmation dialog, page through the Round query with the `missing` exception. `followups` includes the open request, last successful apply, whether an update is needed and the latest 50 history entries with a flag for more. `canDecide` is false for a closed Round. `canRequestFollowup` reports the capability and ACL, which also govern cancellation. Enable creation only when the Round is `open`.
+`apply` returns the current revision's included and excluded item keys, kinds, decision or exclusion reason from the same read (500 current items maximum, with a separate count for missing items). Exclusion reasons in priority order are `missing|hold|vendor_wait|stale|pending` (`vendor_wait`: an open vendor check, any source). To list missing item names in the confirmation dialog, page through the Round query with the `missing` exception. `followups` includes the open request, last successful apply, whether an update is needed and the latest 50 history entries with a flag for more. The open request adds `waitingReason: 'worker_capability' | null`: `worker_capability` for a `queued` `apply` whose frozen set holds a `rule` or `auto` row, derived at read from the frozen set, never stored and not a state. It is a follow-up reason of its own; it does not extend the item `waitingReason` of `vfMyQueue` (`undecided|binding_changed`), and `vfMyQueue` and the original-request queue `log-validation-requests` list items and original requests, not follow-ups, so neither shows it. `canDecide` is false for a closed Round. `canRequestFollowup` reports the capability and ACL, which also govern cancellation. Enable creation only when the Round is `open`.
 
 Rows carry `requestId, projectId, roundId, attemptId, itemId, itemKind, reviewKind, reviewState, modelId, modelCode, softwareLabel, roundSeq`. Workspace queue rows also carry `softwareId`. The read values of `reviewState` are `decidable|hold|missing`. A missing item keeps the classification from its last snapshot. A Round row keeps the CAS `decisionVersion` (0 before the first decision). If the pointer has a decision and the binding matches, put it in `currentDecision`. If the binding changed or the item is missing, put the pointed-to decision in `previousDecision`. Set the unused fields to null. A decidable row with `previousDecision` is `stale` with waiting reason `binding_changed`. A decidable row with no pointer is waiting for `undecided`. A held row is excluded from both pending decisions and apply.
 
 A decision summary is `{ decisionId, choice, actor: { id, displayName }, recordedAt, version }`. Selected detail adds the reason, binding, hold and candidate reason codes, references, rule links and the latest 50 decisions with a flag for more.
+
+**Defect queue membership** (`vfDefects`, the defect set of an apply result and the reconfirm summary use the same rule, lead call, [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) decision 5). A row whose decision has a classification is a confirmed defect when the classification is `defect`, whatever the item's `reviewKind` or recommendation; only a human row can hold `defect`. A legacy row without a classification keeps the old condition: a human `confirm` on a `defect_candidate` item. A legacy `confirm` on a `review_candidate` item never enters retroactively. `reviewKind` derived from the recommendation is independent of membership. The reconfirm list counts a stale previous decision under the same condition.
 
 Defect rows add `confirmation` (the decision summary), `reason` and `applyState`. Reconfirm rows carry the previous confirmation as `previousDecision` and add `roundClosed`. A closed Round reconfirm row is read-only. `unapplied|applied|changed` correspond to 미적용, 적용됨 and 적용 뒤 변경 in the design. `issueLink` and `validationIssueId` are the item's [discussion issue](#vf-item-discussion-issue-3809-d) state and its id when the viewer can see it, otherwise null.
 
