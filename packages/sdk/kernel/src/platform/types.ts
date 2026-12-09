@@ -1,3 +1,4 @@
+import type { WriteAttemptStore } from './write-attempts';
 import type { CarryProof } from './return-origin';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
@@ -314,6 +315,8 @@ export type HostPlatform = {
   isCurrentGeneration: () => boolean;
   /** App-wide refresh counters per endpoint: a write bumps what it invalidates and mounted queries refetch (ADR-0054). */
   refreshEpochs: RefreshEpochs;
+  /** Provider-owned write attempts for host hooks. */
+  writeAttempts: WriteAttemptStore;
   can: (permission: Permission | ModuleScopedId) => boolean;
   /** Menu permission ∧ space entry, independent of URL generation and route parameters. False for an id this assembly does not register. */
   canOpen: (menuId: string) => boolean;
