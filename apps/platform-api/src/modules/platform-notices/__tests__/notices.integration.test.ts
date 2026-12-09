@@ -137,6 +137,14 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         [titleLike],
       )
     ).rows;
+  // A delete moves the row into the tombstone table (#3764): the same columns, plus who deleted and when.
+  const tombstonesOf = async (titleLike = `${PREFIX}%`) =>
+    (
+      await migrateHandle.pool.query(
+        'select * from platform.notice_deletions where title_ko like $1 order by deleted_at, id',
+        [titleLike],
+      )
+    ).rows;
   const cacheRow = async (actorId: string, key: string) =>
     (
       await migrateHandle.pool.query(
@@ -190,6 +198,10 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
 
   afterAll(async () => {
     const q = (text: string, params: unknown[]) => migrateHandle.pool.query(text, params);
+    await q(
+      'delete from platform.notice_deletions where title_ko like $1 or author_actor_id = any($2) or deleted_by = any($2)',
+      [`${PREFIX}%`, actorIds],
+    );
     await q('delete from platform.notices where title_ko like $1 or author_actor_id = any($2)', [
       `${PREFIX}%`,
       actorIds,
@@ -276,10 +288,10 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         data: { id: notice.id },
         version: 'v3',
       });
-      // A soft delete: the row stays with `deleted_at` and the revision an edit would have produced.
-      const [tombstone] = await rowsOf();
-      expect(tombstone.deleted_at).toBeInstanceOf(Date);
-      expect(tombstone.revision).toBe(3);
+      // A delete moves the row to the tombstone table with the revision an edit would have produced.
+      expect(await rowsOf()).toHaveLength(0);
+      const [tombstone] = await tombstonesOf();
+      expect([tombstone.id, tombstone.revision]).toEqual([notice.id, 3]);
       const again = await write('delete', { id: notice.id, expectedVersion: 'v2' });
       expect(again.answer).toMatchObject({ outcome: 'not_found', data: null });
     });
@@ -340,7 +352,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       writer = admin;
     });
 
-    it('delete keeps the row with deleted_at and a risen revision; the management list and Home exclude it', async () => {
+    it('delete moves the row into platform.notice_deletions (nothing stays in platform.notices); the management list and Home exclude it', async () => {
       const created = await write('save', draft('soft-hide'));
       const id = idOf(created);
       expect(await listedIds()).toContain(id);
@@ -348,11 +360,17 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
 
       const removed = await write('delete', { id, expectedVersion: 'v1' });
       expect(removed.answer).toMatchObject({ outcome: 'ok', data: { id }, version: 'v2' });
-      const [row, ...rest] = await rowsOf(`${PREFIX} soft-hide`);
-      expect(rest).toHaveLength(0);
-      expect(row.deleted_at).toBeInstanceOf(Date);
-      expect(row.revision).toBe(2);
-      expect(row.title_ko).toBe(`${PREFIX} soft-hide`);
+      expect(await rowsOf(`${PREFIX} soft-hide`)).toHaveLength(0);
+      const [tombstone, ...tombRest] = await tombstonesOf(`${PREFIX} soft-hide`);
+      expect(tombRest).toHaveLength(0);
+      expect([
+        tombstone.id,
+        tombstone.deleted_at instanceof Date,
+        tombstone.revision,
+        tombstone.title_ko,
+        tombstone.content_en,
+        tombstone.deleted_by,
+      ]).toEqual([id, true, 2, `${PREFIX} soft-hide`, draft('x').content.en, owner.id]);
 
       expect(await listedIds()).not.toContain(id);
       expect(await homeIds()).not.toContain(id);
@@ -374,8 +392,9 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
           data: null,
         });
       }
-      const [row, ...rest] = await rowsOf(`${PREFIX} soft-gone%`);
+      const [row, ...rest] = await tombstonesOf(`${PREFIX} soft-gone%`);
       expect(rest).toHaveLength(0);
+      expect(await rowsOf(`${PREFIX} soft-gone%`)).toHaveLength(0);
       expect([row.title_ko, row.revision]).toEqual([`${PREFIX} soft-gone`, 2]);
       expect(row.deleted_at).toBeInstanceOf(Date);
       expect((await auditEvents(id)).map((r) => r.event_type)).toEqual([
@@ -403,7 +422,8 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       expect(JSON.stringify(restored.answer)).not.toMatch(/author|createdAt|updatedAt|deletedAt/);
       const [row, ...rest] = await rowsOf(`${PREFIX} soft-back`);
       expect(rest).toHaveLength(0);
-      expect([row.deleted_at, row.revision, row.title_ko]).toEqual([null, 3, `${PREFIX} soft-back`]);
+      expect([row.revision, row.title_ko, row.id]).toEqual([3, `${PREFIX} soft-back`, id]);
+      expect(await tombstonesOf(`${PREFIX} soft-back`)).toHaveLength(0);
       expect(await listedIds()).toContain(id);
       expect(await homeIds()).toContain(id);
 
@@ -431,7 +451,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       const key = randomUUID();
       const stale = await write('restore', { id, expectedVersion: 'v1' }, { key });
       expect(stale.answer).toMatchObject({ outcome: 'conflict', data: null, version: 'v2' });
-      const [row] = await rowsOf(`${PREFIX} soft-stale`);
+      const [row] = await tombstonesOf(`${PREFIX} soft-stale`);
       expect(row.deleted_at).toBeInstanceOf(Date);
       expect(row.revision).toBe(2);
       expect(await cacheRow(owner.id, key)).toBeUndefined();
@@ -453,9 +473,31 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         (await write('restore', { id: 'N-mock-1', expectedVersion: 'v1' })).answer?.outcome,
       ).toBe('not_found');
       const [row] = await rowsOf(`${PREFIX} soft-live`);
-      expect([row.deleted_at, row.revision]).toEqual([null, 1]);
+      expect([row.revision]).toEqual([1]);
+      expect(await tombstonesOf(`${PREFIX} soft-live`)).toHaveLength(0);
       expect(await cacheRow(owner.id, key)).toBeUndefined();
       expect((await auditEvents(live)).map((r) => r.event_type)).toEqual(['platform_notice_created']);
+    });
+    it('restore of a stored site-targeted tombstone is not_found before the version is judged: no body, no version, the tombstone stays', async () => {
+      // This server knows no authoritative site grants, so it neither lists (ADR-0098 §4) nor restores a site-targeted row.
+      const id = await insertRow(WORKSPACE_ID, 'soft-site', 'MEM', '2099-01-01 00:00:00');
+      const removed = await write('delete', { id, expectedVersion: 'v1' });
+      expect(removed.answer).toMatchObject({ outcome: 'ok', version: 'v2' });
+      const key = randomUUID();
+      for (const expectedVersion of ['v2', 'v1', 'v9']) {
+        const restored = await write('restore', { id, expectedVersion }, { key });
+        expect(restored.answer, `restore under ${expectedVersion}`).toMatchObject({
+          outcome: 'not_found',
+          data: null,
+          version: null,
+        });
+      }
+      const [tombstone, ...rest] = await tombstonesOf(`${PREFIX} soft-site`);
+      expect(rest).toHaveLength(0);
+      expect([tombstone.id, tombstone.scope_id, tombstone.revision]).toEqual([id, 'MEM', 2]);
+      expect(await rowsOf(`${PREFIX} soft-site`)).toHaveLength(0);
+      expect(await cacheRow(owner.id, key)).toBeUndefined();
+      expect((await auditEvents(id)).map((r) => r.event_type)).toEqual(['platform_notice_deleted']);
     });
 
     it('a non-console user is forbidden on restore before the body is judged and before any replay; the row stays deleted', async () => {
@@ -498,7 +540,8 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         version: 'v2',
       });
       expect(ans(deleteAgain).correlationId).not.toBe(ans(firstDelete).correlationId);
-      expect((await rowsOf(`${PREFIX} soft-replay`))[0]?.revision).toBe(2);
+      expect(await rowsOf(`${PREFIX} soft-replay`)).toHaveLength(0);
+      expect((await tombstonesOf(`${PREFIX} soft-replay`))[0]?.revision).toBe(2);
       expect((await auditEvents(id)).map((r) => r.event_type)).toEqual([
         'platform_notice_created',
         'platform_notice_deleted',
@@ -526,7 +569,9 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       // The stored delete answer is still a replay after the restore: a retry of the delete does not delete again.
       const deleteRetry = await write('delete', { id, expectedVersion: 'v1' }, { key: deleteKey });
       expect(deleteRetry.answer).toMatchObject({ outcome: 'ok', replayed: true });
-      expect((await rowsOf(`${PREFIX} soft-replay`))[0]?.deleted_at).toBeNull();
+      expect(await rowsOf(`${PREFIX} soft-replay`)).toHaveLength(1);
+      expect((await rowsOf(`${PREFIX} soft-replay`))[0]?.revision).toBe(3);
+      expect(await tombstonesOf(`${PREFIX} soft-replay`)).toHaveLength(0);
       // One key names one request: the same key sent as the other operation is a reuse.
       const reused = await write('delete', { id, expectedVersion: 'v2' }, { key: restoreKey });
       expect(reused.answer).toMatchObject({
@@ -546,7 +591,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       expect(
         (await write('restore', { id, expectedVersion: 'v2', title: draft('x').title }, { key })).answer,
       ).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['title'], code: 'unknown_key' }] });
-      expect((await rowsOf(`${PREFIX} soft-headers`))[0]?.deleted_at).toBeInstanceOf(Date);
+      expect((await tombstonesOf(`${PREFIX} soft-headers`))[0]?.deleted_at).toBeInstanceOf(Date);
       expect(await cacheRow(owner.id, key)).toBeUndefined();
     });
   });
@@ -1133,6 +1178,13 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       c.query('select pg_advisory_xact_lock(hashtext($1), hashtext($2))', [who.id, key]);
     const holdRow = (id: string) => (c: Holder) =>
       c.query('select 1 from platform.notices where id = $1 for update', [id]);
+    // A deleted notice lives in the tombstone table; a restore queues on that row.
+    const holdTombstone = (id: string) => (c: Holder) =>
+      c.query('select 1 from platform.notice_deletions where id = $1 for update', [id]);
+    const tombstoneState = async (id: string) =>
+      JSON.stringify(
+        (await migrateHandle.pool.query('select * from platform.notice_deletions where id = $1', [id])).rows,
+      );
 
     const noticeState = async (id: string) =>
       JSON.stringify(
@@ -1263,14 +1315,14 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         const id = idOf(await write('save', draft('lock-restore')));
         const removed = await write('delete', { id, expectedVersion: 'v1' });
         expect(removed.answer?.outcome).toBe('ok');
-        const stateBefore = await noticeState(id);
+        const stateBefore = await tombstoneState(id);
         const got = await afterLockWait(
-          holdRow(id),
+          holdTombstone(id),
           () => write('restore', { id, expectedVersion: 'v2' }, { who }),
           () => change(who),
         );
         expect(got.answer).toMatchObject({ outcome: 'forbidden', data: null, version: null });
-        expect(await noticeState(id)).toBe(stateBefore);
+        expect(await tombstoneState(id)).toBe(stateBefore);
         expect(await cacheCount(who)).toBe(0);
       },
     );
@@ -1498,6 +1550,18 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         trunc: false,
         migrate: true,
       });
+    });
+
+    it('platform_app has DML on the tombstone table (UPDATE for the restore row lock) and no TRUNCATE; platform_migrate owns it', async () => {
+      const { rows } = await migrateHandle.pool.query(
+        `select has_table_privilege('platform_app', 'platform.notice_deletions', 'SELECT') as sel,
+                has_table_privilege('platform_app', 'platform.notice_deletions', 'INSERT') as ins,
+                has_table_privilege('platform_app', 'platform.notice_deletions', 'UPDATE') as upd,
+                has_table_privilege('platform_app', 'platform.notice_deletions', 'DELETE') as del,
+                has_table_privilege('platform_app', 'platform.notice_deletions', 'TRUNCATE') as trunc,
+                has_table_privilege('platform_migrate', 'platform.notice_deletions', 'TRUNCATE') as migrate`,
+      );
+      expect(rows[0]).toEqual({ sel: true, ins: true, upd: true, del: true, trunc: false, migrate: true });
     });
   });
 });

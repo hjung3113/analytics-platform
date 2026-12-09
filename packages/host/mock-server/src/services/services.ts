@@ -219,7 +219,7 @@ function answer<T>(outcome: ActionResponse<T>['outcome'], over: Partial<ActionRe
 }
 
 /** Shared write judgment: permission → scenario → shape → replay → version → apply. Never throws for a judged request. */
-async function noticeWrite<T extends Notice | { id: string }>(input: unknown, signal: AbortSignal | undefined, opts: ServiceOptions | undefined, check: (input: unknown) => FieldError[], apply: (pinned: Pinned, input: Record<string, unknown>) => ActionResponse<T>): Promise<ActionResponse<T>> {
+async function noticeWrite<T extends Notice | { id: string }>(input: unknown, signal: AbortSignal | undefined, opts: ServiceOptions | undefined, operation: 'notice.save' | 'notice.delete' | 'notice.restore', check: (input: unknown) => FieldError[], apply: (pinned: Pinned, input: Record<string, unknown>) => ActionResponse<T>): Promise<ActionResponse<T>> {
   const pinned = pin(opts);
   await wait(pinned, signal, opts);
   if (!hasPermission(pinned.role, WRITE_PERMISSION)) return answer<T>('forbidden', { message: `No permission ${WRITE_PERMISSION}` });
@@ -230,7 +230,9 @@ async function noticeWrite<T extends Notice | { id: string }>(input: unknown, si
   const body = input as Record<string, unknown>;
   const { idempotencyKey: _key, ...rest } = body;
   const recordKey = `${pinned.userId}\0${String(body['idempotencyKey']).toLowerCase()}`;
-  const fingerprint = canonical(rest);
+  // Like the real server's request hash: the operation is part of the fingerprint, so delete and restore with one key
+  // and an identical body are a reuse, never each other's replay.
+  const fingerprint = canonical({ operation, input: rest });
   const seen = replays.get(recordKey);
   if (seen) {
     // Same key, other input is a client bug: the stored answer is for the first request only.
@@ -243,7 +245,7 @@ async function noticeWrite<T extends Notice | { id: string }>(input: unknown, si
 }
 
 export const saveNotice = (input: SaveNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<Notice>> =>
-  noticeWrite<Notice>(input, signal, opts, checkSave, (pinned, body) => {
+  noticeWrite<Notice>(input, signal, opts, 'notice.save', checkSave, (pinned, body) => {
     const draft = { title: body['title'] as Notice['title'], content: body['content'] as Notice['content'], scopeId: body['scopeId'] as string | null, until: body['until'] as string };
     if (typeof body['id'] !== 'string') {
       const stored: StoredNotice = { ...draft, id: `N-mock-${noticeSeq++}`, version: 'v1', revision: 1, authorId: pinned.userId, createdAt: new Date().toISOString() };
@@ -261,7 +263,7 @@ export const saveNotice = (input: SaveNoticeInput, signal?: AbortSignal, opts?: 
   });
 
 export const deleteNotice = (input: DeleteNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<{ id: string }>> =>
-  noticeWrite<{ id: string }>(input, signal, opts, checkDelete, (_pinned, body) => {
+  noticeWrite<{ id: string }>(input, signal, opts, 'notice.delete', checkDelete, (_pinned, body) => {
     const current = notices.find(row => row.id === body['id'] && !row.deletedAt);
     if (!current) return answer('not_found');
     if (current.version !== body['expectedVersion']) return answer('conflict', { version: current.version });
@@ -272,7 +274,7 @@ export const deleteNotice = (input: DeleteNoticeInput, signal?: AbortSignal, opt
 
 /** Undoes the soft delete: the row loses `deletedAt`, its revision rises again, and it is listed again. */
 export const restoreNotice = (input: RestoreNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<Notice>> =>
-  noticeWrite<Notice>(input, signal, opts, checkDelete, (_pinned, body) => {
+  noticeWrite<Notice>(input, signal, opts, 'notice.restore', checkDelete, (_pinned, body) => {
     const index = notices.findIndex(row => row.id === body['id']);
     if (index < 0 || !notices[index]!.deletedAt) return answer('not_found');
     const current = notices[index]!;

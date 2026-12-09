@@ -1,14 +1,15 @@
-// Persistence of `platform.notices`. Every statement is scoped to the session's workspace; the
-// wall-clock `until` goes in and out as `YYYY-MM-DDTHH:mm:ss` (the column is a naive timestamp).
+// Persistence of `platform.notices` and its delete tombstones `platform.notice_deletions`. Every statement is scoped
+// to the session's workspace; the wall-clock `until` goes in and out as `YYYY-MM-DDTHH:mm:ss` (naive timestamp).
 
-import { and, asc, desc, eq, gt, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 
-import { notices } from '../../db/schema/platform.js';
+import { noticeDeletions, notices } from '../../db/schema/platform.js';
 import type { Tx } from '../../db/tx.js';
 import type { HomeNotice, Notice, NoticeDraft } from './types.js';
 import { versionOf } from './types.js';
 
 type Row = typeof notices.$inferSelect;
+export type Tombstone = typeof noticeDeletions.$inferSelect;
 
 const wire = (until: string) => until.replace(' ', 'T').slice(0, 19);
 
@@ -55,23 +56,33 @@ export async function insertNotice(
 }
 
 /**
- * The workspace's row under a row lock, so a concurrent update/delete waits for this transaction. A soft-deleted row
- * is «not found» for an edit or a delete and a live one for a restore, so the state is part of what is looked up.
+ * The workspace's row under a row lock, so a concurrent update/delete waits for this transaction. A deleted notice
+ * is not in `notices` any more, so an edit or a delete of it is «not found».
  */
-export async function lockNotice(
-  tx: Tx,
-  workspaceId: string,
-  id: string,
-  deleted: boolean,
-): Promise<Row | null> {
+export async function lockNotice(tx: Tx, workspaceId: string, id: string): Promise<Row | null> {
   const rows = await tx
     .select()
     .from(notices)
+    .where(and(eq(notices.workspaceId, workspaceId), eq(notices.id, id)))
+    .for('update')
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * The workspace's global tombstone under a row lock, for a restore. A stored site-targeted row is hidden from
+ * management because this server knows no authoritative site grants (ADR-0098 §4), so its tombstone is «not found»
+ * here too, before a version or a body can be revealed.
+ */
+export async function lockTombstone(tx: Tx, workspaceId: string, id: string): Promise<Tombstone | null> {
+  const rows = await tx
+    .select()
+    .from(noticeDeletions)
     .where(
       and(
-        eq(notices.workspaceId, workspaceId),
-        eq(notices.id, id),
-        deleted ? isNotNull(notices.deletedAt) : isNull(notices.deletedAt),
+        eq(noticeDeletions.workspaceId, workspaceId),
+        eq(noticeDeletions.id, id),
+        isNull(noticeDeletions.scopeId),
       ),
     )
     .for('update')
@@ -88,23 +99,40 @@ export async function updateNotice(tx: Tx, current: Row, draft: NoticeDraft): Pr
   return row as Row;
 }
 
-/** A soft delete (#3764): the row stays, `deleted_at` is stamped and the revision rises like an edit's. */
-export async function deleteNotice(tx: Tx, current: Row): Promise<Row> {
-  return setDeleted(tx, current, sql`now()`);
-}
-
-/** Undoes a soft delete: the row is live again and the revision rises once more. */
-export async function restoreNotice(tx: Tx, current: Row): Promise<Row> {
-  return setDeleted(tx, current, null);
-}
-
-async function setDeleted(tx: Tx, current: Row, deletedAt: SQL | null): Promise<Row> {
-  const [row] = await tx
-    .update(notices)
-    .set({ deletedAt, revision: current.revision + 1, updatedAt: sql`now()` })
-    .where(and(eq(notices.workspaceId, current.workspaceId), eq(notices.id, current.id)))
+/**
+ * A delete (#3764): in this transaction the row moves into the tombstone table with the revision an edit would have
+ * produced, and leaves `notices`. Answers the tombstone; `revision` is the version a restore must name.
+ */
+export async function deleteNotice(tx: Tx, current: Row, deletedBy: string): Promise<Tombstone> {
+  const [tombstone] = await tx
+    .insert(noticeDeletions)
+    .values({
+      ...current,
+      revision: current.revision + 1,
+      updatedAt: sql`now()`,
+      deletedAt: sql`now()`,
+      deletedBy,
+    })
     .returning();
-  return row as Row;
+  await tx
+    .delete(notices)
+    .where(and(eq(notices.workspaceId, current.workspaceId), eq(notices.id, current.id)));
+  return tombstone as Tombstone;
+}
+
+/** Undoes a delete: the row returns to `notices` with the same id and one more revision, and the tombstone is removed. */
+export async function restoreNotice(tx: Tx, current: Tombstone): Promise<Row> {
+  const { deletedAt: _deletedAt, deletedBy: _deletedBy, ...row } = current;
+  const [restored] = await tx
+    .insert(notices)
+    .values({ ...row, revision: current.revision + 1, updatedAt: sql`now()` })
+    .returning();
+  await tx
+    .delete(noticeDeletions)
+    .where(
+      and(eq(noticeDeletions.workspaceId, current.workspaceId), eq(noticeDeletions.id, current.id)),
+    );
+  return restored as Row;
 }
 
 /**
@@ -115,7 +143,7 @@ export async function listGlobalNotices(tx: Tx, workspaceId: string): Promise<No
   const rows = await tx
     .select()
     .from(notices)
-    .where(and(eq(notices.workspaceId, workspaceId), isNull(notices.scopeId), isNull(notices.deletedAt)))
+    .where(and(eq(notices.workspaceId, workspaceId), isNull(notices.scopeId)))
     .orderBy(desc(notices.updatedAt), asc(notices.id));
   return rows.map(toNotice);
 }
@@ -138,7 +166,6 @@ export async function listHomeNotices(
         eq(notices.workspaceId, workspaceId),
         targetScopeId === null ? isNull(notices.scopeId) : eq(notices.scopeId, targetScopeId),
         gt(notices.until, nowWallClock),
-        isNull(notices.deletedAt),
       ),
     )
     .orderBy(asc(notices.until), asc(notices.id));

@@ -24,10 +24,12 @@ import {
   listGlobalNotices,
   listHomeNotices,
   lockNotice,
+  lockTombstone,
   restoreNotice,
   toNotice,
   updateNotice,
 } from './notice-store.js';
+import type { Tombstone } from './notice-store.js';
 import {
   type NoticeOperation,
   type NoticeWriteHeaders,
@@ -183,9 +185,12 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
           await auditNotice('platform_notice_created', notice.id, { revision_after: row.revision });
           return answer<Notice>(correlationId, 'ok', { data: notice, version: notice.version });
         }
-        // A non-UUID id can never name a row; never let it reach a uuid cast.
+        // A non-UUID id can never name a row; never let it reach a uuid cast. Restore reads the tombstone (global
+        // notices only); its absence and a stale version are judged after the lock, permission first.
         const current = isUuid(input.id)
-          ? await lockNotice(tx, actor.workspace_id, input.id, input.kind === 'restore')
+          ? input.kind === 'restore'
+            ? await lockTombstone(tx, actor.workspace_id, input.id)
+            : await lockNotice(tx, actor.workspace_id, input.id)
           : null;
         // The row lock may have queued behind another writer; judge again before revealing anything.
         if (!(await stillHoldsConsole(tx))) return refused();
@@ -196,7 +201,7 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
         }
         if (input.kind === 'delete') {
           // The revision rises like an edit's, so the answer carries the version to restore under.
-          const deleted = await deleteNotice(tx, current);
+          const deleted = await deleteNotice(tx, current, actor.actor_id);
           await auditNotice('platform_notice_deleted', current.id, {
             revision_before: current.revision,
           });
@@ -206,7 +211,7 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
           });
         }
         if (input.kind === 'restore') {
-          const restored = await restoreNotice(tx, current);
+          const restored = await restoreNotice(tx, current as Tombstone);
           await auditNotice('platform_notice_restored', current.id, {
             revision_before: current.revision,
             revision_after: restored.revision,

@@ -862,11 +862,25 @@ table grants are unchanged. Drizzle-generated journal/snapshot accompany the SQL
 UUID id, workspace, server-stamped `author_actor_id`, `created_at`/`updated_at` (never returned), integer `revision`
 (`v<revision>` on the wire), bilingual title/content with `char_length` checks (200/10000), nullable `scope_id`
 (targeting, not an access boundary) and `until` as a naive `timestamp` (Asia/Seoul wall clock, compared at second
-precision). Index `(workspace_id, until)`. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (hard delete; a
-delete replays from `core.idempotency_keys`), `platform_migrate` ALL. Reserved slot `0079`: it ships after `0077`
+precision). Index `(workspace_id, until)`. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (since 0165 a
+delete moves the row to `platform.notice_deletions`; a delete replays from `core.idempotency_keys`), `platform_migrate` ALL. Reserved slot `0079`: it ships after `0077`
 (#1104) and `0078` (#1105); the journal and snapshot are generated when those are merged, never faked ahead of
 them, and a later merger renumbers to the next free slot. Integration teardown deletes `platform.notices` and the
 actor's `core.idempotency_keys` rows before `core.actors`.
+
+### #3764 notice delete tombstones (0165)
+
+`0165_notice_deletions.sql` adds `platform.notice_deletions` (drizzle `db/schema/platform.ts`, owner
+`modules/platform-notices`): the delete tombstone of a notice. A delete moves the whole `platform.notices` row here in
+the write's transaction (same id and columns, `revision` + 1, plus `deleted_at` and `deleted_by` → `core.actors`) and
+removes it from `platform.notices`; restore moves it back with the same id and `revision` + 1. No index: the primary
+key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
+with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
+(ADR-0177) runs the previous backend, which reads `platform.notices` without the filter and would list and serve
+deleted notices again; `platform.notices` itself is unchanged, so that backend is right. The table holds the notice
+body and has no read path (no audit detail, no receipt body); only restore reads it, scoped to the workspace.
+Tombstones are kept — no purge job (`.planning/backlog.md`). Integration teardown deletes `platform.notice_deletions`
+(`author_actor_id` and `deleted_by`) before `platform.notices` and `core.actors`.
 
 ### #622 platform port usage and client errors (0075)
 

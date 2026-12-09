@@ -2196,6 +2196,51 @@ describe('declared gaps: implemented ports, site grants, siteless destinations (
     expect(results.find(r => r.id === 'port · defaultRangeTo() is a naive wall-clock')?.status).toBe('passed');
   });
 
+  it('restoreNotice is an optional capability: a host that omits the member skips its checks and nothing fails', async () => {
+    const h = fresh();
+    const { restoreNotice: _omitted, ...adapter } = h.adapter;
+    const results = await runServerConformance({ ...h, adapter });
+    expect(results.filter(r => r.status === 'failed')).toEqual([]);
+    const skipped = results.filter(r => r.status === 'skipped').map(r => r.id);
+    for (const id of [
+      'port · restoreNotice undoes a delete under the version; the notice is listed again — not implemented: restoreNotice',
+      'port · restoreNotice without console:access → forbidden — not implemented: restoreNotice',
+    ]) expect(skipped).toContain(id);
+    expect(skipped.filter(id => id.includes('restoreNotice'))).toHaveLength(2);
+    expect(results.find(r => r.id.startsWith('port · notices: create, update under the version'))?.status).toBe('passed');
+  });
+  it.each([
+    ['a failed post-delete list keeps the notice', 'listNotices'],
+    ['a version that never advances', 'versions'],
+  ] as const)('the restore check fails on %s', async (_label, breaks) => {
+    const h = fresh();
+    // `listNotices` fails between this notice's delete and its restore, then reads on; `restoreNotice` restores for real
+    // but reports the delete's version instead of the one it advanced to. Other checks run alongside, so the break is
+    // tied to one notice id, not to call order.
+    let brokenId: string | null = null;
+    const base = h.adapter;
+    const listNotices = base.listNotices;
+    const adapter: PlatformAdapter = {
+      ...base,
+      listNotices: async signal => {
+        if (brokenId !== null) return { outcome: 'forbidden', data: null, message: 'broken', trust: null, assessments: [] } as never;
+        return listNotices(signal);
+      },
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (breaks === 'listNotices' && r.outcome === 'ok') brokenId = input.id;
+        return r;
+      },
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        brokenId = null;
+        return breaks === 'versions' ? { ...r, version: input.expectedVersion, data: r.data && { ...r.data, version: input.expectedVersion } } : r;
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    expect(results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'))?.status).toBe('failed');
+  });
+
   it('skips the site checks on a server with no site grants, and only those', async () => {
     const h = fresh();
     const session = { ...h.adapter.session(), scopes: [] };

@@ -258,9 +258,23 @@ function declareGaps(harness: ServerConformanceHarness, checks: ConformanceCheck
   for (const check of checks) {
     // Every check declares the ports it calls where it is defined; an untagged one would dodge `implemented`.
     if (!check.uses?.length) throw new Error(`conformance check declares no port methods (uses): ${check.id}`);
-    const missing = implemented
-      ? (check.uses ?? []).filter(method => !storeUses.has(method) && !implemented.has(method as PortMethod))
-      : [];
+    // `restoreNotice` is an optional adapter capability (#3764): a host that omits the member skips its checks even
+    // without an `implemented` list (absent = every *required* method). An adapter that resolves its members from the
+    // active actor (a Proxy) refuses a probe outside an actor; it is taken as providing the member.
+    const provided = (() => {
+      try {
+        return typeof harness.adapter.restoreNotice === 'function';
+      } catch {
+        return true;
+      }
+    })();
+    const omitted = (check.uses ?? []).includes('restoreNotice') && !provided ? ['restoreNotice'] : [];
+    const missing = [
+      ...new Set([
+        ...omitted,
+        ...(implemented ? (check.uses ?? []).filter(method => !storeUses.has(method) && !implemented.has(method as PortMethod)) : []),
+      ]),
+    ];
     if (missing.length > 0) {
       check.mode = 'skipped';
       check.baseId ??= check.id;

@@ -224,17 +224,22 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       if (createdBad) return createdBad;
       const notice = created.data!;
       const gone = await adapter.deleteNotice({ id: notice.id, expectedVersion: notice.version, idempotencyKey: crypto.randomUUID() });
-      if (gone.outcome !== 'ok') return `deleteNotice: expected ok, got ${describeAction(gone)}`;
-      if (gone.version === null) return 'deleteNotice: the ok answer carries the version to restore under';
+      if (gone.version === null || gone.version === notice.version) return 'deleteNotice: the ok answer carries a version the delete advanced';
       const listed = await adapter.listNotices();
-      if (listed.outcome !== 'empty' && listed.data?.items.some(item => item.id === notice.id)) return 'a deleted notice is still listed';
-      const restored = await adapter.restoreNotice({ id: notice.id, expectedVersion: gone.version, idempotencyKey: crypto.randomUUID() });
+      const listMissing = missingEnvelopeKey(listed, 'assessments') ?? missingEnvelopeKey(listed, 'trust');
+      if (listMissing) return `listNotices after the delete: ${listMissing}`;
+      // Only a successful `ok` / `empty` list proves the notice is absent; a failed read proves nothing.
+      if (listed.outcome !== 'ok' && listed.outcome !== 'empty') return `listNotices after the delete: expected ok or empty, got ${describeResponse(listed)}`;
+      if (listed.data?.items.some(item => item.id === notice.id)) return 'a deleted notice is still listed';
+      const restored = await adapter.restoreNotice!({ id: notice.id, expectedVersion: gone.version, idempotencyKey: crypto.randomUUID() });
       const restoredBad = noticeProblem(restored, 'restoreNotice');
       if (restoredBad) return restoredBad;
       if (restored.data!.id !== notice.id) return 'restoreNotice answers the restored notice';
+      if (restored.data!.version === gone.version) return 'restore must advance the version past the delete';
       const again = await adapter.listNotices();
       if (again.outcome !== 'ok' || !again.data?.items.some(item => item.id === notice.id)) return 'listNotices does not return the restored notice';
-      const live = await adapter.restoreNotice({ id: notice.id, expectedVersion: restored.data!.version, idempotencyKey: crypto.randomUUID() });
+      if (again.data.items.filter(item => item.id === notice.id && item.version === restored.data!.version).length !== 1) return 'the listed restored notice carries the version restore answered';
+      const live = await adapter.restoreNotice!({ id: notice.id, expectedVersion: restored.data!.version, idempotencyKey: crypto.randomUUID() });
       if (live.outcome !== 'not_found') return `restoring a notice that is not deleted: expected not_found, got ${describeAction(live)}`;
       return null;
     },
@@ -273,7 +278,7 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
   for (const [method, send] of [
     ['saveNotice', () => adapter.saveNotice({ ...draft(), idempotencyKey: crypto.randomUUID() })],
     ['deleteNotice', () => adapter.deleteNotice({ id: 'conformance-none', expectedVersion: 'v1', idempotencyKey: crypto.randomUUID() })],
-    ['restoreNotice', () => adapter.restoreNotice({ id: 'conformance-none', expectedVersion: 'v1', idempotencyKey: crypto.randomUUID() })],
+    ['restoreNotice', () => adapter.restoreNotice!({ id: 'conformance-none', expectedVersion: 'v1', idempotencyKey: crypto.randomUUID() })],
   ] as const) {
     checks.push({
       id: `port · ${method} without console:access → forbidden`,

@@ -68,7 +68,7 @@
 
 `UsageSummary.undeclaredMenuPermissions?: { menuId: string; permission: string; reason: string }[]`는 서버가 메뉴 선언 스냅샷과 서버 권한 선언을 대조한 배포 진단이다(#1846). 이용 이력이 없는 메뉴도 포함하며 조회 기간과 무관하다. `reason`은 영어 진단 문자열이다. 스냅샷이 없거나 미선언 권한이 없으면 필드를 생략한다. 기존 `console:access` 권한으로만 읽고 권한 부여나 메뉴 접근 판정은 바꾸지 않는다. 이전 서버의 필드 없는 응답도 유효하다. 공유 스키마는 `@ap/contract-schemas`의 `usageSummarySchema`, 생성 파일은 `schemas/usageSummary.json`이다.
 
-**`signal` 전파(새 포트 공통):** 읽기 포트는 호출자의 `AbortSignal`을 전송에 그대로 연결한다(중단은 `AbortError`). 첫 인수가 `signal`인 `readPreferences`·`listNotices`는 실제 `AbortSignal`이 아닌 값이 와도(드리프트 점검의 자리표시 인수) 동기 예외나 요청 생략 없이 요청을 보낸다. 쓰기(`patchPreferences`·`importPreferences`·`saveNotice`·`deleteNotice`)도 같은 방식으로 신호를 전달하되 보낸 쓰기는 되돌리지 못한다. 어댑터는 본문을 보내기 전에 클라이언트 쪽에서 검증하지 않는다 — 판정은 서버 몫이다.
+**`signal` 전파(새 포트 공통):** 읽기 포트는 호출자의 `AbortSignal`을 전송에 그대로 연결한다(중단은 `AbortError`). 첫 인수가 `signal`인 `readPreferences`·`listNotices`는 실제 `AbortSignal`이 아닌 값이 와도(드리프트 점검의 자리표시 인수) 동기 예외나 요청 생략 없이 요청을 보낸다. 쓰기(`patchPreferences`·`importPreferences`·`saveNotice`·`deleteNotice`·`restoreNotice`(선택 멤버))도 같은 방식으로 신호를 전달하되 보낸 쓰기는 되돌리지 못한다. 어댑터는 본문을 보내기 전에 클라이언트 쪽에서 검증하지 않는다 — 판정은 서버 몫이다.
 
 
 `@ap/contracts`의 `PORT_INPUT_PATTERNS`는 기존 감사 type·메뉴 ID·필터 텍스트 문법의 원본이다. 콘솔과 mock은 같은 정규식·검증 함수를 사용한다. 다른 언어의 서버는 `vocab.json.portInputPatterns`의 `source`·`flags`를 기준으로 사본의 drift를 검사한다.

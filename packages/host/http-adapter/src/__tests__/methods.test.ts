@@ -159,7 +159,7 @@ const TABLE = {
   restoreNotice: {
     http: { method: 'POST', path: '/api/v1/platform/notices/restore', csrf: true, body: NOTICE_DELETE },
     reply: ACTION_OK,
-    call: (a) => a.restoreNotice(NOTICE_DELETE),
+    call: (a) => a.restoreNotice?.(NOTICE_DELETE),
   },
   uploadFile: {
     http: { method: 'POST', path: '/api/v1/platform/files', csrf: true },
@@ -245,7 +245,7 @@ describe('method table', () => {
     const { adapter, sent } = await ready(() => json(ACTION_OK));
     await adapter.saveNotice({ ...NOTICE_CREATE, id: 'N-1', expectedVersion: 'v3' });
     await adapter.deleteNotice(NOTICE_DELETE);
-    await adapter.restoreNotice({ ...NOTICE_DELETE, idempotencyKey: 'k-3' });
+    await adapter.restoreNotice?.({ ...NOTICE_DELETE, idempotencyKey: 'k-3' });
     const [save, remove, restore] = sent() as [Call, Call, Call];
     expect(save.headers['Idempotency-Key']).toBe('k-1');
     expect(save.headers['If-Match']).toBe('v3');

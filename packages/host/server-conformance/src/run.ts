@@ -11,16 +11,16 @@ import { ConformanceCallTimeout } from './call-timeout';
 const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 
 // The real-server adapter resolves methods from the active actor and need not enumerate them.
-type OptionalPortMethod = 'listEquipmentFacts' | 'uploadFile' | 'fileDownloadHref';
+type OptionalPortMethod = 'listEquipmentFacts' | 'uploadFile' | 'fileDownloadHref' | 'restoreNotice';
 const ADAPTER_METHODS = {
   session: true, validateScope: true, listAxisOptions: true, searchEquipment: true, resolveSelection: true,
   publishedMetrics: true, contextOptions: true, evaluateSelection: true, getEntity: true, menuQuery: true,
   menuAction: true, defaultRangeTo: true, recordUsage: true, reportClientError: true, usageSummary: true,
   usageNextScreens: true, auditTrail: true, entityAudit: true, accessDirectory: true, listAnnotations: true,
   saveAnnotation: true, deleteAnnotation: true, readPreferences: true, patchPreferences: true, importPreferences: true,
-  lookupPeople: true, listNotices: true, saveNotice: true, deleteNotice: true, restoreNotice: true, subscribe: true,
+  lookupPeople: true, listNotices: true, saveNotice: true, deleteNotice: true, subscribe: true,
 } satisfies Record<Exclude<PortMethod, OptionalPortMethod>, true>;
-const OPTIONAL_ADAPTER_METHODS: readonly OptionalPortMethod[] = ['listEquipmentFacts', 'uploadFile', 'fileDownloadHref'];
+const OPTIONAL_ADAPTER_METHODS: readonly OptionalPortMethod[] = ['listEquipmentFacts', 'uploadFile', 'fileDownloadHref', 'restoreNotice'];
 
 type EndCheck = () => void;
 

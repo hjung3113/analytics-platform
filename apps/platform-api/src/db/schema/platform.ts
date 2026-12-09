@@ -120,8 +120,6 @@ export const notices = platformSchema.table(
     revision: integer('revision').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-    /** Soft delete (#3764, ADR-0183 rule 8): the row stays so a delete can be undone by a server write. */
-    deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (t) => ({
     workspaceUntilIdx: index('notices_workspace_until_idx').on(t.workspaceId, t.until),
@@ -130,5 +128,45 @@ export const notices = platformSchema.table(
     titleEnCheck: check('notices_title_en_check', sql`char_length(${t.titleEn}) <= 200`),
     contentKoCheck: check('notices_content_ko_check', sql`char_length(${t.contentKo}) <= 10000`),
     contentEnCheck: check('notices_content_en_check', sql`char_length(${t.contentEn}) <= 10000`),
+  }),
+);
+
+/**
+ * Delete tombstone of a notice (#3764, ADR-0183 rule 8). A delete moves the whole row here (same id, `revision` + 1,
+ * plus who deleted and when) and restore moves it back with the same id. It holds the notice body, so nothing but
+ * restore reads it: no read path, no audit detail, no receipt body. A `deleted_at` column on `notices` would make an
+ * image-only rollback (previous backend, ADR-0177) list and serve deleted notices again; a moved row is simply gone.
+ */
+export const noticeDeletions = platformSchema.table(
+  'notice_deletions',
+  {
+    id: uuid('id').primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    authorActorId: uuid('author_actor_id')
+      .notNull()
+      .references(() => actors.id),
+    titleKo: text('title_ko').notNull(),
+    titleEn: text('title_en').notNull(),
+    contentKo: text('content_ko').notNull(),
+    contentEn: text('content_en').notNull(),
+    scopeId: text('scope_id'),
+    until: timestamp('until', { mode: 'string' }).notNull(),
+    revision: integer('revision').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull(),
+    /** The console actor whose delete moved the row here. */
+    deletedBy: uuid('deleted_by')
+      .notNull()
+      .references(() => actors.id),
+  },
+  (t) => ({
+    revisionCheck: check('notice_deletions_revision_check', sql`${t.revision} >= 1`),
+    titleKoCheck: check('notice_deletions_title_ko_check', sql`char_length(${t.titleKo}) <= 200`),
+    titleEnCheck: check('notice_deletions_title_en_check', sql`char_length(${t.titleEn}) <= 200`),
+    contentKoCheck: check('notice_deletions_content_ko_check', sql`char_length(${t.contentKo}) <= 10000`),
+    contentEnCheck: check('notice_deletions_content_en_check', sql`char_length(${t.contentEn}) <= 10000`),
   }),
 );

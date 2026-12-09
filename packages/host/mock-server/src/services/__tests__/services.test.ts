@@ -279,6 +279,24 @@ describe('notices', () => {
     expect(await ids()).toEqual(before);
     expect((await restoreNotice({ ...input, idempotencyKey: key(27) }, undefined, as('admin'))).outcome).toBe('not_found');
   });
+
+  it('a receipt names its operation: delete and restore with one key and an identical body are a reuse, not a replay', async () => {
+    const key = (n: number) => `abcdefab-1234-4234-8234-${String(n).padStart(12, '0')}`;
+    const deleted = await deleteNotice({ id: 'N-mock-1', expectedVersion: 'v1', idempotencyKey: key(30) }, undefined, as('admin'));
+    expect(deleted).toMatchObject({ outcome: 'ok', replayed: false, data: { id: 'N-mock-1' } });
+    // The same request as the other operation: the stored delete answer is not restore's to replay.
+    expect(await restoreNotice({ id: 'N-mock-1', expectedVersion: 'v1', idempotencyKey: key(30) }, undefined, as('admin'))).toMatchObject({
+      outcome: 'invalid',
+      fieldErrors: [{ path: ['idempotencyKey'], code: 'reused' }],
+    });
+    const restored = await restoreNotice({ id: 'N-mock-1', expectedVersion: 'v2', idempotencyKey: key(31) }, undefined, as('admin'));
+    expect(restored).toMatchObject({ outcome: 'ok', replayed: false, version: 'v3' });
+    expect(await deleteNotice({ id: 'N-mock-1', expectedVersion: 'v2', idempotencyKey: key(31) }, undefined, as('admin'))).toMatchObject({
+      outcome: 'invalid',
+      fieldErrors: [{ path: ['idempotencyKey'], code: 'reused' }],
+    });
+    expect(storedNotices().find(row => row.id === 'N-mock-1')?.deletedAt).toBeUndefined();
+  });
 });
 
 describe('uploadFile', () => {
