@@ -193,7 +193,7 @@ export function DetailPanelHeader({
                   onFocus={event => { if (event.currentTarget.hasAttribute('data-detail-initial-focus')) event.preventDefault(); }}>
                   <X className="size-4" aria-hidden />
                 </Button>
-              </TooltipTrigger><TooltipContent onEscapeKeyDown={rememberDetailCloseTooltipEscape}>{closeLabel}</TooltipContent></Tooltip></TooltipProvider>
+              </TooltipTrigger><TooltipContent portal onEscapeKeyDown={rememberDetailCloseTooltipEscape}>{closeLabel}</TooltipContent></Tooltip></TooltipProvider>
             )}
           </div>
         )}
