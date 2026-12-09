@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { StrictMode, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -571,6 +571,20 @@ describe('ViewSelector rename (#3764 UX-05)', () => {
     await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
     expect(await within(dialog).findByRole('alert')).toBeVisible();
     expect(field).toHaveValue('Kept draft');
+  });
+
+  it('settles a live dialog under React Strict Mode: success closes it, failure unlocks it', async () => {
+    const onRename = vi.fn().mockResolvedValueOnce({ ok: false, reason: 'invalid' }).mockResolvedValueOnce({ ok: true, value: null });
+    render(<StrictMode><Harness onRename={onRename} /></StrictMode>);
+    const user = await open();
+    const { dialog, field } = await openDialog(user);
+    await user.clear(field);
+    await user.type(field, 'Strict name');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toBeVisible();
+    expect(field).not.toHaveAttribute('readonly');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
   });
 
   it('closes without writing when the name is unchanged', async () => {

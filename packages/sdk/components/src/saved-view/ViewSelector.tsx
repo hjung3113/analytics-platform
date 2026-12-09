@@ -374,7 +374,8 @@ function RenameDialogBody({ entry, onRename, onDone, onCloseFocus }: {
   const [failure, setFailure] = useState<string | null>(null);
   // A dialog closed while its write was pending ignores the answer; a later dialog is a new attempt.
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  // Set in setup, not only at creation: Strict Mode replays setup → cleanup → setup on mount.
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const missing = name.trim() === '';
   const submit = async () => {
     if (busy) return;
