@@ -207,6 +207,67 @@ describe('toasts per session generation (#2075)', () => {
       expect(listed()).toBe('');
     } finally { vi.useRealTimers(); }
   });
+  it('an urgent toast committed while an older one is still pending does not disarm it: it expires on schedule and still holds and releases', async () => {
+    const { adapter, change } = sessionAdapter(testSession(['platform:view']));
+    const commits: string[] = [];
+    let completeSave = () => {};
+    let savedId = -1;
+    function Save() {
+      const { toast } = useHostPlatform();
+      const toasts = useToastList();
+      const [saved, setSaved] = useState(false);
+      useLayoutEffect(() => {
+        completeSave = () => startTransition(() => { savedId = toast('Saved'); setSaved(true); });
+      }, [toast]);
+      useLayoutEffect(() => {
+        if (toasts.some(entry => entry.text === 'Saved')) commits.push(toasts.map(entry => entry.text).join(','));
+      }, [saved, toasts]);
+      return null;
+    }
+    function Log() {
+      const toasts = useToastList();
+      useLayoutEffect(() => { commits.push(toasts.map(entry => entry.text).join(',')); }, [toasts]);
+      return null;
+    }
+    vi.useFakeTimers();
+    try {
+      const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <Probe /><Log /><Save /><ToastProbe />
+      </PlatformProvider></I18nProvider>);
+      const timers = vi.getTimerCount();
+      act(() => { host.toast('Older'); });
+      // Outside `act`: inside its scope React entangles the two list updates and commits them together.
+      completeSave(); flushSync(() => host.toast('Other'));
+      await act(async () => {});
+      // The urgent commit came first and evicted «Older»; the pending «Saved» committed after it with its timer intact.
+      expect(commits).toEqual(['', 'Older', 'Older,Other', 'Saved,Other', 'Saved,Other']);
+      expect(listed()).toBe('SavedOther');
+      act(() => { vi.advanceTimersByTime(4000); });
+      expect(listed()).toBe('SavedOther');
+      act(() => { host.holdToast(savedId, true); });
+      act(() => { vi.advanceTimersByTime(2000); });
+      // Held: «Saved» outlives its 5 s; «Other», raised about the same time and not held, is gone.
+      expect(listed()).toBe('Saved');
+      act(() => { host.holdToast(savedId, false); });
+      act(() => { vi.advanceTimersByTime(4000); });
+      expect(listed()).toBe('Saved');
+      // Released: a fresh 5 s, then gone by its own timer.
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(listed()).toBe('');
+      // No toast timer outlives the list: none after expiry, none after a session change, none after unmount.
+      expect(vi.getTimerCount()).toBe(timers);
+      let late = 0;
+      act(() => { late = host.toast('늦게'); });
+      await change(testSession(['platform:view'], { user: { id: 'u2', name: 'u2' } }));
+      expect(vi.getTimerCount()).toBe(timers);
+      act(() => { host.toast('새 세대'); });
+      view.unmount();
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(vi.getTimerCount()).toBe(timers);
+      expect(late).toBeGreaterThan(0);
+    } finally { vi.useRealTimers(); }
+  });
+
 
   it('a third toast queued by a transition that suspends does not disarm a toast still on screen', async () => {
     const { adapter } = sessionAdapter(testSession(['platform:view']));

@@ -10,8 +10,8 @@ export const ACTION_OUTCOME_DURATION_MS = 4000;
 export type ActionOutcomeError = Extract<Result<unknown>, { ok: false }>;
 /**
  * Reverses the write. The toast is gone before this runs; its own outcome is said in a second toast. A returned failure (`ok: false`)
- * is a confirmed refusal; a throw or a rejection is read as «not confirmed», so a caller whose write may have landed without an
- * answer must not throw for it.
+ * is a confirmed refusal, the only case for it: the copy says the change stays. An undo that is not confirmed (no answer, or a write
+ * that may have landed without one) throws or rejects; the copy then leaves the status open.
  */
 export interface ActionOutcomeUndo {
   /** Defaults to «되돌리기»; blank falls back to it too. */

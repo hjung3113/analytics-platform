@@ -306,20 +306,20 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   }, [gen]);
   const isCurrentGeneration = useCallback(() => revisions.state === 'active' && revisions.get() === revision
     && !retiredGens.current.has(gen) && adapter.session() === session, [revisions, revision, gen, adapter, session]);
-  // The cap is two. A toast retires (timer, duration, owner) with the commit that evicts it, not with the call that raised its
-  // successor: raised inside a transition that suspends, the third toast is not on screen yet and the first still is, with its timer.
-  // Toast ids only rise, so a duration key older than the newest committed toast of its list is the one that commit dropped.
+  // The cap is two. A toast retires (timer, duration, owner) with the commit that evicts it: only an id the previous commit showed and
+  // this one does not. A raised but not yet committed toast (inside a transition, suspended or lower priority than an urgent one) is
+  // never retired here, whatever its id, so it keeps its timer, duration and hold when it commits.
+  const committedToastIds = useRef<ReadonlySet<number>>(new Set());
   useLayoutEffect(() => {
-    const newest = toasts[toasts.length - 1]?.id;
-    if (newest === undefined) return;
     const shown = new Set(toasts.map(toast => toast.id));
-    for (const old of durations.current.keys()) {
-      if (old >= newest || shown.has(old)) continue;
-      clearTimeout(timers.current.get(old));
-      timers.current.delete(old);
-      durations.current.delete(old);
-      toastOwners.current.delete(old);
+    for (const id of committedToastIds.current) {
+      if (shown.has(id)) continue;
+      clearTimeout(timers.current.get(id));
+      timers.current.delete(id);
+      durations.current.delete(id);
+      toastOwners.current.delete(id);
     }
+    committedToastIds.current = shown;
   }, [toasts]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
     const { tone = 'info', detail, action, durationMs } = options;

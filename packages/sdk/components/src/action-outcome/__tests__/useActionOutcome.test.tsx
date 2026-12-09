@@ -1,6 +1,7 @@
 // useActionOutcome (ADR-0183 rules 8–9): one success toast per write, «되돌리기» or «열기» as its one action, and an error never carried by a toast alone.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { groupId, type PlatformAdapter, type Result, type Session } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, UNDO_WINDOW_MS, useI18n, type Toast } from '@ap/kernel';
@@ -15,12 +16,17 @@ const registry = createRegistry({
 
 let outcome!: ActionOutcome;
 let live: readonly Toast[] = [];
+let screenGone = false;
+/** The screen that calls the hook; `tree(…, false)` unmounts it while the observer and the Provider stay. */
+function Screen() {
+  outcome = useActionOutcome();
+  useEffect(() => { screenGone = false; return () => { screenGone = true; }; }, []);
+  return null;
+}
 function Driver({ withHook = true }: { withHook?: boolean }) {
-  const hook = useActionOutcome();
-  if (withHook) outcome = hook;
   const toasts = useToastsForTest();
   live = toasts;
-  return <ul aria-label="toasts">{toasts.map(toast => <li key={toast.id} data-tone={toast.tone}>{toast.text}{toast.action && <button type="button" onClick={toast.action.onAction}>{toast.action.label}</button>}</li>)}</ul>;
+  return <>{withHook && <Screen />}<ul aria-label="toasts">{toasts.map(toast => <li key={toast.id} data-tone={toast.tone}>{toast.text}{toast.action && <button type="button" onClick={toast.action.onAction}>{toast.action.label}</button>}</li>)}</ul></>;
 }
 function English() {
   const { setLang } = useI18n();
@@ -167,17 +173,22 @@ describe('useActionOutcome', () => {
     expect(listed()).toEqual([]);
   });
 
-  it('the screen may leave while its toast stays: the action still runs and its answer is still said', async () => {
+  it('the screen unmounts while the Provider and the toast stay: after the session change its action neither runs nor speaks', async () => {
     const run = vi.fn(async () => ok(null));
-    const adapter = testAdapter();
+    const { adapter, change } = sessionAdapter();
     const view = render(tree(adapter));
     act(() => { outcome.report(ok(1), undoSpec(run)); });
     const action = live[0]!.action!.onAction;
     view.rerender(tree(adapter, false));
+    // The hook's screen is gone; the observer still draws the toast, so the Provider kept it.
+    expect(screenGone).toBe(true);
     expect(listed()).toEqual(['숨겼습니다.되돌리기']);
+    expect(live).toHaveLength(1);
+    await change();
+    expect(listed()).toEqual([]);
     await act(async () => { action(); });
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(listed()).toEqual(['되돌렸습니다']);
+    expect(run).not.toHaveBeenCalled();
+    expect(listed()).toEqual([]);
   });
 
   it('a failed write raises no toast and goes to onError with the failure', () => {
