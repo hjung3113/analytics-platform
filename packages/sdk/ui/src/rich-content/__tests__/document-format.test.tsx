@@ -63,11 +63,31 @@ describe('reader', () => {
     expect(container.firstElementChild).toHaveAttribute('data-rich-extended');
   });
 
+  // The structural blocks are styled on every surface that carries them, but the document typography (text size,
+  // line height, paragraph margins) stays with the surface that always had it, so existing comments do not change.
+  it('keeps the document typography on the VOC description only', () => {
+    const doc: TipTapDoc = { type: 'doc', content: [p('본문')] };
+    const voc = render(<RichContentRenderer doc={doc} surface="voc-description" mode="internal" />).container;
+    const comment = render(<RichContentRenderer doc={doc} surface="comment" mode="internal" />).container;
+    expect(voc.firstElementChild).toHaveAttribute('data-rich-typography');
+    expect(comment.firstElementChild).toHaveAttribute('data-rich-extended');
+    expect(comment.firstElementChild).not.toHaveAttribute('data-rich-typography');
+  });
+
   it.each(['public-update', 'reporter-reply'] as const)('draws a table and a code block on the external surface %s', (surface) => {
     const { container } = render(<RichContentRenderer doc={{ type: 'doc', content: [table, code] }} surface={surface} mode="reporter_visible" />);
     expect(container.querySelectorAll('table tr')).toHaveLength(2);
     expect(container.querySelector('table td')).toHaveTextContent('EQ-A');
     expect(container.querySelector('pre code')).toHaveTextContent('val x = 1');
+  });
+
+  // The language is stored as a free string (<=32 characters) and was written into the class attribute as is.
+  it.each(['comment', 'public-update'] as const)('draws no injected class from a code-block language on %s', (surface) => {
+    const hostile = { type: 'codeBlock', attrs: { language: 'x fixed inset-0' }, content: [{ type: 'text', text: 'a' }] };
+    const { container } = render(<RichContentRenderer doc={{ type: 'doc', content: [hostile, code] }} surface={surface} mode="internal" />);
+    const classes = [...container.querySelectorAll('pre code')].map(node => node.getAttribute('class') ?? '');
+    expect(classes.join(' ')).not.toMatch(/fixed|inset-0/);
+    expect(classes[1]).toContain('language-kotlin');
   });
 
   it('still drops, on a comment, what the comment surface does not carry', () => {

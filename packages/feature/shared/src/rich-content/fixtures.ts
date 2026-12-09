@@ -305,6 +305,17 @@ export const PLAIN_TEXT_FIXTURES: readonly PlainTextFixture[] = [
     }),
     text: '줄1 줄2\tx y z\t끝',
   },
+  {
+    // A table whose cells are all empty has no text: its TABs and newlines alone must not read as content.
+    doc: doc({
+      type: 'table',
+      content: [
+        { type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph' }] }, { type: 'tableCell', content: [{ type: 'paragraph' }] }] },
+        { type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph' }] }, { type: 'tableCell', content: [{ type: 'paragraph' }] }] },
+      ],
+    }),
+    text: '',
+  },
 ];
 
 export const invalidDocs: Record<RichContentFixtureSurface, InvalidRichContentFixture[]> = {

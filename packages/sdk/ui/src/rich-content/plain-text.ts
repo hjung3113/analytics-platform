@@ -135,5 +135,6 @@ export function richContentPlainText(doc: TipTapDoc): string {
   let text = blocks.map((block) => block.text).join('\n');
   if (!first.row) text = text.trimStart();
   if (!last.row) text = text.trimEnd();
-  return text;
+  // Cells without any text leave only TABs and newlines: that is no content, not a table of blanks.
+  return text.trim() === '' ? '' : text;
 }

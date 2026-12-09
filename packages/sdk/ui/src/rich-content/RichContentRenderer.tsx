@@ -6,7 +6,7 @@ import type { TipTapDoc } from './RichEditor';
 import { AttachmentRef, type AttachmentRefAttrs } from './extensions/attachmentRef';
 import { Mention } from './extensions/mention';
 import { AttachmentImage, readerBaseSchemas, readerBlockSchemas } from './content-schema';
-import { rendersStructuralBlocks } from './allowlist-local';
+import { hasFullEditorChrome, rendersStructuralBlocks } from './allowlist-local';
 import { withOutlineAnchors } from './outline';
 import { sanitizeClient, type ClientSanitizeSurface } from './sanitizeClient';
 
@@ -126,6 +126,7 @@ export function RichContentRenderer({
       data-mode={mode}
       data-rich-list-content=""
       data-rich-extended={surface && rendersStructuralBlocks(surface) || undefined}
+      data-rich-typography={surface && hasFullEditorChrome(surface) || undefined}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: BE sanitizer is authoritative per ADR-0011
       dangerouslySetInnerHTML={{ __html: html }}
     />
