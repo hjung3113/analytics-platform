@@ -19,6 +19,8 @@ const messages = {
   waiting: { ko: '대기 중', en: 'Waiting' },
   results: { ko: '{succeeded}개 완료 · {failed}개 실패', en: '{succeeded} succeeded · {failed} failed' },
   retry: { ko: '실패한 행만 다시 시도', en: 'Retry failed rows' },
+  earlierUnknown: { ko: '이전 실행의 미확정 결과', en: 'Earlier unconfirmed results' },
+  confirmAgain: { ko: '{action} 결과 확인', en: 'Confirm {action} results' },
   clear: { ko: '선택 해제', en: 'Clear selection' },
   unexpected: { ko: '처리 결과를 확인하지 못했습니다.', en: 'Could not confirm the result.' },
 };
@@ -53,7 +55,7 @@ export type BatchActionBarProps<Row, Request> = {
   actions: readonly BatchAction<Row, Request>[];
   /** Subtract the reported IDs from the current selection as each row succeeds. */
   onRowsSucceeded(ids: readonly string[]): void;
-  /** Remove selected IDs found missing before any command could be sent. */
+  /** Remove selected IDs found missing before a write could have been applied. */
   onRowsUnavailable?(ids: readonly string[]): void;
   /** Lock the consumer's selection synchronously while the signal is present. */
   onRunChange?(signal: AbortSignal | null): void;
@@ -96,7 +98,7 @@ export function BatchActionBar<Row, Request>({
   const reasonId = useId();
   const reasonInput = useRef<HTMLInputElement>(null);
   const activeRun = useRef<ActiveRun<Request> | null>(null);
-  const confirmations = useRef<ConfirmationLedger<Request>>(new Map());
+  const [confirmations, setConfirmations] = useState<ConfirmationLedger<Request>>(() => new Map());
   const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
   const [phase, setPhase] = useState<RunPhase<Request>>({ kind: 'idle' });
   const pending = phase.kind !== 'idle';
@@ -116,7 +118,7 @@ export function BatchActionBar<Row, Request>({
   useLayoutEffect(() => {
     if (pending || !onRowsUnavailable) return;
     const missing = selectedIds.filter(id => !byId.has(id) &&
-      !actions.some(target => confirmations.current.get(target.id)?.has(id)));
+      !actions.some(target => confirmations.get(target.id)?.has(id)));
     if (missing.length > 0) onRowsUnavailable(missing);
   });
   useLayoutEffect(() => () => {
@@ -142,13 +144,11 @@ export function BatchActionBar<Row, Request>({
     else void execute(target, 'new', reason);
   }
 
-  async function execute(target: BatchAction<Row, Request>, mode: RunMode, enteredReason?: string) {
+  async function execute(target: BatchAction<Row, Request>, mode: RunMode, enteredReason?: string, retryRecords?: AttemptRecords<Request>) {
     if (activeRun.current || selection.size === 0) return;
     const sharedReason = target.reason === 'forbidden' ? undefined : enteredReason?.trim() || undefined;
     if (mode === 'new' && target.reason === 'required' && !sharedReason) return;
-    const prior: AttemptRecords<Request> = (phase.batch?.actionId === target.id
-      ? phase.batch.records
-      : confirmations.current.get(target.id)) ?? new Map();
+    const prior = retryRecords ?? confirmations.get(target.id) ?? new Map();
     const planned = planRun(selection, prior, sharedReason, mode);
     const controller = new AbortController();
     const unlock = () => onRunChange?.(null);
@@ -171,7 +171,7 @@ export function BatchActionBar<Row, Request>({
       },
     });
     if (!records || controller.signal.aborted) return;
-    rememberConfirmations(confirmations.current, target.id, records);
+    setConfirmations(ledger => rememberConfirmations(ledger, target.id, records));
     activeRun.current = null;
     unlock();
     setPhase({ kind: 'idle', batch: { actionId: target.id, records } });
@@ -195,7 +195,7 @@ export function BatchActionBar<Row, Request>({
     setDraft(null);
     let batch: Batch<Request> | undefined;
     if (active && wait) {
-      rememberConfirmations(confirmations.current, wait.actionId, wait.records);
+      setConfirmations(ledger => rememberConfirmations(ledger, wait.actionId, wait.records));
       const { succeeded, failures } = summarize(wait.records);
       const newlySucceeded = succeeded - active.succeededBefore;
       if (newlySucceeded > 0) onSuccess?.(newlySucceeded);
@@ -210,10 +210,21 @@ export function BatchActionBar<Row, Request>({
 
   const hasSelection = selection.size > 0;
   const displayedSelectionCount = [...selection.values()].filter(label => label !== undefined).length;
-  const waiting = phase.kind === 'waiting' ? waitingRows(phase.batch.records, selection) : [];
+  const waiting = phase.kind === 'waiting' && retryAction ? waitingRows(phase.batch.records, selection) : [];
   const results = phase.batch && summarize(phase.batch.records);
   const report = results && (phase.kind === 'idle' || results.succeeded > 0 || results.failures.length > 0) ? results : null;
-  return <div className={hasSelection || report ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined}>
+  const earlierConfirmations = pending ? [] : actions.flatMap(target => {
+    const retained = confirmations.get(target.id);
+    if (!retained) return [];
+    const earlier = new Map(retained);
+    if (phase.batch?.actionId === target.id) {
+      for (const id of phase.batch.records.keys()) earlier.delete(id);
+    }
+    if (earlier.size === 0) return [];
+    const selectedCount = [...earlier.keys()].filter(id => selection.has(id)).length;
+    return [{ target, records: earlier, selectedCount }];
+  });
+  return <div className={hasSelection || report || earlierConfirmations.length > 0 ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined}>
     {hasSelection && <div className="flex flex-wrap items-end gap-2" aria-busy={pending}>
       <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>
       {action && action.reason !== 'forbidden' && <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}>
@@ -247,8 +258,19 @@ export function BatchActionBar<Row, Request>({
       </ul>
       <Button type="button" variant="secondary" size="toolbar" disabled={pending || !retryAction || !hasRetryableRows(phase.batch.records, selection)}
         onClick={() => {
-          if (retryAction) void execute(retryAction, 'retry');
+          if (retryAction) void execute(retryAction, 'retry', undefined, phase.batch?.records);
         }}>{t('retry')}</Button>
     </>}
+    {earlierConfirmations.map(({ target, records, selectedCount }) => <div key={target.id} className="space-y-1">
+      <p className="text-sm text-text-secondary">{t('earlierUnknown')}</p>
+      <ul aria-label={t('earlierUnknown')} className="space-y-1 text-sm text-text-secondary">
+        {Array.from(records.values(), attempt =>
+          <li key={attempt.rowId}><strong>{attempt.label}</strong> · {attempt.message}</li>)}
+      </ul>
+      <Button type="button" variant="secondary" size="toolbar" disabled={selectedCount === 0}
+        onClick={() => void execute(target, 'retry', undefined, records)}>
+        {t('confirmAgain', { action: typeof target.label === 'function' ? target.label(selectedCount || records.size) : target.label })}
+      </Button>
+    </div>)}
   </div>;
 }

@@ -23,7 +23,7 @@ type SettledAttempt<Request> = FailedAttempt<Request> | (AttemptRow & { state: '
 export type BatchAttempt<Request> = WaitingAttempt<Request> | SettledAttempt<Request>;
 export type AttemptRecords<Request> = ReadonlyMap<string, BatchAttempt<Request>>;
 type Confirmation<Request> = Extract<FailedAttempt<Request>, { state: 'sent-unknown' }>;
-export type ConfirmationLedger<Request> = Map<string, ReadonlyMap<string, Confirmation<Request>>>;
+export type ConfirmationLedger<Request> = ReadonlyMap<string, ReadonlyMap<string, Confirmation<Request>>>;
 export type Selection = ReadonlyMap<string, string | undefined>;
 export type RunMode = 'new' | 'retry';
 
@@ -36,13 +36,16 @@ export function settledAttempts<Request>(records: AttemptRecords<Request>): Sett
 
 export function rememberConfirmations<Request>(
   ledger: ConfirmationLedger<Request>, actionId: string, records: AttemptRecords<Request>,
-): void {
-  const pending = new Map<string, Confirmation<Request>>();
+): ConfirmationLedger<Request> {
+  const pending = new Map(ledger.get(actionId));
   for (const attempt of settledAttempts(records)) {
     if (attempt.state === 'sent-unknown') pending.set(attempt.rowId, attempt);
+    else pending.delete(attempt.rowId);
   }
-  if (pending.size > 0) ledger.set(actionId, pending);
-  else ledger.delete(actionId);
+  const next = new Map(ledger);
+  if (pending.size > 0) next.set(actionId, pending);
+  else next.delete(actionId);
+  return next;
 }
 
 function canRetry<Request>(attempt: SettledAttempt<Request>, selection: Selection): attempt is FailedAttempt<Request> {
@@ -68,6 +71,7 @@ export function planRun<Request>(
   if (mode === 'retry') {
     for (const attempt of settled) {
       if (attempt.state === 'dropped-before-send') continue;
+      if (attempt.state === 'sent-unknown' && !selection.has(attempt.rowId)) continue;
       plan.set(attempt.rowId, canRetry(attempt, selection) ? queue(attempt) : attempt);
     }
     return plan;
@@ -78,14 +82,12 @@ export function planRun<Request>(
   for (const [rowId, label] of selection) {
     const previous = confirmations.get(rowId);
     if (previous) {
-      // A confirmation already missing at press time is left for explicit retry.
+      // A confirmation already missing at press time is reported for explicit retry.
       if (label !== undefined) plan.set(rowId, queue(previous));
+      else plan.set(rowId, previous);
     } else {
       plan.set(rowId, { rowId, label: label ?? rowId, reason, state: 'waiting' });
     }
-  }
-  for (const [rowId, attempt] of confirmations) {
-    if (!plan.has(rowId)) plan.set(rowId, attempt);
   }
   return plan;
 }
@@ -116,10 +118,23 @@ export function applyOutcome<Request>(attempt: PreparedAttempt<Request>, outcome
   }
 }
 
+type WaitingRow =
+  | { kind: 'deselected' }
+  | { kind: 'gone' }
+  | { kind: 'send'; label: string };
+
+export function waitingRow<Request>(attempt: WaitingAttempt<Request>, selection: Selection): WaitingRow {
+  if (!selection.has(attempt.rowId)) return { kind: 'deselected' };
+  const label = attempt.previous?.state === 'sent-unknown' ? attempt.label : selection.get(attempt.rowId);
+  return label === undefined ? { kind: 'gone' } : { kind: 'send', label };
+}
+
 export function waitingRows<Request>(records: AttemptRecords<Request>, selection: Selection): { rowId: string; label: string }[] {
-  return Array.from(records.values()).flatMap(attempt => {
-    if (attempt.state !== 'waiting' || !selection.has(attempt.rowId)) return [];
-    const label = attempt.previous?.state === 'sent-unknown' ? attempt.label : selection.get(attempt.rowId);
-    return label === undefined ? [] : [{ rowId: attempt.rowId, label }];
-  });
+  const waiting: { rowId: string; label: string }[] = [];
+  for (const attempt of records.values()) {
+    if (attempt.state !== 'waiting') continue;
+    const row = waitingRow(attempt, selection);
+    if (row.kind === 'send') waiting.push({ rowId: attempt.rowId, label: row.label });
+  }
+  return waiting;
 }

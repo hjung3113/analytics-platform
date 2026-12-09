@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyOutcome, planRun, settledAttempts, waitingRows, type BatchAttempt,
+  applyOutcome, planRun, rememberConfirmations, settledAttempts, waitingRows, type BatchAttempt, type ConfirmationLedger,
 } from '../batchAttempts';
 
 const confirm = { key: 'confirm' };
@@ -49,6 +49,20 @@ describe('planRun', () => {
     const plan = planRun(new Map([['row', label]]), records(previous), 'edited reason', 'retry');
     expect(plan.get('row')).toEqual(expected);
   });
+});
+
+it('keeps an unselected confirmation in the ledger outside a later run of the same action', () => {
+  const previous = records(unknown);
+  const fresh = { ...succeeded, rowId: 'fresh', label: 'Fresh grant' };
+  const plan = planRun(new Map([[fresh.rowId, fresh.label]]), previous, undefined, 'new');
+  expect(Array.from(plan.keys())).toEqual([fresh.rowId]);
+
+  const initial: ConfirmationLedger<typeof confirm> = new Map();
+  const ledger = rememberConfirmations(initial, 'revoke', previous);
+  const afterSuccess = rememberConfirmations(ledger, 'revoke', records(fresh));
+  expect(afterSuccess.get('revoke')?.get(unknown.rowId)).toBe(unknown);
+  const afterConfirmation = rememberConfirmations(afterSuccess, 'revoke', records(succeeded));
+  expect(afterConfirmation.has('revoke')).toBe(false);
 });
 
 describe('applyOutcome', () => {

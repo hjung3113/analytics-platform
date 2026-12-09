@@ -1,5 +1,5 @@
 import type { BatchAction, BatchRowOutcome } from './BatchActionBar';
-import { applyOutcome, settleRefusal, type AttemptRecords, type BatchAttempt, type Selection } from './batchAttempts';
+import { applyOutcome, settleRefusal, waitingRow, type AttemptRecords, type BatchAttempt, type Selection } from './batchAttempts';
 
 type LiveBatch<Row, Request> = {
   byId: ReadonlyMap<string, Row>;
@@ -42,12 +42,18 @@ export async function runBatch<Row, Request>({
     for (;;) {
       const { selection, byId, actions } = getLive();
       const action = actions.find(item => item.id === actionId);
-      if (!action || !selection.has(id)) break;
+      if (!action) break;
+      const queued = waitingRow(attempt, selection);
+      if (queued.kind === 'deselected') break;
+      if (queued.kind === 'gone') {
+        records.set(id, settleRefusal(attempt, queued));
+        break;
+      }
       let resend = true;
       if (!('request' in attempt)) {
         resend = false;
         const row = byId.get(id);
-        attempt = { ...attempt, label: selection.get(id) ?? attempt.label };
+        attempt = { ...attempt, label: queued.label };
         try {
           const refusal = row === undefined ? 'gone' : action.canSend(row);
           if (row === undefined || refusal === 'gone') {

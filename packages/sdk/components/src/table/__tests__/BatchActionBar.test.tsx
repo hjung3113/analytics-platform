@@ -204,6 +204,42 @@ it('drops a selected row that disappears before the operator starts a batch', ()
   expect(run).not.toHaveBeenCalled();
 });
 
+it('removes a 429-only row from both the waiting display and the resend even if it remains selected', async () => {
+  const run = vi.fn<Run>()
+    .mockResolvedValueOnce({ kind: 'retry-after', message: 'Limited', seconds: 4 })
+    .mockResolvedValue(ok);
+  const onRowsUnavailable = vi.fn();
+  function Harness({ listed }: { listed: typeof rows }) {
+    const [ids, setIds] = useState(['0', '1']);
+    return <BatchActionBar rows={listed} selectedIds={ids} getRowId={row => row.id}
+      getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(run) }]}
+      onRowsSucceeded={succeeded => setIds(current => current.filter(id => !succeeded.includes(id)))}
+      onRowsUnavailable={missing => {
+        onRowsUnavailable(missing);
+        setIds(current => current.filter(id => !missing.includes(id)));
+      }} />;
+  }
+  const { rerender } = render(<Harness listed={rows} />, { wrapper: I18nProvider });
+
+  vi.useFakeTimers();
+  try {
+    reason();
+    submit();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole('status')).toHaveTextContent('남은 행 2개');
+    rerender(<Harness listed={rows.slice(1)} />);
+    expect(screen.getByRole('status')).toHaveTextContent('남은 행 1개');
+    expect(screen.getByRole('listitem')).toHaveTextContent('Mina · 대기 중');
+
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(run.mock.calls.map(([row]) => row.id)).toEqual(['0', '1']);
+    expect(onRowsUnavailable).toHaveBeenCalledExactlyOnceWith(['0']);
+    expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 function attemptHarness() {
   const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
   const canSend = vi.fn(() => null);
@@ -315,4 +351,41 @@ it.each(['clearing selection', 'running a different action'] as const)('confirms
   expect(prepare).toHaveBeenCalledExactlyOnceWith(rows[0], 'Annual review');
   expect(send.mock.calls[1]?.[0]).toBe(send.mock.calls[0]?.[0]);
   expect(send.mock.calls[1]?.[1].resend).toBe(true);
+});
+
+it('reports only the new run and keeps an earlier unselected request available for confirmation', async () => {
+  const { prepare, canSend, send } = attemptHarness();
+  send.mockResolvedValueOnce({ kind: 'unknown', message: 'Lost response' }).mockResolvedValue(ok);
+  function Harness() {
+    const [ids, setIds] = useState(['0']);
+    return <>
+      <button type="button" onClick={() => setIds(['0'])}>Select Hyun</button>
+      <button type="button" onClick={() => setIds(['1'])}>Select Mina</button>
+      <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+        actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', canSend, prepare, send }]}
+        onRowsSucceeded={succeeded => setIds(current => current.filter(id => !succeeded.includes(id)))}
+        onClear={() => setIds([])} />
+    </>;
+  }
+  render(<Harness />, { wrapper: I18nProvider });
+  reason();
+  submit();
+  expect(await screen.findByRole('listitem')).toHaveTextContent('Lost response');
+
+  fireEvent.click(screen.getByRole('button', { name: '선택 해제' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Select Mina' }));
+  reason('Mina reason');
+  submit();
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패'));
+  expect(send.mock.calls.map(([request]) => request.row.id)).toEqual(['0', '1']);
+  expect(screen.getByRole('list', { name: '이전 실행의 미확정 결과' })).toHaveTextContent('Lost response');
+  expect(screen.getByRole('button', { name: 'Revoke 결과 확인' })).toBeDisabled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Select Hyun' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke 결과 확인' }));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+  expect(prepare.mock.calls).toEqual([[rows[0], 'Annual review'], [rows[1], 'Mina reason']]);
+  expect(send.mock.calls[2]?.[0]).toBe(send.mock.calls[0]?.[0]);
+  expect(send.mock.calls[2]?.[1].resend).toBe(true);
+  await waitFor(() => expect(screen.queryByRole('list', { name: '이전 실행의 미확정 결과' })).toBeNull());
 });
