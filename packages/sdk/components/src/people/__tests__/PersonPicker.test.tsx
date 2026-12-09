@@ -133,6 +133,16 @@ it.each([
   expect(document.body.textContent?.toLowerCase()).not.toContain(uuid);
 });
 
+it('treats an opaque id with trailing space as the person\'s id in the option, selection and clear button', () => {
+  const member = { userId: 'opa-42 ', displayName: 'opa-42 ', affiliation: ' opa-42' };
+  mount({ initialOptions: [member], value: member });
+  fireEvent.click(field());
+  expect(screen.getByRole('option', { name: '이름 확인 불가' })).toBeVisible();
+  expect(field()).toHaveAccessibleDescription('이름 확인 불가');
+  expect(screen.getByRole('button', { name: '이름 확인 불가 선택 해제' })).toBeVisible();
+  expect(document.body.textContent).not.toContain('opa-42');
+});
+
 it('shows a search failure, retries and distinguishes an empty reply', async () => {
   const user = userEvent.setup();
   const search = vi.fn<PeopleSearch>().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce([]);

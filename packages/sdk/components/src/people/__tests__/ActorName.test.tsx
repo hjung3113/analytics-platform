@@ -64,6 +64,8 @@ it.each([
   ['uppercase UUID', KNOWN, KNOWN.toUpperCase(), '이름 확인 불가'],
   ['padded display', KNOWN, ' 김개발 ', '김개발'],
   ['case-sensitive opaque id', 'opaque', 'OPAQUE', 'OPAQUE'],
+  ['opaque id padded on both sides', 'opa-42 ', 'opa-42 ', '이름 확인 불가'],
+  ['opaque id padded, the name is its Kernel fallback', 'opa-42 ', '사용자 opa-42', '이름 확인 불가'],
 ])('normalises %s text from both the read and the directory', async (_case, id, name, expected) => {
   const mountLookup = mount(<>
     <button type="button">읽기 <ActorName id={id} name={name} /></button>

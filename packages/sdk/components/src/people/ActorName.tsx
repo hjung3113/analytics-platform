@@ -19,6 +19,6 @@ export function ActorName({ id, name, className }: ActorNameProps): ReactNode {
   const label = useActorLabels(id && !carried ? [id] : []);
   if (!id) return '—';
   const displayName = readablePersonText(carried || label(id), id);
-  const readableName = displayName && displayName !== t('personUnnamed', { id }) ? displayName : tx(COMPONENTS_MESSAGES.personNameUnavailable);
+  const readableName = displayName && displayName !== t('personUnnamed', { id }).trim() ? displayName : tx(COMPONENTS_MESSAGES.personNameUnavailable);
   return <span className={className}>{readableName}</span>;
 }
