@@ -1,10 +1,12 @@
 import { Check, CircleAlert, Copy } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Button } from '../components/shadcn/button.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/shadcn/tooltip.js';
 import { copyText } from '../utils/copyText.js';
 
 const DEFAULT_PREFIX_LENGTH = 8;
+/** How long the copied or failed feedback stays before the control returns to idle. */
+const FEEDBACK_MS = 2000;
 const messages = {
   ko: { copy: '복사', copied: '복사했습니다', failed: '복사하지 못했습니다' },
   en: { copy: 'Copy', copied: 'Copied', failed: 'Could not copy' },
@@ -31,6 +33,11 @@ function HashCopyControl({ value, short, text }: { value: string; short: string;
   const truncated = short !== value;
   const copying = state === 'copying';
   const Icon = { idle: Copy, copying: Copy, copied: Check, failed: CircleAlert }[state];
+  useEffect(() => {
+    if (state !== 'copied' && state !== 'failed') return;
+    const timer = setTimeout(() => setState('idle'), FEEDBACK_MS);
+    return () => clearTimeout(timer);
+  }, [state]);
   const notice = state === 'copied' || state === 'failed' ? text[state] : '';
   const button = (
     <Button type="button" variant="ghost" size="toolbar" aria-disabled={copying || undefined}
@@ -42,7 +49,7 @@ function HashCopyControl({ value, short, text }: { value: string; short: string;
         setState(await copyText(value) ? 'copied' : 'failed');
       }}>
       <span className="sr-only">{text.copy} </span>
-      <code className="font-mono">{short}</code>
+      <code className="t-mono font-mono">{short}</code>
       <Icon className={state === 'failed' ? 'text-text-danger-label' : undefined} aria-hidden />
     </Button>
   );
@@ -53,7 +60,7 @@ function HashCopyControl({ value, short, text }: { value: string; short: string;
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>{button}</TooltipTrigger>
-            <TooltipContent portal size="sm" className="max-w-72 whitespace-normal wrap-anywhere font-mono">{value}</TooltipContent>
+            <TooltipContent portal size="sm" className="max-w-72 whitespace-normal wrap-anywhere t-mono font-mono">{value}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
       ) : button}

@@ -1,19 +1,21 @@
 import { Check } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-type StepId = string | number;
+export type StepperStepId = string | number;
 
 export interface StepperProps {
-  steps: readonly { id: StepId; label: ReactNode }[];
-  current?: StepId | null;
-  completed: readonly StepId[];
+  steps: readonly { id: StepperStepId; label: ReactNode }[];
+  current?: StepperStepId | null;
+  /** Steps shown as done. Default: none. */
+  completed?: readonly StepperStepId[];
   'aria-label': string;
   completedLabel: string;
 }
 
 /** Read-only progress through caller-declared steps. Current and completed are independent. */
-export function Stepper({ steps, current, completed, 'aria-label': label, completedLabel }: StepperProps) {
+export function Stepper({ steps, current, completed = [], 'aria-label': label, completedLabel }: StepperProps) {
   const completedIds = new Set(completed);
+  // role="list" keeps list semantics in Safari/VoiceOver where list-style: none drops them (as ActivityStream does).
   return (
     <ol role="list" aria-label={label} className="flex flex-wrap items-center gap-3 py-1">
       {steps.map(({ id, label: stepLabel }, index) => {

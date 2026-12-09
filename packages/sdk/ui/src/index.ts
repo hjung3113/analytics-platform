@@ -101,7 +101,7 @@ export { richContentPlainText } from './rich-content/plain-text';
 export { COMMENT_BODY_MAX } from './rich-content/comment-limit';
 export { SeverityIndicator, type SeverityIndicatorProps, type SeverityEnum } from './indicators/SeverityIndicator';
 export { ProgressMeter, type ProgressMeterProps } from './indicators/ProgressMeter';
-export { Stepper, type StepperProps } from './indicators/Stepper';
+export { Stepper, type StepperProps, type StepperStepId } from './indicators/Stepper';
 export { UserAvatar, type UserAvatarProps, type AvatarUser } from './identity/UserAvatar';
 export { UserChip, type UserChipProps } from './identity/UserChip';
 export { ObjectRow, type ObjectRowProps, type ObjectRowDensity, type ObjectRowSeverity } from './data/ObjectRow';

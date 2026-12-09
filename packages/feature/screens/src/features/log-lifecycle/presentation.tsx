@@ -27,7 +27,7 @@ export function StageStepper({ stage }: { stage: string }) {
     aria-label={tx(sharedText.stage)}
     completedLabel={tx(sharedText.stageDone)}
     steps={steps}
-    current={STAGES[currentIndex] ?? null}
+    current={stage}
     completed={STAGES.filter((_, index) => index < currentIndex)}
   />;
 }

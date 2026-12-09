@@ -39,3 +39,9 @@ it('marks the final step complete when the workflow has no current step', () => 
   expect(within(send).getByText('Completed')).toBeInTheDocument();
   expect(within(send).queryByText('3')).toBeNull();
 });
+
+it('treats completed as optional and shows no completion', () => {
+  render(<Stepper {...labels} steps={steps} current={1} />);
+  expect(screen.queryByText('Completed')).toBeNull();
+  expect(screen.getByRole('listitem', { current: 'step' })).toHaveTextContent('1Plan');
+});
