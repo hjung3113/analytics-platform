@@ -60,6 +60,7 @@ import {
   createUploadAdmission,
 } from './modules/attachments/index.js';
 import { createAttachmentsService } from './modules/attachments/service.js';
+import { previewResumeSigningKey } from './modules/attachments/preview-resume.js';
 import type { AuthProvider } from './modules/auth/auth-provider.js';
 import { listActorsRoutes } from './modules/auth/list-actors-routes.js';
 import { createMockAuthProvider } from './modules/auth/mock-auth-provider.js';
@@ -1391,13 +1392,17 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
 
   // ── Attachments module — Slice 3 #22 / PLAN-22 C3a + C3b ────────────────
   // `attachmentsStorage` is resolved once above the health probes.
+  const previewSigningKey = previewResumeSigningKey(config);
+  if (!previewSigningKey) {
+    app.log.info('ATTACHMENT_PREVIEW_RESUME_KEY is unset: text-preview resume tokens use a per-process key, so a token from another instance or before a restart reads from the start');
+  }
   const attachmentsService = createAttachmentsService({
     storage: attachmentsStorage,
     auditService,
     db: dbHandle.db,
     idempotencyService,
     vocReadService,
-    ...(config.OIDC_CLIENT_SECRET ? { previewSigningKey: config.OIDC_CLIENT_SECRET } : {}),
+    ...(previewSigningKey ? { previewSigningKey } : {}),
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
     parents: [roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader],
