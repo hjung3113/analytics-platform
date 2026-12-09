@@ -78,6 +78,10 @@ function mount(options: Options = {}) {
     detailGate: null as Promise<void> | null,
     /** While set, activity reads wait for it: the activity can answer after the item, as on a real server. */
     activityGate: null as Promise<void> | null,
+    /** While set, the project's rounds read waits for it: the round labels in the detail can arrive after the item and its activity. */
+    roundsGate: null as Promise<void> | null,
+    /** While set, round detail reads wait for it (the detail's first Round name). */
+    roundDetailGate: null as Promise<void> | null,
     actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[],
   };
   const detail = (): ValidationIssueDetail => ({
@@ -96,7 +100,14 @@ function mount(options: Options = {}) {
       if (scripted) return scripted;
       const p = q.params as Record<string, unknown>;
       if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
-      if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
+      if (q.endpoint === 'logLifecycle.roundDetail') {
+        if (server.roundDetailGate) await server.roundDetailGate;
+        return ok(round);
+      }
+      if (q.endpoint === 'logLifecycle.rounds') {
+        if (server.roundsGate) await server.roundsGate;
+        return ok({ rows: [] });
+      }
       if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
       if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: options.rows?.() ?? [] });
       if (q.endpoint === 'logLifecycle.validationIssueDetail') {
@@ -477,6 +488,49 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       await act(async () => release());
       await waitFor(() => expect(visibleText(mainScroll())).toContain('합성 설명'));
       expect(mainScroll().scrollTop).toBe(600);
+    } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
+  });
+
+  it.each([['rounds', 'roundDetail'], ['roundDetail', 'rounds']] as const)('keeps the reader\'s place until the round labels of the detail have answered too, %s first and %s last (a late read grows the body above the place)', async (first, last) => {
+    // jsdom has no layout. The body scroll's room is 300 while the project's rounds read or the first Round's read is still out, 900 once both answered, and 0
+    // while only the loading stand-in shows; an offset beyond the room is clamped for good when read, as a browser does on layout.
+    const offsets = new Map<Element, number>();
+    const mainScroll = () => find('[data-detail-main-scroll]');
+    let server!: ReturnType<typeof mount>;
+    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && visibleText(element).includes('합성 설명') ? (server.roundsGate || server.roundDetailGate ? 300 : 900) : 0);
+    const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
+      get(this: HTMLElement) { return read(this); },
+      set(this: HTMLElement, value: number) { offsets.set(this, Math.max(0, Math.min(value, roomOf(this)))); } });
+    try {
+      server = mount({ permissions: [ISSUE_CONTRIBUTE] });
+      await waitFor(() => expect(find('[role="textbox"][aria-label="댓글 작성"]')).toBeTruthy());
+      await waitFor(() => expect(roomOf(mainScroll())).toBe(900));
+      act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+      let releaseDetail!: () => void;
+      let releaseRounds!: () => void;
+      let releaseRoundDetail!: () => void;
+      server.detailGate = new Promise(done => { releaseDetail = done; });
+      server.roundsGate = new Promise(done => { releaseRounds = done; });
+      server.roundDetailGate = new Promise(done => { releaseRoundDetail = done; });
+      pasteComment('합성 댓글');
+      click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+      await waitFor(() => expect(visibleText(mainScroll())).not.toContain('합성 설명'));
+      act(() => { mainScroll().dispatchEvent(new Event('scroll')); });
+      expect(mainScroll().scrollTop).toBe(0);
+      // The item answers; the rounds read is still out, so the place can only reach the room there is.
+      server.detailGate = null;
+      await act(async () => releaseDetail());
+      await waitFor(() => expect(visibleText(mainScroll())).toContain('합성 설명'));
+      expect(mainScroll().scrollTop).toBe(300);
+      // Each Round read answers later than the keeper's own 1 s window would last: the detail still reads, so the place is still followed.
+      const release = { rounds: releaseRounds, roundDetail: releaseRoundDetail };
+      const open = (name: 'rounds' | 'roundDetail') => { server[name === 'rounds' ? 'roundsGate' : 'roundDetailGate'] = null; return act(async () => release[name]()); };
+      await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+      await open(first);
+      await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+      await open(last);
+      await waitFor(() => expect(mainScroll().scrollTop).toBe(600));
     } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
   });
 

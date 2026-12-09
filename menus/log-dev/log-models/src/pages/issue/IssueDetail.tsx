@@ -31,7 +31,7 @@ export function IssueDetail(props: Props) {
   return <PeopleNamesScope><IssueDetailBody {...props} /></PeopleNamesScope>;
 }
 
-function IssueAttachmentLoading({ loading }: { loading: boolean }) {
+function IssueDetailLoading({ loading }: { loading: boolean }) {
   useDetailPartLoading(loading);
   return null;
 }
@@ -97,6 +97,10 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     .map(round => [round.id, roundLabel(round.seq)]));
   if (checkedRound) labels.set(checkedRound.id, roundLabel(checkedRound.seq));
 
+  // The Round names in the occurrences answer later than the item and its activity and make a line taller: a part the reader's place waits for.
+  // A read that is not enabled reports `loading` too, so each is counted only when the item names the id it reads.
+  const roundNamesLoading = !!readable && (isUuid(readable.firstRoundId) && firstRound.status === 'loading' || isUuid(readable.projectId) && rounds.status === 'loading');
+
   const occurrenceChoices = {
     rows: pages.rows, roundLabels: labels, loading: pages.loading,
     more: pages.cursor && !pages.error ? pages.load : undefined,
@@ -126,7 +130,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           ? <OutcomeView compact response={pages.failureResponse} onRetry={pages.retry}>{() => null}</OutcomeView>
           : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
-        <IssueAttachmentLoading loading={loadingFiles} />
+        <IssueDetailLoading loading={loadingFiles || roundNamesLoading} />
         {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute} canDelete={canDelete}
           onPreview={preview.openFile} link={preview.link} status={fileStatus}
           linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} deletePending={remove.pending}
