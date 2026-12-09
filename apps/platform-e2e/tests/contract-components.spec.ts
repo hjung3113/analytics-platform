@@ -470,24 +470,30 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
     const card = summary.getByRole('button').filter({ hasText: 'Cycle time P50 / P95' });
     await expect(card.locator('.t-stat-2')).toBeVisible();
     await expect(card.locator('.t-delta').first()).toBeVisible();
-    const geometry = await card.evaluate(node => {
+    // Natural tile, any mock text: nothing is cut or outside the tile, and the pill sits under the numbers exactly when the two do not fit one line.
+    const natural = await card.evaluate(node => {
       const box = (el: Element) => el.getBoundingClientRect();
       const tile = box(node);
-      const pill = node.querySelector('.t-delta') as Element;
-      const numbers = [node.querySelector('.t-stat'), node.querySelector('.t-stat-2')].map(el => el as Element);
+      const pill = node.querySelector('.t-delta') as HTMLElement;
+      const numbers = (node.querySelector('.t-stat') as HTMLElement).parentElement as HTMLElement;
+      const row = numbers.parentElement as HTMLElement;
       const inside = (el: Element) => box(el).left >= tile.left - 0.5 && box(el).right <= tile.right + 0.5 && box(el).bottom <= tile.bottom + 0.5;
       const cut = [...node.querySelectorAll('.t-stat, .t-stat-2, .t-delta span.truncate')].filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent);
-      return { cut, allInside: [pill, ...numbers].every(inside), pillBelowNumbers: box(pill).top >= Math.max(...numbers.map(el => box(el).bottom)) - 1 };
+      const fitsOneLine = numbers.offsetWidth + 6 + pill.offsetWidth <= row.clientWidth;
+      return { cut, allInside: inside(pill) && inside(numbers), wrapped: box(pill).top >= box(numbers).bottom - 1, fitsOneLine };
     });
-    // A text overflowing its box is cut with an ellipsis («39.5» → «3…», the change → «▲ P…»); a narrow tile wraps the pill under the numbers instead.
-    expect(geometry.cut).toEqual([]);
-    expect(geometry.allInside).toBe(true);
-    expect(geometry.pillBelowNumbers).toBe(true);
-    // The wrap must not depend on how long the mock's numbers are: a tile too narrow for the numbers plus the pill wraps for any data.
+    expect(natural.cut).toEqual([]);
+    expect(natural.allInside).toBe(true);
+    expect(natural.wrapped).toBe(!natural.fitsOneLine);
+    // Controlled case, independent of the mock's text: a pinned value pair and pill in a 220px tile (the pair and the pill each fit a line, not together).
     const forced = await card.evaluate(node => {
       const tile = node as HTMLElement;
       tile.style.width = '220px';
       tile.style.maxWidth = '220px';
+      const set = (selector: string, text: string) => { (tile.querySelector(selector) as HTMLElement).textContent = text; };
+      set('.t-stat', '39.5');
+      set('.t-stat-2', '67.2');
+      set('.t-delta span.truncate', 'P50 0.5min');
       const box = (el: Element) => el.getBoundingClientRect();
       const numbers = [tile.querySelector('.t-stat'), tile.querySelector('.t-stat-2')].map(el => box(el as Element));
       const pill = box(tile.querySelector('.t-delta') as Element);
