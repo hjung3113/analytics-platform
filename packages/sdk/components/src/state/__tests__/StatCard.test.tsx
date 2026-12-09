@@ -84,13 +84,15 @@ it.each([
   expect(screen.getByText('이전 8초 · 전기 대비')).toBeVisible();
 });
 
-it('compact tile: the value and the paired secondary never shrink, so a narrow tile cuts the change pill, not «39.5» to «3…» (rq18 Q73)', () => {
+it('compact tile: the value and the paired secondary never shrink, so a narrow tile moves the change pill to its own line, never «39.5» to «3…» or the pill to «▲ P…» (rq18 Q73)', () => {
   render(<I18nProvider><StatCard label="사이클타임 P50 / P95" value="39.5" secondary="67.2" unit="분" comparison={comparison} /></I18nProvider>);
   for (const number of ['39.5', '67.2']) {
     expect(screen.getByText(number)).toHaveClass('shrink-0');
     expect(screen.getByText(number)).not.toHaveClass('truncate');
   }
-  expect(screen.getByText('4초').closest('.t-delta')).not.toHaveClass('shrink-0');
+  // The pill wraps under the numbers (the tile grows, its neighbours stretch) instead of being cut.
+  expect(screen.getByText('39.5').parentElement).toHaveClass('flex-wrap');
+  expect(screen.getByText('사이클타임 P50 / P95').closest('div')).toHaveClass('min-h-26');
 });
 
 it('includes the boundary in the neutral no-change band', () => {
@@ -177,7 +179,7 @@ it('keeps the basis on one line and retains native selection without an icon til
   const { container } = render(<I18nProvider><StatCard label="사이클타임" value="12" comparison={comparison} caption={caption} onClick={onClick} active /></I18nProvider>);
   const button = screen.getByRole('button', { pressed: true });
   expect(button).toHaveAttribute('type', 'button');
-  expect(button).toHaveClass('stat-card-selected', 'h-26');
+  expect(button).toHaveClass('stat-card-selected', 'min-h-26');
   expect(button).not.toHaveClass('ring-1');
   button.click();
   expect(onClick).toHaveBeenCalledOnce();

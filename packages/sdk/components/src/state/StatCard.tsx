@@ -43,7 +43,7 @@ const comparisonTone = {
   improved: 'bg-accent-success-soft text-text-success-label',
   worsened: 'bg-accent-danger-soft text-text-danger-label',
 };
-const compactValueRow = 'col-span-full row-start-2 flex min-w-0 items-baseline gap-x-1.5 whitespace-nowrap';
+const compactValueRow = 'col-span-full row-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5 whitespace-nowrap';
 
 function ComparisonRows({ comparison, children }: { comparison: StatCardComparison; children: ReactNode }) {
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -172,7 +172,7 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
   return <Tag type={onClick ? 'button' : undefined} onClick={onClick} aria-pressed={onClick ? !!active : undefined}
     className={compactStat ? cn(
       'flex w-full min-w-0 items-start gap-2 rounded-lg bg-surface-card p-2 text-left break-keep tabular-nums',
-      footnote ? 'h-30' : 'h-26',
+      footnote ? 'min-h-30' : 'min-h-26',
       active ? 'stat-card-selected' : !paneBorderOnly && 'inset-ring inset-ring-border-subtle',
       onClick && 'transition-colors',
       onClick && !active && (paneBorderOnly ? 'hover:bg-surface-row-hover' : 'hover:inset-ring-border-strong'),

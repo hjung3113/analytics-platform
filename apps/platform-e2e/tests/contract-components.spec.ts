@@ -461,7 +461,7 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
     await evidence(page, testInfo, 'shared-error-banner');
   });
 
-  test('지표 요약 카드는 비교 칩이 좁아져도 값이 먼저 줄지 않아 숫자를 온전히 읽는다 (1280, rq18 Q73)', async ({ page }, testInfo) => {
+  test('지표 요약 카드는 좁아도 값과 비교 칩이 잘리지 않고 칩이 값 아래 줄로 내려온다 (1280, rq18 Q73)', async ({ page }, testInfo) => {
     await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/mars/productivity-overview?v=1&scopeId=MEM&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00');
@@ -469,8 +469,9 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
     await expect(summary.getByText('Job throughput', { exact: true })).toBeVisible();
     const values = summary.locator('.t-stat, .t-stat-2');
     await expect(values.first()).toBeVisible();
-    // A value that overflows its box is cut with an ellipsis: «39.5» read as «3…».
-    const cut = await values.evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent));
+    // A text that overflows its box is cut with an ellipsis: «39.5» read as «3…», the change «P50 0.5min» as «P…».
+    // A narrow tile moves the change pill to its own line instead, so neither is ever cut.
+    const cut = await summary.locator('.t-stat, .t-stat-2, .t-delta span.truncate').evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent));
     expect(cut).toEqual([]);
     await evidence(page, testInfo, 'kpi-values-whole');
   });
