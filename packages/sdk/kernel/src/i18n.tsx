@@ -229,7 +229,7 @@ const dict = {
   spaceDenied: { ko: '이 업무 시스템에 들어갈 수 없습니다', en: 'You cannot enter this business system' },
   menuDenied: { ko: '이 메뉴에 대한 권한이 없습니다', en: 'You do not have access to this menu' },
   menuUnavailable: { ko: '이 서버에서는 아직 열 수 없는 메뉴입니다', en: 'This menu cannot be opened on this server yet' },
-  menuUnavailableBody: { ko: '이 서버는 이 메뉴의 권한을 아직 부여하지 않아 요청해도 받을 수 없습니다.', en: 'This server does not give the permission for this menu yet, so a request cannot be granted.' },
+  menuUnavailableBody: { ko: '이 메뉴의 권한은 아직 부여되지 않아 요청해도 받을 수 없습니다.', en: 'The permission for this menu is not given yet, so a request cannot be granted.' },
   plannedTitle: { ko: '레지스트리에 선언된 메뉴 (화면 미구현)', en: 'Registered menu (screen not built)' },
   plannedBody: { ko: '이 메뉴는 등록만 되어 있고 화면은 아직 없습니다. 이동, 조건 전달, 권한 확인은 화면 없이도 동작합니다.', en: 'This menu is registered but its screen is not built yet. Navigation, carried conditions and access checks already work.' },
   dataTrust: { ko: '데이터 신뢰', en: 'Data trust' },

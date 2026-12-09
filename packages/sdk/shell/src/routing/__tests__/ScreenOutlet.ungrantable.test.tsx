@@ -60,7 +60,7 @@ describe('menu wall for a permission the server never gives', () => {
     mount({ grantablePermissions: ['platform:view', 'console:access'] });
     const main = within(screen.getByRole('main'));
     expect(main.getByText('이 서버에서는 아직 열 수 없는 메뉴입니다')).toBeInTheDocument();
-    expect(main.getByText(/아직 부여하지 않아 요청해도 받을 수 없습니다/)).toBeInTheDocument();
+    expect(main.getByText(/아직 부여되지 않아 요청해도 받을 수 없습니다/)).toBeInTheDocument();
     expect(main.queryByRole('link', { name: /권한 요청/ })).toBeNull();
     expect(main.getByRole('link', { name: '홈으로' })).toBeInTheDocument();
     expect(pendingMounts).not.toHaveBeenCalled();
