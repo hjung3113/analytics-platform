@@ -225,6 +225,86 @@ export const PLAIN_TEXT_FIXTURES: readonly PlainTextFixture[] = [
     doc: doc({ type: 'paragraph', text: '메모', content: [{ type: 'text', text: '본문' }] } as unknown as TipTapDoc),
     text: '본문',
   },
+  {
+    // Structural blocks other than tables extract like paragraphs: one block per line (pin, unchanged by the table rule).
+    doc: doc(
+      { type: 'blockquote', content: [paragraph('인용 A'), paragraph('인용 B')] },
+      { type: 'horizontalRule' },
+      { type: 'taskList', content: [
+        { type: 'taskItem', attrs: { checked: true }, content: [paragraph('할 일 1')] },
+        { type: 'taskItem', attrs: { checked: false }, content: [paragraph('할 일 2')] },
+      ] },
+      { type: 'tableOfContents' },
+      {
+        type: 'details',
+        attrs: { open: true },
+        content: [
+          { type: 'detailsSummary', content: [{ type: 'text', text: '요약' }] },
+          { type: 'detailsContent', content: [paragraph('내용 A'), paragraph('내용 B')] },
+        ],
+      },
+      paragraph('끝'),
+    ),
+    text: '인용 A\n인용 B\n할 일 1\n할 일 2\n요약\n내용 A\n내용 B\n끝',
+  },
+  {
+    // Edge whitespace: tabs at the ends of plain text are trimmed like any whitespace (pin, unchanged by the table rule).
+    doc: doc(paragraph('\t앞뒤 탭\t')),
+    text: '앞뒤 탭',
+  },
+  {
+    // A table extracts as TSV: a TAB between cells, a NEWLINE between rows (header cells like body cells).
+    doc: doc(
+      paragraph('앞'),
+      {
+        type: 'table',
+        content: [
+          { type: 'tableRow', content: [
+            { type: 'tableHeader', content: [paragraph('장비')] },
+            { type: 'tableHeader', content: [paragraph('상태', [{ type: 'bold' }])] },
+          ] },
+          { type: 'tableRow', content: [
+            { type: 'tableCell', content: [paragraph('EQ-A')] },
+            { type: 'tableCell', content: [paragraph('정상')] },
+          ] },
+        ],
+      },
+      paragraph('뒤'),
+    ),
+    text: '앞\n장비\t상태\nEQ-A\t정상\n뒤',
+  },
+  {
+    // Empty cells keep their TAB, including a leading one at the start of the text, so columns never shift.
+    doc: doc({
+      type: 'table',
+      content: [
+        { type: 'tableRow', content: [
+          { type: 'tableHeader', content: [{ type: 'paragraph' }] },
+          { type: 'tableHeader', content: [paragraph('Q1')] },
+        ] },
+        { type: 'tableRow', content: [
+          { type: 'tableCell', content: [paragraph('a')] },
+          { type: 'tableCell', content: [{ type: 'paragraph' }] },
+        ] },
+      ],
+    }),
+    text: '\tQ1\na\t',
+  },
+  {
+    // A cell stays on one line: paragraphs, hard breaks and TABs inside a cell become single spaces.
+    doc: doc({
+      type: 'table',
+      content: [{ type: 'tableRow', content: [
+        { type: 'tableCell', content: [paragraph('줄1'), paragraph('줄2')] },
+        { type: 'tableCell', content: [{
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'x\ty' }, { type: 'hardBreak' }, { type: 'text', text: 'z' }],
+        }] },
+        { type: 'tableCell', content: [paragraph('  끝  ')] },
+      ] }],
+    }),
+    text: '줄1 줄2\tx y z\t끝',
+  },
 ];
 
 export const invalidDocs: Record<RichContentFixtureSurface, InvalidRichContentFixture[]> = {
