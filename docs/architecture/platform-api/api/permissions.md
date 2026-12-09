@@ -509,7 +509,7 @@ and `permissionRequestAdminDetailSchema` from
 `packages/feature/shared/src/permissions/selected-detail.ts`. Both responses carry the
 request fields at the top level, preserving the mine names, plus
 `requester_actor_id` and nullable `source_summary`. Owner detail adds
-`latest_admin_question`, `editable_scope_candidates`, and `allowed_actions`
+`latest_admin_question`, `latest_admin_decision` (`{ outcome: 'rejected' \| 'denied', reason, created_at }` of the latest refusal, only while the request is `rejected`, else `null`; `reason` is the reviewer's text for `rejected` and always `null` for `denied`, because an explicit deny's reason is the operator's record and never reaches requester detail; read through `core.latest_permission_request_decision`, migration 0164), `editable_scope_candidates`, and `allowed_actions`
 (`edit`, `supplement`, `withdraw`). Admin detail adds `requester`
 (`id`, `display_name`, `role_level`), `effective_access`,
 `administrative_authority`, `approval_scope_candidates`, `matching_denies`,
