@@ -82,8 +82,14 @@ export interface RevokePermissionArgs {
   id: string;
   reason: string;
   idempotencyKey: string;
-  canSend?(): boolean;
+  beforeSend?(): void;
   signal?: AbortSignal;
+}
+
+export class RevokeSendRefused extends CancelledError {
+  constructor(readonly refusal: string | { kind: 'unavailable' }) {
+    super();
+  }
 }
 
 export function useRevokePermission(
@@ -94,13 +100,8 @@ export function useRevokePermission(
   const { notify } = useHostNotice();
 
   return useMutation({
-    mutationFn: ({ kind, id, reason, idempotencyKey, canSend, signal }: RevokePermissionArgs) => {
-      if (canSend && !canSend()) {
-        // onMutate and an offline mutation can yield before the command is sent.
-        throw new CancelledError();
-      }
-      return revokePermission(kind, id, reason, idempotencyKey, signal);
-    },
+    mutationFn: ({ kind, id, reason, idempotencyKey, beforeSend, signal }: RevokePermissionArgs) =>
+      revokePermission(kind, id, reason, idempotencyKey, { ...(signal && { signal }), ...(beforeSend && { beforeSend }) }),
     onMutate: () => adminDataBoundary(queryClient),
     onSuccess: async (_result, args, boundary) => {
       if (!canAcceptAdminWrite(queryClient, boundary)) return;

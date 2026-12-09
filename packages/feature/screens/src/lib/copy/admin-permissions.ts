@@ -44,6 +44,10 @@ export const ADMIN_PERMISSIONS_COPY = {
     reasonInvalid: '사유를 2,000자 이내로 입력해 주세요.',
     inactive: '현재 활성 상태인 권한이 아닙니다.',
     success: (count: number) => `권한 ${count}개를 회수했습니다.`,
+    interrupted: {
+      ko: (succeeded: number, failed: number) => `권한 회수 · ${succeeded}개 완료 · ${failed}개 실패`,
+      en: (succeeded: number, failed: number) => `Permission revocation · ${succeeded} succeeded · ${failed} failed`,
+    },
   },
   revokeConfirmTitle: '권한 취소 확인',
   revokeConfirm: '권한 취소',

@@ -15,7 +15,7 @@ export function PermissionGrantBatchList(parts: PermissionGrantBatchParts) {
   return <GrantBatch key={JSON.stringify([user.id, revision, serializeGlobal(global)])} {...parts} />;
 }
 
-function GrantBatch({ copy, rows, canRun, run, onSuccess, reasonMaxLength }: PermissionGrantBatchParts) {
+function GrantBatch({ copy, rows, canRun, run, onSuccess, onLeaveDuringWait, reasonMaxLength }: PermissionGrantBatchParts) {
   const [ids, setIds] = useState<Record<string, boolean>>({});
   const anchor = useRef<string | null>(null);
   const runSignal = useRef<AbortSignal | null>(null);
@@ -40,7 +40,7 @@ function GrantBatch({ copy, rows, canRun, run, onSuccess, reasonMaxLength }: Per
     onClear={() => {
       anchor.current = null;
       selection.clear();
-    }} onSuccess={onSuccess}
+    }} onSuccess={onSuccess} onLeaveDuringWait={onLeaveDuringWait}
     onRunChange={signal => {
       runSignal.current = signal;
       setSelectionLocked(signal !== null);

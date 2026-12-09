@@ -1,10 +1,13 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { featureQueryClient } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { LAZY_MOUNT_WAIT, resetFeatureSessionForTests } from '@ap/feature-bridge/testing';
-import { memoryStorage } from '@ap/kernel/testing';
-import { mountAt, warmPages } from '../../test-support';
+import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { memoryStorage, testAdapter, testSession, useToastsForTest } from '@ap/kernel/testing';
+import { mountAt, registry, warmPages } from '../../test-support';
+import FeaturePermissionGrants from '../FeaturePermissionGrants';
 
 const actor = '22222222-2222-4222-8222-222222222222';
 const createdAt = '2026-11-27T00:00:00.000Z';
@@ -123,8 +126,9 @@ it('keeps the action bar in the header and the failed grant ready to retry', asy
 
 type GrantFixture = Omit<(typeof grants)[number], 'expires_at'> & {
   expires_at: string | null;
-  scope_kind?: 'site';
+  scope_kind?: 'site' | 'space';
   scope_site?: string;
+  scope_space?: string;
   in_declarations?: boolean;
 };
 
@@ -132,6 +136,7 @@ async function mountBatch(
   rows: readonly GrantFixture[],
   revoke: (id: string, key: string | null) => Response | Promise<Response>,
   denies: readonly object[] = [],
+  mount: (url: string) => ReturnType<typeof mountAt> = mountAt,
 ) {
   vi.stubGlobal('localStorage', memoryStorage());
   resetFeatureSessionForTests();
@@ -154,7 +159,7 @@ async function mountBatch(
     return Response.json({ items: [] });
   }));
 
-  const mounted = mountAt('/operations/permission-grants');
+  const mounted = mount('/operations/permission-grants');
   const list = within(await screen.findByTestId('permission-grants-list', undefined, LAZY_MOUNT_WAIT));
   const boxes = await list.findAllByRole('checkbox', undefined, LAZY_MOUNT_WAIT);
   function start(...indices: number[]) {
@@ -166,6 +171,11 @@ async function mountBatch(
 }
 
 const revokeSuccess = (id: string) => Response.json({ id, revoked_at: createdAt });
+
+function RevokeNotices() {
+  const toasts = useToastsForTest();
+  return <ul aria-label="회수 알림">{toasts.map(toast => <li key={toast.id}>{toast.text} {toast.detail}</li>)}</ul>;
+}
 
 it('locks both row checkbox gestures during a delayed revoke and sends only the pressed selection', async () => {
   const [first, second, third] = grants;
@@ -308,6 +318,202 @@ it('honors revoke Retry-After and uses the same key for the resumed request', as
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(writes.map(write => write.id)).toEqual([grants[0]!.id, limited, limited, grants[2]!.id]);
     expect(writes[2]?.key).toBe(writes[1]?.key);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('drops a grant removed while its revoke is paused before HTTP, without offering confirmation', async () => {
+  const { start, writes, list, remaining } = await mountBatch(grants, revokeSuccess);
+  const dropped = grants[0]!;
+  window.dispatchEvent(new Event('offline'));
+  try {
+    start(0);
+    await act(async () => {});
+    expect(list.getByText('처리 중')).toBeTruthy();
+    expect(writes).toEqual([]);
+    remaining.delete(dropped.id);
+    act(() => {
+      featureQueryClient.setQueryData<GrantFixture[]>(['permission-grants', 'admin'],
+        current => current?.filter(row => row.id !== dropped.id));
+    });
+    await waitFor(() => expect(list.queryByRole('checkbox', { name: /VOC 조회/ })).toBeNull());
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(list.queryByText('처리 중')).toBeNull());
+    const retry = list.queryByRole('button', { name: '실패한 행만 다시 시도' });
+    if (retry) {
+      fireEvent.click(retry);
+      await act(async () => {});
+    }
+    expect(writes).toEqual([]);
+    expect(list.getByText('0개 완료 · 0개 실패')).toBeTruthy();
+    expect(list.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
+    expect(list.queryByRole('listitem')).toBeNull();
+    expect(list.queryByRole('button', { name: '선택 해제' })).toBeNull();
+  } finally {
+    window.dispatchEvent(new Event('online'));
+  }
+});
+
+it('counts the selected grants still listed and shows the pending count during a revoke wait', async () => {
+  const { start, writes, list, remaining } = await mountBatch(grants, id => id === grants[1]!.id
+    ? Response.json({}, { status: 429, headers: { 'Retry-After': '3' } })
+    : revokeSuccess(id));
+  vi.useFakeTimers();
+  try {
+    start(0, 1, 2);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(list.getAllByRole('checkbox', { checked: true })).toHaveLength(2);
+    expect(list.getByText('2개 선택')).toBeTruthy();
+    expect(list.getByRole<HTMLButtonElement>('button', { name: '2개 권한 회수' }).disabled).toBe(true);
+    expect(list.getByText('남은 행 2개')).toBeTruthy();
+    expect(list.getByText('1개 완료 · 0개 실패')).toBeTruthy();
+
+    remaining.delete(grants[2]!.id);
+    await act(() => featureQueryClient.refetchQueries({ queryKey: ['permission-grants', 'admin'] }));
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(list.getByText('1개 선택')).toBeTruthy();
+    expect(list.getByText('남은 행 1개')).toBeTruthy();
+    expect(list.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      expect.stringMatching(/VOC 분류.*대기 중/),
+    ]);
+    expect(writes.map(write => write.id)).toEqual([grants[0]!.id, grants[1]!.id]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('preserves confirmed successes and failures when clearing selection during a revoke wait', async () => {
+  const { start, writes, list } = await mountBatch(grants, id => {
+    if (id === grants[1]!.id) return Response.json({}, { status: 409 });
+    if (id === grants[2]!.id) return Response.json({}, { status: 429, headers: { 'Retry-After': '3' } });
+    return revokeSuccess(id);
+  });
+  vi.useFakeTimers();
+  try {
+    start(0, 1, 2, 3);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(list.getByText('3초 뒤 이어서 처리합니다')).toBeTruthy();
+    expect(list.getByText('3개 선택')).toBeTruthy();
+    expect(list.getByText('남은 행 2개')).toBeTruthy();
+    fireEvent.click(list.getByRole('button', { name: '선택 해제' }));
+    expect(list.getByText('1개 완료 · 1개 실패')).toBeTruthy();
+    expect(list.getByRole('listitem').textContent).toMatch(/VOC 분류/);
+    expect(list.queryByRole('checkbox', { checked: true })).toBeNull();
+    expect(list.queryByText('3초 뒤 이어서 처리합니다')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(writes.map(write => write.id)).toEqual(grants.slice(0, 3).map(row => row.id));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('reports finalized results when leaving the grants tab during a revoke wait', async () => {
+  const { start, writes, list } = await mountBatch(grants, id => {
+    if (id === grants[1]!.id) return Response.json({}, { status: 409 });
+    if (id === grants[2]!.id) return Response.json({}, { status: 429, headers: { 'Retry-After': '3' } });
+    return revokeSuccess(id);
+  }, [], url => mountAt(url, { extra: <RevokeNotices /> }));
+  vi.useFakeTimers();
+  try {
+    start(0, 1, 2, 3);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(list.getByText('3초 뒤 이어서 처리합니다')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('tab', { name: /차단/ }), { key: 'Enter' });
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByRole('tab', { name: /차단/, selected: true })).toBeTruthy();
+    expect(list.queryByText('3초 뒤 이어서 처리합니다')).toBeNull();
+    const notice = within(screen.getByRole('list', { name: '회수 알림' })).getByRole('listitem');
+    expect(notice.textContent).toMatch(/1개 완료 · 1개 실패.*VOC 분류/);
+    expect(writes.map(write => write.id)).toEqual(grants.slice(0, 3).map(row => row.id));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  { slug: 'operations', displayName: '운영 콘솔' },
+  { slug: 'removed-space', displayName: '알 수 없는 업무 시스템' },
+])('uses a readable Space name for $slug across the grants list, detail, and batch', async ({ slug, displayName }) => {
+  const rows = [{ ...grants[0]!, scope_kind: 'space', scope_space: slug }] satisfies GrantFixture[];
+  let limited = false;
+  const { start, list } = await mountBatch(rows, () => {
+    if (limited) return Response.json({}, { status: 503 });
+    limited = true;
+    return Response.json({}, { status: 429, headers: { 'Retry-After': '3' } });
+  });
+  const label = new RegExp(displayName);
+  const rawSlug = new RegExp(slug);
+  expect(list.getByRole('checkbox', { name: label })).toBeTruthy();
+  expect(list.queryByRole('checkbox', { name: rawSlug })).toBeNull();
+  expect(list.queryByRole('button', { name: rawSlug })).toBeNull();
+  fireEvent.click(list.getByRole('button', { name: label }));
+  const detail = await screen.findByRole('dialog', { name: /VOC 조회/ });
+  expect(screen.queryByRole('dialog', { name: rawSlug })).toBeNull();
+  expect(within(detail).getByText(displayName)).toBeTruthy();
+  expect(detail.textContent).not.toContain(slug);
+  fireEvent.change(within(detail).getByRole('textbox', { name: /사유/ }), { target: { value: '접근 검토' } });
+  fireEvent.click(within(detail).getByRole('button', { name: '권한 취소' }));
+  const confirmation = await screen.findByRole('alertdialog', { name: '권한 취소 확인', description: label });
+  expect(confirmation.textContent).toContain(displayName);
+  expect(confirmation.textContent).not.toContain(slug);
+  expect(screen.queryByRole('alertdialog', { name: rawSlug })).toBeNull();
+  expect(screen.queryByRole('alertdialog', { description: rawSlug })).toBeNull();
+  fireEvent.click(within(confirmation).getByRole('button', { name: '취소' }));
+
+  vi.useFakeTimers();
+  try {
+    start(0);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(list.getByRole('listitem').textContent).toMatch(new RegExp(`${displayName}.*대기 중`));
+    expect(list.getByRole('listitem').textContent).not.toContain(slug);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(list.getByText('0개 완료 · 1개 실패')).toBeTruthy();
+    expect(list.getByRole('listitem').textContent).toContain(displayName);
+    expect(list.getByRole('listitem').textContent).not.toContain(slug);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('clears the revoke wait and selection when a new session replaces the administrator', async () => {
+  let session = testSession(['platform:view', 'features:access', 'console:access']);
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({
+    session: () => session,
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  const mount: typeof mountAt = url => {
+    window.history.replaceState(null, '', url);
+    return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <FeaturePermissionGrants />
+      <RevokeNotices />
+    </PlatformProvider></I18nProvider>);
+  };
+  const { start, writes, list } = await mountBatch(grants, id => id === grants[0]!.id
+    ? revokeSuccess(id)
+    : Response.json({}, { status: 429, headers: { 'Retry-After': '3' } }), [], mount);
+  vi.useFakeTimers();
+  try {
+    start(0, 1);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(list.getByText('3초 뒤 이어서 처리합니다')).toBeTruthy();
+    act(() => {
+      session = { ...session, user: { ...session.user, id: 'next-admin' } };
+      for (const notify of listeners) notify();
+    });
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(writes.map(write => write.id)).toEqual(grants.slice(0, 2).map(row => row.id));
+    const replacement = within(screen.getByTestId('permission-grants-list'));
+    expect(replacement.getAllByRole('checkbox')).toHaveLength(grants.length - 1);
+    expect(replacement.queryByRole('checkbox', { checked: true })).toBeNull();
+    expect(replacement.queryByRole('textbox', { name: /사유/ })).toBeNull();
+    expect(replacement.queryByRole('listitem')).toBeNull();
+    expect(replacement.queryByText(/이어서 처리|완료.*실패/)).toBeNull();
+    expect(within(screen.getByRole('list', { name: '회수 알림' })).queryByRole('listitem')).toBeNull();
   } finally {
     vi.useRealTimers();
   }
