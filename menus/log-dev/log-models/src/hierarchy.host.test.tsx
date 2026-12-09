@@ -96,6 +96,21 @@ const settle = async () => {
 };
 
 describe('ModelHierarchySource integration (#2028 C1)', () => {
+  it.each([
+    ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['too_large', '조회 범위가 너무 큽니다'],
+    ['empty', '항목이 없습니다.'],
+  ] as const)('shows the SDK state for a %s model hierarchy read', async (outcome, title) => {
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({ session: () => session, menuQuery: async () => ({ ...ok(null), outcome }) });
+    await act(async () => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><TooltipProvider><SidebarModelNav /></TooltipProvider></PlatformProvider></I18nProvider>));
+    await vi.waitFor(async () => {
+      await settle();
+      expect(container.textContent).toContain(title);
+    });
+    expect([...container.querySelectorAll('button')].some(button => button.textContent?.trim() === '다시 시도')).toBe(false);
+    expect(container.querySelector('input')).toBeTruthy();
+  });
   it('keeps expanded branches, search query and cached pages across ordinary route/page updates, and resets/aborts on Scope change', async () => {
     const queries: Array<{ op: unknown; parentId: unknown; scopeId: string | null }> = [];
     let pendingSignal: AbortSignal | undefined;

@@ -61,6 +61,8 @@ type Options = {
   /** Answers the next change instead of the fake server's own judgement. */
   respond?: (request: MenuAction) => ActionResponse<unknown> | undefined;
   rows?: () => unknown[];
+  readAnswer?: (query: MenuQuery) => ApiResponse<never> | undefined;
+  nextOccurrenceCursor?: string;
   /** The item's assignee before any change. */
   assignee?: string;
   /** Names the people lookup knows (3763i); omitted, the lookup knows nobody. */
@@ -81,7 +83,7 @@ function mount(options: Options = {}) {
   const detail = (): ValidationIssueDetail => ({
     id: ISSUE, projectId: ID, firstRoundId: ID, title: '합성 항목', body: '합성 설명', expected: null, actual: null, repro: null,
     reporterActorId: OTHER, createdAt: AT, displayNo: 12, state: server.state, assigneeActorId: server.assignee, lastTransition: null,
-    stateVersion: String(server.version), allowedTransitions: options.moves ?? MOVES[server.state] ?? [], occurrences: { rows: [] },
+    stateVersion: String(server.version), allowedTransitions: options.moves ?? MOVES[server.state] ?? [], occurrences: { rows: [], ...(options.nextOccurrenceCursor ? { nextCursor: options.nextOccurrenceCursor } : {}) },
   });
   const session = testSession(['platform:view', ...(options.permissions ?? [ISSUE_CONTRIBUTE, ISSUE_TRIAGE])] as Parameters<typeof testSession>[0], { user: { id: ID } });
   const people = options.people ?? {};
@@ -90,6 +92,8 @@ function mount(options: Options = {}) {
     lookupPeople: async ids => ids.flatMap(id => people[id] ? [{ userId: id, displayName: people[id], affiliation: '' }] : []),
     menuQuery: async q => {
       server.queries.push(q as MenuQuery<Record<string, unknown>>);
+      const scripted = options.readAnswer?.(q);
+      if (scripted) return scripted;
       const p = q.params as Record<string, unknown>;
       if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
       if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
@@ -210,6 +214,54 @@ function focusFixup() {
 const detailReads = (server: ReturnType<typeof mount>) => server.queries.filter(q => q.endpoint === 'logLifecycle.validationIssueDetail').length;
 
 describe('issue state and assignee in the item detail (3763f)', () => {
+  it.each(['detail', 'occurrences', 'basis comments', 'older basis comments'].flatMap(site => [
+    ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['too_large', '조회 범위가 너무 큽니다'],
+    ['empty', site.includes('basis comments') ? '이 항목에 댓글이 없습니다. 근거가 되는 댓글을 먼저 남겨 주세요.' : '선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.'],
+  ].map(([outcome, title]) => ({ site, outcome: outcome as ApiResponse<never>['outcome'], title }))))(
+    'shows the SDK $outcome state for protected issue $site', async ({ site, outcome, title }) => {
+      const isBasis = site.includes('basis comments');
+      const isOlderBasis = site === 'older basis comments';
+      mount({
+        ...(site === 'occurrences' ? { nextOccurrenceCursor: 'fixture-cursor' } : {}),
+        readAnswer: q => {
+          const params = q.params as { cursor?: string; categories?: string[] };
+          if (isBasis && q.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.includes('comment')) {
+            if (isOlderBasis && !params.cursor) return ok({ rows: [{
+              kind: 'comment', id: OTHER, at: AT, actorId: ID, body: '기존 근거 댓글', bodyRichContent: null, correctsCommentId: null, references: [],
+            }], olderCursor: 'fixture-cursor' });
+            return { ...ok(null), outcome };
+          }
+          if (!isBasis && q.endpoint === 'logLifecycle.validationIssueDetail' && (params.cursor !== undefined) === (site === 'occurrences')) {
+            return { ...ok(null), outcome };
+          }
+        },
+      });
+      if (site === 'occurrences') {
+        await waitFor(() => expect(button('발생 더 보기')).toBeTruthy());
+        click(button('발생 더 보기'));
+      }
+      if (isBasis) {
+        await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+        click(button('상태 변경', properties()));
+        choose(radio('조사 중', properties()));
+      }
+      if (isOlderBasis) {
+        await waitFor(() => expect(visibleText(properties())).toContain('기존 근거 댓글'));
+        click(button('이전 댓글 더 보기', properties()));
+      }
+      const dialog = () => find('[role="dialog"]');
+      await waitFor(() => expect(visibleText(dialog())).toContain(title));
+      expect([...dialog().querySelectorAll('button')].some(node => !node.closest('[hidden]') && node.textContent?.trim() === '다시 시도')).toBe(false);
+      if (isOlderBasis && outcome !== 'too_large') expect(visibleText(properties())).not.toContain('기존 근거 댓글');
+      const keepsDetail = isBasis || (site === 'occurrences' && outcome === 'too_large');
+      if (keepsDetail) expect(visibleText(dialog())).toContain('합성 설명');
+      else expect(visibleText(dialog())).not.toContain('합성 설명');
+      if (outcome === 'empty') {
+        expect([...dialog().querySelectorAll('[role="status"]')].some(node => node.textContent?.includes(title))).toBe(true);
+      }
+      expect(find('button[aria-label="상세 닫기"]', dialog())).toBeTruthy();
+    });
   it('a triage holder moves the item with a reason and an assignee; the newest activity entry is the transition and the issue list is re-read', async () => {
     const server = mount();
     await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());

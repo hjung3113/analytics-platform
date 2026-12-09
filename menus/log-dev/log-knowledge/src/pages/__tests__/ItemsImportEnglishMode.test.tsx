@@ -295,7 +295,7 @@ it('shows a complete picker failure sentence in English and keeps the Korean ale
   };
   window.history.replaceState(null, '', '/log/knowledge/items?v=1&focus=new');
   mountWith({ registry, adapter: pickerFailureAdapter, ui: <ItemList />, slot: true, head: <LanguageSwitch /> });
-  await screen.findByText('Could not load the model list.', {}, slow);
+  await screen.findByText('Unable to load data', {}, slow);
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
-  expect(await screen.findByText('모델 목록을 불러오지 못했습니다', {}, slow)).toBeTruthy();
+  expect(await screen.findByText('데이터를 불러오지 못했습니다', {}, slow)).toBeTruthy();
 });

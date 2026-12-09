@@ -27,7 +27,7 @@ function mount(search: string, setup: Setup = {}) {
     if (req.endpoint === 'logKnowledge.modelSpec') return ok(spec);
     if (req.endpoint === 'logKnowledge.conceptSuggestions') return ok({ rows: setup.suggestions ?? [], total: (setup.suggestions ?? []).length });
     if (req.endpoint === 'logKnowledge.conceptMappings') {
-      const failed = setup.fail?.(p); if (failed) return { ...ok(null), outcome: failed } as ApiResponse<never>;
+      const failed = setup.fail?.(p); if (failed) return { ...ok(null), outcome: failed, ...(failed === 'error' ? { message: 'network_error', recovery: { retryable: true } } : {}) } as ApiResponse<never>;
       const found = rows.filter(r => (!p.modelId || r.modelId === p.modelId) && (!p.conceptId || r.conceptId === p.conceptId) && (!p.kind || r.kind === p.kind) && (!p.reviewState || r.reviewState === p.reviewState));
       return ok({ rows: found.slice(Number(p.page) * Number(p.pageSize), (Number(p.page) + 1) * Number(p.pageSize)), total: found.length });
     }
@@ -78,7 +78,7 @@ it('a raw-key fallback link keeps the deployment base path', async () => {
 it('shows a membership read failure with retry instead of an empty comparison', async () => {
   let failing = true;
   mount('&tab=concept', { rows: [row('a')], fail: p => failing && p.conceptId ? 'error' : null });
-  expect(await screen.findByText('다른 모델의 대상을 불러오지 못했습니다.')).toBeTruthy();
+  expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
   expect(screen.queryByText('다른 모델의 대상이 아직 없습니다.')).toBeNull(); expect(screen.queryByRole('article', { name: '검토 a' })).toBeNull();
   failing = false; fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
   expect(await screen.findByRole('article', { name: '검토 a' })).toBeTruthy();
@@ -86,8 +86,8 @@ it('shows a membership read failure with retry instead of an empty comparison', 
 it('shows a history read failure with retry instead of "No review history"', async () => {
   let failing = true;
   mount('&tab=concept', { rows: [row('h', { reviewState: 'confirmed' })], fail: p => failing && p.reviewState === 'confirmed' ? 'error' : null });
-  expect(await screen.findByText('검토 이력을 불러오지 못했습니다.')).toBeTruthy();
+  expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
   expect(screen.queryByText('검토 이력이 없습니다.')).toBeNull();
   failing = false; fireEvent.click(within(screen.getByRole('region', { name: '확정·거절 이력' })).getByRole('button', { name: '다시 시도' }));
-  await waitFor(() => expect(screen.queryByText('검토 이력을 불러오지 못했습니다.')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('데이터를 불러오지 못했습니다')).toBeNull());
 });

@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
-import { encodeFilterParams, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
+import { encodeFilterParams, shortId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
 import { CATALOG_MANAGE_PERMISSION, vendorsEndpoint } from '../endpoints';
 import { chosenIds } from './catalogModel';
 import { filterSpecsFor } from './CatalogTable';
@@ -31,9 +31,12 @@ const gates = new Map<string, Promise<void>>();
 const extraVendors = Array.from({ length: 120 }, (_, i) => ({ ...vendorRow, id: `00000009-0000-4000-8000-${String(i).padStart(12, '0')}`, code: `V${i}`, name: `Vendor ${i}`, modelCount: 0 }));
 const zeta = { ...vendorRow, id: '0000000a-0000-4000-8000-000000000001', code: 'ZETA', name: 'Zeta Corp' };
 type Params = { q?: string | null; page?: number; pageSize?: number; filters?: { id: string; op: string; value?: string[] }[] };
+let overrideRead: ((req: MenuQuery) => ApiResponse<never> | undefined) | undefined;
 const adapter = testAdapter({
   menuQuery: async (req: MenuQuery) => {
     queries.push(req);
+    const override = overrideRead?.(req);
+    if (override) return override;
     const p = req.params as Params;
     const byId = p.filters?.find(f => f.id === 'id');
     if (byId) {
@@ -609,3 +612,74 @@ it('MEN-49 tab counts use unfiltered totals rather than the last filtered page',
   expect(await screen.findByRole('tab', { name: /설비사\s*121/ }, slow)).toBeTruthy();
   expect(queries.some(q => q.endpoint === 'logKnowledge.vendors' && (q.params as Params).pageSize === 1 && (q.params as Params).q === null && !(q.params as Params).filters?.length)).toBe(true);
 });
+
+describe('catalog sibling outcomes', () => {
+  it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다'], ['empty', '항목을 찾을 수 없습니다. 삭제되었거나 주소가 틀렸습니다.']] as const)('shows the edit lookup %s and keeps the drawer closable', async (outcome, title) => {
+    overrideRead = req => (req.params as Params).pageSize === 1 ? { ...ok(null), outcome } : undefined;
+    onTestFinished(() => { overrideRead = undefined; });
+    mount(`&tab=vendor&focus=${zeta.id}`);
+    const panel = within(await screen.findByRole('complementary', { name: '상세 패널' }, slow));
+    expect((await panel.findByText(title)).closest('[role=status]')).toBeTruthy();
+    expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    fireEvent.click(panel.getByRole('button', { name: '상세 닫기' }));
+    await waitFor(() => expect(url().get('focus')).toBeNull());
+  });
+
+  describe.each(['vendors', 'processes', 'models'] as const)('%s picker', endpoint => {
+    it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다'], ['empty', '결과가 없습니다']] as const)('shows %s while the code field remains editable', async (outcome, title) => {
+      overrideRead = req => req.endpoint === `logKnowledge.${endpoint}` && (req.params as Params).pageSize === 50 ? { ...ok(null), outcome } : undefined;
+      onTestFinished(() => { overrideRead = undefined; });
+      mount(`&tab=${endpoint === 'models' ? 'software' : 'model'}&focus=new`);
+      const panel = within(await screen.findByRole('complementary', { name: '상세 패널' }, slow));
+      expect(await panel.findByText(title)).toBeTruthy();
+      expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
+      const code = panel.getByRole('textbox', { name: endpoint === 'models' ? /버전/ : /코드/ });
+      fireEvent.change(code, { target: { value: 'test' } });
+      expect((code as HTMLInputElement).value).toBe('test');
+    });
+  });
+});
+
+describe.each([
+  { endpoint: 'vendors', kind: 'model', picker: /설비사/, search: '설비사 검색', name: vendorRow.name, id: vendorRow.id },
+  { endpoint: 'models', kind: 'software', picker: /모델/, search: '모델 검색', name: modelRow.name, id: modelRow.id },
+  { endpoint: 'processes', kind: 'model', picker: /공정/, search: '공정 검색', name: 'Etch', id: 'p1' },
+])('$endpoint chosen name', ({ endpoint, kind, picker, search, name, id }) => {
+  it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다']] as const)('drops the old name and option on %s without clearing the form', async (outcome, title) => {
+    overrideRead = req => {
+      const params = req.params as Params;
+      if (req.endpoint !== `logKnowledge.${endpoint}` || params.pageSize !== 50) return undefined;
+      return params.q ? { ...ok(null), outcome } : ok({ rows: [{ id, name, code: id, active: true }], total: 1 });
+    };
+    onTestFinished(() => { overrideRead = undefined; });
+    mount(`&tab=${kind}&focus=new`);
+    const panel = within(await screen.findByRole('complementary', { name: '상세 패널' }, slow));
+    const nameField = panel.getByRole('textbox', { name: /이름/ });
+    fireEvent.change(nameField, { target: { value: '입력 유지' } });
+    fireEvent.click(panel.getByRole(endpoint === 'processes' ? 'button' : 'combobox', { name: picker }));
+    fireEvent.click(await screen.findByRole('option', { name }, slow));
+    await waitFor(() => expect(panel.getByText(name)).toBeTruthy(), slow);
+    if (!screen.queryByPlaceholderText(search)) fireEvent.click(panel.getByRole(endpoint === 'processes' ? 'button' : 'combobox', { name: picker }));
+    fireEvent.change(await screen.findByPlaceholderText(search), { target: { value: 'refused' } });
+    await panel.findByText(title, {}, slow);
+    expect(panel.queryByText(name)).toBeNull();
+    expect(screen.queryByRole('option', { name })).toBeNull();
+    expect(panel.getByText(shortId(id))).toBeTruthy();
+    expect((nameField as HTMLInputElement).value).toBe('입력 유지');
+    expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  }, 30_000);
+});
+
+it('shows the SW tab read outcome at the SW list', async () => {
+  overrideRead = req => req.endpoint === 'logKnowledge.softwareVersions' && (req.params as Params).pageSize === 20
+    ? { ...ok(null), outcome: 'too_large' } : undefined;
+  onTestFinished(() => { overrideRead = undefined; });
+  mount(`&tab=model${activeOnly()}&focus=${modelRow.id}`);
+  const tabs = within(await screen.findByRole('tablist', { name: '상세 탭' }, slow));
+  const tab = tabs.getByRole('tab', { name: 'SW 버전' });
+  fireEvent.mouseDown(tab);
+  fireEvent.click(tab);
+  await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'), slow);
+  expect(await screen.findByText('조회 범위가 너무 큽니다', {}, slow)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+}, 30_000);

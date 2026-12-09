@@ -2,7 +2,7 @@ import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import { Info } from 'lucide-react';
 import { formatNumber, type ActionResult } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, type Lang } from '@ap/kernel';
-import { DetailDrawer, StateMessage } from '@ap/components';
+import { DetailDrawer, OutcomeView, StateMessage } from '@ap/components';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Skeleton, Textarea } from '@ap/ui';
 import { usePageKeys } from './pageKeys';
 import { evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer, type SourceState } from '../endpoints';
@@ -220,10 +220,13 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   const parsedRead = useSourceRead(parsedEndpoint, { sourceOwner: set.sourceOwner, ...location });
   const add = useMenuAction(evidenceAdd);
   const [notice, setNotice] = useState<MessageRef | null>(null);
-  const windowData = windowRead.response?.data;
-  const parsed = parsedRead.response?.data;
+  const windowOutcome = windowRead.cancelled ? null : windowRead.response;
+  const parsedOutcome = parsedRead.cancelled ? null : parsedRead.response;
+  const windowData = windowOutcome?.outcome === 'ok' ? windowOutcome.data : null;
+  const parsed = parsedOutcome?.outcome === 'ok' ? parsedOutcome.data : null;
+  const refused = windowOutcome?.outcome === 'forbidden' || parsedOutcome?.outcome === 'forbidden';
   // A refusal from either read hides every source-derived field in this drawer, including the other request's older answer.
-  const denied = blocked || windowData?.state === 'permission_denied' || parsed?.state === 'permission_denied';
+  const denied = blocked || refused || windowData?.state === 'permission_denied' || parsed?.state === 'permission_denied';
   useEffect(() => { if (denied) onDenied(); }, [denied, onDenied]);
   const row = !denied && windowData && sourceReadable(windowData.state) ? windowData.rows.find(r => r.fileRef === selection.fileRef && r.line === selection.line) : null;
   const ref = evidenceFor(set, selection);
@@ -238,14 +241,16 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
       {!investigation.canInvestigate && <p>{t('roundInvestigationPermission')}</p>}<p role="status">{notice ? t(notice.key, notice.params) : ''}</p></>}
     </section>
     {windowRead.loading || parsedRead.loading ? <div aria-busy="true"><Skeleton className="h-16" /><p>{t('loadingSource')}</p></div> : null}
-    {denied ? <SourceNotice answer={{ state: 'permission_denied', reason: null, synthetic: false, label: null }} /> : <><SourceNotice answer={windowData} /><SourceNotice answer={parsed} />
-      {windowRead.failed && <Button variant="secondary" size="toolbar" onClick={windowRead.retry}>{t('retrySource')}</Button>}
+    {windowOutcome && windowOutcome.outcome !== 'ok' && (!denied || windowOutcome.outcome === 'forbidden')
+      && <OutcomeView compact response={windowOutcome} onRetry={windowRead.retry}>{() => null}</OutcomeView>}
+    {denied ? !refused && <SourceNotice answer={{ state: 'permission_denied', reason: null, synthetic: false, label: null }} /> : <><SourceNotice answer={windowData} /><SourceNotice answer={parsed} />
       {row && <><section><h3 className="text-xs font-semibold text-text-secondary">{t('sourceLineHeading')}</h3><pre className="mt-2 whitespace-pre-wrap break-all t-mono">{row.text}</pre>{row.timeReversal && <p>{t('timeReversalNote')}</p>}</section>
         <details><summary>{t('surroundingLines')}</summary>{windowData?.rows.map(r => <pre key={`${r.fileRef}:${r.line}`} className="mt-2 whitespace-pre-wrap break-all t-mono">{r.line} {r.text}</pre>)}</details></>}
-      {!parsedRead.loading && parsedRead.failed && <Button variant="secondary" size="toolbar" onClick={parsedRead.retry}>{t('retryParser')}</Button>}
       {parsed && sourceReadable(parsed.state) && <><section><h3 className="text-xs font-semibold text-text-secondary">{t('extractedFields')}</h3><dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{Object.entries(parsed.extractedFields ?? {}).map(([k, v]) => <div key={k} className="contents"><dt className="text-text-secondary">{k}</dt><dd className="min-w-0 break-all">{v}</dd></div>)}</dl></section>
         <section><h3 className="text-xs font-semibold text-text-secondary">{t('parserInOut')}</h3><p className="mt-2 text-text-secondary">{t('parserInput')}</p><pre className="whitespace-pre-wrap break-all t-mono">{parsed.parserIn}</pre><p className="mt-3 text-text-secondary">{t('parserOutput')}</p><pre className="whitespace-pre-wrap break-all t-mono">{parsed.parserOut}</pre></section></>}
     </>}
+    {parsedOutcome && parsedOutcome.outcome !== 'ok' && (!denied || parsedOutcome.outcome === 'forbidden')
+      && <OutcomeView compact response={parsedOutcome} onRetry={parsedRead.retry}>{() => null}</OutcomeView>}
   </div> }]} />;
 }
 
@@ -310,12 +315,17 @@ type RecentSourcesState = {
 type RecentSourcesAction =
   | { type: 'reset'; identity: string }
   | { type: 'page'; identity: string; page: number; responseKey: string; rows: InvestigationSummary[]; total: number }
-  | { type: 'error'; identity: string; page: number; responseKey: string };
+  | { type: 'error'; identity: string; page: number; responseKey: string; clearRows?: boolean };
 
 export function recentSourcesReducer(state: RecentSourcesState, action: RecentSourcesAction): RecentSourcesState {
   if (action.type === 'reset') return { identity: action.identity, page: 0, rows: [], loaded: 0, status: 'idle', processedPage: null, responseKey: null };
   const current = state.identity === action.identity ? state : { identity: action.identity, page: 0, rows: [], loaded: 0, status: 'idle' as const, processedPage: null, responseKey: null };
   const firstPage = action.page === 0;
+  if (action.type === 'error' && action.clearRows && current.page === action.page) {
+    if (current.status === 'error' && current.responseKey === action.responseKey && current.loaded === 0) return current;
+    // A refusal revokes the entire accumulated list, even after its last page completed.
+    return { ...current, rows: [], loaded: 0, status: 'error', processedPage: firstPage ? null : action.page - 1, responseKey: action.responseKey };
+  }
   if (!firstPage && (current.status === 'done' || current.processedPage !== action.page - 1)) return current;
   if (current.processedPage === action.page && current.responseKey === action.responseKey) return current;
   if (action.type === 'error') {
@@ -330,6 +340,16 @@ export function recentSourcesReducer(state: RecentSourcesState, action: RecentSo
   const loaded = baseLoaded + action.rows.length;
   const complete = standaloneCount >= RECENT_SOURCE_LIMIT || loaded >= action.total || action.rows.length < INVESTIGATION_LIST_PAGE_SIZE;
   return { ...current, page: complete ? action.page : action.page + 1, rows, loaded, status: complete ? 'done' : 'loading', processedPage: action.page, responseKey: action.responseKey };
+}
+
+function withoutCopiedFiles(text: string, files: SampleSet['files']): string {
+  const refs = new Set(files.map(file => file.fileRef));
+  const hashes = new Set(files.map(file => file.sha256.toLowerCase()));
+  return text.split('\n').flatMap(line => {
+    const fields = line.split('\t');
+    const manual = fields.map(field => refs.has(field.trim()) || hashes.has(field.trim().toLowerCase()) ? '' : field);
+    return manual.every(field => field === '') && fields.some(field => field !== '') ? [] : [manual.join('\t')];
+  }).join('\n');
 }
 
 export function SampleDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -347,31 +367,62 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   const [recentState, dispatchRecent] = useReducer(recentSourcesReducer, { identity: recentIdentity, page: 0, rows: [], loaded: 0, status: 'idle', processedPage: null, responseKey: null });
   const recentPage = recentState.identity === recentIdentity ? recentState.page : 0;
   const recent = useMenuQuery(investigationsEndpoint, { status: 'open', page: recentPage, pageSize: INVESTIGATION_LIST_PAGE_SIZE }, { enabled: open });
-  const recentRows = recentState.identity === recentIdentity ? recentState.rows : [];
+  const recentAnswer = recent.status === 'done' ? recent.response : null;
+  const recentRows = recentState.identity === recentIdentity && recent.response?.outcome !== 'forbidden' ? recentState.rows : [];
   const recentStatus = recentState.identity === recentIdentity ? recentState.status : 'idle';
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const selectedSource = useMenuQuery(investigationDetailEndpoint, { investigationId: selectedSourceId ?? '' }, { enabled: open && !!selectedSourceId });
   const [manualOpen, setManualOpen] = useState(false);
-  const [sourceError, setSourceError] = useState<MessageRef | null>(null);
+  const selectedAnswer = selectedSourceId && selectedSource.status === 'done' ? selectedSource.response : null;
+  const source = selectedAnswer?.outcome === 'ok' ? selectedAnswer.data : null;
+  const selectedSampleSet = source && source.id === selectedSourceId && source.origin === 'standalone' && source.status === 'open'
+    ? source.sampleSet : null;
+  const invalidSource = selectedAnswer?.outcome === 'ok' && !selectedSampleSet;
   const prefilledSourceId = useRef<string | null>(null);
+  const [copied, setCopied] = useState<SampleSet | null>(null);
+  const [revokedSourceIds, setRevokedSourceIds] = useState<ReadonlySet<string>>(() => new Set());
+  const unavailableSource = invalidSource || selectedAnswer?.outcome === 'forbidden' || selectedAnswer?.outcome === 'too_large';
   const [title, setTitle] = useState('');
   const [sourceOwner, setOwner] = useState('');
   const [text, setText] = useState('');
   const [error, setError] = useState<MessageRef | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, MessageRef>>({});
   // An unknown answer is uncertain: the next click resends the same request (same idempotency key), never a new create.
-  const [again, setAgain] = useState<null | (() => Promise<ActionResult<{ id: string }>>)>(null);
-  const recentSources = recentRows.filter(row => row.origin === 'standalone' && row.status === 'open')
+  const [retry, setAgain] = useState<{ run: () => Promise<ActionResult<{ id: string }>>; source: SampleSet | null } | null>(null);
+  const again = retry && (retry.source === null || retry.source === copied) ? retry : null;
+
+  function discardCopied() {
+    if (!copied) return;
+    if (sourceOwner.trim() === copied.sourceOwner) setOwner('');
+    setText(withoutCopiedFiles(text, copied.files));
+    setCopied(null);
+    if (retry?.source === copied) {
+      setAgain(null);
+      setError(null);
+    }
+  }
+
+  // A pending create may answer after its Source is revoked. Its retry still carries the old input.
+  if (retry && !again) {
+    setAgain(null);
+    setError(null);
+  }
+  if (selectedSourceId && unavailableSource && !revokedSourceIds.has(selectedSourceId)) {
+    setRevokedSourceIds(new Set([...revokedSourceIds, selectedSourceId]));
+    discardCopied();
+  }
+  const recentSources = recentRows.filter(row => row.origin === 'standalone' && row.status === 'open' && !revokedSourceIds.has(row.id))
     .slice().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, RECENT_SOURCE_LIMIT);
   const recentLoading = recentStatus === 'idle' || recentStatus === 'loading' || recent.status === 'loading' || recent.status === 'refreshing';
-  const recentError = recentStatus === 'error';
+  const recentNotice = recentAnswer && recentAnswer.outcome !== 'ok' && (recentAnswer.outcome !== 'empty' || recentSources.length === 0);
 
   useEffect(() => {
     if (!open) {
       dispatchRecent({ type: 'reset', identity: recentIdentity });
       setSelectedSourceId(null);
       prefilledSourceId.current = null;
-      setSourceError(null);
+      setCopied(null);
+      setRevokedSourceIds(new Set());
       setManualOpen(false);
       setTitle('');
       setOwner('');
@@ -388,7 +439,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     } else if (response.outcome === 'empty') {
       dispatchRecent({ type: 'page', identity: recentIdentity, page: recentPage, responseKey: response.correlationId, rows: [], total: 0 });
     } else {
-      dispatchRecent({ type: 'error', identity: recentIdentity, page: recentPage, responseKey: response.correlationId });
+      dispatchRecent({ type: 'error', identity: recentIdentity, page: recentPage, responseKey: response.correlationId, clearRows: response.outcome === 'forbidden' });
     }
   }, [open, recentIdentity, recent.status, recent.response, recentPage]);
 
@@ -397,34 +448,29 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   }, [open, recentStatus, recentSources.length]);
 
   useEffect(() => {
-    if (!open || !selectedSourceId || selectedSource.status !== 'done' || prefilledSourceId.current === selectedSourceId) return;
-    const source = selectedSource.response?.outcome === 'ok' ? selectedSource.response.data : null;
-    if (!source || source.id !== selectedSourceId || source.origin !== 'standalone' || source.status !== 'open' || !source.sampleSet) {
-      setSourceError(msg('recentSourceError'));
-      return;
-    }
+    if (!open || !selectedSourceId || !selectedSampleSet || revokedSourceIds.has(selectedSourceId) || prefilledSourceId.current === selectedSourceId) return;
     prefilledSourceId.current = selectedSourceId;
-    setOwner(source.sampleSet.sourceOwner);
-    setText(source.sampleSet.files.slice().sort((a, b) => a.order - b.order).map(file => file.fileRef + '\t' + file.sha256).join('\n'));
-    setSourceError(null);
+    setCopied(selectedSampleSet);
+    setOwner(selectedSampleSet.sourceOwner);
+    setText(selectedSampleSet.files.slice().sort((a, b) => a.order - b.order).map(file => file.fileRef + '\t' + file.sha256).join('\n'));
     setError(null);
     setFieldErrors({});
     setAgain(null);
-  }, [open, selectedSourceId, selectedSource.status, selectedSource.response]);
+  }, [open, selectedSourceId, selectedSampleSet, revokedSourceIds]);
 
   function chooseRecentSource(id: string) {
-    if (id === selectedSourceId) selectedSource.refetch();
+    if (id === selectedSourceId && selectedAnswer?.outcome === 'ok') selectedSource.refetch();
+    if (id !== selectedSourceId) discardCopied();
     prefilledSourceId.current = null;
     setSelectedSourceId(id);
     setManualOpen(true);
-    setSourceError(null);
   }
 
   const edit = (set: (value: string) => void) => (value: string) => { set(value); setAgain(null); setError(null); setFieldErrors({}); };
   const editSource = (set: (value: string) => void) => (value: string) => { if (selectedSourceId) prefilledSourceId.current = selectedSourceId; edit(set)(value); };
-  function settle(r: ActionResult<{ id: string }>) {
-    if (r.outcome === 'ok' && r.data) { setAgain(null); setTitle(''); setOwner(''); setText(''); setError(null); setFieldErrors({}); setSelectedSourceId(null); setManualOpen(false); onOpenChange(false); navigate(linkTo('log-explorer-view', { params: { investigationId: r.data.id } })); return; }
-    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain(() => r.retry!); setError(msg(r.outcome === 'unknown' ? 'createUnknown' : 'createRetryError')); return; }
+  function settle(r: ActionResult<{ id: string }>, source: SampleSet | null) {
+    if (r.outcome === 'ok' && r.data) { setAgain(null); setTitle(''); setOwner(''); setText(''); setCopied(null); setError(null); setFieldErrors({}); setSelectedSourceId(null); setManualOpen(false); onOpenChange(false); navigate(linkTo('log-explorer-view', { params: { investigationId: r.data.id } })); return; }
+    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain({ run: r.retry, source }); setError(msg(r.outcome === 'unknown' ? 'createUnknown' : 'createRetryError')); return; }
     setAgain(null);
     const mapped = sampleFieldErrors(r.fieldErrors, lang);
     setFieldErrors(mapped);
@@ -433,7 +479,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   }
   function submit() {
     setManualOpen(true);
-    if (again) { void again().then(settle).catch(() => undefined); return; }
+    if (again) { void again.run().then(result => settle(result, again.source)).catch(() => undefined); return; }
     const lines = text.trim() ? text.trim().split('\n') : [];
     const files = lines.map((line, i) => { const at = line.lastIndexOf('\t'); return { fileRef: at < 0 ? '' : line.slice(0, at).trim(), sha256: at < 0 ? '' : line.slice(at + 1).trim(), order: i + 1 }; });
     const localErrors: Record<string, MessageRef> = {};
@@ -461,7 +507,8 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     }
     if (Object.keys(localErrors).length) { setFieldErrors(localErrors); setError(null); return; }
     setFieldErrors({});
-    void create.run({ title: title.trim(), origin: 'standalone', sampleSet: { sourceOwner: sourceOwner.trim(), files } }).then(settle).catch(() => undefined);
+    const source = copied && (owner === copied.sourceOwner || withoutCopiedFiles(text, copied.files) !== text) ? copied : null;
+    void create.run({ title: titleValue, origin: 'standalone', sampleSet: { sourceOwner: owner, files } }).then(result => settle(result, source)).catch(() => undefined);
   }
   const fileErrorKeys = Object.keys(fieldErrors).filter(key => key.startsWith('file:'));
   const filesDescribedBy = [fieldErrors.files ? 'explorer-files-error' : '', ...fileErrorKeys.map(key => `explorer-files-line-${key.split(':')[1]}-${key.split(':')[2]}-error`)].filter(Boolean).join(' ') || undefined;
@@ -469,13 +516,14 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     <section aria-labelledby="explorer-recent-heading" className="grid gap-2">
       <h3 id="explorer-recent-heading" className="text-sm font-semibold">{t('recentSources')}</h3>
       {recentLoading && <p role="status" className="text-xs text-text-secondary">{t('recentSourcesLoading')}</p>}
-      {recentError && <p role="status" className="text-xs text-text-secondary">{t(recentRows.length ? 'recentSourcesPartialError' : 'recentSourcesError')}</p>}
-      {!recentLoading && !recentError && recentSources.length === 0 && <p className="text-xs text-text-secondary">{t('recentSourcesEmpty')}</p>}
+      {recentNotice && <OutcomeView compact response={recentAnswer} onRetry={recent.refetch} emptyText={t('recentSourcesEmpty')}>{() => null}</OutcomeView>}
+      {!recentLoading && !recentNotice && recentSources.length === 0 && <p className="text-xs text-text-secondary">{t('recentSourcesEmpty')}</p>}
       {recentSources.length > 0 && <ul className="grid gap-1">{recentSources.map(source => <li key={source.id}>
         <Button type="button" variant={selectedSourceId === source.id ? 'secondary' : 'ghost'} size="sm" onClick={() => chooseRecentSource(source.id)}>{source.title}</Button>
       </li>)}</ul>}
       {selectedSourceId && (selectedSource.status === 'loading' || selectedSource.status === 'refreshing') && <p role="status" className="text-xs text-text-secondary">{t('recentSourceLoading')}</p>}
-      {sourceError && <p role="alert" className="text-xs text-text-danger-label">{t(sourceError.key, sourceError.params)}</p>}
+      {selectedAnswer && selectedAnswer.outcome !== 'ok' && <OutcomeView compact response={selectedAnswer} onRetry={selectedSource.refetch}>{() => null}</OutcomeView>}
+      {invalidSource && <p role="alert" className="text-xs text-text-danger-label">{t('recentSourceError')}</p>}
     </section>
     <Label htmlFor="explorer-title">{t('investigationTitleLabel')}</Label><Input id="explorer-title" aria-invalid={!!fieldErrors.title || undefined} aria-describedby={fieldErrors.title ? 'explorer-title-error' : undefined} value={title} onChange={e => edit(setTitle)(e.target.value)} maxLength={SAMPLE_OWNER_MAX_LENGTH} />
     {fieldErrors.title && <p id="explorer-title-error" className="text-xs text-text-danger-label">{t(fieldErrors.title.key, fieldErrors.title.params)}</p>}

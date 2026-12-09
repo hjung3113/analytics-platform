@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ApiResponse, EndpointSpec } from '@ap/contracts';
+import { clientCorrelationId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
 import { useMenuFetch, usePlatform } from '@ap/kernel';
 
 /** A caller-driven read: abort on condition/session changes; never show the previous source body under a new identity. */
@@ -23,7 +23,10 @@ export function useSourceRead<P, T>(endpoint: EndpointSpec<P, T>, params: P, ena
     void latest.current(params, abort.signal).then(response => {
       if (!abort.signal.aborted) setSettled({ key, response, cancelled: response.message === 'aborted' });
     }).catch(() => {
-      if (!abort.signal.aborted) setSettled({ key, response: null, cancelled: false });
+      // The HTTP adapter returns envelopes. Surface an unexpected rejection as a failure without declaring it retryable.
+      if (!abort.signal.aborted) {
+        setSettled({ key, response: { outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId() }, cancelled: false });
+      }
     });
     return () => abort.abort();
     // key is the serialized request identity; params objects are rebuilt during render.

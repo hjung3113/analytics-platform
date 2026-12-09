@@ -1,3 +1,4 @@
+import type { ApiResponse } from '@ap/contracts';
 import { I18nProvider } from '@ap/kernel';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -118,6 +119,67 @@ describe('ActivityStream', () => {
       fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
       expect(onRetry).toHaveBeenCalledOnce();
     }
+  });
+
+  it.each([
+    ['first', 'forbidden', false, '이 Scope에 접근 권한이 없습니다'],
+    ['older', 'too_large', false, '조회 범위가 너무 큽니다'],
+    ['older', 'timeout', false, '조회 시간이 초과되었습니다'],
+    ['first', 'timeout', true, '조회 시간이 초과되었습니다'],
+    ['older', 'timeout', true, '조회 시간이 초과되었습니다'],
+  ] as const)('renders the SDK outcome for %s page %s (retryable=%s)', (page, outcome, retryable, title) => {
+    const response: ApiResponse<never> = { outcome, data: null, trust: null, assessments: [], correlationId: 'activity-read',
+      recovery: { retryable: retryable || outcome !== 'timeout' } };
+    const onRetry = vi.fn();
+    const onLoadOlder = vi.fn();
+    const failure = page === 'first' ? { firstFailure: response } : { olderFailure: response };
+    render(<ActivityStream {...options} {...failure} entries={page === 'first' ? [] : [recent]}
+      status={page === 'first' ? 'error' : 'ready'} hasOlder={page === 'older'}
+      onRetry={onRetry} onLoadOlder={onLoadOlder} composer={<textarea aria-label="Draft" defaultValue="typed comment" />} />, { wrapper: I18nProvider });
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('typed comment');
+    if (page === 'older') expect(screen.getByRole('list')).toHaveTextContent('Recent body');
+    expect(screen.queryByRole('button', { name: '이전 활동' })).toBeNull();
+    if (retryable) {
+      fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+      expect(onRetry).toHaveBeenCalledTimes(page === 'first' ? 1 : 0);
+      expect(onLoadOlder).toHaveBeenCalledTimes(page === 'older' ? 1 : 0);
+    } else {
+      expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    }
+  });
+
+  it.each([true, false])('hands focus from older-page failure through Retry to the next control or row (hasOlder=%s)', hasOlder => {
+    const failure: ApiResponse<never> = { outcome: 'timeout', data: null, trust: null, assessments: [], correlationId: 'older-read', recovery: { retryable: true } };
+    const onLoadOlder = vi.fn();
+    const props = { ...options, entries: [recent], hasOlder: true, onLoadOlder };
+    const { rerender } = render(<ActivityStream {...props} loadingOlder />, { wrapper: I18nProvider });
+    screen.getByRole('button', { name: '이전 활동' }).focus();
+    rerender(<ActivityStream {...props} olderFailure={failure} />);
+
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    expect.soft(retry).toHaveFocus();
+    retry.focus();
+    fireEvent.click(retry);
+    expect(onLoadOlder).toHaveBeenCalledOnce();
+    rerender(<ActivityStream {...props} loadingOlder />);
+    const loading = screen.getByRole('button', { name: '이전 활동' });
+    expect.soft(loading).toHaveFocus();
+    expect(loading).toHaveAttribute('aria-busy', 'true');
+
+    rerender(<ActivityStream {...props} entries={[earlier, recent]} hasOlder={hasOlder} />);
+    const target = hasOlder ? screen.getByRole('button', { name: '이전 활동' }) : screen.getByText('Earlier title').closest('li');
+    expect(target).toHaveFocus();
+  });
+
+  it('focuses the older-page notice when the focused control is replaced without a recovery action', () => {
+    const failure: ApiResponse<never> = { outcome: 'too_large', data: null, trust: null, assessments: [], correlationId: 'older-read' };
+    const props = { ...options, entries: [recent], hasOlder: true };
+    const { rerender } = render(<ActivityStream {...props} loadingOlder />, { wrapper: I18nProvider });
+    screen.getByRole('button', { name: '이전 활동' }).focus();
+    rerender(<ActivityStream {...props} olderFailure={failure} />);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toHaveTextContent('조회 범위가 너무 큽니다');
   });
 
   it.each([{ hasOlder: true }, { hasOlder: false }])('preserves the scroll anchor and hands off focus with hasOlder=$hasOlder', ({ hasOlder }) => {

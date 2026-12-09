@@ -319,3 +319,18 @@ describe('confirmed knowledge search', () => {
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('CHAMBER/START'));
   });
 });
+
+it.each(['itemDetail', 'modelProfile'])('shows the too-large outcome for a recent %s read', async endpoint => {
+  storedPreferences.set('platform:recent:u1', JSON.stringify([
+    { menuId: 'log-knowledge-item', url: `/log/knowledge/items/${item.itemId}`, at: 2 },
+    { menuId: 'log-knowledge-model', url: `/log/knowledge/models/${recentModelId}`, at: 1 },
+  ]));
+  const recentAdapter = testAdapter({ session: () => session, menuQuery: async req => {
+    if (req.endpoint === `logKnowledge.${endpoint}`) return { ...ok(null), outcome: 'too_large' };
+    return req.endpoint === 'logKnowledge.itemDetail' ? ok(recentDetail) : ok(recentProfile);
+  } });
+  window.history.replaceState(null, '', '/log/knowledge/search?v=1');
+  render(treeWith({ registry, adapter: recentAdapter, ui: <KnowledgeSearch /> }));
+  expect(await screen.findByText('조회 범위가 너무 큽니다')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+});

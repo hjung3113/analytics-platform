@@ -77,6 +77,10 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
     });
   }
 
+  const firstFailure = first.response?.outcome !== 'ok' ? first.response : undefined;
+  const failure = pages.failureResponse;
+  // Older lifecycle transports can omit recovery on transient failures. Keep their existing paging control.
+  const olderFailure = failure?.outcome === 'forbidden' || failure?.outcome === 'too_large' || failure?.recovery ? failure : undefined;
   const activityStatus = denied || hidden || readable ? 'ready' : first.status === 'error' ? 'error' : 'loading';
   const emptyMessage = denied ? issueText.activityDenied : hidden ? issueText.activityHidden : issueText.activityEmpty;
   return <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(issueText[id]) }))}
@@ -85,8 +89,8 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
       if (next && next !== category) setFilter({ category: next, change: change + 1 });
     }}
     hasOlder={!!pages.cursor} loadingOlder={pages.loading}
-    olderError={pages.error ? tx(issueText.activityOlderError) : undefined}
+    olderFailure={olderFailure} olderError={pages.error ? tx(issueText.activityOlderError) : undefined}
     onLoadOlder={pages.error ? pages.retry : pages.load}
-    status={activityStatus} onRetry={pages.restart} emptyText={tx(emptyMessage)}
+    status={activityStatus} firstFailure={firstFailure} onRetry={pages.restart} emptyText={tx(emptyMessage)}
     composer={denied || hidden ? null : composer} />
 }
