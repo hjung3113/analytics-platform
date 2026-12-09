@@ -510,6 +510,25 @@ describe('MyQueuePage', () => {
       expect(document.querySelector('[role="status"]')?.textContent).not.toContain('관리자에게');
     });
 
+    // C4 (#3764): an administrator who may self-approve can still grant directly when no request form exists for this menu.
+    it('keeps the direct grant link when no request can be made', async () => {
+      const GRANT = '/operations/permission-grants?v=1&grantCapability=lifecycle.item.decide&returnTo=%2Flog-dev%2Flog-my-queue';
+      createHarness(() => forbidden, { accessRequest: slotWith({ pending: false, statusHref: null, requestHref: null, grantHref: GRANT }) });
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
+      const grant = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(link => link.textContent === '운영 콘솔에서 직접 부여');
+      expect(grant?.getAttribute('href')).toBe(GRANT);
+      expect([...document.querySelectorAll('a, button')].filter(node => node.textContent === '권한 요청')).toEqual([]);
+      expect(document.querySelector('[data-request-status="not-requestable"]')).not.toBeNull();
+    });
+
+    it('shows no grant link when the slot offers none and no request can be made', async () => {
+      createHarness(() => forbidden, { accessRequest: slotWith({ pending: false, statusHref: null, requestHref: null }) });
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
+      expect(document.body.textContent).not.toContain('운영 콘솔에서 직접 부여');
+      // With nothing to offer the card draws no action row at all (not an empty one).
+      expect(document.querySelector('[data-access-request]')).toBeNull();
+    });
+
     it('says the request state could not be read and offers retry, with no request that leads nowhere', async () => {
       const retry = vi.fn();
       createHarness(() => forbidden, { accessRequest: slotWith({ pending: null, statusHref: null, read: 'error', retry }) });
