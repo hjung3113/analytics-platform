@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { Check, ChevronDown, MoreHorizontal, Star } from 'lucide-react';
 import type { Result, SavedView, SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -98,7 +98,9 @@ export function ViewSelector(props: ViewSelectorProps) {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const deleteReturn = useRef<{ id: string; index: number } | null>(null);
-  const [renameId, setRenameId] = useState<string | null>(null);
+  // The rename works on the entry as it was opened, so a list reread or a lost row keeps the draft; `attempt` remounts the dialog per opening.
+  const [renaming, setRenaming] = useState<{ entry: Entry; index: number; attempt: number } | null>(null);
+  const renameAttempt = useRef(0);
   const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest'] } | null>(null);
   const pendingFocus = useRef<(() => void) | undefined>(undefined);
   const pendingDialogFocus = useRef<(() => void) | undefined>(undefined);
@@ -196,7 +198,6 @@ export function ViewSelector(props: ViewSelectorProps) {
   const pendingSave: 'current' | 'copy' | 'new' | null = current && canEdit && props.onSave ? 'current' : (!current || canCopy) && props.onSaveAs ? (current ? 'copy' : 'new') : null;
   const newLabel = current && !canEdit && canCopy ? m('svSaveCopy') : m('svSaveNew');
   const deleting = views.find((item): item is Entry => !item.denied && item.view.id === deleteId);
-  const renaming = views.find((item): item is Entry => !item.denied && item.view.id === renameId && item.capabilities.canEdit);
   const detail = detailId === null ? null : views.find((v): v is Entry => !v.denied && v.view.id === detailId) ?? null;
 
   const saveMenu = (
@@ -235,7 +236,7 @@ export function ViewSelector(props: ViewSelectorProps) {
             search.current?.focus();
           }}
           onInteractOutside={event => {
-            if (deleteId !== null || renameId !== null) event.preventDefault();
+            if (deleteId !== null || renaming !== null) event.preventDefault();
             else interactedOutside.current = true;
           }}
           onCloseAutoFocus={event => {
@@ -289,7 +290,7 @@ export function ViewSelector(props: ViewSelectorProps) {
                           </span>
                         </span>
                       </button>
-                      <RowMenu item={item} isDefault={item.view.id === defaultId} onDetails={() => { setDetailId(item.view.id); focusAfter.current = { kind: 'back' }; }} onToggleMyMenu={props.onToggleMyMenu} onMakeDefault={props.onMakeDefault} onDelete={props.onDelete ? () => { lastRow.current = { id: item.view.id, index: shown.indexOf(item) }; deleteReturn.current = lastRow.current; setDeleteId(item.view.id); } : undefined} onRename={props.onRename ? () => setRenameId(item.view.id) : undefined} />
+                      <RowMenu item={item} isDefault={item.view.id === defaultId} onDetails={() => { setDetailId(item.view.id); focusAfter.current = { kind: 'back' }; }} onToggleMyMenu={props.onToggleMyMenu} onMakeDefault={props.onMakeDefault} onDelete={props.onDelete ? () => { lastRow.current = { id: item.view.id, index: shown.indexOf(item) }; deleteReturn.current = lastRow.current; setDeleteId(item.view.id); } : undefined} onRename={props.onRename ? () => setRenaming({ entry: item, index: shown.indexOf(item), attempt: ++renameAttempt.current }) : undefined} />
                     </li>
                   ))}
                 </ul>
@@ -324,9 +325,15 @@ export function ViewSelector(props: ViewSelectorProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={renaming !== undefined} onOpenChange={next => { if (!next) setRenameId(null); }}>
-        {renaming && props.onRename && <RenameDialogBody key={renaming.view.id} entry={renaming} onRename={props.onRename} onDone={() => setRenameId(null)}
-          onCloseFocus={() => (list.current?.querySelector<HTMLElement>(`[data-more-for="${CSS.escape(renaming.view.id)}"]`) ?? trigger.current)?.focus()} />}
+      <Dialog open={renaming !== null} onOpenChange={next => { if (!next) setRenaming(null); }}>
+        {renaming && props.onRename && <RenameDialogBody key={renaming.attempt} entry={renaming.entry} onRename={props.onRename}
+          onDone={() => setRenaming(null)}
+          onCloseFocus={() => {
+            const more = list.current?.querySelector<HTMLElement>(`[data-more-for="${CSS.escape(renaming.entry.view.id)}"]`);
+            const rows = list.current?.querySelectorAll<HTMLElement>('[data-view-row]');
+            const fallback = rows?.length ? rows[Math.min(renaming.index, rows.length - 1)] : search.current;
+            (more || fallback || trigger.current)?.focus();
+          }} />}
       </Dialog>
       <Dialog open={pending !== null} onOpenChange={next => { if (!next) { setPending(null); (pendingFocus.current ?? focusTrigger)(); } }}>
         <DialogContent closeLabel={t('close')} onCloseAutoFocus={event => {
@@ -365,13 +372,20 @@ function RenameDialogBody({ entry, onRename, onDone, onCloseFocus }: {
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // A dialog closed while its write was pending ignores the answer; a later dialog is a new attempt.
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
   const missing = name.trim() === '';
   const submit = async () => {
     if (busy) return;
     setTouched(true);
     if (missing) return;
+    const next = name.trim();
+    if (next === entry.view.name) { onDone(); return; }
     setBusy(true); setFailure(null);
-    const result = await onRename(entry.view.id, name.trim());
+    let result: Result<unknown>;
+    try { result = await onRename(entry.view.id, next); } catch { result = { ok: false, reason: 'unavailable' }; }
+    if (!alive.current) return;
     setBusy(false);
     if (result.ok) onDone(); else setFailure(failureText(result, tx));
   };
@@ -384,7 +398,7 @@ function RenameDialogBody({ entry, onRename, onDone, onCloseFocus }: {
       <form className="space-y-3 break-keep text-sm" onSubmit={event => { event.preventDefault(); void submit(); }}>
         <div className="space-y-1">
           <Label htmlFor={fieldId}>{m('svName')}</Label>
-          <Input id={fieldId} value={name} aria-invalid={touched && missing ? true : undefined} aria-describedby={touched && missing ? `${fieldId}-error` : undefined} onChange={event => setName(event.target.value)} />
+          <Input id={fieldId} value={name} readOnly={busy} aria-invalid={touched && missing ? true : undefined} aria-describedby={touched && missing ? `${fieldId}-error` : undefined} onChange={event => setName(event.target.value)} />
           {touched && missing && <p id={`${fieldId}-error`} role="alert" className="text-xs text-text-danger-label">{m('svNameRequired')}</p>}
         </div>
         {failure && <p role="alert" className="text-xs text-text-danger-label">{failure}</p>}

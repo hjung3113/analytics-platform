@@ -408,7 +408,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       onDelete={id => { void views.remove(id).then(result => report(result, m('savedViewDeleted'))); }}
       onRename={async (id, name) => {
         const item = entriesOf(items).find(entry => entry.view.id === id);
-        if (!item?.capabilities.canEdit) return { ok: false, reason: 'forbidden' };
+        // The row can leave the list while the dialog is open (a failed reread, lost access): the dialog keeps the draft and says so.
+        if (!item) return { ok: false, reason: 'unavailable' };
+        if (!item.capabilities.canEdit) return { ok: false, reason: 'forbidden' };
         const result = await views.update(id, { name }, { expectedVersion: item.view.version });
         // Editing an official view makes a proposal: others see the new name only once it is approved.
         const proposed = result.ok && result.value.view.visibility.kind === 'official' && result.value.view.approval === 'pending';

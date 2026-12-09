@@ -1105,7 +1105,7 @@ export const COMPONENTS_MESSAGES = {
   svDeleteTitle: { ko: '뷰 삭제', en: 'Delete view' },
   svRename: { ko: '이름 바꾸기', en: 'Rename' },
   svRenameTitle: { ko: '뷰 이름 바꾸기', en: 'Rename view' },
-  svRenameBody: { ko: '저장한 조건과 공유 대상은 그대로이고, 이 뷰를 보는 사람 모두에게 새 이름이 보입니다.', en: 'The saved conditions and audience stay the same; everyone who sees this view sees the new name.' },
+  svRenameBody: { ko: '저장한 조건과 공유 대상은 그대로입니다.', en: 'The saved conditions and audience stay the same.' },
   svDeleteBody: { ko: '삭제하면 공유 대상도 이 뷰를 볼 수 없습니다. 삭제한 뷰는 복구할 수 없습니다.', en: 'People it is shared with will also lose access. A deleted view cannot be restored.' },
   svPeopleMode: { ko: '사람 지정', en: 'Specific people' },
   svGroupsMode: { ko: '그룹', en: 'Groups' },
