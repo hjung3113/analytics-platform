@@ -28,7 +28,7 @@ export function InfoTip({ label, children, descriptionId, className, ...rest }: 
             <Info className="size-3.5" aria-hidden />
           </button>
         </TooltipTrigger>
-        <TooltipContent portal size="sm" className="max-w-72">{children}</TooltipContent>
+        <TooltipContent portal size="sm" className="max-w-72 wrap-anywhere">{children}</TooltipContent>
       </Tooltip>
     </TooltipProvider>
     {/* One persistent description; the portaled tooltip shows the same text. */}

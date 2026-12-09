@@ -453,7 +453,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
             if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
           }}><TooltipTrigger asChild>
             <h1 ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className="min-w-28 shrink truncate t-section-title text-text-primary">{titleResolved}</h1>
-          </TooltipTrigger><TooltipContent>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>
+          </TooltipTrigger><TooltipContent portal className="max-w-72 wrap-anywhere">{titleResolved}</TooltipContent></Tooltip></TooltipProvider>
           {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
             aria-label={isFavorite ? t('removeFavorite') : t('addFavorite')} title={isFavorite ? t('removeFavorite') : t('addFavorite')}
             className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
@@ -465,7 +465,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
             {headerYield.description ? <button ref={descriptionButton} type="button" aria-label={descriptionName} title={typeof descriptionResolved === 'string' ? descriptionResolved : undefined} className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover">
               <Info className="size-3.5" aria-hidden />
             </button> : <div ref={descriptionText} tabIndex={0} className="min-w-0 flex-1 basis-0 truncate text-xs text-text-muted" title={typeof descriptionResolved === 'string' ? descriptionResolved : undefined}>{descriptionResolved}</div>}
-          </TooltipTrigger><TooltipContent portal className="max-w-72">{descriptionResolved}</TooltipContent></Tooltip></TooltipProvider>}
+          </TooltipTrigger><TooltipContent portal className="max-w-72 wrap-anywhere">{descriptionResolved}</TooltipContent></Tooltip></TooltipProvider>}
         </div>
         <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
           {!gate && dataTrustSummary && withTrustYield(dataTrustSummary, headerYield)}

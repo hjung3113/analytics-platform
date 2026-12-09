@@ -225,6 +225,19 @@ describe('page header width (#194 FIX2)', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Long object ID');
   });
 
+  it('opens the full-title tooltip outside the page with a bounded, wrapping width (#3764)', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
+      <PlatformPage title={<span>EQUIPMENT_0123456789_ABCDEFGHIJ_LONG_OBJECT_ID</span>}><p>body</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('body');
+    fireEvent.focus(screen.getByRole('heading', { name: 'EQUIPMENT_0123456789_ABCDEFGHIJ_LONG_OBJECT_ID' }));
+    const content = (await screen.findByRole('tooltip')).closest<HTMLElement>('[data-side]')!;
+    // Inside the header the sticky query bar row painted later covers it; outside, a long ID wraps within the bound.
+    expect(view.container.contains(content)).toBe(false);
+    expect(content).toHaveClass('max-w-72', 'wrap-anywhere');
+  });
+
   it.each(['', '   '])('does not create an empty description tab stop (%j)', async description => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const view = render(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
