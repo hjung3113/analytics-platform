@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@ap/kernel';
 import { Button, FormField, Input, cn } from '@ap/ui';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
@@ -20,7 +20,8 @@ export type BatchActionResult = { ok: true } | { ok: false; reason: string };
 
 export type BatchAction<Row> = {
   id: string;
-  label: string;
+  label: string | ((count: number) => string);
+  tone?: 'danger';
   reason: StatusChangeTarget['reason'];
   reasonMaxLength?: number;
   /** Return a user-facing refusal reason or null for a row that can be sent. */
@@ -56,19 +57,33 @@ export function BatchActionBar<Row>({
 }: BatchActionBarProps<Row>) {
   const t = useMessages(messages);
   const reasonId = useId();
+  const reasonInput = useRef<HTMLInputElement>(null);
   const activeRun = useRef<AbortController | null>(null);
-  const [draft, setDraft] = useState<{ actionId: string; reason: string } | null>(null);
+  const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [pending, setPending] = useState(false);
   if (!pending && selectedIds.length === 0 && draft !== null) setDraft(null);
   const action = actions.length === 1 ? actions[0] : actions.find(item => item.id === draft?.actionId);
   const reason = draft?.actionId === action?.id ? draft?.reason ?? '' : '';
+  const reasonError = action?.reason === 'required' && draft?.actionId === action.id && draft.showReasonError && !reason.trim();
   const byId = new Map(rows.map(row => [getRowId(row), row]));
   const retryAction = actions.find(item => item.id === report?.actionId);
   const selection = new Set(selectedIds);
   const retryRows = report?.failures.filter(failure => selection.has(failure.id) && byId.has(failure.id)) ?? [];
 
   useEffect(() => () => activeRun.current?.abort(), []);
+  useLayoutEffect(() => { if (reasonError) reasonInput.current?.focus(); }, [reasonError, action?.id]);
+
+  function press(target: BatchAction<Row>) {
+    const current = target.id === action?.id;
+    if (target.reason === 'required' && (!current || !reason.trim())) {
+      if (current && reasonError) reasonInput.current?.focus();
+      else setDraft({ actionId: target.id, reason: current ? reason : '', showReasonError: true });
+      return;
+    }
+    if (target.reason === 'optional' && !current) setDraft({ actionId: target.id, reason: '' });
+    else void execute(target, selectedIds, reason);
+  }
 
   async function execute(
     target: BatchAction<Row>, candidates: readonly string[], enteredReason: string | undefined, previous?: Report,
@@ -119,31 +134,27 @@ export function BatchActionBar<Row>({
     if (!previous && failures.length === 0) setDraft(null);
   }
 
-  const waitingForReason = action?.reason === 'required' && !reason.trim();
   const hasSelection = selectedIds.length > 0;
   return <div className={cn((hasSelection || report) && 'space-y-2 border border-border-subtle bg-surface-card p-3', className)}>
     {hasSelection && <div className="flex flex-wrap items-end gap-2" aria-busy={pending}>
       <span className="self-center text-sm font-medium tabular">{t('selected', { count: selectedIds.length })}</span>
       {action && action.reason !== 'forbidden' && <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}>
-        {control => <Input {...control} inputSize="toolbar" maxLength={action.reasonMaxLength} value={reason} disabled={pending}
-          onChange={event => setDraft({ actionId: action.id, reason: event.target.value })} />}
+        {control => <Input {...control} ref={reasonInput} inputSize="toolbar" maxLength={action.reasonMaxLength} value={reason} disabled={pending}
+          aria-invalid={reasonError || undefined} aria-describedby={reasonError ? `${reasonId}-error` : undefined}
+          onChange={event => setDraft({ actionId: action.id, reason: event.target.value, showReasonError: Boolean(reasonError && !event.target.value.trim()) })} />}
       </FormField>}
-      {actions.map(target => {
-        const needsReason = target.id === action?.id && waitingForReason;
-        return <Button key={target.id} type="button" size="toolbar" variant="secondary"
-          disabled={pending || needsReason} disabledReason={pending ? undefined : needsReason ? t('reasonRequired') : undefined}
-          onClick={() => {
-            if (target.reason !== 'forbidden' && target.id !== action?.id) setDraft({ actionId: target.id, reason: '' });
-            else void execute(target, selectedIds, reason);
-          }}>
-          {target.label}
-        </Button>;
-      })}
+      {actions.map(target => <Button key={target.id} type="button" size="toolbar" variant={target.tone === 'danger' ? 'destructive' : 'secondary'}
+        disabled={pending} onClick={() => press(target)}>
+        {typeof target.label === 'function' ? target.label(selectedIds.length) : target.label}
+      </Button>)}
       {onClear && <Button type="button" variant="ghost" size="toolbar" disabled={pending} onClick={() => {
         setDraft(null);
         setReport(null);
         onClear();
       }}>{t('clear')}</Button>}
+      <p id={`${reasonId}-error`} aria-live="polite" className={reasonError ? 'self-center text-xs text-text-danger-label' : 'sr-only'}>
+        {reasonError && t('reasonRequired')}
+      </p>
       {pending && <span className="text-sm text-text-secondary">{t('running')}</span>}
     </div>}
     <p role="status" aria-live="polite" className={report ? 'text-sm' : 'sr-only'}>

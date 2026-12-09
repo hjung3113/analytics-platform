@@ -10,7 +10,6 @@ import { grantTargetRefusal } from './permission-grant-target';
 import { adminDataBoundary, canReadAdminLists } from '../../../lib/api/admin-read-denial';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { readWriteLookVariant } from '../../../lib/host/write-look-variant';
 import { permissionGrantsListKey, useRevokePermission } from './useRevokePermission';
 
 import { type DeclaredCapabilityItem, useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
@@ -42,7 +41,6 @@ const PERMISSION_GRANTS_PANEL_ID = 'permission-grants-list-panel';
 const REVOKE_REASON_MAX_LENGTH = 2_000;
 
 export type PermissionGrantBatchParts = {
-  variant: 'a' | 'b';
   copy: typeof ADMIN_PERMISSIONS_COPY.batchRevoke;
   reasonMaxLength: number;
   rows: readonly { id: string; label: string; content: React.ReactNode }[];
@@ -65,7 +63,6 @@ export function PermissionGrantsScreen({
   renderBatch,
 }: PermissionGrantsScreenProps = {}) {
   const { hostOwnsTitle } = useHostSeam();
-  const [look] = React.useState(readWriteLookVariant);
   const client = useQueryClient();
   const revokeKeys = React.useRef<{ boundary: object; rows: Map<string, { reason: string; key: string }> } | null>(null);
   const { notify } = useHostNotice();
@@ -256,8 +253,7 @@ export function PermissionGrantsScreen({
     };
   });
   const batchCopy = ADMIN_PERMISSIONS_COPY.batchRevoke;
-  const batch = look && renderBatch && activeTab === 'grants' && admin.allowed ? renderBatch({
-    variant: look,
+  const batch = renderBatch && activeTab === 'grants' && admin.allowed ? renderBatch({
     rows,
     copy: batchCopy,
     reasonMaxLength: REVOKE_REASON_MAX_LENGTH,

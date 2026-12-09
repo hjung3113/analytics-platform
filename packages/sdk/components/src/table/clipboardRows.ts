@@ -1,6 +1,6 @@
 type ClipboardRows = { kind: 'rows'; rows: string[][] } | { kind: 'oversized' } | { kind: 'plain' };
 
-export function clipboardRows(clipboard: Pick<DataTransfer, 'getData'>, maxRows: number, { singleCell }: { singleCell: boolean }): ClipboardRows {
+export function clipboardRows(clipboard: Pick<DataTransfer, 'getData'>, maxRows: number): ClipboardRows {
   const html = clipboard.getData('text/html');
   if (html) {
     // The contents of a template are inert. Read text only and never mount any clipboard elements.
@@ -13,7 +13,7 @@ export function clipboardRows(clipboard: Pick<DataTransfer, 'getData'>, maxRows:
     }
   }
   const plain = clipboard.getData('text/plain').replace(/\r\n?/g, '\n').replace(/\n$/, '');
-  if (!plain || (!singleCell && !/[\t\n]/.test(plain))) return { kind: 'plain' };
+  if (!/[\t\n]/.test(plain)) return { kind: 'plain' };
   // Spreadsheet clipboard text quotes fields containing tabs, line breaks or quotes.
   const fields = /(?:"((?:[^"]|"")*)"(?=[\t\n]|$)|([^\t\n]*))([\t\n]|$)/gy;
   const rows: string[][] = [];

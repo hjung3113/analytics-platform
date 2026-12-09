@@ -90,4 +90,34 @@ describe('BatchActionBar', () => {
     submit();
     expect(run).not.toHaveBeenCalled();
   });
+
+  it('lets a missing reason be corrected from the action without running it', () => {
+    const { run } = renderBar();
+    const action = screen.getByRole('button', { name: 'Revoke' });
+    const field = screen.getByRole('textbox');
+    expect(action).toBeEnabled();
+    expect(action).not.toHaveAttribute('aria-disabled', 'true');
+    action.focus();
+    fireEvent.click(action);
+    expect(field).toHaveFocus();
+    expect(field).toHaveAccessibleDescription(/사유를 입력해 주세요\.|Enter a reason\./);
+    expect(run).not.toHaveBeenCalled();
+    reason();
+    expect(field).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('focuses the reason again when the operator chooses a different required action', () => {
+    const run = vi.fn().mockResolvedValue(ok);
+    render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id} getRowLabel={row => row.name}
+      actions={['Revoke', 'Remove'].map(label => ({ id: label, label, reason: 'required', run, canRun: () => null }))}
+      onRowsSucceeded={vi.fn()} />, { wrapper: I18nProvider });
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    const field = screen.getByRole('textbox');
+    expect(field).toHaveFocus();
+    const other = screen.getByRole('button', { name: 'Remove' });
+    other.focus();
+    fireEvent.click(other);
+    expect(field).toHaveFocus();
+    expect(run).not.toHaveBeenCalled();
+  });
 });

@@ -23,6 +23,20 @@ function setup(maxRows = 50) {
 }
 
 describe('PastedRowsInput', () => {
+  it('uses single-line input cells', () => {
+    const { first } = setup();
+    expect(first.tagName).toBe('INPUT');
+    expect(screen.getByRole('table').querySelector('textarea')).toBeNull();
+  });
+
+  it('gives the row-delete icon button an accessible name', () => {
+    setup();
+    const remove = screen.getByRole('button', { name: /1행 삭제|Remove row 1/ });
+    expect(remove).toHaveAttribute('aria-label', expect.stringMatching(/1행 삭제|Remove row 1/));
+    expect(remove.textContent).toBe('');
+    expect(remove.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  });
+
   it('fills a 30-row TSV range and parses every valid row', () => {
     const { first, onChange } = setup();
     paste(first, Array.from({ length: 30 }, (_, i) => `Sample ${i + 1}\t${i + 1}`).join('\n'));
@@ -30,10 +44,11 @@ describe('PastedRowsInput', () => {
     expect(onChange).toHaveBeenLastCalledWith(Array.from({ length: 30 }, (_, i) => [`Sample ${i + 1}`, i + 1]), []);
   });
 
-  it('keeps separators and escaped quotes inside a quoted TSV cell', () => {
+  it('keeps quoted tabs and quotes and displays embedded line breaks as spaces', () => {
     const { first, onChange } = setup(1);
     paste(first, '"a\tb\n""c"""\t7');
-    expect(onChange).toHaveBeenLastCalledWith([['a\tb\n"c"', 7]], []);
+    expect(first).toHaveValue('a\tb "c"');
+    expect(onChange).toHaveBeenLastCalledWith([['a\tb "c"', 7]], []);
   });
 
   it('reads an HTML table with literal cell text', () => {

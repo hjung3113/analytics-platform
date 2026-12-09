@@ -26,13 +26,13 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); restoreGeometry(); setRole(previousRole); window.history.replaceState(null, '', '/'); });
 
-async function open(variant?: 'a' | 'b') {
+async function open(address = path) {
   const adapter = createMockAdapter({
     registry, permissions: registry.permissions, latency: 0, equipmentAxes: EQUIPMENT_AXES,
     endpoints: MOCK_ENDPOINTS, actions: MOCK_ACTIONS, people: MOCK_DIRECTORY,
   });
   const commands = vi.spyOn(adapter, 'menuAction');
-  window.history.replaceState(null, '', `${path}${variant ? `?variant=${variant}` : ''}`);
+  window.history.replaceState(null, '', address);
   const matched = registry.matchRoute(path);
   if (!matched?.menu.component) throw new Error(`No catalog screen for ${path}`);
   const Screen = matched.menu.component;
@@ -47,15 +47,31 @@ function paste(target: HTMLElement, value: string) {
   fireEvent.paste(target, { clipboardData: { getData: (type: string) => type === 'text/plain' ? value : '' } });
 }
 
-it.each(['a', 'b'] as const)('shows row errors and prevents an incomplete check in variant %s', async variant => {
-  const commands = await open(variant);
-  if (variant === 'a') {
-    const grid = screen.getByRole('table', { name: '붙여넣을 목록' });
-    expect(within(grid).getByPlaceholderText(hint)).toBe(within(grid).getByRole('textbox', { name: '1 · 설비사명' }));
-  } else {
-    expect(screen.queryByRole('table', { name: '붙여넣을 목록' })).toBeNull();
-    expect(screen.getByRole('button', { name: '표로 편집' })).toBeTruthy();
-  }
+it.each([path, `${path}?variant=b`])('always opens the catalog paste grid at %s', async address => {
+  await open(address);
+  const grid = screen.getByRole('table', { name: '붙여넣을 목록' });
+  expect(within(grid).getByRole('textbox', { name: '1 · 설비사명' })).toBe(screen.getByPlaceholderText(hint));
+  expect(screen.queryByRole('button', { name: '표로 편집' })).toBeNull();
+});
+
+it('keeps 검사 pressable, focuses the first invalid cell and politely reports the distinct row count', async () => {
+  const commands = await open();
+  paste(screen.getByPlaceholderText(hint), '\tEtch\t\nMaker\tEtch\tModel\n\tEtch\tOther');
+  const grid = screen.getByRole('table', { name: '붙여넣을 목록' });
+  const invalid = within(grid).getByRole('textbox', { name: '1 · 설비사명' });
+  const check = screen.getByRole<HTMLButtonElement>('button', { name: '검사' });
+  expect(check.disabled).toBe(false);
+  expect(check.getAttribute('aria-disabled')).not.toBe('true');
+  check.focus();
+  fireEvent.click(check);
+  expect(document.activeElement).toBe(invalid);
+  const summary = screen.getByText(/^2개 행에 오류가 있습니다/);
+  expect(summary.getAttribute('aria-live')).toBe('polite');
+  expect(commands).not.toHaveBeenCalled();
+});
+
+it('links invalid cells to the inline error below their row', async () => {
+  await open();
   paste(screen.getByPlaceholderText(hint), 'Preview Maker\tEtch\tPreview Model 1\n\tEtch\tPreview Model 2');
 
   const grid = screen.getByRole('table', { name: '붙여넣을 목록' });
@@ -64,14 +80,11 @@ it.each(['a', 'b'] as const)('shows row errors and prevents an incomplete check 
   expect(invalid.getAttribute('aria-describedby')).toBe(rowError.id);
   expect(invalid.closest('tr')?.nextElementSibling?.contains(rowError)).toBe(true);
   expect(screen.queryByPlaceholderText(hint)).toBeNull();
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: '검사' }).disabled).toBe(true);
-  expect(commands).not.toHaveBeenCalled();
 });
 
-it.each(['a', 'b', undefined] as const)('goes directly from a clean check to the summary in variant %s', async variant => {
-  const commands = await open(variant);
-  if (variant) paste(screen.getByPlaceholderText(hint), samples);
-  else fireEvent.change(screen.getByLabelText('붙여넣을 목록'), { target: { value: `설비사명\t공정명\t모델명\n${samples}` } });
+it('goes directly from a clean check to the summary', async () => {
+  const commands = await open();
+  paste(screen.getByPlaceholderText(hint), samples);
   fireEvent.click(screen.getByRole('button', { name: '검사' }));
 
   const apply = await screen.findByRole('button', { name: '적용' });
@@ -83,7 +96,7 @@ it.each(['a', 'b', undefined] as const)('goes directly from a clean check to the
 });
 
 it('shows mock validation errors in the plan before applying', async () => {
-  const commands = await open('a');
+  const commands = await open();
   const row = 'Preview Maker\tEtch\tPreview Model 1';
   paste(screen.getByPlaceholderText(hint), `${row}\n${row}`);
   fireEvent.click(screen.getByRole('button', { name: '검사' }));
@@ -93,9 +106,8 @@ it('shows mock validation errors in the plan before applying', async () => {
   expect(commands.mock.calls.map(([request]) => request.action)).toEqual(['logKnowledge.importPaste', 'logKnowledge.importValidate']);
 });
 
-it('restores the edited grid when returning to the paste step in variant B', async () => {
-  const commands = await open('b');
-  fireEvent.click(screen.getByRole('button', { name: '표로 편집' }));
+it('restores the edited grid when returning to the paste step', async () => {
+  const commands = await open();
   const name = 'Preview "Maker"';
   fireEvent.change(screen.getByRole('textbox', { name: '1 · 설비사명' }), { target: { value: name } });
   fireEvent.change(screen.getByRole('textbox', { name: '1 · 모델명' }), { target: { value: 'Preview Model 1' } });
@@ -105,5 +117,5 @@ it('restores the edited grid when returning to the paste step in variant B', asy
   expect(commands.mock.calls[0]?.[0].input).toEqual({ text: '설비사명\t공정명\t모델명\n"Preview ""Maker"""\t\tPreview Model 1' });
   fireEvent.click(screen.getByRole('button', { name: '이전' }));
   fireEvent.click(screen.getByRole('button', { name: '다시 붙여넣기' }));
-  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: '1 · 설비사명' }).value).toBe(name);
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '1 · 설비사명' }).value).toBe(name);
 });

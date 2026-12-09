@@ -49,7 +49,7 @@ export function createWp8GrantsMock() {
 export function wp8GrantsMockPlugin(): Plugin {
   const reply = createWp8GrantsMock();
   return {
-    name: 'wp8-grants-look-mock',
+    name: 'wp8-grants-mock',
     configureServer(server) {
       server.middlewares.use(WP8_GRANTS_MOCK_PATH, (req, res) => {
         const path = new URL(req.url ?? '/', 'http://localhost').pathname;

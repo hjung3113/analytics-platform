@@ -36,7 +36,7 @@ export const ADMIN_PERMISSIONS_COPY = {
   closePanel: '패널 닫기',
   revokeGrant: '권한 취소',
   batchRevoke: {
-    action: '권한 회수',
+    action: (count: number) => `${count}개 권한 회수`,
     select: (name: string) => `${name} 선택`,
     heading: '대상 · 권한',
     selectColumn: '행 선택',

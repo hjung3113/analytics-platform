@@ -13,22 +13,18 @@ export const DETAIL_PAGE_SIZE = 200;
 export const RESOLVE_BATCH = 500;
 export const BUSY_WAIT_MS = 2000;
 export const BUSY_TRIES = 30;
-export const importHeaders = (lang: Lang = 'ko'): readonly string[] => [
-  importMessages.makerHeader[lang], importMessages.processHeader[lang], importMessages.modelHeader[lang],
+const importHeaders = [
+  importMessages.makerHeader.ko, importMessages.processHeader.ko, importMessages.modelHeader.ko,
 ];
-export const TEMPLATE_HEADER = importHeaders('ko').join('\t');
+const TEMPLATE_HEADER = importHeaders.join('\t');
 export function importGridText(rows: readonly (readonly string[])[]): string {
-  const headers = importHeaders();
   const lines = rows.filter(row => row.some(cell => cell.trim() !== '')).map(row =>
-    headers.map((_, index) => {
+    importHeaders.map((_, index) => {
       const cell = row[index] ?? '';
       return /["\t\r\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
     }).join('\t'));
   return lines.length > 0 ? [TEMPLATE_HEADER, ...lines].join('\n') : '';
 }
-export const EXAMPLE = {
-  rows: [['Alpha Semicap', 'Etch, Deposition', 'Alpha 300'], ['Beta Systems', 'Planarization', 'Beta 40']],
-} as const;
 
 // ---- steps ------------------------------------------------------------------------------------------------------
 
