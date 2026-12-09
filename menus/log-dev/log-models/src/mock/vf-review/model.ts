@@ -5,6 +5,7 @@ import {
   type VfFollowup, type VfFrozenDecision, type VfIssueLink, type VfReview, type VfRow,
 } from '../../endpoints';
 import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture } from '../fixtures';
+import { roundSoftwareLabel } from '../software';
 import { handleIssueAction, issueProject, stageValidationIssue, validateIssueAction } from '../issues';
 
 type Params = Record<string, unknown>;
@@ -101,7 +102,8 @@ const requestOf = (id: unknown) => requests.find(request => request.id === id);
 const hasOpenRound = (roundId: string) => rounds.some(round => round.id === roundId && round.status === 'open');
 
 function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot: Snapshot) {
-  const { id: requestId, roundId, projectId, modelId, modelCode, softwareLabel, roundSeq } = request;
+  const { id: requestId, roundId, projectId, modelId, modelCode, roundSeq } = request;
+  const softwareLabel = roundSoftwareLabel(roundId);
   const { attemptId, items, followups } = snapshot;
   const lastApply = followups.find(entry => entry.kind === 'apply' && entry.state === 'succeeded');
   const counts = { all: items.length, pending: 0, stale: 0, hold: 0, missing: 0 };
@@ -130,7 +132,7 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
     const link = issueLinks.get(linkKey(requestId, item.id));
     const issueLink = issueLinkState(link !== undefined, link?.hidden === false);
     return {
-      ...classification, requestId, roundId, attemptId, projectId, modelId, modelCode, softwareLabel: softwareLabel ?? null, roundSeq,
+      ...classification, requestId, roundId, attemptId, projectId, modelId, modelCode, softwareLabel, roundSeq,
       reviewState: item.state, stale, pending, waitingReason: pending ? (stale ? 'binding_changed' : 'undecided') : null,
       decisionVersion: decision?.version ?? 0, currentDecision, previousDecision,
       issueLink, validationIssueId: issueLink === 'visible' ? link?.issueId ?? null : null,

@@ -67,7 +67,7 @@ it('opens the real create form, searches names and submits the chosen id', async
     const input = screen.getByRole('textbox', { name: '담당자' });
     fireEvent.change(input, { target: { value: '김민준' } });
     fireEvent.click(await screen.findByRole('option', { name: '김민준 (설비기술팀)' }));
-    expect(field).toHaveAccessibleDescription('김민준 설비기술팀');
+    expect(field).toHaveAccessibleDescription('김민준 (설비기술팀)');
     expect(document.body.textContent).not.toContain('u-kimminjun-b');
     fireEvent.click(within(field.closest('form')!).getByRole('button', { name: '개발 건 만들기' }));
     await waitFor(() => expect(actions).toHaveLength(1));

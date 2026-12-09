@@ -4,6 +4,7 @@ import { defineEndpoint, emptyGlobal, type ApiResponse, type AssessmentKind, typ
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { I18nProvider } from '../../i18n';
+import { queryRecoveryEvidence } from '../../host';
 import { PlatformProvider, useHostPlatform } from '../../platform/platform';
 import { type MenuFetch, type QueryState, projectMenuContext, useEntityQuery, useMenuFetch, useMenuQuery } from '../query';
 import { createRegistry } from '../../registry/registry';
@@ -766,6 +767,47 @@ describe('useMenuFetch (caller-driven: table loadPage, export)', () => {
     act(() => screen.getByTestId('applied').click());
     await fetcher().fetch({ page: 1 });
     expect(at(f.requests, 0).context).toEqual({ from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00' });
+  });
+
+  it('gives each fetch its own Context when the adapter normalizes requests in place', async () => {
+    const seen: MenuQuery['context'][] = [];
+    const f = fixture({ answer: request => {
+      seen.push(structuredClone(request.context));
+      request.context.from = '2026-09-25T10:00:00';
+      return response('ok', ['collection', 'coverage']);
+    } });
+    const fetcher = mountFetch(f);
+    await fetcher().fetch({ page: 1 });
+    await fetcher().fetch({ page: 2 });
+    const context = { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' };
+    expect(seen).toEqual([context, context]);
+  });
+
+  it('keeps the applied selection when a host consumer mutates recovery evidence', async () => {
+    window.history.replaceState(null, '', window.location.search + '&selectedEquipmentIds=EQ01');
+    const f = fixture({ answer: () => ({ ...response('too_large', []), recovery: { maxHours: 12 } }) });
+    const spec = defineEndpoint<Params, QueryData>({ ...endpoint, context: { ...endpoint.context, selection: 'apply' } });
+    let host!: ReturnType<typeof useHostPlatform>;
+    let fetcher!: MenuFetch<Params, QueryData>;
+    function Probe() {
+      const currentHost = useHostPlatform();
+      const currentFetcher = useMenuFetch(spec);
+      useLayoutEffect(() => {
+        host = currentHost;
+        fetcher = currentFetcher;
+      });
+      return null;
+    }
+    render(<I18nProvider><PlatformProvider adapter={f.adapter} registry={registry}><Probe /></PlatformProvider></I18nProvider>);
+
+    const first = await fetcher.fetch({ page: 1 });
+    const selection = queryRecoveryEvidence(first, host)?.selection;
+    expect(selection).toEqual(['EQ01']);
+    selection?.push('EQ02');
+    await fetcher.fetch({ page: 2 });
+
+    expect(at(f.requests, 1).context.selection).toEqual(['EQ01']);
+    expect(host.global.selection).toEqual(['EQ01']);
   });
 
   it('answers not_ready without reaching the adapter while Scope is unvalidated', async () => {
