@@ -120,13 +120,13 @@ describe('confirmed knowledge search', () => {
     const relation = { source: 'STEP_PROCESS', predicate: 'after', target: 'PROCESS_START' };
     mount(new URLSearchParams({ q: 'step log', relation: JSON.stringify(relation), kind: 'expected', opposite: 'true' }).toString());
     fireEvent.click(await screen.findByRole('button', { name: '더 보기' }));
-    await screen.findByText('검색하지 못했습니다');
+    await screen.findByText('데이터를 불러오지 못했습니다');
     data.nextCursor = 'fresh'; data.items = [{ ...item, title: '새 첫 페이지 Item' }];
     let release = () => {};
     hold = new Promise<void>(resolve => { release = resolve; });
     fireEvent.click(screen.getByRole('button', { name: '처음부터 다시 검색' }));
     await waitFor(() => expect(requests.filter(r => r.endpoint === 'logKnowledge.search')).toHaveLength(3));
-    expect(screen.queryByText('검색하지 못했습니다')).toBeNull();
+    expect(screen.queryByText('데이터를 불러오지 못했습니다')).toBeNull();
     expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull();
     await act(async () => { hold = null; release(); });
     await screen.findByText('새 첫 페이지 Item');
@@ -290,7 +290,7 @@ describe('confirmed knowledge search', () => {
     mount();
     expect(await screen.findByText('검색 중…')).toBeTruthy();
     await act(async () => release());
-    expect(await screen.findByText('검색하지 못했습니다')).toBeTruthy();
+    expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
     fail = false; hold = null;
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(await screen.findByText(item.title)).toBeTruthy();

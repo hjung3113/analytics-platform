@@ -100,6 +100,7 @@ function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Present
   const changeState = api.useAction('validationIssueChangeState');
   if (!comments) throw new Error('Missing issue comment host');
   return <IssueDetail {...parts} api={api} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
+    citations={comments.citationDraft(parts.issueId)}
     triage={can(ISSUE_TRIAGE) ? changeState : undefined} />;
 }
 

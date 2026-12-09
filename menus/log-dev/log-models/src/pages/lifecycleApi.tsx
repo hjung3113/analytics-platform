@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react';
-import { useActorLabels, useEndpointRefreshEpoch, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, usePlatformQuery } from '@ap/kernel';
-import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type EndpointSpec } from '@ap/contracts';
-import type { Action, LifecycleApi, Params, ReadState } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { OutcomeView, useOutcomeLabel } from '@ap/components';
+import { useActorLabels, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, usePlatformQuery } from '@ap/kernel';
+import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
+import { vfText, type Action, type LifecycleApi, type Params, type ReadState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actions, endpoints } from '../endpoints';
+import { lifecycleMessages } from '../messages';
 
 export const lifecycleIds = { isUuid, shortId, shortUuidsIn };
 
@@ -11,8 +13,12 @@ const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fr
 
 /** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, activity, Round discussion, titles). */
 const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
+const ROUND_EMPTY_TEXT: Partial<Record<string, Text>> = { rounds: lifecycleMessages.roundsEmpty, vfReviewItems: vfText.noSnapshot };
+/** A read's outcome by its short SDK name, rendered in the reader's current language wherever the element is shown. */
+function OutcomeName({ response }: { response: ApiResponse<unknown> }) { return useOutcomeLabel(response); }
 function useRead<T>(name: string, params: Params, enabled = true, readKey?: string): ReadState<T> {
   const { pageParam, route } = usePlatform();
+  const { lang } = useI18n();
   const listRead = name === 'models' && route?.menu.id === 'log-models';
   const modelId = listRead ? pageParam('modelId') : null;
   const projected = listRead ? { ...params, filters: [
@@ -38,7 +44,12 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
   // the answer it accepted, so the gate decides here, as `classifyProtectedCursorRead` does for the cursor lists (#3565).
   const response = gated && (!enabled || !ready || query.status === 'refreshing') ? undefined : query.response;
   const answered = response ? isAnswered(response.outcome) : false;
-  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
+  const retry = gated ? retryOwn : query.refetch;
+  // The Round header and VF panel also surface answered empty outcomes at their read sites.
+  const emptyText = route?.menu.id === 'log-model-round' ? ROUND_EMPTY_TEXT[name]?.[lang] : undefined;
+  const notice = response && (!answered || (emptyText && response.outcome === 'empty'))
+    ? <OutcomeView response={response} onRetry={retry} emptyText={emptyText} compact>{() => null}</OutcomeView> : undefined;
+  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, noticeLabel: notice && response ? <OutcomeName response={response} /> : undefined, retry };
 }
 function useAction(name: string): Action {
   const spec = actions[name];

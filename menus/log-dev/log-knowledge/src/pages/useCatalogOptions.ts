@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useI18n, useMenuFetch, useMenuQuery, type Lang } from '@ap/kernel';
-import type { ColumnFilter } from '@ap/contracts';
+import { useI18n, useMenuFetch, useMenuQuery, type Lang, type QueryState } from '@ap/kernel';
+import type { ColumnFilter, PageResult, Text } from '@ap/contracts';
+import type { TableFilterField } from '@ap/components';
 import { modelsEndpoint, processesEndpoint, softwareVersionsEndpoint, vendorsEndpoint, type CatalogPageParams, type ModelRow, type ProcessRow, type VendorRow } from '../endpoints';
 import { isAnswered } from '@ap/contracts';
 import { catalogMessages, commonMessages } from '../messages';
@@ -14,6 +15,10 @@ export type NamedCatalogRow = { id: string; name: string; code: string; active: 
 /** `lang` defaults to Korean (the text of the tests). */
 export const toOption = (r: NamedCatalogRow, lang: Lang = 'ko'): Option => ({ value: r.id, label: `${r.name || r.code}${r.active ? '' : catalogMessages.inactiveOption[lang]}`, disabled: !r.active });
 const toOptions = (rows: readonly NamedCatalogRow[] | undefined, lang: Lang): Option[] => (rows ?? []).map(r => toOption(r, lang));
+
+function optionsAnswer({ response, refetch }: Pick<QueryState<unknown>, 'response' | 'refetch'>): TableFilterField['optionsAnswer'] {
+  return response ? { response, retry: refetch } : undefined;
+}
 
 /**
  * Reads only what the open tab needs. Writes invalidate these reads, so the options follow a save. The list is bounded (first 200 by name);
@@ -32,8 +37,8 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
   const rememberLinkLabel = useCallback((id: string, label: string) => {
     labels.set(id, label);
   }, [labels]);
-  const reads = [{ label: commonMessages.vendor, enabled: need.vendors, query: vendors }, { label: commonMessages.process, enabled: need.processes, query: processes }, { label: commonMessages.model, enabled: need.models, query: models }];
-  const failures = reads.filter(r => r.enabled && r.query.response && !['ok', 'empty'].includes(r.query.response.outcome));
+  const reads: { label: Text; enabled: boolean; query: QueryState<PageResult<NamedCatalogRow>> }[] = [{ label: commonMessages.vendor, enabled: need.vendors, query: vendors }, { label: commonMessages.process, enabled: need.processes, query: processes }, { label: commonMessages.model, enabled: need.models, query: models }];
+  const failed = reads.filter(({ enabled, query }) => enabled && query.response && !isAnswered(query.response.outcome)).map(r => r.label.ko);
   const result = useMemo(() => ({
     vendors: toOptions(vendorRows, lang), processes: toOptions(processRows, lang), models: toOptions(modelRows, lang),
     loading: (need.vendors && !vendors.response) || (need.processes && !processes.response) || (need.models && !models.response),
@@ -43,7 +48,12 @@ export function useCatalogOptions(need: { vendors: boolean; processes: boolean; 
       labels.set(id, { id, name, code, active });
     }
   }, [vendorRows, processRows, modelRows, labels]);
-  return { ...result, labels, rememberLinkLabel, failed: failures.map(r => r.label.ko), failures };
+  const answers = {
+    vendorId: need.vendors ? optionsAnswer(vendors) : undefined,
+    processes: need.processes ? optionsAnswer(processes) : undefined,
+    modelId: need.models ? optionsAnswer(models) : undefined,
+  };
+  return { ...result, labels, rememberLinkLabel, failed, answers };
 }
 
 type Endpoint = typeof vendorsEndpoint | typeof processesEndpoint | typeof modelsEndpoint | typeof softwareVersionsEndpoint;

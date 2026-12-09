@@ -2,18 +2,16 @@ import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from
 import { type RowReference, type RowReferenceRead, ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
 import { describe, expect, it } from 'vitest';
 
-import type { RowReference as MenuRowReference, RowReferenceRead as MenuRowReferenceRead } from '@ap/contracts';
-import { ROW_REFERENCE_RULES, rowReferenceShapeErrors } from '../../../../../../menus/log-dev/log-knowledge/src/mock/row-references.js';
+import type { RowReference as SdkRowReference, RowReferenceRead as SdkRowReferenceRead } from '@ap/contracts';
+import { ROW_REFERENCE_RULES, rowReferenceShapeErrors } from '../../../../../../packages/host/mock-server/src/row-references.js';
 import { itemCommentAction } from '../item-comment-actions.js';
 
-// The log-knowledge menu uses the SDK citation types. Compare them with the server leaf at compile time,
-// and compare the mock rule with the server rule over one table at runtime. This menu import is
-// typechecked by tsconfig.platform-tests.json.
+// #3808 f: compare the SDK citation types and shared mock rule against the knowledge Item server input.
 
 type Identical<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertIdentical = <A, B>(_ok: Identical<A, B>) => undefined;
-assertIdentical<MenuRowReference, RowReference>(true);
-assertIdentical<MenuRowReferenceRead, RowReferenceRead>(true);
+assertIdentical<SdkRowReference, RowReference>(true);
+assertIdentical<SdkRowReferenceRead, RowReferenceRead>(true);
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const BODY = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Synthetic' }] }] };
@@ -22,7 +20,7 @@ const { perComment, rowSpan } = ROW_REFERENCE_LIMITS;
 // `validate` judges the input only; the dependency is used by `authorize`.
 const { validate } = itemCommentAction({ checkService: undefined as never });
 
-describe('the log-knowledge copy of the comment row reference rules', () => {
+describe('shared mock row references vs knowledge Item comments', () => {
   it('has the shared limits and the preview contract’s sheet bound and delimiters', () => {
     expect(ROW_REFERENCE_RULES).toEqual({ perComment, rowSpan, sheetMax: ATTACHMENT_PREVIEW_SHEET_NAME_MAX, delimiters: [...ATTACHMENT_PREVIEW_DELIMITERS] });
   });

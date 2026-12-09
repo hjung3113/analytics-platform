@@ -1,5 +1,5 @@
 import type { TipTapDoc } from '@ap/ui';
-import type { RowReferenceRead } from '@ap/contracts';
+import type { FilePreviewRequest, FilePreviewWindow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
@@ -40,6 +40,11 @@ const vfReviewItems = defineEndpoint<Params, unknown>({
   paramKeys: keys(['roundId', 'requestId', 'attemptId', 'itemId', 'filter', 'exceptions', 'limit', 'cursor']),
 });
 endpoints.vfReviewItems = vfReviewItems;
+export const issueAttachmentPreviewEndpoint = defineEndpoint<FilePreviewRequest & { issueId: string }, FilePreviewWindow | null>({
+  id: 'logLifecycle.issueAttachmentPreview', menuId: 'log-models', permission: 'platform:view', requiresScope: false,
+  context: {}, kinds: [], mergeTimeDomain: false,
+  paramKeys: { issueId: true, attachmentId: true, from: true, limit: true, sheet: true, encoding: true, delimiter: true, resume: true },
+});
 const actionInputs: Record<string, string[]> = {
   projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
 };
@@ -57,6 +62,16 @@ export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
 }
 const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'].map(endpointNamed);
 for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
+export const validationIssueAttachFiles = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.validationIssueAttachFiles', menuId: 'log-models', permission: ISSUE_CONTRIBUTE, requiresScope: false,
+  concurrency: 'none', inputKeys: keys(['issueId', 'attachmentIds']), invalidates: issueReads,
+});
+export const validationIssueDeleteFile = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.validationIssueDeleteFile', menuId: 'log-models', permission: 'console:access', requiresScope: false,
+  concurrency: 'none', inputKeys: keys(['issueId', 'attachmentId', 'reason']), invalidates: issueReads,
+});
+actions.validationIssueAttachFiles = validationIssueAttachFiles;
+actions.validationIssueDeleteFile = validationIssueDeleteFile;
 /** The state change: `version` concurrency on the issue's `stateVersion` (last transition seq, "0" before the first). */
 actions.validationIssueChangeState = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.validationIssueChangeState', menuId: 'log-models', permission: ISSUE_TRIAGE, requiresScope: false,
@@ -87,7 +102,7 @@ for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actio
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission, requiresScope: false, inputKeys: keys(input),
   concurrency: 'version', invalidates: [vfReviewItems],
 });
-export const endpointSpecs = Object.values(endpoints);
+export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint];
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
 export {

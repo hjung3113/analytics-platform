@@ -1,7 +1,7 @@
 import { shortId } from '@ap/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Clock3, Inbox } from 'lucide-react';
-import { AccessRequestEntry, PlatformDataTable, PlatformPage, StateMessage, useAccessRequestSlot, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
+import { AccessRequestEntry, OutcomeView, PlatformDataTable, PlatformPage, StateMessage, useAccessRequestSlot, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
   PlatformLink,
   useI18n,
@@ -200,16 +200,7 @@ export default function MyQueuePage(_props: PageProps) {
   function renderContent() {
     if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>;
     if (list.status === 'error') {
-      return (
-        <Callout
-          size="compact"
-          tone="red"
-          title={m('loadError')}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{t('retry')}</Button>}
-        >
-          {null}
-        </Callout>
-      );
+      return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
     }
     if (list.status !== 'answered') return null;
     const { data } = list;

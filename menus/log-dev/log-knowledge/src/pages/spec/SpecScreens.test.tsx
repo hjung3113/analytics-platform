@@ -345,7 +345,7 @@ describe('production model spec screen', () => {
   });
   it.each(['empty', 'loading', 'error', 'forbidden'] as const)('renders the %s state', async state => {
     result = state === 'empty' ? ok(null) : state === 'loading' ? null : { ...ok(null), outcome: state === 'forbidden' ? 'forbidden' : 'error' };
-    mount(); expect(await screen.findByText({ empty: '발행된 모델 명세가 없습니다', loading: '명세를 불러오는 중…', error: '명세를 불러오지 못했습니다', forbidden: '명세를 볼 권한이 없습니다' }[state])).toBeTruthy();
+    mount(); expect(await screen.findByText({ empty: '발행된 모델 명세가 없습니다', loading: '명세를 불러오는 중…', error: '데이터를 불러오지 못했습니다', forbidden: '이 Scope에 접근 권한이 없습니다' }[state])).toBeTruthy();
   });
 
   // #1496 U1: a valid model without a published spec still shows why its coverage cannot be computed.

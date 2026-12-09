@@ -38,18 +38,21 @@ function sameDetailRead(old: DetailRead, query: ReadState<VfReview>, blocked: Vf
  * on a refusal or hidden answer.
  */
 function VfDetailRead({ api, params, onWithdraw, onRead }: {
-  api: LifecycleApi; params: Record<string, unknown>; onWithdraw(reason: VfBlock): void;
+  api: LifecycleApi; params: Record<string, unknown>; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
   onRead(query: ReadState<VfReview>, blocked: VfBlock | null): void;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', params);
   const blocked = withdrawal(query);
-  useLayoutEffect(() => { if (blocked) onWithdraw(blocked); }, [blocked, onWithdraw]);
+  useLayoutEffect(() => { if (blocked) onWithdraw(blocked, query.notice, query.noticeLabel); }, [blocked, onWithdraw, query.notice, query.noticeLabel]);
   const latestRetry = useRef(query.retry);
   useLayoutEffect(() => { latestRetry.current = query.retry; });
   const retry = useCallback(() => latestRetry.current(), []);
   const { status, data, denied, code } = query;
+  // The notice follows the outcome (status and code), so a new element of the same outcome need not report again.
+  const notice = useRef(query.notice);
+  useLayoutEffect(() => { notice.current = query.notice; });
   useLayoutEffect(() => {
-    onRead({ status, data, code, retry, ...(denied === undefined ? {} : { denied }) }, blocked);
+    onRead({ status, data, code, retry, notice: notice.current, ...(denied === undefined ? {} : { denied }) }, blocked);
   }, [status, data, denied, code, retry, blocked, onRead]);
   return null;
 }
@@ -62,6 +65,8 @@ function VfDetailState({ query }: { query: ReadState<VfReview> }) {
   const { tx } = useI18n();
   if (query.status === 'loading') return <LoadingBlock rows={2} height={56} />;
   const failed = query.status === 'error';
+  // A failed read shows the host's SDK outcome (too large, failed with its own recovery) when it has one.
+  if (failed && query.notice) return query.notice;
   return <StateMessage compact tone={failed ? 'danger' : 'neutral'} icon={<CircleAlert aria-hidden />}
     title={tx(failed ? sharedText.loadError : vfText.notFound)}
     action={failed ? <Button size="sm" variant="outline" onClick={query.retry}>{tx(vfText.retry)}</Button> : undefined} />;

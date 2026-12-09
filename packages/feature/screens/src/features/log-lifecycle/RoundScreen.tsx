@@ -119,7 +119,7 @@ export function RoundScreen(props: ScreenProps & { roundId: string; project: Pro
   return <RoundFrame {...props} projectId={props.project.id} projectQuery={{ status: 'done', data: props.project, retry: () => undefined }} />;
 }
 /** One page owner for the whole project read, so arrival focus survives loading and error states. */
-export function RoundFrame(props: ScreenProps & { roundId: string; projectId: string; projectQuery: ReadState<Project> }) {
+export function RoundFrame(props: ScreenProps & { roundId: string; projectId: string; projectQuery: ReadState<Project>; roundsNotice?: ReactNode }) {
   const { tx } = useHostText();
   const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId });
   const project = props.projectQuery.data;
@@ -136,7 +136,7 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   const canDecide = props.canGate === true && props.projectQuery.status === 'done' && round.status === 'done' && !!project && round.data?.projectId === project.id;
   return props.ui.page({ title: tx(roundText.roundTitle(project?.model?.code ?? tx(projectText.unknownModel), round.data?.seq)), description: view === 'source' && round.data ? tx(roundText.sourceInfo(round.data.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: () => { setView('verify'); setGateOpen(true); } } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children: <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r => r.projectId !== p.id ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : <RoundWorkbench {...props} view={view} setView={setView} vfItem={vfItem} setVfItem={setVfItem} gateOpen={gateOpen} setGateOpen={setGateOpen} returnFocusRef={returnFocusRef} project={p} round={r} completedAt={round.completedAt ?? null} />}</ReadView>}</ReadView> });
 }
-function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Project; completedAt: number | null; view: string; setView(value: string): void; vfItem: string; setVfItem(value: string): void; gateOpen: boolean; setGateOpen(value: boolean): void; returnFocusRef: RefObject<HTMLElement | null> }) {
+function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Project; roundsNotice?: ReactNode; completedAt: number | null; view: string; setView(value: string): void; vfItem: string; setVfItem(value: string): void; gateOpen: boolean; setGateOpen(value: boolean): void; returnFocusRef: RefObject<HTMLElement | null> }) {
   const { shortId, shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const { api, ui, round: r, canRound, gateOpen, setGateOpen, returnFocusRef, project, view, setView } = props;
@@ -162,7 +162,8 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const vfSummaryOn = canReadVf && !vfTabOpen && !vfAccess.withdrawn;
   const vfSummary = api.useRead<VfReview>('vfReviewItems', { ...vfTarget, limit: 1 }, vfSummaryOn);
   const vfSummaryBlock = vfSummaryOn ? withdrawal(vfSummary) : null;
-  if (vfSummaryBlock) vfAccess.withdraw(vfSummaryBlock);
+  if (vfSummaryBlock) vfAccess.withdraw(vfSummaryBlock, vfSummary.notice, vfSummary.noticeLabel);
+  const vfSummaryState = vfTabOpen ? undefined : vfAccess.withdrawn ? vfAccess.withdrawnLabel ?? tx(vfText.withdrawnShort[vfAccess.withdrawn]) : vfSummaryOn ? vfSummary.noticeLabel : undefined;
   const vfSummaryPending = vfSummaryOn && vfSummary.status === 'done' && vfSummary.data?.verdictRevision ? vfSummary.data.counts.pending : null;
   const { observeRead } = vfWrites;
   useLayoutEffect(() => {
@@ -175,6 +176,15 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   if (vfTabOpen && !vfAccess.withdrawn) vfSnapshot = vfTabAnswer;
   else if (vfSummaryOn) vfSnapshot = overviewOf(vfSummary.status, vfSummary.data);
   const openVf = () => { setGateOpen(false); setView('vf-review'); };
+  // The refused-summary button leaves once the VF tab opens: a keyboard user who pressed it continues on the VF tab trigger.
+  const vfTabTrigger = useRef<HTMLButtonElement>(null);
+  const focusVfTab = useRef(false);
+  const openVfFromSummary = (event: { currentTarget: HTMLElement }) => { focusVfTab.current = document.activeElement === event.currentTarget; openVf(); };
+  useLayoutEffect(() => {
+    if (view !== 'vf-review' || !focusVfTab.current) return;
+    focusVfTab.current = false;
+    vfTabTrigger.current?.focus();
+  }, [view]);
   const openVfItem = (itemId: string) => {
     if (props.setState && itemId) props.setState({ request: requestId, attempt: vfTarget.attemptId, view: 'vf-review', vfItem: itemId, rule: undefined, issue: undefined });
     else if (props.setState) props.setState({ view: 'vf-review', vfItem: undefined });
@@ -292,7 +302,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
   const resultsVisible = view === 'verify';
   const canShowGate = props.canGate === true;
   const overlay = registering || closing || issueComposing;
-  const vfReview = vfAccess.withdrawn ? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
+  const vfReview = vfAccess.withdrawn ? vfAccess.withdrawnNotice ?? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
     <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
       target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
       ruleLabels={vfRuleLabels} issueLabels={issueLabels} drawerAvailable={!overlay}
@@ -300,15 +310,18 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     {vfWrites.slot}
+    {props.roundsNotice}
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <FieldList layout="inline"><FieldRow label={tx(projectText.software)}>{project.softwareLabel ?? tx(sharedText.unassigned)}</FieldRow><FieldRow label={tx(roundText.attempt)}><span aria-label={tx(roundText.selectedVerdictLabel)} className="inline-flex flex-wrap items-center gap-1">{attempt ? <><span>{tx(roundText.attemptHash(attempt.attemptNo))}<span className="font-mono text-xs" title={requestId}>{tx(roundText.requestShort(shortId(requestId, { style: 'prefix' })))}</span></span><StateBadge value={attempt.verdict ?? 'none'} /></> : tx(sharedText.noCompletedAttempt)}</span></FieldRow><FieldRow label={tx(roundText.latestExecution)}><ReadView query={latest}>{() => latest.data?.rows.length ? <ReadView query={latestDetail}>{() => { const latestState = STATE_TEXT[latest.data?.rows[0]?.state ?? '']; return <span aria-label={tx(roundText.latestRunLabel)} className="text-xs text-text-secondary">{latestAttempt ? tx(roundText.attemptPrefix(latestAttempt.attemptNo)) : ''}{latestState ? tx(latestState) : tx(roundText.unknownState)} · <FeatureTimestamp at={latestAttempt?.endedAt ?? latest.data?.rows[0]?.createdAt} notation="summary" />{attempt?.outcome === 'succeeded' && latestAttempt?.id !== attempt.id ? ` · ${tx(roundText.completedResult(attempt.attemptNo))}` : ''}</span>; }}</ReadView> : tx(roundText.noRequests)}</ReadView></FieldRow></FieldList>
       <span aria-label={tx(roundText.gateStateLabel)} className="inline-flex items-center gap-1 text-xs">{tx(roundText.gate)}<GateBadge decision={r.gateDecisions.at(-1)?.decision} /></span>
       {attempt && attempt.requiredUnchecked > 0 ? <StatusBadge tone="warning">{tx(roundText.requiredUnchecked(attempt.requiredUnchecked))}</StatusBadge> : null}
       <Button size="toolbar" variant="secondary" onClick={() => { setView('verify'); setDefectJump(value => value + 1); }}>{tx(roundText.issueJump)}</Button>
       {vfSnapshot ? <Button size="toolbar" variant="secondary" onClick={openVf}>{tx(vfText.summary(vfSnapshot))}</Button> : null}
+      {/* The summary button's place, size and action: the summary read's outcome by its short name; the VF tab it opens shows the full notice. */}
+      {vfSummaryState ? <Button size="toolbar" variant="secondary" onClick={openVfFromSummary}>{tx(vfText.summaryName)} · {vfSummaryState}</Button> : null}
       {attempt && !attempt.manifestMatches ? <p role="alert" className="text-xs text-text-warning-label">{tx(roundText.manifestMismatch)}</p> : null}
     </div>
-    <Tabs value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}><TabsList className={lang === 'en' ? 'shrink-0 self-start flex-wrap' : 'shrink-0 self-start'} aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>
+    <Tabs value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}><TabsList className={lang === 'en' ? 'shrink-0 self-start flex-wrap' : 'shrink-0 self-start'} aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger ref={vfTabTrigger} value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>
       <TabsContent value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
         {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={() => { setGateOpen(false); if (issue) setIssue(''); }} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
         <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:outline focus-visible:outline-focus-ring">

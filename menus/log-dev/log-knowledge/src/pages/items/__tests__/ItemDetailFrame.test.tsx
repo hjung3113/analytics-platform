@@ -53,6 +53,8 @@ let hideOlder = false;
 /** The next older activity page fails once; `holdOlder` delays older pages until released. */
 let failOlder = false;
 let holdOlder: Promise<void> | null = null;
+/** Every first activity page (no cursor) times out while set. */
+let failFirst = false;
 function seed() {
   clock = 0;
   const r1 = revision(1), first = tick();
@@ -129,6 +131,9 @@ const adapter = testAdapter({
       return { ...ok(null), outcome: 'error', message: 'client_timeout' } as ApiResponse<never>;
     }
     if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && holdOlder) await holdOlder;
+    if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor === undefined && failFirst) {
+      return { ...ok(null), outcome: 'timeout', message: 'client_timeout', recovery: { retryable: true } } as ApiResponse<never>;
+    }
     if (req.endpoint === 'logKnowledge.itemActivity') return ok(activityOf(p));
     return ok({ rows: [], total: 0 });
   },
@@ -137,7 +142,7 @@ const adapter = testAdapter({
 });
 
 let restoreGeometry: () => void;
-beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; hideOlder = false; failOlder = false; holdOlder = null; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
+beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; hideOlder = false; failOlder = false; holdOlder = null; failFirst = false; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); });
 
 function mount(itemId = ITEM, search = '') {
@@ -418,6 +423,28 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await waitFor(() => expect(within(region('activity')).queryByRole('button', { name: '같은 요청 다시 보내기' })).toBeNull(), slow);
   });
 
+  it('keeps a typed draft and an unconfirmed comment when the first activity page fails and reads again (ok → timeout → ok)', async () => {
+    mount();
+    await loaded();
+    await waitFor(() => expect(entries()).toHaveLength(3), slow);
+    nextError = { outcome: 'unknown' };
+    await comment('확인 안 된 댓글');
+    await within(region('activity')).findByRole('button', { name: '같은 요청 다시 보내기' }, slow);
+    const key = writes[0]!.idempotencyKey;
+    failFirst = true;
+    fireEvent.click(within(region('activity')).getByRole('radio', { name: '댓글' }));
+    expect(await within(region('activity')).findByText('조회 시간이 초과되었습니다', undefined, slow)).toBeTruthy();
+    expect(within(region('activity')).getByRole('button', { name: '같은 요청 다시 보내기' })).toBeTruthy();
+    failFirst = false;
+    fireEvent.click(within(region('activity')).getByRole('radio', { name: '전체' }));
+    await waitFor(() => expect(entries()).toHaveLength(3), slow);
+    // The same composer survived both answers: its unconfirmed request still goes out under its first key.
+    expect(within(region('activity')).getByRole('button', { name: '댓글 남기기' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(within(region('activity')).getByRole('button', { name: '같은 요청 다시 보내기' }));
+    await waitFor(() => expect(entries().at(-1)!.textContent).toContain('확인 안 된 댓글'), slow);
+    expect(writes.filter(write => write.action === 'logKnowledge.itemComment').every(write => write.idempotencyKey === key)).toBe(true);
+  });
+
   it('pages older activity in front of the first page, oldest first', async () => {
     const rec = recOf(ITEM)!;
     for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
@@ -525,7 +552,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
     };
     const links = (name: string) => within(detailSection(name)).queryAllByRole('link');
 
-    it('links each file name with the adapter’s download href, in «첨부» and on the cited evidence row, never for a gone file', async () => {
+    it('links each file name with the adapter’s download href, in «첨부» and uses a preview chip for a ranged evidence row', async () => {
       citing();
       const downloads = { ...adapter, fileDownloadHref: (id: string) => `/download/${id}` };
       window.history.replaceState(null, '', `/log/knowledge/items/${ITEM}?v=1`);
@@ -534,19 +561,20 @@ describe('지식 Item 상세 frame (#3808)', () => {
       expect(links('첨부').map(link => [link.textContent, link.getAttribute('href')])).toEqual([
         [FILE_A.fileName, `/download/${FILE_A.id}`], [FILE_B.fileName, `/download/${FILE_B.id}`],
       ]);
-      expect(links('근거').map(link => [link.textContent, link.getAttribute('href')])).toEqual([[FILE_A.fileName, `/download/${FILE_A.id}`]]);
+      expect(links('근거')).toEqual([]);
+      expect(within(detailSection('근거')).getByRole('button', { name: `${FILE_A.fileName} · 3–7행` })).toBeTruthy();
       expect(detailSection('근거').textContent).toContain('삭제된 파일');
       expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
     });
 
-    it('marks each file in «첨부» and on the cited evidence row with a file icon, and names the evidence kind «첨부» (owner term)', async () => {
+    it('marks each file in «첨부» and on the cited evidence row with an icon, and names the evidence kind «첨부» (owner term)', async () => {
       citing();
       mount();
       await loaded();
       for (const row of within(detailSection('첨부')).getAllByRole('listitem')) expect(row.querySelector('svg.lucide-file')).not.toBeNull();
       const cited = within(detailSection('근거')).getAllByRole('listitem')[0]!;
       expect(cited.firstElementChild!.textContent).toBe('첨부');
-      expect(cited.querySelector('svg.lucide-file')).not.toBeNull();
+      expect(cited.querySelector('svg.lucide-quote')).not.toBeNull();
     });
 
     it('shows the names as plain text where the adapter hands out no download, and each file’s size', async () => {
@@ -569,14 +597,15 @@ describe('지식 Item 상세 frame (#3808)', () => {
     const files = detailSection('첨부');
     expect(files.querySelector('h3')!.textContent).toBe('첨부2');
     const rows = within(files).getAllByRole('listitem');
-    expect(rows.map(row => row.firstElementChild!.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
+    expect(rows.map(row => row.querySelector('[title]')?.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
     expect(rows[0]!.querySelector(`[title="${FILE_A.uploadedBy}"]`)).not.toBeNull();
     expect(rows[0]!.textContent).toMatch(/\d/);
     expect(detailSection('근거').compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(files.compareDocumentPosition(detailSection('대상')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('has no «첨부» region for an Item without a file (never an always-empty control)', async () => {
+  it('has no «첨부» region for a reader of an Item without a file', async () => {
+    session = reader;
     mount();
     await loaded();
     expect(detailSection('근거')).toBeTruthy();
@@ -593,8 +622,8 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await loaded();
     const [cited, gone] = within(detailSection('근거')).getAllByRole('listitem');
     const pairs = (row: HTMLElement) => within(row).getAllByRole('term').map(term => [term.textContent, term.nextElementSibling!.textContent]);
-    expect(pairs(cited!)).toEqual([['파일', FILE_A.fileName], ['행', 'Sheet1 · 3–7행'], ['메모', '압력 급변']]);
-    expect(pairs(gone!)).toEqual([['파일', '삭제된 파일'], ['행', '3행']]);
+    expect(pairs(cited!)).toEqual([['파일', `${FILE_A.fileName} · Sheet1 · 3–7행`], ['메모', '압력 급변']]);
+    expect(pairs(gone!)).toEqual([['파일', '삭제된 파일 · 3–3행']]);
     expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
     expect(detailSection('근거').textContent).not.toContain('ab'.repeat(32));
     expect(detailSection('근거').textContent).not.toContain(FILE_A.id);

@@ -23,12 +23,16 @@ export const unreachableEndpointGroups = [
   {
     reason: 'Log Explorer needs active file/window/parse state or its handoff workflow.',
     ids: ['logExplorer.handoffCheck', 'logExplorer.handoffDrafts', 'logExplorer.handoffModels', 'logExplorer.handoffSoftware',
-      'logExplorer.parsed', 'logExplorer.periods', 'logExplorer.records', 'logExplorer.window'],
+      'logExplorer.parsed', 'logExplorer.periods', 'logExplorer.window'],
   },
   {
     reason: 'Log Knowledge needs a selected import, draft, subject or Top View revision, or live input for search suggestions.',
     ids: ['logKnowledge.importDetail', 'logKnowledge.searchSuggest', 'logKnowledge.specDraft',
       'logKnowledge.specSubjectItems', 'logKnowledge.topViewRevisionOptions'],
+  },
+  {
+    reason: 'Attachment previews open after selecting a linked file in an Item or validation issue detail.',
+    ids: ['logKnowledge.itemAttachmentPreview', 'logLifecycle.issueAttachmentPreview'],
   },
   {
     reason: 'Log Lifecycle needs selected evidence, diagnostics, project/round subviews or a validation issue.',

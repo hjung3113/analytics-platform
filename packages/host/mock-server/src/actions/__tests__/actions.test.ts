@@ -357,6 +357,6 @@ describe('reading an uploaded file in a handler (ADR-0140 §6)', () => {
   it('answers nothing for another actor\'s upload and for an unknown id', async () => {
     const uploaded = await uploadFile({ file: new Blob(['{}'], { type: 'application/json' }), name: 'w.batch.json', idempotencyKey: uploadKey }, undefined, { role: 'engineer', latency: 0 });
     expect(await read(uploaded.data!.id, 'admin')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['uploadId'], code: 'not_found' }] });
-    expect(await read('F-mock-404', 'engineer')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['uploadId'], code: 'not_found' }] });
+    expect(await read('00000005-0000-4000-8000-000000000404', 'engineer')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['uploadId'], code: 'not_found' }] });
   });
 });

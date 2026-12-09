@@ -3,13 +3,13 @@ import { X } from 'lucide-react';
 import { PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useRecentVisits } from '@ap/kernel';
 import { PageKeyWarning, PlatformPage, usePageKeyRules } from '@ap/components';
 import { Button, Callout, Checkbox, EmptyState, ListToolbar, ObjectRow, RadioGroup, RadioGroupItem, SearchInput, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
-import { isAnswered, type ApiResponse } from '@ap/contracts';
+import type { ApiResponse } from '@ap/contracts';
 import { isUuid, itemDetailEndpoint, modelProfileEndpoint, searchEndpoint, searchSuggestEndpoint, type ItemDetail, type ModelProfileData, type SearchDirection, type SearchKind, type SearchRelation } from '../../endpoints';
 import { EventKeyPicker } from '../items/EventKeyPicker';
 import { OwnerChip, StateBadges, TypeBadge } from '../items/ItemBadges';
 import { searchMessages as s } from '../../messages';
 import { parseSearchAddress, plainQuery, recentKnowledgeTargets, SEARCH_KEY_RULES, SEARCH_KIND_LABEL } from './searchModel';
-import { SearchFailure, SearchMore, SearchRows } from './SearchResults';
+import { SearchMore, SearchOutcome, SearchRows } from './SearchResults';
 function useSuggestions(text: string) {
   const [debounced, setDebounced] = useState('');
   useEffect(() => { const timer = setTimeout(() => setDebounced(text.trim().slice(0, 200)), 200); return () => clearTimeout(timer); }, [text]);
@@ -111,7 +111,7 @@ export default function KnowledgeSearch() {
   const ime = useImeEnterGuard();
   if (draft.applied !== q) setDraft({ applied: q, text: q });
   const query = useMenuQuery(searchEndpoint, address.params, address.active && !keys.invalid);
-  const response = query.response, data = response && isAnswered(response.outcome) ? response.data : null;
+  const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
   const interpretationKey = JSON.stringify([q, relation, kind]);
   const [interpretation, setInterpretation] = useState<{ key: string; direction: SearchDirection | null }>({ key: '', direction: null });
   if (data && (interpretation.key !== interpretationKey || JSON.stringify(interpretation.direction) !== JSON.stringify(data.interpretation.direction))) {
@@ -165,9 +165,10 @@ export default function KnowledgeSearch() {
         </div>} />
         {filtersOpen && <div id={`${uid}-filters`} className="flex flex-wrap items-end gap-3 border-b border-border-subtle p-3"><div className="w-28"><KindSelect compact value={address.params.kind ?? 'all'} onChange={next => setPage({ kind: next })} /></div>{!direction && <Button type="button" size="sm" variant="link" onClick={reset}>{tx(s.resetFilters)}</Button>}</div>}
         {!response ? <p role="status" className="p-6 text-center text-sm text-text-secondary">{tx(s.searching)}</p>
-          : !data ? <SearchFailure retry={query.refetch} />
-          : data.items.length === 0 ? <EmptyState size="sm" title={tx(s.noMatch)} body={tx(s.noMatchBody)} />
-          : <><SearchRows items={data.items} lag={lag} />{query.status === 'done' && <SearchMore key={JSON.stringify([address.params, query.completedAt])} params={address.params} data={data} restart={query.refetch} />}</>}
+          : <SearchOutcome response={response} onRetry={query.refetch} emptyText={tx(s.noMatch)}>{result =>
+            !result?.items.length ? <EmptyState size="sm" title={tx(s.noMatch)} body={tx(s.noMatchBody)} />
+              : <><SearchRows items={result.items} lag={lag} />{query.status === 'done' && <SearchMore key={JSON.stringify([address.params, query.completedAt])} params={address.params} data={result} restart={query.refetch} />}</>
+          }</SearchOutcome>}
       </section>
       {direction && address.params.includeOpposite && data?.opposite && <section aria-label={tx(s.opposite)} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
         <ListToolbar title={tx(s.opposite)} />

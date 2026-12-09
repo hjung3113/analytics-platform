@@ -93,9 +93,9 @@ describe('FileAttachButton', () => {
     expect(openPicker).not.toHaveBeenCalled();
   });
 
-  it.each([['default', '32.0 MB'], ['data-file', '64.0 MB']] as const)(
+  it.each([['default', '32 MB', '32.1 MB'], ['data-file', '64 MB', '64.1 MB']] as const)(
     'refuses a file over the %s cap before sending it',
-    (profile, maximum) => {
+    (profile, maximum, shownSize) => {
       const uploadFile = vi.fn();
       renderWithPorts(attachment({ profile }), { uploadFile });
       const file = makeFile();
@@ -103,6 +103,7 @@ describe('FileAttachButton', () => {
       pick(file);
       expect(uploadFile).not.toHaveBeenCalled();
       expect(screen.getByRole('alert')).toHaveTextContent(`${maximum}를 넘는 파일은 올릴 수 없습니다.`);
+      expect(screen.getByText(shownSize)).toBeVisible();
     },
   );
 

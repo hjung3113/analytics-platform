@@ -1,4 +1,5 @@
 import { useI18n, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
+import { QueryView } from '@ap/components';
 import { AlertTriangle } from 'lucide-react';
 import { StatusBadge } from '@ap/ui';
 import { specCoverageEndpoint } from '../../endpoints';
@@ -12,7 +13,9 @@ export function SpecCoverageBadge({ modelId, softwareId, enabled }: { modelId: s
   const { tx } = useI18n(), { linkTo } = usePlatform();
   const query = useMenuQuery(specCoverageEndpoint, { modelId, ...(softwareId ? { softwareId } : {}) }, enabled);
   const response = query.response;
-  if (!response || response.outcome !== 'ok' || !response.data) return null;
+  if (!response) return null;
+  if (response.outcome !== 'ok') return <QueryView query={query} widgetName={tx(specMessages.specificationCoverage)} emptyText={tx(specMessages.specificationCoverageUnavailable)} compact>{() => null}</QueryView>;
+  if (!response.data) return null;
   const data = response.data;
   // A registry without the validation rules menu (it is a separate group) has no destination: the badge then shows without the link.
   let href: string | null = null;

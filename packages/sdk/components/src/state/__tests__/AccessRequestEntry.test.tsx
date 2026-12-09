@@ -10,6 +10,7 @@ import { PlatformPage } from '../../archetypes/PlatformPage';
 import { QueryView } from '../../StateView';
 import { useRegisterContextEditorFocus } from '../../filters/QueryBarStatus';
 import { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot } from '../AccessRequestEntry';
+import { FilterEditorForm } from '../../table/filterEditor';
 
 // Synthetic site and room names only (ADR-0151).
 const registry = createRegistry({
@@ -383,6 +384,25 @@ describe('place (e): access request for the denied target in a query reply', () 
     expect(within(widget).getByRole('button', { name: '권한 요청' })).toBeTruthy();
     expect(view.container.querySelectorAll('[data-outcome-banner]')).toHaveLength(0);
     expect(screen.getAllByRole('button', { name: '권한 요청' })).toHaveLength(1);
+  });
+
+  it('a refused filter-options read names its list in the filter editor and keeps the request for the denied site, without a footer', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=SITE-B');
+    function OptionsEditor() {
+      const query = useMenuQuery(endpoint, { reply: forbiddenResponse });
+      if (!query.response) return null;
+      const field = { id: 'vendor', label: '설비사', spec: { kind: 'enum' as const, options: [] }, pinned: true, pinRank: 0, origin: 'field' as const, optionsAnswer: { response: query.response, retry: query.refetch } };
+      return <FilterEditorForm field={field} active={undefined} lang="ko" onApply={() => {}} titleId="editor-title" />;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapterFor(requestable(partial), async () => ({ status: 'valid', grantedRooms: ['RB1', 'RB2'] }))} registry={registry} slots={{ accessRequest: fakeSlot }}>
+      <PlatformPage><OptionsEditor /></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    expect(await screen.findByText('설비사 목록을 볼 권한이 없습니다')).toBeTruthy();
+    expect(screen.queryByText('이 Scope에 접근 권한이 없습니다')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '권한 요청' }));
+    expect(dialogs.at(-1)?.target).toEqual({ kind: 'site', site: 'SITE-B' });
+    expect(screen.queryByRole('button', { name: '적용' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '지우기' })).toBeNull();
   });
 
   it('when the last forbidden widget disappears the banner is gone and the focused entry hands focus to the page body', async () => {

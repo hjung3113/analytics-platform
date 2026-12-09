@@ -47,8 +47,8 @@ afterEach(() => {
 });
 
 it.each([
-  ['ko', [['첨부', 'synthetic-trace-01.log'], ['첨부', '삭제된 파일'], ['첨부 삭제', '삭제된 파일 · Synthetic wrong upload']]],
-  ['en', [['Attachment', 'synthetic-trace-01.log'], ['Attachment', 'Deleted file'], ['Attachment deleted', 'Deleted file · Synthetic wrong upload']]],
+  ['ko', [['첨부 추가', 'synthetic-trace-01.log18 B'], ['첨부 추가', '삭제된 파일'], ['첨부 삭제', '삭제된 파일Synthetic wrong upload']]],
+  ['en', [['File attached', 'synthetic-trace-01.log18 B'], ['File attached', 'Deleted file'], ['File deleted', 'Deleted fileSynthetic wrong upload']]],
 ] as const)('names an attached file, and reads a deleted file and its deletion by action (%s)', async (lang, expected) => {
   const preferences = memoryStorage();
   preferences.setItem('platform:lang', lang);

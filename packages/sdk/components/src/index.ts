@@ -22,6 +22,8 @@ export { AuditTimeline, type AuditTimelineProps, type AuditFieldDisplay } from '
 export { ActivityStream, type ActivityStreamEntry, type ActivityStreamProps } from './activity/ActivityStream';
 export { RichCommentComposer, useCommentFieldErrorText, type RichCommentComposerProps } from './activity/RichCommentComposer';
 export { FileAttachButton, type FileAttachButtonProps } from './file-attach/FileAttachButton';
+export { FileAttachmentRegion, FileAttachmentEntry, type FileAttachmentRegionProps } from './file-attach/FileAttachmentRegion';
+export { useFileAttachments, attachmentReferenceError, type AttachmentFileRow, type FileAttachmentsOptions, type FileCitationDraft } from './file-attach/useFileAttachments';
 export { FileLink, type FileLinkProps } from './file-attach/FileLink';
 export { FilePreview, type FilePreviewProps } from './file-preview/FilePreview';
 export { RowReferenceChip, type RowReferenceChipProps } from './file-preview/RowReferenceChip';
@@ -77,7 +79,7 @@ export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
-export { LoadingBlock, OutcomeView, QueryView, StateMessage } from './StateView';
+export { LoadingBlock, OutcomeView, QueryView, StateMessage, useOutcomeLabel } from './StateView';
 export type { QueryPanelOptions } from './state/QueryPanel';
 
 export { ManagementLayout, type ManagementLayoutProps } from './archetypes/ManagementLayout';

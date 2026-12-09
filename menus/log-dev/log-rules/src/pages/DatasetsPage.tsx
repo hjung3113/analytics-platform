@@ -1,6 +1,6 @@
 import { ExternalLink } from 'lucide-react';
 import { useCallback } from 'react';
-import { AuditTimeline, DataTrustIndicator, DetailDrawer, PlatformDataTable, PlatformPage, RowAction, type TableLoadPage } from '@ap/components';
+import { AuditTimeline, DataTrustIndicator, OutcomeView, DetailDrawer, PlatformDataTable, PlatformPage, RowAction, type TableLoadPage } from '@ap/components';
 import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useTimeNotation, type PageProps } from '@ap/kernel';
 import { isAnswered, type ApiResponse, type AuditEvent, type PageResult } from '@ap/contracts';
 import { rulesMessages } from '../messages';
@@ -9,12 +9,15 @@ import { DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN, datasetActions, datasetEn
 
 const m = rulesMessages;
 
-function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> {
+function useRead<T>(name: string, params: Params, enabled = true, emptyText?: string): ReadState<T> {
   const spec = datasetEndpoints[name];
   if (!spec) throw new Error(`Unknown dataset read: ${name}`);
   const query = useMenuQuery(spec, params, enabled);
   const response = query.response;
-  return { status: response ? isAnswered(response.outcome) ? 'done' : 'error' : 'loading', data: response?.data as T | null, completedAt: query.completedAt, denied: response?.outcome === 'forbidden', retry: query.refetch };
+  const answered = response ? isAnswered(response.outcome) : false;
+  // The consuming panel opts into an SDK empty notice by supplying its own empty sentence.
+  const notice = response && (!answered || (emptyText && response.outcome === 'empty')) ? <OutcomeView response={response} onRetry={query.refetch} emptyText={emptyText} compact={!!emptyText}>{() => null}</OutcomeView> : undefined;
+  return { status: response ? answered ? 'done' : 'error' : 'loading', data: response?.data as T | null, completedAt: query.completedAt, denied: response?.outcome === 'forbidden', notice, retry: query.refetch };
 }
 function useAction(name: string): Action {
   const spec = datasetActions[name];

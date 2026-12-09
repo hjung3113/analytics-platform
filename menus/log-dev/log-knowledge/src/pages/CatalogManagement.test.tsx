@@ -409,6 +409,22 @@ describe('conflict reload (F5)', () => {
   });
 });
 
+describe('a save refreshes the counts, not the tabs (#3764)', () => {
+  it('keeps keyboard focus on a catalog tab while a save answers', async () => {
+    mount(`&tab=model${activeOnly()}&focus=${modelRow.id}`);
+    fireEvent.change(await screen.findByLabelText(/^이름/, {}, slow), { target: { value: 'Renamed' } });
+    answer = () => ({ outcome: 'ok' });
+    const tab = within(screen.getByRole('tablist', { name: '카탈로그 종류' })).getByRole('tab', { name: /^모델/ });
+    const before = writes.length;
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    act(() => tab.focus());
+    await waitFor(() => expect(writes.length).toBeGreaterThan(before), slow);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(tab.isConnected).toBe(true);
+    expect(document.activeElement).toBe(tab);
+  });
+});
+
 describe('option pickers search the server (F3)', () => {
   it('finds a 설비사 beyond the first page by typing, the text going to the read as q', async () => {
     mount(`&tab=model${activeOnly()}&focus=new`);

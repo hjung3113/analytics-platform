@@ -58,7 +58,7 @@ export type AnyMockEndpoint = MockEndpoint<any, any>;
 
 /** Thrown by a handler to refuse a request for a reason only the data can judge. */
 export class MockRequestError extends Error {
-  constructor(message: string, readonly outcome: 'error' | 'too_large' = 'error') {
+  constructor(message: string, readonly outcome: 'error' | 'too_large' | 'ok' = 'error') {
     super(message);
     this.name = 'MockRequestError';
   }

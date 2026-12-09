@@ -1108,6 +1108,8 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   };
   // The one RuleCoveragePort instance behind its three consumers (Round RuleSet link, Dataset rule-id check, spec badge; #1496).
   const ruleCoverage = createRuleCoveragePort({ knowledgeLookup });
+  // The attachment service is built further down; this port is called only on a request.
+  const attachmentPreview = { previewAttachment: (input: Parameters<typeof attachmentsService.previewAttachment>[0]) => attachmentsService.previewAttachment(input) };
   const menuRegistry = createMenuDispatchRegistry([
     homeNoticesContribution({ db: dbHandle.db, checkService }),
     logKnowledgeContribution({
@@ -1115,13 +1117,13 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       checkService,
       ruleCoverage,
       runnerPool: importApplyRunnerPool,
+      attachmentPreview,
       log: toJobLog(app.log),
       ...(opts.logKnowledgeImport?.applyBudgetMs !== undefined ? { applyBudgetMs: opts.logKnowledgeImport.applyBudgetMs } : {}),
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
     }),
     improvementItemsContribution({ db: dbHandle.db, checkService, notify, ...(scopeResolver ? { scopeResolver } : {}) }),
-    // The issue file preview reads through the attachments service, built further down (called per request, never here).
-    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview: { previewAttachment: (input) => attachmentsService.previewAttachment(input) } }),
+    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview }),
     logExplorerContribution(logExplorerDeps),
     logRulesContribution({ db: dbHandle.db, checkService, knowledgeLookup }),
     investigationContribution({

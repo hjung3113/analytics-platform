@@ -1,7 +1,7 @@
 import { shortId } from '@ap/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
-import { PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
+import { OutcomeView, PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
   PlatformLink,
   usePlatform,
@@ -320,16 +320,7 @@ export default function DefectsPage(_props: PageProps) {
   function renderContent() {
     if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>;
     if (list.status === 'error') {
-      return (
-        <Callout
-          size="compact"
-          tone="red"
-          title={m('loadError')}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{t('retry')}</Button>}
-        >
-          {null}
-        </Callout>
-      );
+      return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
     }
     if (list.status !== 'answered') return null;
     const { data } = list;
@@ -493,14 +484,7 @@ export default function DefectsPage(_props: PageProps) {
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
       {list.status === 'denied' ? (
-        <Callout
-          size="compact"
-          tone="red"
-          title={m('denied')}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{t('retry')}</Button>}
-        >
-          {null}
-        </Callout>
+        <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
           {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}

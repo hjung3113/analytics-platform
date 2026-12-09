@@ -39,8 +39,10 @@ const forbidden: ApiResponse<never> = {
   outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture',
 } as ApiResponse<never>;
 
+// A timeout answer is always retryable: the http adapter marks every client timeout `recovery.retryable` (calls.ts).
 const errorResponse = (message: string, outcome: 'error' | 'timeout' = 'error'): ApiResponse<never> => ({
   outcome, data: null, message, assessments: [], trust: null, correlationId: 'fixture',
+  ...(outcome === 'timeout' ? { recovery: { retryable: true } } : {}),
 }) as ApiResponse<never>;
 
 function makeRow(overrides: Partial<VfMyQueueRow> = {}): VfMyQueueRow {
@@ -570,7 +572,7 @@ describe('MyQueuePage', () => {
     // Timeout on page 2 keeps page 2 cursor and retries page 2
     mode = 'timeout';
     click(button('다음'));
-    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
     expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
     expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2']);
 
@@ -626,7 +628,7 @@ describe('MyQueuePage', () => {
 
     mode = 'failFirst';
     click(button('다음'));
-    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
     expect(document.body.textContent).not.toContain('목록 기준이 바뀌어');
 
     mode = 'ok';
