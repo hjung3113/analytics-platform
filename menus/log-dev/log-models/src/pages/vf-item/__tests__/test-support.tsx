@@ -168,7 +168,8 @@ export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issu
     state = page;
     const props: ScreenProps = {
       ui, state: page, actorId: ID, sessionGeneration: 'gen-3809', workspaceId: 'ws-1', canProject: false, canRound: false, canGate: false, setSelection: vi.fn(),
-      setState: patch => { writes.push(patch); setPage(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); },
+      // The host calls a write's `onWritten` once it lands (`ScreenProps.setState`).
+      setState: (patch, options) => { writes.push(patch); setPage(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
           // Hook order is fixed per call site, so the cache is per read instance; only `live` reads use it.

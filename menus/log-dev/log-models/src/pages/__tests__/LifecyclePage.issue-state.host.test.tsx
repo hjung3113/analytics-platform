@@ -37,7 +37,7 @@ function DetailHost() { const slot = useDetailPanelSlotHost(); return <aside ref
 /** The shell's leave question, headless: shown while the Kernel holds a move for an unsaved edit. */
 function LeaveQuestion() {
   const request = useLeaveRequest();
-  return request && <div role="alertdialog" aria-label="떠나기 확인"><button type="button" onClick={request.cancel}>머무르기</button></div>;
+  return request && <div role="alertdialog" aria-label="떠나기 확인"><button type="button" onClick={request.cancel}>머무르기</button><button type="button" onClick={request.confirm}>변경 버리고 이동</button></div>;
 }
 let root: Root;
 let container: HTMLDivElement;
@@ -710,5 +710,49 @@ describe('a typed state change holds the address (rq12 Q48)', () => {
     click(find('[role="dialog"] button[aria-label="상세 닫기"]'));
     await waitFor(() => expect(issueParam()).toBeNull());
     expect(leaveQuestion()).toBeNull();
+  });
+});
+
+describe('a move off a typed state change is one write, its effect only when it lands (#3763 C1, C2)', () => {
+  const issueParam = () => new URLSearchParams(window.location.search).get('issue');
+  const leaveQuestion = () => document.querySelector('[role="alertdialog"][aria-label="떠나기 확인"]');
+  const dialog = (name: string) => [...document.querySelectorAll('[role="dialog"]')].find(node => node.getAttribute('aria-label') === name || node.querySelector('h2')?.textContent === name) ?? null;
+  async function typedReason() {
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    type(field('결정 사유'), '옮기기 전에 쓴 사유');
+  }
+
+  it('«Gate 결정» asks first; «머무르기» keeps the issue and its reason, the discard closes it and opens the Gate', async () => {
+    mount({ permissions: [ISSUE_CONTRIBUTE, ISSUE_TRIAGE, GATE_DECIDE] });
+    await typedReason();
+    click(button('Gate 결정'));
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    click(button('머무르기'));
+    await waitFor(() => expect(leaveQuestion()).toBeNull());
+    expect(issueParam()).toBe(ISSUE);
+    expect(field('결정 사유').value).toBe('옮기기 전에 쓴 사유');
+    expect(dialog('Gate 결정')).toBeNull();
+
+    click(button('Gate 결정'));
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    click(button('변경 버리고 이동'));
+    await waitFor(() => expect(issueParam()).toBeNull());
+    await waitFor(() => expect(dialog('Gate 결정')).not.toBeNull());
+  });
+
+  it('a «항목 등록» kept out by «머무르기» does not come back when the drawer is closed later', async () => {
+    mount();
+    await typedReason();
+    click(button('항목 등록'));
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    click(button('머무르기'));
+    await waitFor(() => expect(leaveQuestion()).toBeNull());
+    click(find('[role="dialog"] button[aria-label="상세 닫기"]'));
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    click(button('변경 버리고 이동'));
+    await waitFor(() => expect(issueParam()).toBeNull());
+    expect(dialog('항목 등록')).toBeNull();
   });
 });

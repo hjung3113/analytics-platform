@@ -115,6 +115,8 @@ export type CommitOptions = {
   guard?: boolean;
   /** Host only: runs after any confirmed leave and before the write. False cancels the move (#2061). */
   run?: (address: AddressTransition) => boolean;
+  /** Runs once after this write reached the address (`setPage` `onWritten`). */
+  onWritten?: () => void;
 };
 export type ScreenAddress = {
   /** The browser URL for the main screen, or the pane's virtual path and query. */

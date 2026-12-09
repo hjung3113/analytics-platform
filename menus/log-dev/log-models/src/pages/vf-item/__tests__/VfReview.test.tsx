@@ -34,7 +34,8 @@ function setup(initial: Record<string, string> = {}, read: (params: Record<strin
     const [state, setState] = useState(initial);
     const props: ScreenProps = {
       ui, state, actorId: 'actor', canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
-      setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
+      // The host calls a write's `onWritten` once it lands (`ScreenProps.setState`).
+      setState: (patch, options) => { setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
           const values: Record<string, unknown> = { projectDetail: project, roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };

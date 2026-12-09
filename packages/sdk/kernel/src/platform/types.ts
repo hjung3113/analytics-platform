@@ -271,6 +271,12 @@ export type HostPlatform = {
     replace?: boolean; focus?: PageFocus;
     /** Keep selection undo through a display-only page replacement. */
     preserveSelectionUndo?: boolean;
+    /**
+     * Runs once when this write reaches the address: at once for a free write, after the confirm for one the unsaved-edit
+     * guard holds. Never for a write the person keeps out («머무르기»), one dropped while another is held, a refused write, or
+     * one that changes nothing. Ties what a move does on the screen (close a panel, open the next) to the write itself.
+     */
+    onWritten?: () => void;
   }) => void;
   resetContext: () => void;
   /** `resolveLink(...).href` as a string, for a destination the assembly guarantees (a menu of the same package, `linkTargets.required`). Throws `RegistryError` for an unregistered id (06 §22). */

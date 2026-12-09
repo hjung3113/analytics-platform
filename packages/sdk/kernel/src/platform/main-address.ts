@@ -202,6 +202,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: env.originProofs.isCurrentGeneration(), generation: Symbol(),
         }), env, { scroll: plan.scroll });
+        plan.onWritten?.();
         return true;
       }
       case 'arrive': {
