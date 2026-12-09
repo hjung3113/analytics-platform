@@ -8,14 +8,15 @@ export type VisibilityOptionsPickerProps = {
   value: string;
   onChange(next: string): void;
   options: readonly VisibilityOption[];
+  disabled?: boolean;
 };
 
 /** Shared audience choices used by saved views and inline custom-group saves. */
-export function VisibilityOptionsPicker({ label, value, onChange, options }: VisibilityOptionsPickerProps) {
+export function VisibilityOptionsPicker({ label, value, onChange, options, disabled = false }: VisibilityOptionsPickerProps) {
   const id = useId();
   return <fieldset className="space-y-1">
     <legend className="text-xs text-text-secondary">{label}</legend>
-    <RadioGroup value={value} onValueChange={onChange}>
+    <RadioGroup disabled={disabled} value={value} onValueChange={onChange}>
       {/* IDs come from the position, never the value: a value may hold spaces or end in `-hint` (another option's hint ID). */}
       {options.map((option, index) => <div key={option.value} className="space-y-0.5">
         <div className="flex items-center gap-2">

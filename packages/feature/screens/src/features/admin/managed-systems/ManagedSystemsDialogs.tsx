@@ -110,6 +110,7 @@ function OwnerSelect({
   knownTeamId,
   testId,
   reviewer = false,
+  disabled = false,
   managedSystemId,
   error,
 }: {
@@ -120,6 +121,7 @@ function OwnerSelect({
   knownTeamId?: string | undefined;
   testId: string;
   reviewer?: boolean;
+  disabled?: boolean;
   managedSystemId?: string;
   error?: string;
 }) {
@@ -132,6 +134,7 @@ function OwnerSelect({
         {reviewer ? MANAGED_SYSTEM_COPY.reviewerOptional : MANAGED_SYSTEM_COPY.ownerOptional}
       </FieldLabel>
       <Select
+        disabled={disabled}
         value={ownerSelectionValue(value)}
         onValueChange={(next) => onChange(parseOwnerSelection(next))}
       >
@@ -419,6 +422,7 @@ function EditForm({
       return updateManagedSystem(target.id, body);
     },
     onSuccess: async () => {
+      edit.markSaved();
       setError(null);
       await onSaved();
     },
@@ -437,8 +441,8 @@ function EditForm({
     dirty,
     disabledReason: name.trim() ? undefined : ADMIN_REGISTRY_COPY.nameRequired,
     validate: (values) => (values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
+    onSubmitAttempt: () => setError(null),
     onSubmit: async () => {
-      setError(null);
       // The mutation's onError already publishes the field or form message.
       await updateMutation.mutateAsync().catch(() => {});
     },
@@ -477,7 +481,7 @@ function EditForm({
                 setName(e.target.value);
                 edit.clearError('name');
               }}
-              readOnly={isArchived}
+              readOnly={isArchived || edit.pending}
               data-testid={`name-input-${target.slug}`}
             />
           )}
@@ -491,6 +495,7 @@ function EditForm({
           knownTeamId={target.default_owner_team_id ?? undefined}
           managedSystemId={target.id}
           {...(edit.errors.owner ? { error: edit.errors.owner } : {})}
+          disabled={edit.pending}
           testId={`edit-default-owner-${target.slug}`}
         />
         <OwnerSelect
@@ -502,6 +507,7 @@ function EditForm({
           knownTeamId={target.default_reviewer_team_id ?? undefined}
           managedSystemId={target.id}
           {...(edit.errors.reviewer ? { error: edit.errors.reviewer } : {})}
+          disabled={edit.pending}
           testId={`edit-default-reviewer-${target.slug}`}
           reviewer
         />
@@ -514,7 +520,7 @@ function EditForm({
                 setExternalKey(e.target.value);
                 edit.clearError('externalKey');
               }}
-              readOnly={isArchived}
+              readOnly={isArchived || edit.pending}
               data-testid={`external-key-input-${target.slug}`}
             />
           )}
@@ -540,7 +546,7 @@ function EditForm({
           ) : (
             <ArchiveConfirmButton
               name={target.name}
-              disabled={archiveMutation.isPending}
+              disabled={archiveMutation.isPending || edit.pending}
               onConfirm={() => archiveMutation.mutate()}
               testId={`archive-${target.slug}`}
             />

@@ -8,6 +8,7 @@ import {
   createRouter,
 } from '@tanstack/react-router';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type React from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
@@ -213,4 +214,37 @@ describe('admin settings dialogs', () => {
     fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
     await waitFor(() => expect(screen.queryByTestId('ms-edit-dialog')).toBeNull());
   });
+});
+
+test('locks Managed System edits and Archive while a PATCH is in flight', async () => {
+  installFetch();
+  const read = vi.mocked(globalThis.fetch).getMockImplementation();
+  if (!read) throw new Error('Missing fetch fixture');
+  let finish!: (result: Response) => void;
+  const patch = vi.fn((_body: unknown) => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.mocked(globalThis.fetch).mockImplementation((input, init) =>
+    init?.method === 'PATCH' ? patch(JSON.parse(String(init.body))) : read(input, init));
+  try {
+    renderPage('/admin/managed-systems', ManagedSystemsAdminPage);
+    await msOpen();
+    const user = userEvent.setup();
+    const name = screen.getByTestId('name-input-active');
+    await user.clear(name);
+    await user.type(name, 'Submitted');
+    const save = screen.getByTestId('save-active');
+    await user.click(save);
+    await waitFor(() => expect(patch).toHaveBeenCalledExactlyOnceWith({ name: 'Submitted' }));
+    await user.type(name, ' late');
+    expect(name).toHaveValue('Submitted');
+    expect(screen.getByTestId('external-key-input-active')).toHaveAttribute('readonly');
+    expect(screen.getByTestId('edit-default-owner-active')).toBeDisabled();
+    expect(screen.getByTestId('edit-default-reviewer-active')).toBeDisabled();
+    expect(screen.getByTestId('archive-active')).toBeDisabled();
+    expect(save).toBeEnabled();
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    finish(response({}));
+    await waitFor(() => expect(screen.queryByTestId('ms-edit-dialog')).toBeNull());
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

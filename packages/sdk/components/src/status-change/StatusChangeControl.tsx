@@ -1,10 +1,9 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
-  Button, DecisionReasonField, FormSurfaceSubmit, useFormSurface, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
+  Button, DecisionReasonField, FormSurfaceHost, FormSurfaceSubmit, useFormSurface, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
   requiredDecisionReasonError, type Tone,
 } from '@ap/ui';
-import { KernelFormSurfaceHost } from '../forms/FormSurface';
 import { COMPONENTS_MESSAGES } from '../messages';
 
 export interface StatusChangeFields {
@@ -57,9 +56,9 @@ export interface StatusChangeControlProps {
   /** Opens the panel at mount when the control can change the status. Read at mount only, like an uncontrolled default. */
   defaultOpen?: boolean;
   /**
-   * By default, 취소, Escape, the open trigger and leaving the address ask before discarding a chosen target and its values (the Kernel's
-   * unsaved-edit guard, `leaves: 'address'`, which also covers a reload or closing the tab); confirming the leave discards them. A submit in
-   * flight asks for none of these. Withdrawing the target or disabling the control still discards at once.
+   * By default, 취소, Escape and the open trigger ask before discarding a chosen target and its values. The platform shell also asks before
+   * leaving the address. A reload or closing the tab uses the browser question in either host. A submit in flight asks for none of these.
+   * Withdrawing the target or disabling the control still discards at once.
    */
   confirmDiscard?: boolean;
 }
@@ -100,6 +99,7 @@ type Action =
   | { type: 'unavailable' }
   | { type: 'choose'; targetId: string }
   | { type: 'edit'; selection: Selection; key: string; value: string }
+  | { type: 'attempt'; selection: Selection }
   | { type: 'submit'; selection: Selection }
   | { type: 'settle'; selection: Selection; outcome: Outcome }
   | { type: 'unlinked'; feedback: Feedback };
@@ -174,8 +174,10 @@ function reduceStatusChange(state: State, action: Action): State {
       };
       return { ...state, panel: { ...panel, values: { ...panel.values, [action.key]: action.value }, feedback } };
     }
+    case 'attempt':
+      return { ...state, panel: { ...panel, feedback: NO_FEEDBACK }, focus: null };
     case 'submit':
-      return { ...state, panel: { ...panel, feedback: NO_FEEDBACK }, locked: true };
+      return { ...state, locked: true };
   }
 }
 
@@ -185,7 +187,8 @@ function openAtMount(open: boolean): State {
 
 /** An inline status change whose available actions and command come from the consumer. */
 export function StatusChangeControl(props: StatusChangeControlProps) {
-  return <KernelFormSurfaceHost><StatusChangeForm {...props} /></KernelFormSurfaceHost>;
+  const { lang } = useI18n();
+  return <FormSurfaceHost lang={lang}><StatusChangeForm {...props} /></FormSurfaceHost>;
 }
 
 function StatusChangeForm({
@@ -230,6 +233,7 @@ function StatusChangeForm({
     dirty: confirmDiscard && !locked && panel !== null && hasInput(panel),
     onClose: () => dispatch({ type: 'cancel' }),
     disabledReason: reasonRequired,
+    onSubmitAttempt: () => { if (selection) dispatch({ type: 'attempt', selection }); },
     validate: () => reasonRequired ? { reason: reasonRequired } : {},
     onSubmit: async ({ reason, ...fields }) => {
       if (!target || !selection) return;

@@ -181,3 +181,23 @@ describe('SaveViewDialog My Menus', () => {
     expect(screen.queryByRole('checkbox', { name: '내 메뉴에 올리기' })).toBeNull();
   });
 });
+
+it('rejects late name and choice edits during a slow save', async () => {
+  let settle!: (result: Result<unknown>) => void;
+  const onSubmit = vi.fn(() => new Promise<Result<unknown>>(resolve => { settle = resolve; }));
+  const onOpenChange = vi.fn();
+  view({ initialName: 'Submitted', onSubmit, onOpenChange, visibilityOptions: [{ value: 'private', label: '나만' }, { value: 'team', label: '팀' }] });
+  const user = userEvent.setup();
+  const save = screen.getByRole('button', { name: '저장' });
+  await user.click(save);
+  const name = screen.getByRole('textbox', { name: '뷰 이름' });
+  await user.type(name, ' late');
+  expect(name).toHaveValue('Submitted');
+  expect(screen.getByRole('radio', { name: /메뉴 뷰/ })).toBeDisabled();
+  expect(screen.getByRole('radio', { name: '팀' })).toBeDisabled();
+  expect(save).toBeEnabled();
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ mode: 'new', unit: 'condition-set', name: 'Submitted', visibility: 'private' });
+  settle({ ok: true, value: null });
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+});

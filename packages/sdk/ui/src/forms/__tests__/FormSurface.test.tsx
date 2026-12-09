@@ -168,3 +168,36 @@ describe('FormSurface', () => {
     }
   });
 });
+
+it('guards document exit once for two dirty standalone forms in Strict Mode', () => {
+  const add = vi.spyOn(window, 'addEventListener');
+  const props = { onSubmit: vi.fn(), onClose: vi.fn() };
+  const probe = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const view = render(<StrictMode><Form {...props} /><Form {...props} /></StrictMode>);
+  try {
+    expect(probe()).toBe(true);
+    for (const field of screen.getAllByRole('textbox', { name: 'Name' })) {
+      fireEvent.change(field, { target: { value: 'Draft' } });
+    }
+    expect(probe()).toBe(false);
+    expect(add.mock.calls.filter(([name]) => name === 'beforeunload')).toHaveLength(1);
+    view.unmount();
+    expect(probe()).toBe(true);
+  } finally {
+    add.mockRestore();
+  }
+});
+
+it('announces saving in an existing polite region and describes the focused submit button', async () => {
+  let settle!: () => void;
+  mount({ onSubmit: vi.fn(() => new Promise<void>(resolve => { settle = resolve; })) });
+  const status = screen.queryByRole('status');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Name' } });
+  const save = screen.getByRole('button', { name: 'Save' });
+  await userEvent.click(save);
+  expect(status).toHaveTextContent('저장 중');
+  expect(save).toHaveAccessibleDescription(/저장 중/);
+  expect(save).toHaveFocus();
+  await act(async () => settle());
+  expect(status).toBeEmptyDOMElement();
+});

@@ -212,3 +212,26 @@ describe('Milestone create idempotency', () => {
     expect(retryKey).toBe(firstKey);
   });
 });
+
+it('announces a create failure beside the submit control', async () => {
+  vi.mocked(createMilestone).mockRejectedValue(new Error('temporary failure'));
+  renderCreatePanel();
+  fillRequiredCreateFields();
+  await userEvent.click(screen.getByRole('button', { name: '생성' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(GENERIC_ERROR_MESSAGE);
+});
+
+it('replaces a create failure with the invalid field on retry', async () => {
+  vi.mocked(createMilestone).mockRejectedValue(new Error('temporary failure'));
+  renderCreatePanel();
+  fillRequiredCreateFields();
+  const submit = screen.getByRole('button', { name: '생성' });
+  await userEvent.click(submit);
+  expect(await screen.findByText(GENERIC_ERROR_MESSAGE)).toBeVisible();
+  const title = screen.getByRole('textbox', { name: '제목' });
+  await userEvent.clear(title);
+  await userEvent.click(submit);
+  expect(screen.queryByText(GENERIC_ERROR_MESSAGE)).toBeNull();
+  expect(title).toHaveFocus();
+  expect(createMilestone).toHaveBeenCalledTimes(1);
+});

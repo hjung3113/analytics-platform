@@ -45,10 +45,11 @@ import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities'
 import { permissionCheckQueryKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { managedSystemLabels } from '../../../lib/format/managed-system-label';
-import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
+import { useHostFormSurfaceDraft, useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
 import {
   CAPABILITIES,
   type MinePermissionRequestRow,
+  type PermissionGroupItem,
   OPEN_PERMISSION_REQUEST_STATUSES,
   PERMISSION_BATCH_MAX_ITEMS,
   grantOpensScreensFor,
@@ -104,7 +105,7 @@ export function PermissionRequestsScreen(props: PermissionRequestsProps = {}): R
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
-      <NewRequestForm key={JSON.stringify([props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} />
+      <NewRequestForm key={JSON.stringify([props.permissionGroup, props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} />
       <MyRequests />
     </div>
   );
@@ -121,8 +122,9 @@ function useManagedSystemsQuery() {
 }
 
 function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo }: PermissionRequestsProps): React.ReactElement {
-  const { notifyError, notifySuccess } = useHostSeam();
-  const roleLevel = useMeBridge().data?.actor.role_level;
+  const { notifySuccess } = useHostSeam();
+  const me = useMeBridge();
+  const roleLevel = me.data?.actor.role_level;
   const isRoleLevel = (value: string | undefined): value is RoleLevel =>
     (ROLE_LEVEL_VALUES as readonly (string | undefined)[]).includes(value);
   const queryClient = useQueryClient();
@@ -136,13 +138,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [chosenCapabilities, setCapabilities] = React.useState<string[] | null>(null);
   const requiresScreenRole = (capability: string) =>
     isRoleLevel(roleLevel) && !grantOpensScreensFor(capability, roleLevel);
-  const [origin, setOrigin] = React.useState<{ id: string; capabilities: string[] } | null>(null);
+  const [origin, setOrigin] = React.useState<Pick<PermissionGroupItem, 'id' | 'capabilities'> | null>(null);
+  const [linkedGroup, setLinkedGroup] = React.useState<{ origin: NonNullable<typeof origin>; selected: string[] } | null>(null);
   const [selectionVersion, setSelectionVersion] = React.useState(0);
   const [batchError, setBatchError] = React.useState<{ capability: string; message: string } | null>(null);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [chosenManagedSystemId, setManagedSystemId] = React.useState<string | null>(null);
   const [requestReturnTo, setRequestReturnTo] = React.useState(returnTo);
-  const [reason, setReason] = React.useState('');
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
 
@@ -153,7 +155,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   // Until the reader's Role Level is known every requestable capability is listed; the server still decides.
   const requestablePlatform = REQUESTABLE_CAPABILITIES.filter(capability => !isRoleLevel(roleLevel) || roleLevelMayHold(capability, roleLevel));
   const requestable: string[] = [...requestablePlatform, ...requestableDeclared.map(item => item.id)];
-  const capabilities = chosenCapabilities ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
+  const initialCapabilities = linkedGroup?.selected ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
+  const capabilities = chosenCapabilities ?? initialCapabilities;
   const showFindingRoleNote = !isScope && capabilities.some(requiresScreenRole);
   const takesManagedSystem = (capability: string) => managedSystemScope(capability) !== 'none';
   // Held exclusions must not erase the group's chosen target or hide its control.
@@ -165,6 +168,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const activeSystems = (managedSystems.data?.items ?? []).filter((ms) => ms.archived_at === null);
   const systemLabels = managedSystemLabels(activeSystems);
   const initialSystem = managedSystems.isSuccess ? activeSystems.find(ms => ms.id === initialManagedSystemId) : undefined;
+  const [reason, setReason, draft] = useHostFormSurfaceDraft(
+    JSON.stringify(['permission-request', permissionGroup, initialCapability, initialManagedSystemId, returnTo]),
+    { ready: me.isSuccess &&
+      (!permissionGroup || linkedGroup !== null) &&
+      (!initialCapability || requestable.includes(initialCapability)) &&
+      (!initialManagedSystemId || initialSystem !== undefined) },
+  );
   const defaultManagedSystemId = showManagedSystem && managedSystemOptional ? WORKSPACE_WIDE : '';
   const managedSystemId = chosenManagedSystemId ?? initialSystem?.id ?? defaultManagedSystemId;
   const requiresSelectedSystem = !isScope && capabilities.some(capability => managedSystemScope(capability) === 'required');
@@ -191,7 +201,6 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     setRequestReturnTo(undefined);
     setScopeSite('');
     setScopeRoom('');
-    setReason('');
     surface.clearErrors();
   }
 
@@ -220,6 +229,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       markConsumed();
       notifySuccess(COPY.sent);
       setSubmittedKind(targetKind);
+      surface.markSaved();
       resetRequest();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: permissionRequestsMineKey }),
@@ -246,7 +256,6 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         return;
       }
       setSubmitError(message);
-      notifyError(message);
     },
   });
 
@@ -264,14 +273,19 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     room: scopeMissing === 'room' ? PERMISSION_SCOPE_COPY.roomMissing : '',
     reason: trimmedReason === '' ? COPY.reasonMissing : '',
   };
-  const initialCapabilities = submittedKind === null && initialCapability && requestable.includes(initialCapability) ? [initialCapability] : [];
+  const openerSystemCapabilities = (linkedGroup?.origin.capabilities ?? initialCapabilities).filter(takesManagedSystem);
+  const openerDefaultsToWorkspace = openerSystemCapabilities.length > 0 &&
+    openerSystemCapabilities.every(capability => managedSystemScope(capability) === 'optional');
+  const openerSystem = initialSystem?.id ?? (openerDefaultsToWorkspace ? WORKSPACE_WIDE : '');
+  const openerActive = submittedKind === null;
   const surface = useFormSurface({
+    draft,
     values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, site: scopeSite, room: scopeRoom, reason },
     defaults: {
       targetKind: submittedKind ?? 'capability',
-      capability: JSON.stringify(initialCapabilities),
-      system: submittedKind === null ? initialSystem?.id ?? defaultManagedSystemId : '',
-      origin: undefined,
+      capability: JSON.stringify(openerActive ? initialCapabilities : []),
+      system: openerActive ? openerSystem : '',
+      origin: openerActive ? linkedGroup?.origin.id : undefined,
       site: '',
       room: '',
       reason: '',
@@ -281,19 +295,22 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       setTargetKind('capability');
       setSubmittedKind(null);
       setCapabilities(null);
+      setOrigin(linkedGroup?.origin ?? null);
       setManagedSystemId(null);
       setRequestReturnTo(returnTo);
     },
     disabledReason: overLimit ? { describedBy: limitMessageId } : Object.values(validation).find(Boolean),
     validate: () => validation,
-    onSubmit: async () => {
+    onSubmitAttempt: () => {
       setBatchError(null);
       setSubmitError(null);
+    },
+    onSubmit: async () => {
       const items = isScope ? [] : capabilities.map(capability => ({
         requested_capability: capability,
         ...(takesManagedSystem(capability) && sentManagedSystemId !== undefined ? { requested_managed_system_id: sentManagedSystemId } : {}),
       }));
-      // The mutation reports server errors next to the request fields or through the host.
+      // The mutation reports server errors next to the request fields or actions.
       await mutation.mutateAsync(items).catch(() => {});
     },
   });
@@ -317,6 +334,18 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     onCapabilityChange(next);
   };
 
+  function pickGroup(group: PermissionGroupItem, next: string[]) {
+    setTargetKind('capability');
+    onCapabilityChange(next);
+    setOrigin({ id: group.id, capabilities: group.capabilities });
+  }
+
+  function applyLinkedGroup(group: PermissionGroupItem, selected: string[]) {
+    const openingGroup = { id: group.id, capabilities: group.capabilities };
+    setLinkedGroup({ origin: openingGroup, selected });
+    setOrigin(openingGroup);
+  }
+
   const header = (
     <>
       <h2 id="permission-request-new-title" className="text-base font-semibold text-text-primary">
@@ -324,7 +353,15 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       </h2>
       <PermissionGroupCatalog selected={origin?.id ?? null} selectionVersion={selectionVersion} requestable={requestable}
         {...(sentManagedSystemId ? { managedSystemId: sentManagedSystemId } : {})} {...(permissionGroup ? { linkId: permissionGroup } : {})} {...(groupLink ? { groupLink } : {})}
-        disabled={mutation.isPending} onPick={(group, next) => { setTargetKind('capability'); onCapabilityChange(next); setOrigin({ id: group.id, capabilities: group.capabilities }); }} />
+        disabled={mutation.isPending} onPick={pickGroup}
+        onLinkedPick={applyLinkedGroup}
+        onRefreshPick={(group, next) => {
+          if (group.id === linkedGroup?.origin.id && chosenCapabilities === null && chosenManagedSystemId === null) {
+            applyLinkedGroup(group, next);
+          } else {
+            pickGroup(group, next);
+          }
+        }} />
       <div className="flex flex-col gap-2">
         <Label htmlFor="permission-request-target-kind">{COPY.targetKind}</Label>
         <Select
@@ -572,6 +609,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     <section aria-labelledby="permission-request-new-title">
       <form {...surface.formProps}>
         <FormLayout header={header} actions={actions} summary={summary}>
+          {surface.draftNotice}
           {isScope ? <>{scopeFields}{reasonField}</> : capabilityField}
         </FormLayout>
       </form>

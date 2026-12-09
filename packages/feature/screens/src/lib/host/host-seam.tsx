@@ -5,8 +5,11 @@ import {
   type ReactElement,
   type ReactNode,
   type RefObject,
+  type Dispatch,
+  type SetStateAction,
   createContext,
   useContext,
+  useState,
 } from 'react';
 import type { PermissionBlockedPanelProps } from '@ap/ui';
 
@@ -127,6 +130,7 @@ export type HostSeam = HostPermissionLinks & {
    */
   usePrimaryActionTarget?: () => HTMLElement | null;
   /** Registers a screen's unsaved value with the host navigation guard; no credential is passed. */
+  useFormSurfaceDraft?: (key: string, initial: string, options: { ready: boolean }) => FormSurfaceTextDraft;
   useUnsavedGuard?: (dirty: boolean, options?: { message?: string; onDiscard?: () => void }) => void;
   /** An absolute URL for the feature path `to` (copy-link actions), or `null` when this host has no address to give. */
   absoluteHref?: (to: string) => string | null;
@@ -154,6 +158,19 @@ const useNoPermissionRequestReturn = () => null;
 export function useHostPermissionRequestReturn(): PermissionRequestReturn | null {
   const { usePermissionRequestReturn = useNoPermissionRequestReturn } = useHostSeam();
   return usePermissionRequestReturn();
+}
+
+type FormSurfaceTextDraft = [string, Dispatch<SetStateAction<string>>, { restored: boolean; discard: () => void }];
+
+function useLocalFormSurfaceDraft(_key: string, initial: string): FormSurfaceTextDraft {
+  const [value, setValue] = useState(initial);
+  return [value, setValue, { restored: false, discard: () => setValue(initial) }];
+}
+
+export function useHostFormSurfaceDraft(key: string, { ready }: { ready: boolean }) {
+  const { useFormSurfaceDraft } = useHostSeam();
+  const useDraft = useFormSurfaceDraft ?? useLocalFormSurfaceDraft;
+  return useDraft(key, '', { ready });
 }
 
 const HostSeamContext = createContext<HostSeam | null>(null);

@@ -423,8 +423,9 @@ describe('새 권한 요청', () => {
 
     await waitFor(() => expect(posts()).toHaveLength(1));
     if (toast !== null) {
-      await waitFor(() => expect(seam.notifyError).toHaveBeenCalledWith(toast));
       expect(await screen.findByText(toast, { selector: '[role=alert]' })).toBeVisible();
+      expect(screen.getAllByText(toast, { selector: '[role=alert]' })).toHaveLength(1);
+      expect(seam.notifyError).not.toHaveBeenCalled();
     } else {
       expect(await screen.findByText(field as string)).toBeInTheDocument();
       expect(seam.notifyError).not.toHaveBeenCalled();

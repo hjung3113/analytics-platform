@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useId, useMemo, useRef, useState,
+  createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState,
   type ComponentProps, type ComponentType, type FormEvent, type KeyboardEvent, type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
@@ -19,13 +19,42 @@ export interface FormSurfaceGuardProps {
   attachRelease: (release: (() => void) | null) => void;
 }
 
-const SurfaceHost = createContext<{ lang: 'ko' | 'en'; Guard: ComponentType<FormSurfaceGuardProps> } | null>(null);
+const SurfaceHost = createContext<{ lang: 'ko' | 'en'; Guard?: ComponentType<FormSurfaceGuardProps> | undefined } | null>(null);
 
 export function FormSurfaceHost({
   lang, Guard, children,
-}: { lang: 'ko' | 'en'; Guard: ComponentType<FormSurfaceGuardProps>; children: ReactNode }) {
-  const value = useMemo(() => ({ lang, Guard }), [lang, Guard]);
+}: { lang: 'ko' | 'en'; Guard?: ComponentType<FormSurfaceGuardProps>; children: ReactNode }) {
+  const parent = useContext(SurfaceHost);
+  const guard = Guard ?? parent?.Guard;
+  const value = useMemo(() => ({ lang, Guard: guard }), [lang, guard]);
   return <SurfaceHost.Provider value={value}>{children}</SurfaceHost.Provider>;
+}
+
+const dirtyStandaloneForms = new Set<symbol>();
+
+function confirmDocumentExit(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+function DocumentExitGuard({ dirty, attachRelease }: FormSurfaceGuardProps) {
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    const entry = Symbol();
+    if (dirtyStandaloneForms.size === 0) window.addEventListener('beforeunload', confirmDocumentExit);
+    dirtyStandaloneForms.add(entry);
+    const release = () => {
+      if (dirtyStandaloneForms.delete(entry) && dirtyStandaloneForms.size === 0) {
+        window.removeEventListener('beforeunload', confirmDocumentExit);
+      }
+    };
+    attachRelease(release);
+    return () => {
+      release();
+      attachRelease(null);
+    };
+  }, [dirty, attachRelease]);
+  return null;
 }
 
 type SubmitBlock = string | { describedBy: string };
@@ -34,6 +63,8 @@ type DirtySource<T> = { dirty: boolean; defaults?: never } | { defaults: T; dirt
 
 export type FormSurfaceOptions<T> = DirtySource<T> & {
   values: T;
+  /** Clear the previous write outcome before validating an accepted submit attempt. */
+  onSubmitAttempt?: () => void;
   validate?: (values: T) => ValidationErrors<T>;
   /** Return the write's promise. Handle write failures beside the input before it settles. */
   onSubmit: (values: T) => void | Promise<void>;
@@ -72,12 +103,12 @@ function sameFields<T>(values: T, defaults: T): boolean {
 
 /** Shared write behavior. The surface owner retains its layout and data mutation. */
 export function useFormSurface<T>({
-  values, defaults, dirty: declaredDirty, validate, onSubmit, onClose, onRouteDiscard = onClose, modal = false,
+  values, defaults, dirty: declaredDirty, validate, onSubmitAttempt, onSubmit, onClose, onRouteDiscard = onClose, modal = false,
   active = true, disabledReason, draft,
 }: FormSurfaceOptions<T>) {
   const host = useContext(SurfaceHost);
   const lang = host?.lang ?? 'ko';
-  const Guard = host?.Guard;
+  const Guard = host?.Guard ?? DocumentExitGuard;
   const paused = useSurfacePaused();
   const enabled = active && !paused;
   const dirty = active && (declaredDirty ?? !sameFields(values, defaults));
@@ -166,16 +197,18 @@ export function useFormSurface<T>({
       onSubmit: (event: FormEvent<HTMLFormElement>) => {
         if (event.target !== event.currentTarget || event.defaultPrevented) return;
         event.preventDefault();
-        if (enabled && !inFlight.current) handleSubmit(values)(event);
+        if (!enabled || inFlight.current) return;
+        onSubmitAttempt?.();
+        handleSubmit(values)(event);
       },
     },
     submitProps: { pending, disabledReason },
     confirmation: (
       <>
-        {Guard && <Guard dirty={dirty} attachRelease={attachRelease}
+        <Guard dirty={dirty} attachRelease={attachRelease}
           onRequest={() => setExit(null)}
           onDiscard={() => { draft?.discard(); onRouteDiscard?.(); }}
-        />}
+        />
         <DirtyConfirmation open={enabled && dirty && exit !== null}
           title={copy.title[lang]} message={copy.consequence[lang]}
           confirmLabel={copy.discard[lang]} cancelLabel={copy.keep[lang]}
@@ -225,7 +258,10 @@ export function FormSurfaceSubmit({
   return (
     <span className="inline-flex min-w-0 flex-col items-start gap-1">
       {button}
-      {visibleReason && <span id={reasonId} className="text-xs text-text-muted">{visibleReason}</span>}
+      <span role="status" id={pending ? reasonId : undefined} className="text-xs text-text-muted empty:absolute">
+        {pending ? visibleReason : null}
+      </span>
+      {!pending && visibleReason && <span id={reasonId} className="text-xs text-text-muted">{visibleReason}</span>}
     </span>
   );
 }

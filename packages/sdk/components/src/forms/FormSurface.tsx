@@ -11,7 +11,7 @@ function KernelGuard({ dirty, onRequest, onDiscard, attachRelease }: FormSurface
   return null;
 }
 
-/** The platform's FormSurface host, including the Kernel navigation guard. */
+/** Opt in to Kernel navigation guarding where the host renders a leave-request presenter. */
 export function KernelFormSurfaceHost({ children }: { children: ReactNode }) {
   const lang = useI18n().lang;
   return <FormSurfaceHost lang={lang} Guard={KernelGuard}>{children}</FormSurfaceHost>;
@@ -21,8 +21,12 @@ export function KernelFormSurfaceHost({ children }: { children: ReactNode }) {
 export function useFormSurfaceDraft<T>(
   draftKey: string,
   defaults: T,
-  options?: { ready?: boolean; isEqual?: (value: T, defaults: T) => boolean },
+  options?: Parameters<typeof useSessionDraft<T>>[2],
 ) {
   const { scope } = usePlatform();
-  return useSessionDraft(JSON.stringify([scope.scopeId, draftKey]), defaults, options);
+  const scopeReady = scope.status === 'valid' || scope.status === 'none';
+  return useSessionDraft(JSON.stringify([scope.scopeId, draftKey]), defaults, {
+    ...options,
+    ready: scopeReady && (options?.ready ?? true),
+  });
 }

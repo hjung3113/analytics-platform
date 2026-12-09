@@ -876,3 +876,20 @@ describe('StatusChangeControl rejection feedback (C11)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
+
+it('clears the server target rejection and focuses the missing reason on an invalid retry', async () => {
+  const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+    .mockResolvedValue({ fieldErrors: {}, targetError: 'Choose a different status' });
+  const { user } = renderControl({ onSubmit });
+  await openTarget(user, 'Accept');
+  const reason = reasonField();
+  await user.type(reason, 'Original reason');
+  await user.click(screen.getByRole('button', { name: 'Accept' }));
+  expect(await screen.findByText('Choose a different status')).toBeVisible();
+  await user.clear(reason);
+  await user.click(screen.getByRole('button', { name: 'Accept' }));
+  expect(screen.queryByText('Choose a different status')).toBeNull();
+  expect(reason).toHaveAccessibleDescription('결정 사유를 입력해 주세요.');
+  expect(reason).toHaveFocus();
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+});

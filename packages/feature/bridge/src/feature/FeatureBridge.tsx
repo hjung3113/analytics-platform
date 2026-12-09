@@ -1,7 +1,7 @@
 import { useMemo, type ComponentType, type ReactNode } from 'react';
 import { ServerOff } from 'lucide-react';
 import { UNDO_WINDOW_MS, useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
-import { StateMessage, useAccessRequestState } from '@ap/components';
+import { StateMessage, useAccessRequestState, useFormSurfaceDraft } from '@ap/components';
 import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostNotice, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
 import type { TargetOf } from './links';
 import { usePrimaryActionTarget } from './primary-action-target';
@@ -19,6 +19,8 @@ export { UnlinkedLink };
  * requested. With one, the subtree renders only for the current (adapter, revision, user) generation and until a feature 401 retires it: a change
  * unmounts the old subtree in that commit, clears the cache before the new one mounts, and remounts it (ADR-0071 decision 5).
  */
+const useCreateTextDraft: NonNullable<HostSeam['useFormSurfaceDraft']> = (key, initial, { ready }) =>
+  useFormSurfaceDraft(key, initial, { ready, editBeforeReady: true, retainOnSessionLoss: true });
 const noLink = () => false;
 const noNavigate: HostNavigate = () => undefined;
 const useNoNavigate = () => noNavigate;
@@ -135,6 +137,7 @@ export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink,
     useHere,
     // The head element `FeatureScreenPage` offers for a screen's one primary action (null outside it); a module-level hook, so the seam stays stable.
     usePrimaryActionTarget,
+    useFormSurfaceDraft: useCreateTextDraft,
     useUnsavedGuard,
   }), [canLink, targetOf, hrefLinkTo, hrefAbsoluteUrl, registry, Link, lang, time, toast, dismissToast, useNavigate, useSearch, useTitle, useHere]);
 

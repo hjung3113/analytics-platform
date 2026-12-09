@@ -1,12 +1,11 @@
 import { useId, useRef, useState, type RefObject } from 'react';
 import type { Result, SavedViewContext, SavedViewKind } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, Checkbox, FormSurfaceSubmit, useFormSurface, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
+import { Button, Checkbox, FormSurfaceHost, FormSurfaceSubmit, useFormSurface, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { failureText, panelBadgeText, summarizeContext } from './text';
 import { VisibilityOptionsPicker, type VisibilityOption } from './VisibilityOptionsPicker';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
-import { KernelFormSurfaceHost } from '../forms/FormSurface';
 
 /** What this dialog saves: views only. Custom groups (`custom-group`) are saved from the target dialog (ADR-0164). */
 type ViewUnit = Exclude<SavedViewKind, 'custom-group'>;
@@ -39,7 +38,7 @@ export type SaveViewDialogProps = {
 export function SaveViewDialog(props: SaveViewDialogProps) {
   const { lang } = useI18n();
   const opener = useRef<HTMLElement | null>(null);
-  return props.open ? <KernelFormSurfaceHost><DialogBody {...props} lang={lang} opener={opener} /></KernelFormSurfaceHost> : null;
+  return props.open ? <FormSurfaceHost lang={lang}><DialogBody {...props} lang={lang} opener={opener} /></FormSurfaceHost> : null;
 }
 
 function DialogBody({ units, updatable, initialMode, initialName = '', showMyMenus, context, hasDraft, panels, visibilityOptions = [], onSubmit, onOpenChange, returnFocusRef, saveBlock, lang, opener }: SaveViewDialogProps & { lang: 'ko' | 'en'; opener: RefObject<HTMLElement | null> }) {
@@ -79,8 +78,8 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
     defaults,
     disabledReason,
     validate: () => nameMissing ? { name: m('svNameRequired') } : {},
+    onSubmitAttempt: () => setFailure(null),
     onSubmit: async () => {
-      setFailure(null);
       try {
         const result = await onSubmit({ mode, unit, name: updating ? updatable?.name ?? name : name.trim(), visibility, ...(offerMyMenu && myMenu ? { myMenu: true } : {}) });
         if (result.ok) {
@@ -116,7 +115,7 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
           {updatable && (
             <fieldset className="space-y-1">
               <legend className="text-xs text-text-secondary">{m('svMode')}</legend>
-              <RadioGroup value={mode} onValueChange={value => setMode(value as 'new' | 'update')}>
+              <RadioGroup disabled={surface.pending} value={mode} onValueChange={value => setMode(value as 'new' | 'update')}>
                 <div className="flex items-center gap-2"><RadioGroupItem id="save-mode-update" value="update" /><Label htmlFor="save-mode-update">{m('svModeUpdate')}: {updatable.name}</Label></div>
                 <div className="flex items-center gap-2"><RadioGroupItem id="save-mode-new" value="new" /><Label htmlFor="save-mode-new">{m('svModeNew')}</Label></div>
               </RadioGroup>
@@ -125,7 +124,7 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
           {!updating && units.length > 1 && (
             <fieldset className="space-y-1">
               <legend className="text-xs text-text-secondary">{m('svUnit')}</legend>
-              <RadioGroup value={unit} onValueChange={value => setUnit(value as ViewUnit)}>
+              <RadioGroup disabled={surface.pending} value={unit} onValueChange={value => setUnit(value as ViewUnit)}>
                 {units.map(u => <div key={u} className="flex items-center gap-2"><RadioGroupItem id={`save-unit-${u}`} value={u} /><Label htmlFor={`save-unit-${u}`}>{m(u === 'menu-view' ? 'svUnitMenuView' : 'svUnitConditionSet')}</Label></div>)}
               </RadioGroup>
             </fieldset>
@@ -133,18 +132,18 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
           {!updating && (
             <div className="space-y-1">
               <Label htmlFor="save-view-name">{m('svName')}</Label>
-              <Input id="save-view-name" value={name} aria-invalid={surface.errors.name ? true : undefined} aria-describedby={surface.errors.name ? 'save-view-name-error' : undefined} onChange={event => { setName(event.target.value); surface.clearError('name'); }} />
+              <Input id="save-view-name" value={name} readOnly={surface.pending} aria-invalid={surface.errors.name ? true : undefined} aria-describedby={surface.errors.name ? 'save-view-name-error' : undefined} onChange={event => { setName(event.target.value); surface.clearError('name'); }} />
               {surface.errors.name && <p id="save-view-name-error" role="alert" className="text-xs text-text-danger-label">{surface.errors.name}</p>}
             </div>
           )}
           {offerMyMenu && (
             <div className="space-y-0.5">
-              <div className="flex items-center gap-2"><Checkbox id={myMenuId} aria-describedby={`${myMenuId}-hint`} checked={myMenu} onCheckedChange={value => setMyMenu(value === true)} /><Label htmlFor={myMenuId}>{m('svAddToMyMenus')}</Label></div>
+              <div className="flex items-center gap-2"><Checkbox disabled={surface.pending} id={myMenuId} aria-describedby={`${myMenuId}-hint`} checked={myMenu} onCheckedChange={value => setMyMenu(value === true)} /><Label htmlFor={myMenuId}>{m('svAddToMyMenus')}</Label></div>
               <p id={`${myMenuId}-hint`} className="break-keep pl-6 text-caption text-text-muted">{m('svMyMenusHint')}</p>
             </div>
           )}
           {!updating && visibilityOptions.length > 0 && (
-            <VisibilityOptionsPicker label={`${m('svVisibility')} · ${m('svVisibilityHint')}`} value={visibility} onChange={setVisibility} options={visibilityOptions} />
+            <VisibilityOptionsPicker label={`${m('svVisibility')} · ${m('svVisibilityHint')}`} value={visibility} onChange={setVisibility} options={visibilityOptions} disabled={surface.pending} />
           )}
           <section aria-label={m('svIncludes')} className="space-y-1 text-xs">
             <h3 className="text-text-secondary">{m('svIncludes')}</h3>

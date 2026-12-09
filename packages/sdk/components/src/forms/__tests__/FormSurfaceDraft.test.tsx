@@ -55,3 +55,32 @@ it('shows a carried draft only after access is ready and lets the person discard
   expect(screen.getByRole('textbox', { name: 'Body' })).toHaveValue('');
   expect(screen.queryByRole('status')).toBeNull();
 });
+
+it('keeps fresh server defaults when an edit opens at a different record version', () => {
+  function VersionedEdit({ version, initial }: { version: number; initial: string }) {
+    const [value, setValue, draft] = useFormSurfaceDraft(JSON.stringify(['note', 'record-1', version]), initial);
+    const surface = useFormSurface({ values: value, defaults: initial, draft, onSubmit: () => {} });
+    return <form {...surface.formProps}>
+      {surface.draftNotice}
+      <textarea aria-label="Versioned body" value={value} onChange={event => setValue(event.target.value)} />
+    </form>;
+  }
+  const adapter = testAdapter();
+  const registry = createRegistry({
+    spaces: [testSpace()],
+    groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+    menus: [testMenu()],
+  });
+  const tree = (version: number, initial: string) => (
+    <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <VersionedEdit version={version} initial={initial} />
+    </PlatformProvider></I18nProvider></StrictMode>
+  );
+  const view = render(tree(3, 'Earlier body'));
+  const field = screen.getByRole('textbox', { name: 'Versioned body' });
+  fireEvent.change(field, { target: { value: 'Draft against version 3' } });
+  expect(field).toHaveValue('Draft against version 3');
+  view.rerender(tree(4, 'Current server body'));
+  expect(field).toHaveValue('Current server body');
+  expect(screen.queryByRole('status')).toBeNull();
+});

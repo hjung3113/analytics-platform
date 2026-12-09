@@ -10,9 +10,13 @@ import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { GroupEditorDialog, SharePermissionGroupDialog } from '../../admin/permissions/permission-group-parts';
 
-export function PermissionGroupCatalog({ selected, requestable, managedSystemId, linkId, groupLink, onPick, disabled, selectionVersion = 0 }: {
+export function PermissionGroupCatalog({ selected, requestable, managedSystemId, linkId, groupLink, onPick, onLinkedPick = onPick, onRefreshPick = onPick, disabled, selectionVersion = 0 }: {
   selected: string | null; requestable: readonly string[]; managedSystemId?: string; linkId?: string;
-  groupLink?: (id: string) => string; onPick: (group: PermissionGroupItem, capabilities: string[]) => void; disabled: boolean; selectionVersion?: number;
+  groupLink?: (id: string) => string;
+  onPick: (group: PermissionGroupItem, capabilities: string[]) => void;
+  onLinkedPick?: (group: PermissionGroupItem, capabilities: string[]) => void;
+  onRefreshPick?: (group: PermissionGroupItem, capabilities: string[]) => void;
+  disabled: boolean; selectionVersion?: number;
 }) {
   const list = usePermissionGroups();
   const [dialog, setDialog] = useState<{ kind: 'create' } | { kind: 'edit' | 'share'; group: PermissionGroupItem } | null>(null);
@@ -23,27 +27,32 @@ export function PermissionGroupCatalog({ selected, requestable, managedSystemId,
   const scopeKey = `${managedSystemId ?? ''}:${requestable.join(',')}`;
   const [appliedScope, setAppliedScope] = useState(scopeKey);
   const linked = useQuery({ queryKey: ['permission-groups', 'link', linkId], queryFn: ({ signal }) => fetchPermissionGroup(linkId ?? '', signal), enabled: isApiPathId(linkId), retry: false });
-  const pick = useMutation({ mutationFn: async ({ group, version }: { group: PermissionGroupItem; version: number }) => {
+  const pick = useMutation({ mutationFn: async ({ group, version, source }: { group: PermissionGroupItem; version: number; source: 'link' | 'refresh' | 'manual' }) => {
     const allowed = new Set(requestable);
     const checks = await Promise.all(group.capabilities.filter(capability => allowed.has(capability)).map(async capability => {
       const check = await fetchPermissionCheckViaClient(capability, managedSystemId ? { managedSystemId } : {});
       return check.decision.allow ? capability : null;
     }));
-    return { group, version, ...pickGroupCapabilities(group.capabilities, allowed, new Set(checks.filter((item): item is string => item !== null))) };
-  }, onSuccess: result => { if (generation.current !== result.version) return; setMissing(result.missing); onPick(result.group, result.selected); } });
+    return { group, version, source, ...pickGroupCapabilities(group.capabilities, allowed, new Set(checks.filter((item): item is string => item !== null))) };
+  }, onSuccess: result => {
+    if (generation.current !== result.version) return;
+    setMissing(result.missing);
+    const apply = { link: onLinkedPick, refresh: onRefreshPick, manual: onPick }[result.source];
+    apply(result.group, result.selected);
+  } });
   const { mutate } = pick;
   useEffect(() => {
     if (scopeKey === appliedScope) return;
     setAppliedScope(scopeKey);
     generation.current += 1;
     const group = list.data?.find(item => item.id === selected) ?? (linked.data?.id === selected ? linked.data : undefined);
-    if (group) mutate({ group, version: generation.current });
+    if (group) mutate({ group, version: generation.current, source: 'refresh' });
   }, [scopeKey, appliedScope, list.data, selected, linked.data, mutate]);
   useEffect(() => {
     if (linked.data && !disabled && appliedLink !== linked.data.id) {
       setAppliedLink(linked.data.id);
       generation.current += 1;
-      mutate({ group: linked.data, version: generation.current });
+      mutate({ group: linked.data, version: generation.current, source: 'link' });
     }
   }, [linked.data, appliedLink, disabled, mutate]);
   const items = list.data ?? [];
@@ -52,7 +61,7 @@ export function PermissionGroupCatalog({ selected, requestable, managedSystemId,
     {list.isPending ? <p role="status">{COPY.loading}</p> : null}
     {list.isError ? <p role="status">{COPY.error}<Button type="button" variant="ghost" onClick={() => void list.refetch()}>{COPY.retry}</Button></p> : null}
     {linkId && (!isApiPathId(linkId) || linked.isError) ? <p role="status">{COPY.unavailable}</p> : null}
-    <RadioGroup aria-label={COPY.catalogLabel} value={selected ?? ''} disabled={disabled || pick.isPending} onValueChange={id => { const group = items.find(item => item.id === id); if (group) { generation.current += 1; mutate({ group, version: generation.current }); } }}>
+    <RadioGroup aria-label={COPY.catalogLabel} value={selected ?? ''} disabled={disabled || pick.isPending} onValueChange={id => { const group = items.find(item => item.id === id); if (group) { generation.current += 1; mutate({ group, version: generation.current, source: 'manual' }); } }}>
       {!list.isError ? items.map(group => <div key={group.id} className="flex items-center gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`pg-catalog-${group.id}`} value={group.id} /><Label htmlFor={`pg-catalog-${group.id}`}>{group.name} · {COPY.count(group.capabilities.length)} · {COPY.kind[group.kind]}</Label>
         {group.can_edit && group.kind === 'personal' ? <><Button type="button" variant="ghost" size="sm" aria-label={`«${group.name}» ${COPY.edit}`} onClick={() => setDialog({ kind: 'edit', group })}>{COPY.edit}</Button><Button type="button" variant="ghost" size="sm" aria-label={`«${group.name}» ${COPY.share}`} onClick={() => setDialog({ kind: 'share', group })}>{COPY.share}</Button></> : null}
       </div>) : null}

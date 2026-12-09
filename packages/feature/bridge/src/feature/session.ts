@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { usePlatform } from '@ap/kernel';
+import { usePlatform, useSessionDraftCheckpoint } from '@ap/kernel';
 import type { PlatformAdapter } from '@ap/contracts';
 import { beginSessionDraftOwner, configureApiClient, createFeatureQueryClient, snapshotSessionDrafts } from '@ap/feature-screens/global-screens/core';
 import { featureApi } from '../feature-api';
@@ -27,6 +27,7 @@ export function retireFeatureSession(adapter: PlatformAdapter): void {
   const ready = lastReady;
   if (ready === null || ready.adapter !== adapter || retiredEpoch === ready.epoch) return;
   // Save the mounted forms' permitted fields before their draft readers unregister (#1887).
+  if (active?.epoch === ready.epoch) active.checkpointDrafts();
   snapshotSessionDrafts(ready.userId);
   retiredEpoch = ready.epoch;
   for (const listener of [...retiredListeners]) listener();
@@ -34,7 +35,7 @@ export function retireFeatureSession(adapter: PlatformAdapter): void {
 }
 
 /** The unauthorized handler of the generation configured last (`null` until a feature session mounted). Written only inside the layout effect. */
-type Active = { epoch: number; fire: () => void };
+type Active = { epoch: number; fire: () => void; checkpointDrafts: () => void };
 let active: Active | null = null;
 
 /** The host session a read started under: `[adapter, revision, userId]`, the same tuple `useFeatureSession` and the app's space-systems store key on. */
@@ -80,6 +81,7 @@ export type FeatureSession = { status: 'no-api' } | { status: 'pending' } | { st
  */
 export function useFeatureSession(): FeatureSession {
   const { adapter, revision, user } = usePlatform();
+  const checkpointDrafts = useSessionDraftCheckpoint();
   const api = featureApi();
   const userId = user?.id ?? null;
   const [ready, setReady] = useState<Ready | null>(null);
@@ -102,10 +104,10 @@ export function useFeatureSession(): FeatureSession {
       if (!assemblyRetires) retireFeatureSession(adapter);
       api.onSessionLost();
     };
-    active = { epoch, fire };
+    active = { epoch, fire, checkpointDrafts };
     configureApiClient({ basePath: api.basePath, onUnauthorized: fire });
     setReady(lastReady);
-  }, [api, adapter, revision, userId]);
+  }, [api, adapter, revision, userId, checkpointDrafts]);
 
   if (api === null) return { status: 'no-api' };
   if (ready === null || !sameGeneration(ready, { adapter, revision, userId })) return { status: 'pending' };
