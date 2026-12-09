@@ -466,13 +466,23 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/mars/productivity-overview?v=1&scopeId=MEM&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00');
     const summary = page.getByRole('main').getByRole('region', { name: 'Metric summary', exact: true });
-    await expect(summary.getByText('Job throughput', { exact: true })).toBeVisible();
-    const values = summary.locator('.t-stat, .t-stat-2');
-    await expect(values.first()).toBeVisible();
-    // A text that overflows its box is cut with an ellipsis: «39.5» read as «3…», the change «P50 0.5min» as «P…».
-    // A narrow tile moves the change pill to its own line instead, so neither is ever cut.
-    const cut = await summary.locator('.t-stat, .t-stat-2, .t-delta span.truncate').evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent));
-    expect(cut).toEqual([]);
+    // The loaded cycle-time card: both numbers and its change pill (a placeholder shows only «—»).
+    const card = summary.getByRole('button').filter({ hasText: 'Cycle time P50 / P95' });
+    await expect(card.locator('.t-stat-2')).toBeVisible();
+    await expect(card.locator('.t-delta').first()).toBeVisible();
+    const geometry = await card.evaluate(node => {
+      const box = (el: Element) => el.getBoundingClientRect();
+      const tile = box(node);
+      const pill = node.querySelector('.t-delta') as Element;
+      const numbers = [node.querySelector('.t-stat'), node.querySelector('.t-stat-2')].map(el => el as Element);
+      const inside = (el: Element) => box(el).left >= tile.left - 0.5 && box(el).right <= tile.right + 0.5 && box(el).bottom <= tile.bottom + 0.5;
+      const cut = [...node.querySelectorAll('.t-stat, .t-stat-2, .t-delta span.truncate')].filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent);
+      return { cut, allInside: [pill, ...numbers].every(inside), pillBelowNumbers: box(pill).top >= Math.max(...numbers.map(el => box(el).bottom)) - 1 };
+    });
+    // A text overflowing its box is cut with an ellipsis («39.5» → «3…», the change → «▲ P…»); a narrow tile wraps the pill under the numbers instead.
+    expect(geometry.cut).toEqual([]);
+    expect(geometry.allInside).toBe(true);
+    expect(geometry.pillBelowNumbers).toBe(true);
     await evidence(page, testInfo, 'kpi-values-whole');
   });
 

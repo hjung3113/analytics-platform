@@ -84,15 +84,27 @@ it.each([
   expect(screen.getByText('이전 8초 · 전기 대비')).toBeVisible();
 });
 
-it('compact tile: the value and the paired secondary never shrink, so a narrow tile moves the change pill to its own line, never «39.5» to «3…» or the pill to «▲ P…» (rq18 Q73)', () => {
+it('compact tile: value, secondary and unit stay one unit and the change pill wraps under it, never «39.5» → «3…» or the pill → «▲ P…» (rq18 Q73)', () => {
   render(<I18nProvider><StatCard label="사이클타임 P50 / P95" value="39.5" secondary="67.2" unit="분" comparison={comparison} /></I18nProvider>);
-  for (const number of ['39.5', '67.2']) {
-    expect(screen.getByText(number)).toHaveClass('shrink-0');
-    expect(screen.getByText(number)).not.toHaveClass('truncate');
-  }
-  // The pill wraps under the numbers (the tile grows, its neighbours stretch) instead of being cut.
-  expect(screen.getByText('39.5').parentElement).toHaveClass('flex-wrap');
+  const numbers = screen.getByText('39.5').parentElement as HTMLElement;
+  // One nowrap unit: the three parts can never land on separate lines or leave the unit behind.
+  expect(numbers).toHaveClass('inline-flex', 'max-w-full', 'min-w-0');
+  expect(numbers).toContainElement(screen.getByText('67.2'));
+  expect(numbers).toContainElement(screen.getByText('분'));
+  // The pill is the unit's sibling in a wrapping row, so it takes its own line before anything is cut.
+  const row = numbers.parentElement as HTMLElement;
+  expect(row).toHaveClass('flex-wrap');
+  expect(row).toContainElement(screen.getByText('4초').closest('.t-delta') as HTMLElement);
+  expect(numbers).not.toContainElement(screen.getByText('4초'));
+  // The tile grows with the wrapped pill and its grid-row neighbours stretch.
   expect(screen.getByText('사이클타임 P50 / P95').closest('div')).toHaveClass('min-h-26');
+});
+
+it('compact tile: a value wider than a whole line is cut inside its unit, not painted outside the tile', () => {
+  render(<I18nProvider><StatCard label="누적" value="1,234,567,890,123,456" comparison={comparison} /></I18nProvider>);
+  const value = screen.getByText('1,234,567,890,123,456');
+  expect(value).toHaveClass('min-w-0', 'truncate');
+  expect(value.parentElement).toHaveClass('max-w-full', 'min-w-0');
 });
 
 it('includes the boundary in the neutral no-change band', () => {
@@ -208,10 +220,10 @@ it('draws a decorative trend with gaps and marks the last observed point', () =>
 it('keeps the value in row 2 when a trend-only card gains observations', () => {
   const { container, rerender } = render(<StatCard label="사이클타임" value="12" caption="기준" trend={[null, null]} />);
   expect(container.querySelector('svg')).toBeNull();
-  const valueRow = screen.getByText('12').parentElement;
+  const valueRow = screen.getByText('12').closest('.row-start-2');
   expect(valueRow).toHaveClass('col-span-full', 'row-start-2');
   rerender(<StatCard label="사이클타임" value="12" caption="기준" trend={[1, 2]} />);
-  expect(screen.getByText('12').parentElement).toBe(valueRow);
+  expect(screen.getByText('12').closest('.row-start-2')).toBe(valueRow);
   expect(valueRow).toHaveClass('row-start-2');
   expect(screen.getByText('기준')).toHaveClass('row-start-3');
   expect(container.querySelector('svg')).toHaveClass('col-start-2', 'row-start-3', 'row-span-2');

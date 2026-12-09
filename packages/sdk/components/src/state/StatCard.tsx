@@ -160,11 +160,18 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
   const paneBorderOnly = embedded || (inPanel && workspace !== null);
   const compactStat = comparison !== undefined || trend !== undefined || !Icon;
   const Tag = onClick ? 'button' : 'div';
-  const numbers = <>
-    <span className={compactStat ? 't-stat shrink-0' : 't-stat'}>{value}</span>
-    {secondary && <span className={compactStat ? 't-stat-2 shrink-0 text-text-secondary' : 't-stat-2 text-text-secondary'}>{secondary}</span>}
-    {unit && <span className={compactStat ? 'text-xs font-medium text-text-secondary' : 'text-sm font-medium text-text-muted'}>{unit}</span>}
-  </>;
+  // The numbers stay together as one unit; the compact row wraps the comparison pill under it, and only a unit wider than a whole line shrinks (its value is cut last).
+  const numbers = compactStat
+    ? <span className="inline-flex max-w-full min-w-0 items-baseline gap-x-1.5">
+      <span className="t-stat min-w-0 truncate">{value}</span>
+      {secondary && <span className="t-stat-2 min-w-0 truncate text-text-secondary">{secondary}</span>}
+      {unit && <span className="shrink-0 text-xs font-medium text-text-secondary">{unit}</span>}
+    </span>
+    : <>
+      <span className="t-stat">{value}</span>
+      {secondary && <span className="t-stat-2 text-text-secondary">{secondary}</span>}
+      {unit && <span className="text-sm font-medium text-text-muted">{unit}</span>}
+    </>;
   const deltaLabel = delta && <span className={cn('t-delta inline-flex items-center', delta.good ? 'text-text-success-label' : 'text-text-danger-label')}>
     {delta.direction === 'up' ? <ArrowUpRight className={cn('size-3.5', delta.good ? 'text-text-success' : 'text-text-danger')} aria-hidden /> : <ArrowDownRight className={cn('size-3.5', delta.good ? 'text-text-success' : 'text-text-danger')} aria-hidden />}{delta.value}
   </span>;
