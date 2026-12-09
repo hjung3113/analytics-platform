@@ -9,6 +9,7 @@ import { AttachmentImage, readerBaseSchemas, readerBlockSchemas } from './conten
 import { hasFullEditorChrome, rendersStructuralBlocks } from './allowlist-local';
 import { withOutlineAnchors } from './outline';
 import { sanitizeClient, type ClientSanitizeSurface } from './sanitizeClient';
+import { copyTableSelection, useTableCopyButtons } from './reader-table-copy';
 
 // PLAN-22 C10 (closes #42) — only cross-origin http(s) URLs are "external".
 // Relative paths ('/foo'), hash fragments ('#anchor'), same-origin absolute
@@ -120,15 +121,23 @@ export function RichContentRenderer({
     ]);
   }, [doc, mode, surface, attachments, attachmentFallbackLabel, resolveAttachmentUrl, resolveMentionLabel, anchorPrefix]);
 
+  const root = React.useRef<HTMLDivElement>(null);
+  const copyButtons = useTableCopyButtons(root, html);
+
   return (
-    <div
-      className={cn('rich-content max-w-none break-keep wrap-anywhere [&_a]:text-text-link [&_a]:underline-offset-4 [&_a]:hover:underline', size === 'sm' && 'text-sm', className)}
-      data-mode={mode}
-      data-rich-list-content=""
-      data-rich-extended={surface && rendersStructuralBlocks(surface) || undefined}
-      data-rich-typography={surface && hasFullEditorChrome(surface) || undefined}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: BE sanitizer is authoritative per ADR-0011
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        ref={root}
+        onCopy={copyTableSelection}
+        className={cn('rich-content max-w-none break-keep wrap-anywhere [&_a]:text-text-link [&_a]:underline-offset-4 [&_a]:hover:underline', size === 'sm' && 'text-sm', className)}
+        data-mode={mode}
+        data-rich-list-content=""
+        data-rich-extended={surface && rendersStructuralBlocks(surface) || undefined}
+        data-rich-typography={surface && hasFullEditorChrome(surface) || undefined}
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: BE sanitizer is authoritative per ADR-0011
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {copyButtons}
+    </>
   );
 }

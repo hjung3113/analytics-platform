@@ -57,6 +57,7 @@ UI Primitive layer (06 §13) and the design-system CSS. It knows no platform con
 
 - **UI-01** · `packages/sdk/ui/src/styles/compat.css` · On every rich surface, in both the editor and the renderer, a long unbroken token (in paragraphs, links and code blocks) wraps inside the content box; the editor rule stays outside every CSS layer · a token that keeps its min-content width widens a detail drawer, and Tiptap's injected unlayered `.ProseMirror` style beats a layered rule · check: `packages/sdk/ui/src/rich-content/__tests__/long-token-wrap.test.tsx`
 - **UI-02** · `packages/sdk/ui/src/styles/compat.css` · Text a person wrote breaks Korean between words: the rich renderer root carries `break-keep`, the editor's editable root gets `word-break: keep-all` outside every layer (as UI-01's editor rule), and plain user text reads through the one `user-text` utility (line breaks kept, `keep-all`, `overflow-wrap: anywhere`), also through a variant · a menu that hand-combines these drifts (a missing `keep-all` splits Korean words mid-syllable) · check: `packages/sdk/ui/src/rich-content/__tests__/user-text.test.tsx`
+- **UI-03** · `packages/sdk/ui/src/rich-content/plain-text.ts` · plain-text extraction is the same rule as the `plain-text.ts` copy in `@ap/contracts`, run over the shared fixtures (`PLAIN_TEXT_FIXTURES`) · a table rule changed on one side only makes the editor's length count and the server's disagree · check: `apps/platform-web/src/__tests__/assembly/rich-content-plain-text-parity.test.ts`
 
 ## Verification
 

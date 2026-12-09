@@ -344,3 +344,23 @@
   padding-inline-start: calc(var(--spacing) * 9);
   padding-block-end: calc(var(--spacing) * 10);
 }
+
+/* Reader: the «표 복사» control lives in a zero-height row above each table, so it never covers a cell. It shows while the table is
+ * hovered or the control has focus and stays focusable when hidden (opacity, never display). */
+.rich-content [data-rich-table-copy-host] {
+  position: relative;
+  height: 0;
+}
+.rich-content [data-rich-table-copy-bar] {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(var(--spacing) * 1);
+  z-index: 1;
+  opacity: 0;
+}
+.rich-content [data-rich-table-copy-host]:hover [data-rich-table-copy-bar],
+.rich-content [data-rich-table-copy-host]:focus-within [data-rich-table-copy-bar],
+.rich-content [data-rich-table-copy-host]:has(+ [data-rich-table-scroll]:hover) [data-rich-table-copy-bar],
+.rich-content [data-rich-table-copy-bar][data-copied] {
+  opacity: 1;
+}
