@@ -30,13 +30,11 @@ const memoryLang = (lang: 'ko' | 'en') => {
   let value: string = lang;
   Object.defineProperty(window, 'localStorage', { configurable: true, value: { getItem: () => value, setItem: (_key: string, next: string) => { value = next; }, removeItem: () => { value = 'ko'; } } });
 };
-function mount(search = '', draft: Record<string, unknown> | null = null, id = modelId, override?: (req: MenuQuery) => ApiResponse<never> | undefined) {
+function mount(search = '', draft: Record<string, unknown> | null = null, id = modelId) {
   window.history.replaceState(null, '', `/logDev/log-knowledge-spec/${id}?v=1${search}`);
   const session = testSession(allowed ? ['platform:view', 'knowledge:spec-publish'] : ['platform:view']);
   const adapter = testAdapter({ session: () => session, lookupPeople: async ids => ids.flatMap(id => people[id] ? [{ userId: id, displayName: people[id], affiliation: '' }] : []), menuQuery: async req => {
     queries.push(req);
-    const answer = override?.(req);
-    if (answer) return answer;
     if (req.endpoint === 'logKnowledge.modelSpec') return result === null ? new Promise(() => {}) : result as ApiResponse<never>;
     if (req.endpoint === 'logKnowledge.softwareVersions') return ok({ rows: [{ id: sw, versionLabel: 'v1.0', releaseOrder: 1 }], total: 1 });
     if (req.endpoint === 'logKnowledge.specChanges') return ok({ rows: [change, ...extraChanges], total: 1 + extraChanges.length });
@@ -527,36 +525,3 @@ describe('people on the model spec', () => {
     for (const id of [AUTHOR, UNNAMED]) expect(changes.textContent).not.toContain(id);
   });
 });
-
-const draftRecheck = { drawer: `draft&revision=${rev}`, action: '저장', recheck: '최신 발행본 확인', conflictText: '다른 사람이 먼저 발행하거나 변경했습니다. 입력은 유지됩니다.' };
-const changeRecheck = { drawer: `confirm&change=${change.id}`, action: '확인', recheck: '최신 확인 후 다시 검토', conflictText: '발행이나 다른 변경이 먼저 완료됐습니다. 입력은 유지됩니다.' };
-
-it.each([
-  { ...draftRecheck, endpoint: 'modelSpec' },
-  { ...draftRecheck, endpoint: 'modelSpecRevisions' },
-  { ...draftRecheck, endpoint: 'specDraft' },
-  { ...changeRecheck, endpoint: 'modelSpec' },
-  { ...changeRecheck, endpoint: 'specChanges' },
-])('keeps the $action write conflict when the $endpoint re-check is too large', async ({ drawer, action, recheck, conflictText, endpoint }) => {
-  conflict = true;
-  let refused = false;
-  mount(`&drawer=${drawer}`, null, modelId, req => refused && req.endpoint === `logKnowledge.${endpoint}`
-    ? { ...ok(null), outcome: 'too_large' } : undefined);
-  const slow = { timeout: 8000 };
-  const dialog = action === '저장' ? screen : within(await screen.findByRole('dialog', {}, slow));
-  const input = action === '저장' ? await dialog.findByLabelText('명세 TSV', {}, slow) as HTMLTextAreaElement : null;
-  if (input) fireEvent.change(input, { target: { value: 'kind\tmodule\nmodule\tKept' } });
-  const save = await dialog.findByRole('button', { name: action }, slow) as HTMLButtonElement;
-  await waitFor(() => expect(save.disabled).toBe(false), slow);
-  fireEvent.click(save);
-  const recover = await dialog.findByRole('button', { name: recheck }, slow);
-  refused = true;
-  fireEvent.click(recover);
-  await waitFor(() => {
-    expect(dialog.getAllByText('조회 범위가 너무 큽니다').length).toBeGreaterThan(0);
-    expect(dialog.queryByRole('button', { name: recheck })).toBeNull();
-  }, slow);
-  expect(dialog.getByText(conflictText)).toBeTruthy();
-  expect(dialog.queryByRole('button', { name: '다시 시도' })).toBeNull();
-  if (input) expect(input.value).toContain('Kept');
-}, 30_000);

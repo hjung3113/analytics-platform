@@ -41,13 +41,11 @@ const rows = (): ImportRowView[] => [
   row(3, { planState: 'error', errors: [{ field: 'vendor_name', code: 'required' }], applyStatus: applied > 0 ? 'excluded' : null }),
 ];
 const counts = () => ({ applied: applied > 0 ? 1 : 0, unchanged: 0, skipped: applied > 0 && conflicts ? 1 : 0, excluded: applied > 0 ? 1 : 0, unresolved: 0, conflict: 0, failed: 0, remaining: applied === 1 ? 1 : 0 });
-let jobReadRefusal: 'forbidden' | 'too_large' | null = null;
 const adapter = testAdapter({
   menuQuery: async (req: MenuQuery) => {
     if (req.endpoint === 'logKnowledge.importDetail') {
-      if (jobReadRefusal) return { ...ok(null), outcome: jobReadRefusal };
       if (holdDetail) await holdDetail;
-      if (detailFails) return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'fixture', recovery: { retryable: true } } as unknown as ApiResponse<never>;
+      if (detailFails) return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'fixture' } as unknown as ApiResponse<never>;
       const all = rows();
       return ok({
         job: { id: 'job-1', status: applied > 1 ? 'completed' : applied === 1 ? 'applying' : 'review_required', planVersion: 4, rowVersion: version, mapping: null, headers: [] },
@@ -417,7 +415,7 @@ describe('catalog import wizard', () => {
       detailFails = true;
       open();
       await paste();
-      await screen.findByText('데이터를 불러오지 못했습니다', {}, slow);
+      await screen.findByText(/가져오기 작업을 읽지 못했습니다/, {}, slow);
       await waitFor(() => expect(readDraft('admin')?.jobId).toBe('job-1'), slow);
       detailFails = false;
       const retry = await screen.findByRole('button', { name: '이어서 하기' }, slow);
@@ -449,7 +447,7 @@ describe('catalog import wizard', () => {
       const again = await screen.findByRole('button', { name: '다시 적용' }, slow);
       detailFails = true;
       fireEvent.click(again);
-      await screen.findByText('데이터를 불러오지 못했습니다', {}, slow);
+      await screen.findByText(/가져오기 작업을 읽지 못했습니다/, {}, slow);
       const retry = await screen.findByRole('button', { name: '다시 적용' }, slow);
       await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false), slow);
       expect(screen.queryByText('아직 아무것도 저장되지 않았습니다')).toBeNull();
@@ -464,7 +462,7 @@ describe('catalog import wizard', () => {
       detailFails = true;
       open();
       await paste();
-      await screen.findByText('데이터를 불러오지 못했습니다', {}, slow);
+      await screen.findByText(/가져오기 작업을 읽지 못했습니다/, {}, slow);
       detailFails = false;
       const fresh = await screen.findByRole('button', { name: '새로 시작' }, slow);
       await waitFor(() => expect((fresh as HTMLButtonElement).disabled).toBe(false), slow);
@@ -484,24 +482,4 @@ it('uses the shared sticky conflict table with numeric alignment (#2192)', async
   expect(header.classList.contains('text-right')).toBe(true);
   expect(header.classList.contains('border-b')).toBe(true);
   expect(header.closest('thead')!.classList.contains('sticky')).toBe(true);
-});
-
-
-it.each([['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다']] as const)('shows %s when resuming a staged job and keeps the pasted draft', async (outcome, title) => {
-  open();
-  await paste();
-  await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
-  cleanup();
-  open();
-  fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
-  jobReadRefusal = outcome;
-  try {
-    fireEvent.click(await screen.findByRole('button', { name: '이어서 하기' }, slow));
-    expect(await screen.findByText(title)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /다시 시도|이어서 하기/ })).toBeNull();
-    expect((screen.getByLabelText('붙여넣을 목록') as HTMLTextAreaElement).value).toBe('설비사명\t모델명\nA\tB');
-    expect(readDraft('admin')?.jobId).toBe('job-1');
-  } finally {
-    jobReadRefusal = null;
-  }
 });

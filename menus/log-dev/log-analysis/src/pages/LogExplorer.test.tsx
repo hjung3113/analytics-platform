@@ -1115,23 +1115,6 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '목록 다시 확인' }));
     await waitFor(() => expect(read.mock.calls.filter(([r]) => r.endpoint === 'logExplorer.handoffDrafts').length).toBe(2));
   });
-  it('keeps the conflict notice without retrying a refused drafts read', async () => {
-    const implementation = read.getMockImplementation()!;
-    await read.withImplementation(async (request, signal) => request.endpoint === 'logExplorer.handoffDrafts'
-      ? { ...ok(null), outcome: 'forbidden' } : implementation(request, signal), async () => {
-      write.mockResolvedValueOnce({ ...sent, outcome: 'invalid', data: null, fieldErrors: [{ path: ['expectedVersion'], code: 'conflict' }] });
-      const dialog = await open();
-      await fill(dialog);
-      fireEvent.click(primary(dialog));
-      await within(dialog).findByText('초안 버전 충돌');
-      const draftReads = () => read.mock.calls.filter(([request]) => request.endpoint === 'logExplorer.handoffDrafts');
-      expect(draftReads()).toHaveLength(1);
-      const reload = within(dialog).queryByRole('button', { name: '목록 다시 확인' });
-      if (reload) fireEvent.click(reload);
-      expect(draftReads()).toHaveLength(1);
-      expect(within(dialog).getByText('이 Scope에 접근 권한이 없습니다')).toBeTruthy();
-    });
-  }, 10_000);
   it('refetches the check after an unresolved race', async () => {
     write.mockResolvedValueOnce({ ...sent, outcome: 'invalid', data: null, fieldErrors: [{ path: ['refs', '0'], code: 'unresolved' }] });
     const dialog = await open(); await fill(dialog); fireEvent.click(primary(dialog));
