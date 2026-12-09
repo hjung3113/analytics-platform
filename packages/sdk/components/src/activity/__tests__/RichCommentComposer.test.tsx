@@ -313,6 +313,8 @@ describe('RichCommentComposer', () => {
     try {
       renderComposer();
       const editor = await findEditor();
+      // The block menu registers in an effect after the editor is ready: give it time to appear before saying it did not.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
       await userEvent.type(editor, '/');
       expect(editor).toHaveTextContent('/');
       expect(screen.queryByRole('listbox', { name: '블록 추가' })).not.toBeInTheDocument();

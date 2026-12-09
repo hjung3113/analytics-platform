@@ -113,12 +113,18 @@ describe('editor on the comment surfaces', () => {
     expect(screen.queryByRole('button', { name: '블록 끌어 옮기기' })).toBeNull();
   });
 
-  it.each(['comment', 'internal-comment'] as const)('%s opens no `/` block menu while voc-description does', async (surface) => {
+  const slashRegistered = (editor: Editor) => editor.state.plugins.some(plugin => (plugin as unknown as { key: string }).key.startsWith('richContentSlash'));
+
+  it.each(['comment', 'internal-comment'] as const)('%s registers no `/` block menu while voc-description does', async (surface) => {
     const editor = await editorFor(surface);
+    // The block menu registers in an effect after the editor is ready: give it time to appear before saying it did not.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     act(() => { editor.commands.focus(); editor.commands.insertContent('/'); });
+    expect(slashRegistered(editor)).toBe(false);
     expect(screen.queryByRole('listbox', { name: '블록 추가' })).toBeNull();
     cleanup();
     const control = await editorFor('voc-description');
+    await waitFor(() => expect(slashRegistered(control)).toBe(true));
     act(() => { control.commands.focus(); control.commands.insertContent('/'); });
     expect(await screen.findByRole('listbox', { name: '블록 추가' })).toBeInTheDocument();
   });
