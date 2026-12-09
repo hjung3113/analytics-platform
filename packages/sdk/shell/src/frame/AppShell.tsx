@@ -249,13 +249,13 @@ function ToastItem({ toast: tst }: { toast: Toast }) {
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const { id, action } = tst;
-  // Every toast waits while focus or the pointer is inside it (WCAG 2.2.1) and restarts its timer once both have left.
+  // Every toast waits while focus or the pointer is inside it (WCAG 2.2.1) and resumes its remaining time once both have left.
   const inside = useRef({ focus: false, pointer: false });
   const hold = (key: 'focus' | 'pointer', on: boolean) => {
     inside.current[key] = on;
     holdToast(id, inside.current.focus || inside.current.pointer);
   };
-  // Unmounting while held (cap eviction, shell remount) releases the hold; a retired id has no duration, so it is a no-op.
+  // Unmounting while held (cap eviction, shell remount) releases the hold; releasing an evicted id is a no-op.
   useEffect(() => () => {
     if (inside.current.focus || inside.current.pointer) holdToast(id, false);
   }, [id, holdToast]);

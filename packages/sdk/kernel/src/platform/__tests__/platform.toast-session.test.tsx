@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { startTransition, StrictMode, Suspense, use, useEffect, useLayoutEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, type PlatformAdapter, type Session } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '../../index';
@@ -34,7 +34,7 @@ const tree = (adapter: PlatformAdapter, mountText?: string) => <I18nProvider><Pl
 </PlatformProvider></I18nProvider>;
 const listed = () => screen.getByRole('list', { name: 'toasts' }).textContent;
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('toasts per session generation (#2075)', () => {
   it('drops the list on a change notice and refuses a stale toast closure', async () => {
@@ -138,7 +138,7 @@ describe('toasts per session generation (#2075)', () => {
 
   it.each([
     { operation: 'dismiss', urgent: (older: number) => { host.dismissToast(older); }, expected: 'Saved' },
-    { operation: 'toast', urgent: () => { host.toast('Other'); }, expected: 'OlderSavedOther' },
+    { operation: 'toast', urgent: () => { host.toast('Other'); }, expected: 'SavedOther' },
   ])('keeps the save toast pending during an urgent $operation', ({ urgent, expected }) => {
     const { adapter } = sessionAdapter(testSession(['platform:view']));
     const commits: boolean[] = [];
@@ -191,5 +191,164 @@ describe('toasts per session generation (#2075)', () => {
     expect(listed()).toBe('현재 세대 알림');
     expect(ids).toHaveLength(2);
     expect(ids.at(-1)).toBeGreaterThan(0);
+  });
+});
+describe('committed toast lifetimes', () => {
+  function setup() {
+    vi.useFakeTimers();
+    const session = sessionAdapter(testSession(['platform:view']));
+    const mounted = render(tree(session.adapter));
+    act(() => { vi.runOnlyPendingTimers(); });
+    return { ...session, ...mounted };
+  }
+
+  it('creates timers only for the two survivors of a three-toast batch', () => {
+    setup();
+    const base = vi.getTimerCount();
+    let first = 0;
+    act(() => {
+      first = host.toast('First', { durationMs: 100 });
+      host.toast('Second', { durationMs: 500 });
+      host.toast('Third', { durationMs: 1000 });
+    });
+    expect.soft(listed()).toBe('SecondThird');
+    expect(vi.getTimerCount()).toBe(base + 2);
+    act(() => {
+      host.holdToast(first, false);
+      vi.advanceTimersByTime(100);
+    });
+    expect(listed()).toBe('SecondThird');
+    expect(vi.getTimerCount()).toBe(base + 2);
+    act(() => { vi.advanceTimersByTime(900); });
+    expect(listed()).toBe('');
+    expect(vi.getTimerCount()).toBe(base);
+  });
+
+  it('keeps the visible timer and starts the pending toast timer only after the transition commits', async () => {
+    vi.useFakeTimers();
+    const { adapter } = sessionAdapter(testSession(['platform:view']));
+    let reveal = () => {};
+    const gate = new Promise<void>(resolve => { reveal = resolve; });
+    let beginSave = () => {};
+    function Save() {
+      const [waiting, setWaiting] = useState(false);
+      useLayoutEffect(() => {
+        beginSave = () => startTransition(() => {
+          host.toast('Saved', { durationMs: 100 });
+          setWaiting(true);
+        });
+      }, []);
+      if (waiting) use(gate);
+      return null;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <Probe /><Suspense><Save /><ToastProbe /></Suspense>
+    </PlatformProvider></I18nProvider>);
+    const base = vi.getTimerCount();
+    act(() => { host.toast('Older', { durationMs: 300 }); });
+
+    // Keep the urgent commit and the transition in separate React batches.
+    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousActEnvironment = globals.IS_REACT_ACT_ENVIRONMENT;
+    globals.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      beginSave();
+      flushSync(() => { host.toast('Other', { durationMs: 1000 }); });
+    } finally {
+      globals.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    }
+    expect(listed()).toBe('OlderOther');
+    expect.soft(vi.getTimerCount()).toBe(base + 2);
+    await act(async () => { vi.advanceTimersByTime(300); });
+    expect(listed()).toBe('Other');
+    const timersWhileBlocked = vi.getTimerCount();
+    await act(async () => { reveal(); });
+    expect(listed()).toBe('SavedOther');
+    expect(vi.getTimerCount()).toBe(timersWhileBlocked + 1);
+    act(() => { vi.advanceTimersByTime(99); });
+    expect(listed()).toBe('SavedOther');
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(listed()).toBe('Other');
+  });
+
+  it('retires a held eviction and ignores a later release of that id', () => {
+    setup();
+    const base = vi.getTimerCount();
+    let first = 0;
+    act(() => {
+      first = host.toast('Held');
+      host.toast('Second');
+    });
+    act(() => { host.holdToast(first, true); });
+    expect(vi.getTimerCount()).toBe(base + 1);
+    act(() => { host.toast('Third'); });
+    expect.soft(listed()).toBe('SecondThird');
+    act(() => { host.holdToast(first, false); });
+    expect(vi.getTimerCount()).toBe(base + 2);
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(listed()).toBe('');
+    expect(vi.getTimerCount()).toBe(base);
+  });
+
+  it.each([
+    { tones: ['danger', 'info', 'info'], survivors: 'FirstThird' },
+    { tones: ['danger', 'danger', 'info'], survivors: 'FirstSecond' },
+    { tones: ['danger', 'danger', 'danger'], survivors: 'SecondThird' },
+  ] as const)('handles overflow with tones $tones', ({ tones, survivors }) => {
+    setup();
+    act(() => {
+      host.toast('First', { tone: tones[0] });
+      host.toast('Second', { tone: tones[1] });
+      host.toast('Third', { tone: tones[2] });
+    });
+    expect(listed()).toBe(survivors);
+  });
+
+  it.each(['session change', 'unmount'])('clears outstanding timers on %s', async boundary => {
+    const { change, unmount } = setup();
+    const base = vi.getTimerCount();
+    act(() => {
+      host.toast('First');
+      host.toast('Second', { durationMs: 60000 });
+    });
+    expect(vi.getTimerCount()).toBe(base + 2);
+    if (boundary === 'session change') {
+      await change(testSession(['platform:view'], { user: { id: 'u2', name: 'u2' } }));
+      expect(listed()).toBe('');
+    } else {
+      unmount();
+    }
+    expect(vi.getTimerCount()).toBe(base);
+    act(() => { vi.advanceTimersByTime(60000); });
+    expect(vi.getTimerCount()).toBe(base);
+  });
+
+  it('keeps an action toast without a duration through hold, release and elapsed time', () => {
+    setup();
+    const base = vi.getTimerCount();
+    const onAction = vi.fn();
+    let id = 0;
+    act(() => { id = host.toast('Action', { action: { label: 'Undo', onAction } }); });
+    act(() => { host.holdToast(id, true); });
+    act(() => { host.holdToast(id, false); });
+    expect(vi.getTimerCount()).toBe(base);
+    act(() => { vi.advanceTimersByTime(60000); });
+    expect(listed()).toBe('Action');
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it('resumes only the remaining time when the hold is released', () => {
+    setup();
+    let id = 0;
+    act(() => { id = host.toast('Timed'); });
+    act(() => { vi.advanceTimersByTime(3000); });
+    act(() => { host.holdToast(id, true); });
+    act(() => { vi.advanceTimersByTime(10000); });
+    expect(listed()).toBe('Timed');
+    act(() => { host.holdToast(id, false); });
+    act(() => { vi.advanceTimersByTime(1999); });
+    expect(listed()).toBe('Timed');
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(listed()).toBe('');
   });
 });

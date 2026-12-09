@@ -349,7 +349,7 @@ export type HostPlatform = {
   readRecent: () => readonly Recent[];
   toast: (text: string, options?: ToastOptions) => number;
   dismissToast: (id: number) => void;
-  /** Pauses (`true`) or restarts (`false`) a toast's auto-dismiss while focus or the pointer is inside it. */
+  /** Pauses (`true`) or resumes (`false`) a toast's remaining auto-dismiss time. */
   holdToast: (id: number, held: boolean) => void;
   defaultRangeTo: string | null;
   slots: PlatformSlots;

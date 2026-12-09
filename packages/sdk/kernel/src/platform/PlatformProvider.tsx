@@ -58,10 +58,27 @@ function counterStore(adapter: PlatformAdapter) {
   let n = 0;
   return { state: 'active' as 'active' | 'suspended' | 'released', subscribe: (listener: () => void) => adapter.subscribe(() => { n++; listener(); }), get: () => n };
 }
+const MAX_VISIBLE_TOASTS = 2;
 const NO_TOASTS: readonly Toast[] = [];
-/** The toast list carries the generation it belongs to; an update issued by another generation is a no-op. */
-type ToastList = { gen: string; list: readonly Toast[] };
-const withoutToast = (id: number) => (held: ToastList): ToastList => held.list.some(t => t.id === id) ? { gen: held.gen, list: held.list.filter(t => t.id !== id) } : held;
+type ToastClock =
+  | { phase: 'ready' | 'held'; remainingMs: number }
+  | { phase: 'running'; deadline: number };
+type ToastEntry = { toast: Toast; clock: ToastClock | null };
+type ToastState = { gen: string; entries: readonly ToastEntry[] };
+
+function addToast(state: ToastState, entry: ToastEntry): ToastState {
+  const { entries } = state;
+  if (entries.length < MAX_VISIBLE_TOASTS) return { ...state, entries: [...entries, entry] };
+  const nonDanger = entries.findIndex(({ toast }) => toast.tone !== 'danger');
+  if (nonDanger < 0 && entry.toast.tone !== 'danger') return state;
+  const evicted = Math.max(0, nonDanger);
+  return { ...state, entries: [...entries.filter((_, index) => index !== evicted), entry] };
+}
+
+function removeToast(state: ToastState, id: number): ToastState {
+  const entries = state.entries.filter(({ toast }) => toast.id !== id);
+  return entries.length === state.entries.length ? state : { ...state, entries };
+}
 
 /** Fallback tab-session id when sessionStorage is unavailable (privacy mode, tests). One per JS runtime. */
 let fallbackUsageSession: string | null = null;
@@ -247,40 +264,48 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       setLastScope(readPreference(`platform:lastScope:${userId}`, decodeScopeId, null));
     }
   }
-  // Toasts belong to one session generation (#2075): a toast can name the previous user's data (a private view name), so a new
-  // generation drops the list (and with it every action) in the same render; their timers are retired in the layout effect below.
-  // The list is tagged with its generation and every update with the generation that issued it: an old screen's layout cleanup runs in
-  // the swap commit after this render, and its update must not land in the new list. Only the current generation's list is exposed.
-  const [toastList, setToastList] = useState<ToastList>(() => ({ gen, list: NO_TOASTS }));
-  if (toastList.gen !== gen) setToastList({ gen, list: NO_TOASTS });
-  const toasts = toastList.gen === gen ? toastList.list : NO_TOASTS;
+  // Toast text and actions can carry private data (#2075). Reset during render so descendants never see the old session's entries.
+  const [toastState, setToastState] = useState<ToastState>(() => ({ gen, entries: [] }));
+  if (toastState.gen !== gen) setToastState({ gen, entries: [] });
+  const toasts = useStable(toastState.gen === gen ? toastState.entries.map(entry => entry.toast) : NO_TOASTS, sameItems);
   const { open: paletteOpen, session: paletteSession, setOpen: setPaletteOpen } = useFocusGate(paletteFocus, session);
   const { open: switcherOpen, session: switcherSession, setOpen: setSwitcherOpen } = useFocusGate(switcherFocus, session);
   const toastId = useRef(1);
 
-  // An auto-dismiss timer can outlive the provider (an unmount, a torn-down test DOM); it must not set state then.
-  // A mounted flag, not clearTimeout in the cleanup: StrictMode's fake unmount would cancel the dismissal of a
-  // toast raised during mount, and that toast would never close.
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  const durations = useRef(new Map<number, number>());
-  // The generation each live toast was raised in; a toast of another generation has its timer and duration retired.
-  const toastOwners = useRef(new Map<number, string>());
-  const armToast = useCallback((id: number) => {
-    clearTimeout(timers.current.get(id));
-    // An action toast without an explicit durationMs has no timer (Infinity): it stays until acted on or dismissed (06 Toast).
-    if (!Number.isFinite(durations.current.get(id))) return;
-    timers.current.set(id, setTimeout(() => {
-      timers.current.delete(id);
-      durations.current.delete(id);
-      toastOwners.current.delete(id);
-      if (mounted.current) setToastList(withoutToast(id));
-    }, durations.current.get(id)));
-  }, []);
+  useLayoutEffect(() => {
+    const { entries } = toastState;
+    if (toastState.gen !== gen || entries.length === 0) return;
+    const now = Date.now();
+    const readyIds = new Set<number>();
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (const { toast, clock } of entries) {
+      if (clock?.phase === 'ready') readyIds.add(toast.id);
+      if (clock?.phase === 'running') {
+        const { deadline } = clock;
+        timers.push(setTimeout(() => {
+          setToastState(state => {
+            const current = state.entries.find(entry => entry.toast.id === toast.id)?.clock;
+            return current?.phase === 'running' && current.deadline === deadline ? removeToast(state, toast.id) : state;
+          });
+        }, Math.max(0, deadline - now)));
+      }
+    }
+    // Capture only ids in this commit. A rebased update can include an earlier add that was still pending here.
+    if (readyIds.size > 0) {
+      setToastState(state => {
+        if (state.gen !== gen) return state;
+        let changed = false;
+        const entries = state.entries.map(entry => {
+          if (entry.clock?.phase !== 'ready' || !readyIds.has(entry.toast.id)) return entry;
+          changed = true;
+          return { ...entry, clock: { phase: 'running' as const, deadline: now + entry.clock.remainingMs } };
+        });
+        return changed ? { ...state, entries } : state;
+      });
+    }
+    return () => { for (const timer of timers) clearTimeout(timer); };
+  }, [gen, toastState]);
+
   useLayoutEffect(() => {
     revisions.state = 'active';
     return () => {
@@ -296,50 +321,37 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   useLayoutEffect(() => {
     if (committedGen.current !== gen) retiredGens.current.add(committedGen.current);
     committedGen.current = gen;
-    for (const [id, owner] of toastOwners.current) {
-      if (owner === gen) continue;
-      clearTimeout(timers.current.get(id));
-      timers.current.delete(id);
-      durations.current.delete(id);
-      toastOwners.current.delete(id);
-    }
   }, [gen]);
   const isCurrentGeneration = useCallback(() => revisions.state === 'active' && revisions.get() === revision
     && !retiredGens.current.has(gen) && adapter.session() === session, [revisions, revision, gen, adapter, session]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
     const { tone = 'info', detail, action, durationMs } = options;
-    // A call from an older generation (a callback that resolved after a session change notice or an adapter swap) shows nothing: the
-    // counter moves at the notice itself, before any re-render, so even a call in the same task as the notice is refused. The id is never live.
-    // A suspended adapter (StrictMode replay) still takes calls of its current generation; inside the swap commit, before the Provider's
-    // setup, an old call is taken but its list update is a no-op on the new list and its timer is retired with the old generation.
+    // The counter advances at the notice itself. During a swap commit the state guard also rejects adds from old layout cleanups.
+    // A suspended adapter still accepts its current generation's calls during StrictMode replay.
     if (revisions.state === 'released' || revisions.get() !== revision || retiredGens.current.has(gen)) return -1;
     const id = toastId.current++;
-    toastOwners.current.set(id, gen);
-    // Live ids are the duration keys (set here, deleted on expiry/dismiss); the cap drops all but the newest three.
-    for (const old of [...durations.current.keys()].slice(0, -3)) {
-      clearTimeout(timers.current.get(old));
-      timers.current.delete(old);
-      durations.current.delete(old);
-      toastOwners.current.delete(old);
-    }
-    const entry: Toast = { id, text, tone, ...(detail === undefined ? {} : { detail }), ...(action ? { action } : {}) };
-    setToastList(held => held.gen === gen ? { gen, list: [...held.list.slice(-3), entry] } : held);
-    // An action toast stays by default: the user has to reach and read it first (06 Toast paragraph).
-    durations.current.set(id, durationMs ?? (action ? Infinity : 5000));
-    armToast(id);
+    const duration = durationMs ?? (action ? Infinity : 5000);
+    const entry: ToastEntry = {
+      toast: { id, text, tone, ...(detail === undefined ? {} : { detail }), ...(action ? { action } : {}) },
+      clock: Number.isFinite(duration) ? { phase: 'ready', remainingMs: duration } : null,
+    };
+    setToastState(state => state.gen === gen ? addToast(state, entry) : state);
     return id;
-  }, [armToast, revisions, revision, gen]);
+  }, [revisions, revision, gen]);
   const dismissToast = useCallback((id: number) => {
-    clearTimeout(timers.current.get(id));
-    timers.current.delete(id);
-    durations.current.delete(id);
-    toastOwners.current.delete(id);
-    setToastList(withoutToast(id));
+    setToastState(state => removeToast(state, id));
   }, []);
   const holdToast = useCallback((id: number, held: boolean) => {
-    if (held) { clearTimeout(timers.current.get(id)); timers.current.delete(id); }
-    else if (durations.current.has(id)) armToast(id);
-  }, [armToast]);
+    const now = Date.now();
+    setToastState(state => {
+      const entry = state.entries.find(item => item.toast.id === id);
+      const clock = entry?.clock;
+      if (!clock || held === (clock.phase === 'held')) return state;
+      const remainingMs = clock.phase === 'running' ? Math.max(0, clock.deadline - now) : clock.remainingMs;
+      const next: ToastEntry = { ...entry, clock: { phase: held ? 'held' : 'ready', remainingMs } };
+      return { ...state, entries: state.entries.map(item => item === entry ? next : item) };
+    });
+  }, []);
 
   // A failed read / import / write keeps the local data and the pending intent; the person is told once per failure.
   const failure = preferenceState.failure;
