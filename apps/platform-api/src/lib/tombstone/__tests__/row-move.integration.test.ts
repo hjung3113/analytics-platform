@@ -1,19 +1,13 @@
-// #3764 fix round 3: the shared tombstone row move (`lib/tombstone/row-move.ts`) against a real Postgres (throwaway
-// DB only). The move copies the persisted row inside PostgreSQL, so `created_at` keeps its microseconds (C11), and a
-// destination row that already holds the id is answered as `occupied` with nothing changed (C9). The notice tables
-// stand in for any live/tombstone pair; the later restore users (saved view, validation and permission requests)
-// pass their own column lists. Fix round 4 (C12–C14): open transactions only, `missing` beside `occupied`, column
-// ownership and quoted identifiers. Fix round 5 (C12): the source primary key is explicit, the scope names one row
-// or the move is refused. Fix round 6: removal and copy share one statement, including when calls overlap.
+// The shared tombstone move against a throwaway PostgreSQL database. Use the production notice pair
+// to cover real constraints, stored precision, and the transaction outcomes of a skipped or racing write.
 
-import { eq } from 'drizzle-orm';
-import { integer, type PgColumn, pgSchema, text, timestamp, uuid } from 'drizzle-orm/pg-core';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { type PgColumn, pgSchema, text, uuid } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createDb, type Db, type DbHandle } from '../../../db/client.js';
-import { notices } from '../../../db/schema/platform.js';
+import { noticeDeletions as tombstones, notices } from '../../../db/schema/platform.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { defined } from '../../../test-support/defined.js';
 import { moveRow, type RowMove } from '../row-move.js';
@@ -24,21 +18,6 @@ const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 
 type Pair = RowMove['columns'][number];
-// The generic copy has no notice-specific deletion metadata. Give it a fixture with the same columns as the live table.
-const tombstones = pgSchema('platform').table('row_move_tombstones', {
-  id: uuid('id').primaryKey(),
-  workspaceId: uuid('workspace_id'),
-  authorActorId: uuid('author_actor_id'),
-  titleKo: text('title_ko'),
-  titleEn: text('title_en'),
-  contentKo: text('content_ko'),
-  contentEn: text('content_en'),
-  scopeId: text('scope_id'),
-  until: timestamp('until'),
-  createdAt: timestamp('created_at', { withTimezone: true }),
-  revision: integer('revision'),
-  updatedAt: timestamp('updated_at', { withTimezone: true }),
-});
 const TO_TOMBSTONE: RowMove['columns'] = [
   [tombstones.id, notices.id],
   [tombstones.workspaceId, notices.workspaceId],
@@ -56,7 +35,7 @@ const TO_TOMBSTONE: RowMove['columns'] = [
 const TO_LIVE: RowMove['columns'] = TO_TOMBSTONE.map(([to, from]) => [from, to]);
 const OUT: Pick<RowMove, 'from' | 'to' | 'columns'> = { from: notices, to: tombstones, columns: TO_TOMBSTONE };
 const BACK: Pick<RowMove, 'from' | 'to' | 'columns'> = { from: tombstones, to: notices, columns: TO_LIVE };
-type Table = 'notices' | 'row_move_tombstones';
+type Table = 'notices' | 'notice_deletions';
 /** `created_at` as PostgreSQL prints it in JSON: every stored digit, not what a JavaScript `Date` keeps (`.123000`). */
 const CREATED_AT = '2026-01-02T03:04:05.123456+00:00';
 
@@ -64,6 +43,14 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
   let db: DbHandle;
   let migrate: DbHandle;
   let actorId: string;
+
+  const moveOut = () => ({
+    ...OUT,
+    set: [
+      [tombstones.deletedAt, sql`now()`],
+      [tombstones.deletedBy, actorId],
+    ] as const,
+  });
 
   const seedLive = async (title: string, id: string | null = null) =>
     (
@@ -75,9 +62,9 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     ).rows[0].id as string;
   const seedTombstone = (title: string, id: string) =>
     migrate.pool.query(
-      `insert into platform.row_move_tombstones
-         (id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, until, created_at)
-         values ($1, $2, $3, $4, $4, 'c', 'c', '2099-01-01 00:00:00', $5)`,
+      `insert into platform.notice_deletions
+         (id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, until, created_at, deleted_at, deleted_by)
+         values ($1, $2, $3, $4, $4, 'c', 'c', '2099-01-01 00:00:00', $5, now(), $3)`,
       [id, WORKSPACE_ID, actorId, title, CREATED_AT],
     );
   /** Compare the original notice fields independently of the update timestamp. */
@@ -102,10 +89,6 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
   beforeAll(async () => {
     db = createDb(APP_URL);
     migrate = createDb(MIGRATE_URL);
-    await migrate.pool.query(
-      `create table platform.row_move_tombstones (like platform.notices including all);
-       grant select, insert, update, delete on platform.row_move_tombstones to platform_app`,
-    );
     actorId = (
       await insertActorRow(migrate, {
         workspaceId: WORKSPACE_ID,
@@ -116,7 +99,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     ).id;
   });
   afterAll(async () => {
-    await migrate.pool.query('drop table platform.row_move_tombstones');
+    await migrate.pool.query('delete from platform.notice_deletions where author_actor_id = $1', [actorId]);
     await migrate.pool.query('delete from platform.notices where author_actor_id = $1', [actorId]);
     await migrate.pool.query('delete from core.actors where id = $1', [actorId]);
     await db.close();
@@ -128,40 +111,40 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     const original = await row('notices', id);
     expect(original).toContain(`"created_at": "${CREATED_AT}"`);
 
-    const deleted = await db.db.transaction(tx => moveRow(tx, { ...OUT, key: id, where: eq(notices.id, id) }));
-    expect(deleted.kind).toBe('moved');
+    const deleted = await db.db.transaction(tx => moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) }));
+    expect(deleted).toBe('moved');
     expect(await row('notices', id)).toBeUndefined();
-    expect(await row('row_move_tombstones', id)).toContain(`"created_at": "${CREATED_AT}"`);
+    expect(await row('notice_deletions', id)).toContain(`"created_at": "${CREATED_AT}"`);
 
     const restored = await db.db.transaction(tx => moveRow(tx, { ...BACK, key: id, where: eq(tombstones.id, id) }));
-    expect(restored.kind).toBe('moved');
-    expect(await row('row_move_tombstones', id)).toBeUndefined();
+    expect(restored).toBe('moved');
+    expect(await row('notice_deletions', id)).toBeUndefined();
     // Exactly the row stored before the first move: the original creation instant, title, author and target.
     expect(stripUpdatedAt(await row('notices', id))).toBe(stripUpdatedAt(original));
   });
 
   it.each([
-    ['restore', 'row_move_tombstones', 'notices', BACK],
-    ['delete', 'notices', 'row_move_tombstones', OUT],
+    ['restore', 'notice_deletions', 'notices', BACK],
+    ['delete', 'notices', 'notice_deletions', OUT],
   ] as const)(
     '%s is occupied when the destination already holds the id: both rows stay exactly as they were',
     async (_direction, fromTable, toTable, move) => {
       const id = await seedLive('moving');
-      if (move === BACK) await db.db.transaction(tx => moveRow(tx, { ...OUT, key: id, where: eq(notices.id, id) }));
+      if (move === BACK) await db.db.transaction(tx => moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) }));
       const seedOccupant = move === BACK ? seedLive : seedTombstone;
       await seedOccupant('occupant', id);
       const before = [await row(fromTable, id), await row(toTable, id)];
 
       const result = await db.db.transaction(async tx => {
         const moved = await moveRow(tx, {
-          ...move,
+          ...(move === BACK ? BACK : moveOut()),
           key: id,
           where: eq(fromTable === 'notices' ? notices.id : tombstones.id, id),
         });
         return moved;
       });
 
-      expect(result).toEqual({ kind: 'occupied' });
+      expect(result).toBe('occupied');
       expect([await row(fromTable, id), await row(toTable, id)]).toEqual(before);
     },
   );
@@ -170,7 +153,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
   it('refuses a pool-backed handle at compile time', () => {
     const pool: Db = null as unknown as Db;
     // @ts-expect-error — a pool handle is not an open transaction
-    () => moveRow(pool, { ...OUT, key: randomUUID(), where: sql`false` });
+    () => moveRow(pool, { ...moveOut(), key: randomUUID(), where: sql`false` });
   });
 
   it('rolls the copy back when the removal fails: neither table keeps a trace of the move (C12)', async () => {
@@ -184,7 +167,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     );
     try {
       await expect(
-        db.db.transaction(tx => moveRow(tx, { ...OUT, key: id, where: eq(notices.id, id) })),
+        db.db.transaction(tx => moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) })),
       ).rejects.toThrow('row_move_refuse_delete');
     } finally {
       await migrate.pool.query(
@@ -192,59 +175,181 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
       );
     }
     expect(await row('notices', id)).toBe(original);
-    expect(await row('row_move_tombstones', id)).toBeUndefined();
+    expect(await row('notice_deletions', id)).toBeUndefined();
   });
+
+  const installSkipInsert = () =>
+    migrate.pool.query(
+      `create function platform.row_move_skip_insert() returns trigger language plpgsql as 'begin return null; end';
+       create trigger row_move_skip_insert before insert on platform.notice_deletions
+       for each row execute function platform.row_move_skip_insert()`,
+    );
+
+  const removeSkipInsert = () =>
+    migrate.pool.query(
+      'drop trigger row_move_skip_insert on platform.notice_deletions; drop function platform.row_move_skip_insert()',
+    );
 
   it('rolls back the source deletion when a destination trigger suppresses the insert (C17)', async () => {
     const id = await seedLive('insert suppressed');
     const original = await row('notices', id);
-    await migrate.pool.query(
-      `create function platform.row_move_skip_insert() returns trigger language plpgsql as 'begin return null; end';
-       create trigger row_move_skip_insert before insert on platform.row_move_tombstones
-       for each row execute function platform.row_move_skip_insert()`,
-    );
+    await installSkipInsert();
     try {
       await expect(
-        db.db.transaction(tx => moveRow(tx, { ...OUT, key: id, where: eq(notices.id, id) })),
+        db.db.transaction(tx => moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) })),
       ).rejects.toMatchObject({ code: 'incomplete' });
       expect(await row('notices', id)).toBe(original);
-      expect(await row('row_move_tombstones', id)).toBeUndefined();
+      expect(await row('notice_deletions', id)).toBeUndefined();
     } finally {
-      await migrate.pool.query(
-        'drop trigger row_move_skip_insert on platform.row_move_tombstones; drop function platform.row_move_skip_insert()',
-      );
+      await removeSkipInsert();
     }
   });
 
-  it('moves exactly one row: a predicate naming two rows is refused and changes nothing', async () => {
-    const title = `two ${randomUUID()}`;
-    const ids = [await seedLive(title), await seedLive(title)];
-    const before = await Promise.all(ids.map(id => row('notices', id)));
-    await expect(
-      db.db.transaction(tx => moveRow(tx, { ...OUT, key: defined(ids[0], 'first id'), where: eq(notices.titleKo, title) })),
-    ).rejects.toThrow('rows, expected 1');
-    expect(await Promise.all(ids.map(id => row('notices', id)))).toEqual(before);
-    expect(await Promise.all(ids.map(id => row('row_move_tombstones', id)))).toEqual([undefined, undefined]);
+  it('aborts the whole transaction when the caller catches a suppressed insert (C20)', async () => {
+    const id = await seedLive('swallowed insert');
+    const earlier = randomUUID();
+    const before = await row('notices', id);
+    await installSkipInsert();
+    try {
+      const caught = await db.db.transaction(async tx => {
+        await tx.insert(notices).values({
+          id: earlier,
+          workspaceId: WORKSPACE_ID,
+          authorActorId: actorId,
+          titleKo: 'earlier write',
+          titleEn: 'earlier write',
+          contentKo: 'c',
+          contentEn: 'c',
+          until: '2099-01-01 00:00:00',
+        });
+        try {
+          await moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) });
+        } catch (error) {
+          return error;
+        }
+        return 'moved';
+      });
+
+      expect(await row('notices', id)).toBe(before);
+      expect(await row('notice_deletions', id)).toBeUndefined();
+      expect(await row('notices', earlier)).toBeUndefined();
+      expect(caught).toMatchObject({
+        code: 'incomplete',
+        cause: { code: 'P0001', message: 'row_move_incomplete: removed 1, inserted 0' },
+      });
+    } finally {
+      await removeSkipInsert();
+    }
   });
 
-  it('moves exactly one row: two matches and a destination that already holds the keyed one are refused (C12)', async () => {
-    const title = `two occupied ${randomUUID()}`;
-    const ids = [await seedLive(title), await seedLive(title)];
-    await seedTombstone('occupant', defined(ids[0], 'first id'));
-    const before = await Promise.all(ids.map(id => row('notices', id)));
-    const occupant = await row('row_move_tombstones', defined(ids[0], 'first id'));
+  it('moves the keyed row when the predicate matches two rows', async () => {
+    const title = `two ${randomUUID()}`;
+    const keyed = await seedLive(title);
+    const other = await seedLive(title);
+    const otherBefore = await row('notices', other);
 
-    // The collision must not hide the second match: without the one-row rule the copy skips the keyed row, takes
-    // the other one and the move answers `moved`.
-    const moved = await db.db.transaction(tx =>
-      moveRow(tx, { ...OUT, key: defined(ids[0], 'first id'), where: eq(notices.titleKo, title) }).catch(
-        (error: unknown) => error,
-      ),
+    const result = await db.db.transaction(tx =>
+      moveRow(tx, { ...moveOut(), key: keyed, where: eq(notices.titleKo, title) }),
     );
-    expect(moved).toBeInstanceOf(Error);
-    expect(moved).toMatchObject({ code: 'ambiguous' });
+    expect(result).toBe('moved');
+    expect(await row('notices', keyed)).toBeUndefined();
+    expect(await row('notice_deletions', keyed)).toContain(title);
+    expect(await row('notices', other)).toBe(otherBefore);
+    expect(await row('notice_deletions', other)).toBeUndefined();
+  });
+
+  it('leaves both matching source rows and the occupant unchanged when the keyed destination is taken (C12)', async () => {
+    const title = `two occupied ${randomUUID()}`;
+    const ids = [await seedLive(title), await seedLive(title)] as const;
+    const [keyed] = ids;
+    await seedTombstone('occupant', keyed);
+    const before = await Promise.all(ids.map(id => row('notices', id)));
+    const occupant = await row('notice_deletions', keyed);
+
+    const result = await db.db.transaction(tx =>
+      moveRow(tx, { ...moveOut(), key: keyed, where: eq(notices.titleKo, title) }),
+    );
+    expect(result).toBe('occupied');
     expect(await Promise.all(ids.map(id => row('notices', id)))).toEqual(before);
-    expect(await Promise.all(ids.map(id => row('row_move_tombstones', id)))).toEqual([occupant, undefined]);
+    expect(await Promise.all(ids.map(id => row('notice_deletions', id)))).toEqual([occupant, undefined]);
+  });
+
+  it('moves only the keyed row with a workspace-only scope', async () => {
+    const keyed = await seedLive('workspace keyed');
+    const other = await seedLive('workspace other');
+    const otherBefore = await row('notices', other);
+    const result = await db.db.transaction(tx =>
+      moveRow(tx, { ...moveOut(), key: keyed, where: eq(notices.workspaceId, WORKSPACE_ID) }),
+    );
+
+    expect(result).toBe('moved');
+    expect(await row('notices', keyed)).toBeUndefined();
+    expect(await row('notice_deletions', keyed)).toContain('workspace keyed');
+    expect(await row('notices', other)).toBe(otherBefore);
+    expect(await row('notice_deletions', other)).toBeUndefined();
+  });
+
+  it('issues one statement per move', async () => {
+    const id = await seedLive('one statement');
+    await db.db.transaction(async tx => {
+      const execute = vi.spyOn(tx, 'execute');
+      try {
+        const result = await moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) });
+        expect(result).toBe('moved');
+        expect(execute).toHaveBeenCalledTimes(1);
+      } finally {
+        execute.mockRestore();
+      }
+    });
+  });
+
+  it('sets deletion metadata and the revision while preserving copied values on the production pair in both directions', async () => {
+    const id = await seedLive('production pair');
+    const original = JSON.parse(defined(await row('notices', id), 'original notice'));
+    expect(original.created_at).toBe(CREATED_AT);
+
+    const result = await db.db.transaction(tx =>
+      moveRow(tx, {
+        ...OUT,
+        columns: OUT.columns.filter(([to]) => to !== tombstones.revision && to !== tombstones.updatedAt),
+        set: [
+          [tombstones.revision, 2],
+          [tombstones.deletedAt, sql`now()`],
+          [tombstones.updatedAt, sql`now()`],
+          [tombstones.deletedBy, actorId],
+        ],
+        key: id,
+        where: eq(notices.workspaceId, WORKSPACE_ID),
+      }),
+    );
+    expect(result).toBe('moved');
+    expect(await row('notices', id)).toBeUndefined();
+    const deleted = JSON.parse(defined(await row('notice_deletions', id), 'notice tombstone'));
+    expect(deleted).toEqual({
+      ...original,
+      revision: 2,
+      deleted_by: actorId,
+      deleted_at: expect.any(String),
+      updated_at: expect.any(String),
+    });
+    expect(deleted.deleted_at).toBe(deleted.updated_at);
+
+    const restored = await db.db.transaction(tx =>
+      moveRow(tx, {
+        ...BACK,
+        columns: BACK.columns.filter(([to]) => to !== notices.revision && to !== notices.updatedAt),
+        set: [[notices.revision, 3]],
+        key: id,
+        where: eq(tombstones.workspaceId, WORKSPACE_ID),
+      }),
+    );
+    expect(restored).toBe('moved');
+    expect(await row('notice_deletions', id)).toBeUndefined();
+    expect(JSON.parse(defined(await row('notices', id), 'restored notice'))).toEqual({
+      ...original,
+      revision: 3,
+      updated_at: expect.any(String),
+    });
   });
 
   it('rolls the copy back when the removal fails and the caller catches the error inside its transaction (C12)', async () => {
@@ -260,7 +365,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     try {
       const answer = await db.db.transaction(async tx => {
         try {
-          await moveRow(tx, { ...OUT, key: id, where: eq(notices.id, id) });
+          await moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) });
           return 'moved';
         } catch (error) {
           return error;
@@ -273,7 +378,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
       );
     }
     expect(await row('notices', id)).toBe(original);
-    expect(await row('row_move_tombstones', id)).toBeUndefined();
+    expect(await row('notice_deletions', id)).toBeUndefined();
   });
 
   it('commits a successful move when an overlapping sibling on the same transaction is refused (C12)', async () => {
@@ -293,16 +398,16 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
       const [success, refused] = await db.db.transaction(async tx => {
         await tx.execute(sql`select id from platform.notices where id in (${moved}, ${kept}) for update`);
         return Promise.allSettled([
-          moveRow(tx, { ...OUT, key: moved, where: eq(notices.id, moved) }),
-          moveRow(tx, { ...OUT, key: kept, where: eq(notices.id, kept) }),
+          moveRow(tx, { ...moveOut(), key: moved, where: eq(notices.id, moved) }),
+          moveRow(tx, { ...moveOut(), key: kept, where: eq(notices.id, kept) }),
         ]);
       });
-      expect(success).toMatchObject({ status: 'fulfilled', value: { kind: 'moved' } });
+      expect(success).toMatchObject({ status: 'fulfilled', value: 'moved' });
       expect(refused).toMatchObject({ status: 'rejected', reason: { code: 'incomplete' } });
       expect(await row('notices', moved)).toBeUndefined();
-      expect(await row('row_move_tombstones', moved)).toContain('successful sibling');
+      expect(await row('notice_deletions', moved)).toContain('successful sibling');
       expect(await row('notices', kept)).toBe(keptBefore);
-      expect(await row('row_move_tombstones', kept)).toBeUndefined();
+      expect(await row('notice_deletions', kept)).toBeUndefined();
     } finally {
       await migrate.pool.query(
         'drop trigger row_move_skip_sibling on platform.notices; drop function platform.row_move_skip_sibling()',
@@ -310,9 +415,9 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     }
   });
 
-  it('re-reads the source after losing a concurrent move of the same id (C12)', async () => {
+  it('reports missing after losing a concurrent move of the same id (C12)', async () => {
     const id = await seedLive('one winner');
-    const move = { ...OUT, key: id, where: eq(notices.id, id) };
+    const move = { ...moveOut(), key: id, where: eq(notices.id, id) };
     let loser: ReturnType<typeof moveRow> | undefined;
     try {
       const winner = await db.db.transaction(async tx => {
@@ -323,10 +428,10 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
         await waitForBlockedTransaction(identity.rows[0]?.pid);
         return result;
       });
-      expect(winner.kind).toBe('moved');
-      expect(await loser).toEqual({ kind: 'missing' });
+      expect(winner).toBe('moved');
+      expect(await loser).toBe('missing');
       expect(await row('notices', id)).toBeUndefined();
-      expect(await row('row_move_tombstones', id)).toContain('one winner');
+      expect(await row('notice_deletions', id)).toContain('one winner');
     } finally {
       await loser?.catch(() => undefined);
     }
@@ -342,23 +447,24 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
       await migrate.db.transaction(async tx => {
         const identity = await tx.execute(sql`select pg_backend_pid() as pid`);
         await tx.execute(sql`
-          insert into platform.row_move_tombstones
-            (id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, until, created_at)
-          select id, workspace_id, author_actor_id, 'occupant', 'occupant', content_ko, content_en, until, created_at
+          insert into platform.notice_deletions
+            (id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, until, created_at, deleted_at, deleted_by)
+          select id, workspace_id, author_actor_id, 'occupant', 'occupant', content_ko, content_en, until, created_at,
+            now(), author_actor_id
           from platform.notices where id = ${id}
         `);
         racingMove = db.db.transaction(async other => {
-          await moveRow(other, { ...OUT, key: sibling, where: eq(notices.id, sibling) });
-          return moveRow(other, { ...OUT, key: id, where: eq(notices.id, id) });
+          await moveRow(other, { ...moveOut(), key: sibling, where: eq(notices.id, sibling) });
+          return moveRow(other, { ...moveOut(), key: id, where: eq(notices.id, id) });
         });
         void racingMove.catch(() => undefined);
         await waitForBlockedTransaction(identity.rows[0]?.pid);
       });
-      await expect(racingMove).rejects.toMatchObject({ code: '23505', constraint: 'row_move_tombstones_pkey' });
+      await expect(racingMove).rejects.toMatchObject({ code: '23505', constraint: 'notice_deletions_pkey' });
       expect(await row('notices', id)).toBe(before);
-      expect(await row('row_move_tombstones', id)).toContain('occupant');
+      expect(await row('notice_deletions', id)).toContain('occupant');
       expect(await row('notices', sibling)).toBe(siblingBefore);
-      expect(await row('row_move_tombstones', sibling)).toBeUndefined();
+      expect(await row('notice_deletions', sibling)).toBeUndefined();
     } finally {
       await racingMove?.catch(() => undefined);
     }
@@ -366,20 +472,48 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
 
   it('is missing, not occupied, when the source holds no such row: nothing reaches the destination (C13)', async () => {
     const id = randomUUID();
-    expect(await db.db.transaction(tx => moveRow(tx, { ...OUT, key: id, where: eq(notices.id, id) }))).toEqual({
-      kind: 'missing',
-    });
-    expect(await row('row_move_tombstones', id)).toBeUndefined();
+    expect(await db.db.transaction(tx => moveRow(tx, { ...moveOut(), key: id, where: eq(notices.id, id) }))).toBe('missing');
+    expect(await row('notice_deletions', id)).toBeUndefined();
   });
 
   it('is missing when the predicate names one row that is not the keyed one: nothing reaches the destination', async () => {
     const [keyed, other] = [randomUUID(), randomUUID()];
     await seedLive('other', other);
-    expect(await db.db.transaction(tx => moveRow(tx, { ...OUT, key: keyed, where: eq(notices.id, other) }))).toEqual({
-      kind: 'missing',
-    });
+    expect(await db.db.transaction(tx => moveRow(tx, { ...moveOut(), key: keyed, where: eq(notices.id, other) }))).toBe('missing');
     expect(await row('notices', other)).toBeDefined();
-    expect(await Promise.all([keyed, other].map(id => row('row_move_tombstones', id)))).toEqual([undefined, undefined]);
+    expect(await Promise.all([keyed, other].map(id => row('notice_deletions', id)))).toEqual([undefined, undefined]);
+  });
+
+  it('reports missing when the keyed row is outside the scope even if the destination is occupied', async () => {
+    const id = await seedLive('outside the scope');
+    await seedTombstone('occupant', id);
+    const before = [await row('notices', id), await row('notice_deletions', id)];
+    const result = await db.db.transaction(tx =>
+      moveRow(tx, { ...moveOut(), key: id, where: eq(notices.titleKo, 'inside the scope') }),
+    );
+
+    expect(result).toBe('missing');
+    expect([await row('notices', id), await row('notice_deletions', id)]).toEqual(before);
+  });
+
+  it.each([
+    ['an overlap with columns', tombstones.revision, /destination column .*revision is listed twice/],
+    ['a foreign column', notices.updatedAt, /destination column .* does not belong/],
+  ] as const)('refuses set with %s before issuing a statement', async (_case, column, error) => {
+    await db.db.transaction(async tx => {
+      const execute = vi.spyOn(tx, 'execute');
+      try {
+        await expect(moveRow(tx, {
+          ...OUT,
+          set: [[column, 2]],
+          key: randomUUID(),
+          where: sql`false`,
+        })).rejects.toThrow(error);
+        expect(execute).not.toHaveBeenCalled();
+      } finally {
+        execute.mockRestore();
+      }
+    });
   });
 
   it('refuses a source column that belongs to another table, before anything moves (C14)', async () => {
@@ -390,10 +524,10 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
       i === 0 ? ([to, tombstones.id] as Pair) : ([to, defined(OUT.columns[i], 'column pair')[1]] as Pair),
     );
     await expect(
-      db.db.transaction(tx => moveRow(tx, { ...OUT, columns: foreign, key: id, where: eq(notices.id, id) })),
-    ).rejects.toThrow(/source column platform.row_move_tombstones.id does not belong/);
+      db.db.transaction(tx => moveRow(tx, { ...moveOut(), columns: foreign, key: id, where: eq(notices.id, id) })),
+    ).rejects.toThrow(/source column platform.notice_deletions.id does not belong/);
     expect(await row('notices', id)).toBe(original);
-    expect(await row('row_move_tombstones', id)).toBeUndefined();
+    expect(await row('notice_deletions', id)).toBeUndefined();
   });
 
   it('refuses a destination column that belongs to another table or is listed twice (C14)', async () => {
@@ -402,7 +536,7 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     await expect(
       db.db.transaction(tx =>
         moveRow(tx, {
-          ...OUT,
+          ...moveOut(),
           columns: [
             [notices.id as unknown as PgColumn, notices.id],
             ...OUT.columns.slice(1),
@@ -414,10 +548,10 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     ).rejects.toThrow(/destination column platform.notices.id does not belong/);
     await expect(
       db.db.transaction(tx =>
-        moveRow(tx, { ...OUT, columns: [defined(OUT.columns[0], 'first column pair'), ...OUT.columns], key: id, where: eq(notices.id, id) }),
+        moveRow(tx, { ...moveOut(), columns: [defined(OUT.columns[0], 'first column pair'), ...OUT.columns], key: id, where: eq(notices.id, id) }),
       ),
     ).rejects.toThrow(/destination column .*id/);
-    expect(await row('row_move_tombstones', id)).toBeUndefined();
+    expect(await row('notice_deletions', id)).toBeUndefined();
   });
 
   it('quotes a table and column name holding a quote, and does not report another unique constraint as occupied (C14, C13)', async () => {
@@ -445,10 +579,12 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
       await migrate.pool.query(`update platform."odd""moves" set plain = 'own' where "a""b" = $1`, [id]);
       expect(
         await db.db.transaction(tx => moveRow(tx, { ...move, key: id, where: sql.raw(`"odd""moves"."a""b" = '${id}'`) })),
-      ).toEqual({ kind: 'moved', row: { 'a"b': id, plain: 'own' } });
+      ).toBe('moved');
+      const copied = await migrate.pool.query(`select * from platform."odd""moves_copy" where "a""b" = $1`, [id]);
+      expect(copied.rows).toEqual([{ 'a"b': id, plain: 'own' }]);
       expect(
         await db.db.transaction(tx => moveRow(tx, { ...move, key: id, where: sql.raw(`"odd""moves"."a""b" = '${id}'`) })),
-      ).toEqual({ kind: 'missing' });
+      ).toBe('missing');
     } finally {
       await migrate.pool.query('drop table platform."odd""moves_copy", platform."odd""moves"');
     }
