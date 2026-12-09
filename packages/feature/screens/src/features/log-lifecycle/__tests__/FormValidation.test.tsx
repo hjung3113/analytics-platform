@@ -43,28 +43,6 @@ describe('LifecycleForm submit validation', () => {
     expect(control).toHaveFocus();
     expect(run).not.toHaveBeenCalled();
   });
-  it('keeps a Round open when the sample-order grid reports an invalid row', async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, '', '/?variant=a');
-    const presentation: ScreenProps['ui'] = {
-      ...ui,
-      roundSampleOrder: ({ onChange }) => (
-        <button type="button" onClick={() => onChange([2], { hasErrors: true })}>행 오류 만들기</button>
-      ),
-    };
-    try {
-      render(<MenuQueryHost navigate={vi.fn()}><LifecycleForm {...props()} ui={presentation} name="roundOpen"
-        title="Round 열기" initial={{ projectId: ID, sourceOwner: 'fab-team' }} onClose={vi.fn()} /></MenuQueryHost>);
-      await user.type(screen.getByRole('textbox', { name: '샘플 1 위치' }), 'sample.log');
-      await user.type(screen.getByRole('textbox', { name: '샘플 1 SHA-256' }), 'a'.repeat(64));
-      await user.click(screen.getByRole('button', { name: '행 오류 만들기' }));
-      await user.click(screen.getByRole('button', { name: 'Round 열기' }));
-      expect(run).not.toHaveBeenCalled();
-    } finally {
-      window.history.replaceState(null, '', '/');
-    }
-  });
-
   it('Round open marks every blank or malformed sample field and keeps focus on the first one', async () => {
     const user = userEvent.setup();
     renderForm('roundOpen', 'Round 열기', { projectId: ID });

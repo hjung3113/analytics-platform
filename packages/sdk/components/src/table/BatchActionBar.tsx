@@ -116,7 +116,7 @@ export function BatchActionBar<Row>({
       onRowsSucceeded(succeeded);
       onSuccess?.(succeeded.length);
     }
-    if (!previous) setDraft(null);
+    if (!previous && failures.length === 0) setDraft(null);
   }
 
   const waitingForReason = action?.reason === 'required' && !reason.trim();

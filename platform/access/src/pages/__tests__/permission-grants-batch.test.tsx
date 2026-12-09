@@ -57,3 +57,60 @@ it.each(['a', 'b'])('revokes three checked grants with one reason in variant %s'
   expect(writes.every(write => write.reason === '업무 변경')).toBe(true);
   expect(list.getAllByRole('checkbox')).toHaveLength(1);
 });
+
+it.each(['a', 'b'])('keeps the failed grant and its reason ready to retry in variant %s', async variant => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  resetFeatureSessionForTests();
+  setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+  const remaining = new Set(grants.map(row => row.id));
+  const failedId = grants[1]!.id;
+  const writes: { id: string; reason: string }[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(String(input), 'http://localhost');
+    if (pathname.endsWith('/me/permissions/check')) return Response.json({ state: 'approved', decision: { allow: true } });
+    if (pathname.endsWith('/permissions/grants')) return Response.json({ items: grants.filter(row => remaining.has(row.id)) });
+    const id = pathname.match(/\/permissions\/grants\/([^/]+)\/revoke$/)?.[1];
+    if (init?.method === 'POST' && id) {
+      const refuseOnce = id === failedId && !writes.some(write => write.id === id);
+      writes.push({ id, reason: JSON.parse(String(init.body)).reason });
+      if (refuseOnce) return Response.json({}, { status: 503 });
+      remaining.delete(id);
+      return Response.json({ id, revoked_at: createdAt });
+    }
+    return Response.json({ items: [] });
+  }));
+
+  const user = userEvent.setup();
+  mountAt(`/operations/permission-grants?variant=${variant}`);
+  const list = within(await screen.findByTestId('permission-grants-list', undefined, LAZY_MOUNT_WAIT));
+  const [first, , third] = await list.findAllByRole('checkbox', undefined, LAZY_MOUNT_WAIT);
+  if (!first || !third) throw new Error('Three grants are required for this test.');
+  const table = list.getByRole('table');
+  const checkboxColumn = table.querySelector('colgroup > col');
+  const header = list.getByRole('columnheader', { name: '대상 · 권한' }).closest('tr');
+  const row = first.closest('tr');
+  await user.click(first);
+  fireEvent.click(third, { shiftKey: true });
+  const reason = list.getByRole<HTMLInputElement>('textbox', { name: /사유/ });
+  const revoke = list.getByRole<HTMLButtonElement>('button', { name: '권한 회수' });
+  if (variant === 'b') {
+    expect(list.queryByRole('columnheader', { name: '대상 · 권한' })).toBeNull();
+    expect(first.closest('tr')).toBe(row);
+    expect(table.classList.contains('table-fixed')).toBe(true);
+    expect(checkboxColumn?.classList.contains('w-12')).toBe(true);
+    expect(table.querySelector('colgroup > col')).toBe(checkboxColumn);
+    expect(header?.className).toBe('h-20');
+    expect(revoke.closest('tr')?.className).toBe(header?.className);
+  }
+  await user.type(reason, '분기 점검');
+  await user.click(revoke);
+
+  expect(await list.findByText('2개 완료 · 1개 실패')).toBeTruthy();
+  expect(list.getAllByRole('checkbox', { checked: true })).toHaveLength(1);
+  expect(list.getByRole('listitem').textContent).toMatch(/VOC 분류.*일시적 오류/);
+  expect(reason.value).toBe('분기 점검');
+  expect(revoke.disabled).toBe(false);
+  await user.click(list.getByRole('button', { name: '실패한 행만 다시 시도' }));
+  expect(await list.findByText('3개 완료 · 0개 실패')).toBeTruthy();
+  expect(writes.slice(3)).toEqual([{ id: failedId, reason: '분기 점검' }]);
+});

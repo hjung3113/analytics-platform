@@ -259,37 +259,6 @@ describe('lifecycle interactions with the real Kernel host', () => {
     await waitFor(() => expect(text('MODEL-B · 다른 모델')).toBe(true));
     expect(query().get('modelId')).toBe(ID);
   });
-  it.each(['a', 'b'])('shows sample-order paste errors before writing a Round in variant %s', async variant => {
-    const t = mount(`&variant=${variant}`, 1, 'project', query =>
-      query.endpoint === 'logLifecycle.projectDetail' ? ok({ ...project, openRound: null, nextStages: [] }) : undefined);
-    await waitFor(() => expect(button('Round 열기')).toBeTruthy());
-    click(button('Round 열기'));
-    const form = element('form');
-    const orderGrid = element('section[aria-label="샘플 순서 지정"]', form);
-    const pasteTarget = variant === 'a' ? '1 · 샘플 순서' : '여기에 엑셀 범위를 붙여넣으세요';
-    const event = new Event('paste', { bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'clipboardData', {
-      value: { getData: (type: string) => type === 'text/plain' ? '2\n잘못된 값' : '' },
-    });
-    act(() => element(`textarea[aria-label="${pasteTarget}"]`, orderGrid).dispatchEvent(event));
-    expect(text('샘플 순서: 1 이상의 정수를 입력해 주세요.', orderGrid)).toBe(true);
-    change('#lifecycle-sourceOwner', '합성 개발팀');
-    change('#file-ref-0', 'sample-1.log');
-    change('#file-sha-0', 'a'.repeat(64));
-    click(button('샘플 추가', form));
-    change('#file-ref-1', 'sample-2.log');
-    change('#file-sha-1', 'b'.repeat(64));
-    click(button('Round 열기', form));
-    expect(t.sent).toHaveLength(0);
-
-    change('textarea[aria-label="2 · 샘플 순서"]', '1');
-    click(button('Round 열기', form));
-    await waitFor(() => expect(t.sent).toHaveLength(1));
-    expect(t.sent[0]?.request.input).toMatchObject({
-      sampleSet: { files: [{ fileRef: 'sample-2.log', order: 1 }, { fileRef: 'sample-1.log', order: 2 }] },
-    });
-  });
-
   it('preserves the placement node when opening a Round within the same project', async () => {
     const node = `v/${ID}/p/none/m/${B}`;
     mount(`&node=${encodeURIComponent(node)}`, 1, 'project');

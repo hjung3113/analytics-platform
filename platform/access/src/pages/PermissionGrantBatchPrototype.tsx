@@ -37,13 +37,14 @@ function GrantBatch({ variant, copy, rows, canRun, run, onSuccess, reasonMaxLeng
       return next;
     })} />;
   return <>
-    <table className="w-full text-left">
+    <table className="w-full table-fixed text-left">
+      <colgroup><col className="w-12" /><col /></colgroup>
       <thead className="bg-surface-band text-sm text-text-secondary">
-        <tr hidden={variant === 'b' && selection.count > 0}>
-          <th scope="col" className="w-10 px-3"><span className="sr-only">{copy.selectColumn}</span></th>
+        <tr hidden={variant === 'b' && selection.count > 0} className={variant === 'b' ? 'h-20' : undefined}>
+          <th scope="col" className="px-3"><span className="sr-only">{copy.selectColumn}</span></th>
           <th scope="col" className="p-2 font-medium">{copy.heading}</th>
         </tr>
-        {variant === 'b' && <tr><td colSpan={2}>{bar}</td></tr>}
+        {variant === 'b' && <tr className={selection.count > 0 ? 'h-20' : undefined}><td colSpan={2}>{bar}</td></tr>}
       </thead>
       <tbody>
         {rows.map(row => <tr key={row.id} className="border-b border-border-subtle">

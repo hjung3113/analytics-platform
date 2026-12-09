@@ -1,8 +1,9 @@
-import { commonMessages, importMessages } from '../../messages';
+import { commonMessages, importMessages, modelsMessages } from '../../messages';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, Info, X } from 'lucide-react';
 import { type ActionResult, type ActionSpec, type ApiResponse, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
+import { PastedRowsInput } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
   Button, Callout, FieldLabel, ProgressMeter, StatusBadge, Textarea, cn, copyText,
@@ -14,9 +15,9 @@ import {
   type ImportRowView, type ImportStepResult, type ImportValidateInput,
 } from '../../endpoints';
 import { ImportRowsTable } from './ImportTables';
-import { clearDraft, readDraft, writeDraft } from './importDraft';
+import { clearDraft, readDraft, writeDraft, type ImportDraftOwner } from './importDraft';
 import {
-  EXAMPLE, IMPORT_TABLE_MESSAGES, JOB_STATUS_COPY, PASTE_ROW_LIMIT, STEP_LABEL, TEMPLATE_HEADER, importHeaders, actionFailureCopy, applyEndText, cellOf, conflictText, countNewParents, fetchAllRows, nextStep, pasteRefusalCopy,
+  EXAMPLE, IMPORT_TABLE_MESSAGES, JOB_STATUS_COPY, PASTE_ROW_LIMIT, STEP_LABEL, TEMPLATE_HEADER, importGridText, importHeaders, actionFailureCopy, applyEndText, cellOf, conflictText, countNewParents, fetchAllRows, nextStep, pasteRefusalCopy,
   previousStep, resolveInBatches, runApplyLoop, stepSkipped, type AllRows, type ApplyEnd, type ApplyProgress, type StepId,
 } from './importModel';
 
@@ -64,17 +65,21 @@ const countRows = (rows: readonly ImportRowView[]) => {
 };
 
 /**
- * 모델 가져오기 (#1195 c, owner-confirmed variant A): the wizard replaces the catalog list. 목록 붙여넣기 → 검사 결과 → 확인 필요 행 정리 (only with
- * conflicts) → 적용 결과. Nothing is saved before 「적용」; leaving earlier cancels the staged job. Reads and writes go through the declared
+ * 모델 가져오기 (#1195 c): a clean check opens the apply summary directly. Checks with errors or conflicts show the plan first.
+ * Nothing is saved before 「적용」; leaving earlier cancels the staged job. Reads and writes go through the declared
  * import actions and `importDetail` only.
  */
 export function ImportWizard({ onExit }: { onExit: (changed: boolean) => void }) {
-  // Keyed by user: a session change remounts the wizard, so no text, plan or job of one user is shown or saved under another.
-  const { user } = usePlatform();
-  return <ImportWizardFor key={user.id} userId={user.id} onExit={onExit} />;
+  const { adapter, pageParam, revision, scope: { scopeId }, session, user } = usePlatform();
+  const candidate = pageParam('variant');
+  const variant = candidate === 'a' || candidate === 'b' ? candidate : null;
+  const owner = useMemo(() => variant ? { adapter, session, revision, scopeId } : user.id,
+    [adapter, revision, scopeId, session, user.id, variant]);
+  const key = variant ? JSON.stringify([user.id, revision, scopeId, variant]) : user.id;
+  return <ImportWizardFor key={key} owner={owner} variant={variant} onExit={onExit} />;
 }
 
-function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed: boolean) => void }) {
+function ImportWizardFor({ owner, variant, onExit }: { owner: ImportDraftOwner; variant: 'a' | 'b' | null; onExit: (changed: boolean) => void }) {
   const { lang, t, tx, text: kernelText } = useI18n();
   const headers = importHeaders(lang);
   const { toast } = usePlatform();
@@ -88,10 +93,12 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   useEffect(() => { fetchRef.current = detailFetch.fetch; });
   const fetchDetail = useCallback((params: ImportDetailParams, signal?: AbortSignal): Promise<ApiResponse<ImportDetail>> => fetchRef.current(params, signal), []);
 
-  const [saved] = useState(() => readDraft(userId));
+  const [saved] = useState(() => readDraft(owner));
   const [step, setStep] = useState<StepId>(1);
   const [text, setText] = useState(saved?.text ?? '');
   const [sourceName, setSourceName] = useState<string | null>(saved?.sourceName ?? null);
+  const [gridRows, setGridRows] = useState(saved?.grid?.rows ?? null);
+  const [gridHasErrors, setGridHasErrors] = useState(saved?.grid?.hasErrors ?? false);
   /** A staged job saved by an earlier visit and not loaded yet; `failed` once cancelling it was refused. */
   const [resume, setResume] = useState<{ jobId: string; failed?: boolean } | null>(saved?.jobId ? { jobId: saved.jobId } : null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -125,12 +132,14 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
 
   const activeJobId = job?.id ?? resume?.jobId ?? null;
   const finished = phase === 'finished';
-  const hasDraft = text.trim() !== '' || activeJobId !== null;
+  const usingGrid = variant !== null && (gridRows !== null || (text === '' && sourceName === null));
+  const hasDraft = text.trim() !== '' || activeJobId !== null || gridHasErrors;
+  const draftGrid = useMemo(() => gridRows === null ? {} : { grid: { rows: gridRows, hasErrors: gridHasErrors } }, [gridRows, gridHasErrors]);
   // The draft (text, file name, staged job) survives leaving through the menu; it ends with the apply or an explicit 그만두기.
   useEffect(() => {
-    if (finished || !hasDraft) { clearDraft(userId); return; }
-    writeDraft(userId, { text, sourceName, jobId: activeJobId });
-  }, [finished, hasDraft, text, sourceName, activeJobId, userId]);
+    if (finished || !hasDraft) { clearDraft(owner); return; }
+    writeDraft(owner, { text, sourceName, jobId: activeJobId, ...draftGrid });
+  }, [finished, hasDraft, text, sourceName, activeJobId, owner, draftGrid]);
   useEffect(() => {
     if (finished || !hasDraft) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -164,7 +173,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     }
     const next = await read(current.detail.job.id);
     if (!next) return false;
-    setError(null); setStep(2); setRevision(n => n + 1);
+    setError(null); setStep(next.detail.job.status === 'validated' ? 4 : 2); setRevision(n => n + 1);
     return true;
   }, [read, validate]);
 
@@ -180,7 +189,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
       if (res.outcome !== 'ok' || !res.data) { setError({ text: actionFailureCopy(res.outcome) }); return; }
       // The job exists on the server from here on: keep its id at once, so a failed read leaves 이어서 하기 (retry) and 새로 시작 (cancel).
       // Saved to the draft synchronously too: the passive effect would run only after a render, and an unmount mid-read must not lose the id.
-      writeDraft(userId, { text, sourceName, jobId: res.data.jobId });
+      writeDraft(owner, { text, sourceName, jobId: res.data.jobId, ...draftGrid });
       setResume({ jobId: res.data.jobId });
       const staged = await read(res.data.jobId);
       if (staged) { setResume(null); await check(staged); }
@@ -249,6 +258,10 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     return res.outcome === 'ok';
   }
 
+  function resetInput() {
+    setText(''); setSourceName(null); setGridRows(null); setGridHasErrors(false); setRevision(n => n + 1);
+  }
+
   /** 이어서 하기: reloads the saved job; only one that has not started applying can be picked up. */
   const resumeJob = async () => {
     if (!resume) return;
@@ -262,7 +275,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         setResume(null); setEnd({ kind: 'failed' }); setPhase('stopped'); setStep(4); setRevision(n => n + 1);
         return;
       }
-      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); setText(''); setSourceName(null); setError({ text: importMessages.cannotResume }); return; }
+      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); resetInput(); setError({ text: importMessages.cannotResume }); return; }
       setResume(null);
       if (status === 'mapped') await check(loaded); else { setStep(2); setRevision(n => n + 1); }
     } finally { setWorking(null); }
@@ -277,7 +290,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         setError({ text: importMessages.cancelDraftFailed });
         return;
       }
-      setResume(null); setText(''); setSourceName(null);
+      setResume(null); resetInput();
     } finally { setWorking(null); }
   };
 
@@ -288,7 +301,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   };
   const confirmExit = async (force = false) => {
     if (!force && !(await cancelJob())) { setLeaving({ error: importMessages.cancelExitFailed }); return; }
-    clearDraft(userId);
+    clearDraft(owner);
     onExit(false);
   };
 
@@ -300,11 +313,13 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   // Why «검사» is off, named under it (#2574 variant b): the earlier job's choice comes first, as its notice says.
   const checkBlockers: readonly [boolean, string][] = [
     [resume !== null, tx(importMessages.resumeBeforeCheck)],
+    [gridHasErrors, tx(importMessages.gridErrorsBeforeCheck)],
     [text.trim() === '', tx(importMessages.pasteBeforeCheck)],
   ];
   const checkBlocked = checkBlockers.find(([blocking]) => blocking)?.[1];
   if (step === 1) {
-    const dataRows = Math.max(0, text.split(/\r\n|\n|\r/).filter(l => l.trim() !== '').length - 1);
+    const dataRows = usingGrid ? gridRows?.filter(row => row.some(cell => cell.trim() !== '')).length ?? 0
+      : Math.max(0, text.split(/\r\n|\n|\r/).filter(l => l.trim() !== '').length - 1);
     body = <div className="grid gap-4">
       {resume && <Notice tone="blue" title={tx(importMessages.canResume)}
         action={<div className="flex flex-wrap gap-2">
@@ -313,29 +328,40 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
           {resume.failed && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(true); }}>{tx(importMessages.freshAnyway)}</Button>}
         </div>}>{tx(importMessages.resumeHelp)}</Notice>}
       <div className="grid gap-1.5">
-        <FieldLabel htmlFor={`${uid}-paste`}>{tx(importMessages.pasteList)}</FieldLabel>
-        <p id={`${uid}-help`} className="text-sm text-text-secondary">{tx(importMessages.pasteHelp)}</p>
-        <div className="t-mono"><Textarea id={`${uid}-paste`} aria-describedby={`${uid}-help ${uid}-limit`} rows={12} value={text} spellCheck={false}
-          onChange={e => setText(e.target.value)} placeholder={`${headers.join('\t')}\n${EXAMPLE.rows[0]!.join('\t')}`} /></div>
+        {!usingGrid && <FieldLabel htmlFor={`${uid}-paste`}>{tx(importMessages.pasteList)}</FieldLabel>}
+        <p id={`${uid}-help`} className="text-sm text-text-secondary">{tx(usingGrid ? importMessages.gridHelp : importMessages.pasteHelp)}</p>
+        {usingGrid ? <PastedRowsInput key={revision} label={tx(importMessages.pasteList)} describedBy={`${uid}-help ${uid}-limit`}
+          pasteFirst={variant === 'b'} disabled={busy} maxRows={PASTE_ROW_LIMIT} {...(gridRows ? { initialRows: gridRows } : {})}
+          columns={[
+            { label: tx(importMessages.makerName), required: true },
+            { label: tx(importMessages.processName) },
+            { label: tx(modelsMessages.name), required: true },
+          ]}
+          onChange={(_rows, errors) => setGridHasErrors(errors.length > 0)}
+          onDraftChange={next => { setGridRows(next); setText(importGridText(next)); }} />
+          : <div className="t-mono"><Textarea id={`${uid}-paste`} aria-describedby={`${uid}-help ${uid}-limit`} rows={12} value={text} spellCheck={false}
+            onChange={e => setText(e.target.value)} placeholder={`${headers.join('\t')}\n${EXAMPLE.rows[0]!.join('\t')}`} /></div>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p id={`${uid}-limit`} className="t-caption text-text-muted">{tx(importMessages.rowLimit(PASTE_ROW_LIMIT))}{dataRows > 0 && <span className="tabular">{tx(importMessages.pastedRows(dataRows))}</span>}{sourceName && <span>{tx(importMessages.file(sourceName))}</span>}</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="secondary" onClick={() => { void copyText(TEMPLATE_HEADER).then(ok => toast(ok ? tx(importMessages.headerCopied) : tx(importMessages.copyFailed), { tone: ok ? 'info' : 'warning' })); }}>{tx(importMessages.copyTemplate)}</Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()}>{tx(importMessages.openCsv)}</Button>
+            {!usingGrid && <Button type="button" size="sm" variant="secondary" onClick={() => { void copyText(TEMPLATE_HEADER).then(ok => toast(ok ? tx(importMessages.headerCopied) : tx(importMessages.copyFailed), { tone: ok ? 'info' : 'warning' })); }}>{tx(importMessages.copyTemplate)}</Button>}
+            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>{tx(importMessages.openCsv)}</Button>
             <input ref={fileInput} type="file" accept=".csv,text/csv" aria-label={tx(importMessages.selectCsv)} tabIndex={-1} className="sr-only" onChange={e => {
               const file = e.target.files?.[0]; e.target.value = '';
-              if (file) void file.text().then(content => { setText(content); setSourceName(file.name); setError(null); }).catch(() => setError({ text: commonMessages.fileReadFailed }));
+              if (file) void file.text().then(content => {
+                setGridRows(null); setGridHasErrors(false); setText(content); setSourceName(file.name); setError(null);
+              }).catch(() => setError({ text: commonMessages.fileReadFailed }));
             }} />
           </div>
         </div>
       </div>
-      <figure className="grid gap-1.5">
+      {!usingGrid && <figure className="grid gap-1.5">
         <figcaption className="t-caption text-text-muted">{tx(importMessages.example)}</figcaption>
         <Table className="max-w-xl">
           <TableHeader><TableRow>{headers.map(h => <TableHead key={h} scope="col">{h}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{EXAMPLE.rows.map(r => <TableRow key={r.join()}>{r.map((c, i) => <TableCell key={i}>{c}</TableCell>)}</TableRow>)}</TableBody>
         </Table>
-      </figure>
+      </figure>}
     </div>;
   } else if (step === 2 && job && plan) {
     body = <div className="grid gap-3">

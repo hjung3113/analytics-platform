@@ -909,6 +909,8 @@ export const importMessages = {
   resumeHelp: { ko: '이전에 검사한 작업이 남아 있습니다. 아직 적용하지 않았으므로 카탈로그는 바뀌지 않았습니다. 「새로 시작」은 그 작업을 취소하고 붙여넣은 내용을 지웁니다.', en: 'The previous check is still available. The catalog has not changed. Start fresh cancels that job and clears the pasted list.' },
   pasteList: { ko: '붙여넣을 목록', en: 'List to paste' },
   pasteHelp: { ko: '엑셀에서 설비사명 · 모델명 · 공정명 열을 머리글 행과 함께 복사해 붙여넣으세요. 공정이 여러 개면 쉼표로 구분합니다.', en: `Paste the columns from Excel, including the header row. For Maker, use ${makerHeaderAlternatives}. For Model, use ${modelHeaderAlternatives}. For the optional Process column, use process_names, process_codes, or another accepted alias. Separate multiple processes with commas.` },
+  gridHelp: { ko: '설비사명 · 공정명 · 모델명 순서로 머리글 아래 행을 복사해 붙여넣거나 직접 입력하세요. 공정은 쉼표로 구분하며, 공정 칸을 비우면 기존 연결을 해제합니다.', en: 'Copy data rows in maker, process, model order, or enter them in the grid. Separate processes with commas. A blank process cell removes existing process links.' },
+  gridErrorsBeforeCheck: { ko: '표에서 오류가 표시된 행을 고치면 검사할 수 있습니다.', en: 'Fix the rows with errors before checking the list.' },
   headerCopied: { ko: '머리글 행을 복사했습니다', en: 'Header row copied' },
   copyFailed: { ko: '복사하지 못했습니다. 직접 입력해 주세요.', en: 'Could not copy. Enter the headers manually.' },
   copyTemplate: { ko: '양식 복사', en: 'Copy template' },

@@ -27,8 +27,13 @@ export type PastedRowError = { row: number; column: number; message: string };
 export type PastedRowsInputProps<Value = string> = {
   columns: readonly PastedRowsColumn<Value>[];
   maxRows: number;
+  label?: string;
+  describedBy?: string;
   /** Valid rows only, in input order. Use errors to decide whether the complete draft can be submitted. */
   onChange(rows: readonly (readonly (Value | string)[])[], errors: readonly PastedRowError[]): void;
+  /** Restore raw cells when remounting a saved draft, including rows with errors. */
+  initialRows?: readonly (readonly string[])[];
+  onDraftChange?(rows: readonly (readonly string[])[]): void;
   /** Open with a paste target that expands into the grid after a range is pasted or the edit button is used. */
   pasteFirst?: boolean;
   disabled?: boolean;
@@ -62,14 +67,15 @@ function inspect<Value>(rows: readonly DraftRow[], columns: readonly PastedRowsC
 }
 
 export function PastedRowsInput<Value = string>({
-  columns, maxRows, onChange, pasteFirst = false, disabled = false,
+  columns, maxRows, label, describedBy, onChange, initialRows, onDraftChange, pasteFirst = false, disabled = false,
 }: PastedRowsInputProps<Value>) {
   const t = useMessages(messages);
   const id = useId();
-  const nextId = useRef(1);
+  const nextId = useRef(Math.max(1, initialRows?.length ?? 0));
   const plainPaste = useRef(false);
-  const [rows, setRows] = useState<DraftRow[]>([{ id: 0, cells: [] }]);
-  const [grid, setGrid] = useState(!pasteFirst);
+  const [rows, setRows] = useState<DraftRow[]>(() => initialRows?.length
+    ? initialRows.map((cells, id) => ({ id, cells: [...cells] })) : [{ id: 0, cells: [] }]);
+  const [grid, setGrid] = useState(!pasteFirst || Boolean(initialRows?.length));
   const [notice, setNotice] = useState<'oversized' | 'extraColumns' | null>(null);
   const pasteTarget = useRef<HTMLTextAreaElement>(null);
   const firstCell = useRef<HTMLTextAreaElement>(null);
@@ -93,6 +99,7 @@ export function PastedRowsInput<Value = string>({
     setRows(next);
     const result = inspect(next, columns, t);
     onChange(result.valid, result.errors);
+    onDraftChange?.(next.map(row => Array.from(row.cells, cell => cell ?? '')));
   }
 
   function openGrid(next: DraftRow[]) {
@@ -137,19 +144,17 @@ export function PastedRowsInput<Value = string>({
     onBlur={() => { plainPaste.current = false; }}>
     {grid ? <>
       <div className="overflow-x-auto rounded-md border border-border-subtle">
-        <table className="w-full text-sm">
+        <table aria-label={label} aria-describedby={describedBy} className="w-full text-sm">
           <thead className="bg-surface-card text-left">
             <tr>{columns.map((column, index) => <th key={index} scope="col" className="p-2 font-medium">
               {column.label}{column.required && <span className="ml-1 text-xs text-text-secondary">{t('requiredMark')}</span>}
             </th>)}<td /></tr>
           </thead>
           <tbody>
-            {!pasteFirst && <tr className="border-t border-border-subtle">
-              <td colSpan={columns.length + 1} className="p-2 text-text-secondary">{t('hint')}</td>
-            </tr>}
             {rows.map((row, index) => {
               const rowErrors = errorsByRow.get(index + 1) ?? [];
               return <RowCells key={row.id} row={row} index={index} prefix={id} columns={columns} errors={rowErrors}
+                hint={!pasteFirst && rows.length === 1 && row.cells.length === 0 ? t('hint') : undefined}
                 firstCellRef={index === 0 ? firstCell : undefined} disabled={disabled} removeLabel={t('remove', { row: index + 1 })}
                 onRemove={() => {
                   const next = rows.filter(item => item.id !== row.id);
@@ -169,7 +174,7 @@ export function PastedRowsInput<Value = string>({
       <Button type="button" variant="secondary" size="toolbar" className="justify-self-start"
         disabled={disabled || rows.length >= maxRows} onClick={() => update([...rows, { id: nextId.current++, cells: [] }])}>{t('add')}</Button>
     </> : <>
-      <Textarea ref={pasteTarget} aria-label={t('hint')} placeholder={t('hint')} onPaste={event => paste(event, 0, 0)} disabled={disabled} />
+      <Textarea ref={pasteTarget} aria-label={label ?? t('hint')} aria-describedby={describedBy} placeholder={t('hint')} onPaste={event => paste(event, 0, 0)} disabled={disabled} />
       <Button type="button" variant="secondary" size="toolbar" className="justify-self-start" disabled={disabled}
         onClick={() => {
           const text = pasteTarget.current?.value ?? '';
@@ -182,12 +187,13 @@ export function PastedRowsInput<Value = string>({
   </div>;
 }
 
-function RowCells({ row, index, prefix, columns, errors, firstCellRef, disabled, removeLabel, onRemove, onPaste, onCell }: {
+function RowCells({ row, index, prefix, columns, errors, hint, firstCellRef, disabled, removeLabel, onRemove, onPaste, onCell }: {
   row: DraftRow;
   index: number;
   prefix: string;
   columns: readonly PastedRowsColumn<unknown>[];
   errors: readonly PastedRowError[];
+  hint?: string | undefined;
   firstCellRef?: Ref<HTMLTextAreaElement> | undefined;
   disabled: boolean;
   removeLabel: string;
@@ -200,7 +206,7 @@ function RowCells({ row, index, prefix, columns, errors, firstCellRef, disabled,
       {columns.map((column, col) => {
         const error = errors.some(issue => issue.column === col);
         return <td key={col} className="p-2"><Textarea rows={1} ref={col === 0 ? firstCellRef : undefined} className="min-h-8 resize-y" aria-label={`${index + 1} · ${column.label}`}
-          value={row.cells[col] ?? ''} disabled={disabled} aria-required={column.required} aria-invalid={error}
+          placeholder={col === 0 ? hint : undefined} value={row.cells[col] ?? ''} disabled={disabled} aria-required={column.required} aria-invalid={error}
           aria-describedby={error ? `${prefix}-${row.id}-${col}` : undefined}
           onChange={event => onCell(col, event.target.value)} onPaste={event => onPaste(event, col)} /></td>;
       })}

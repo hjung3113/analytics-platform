@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
-import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem, PastedRowsInput } from '@ap/components';
+import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
 import type { AuditEvent, Text } from '@ap/contracts';
 import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
@@ -114,18 +114,7 @@ function IssueCommentScope({ children }: { children: React.ReactNode }) {
   return <IssueCommentHost.Provider value={comments}>{children}</IssueCommentHost.Provider>;
 }
 
-// The Round command accepts at most 1,000 samples.
-const ROUND_SAMPLE_ROW_CAP = 1_000;
-
 const ui: Presentation = {
-  roundSampleOrder: ({ pasteFirst, disabled, label, invalidNumber, onChange }) => <PastedRowsInput
-    pasteFirst={pasteFirst} disabled={disabled} maxRows={ROUND_SAMPLE_ROW_CAP}
-    columns={[{
-      label, required: true, parse: Number,
-      validate: cell => /^[1-9]\d*$/.test(cell.trim()) && Number.isSafeInteger(Number(cell)) ? null : invalidNumber,
-    }]}
-    onChange={(rows, errors) => onChange(rows.map(([value]) => Number(value)), { hasErrors: errors.length > 0 })}
-  />,
   issueDetail: parts => {
     const issueId = parts.issueId.toLowerCase();
     return <LifecycleIssueDetail key={issueId} parts={{ ...parts, issueId }} />;
