@@ -4,14 +4,14 @@
 // stand in for any live/tombstone pair; the later restore users (saved view, validation and permission requests)
 // pass their own column lists. Fix round 4 (C12–C14): open transactions only, `missing` beside `occupied`, column
 // ownership and quoted identifiers. Fix round 5 (C12): the source primary key is explicit, the scope names one row
-// or the move is refused, and copy + removal share the helper's own savepoint.
+// or the move is refused. Fix round 6: removal and copy share one statement, including when calls overlap.
 
 import { eq } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { type PgColumn, pgSchema, text, uuid } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createDb, type Db, type DbHandle } from '../../../db/client.js';
 import { noticeDeletions, notices } from '../../../db/schema/platform.js';
@@ -90,6 +90,16 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
       await migrate.pool.query(`select to_jsonb(t)::text as t from platform.${table} t where id = $1`, [id])
     ).rows[0]?.t as string | undefined;
 
+  const waitForBlockedTransaction = async (pid: unknown) => {
+    await vi.waitFor(async () => {
+      const blocked = await migrate.pool.query(
+        'select 1 from pg_stat_activity where datname = current_database() and $1::int = any(pg_blocking_pids(pid))',
+        [pid],
+      );
+      expect(blocked.rowCount).toBe(1);
+    }, { timeout: 3_000 });
+  };
+
   beforeAll(async () => {
     db = createDb(APP_URL);
     migrate = createDb(MIGRATE_URL);
@@ -156,18 +166,17 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     },
   );
 
-  // C12: the helper takes only an open transaction's client; a pool-backed `Db` (whose statements commit one by
-  // one, so a failed removal would leave the copy behind) does not compile.
+  // C16: valid move options leave the pool-backed handle as the only expected type error.
   it('refuses a pool-backed handle at compile time', () => {
     const pool: Db = null as unknown as Db;
-    // @ts-expect-error — a pool handle is not a transaction: `moveRow` would commit the copy before the removal
-    () => moveRow(pool, { ...OUT, where: sql`false` });
+    // @ts-expect-error — a pool handle is not an open transaction
+    () => moveRow(pool, { ...OUT, key: randomUUID(), where: sql`false` });
   });
 
   it('rolls the copy back when the removal fails: neither table keeps a trace of the move (C12)', async () => {
     const id = await seedLive('refused');
     const original = await row('notices', id);
-    // A deferred constraint trigger raises when the transaction tries to commit, after both statements ran.
+    // A deferred constraint trigger raises at commit, after the move statement ran.
     await migrate.pool.query(
       `create function platform.row_move_refuse_delete() returns trigger language plpgsql as 'begin raise exception ''row_move_refuse_delete''; end';
        create constraint trigger row_move_refuse_delete after delete on platform.notices
@@ -220,9 +229,8 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
   it('rolls the copy back when the removal fails and the caller catches the error inside its transaction (C12)', async () => {
     const id = await seedLive('swallowed');
     const original = await row('notices', id);
-    // A `before delete` trigger that returns null skips the row silently: the copy succeeds, the removal touches
-    // nothing and the helper refuses in JavaScript, without aborting PostgreSQL's transaction. The caller swallows
-    // the error and returns normally, so the transaction commits whatever the helper left behind.
+    // A `before delete` trigger that returns null skips the row. The INSERT receives no row, and the helper
+    // reports an incomplete move without aborting the transaction. The caller catches the refusal and commits.
     await migrate.pool.query(
       `create function platform.row_move_skip_delete() returns trigger language plpgsql as 'begin return null; end';
        create trigger row_move_skip_delete before delete on platform.notices
@@ -245,6 +253,94 @@ describe.skipIf(!runIntegration)('lib/tombstone row move (#3764)', () => {
     }
     expect(await row('notices', id)).toBe(original);
     expect(await row('notice_deletions', id)).toBeUndefined();
+  });
+
+  it('commits a successful move when an overlapping sibling on the same transaction is refused (C12)', async () => {
+    const kept = await seedLive(`kept ${randomUUID()}`);
+    const moved = await seedLive('successful sibling');
+    const keptBefore = await row('notices', kept);
+    await migrate.pool.query(
+      `create function platform.row_move_skip_sibling() returns trigger language plpgsql as $$
+         begin
+           if old.title_ko like 'kept %' then return null; end if;
+           return old;
+         end $$;
+       create trigger row_move_skip_sibling before delete on platform.notices
+       for each row execute function platform.row_move_skip_sibling()`,
+    );
+    try {
+      const [success, refused] = await db.db.transaction(async tx => {
+        await tx.execute(sql`select id from platform.notices where id in (${moved}, ${kept}) for update`);
+        return Promise.allSettled([
+          moveRow(tx, { ...OUT, key: moved, where: eq(notices.id, moved) }),
+          moveRow(tx, { ...OUT, key: kept, where: eq(notices.id, kept) }),
+        ]);
+      });
+      expect(success).toMatchObject({ status: 'fulfilled', value: { kind: 'moved' } });
+      expect(refused).toMatchObject({ status: 'rejected', reason: { code: 'incomplete' } });
+      expect(await row('notices', moved)).toBeUndefined();
+      expect(await row('notice_deletions', moved)).toContain('successful sibling');
+      expect(await row('notices', kept)).toBe(keptBefore);
+      expect(await row('notice_deletions', kept)).toBeUndefined();
+    } finally {
+      await migrate.pool.query(
+        'drop trigger row_move_skip_sibling on platform.notices; drop function platform.row_move_skip_sibling()',
+      );
+    }
+  });
+
+  it('re-reads the source after losing a concurrent move of the same id (C12)', async () => {
+    const id = await seedLive('one winner');
+    const move = { ...OUT, key: id, where: eq(notices.id, id) };
+    let loser: ReturnType<typeof moveRow> | undefined;
+    try {
+      const winner = await db.db.transaction(async tx => {
+        const identity = await tx.execute(sql`select pg_backend_pid() as pid`);
+        const result = await moveRow(tx, move);
+        loser = db.db.transaction(other => moveRow(other, move));
+        void loser.catch(() => undefined);
+        await waitForBlockedTransaction(identity.rows[0]?.pid);
+        return result;
+      });
+      expect(winner.kind).toBe('moved');
+      expect(await loser).toEqual({ kind: 'missing' });
+      expect(await row('notices', id)).toBeUndefined();
+      expect(await row('notice_deletions', id)).toContain('one winner');
+    } finally {
+      await loser?.catch(() => undefined);
+    }
+  });
+
+  it('rolls the transaction back on a concurrent destination primary-key insert (C12)', async () => {
+    const id = await seedLive('racing destination');
+    const sibling = await seedLive('rolled-back sibling');
+    const before = await row('notices', id);
+    const siblingBefore = await row('notices', sibling);
+    let racingMove: ReturnType<typeof moveRow> | undefined;
+    try {
+      await migrate.db.transaction(async tx => {
+        const identity = await tx.execute(sql`select pg_backend_pid() as pid`);
+        await tx.execute(sql`
+          insert into platform.notice_deletions
+            (id, workspace_id, author_actor_id, title_ko, title_en, content_ko, content_en, until, created_at, deleted_at, deleted_by)
+          select id, workspace_id, author_actor_id, 'occupant', 'occupant', content_ko, content_en, until, created_at, now(), author_actor_id
+          from platform.notices where id = ${id}
+        `);
+        racingMove = db.db.transaction(async other => {
+          await moveRow(other, { ...OUT, key: sibling, where: eq(notices.id, sibling) });
+          return moveRow(other, { ...OUT, key: id, where: eq(notices.id, id) });
+        });
+        void racingMove.catch(() => undefined);
+        await waitForBlockedTransaction(identity.rows[0]?.pid);
+      });
+      await expect(racingMove).rejects.toMatchObject({ code: '23505', constraint: 'notice_deletions_pkey' });
+      expect(await row('notices', id)).toBe(before);
+      expect(await row('notice_deletions', id)).toContain('occupant');
+      expect(await row('notices', sibling)).toBe(siblingBefore);
+      expect(await row('notice_deletions', sibling)).toBeUndefined();
+    } finally {
+      await racingMove?.catch(() => undefined);
+    }
   });
 
   it('is missing, not occupied, when the source holds no such row: nothing reaches the destination (C13)', async () => {

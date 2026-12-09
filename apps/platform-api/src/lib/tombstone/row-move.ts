@@ -2,10 +2,9 @@
 // views, validation and permission requests to come). A delete copies the live row into its tombstone table and removes
 // it from the live one; an undo copies it back. Both run inside PostgreSQL in the caller's transaction, so a persisted
 // timestamp keeps every digit PostgreSQL stored (`created_at` at microsecond precision; a round trip through a
-// JavaScript `Date` would keep milliseconds). The move runs inside its own savepoint on the caller's open
-// transaction: one row named by its primary key, copied then removed together or not at all.
+// JavaScript `Date` would keep milliseconds). One statement deletes the source row and inserts its returned values.
 
-import { sql, type SQL } from 'drizzle-orm';
+import { mapColumnsInSQLToAlias, sql, type SQL } from 'drizzle-orm';
 import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 
 import type { DrizzleTx } from '../../db/tx.js';
@@ -20,7 +19,9 @@ export interface RowMove {
    * `[destination column, source column or SQL expression]`: every destination column without a default, once. A
    * source column must belong to `from` and a destination column to `to` (checked before any statement runs; a
    * column of another table with the same physical name is refused). An expression is the value written in its
-   * place (a new `revision`, `now()`); its own column references are the caller's to keep inside `from`.
+   * place (a new `revision`, `now()`). Use Drizzle columns in expressions so the helper can bind source references
+   * to the deleted row. A mapped primary-key expression must be stable for the source row so the occupancy check
+   * uses the key the insert will write.
    */
   columns: ReadonlyArray<readonly [PgColumn, PgColumn | SQL]>;
   /** The primary key of the row to move, in `from`'s own primary-key column. The removal is bound to this value. */
@@ -28,7 +29,7 @@ export interface RowMove {
   /**
    * The caller's scope (the workspace and the like), evaluated against `from` only. Together with `key` it must
    * name exactly one row: no row is `missing`, two or more is an `ambiguous` refusal that changes nothing. The
-   * caller holds a row lock on the row.
+   * notice caller holds a row lock on the row.
    */
   where: SQL;
 }
@@ -37,13 +38,13 @@ export type RowMoveResult =
   | { kind: 'moved'; row: Record<string, unknown> }
   /** The destination's primary key is taken. Nothing was written or removed. */
   | { kind: 'occupied' }
-  /** `from` holds no row with `key` under `where` (under the caller's row lock: it left between the lock and the move). */
+  /** `from` holds no row with `key` under `where`. */
   | { kind: 'missing' };
 
 /**
- * A refusal that throws. `ambiguous`: `where` names two or more rows, so `key` does not identify one row; nothing
- * moved. `incomplete`: the copy or the removal did not touch exactly the one row; the helper's savepoint rolled the
- * whole move back. A caller may catch it inside its own transaction callback: no statement of the move survives.
+ * A refusal that throws. `ambiguous` means the scope names more than one row. `incomplete` means the statement
+ * returned no row and the keyed source still exists with a free destination key. These refusals leave the
+ * transaction usable and preserve the source.
  */
 export class RowMoveError extends Error {
   readonly code: 'ambiguous' | 'incomplete';
@@ -61,7 +62,7 @@ const qualified = (table: PgTable) => {
 };
 const tableName = (table: PgTable) => { const { name, schema } = getTableConfig(table); return schema ? `${schema}.${name}` : name; };
 const isColumn = (value: PgColumn | SQL): value is PgColumn => typeof (value as PgColumn).name === 'string';
-/** The table's one primary-key column: the conflict target on the way in, the removed row's identity on the way out. */
+/** The table's one primary-key column, used for source identity and destination occupancy. */
 const primaryKey = (table: PgTable) => {
   const keys = getTableConfig(table).columns.filter(column => column.primary);
   if (keys.length !== 1) throw new Error(`row move: ${tableName(table)} needs a single-column primary key, has ${keys.length}`);
@@ -69,11 +70,10 @@ const primaryKey = (table: PgTable) => {
 };
 
 /**
- * Moves one row from `move.from` to `move.to` inside `tx`, an open transaction. The candidate is selected first
- * (`where` must name exactly the one row whose primary key is `key`), then copied and removed inside a savepoint of
- * the helper's own: an error after the copy — thrown through the caller or caught by it — leaves neither statement,
- * and the caller's transaction stays usable. `tx` takes the transaction client only; a pool-backed `Db` does not
- * compile.
+ * Moves one scoped row inside `tx`, an open transaction. The delete selects by the source key and only runs
+ * when the destination key is free. It returns the mapped values to the insert in the same statement.
+ * The destination must insert the row or raise an error. A concurrent destination insert can raise a unique
+ * violation. SQL errors propagate so the caller's transaction rolls back.
  */
 export async function moveRow(tx: DrizzleTx, move: RowMove): Promise<RowMoveResult> {
   const source = qualified(move.from);
@@ -90,32 +90,34 @@ export async function moveRow(tx: DrizzleTx, move: RowMove): Promise<RowMoveResu
     sql`, `,
   );
   const values = sql.join(
-    move.columns.map(([, value]) => (isColumn(value) ? sql`${source}.${quoted(value.name)}` : value)),
+    move.columns.map(([, value]) => (isColumn(value) ? sql`moved.${quoted(value.name)}` : mapColumnsInSQLToAlias(value, 'moved'))),
     sql`, `,
   );
   const fromKey = quoted(primaryKey(move.from).name);
-  return tx.transaction(async (savepoint: DrizzleTx) => {
-    // Before anything is written: a destination collision must not hide a second row the predicate names.
-    const candidates = await savepoint.execute(sql`select ${source}.${fromKey} as move_key from ${source} where ${move.where}`);
-    if (candidates.rows.length > 1) throw new RowMoveError('ambiguous', `${candidates.rows.length} rows, expected 1`);
-    const [candidate] = candidates.rows;
-    if (candidate === undefined || String(candidate.move_key) !== String(move.key)) return { kind: 'missing' as const };
-    const copied = await savepoint.execute(sql`
-      insert into ${destination} (${names})
-      select ${values} from ${source} where (${move.where}) and ${source}.${fromKey} = ${move.key}
-      on conflict (${quoted(primaryKey(move.to).name)}) do nothing
+  // A destination collision must not hide a second row the scope names.
+  const candidates = await tx.execute(sql`select ${source}.${fromKey} as move_key from ${source} where ${move.where}`);
+  if (candidates.rows.length > 1) throw new RowMoveError('ambiguous', `${candidates.rows.length} rows, expected 1`);
+  const [candidate] = candidates.rows;
+  if (candidate === undefined || String(candidate.move_key) !== String(move.key)) return { kind: 'missing' };
+
+  const destinationKey = primaryKey(move.to).name;
+  const keyMapping = move.columns.find(([to]) => to.name === destinationKey)?.[1];
+  const mappedKey = keyMapping === undefined ? sql`${move.key}` : isColumn(keyMapping) ? sql`${source}.${quoted(keyMapping.name)}` : keyMapping;
+  const scopedKey = sql`(${move.where}) and ${source}.${fromKey} = ${move.key}`;
+  const occupied = sql`exists (select 1 from ${destination} where ${destination}.${quoted(destinationKey)} = (${mappedKey}))`;
+  const moved = await tx.execute(sql`
+    with moved as (
+      delete from ${source} where ${scopedKey} and not ${occupied}
       returning *
-    `);
-    const [first] = copied.rows;
-    // The destination's primary key refused the row: the candidate was just proven present.
-    if (first === undefined) return { kind: 'occupied' as const };
-    if (copied.rows.length !== 1) throw new RowMoveError('incomplete', `copied ${copied.rows.length} rows, expected 1`);
-    // Bound to the key the caller gave, never to a destination value: that may be an expression or a default.
-    const removed = await savepoint.execute(sql`
-      delete from ${source} where ${source}.${fromKey} = ${move.key}
-      returning 1
-    `);
-    if (removed.rows.length !== 1) throw new RowMoveError('incomplete', `removed ${removed.rows.length} rows, expected 1`);
-    return { kind: 'moved' as const, row: first as Record<string, unknown> };
-  });
+    )
+    insert into ${destination} (${names}) select ${values} from moved returning *
+  `);
+  const [row] = moved.rows;
+  if (row !== undefined) return { kind: 'moved', row };
+
+  const current = await tx.execute(sql`select ${occupied} as occupied from ${source} where ${scopedKey}`);
+  const [sourceRow] = current.rows;
+  if (sourceRow === undefined) return { kind: 'missing' };
+  if (sourceRow.occupied === true) return { kind: 'occupied' };
+  throw new RowMoveError('incomplete', 'removed 0 rows, expected 1');
 }

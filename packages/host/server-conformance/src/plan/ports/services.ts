@@ -235,11 +235,16 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
           if (answer.outcome === 'ok' && typeof answer.version === 'string') fixture.live = { id: notice.id, version: answer.version };
         };
         const created = await adapter.saveNotice({ ...draft(), idempotencyKey: crypto.randomUUID() });
+        const stored = created.data;
+        if (created.outcome === 'ok' && typeof stored?.id === 'string' && stored.id !== '' && typeof stored.version === 'string') {
+          fixture.live = { id: stored.id, version: stored.version };
+        }
         const createdBad = noticeProblem(created, 'saveNotice (create)');
         if (createdBad) return createdBad;
         const notice = created.data!;
         const gone = await adapter.deleteNotice({ id: notice.id, expectedVersion: notice.version, idempotencyKey: crypto.randomUUID() });
         if (gone.outcome !== 'ok' || gone.data?.id !== notice.id) return `deleteNotice: expected ok with the notice id, got ${describeAction(gone)}`;
+        fixture.live = null;
         if (gone.version === null || gone.version === notice.version) return 'deleteNotice: the ok answer carries a version the delete advanced';
         const listed = await adapter.listNotices();
         const listMissing = missingEnvelopeKey(listed, 'assessments') ?? missingEnvelopeKey(listed, 'trust');
@@ -267,6 +272,7 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
         if (stale.outcome !== 'conflict') return `an update under the pre-delete version after the restore: expected conflict, got ${describeAction(stale)}`;
         if (stale.version !== restored.version) return 'a conflict answers the current version';
         const resting = await adapter.restoreNotice!({ id: notice.id, expectedVersion: restored.version, idempotencyKey: crypto.randomUUID() });
+        written(resting);
         if (resting.outcome !== 'not_found') return `restoring a notice that is not deleted: expected not_found, got ${describeAction(resting)}`;
         return null;
       };
@@ -283,9 +289,9 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
           let cleanupProblem: string | null = null;
           try {
             const cleanup = await adapter.deleteNotice({ id: live.id, expectedVersion: live.version, idempotencyKey: crypto.randomUUID() });
-            if (cleanup.outcome !== 'ok') cleanupProblem = `the restored fixture could not be deleted: ${describeAction(cleanup)}`;
+            if (cleanup.outcome !== 'ok') cleanupProblem = `the notice fixture could not be deleted: ${describeAction(cleanup)}`;
           } catch (error) {
-            cleanupProblem = `the restored fixture could not be deleted: ${String(error)}`;
+            cleanupProblem = `the notice fixture could not be deleted: ${String(error)}`;
           }
           if (problem === null) problem = cleanupProblem;
         }

@@ -2379,6 +2379,50 @@ describe('declared gaps: implemented ports, site grants, siteless destinations (
     expect((await base.listNotices()).data?.items.some(item => deleted[0]!.startsWith(item.id))).toBe(false);
   });
 
+  it.each([
+    ['the first delete is refused', 'deleteNotice: expected ok with the notice id', 'v1'],
+    ['the second restore succeeds', 'restoring a notice that is not deleted: expected not_found', 'v4'],
+  ] as const)('the restore check cleans up when %s and keeps the original failure (C10)', async (defect, failure, version) => {
+    const h = fresh();
+    const base = h.adapter;
+    let fixtureId: string | undefined;
+    let refused = false;
+    const deletedVersions: string[] = [];
+    const adapter: PlatformAdapter = {
+      ...base,
+      saveNotice: async (input, signal) => {
+        const answer = await base.saveNotice(input, signal);
+        if (answer.outcome === 'ok' && !('id' in input)) fixtureId = answer.data?.id;
+        return answer;
+      },
+      deleteNotice: async (input, signal) => {
+        if (defect === 'the first delete is refused' && !refused) {
+          refused = true;
+          return { outcome: 'conflict', data: null, version: input.expectedVersion, fieldErrors: [], replayed: false, correlationId: 'ref' };
+        }
+        const answer = await base.deleteNotice(input, signal);
+        if (answer.outcome === 'ok') deletedVersions.push(input.expectedVersion);
+        return answer;
+      },
+      restoreNotice: async (input, signal) => {
+        const answer = await base.restoreNotice!(input, signal);
+        if (defect !== 'the second restore succeeds' || answer.outcome !== 'not_found') return answer;
+        const live = (await base.listNotices(signal)).data?.items.find(item => item.id === input.id);
+        if (!live) throw new Error('expected a live fixture');
+        const updated = await base.saveNotice({
+          id: live.id, title: live.title, content: live.content, scopeId: live.scopeId, until: live.until,
+          expectedVersion: live.version, idempotencyKey: input.idempotencyKey,
+        }, signal);
+        return { ...updated, data: updated.data && { id: updated.data.id } };
+      },
+    };
+    const check = planServerConformance({ ...h, adapter }).find(c => c.id.startsWith('port · restoreNotice undoes a delete'))!;
+    expect(await h.asConsole!(() => check.run())).toContain(failure);
+    expect(deletedVersions).toEqual(version === 'v1' ? ['v1'] : ['v1', 'v4']);
+    expect(fixtureId).toBeDefined();
+    expect((await base.listNotices()).data?.items.some(item => item.id === fixtureId)).toBe(false);
+  });
+
   it('the restore check rejects a restore that answers the full notice instead of the id only (C15)', async () => {
     const h = fresh();
     const base = h.adapter;

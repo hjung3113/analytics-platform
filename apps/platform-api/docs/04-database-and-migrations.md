@@ -879,17 +879,18 @@ removes it from `platform.notices`; restore moves it back with the same id and `
 does not compile). `key` is the primary key of the row to move and `where` the caller's scope; together they must name
 exactly one row of `from`. The helper selects the candidate first, so a destination collision cannot hide a second
 match: when `where` names two or more rows it throws `RowMoveError` (`code: 'ambiguous'`) and nothing moves; when the
-row with `key` is not among them it answers `missing`. The move itself (copy and removal) runs in a savepoint of the
-helper's own inside the caller's transaction: `INSERT … SELECT … ON CONFLICT (<destination primary key>) DO NOTHING
-RETURNING`, then `DELETE … WHERE <source primary key> = <key> RETURNING`, so `created_at` keeps the microseconds
-PostgreSQL stored (a JavaScript `Date` would keep milliseconds). The removal is bound to the key the caller gave,
-never to a destination value, which may be an expression or a default. An error after the copy, thrown through the
-caller or caught by it inside its own transaction callback, rolls back both statements; the caller's transaction stays
-usable. A listed column must belong to its table (a source column to `from`, a destination column to `to`, once each)
-or the move throws before any statement runs. Each table's primary key is enforced on its own: when the destination
-already holds a row with that id (a seeded or imported row), the move answers `occupied`, nothing is removed, and the
-write answers `conflict` without reading the occupying row; `missing` the write answers `not_found`. Another unique
-constraint of the destination (none on the notice tables) is a database error, never `occupied`. No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
+row with `key` is not among them it answers `missing`. The move runs in one PostgreSQL statement in the
+caller's transaction. A `DELETE … RETURNING` CTE selects the source row by scope and key, and only deletes
+when the destination key is free. `INSERT … SELECT` copies the returned columns, preserving PostgreSQL's
+stored microseconds. The source key still identifies the removal when the destination key is computed.
+An empty return causes a scoped re-read: a missing source is `missing`, an occupied destination is
+`occupied`, and a source whose removal was suppressed raises `RowMoveError` with code `incomplete`.
+A pre-existing occupant leaves the source intact and the notice write reports `conflict`. A missing source
+maps to `not_found`. If a concurrent insert wins the destination key after the statement's snapshot,
+PostgreSQL's unique violation aborts the statement and the caller's transaction rolls back. The violation
+propagates as a database error, as do other SQL errors from the move. A destination must insert the returned
+row or raise an error. A destination trigger that silently skips inserts is incompatible with this helper.
+Each listed column must belong to its table, and each destination column can appear once. No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
 with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
 (ADR-0177) runs the previous backend, which reads `platform.notices` without the filter and would list and serve
 deleted notices again; `platform.notices` itself is unchanged, so that backend is right. The table holds the notice
