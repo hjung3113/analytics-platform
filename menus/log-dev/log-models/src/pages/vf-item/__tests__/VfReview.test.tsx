@@ -61,7 +61,7 @@ it('opens a linked hold outside the pending list and displays its reason and rul
   const drawer = within(vfDialog() as HTMLElement);
   expect(drawer.getByText(/synthetic_hold.*로그 검증 재병합/)).toBeVisible();
   expect(drawer.queryByRole('button', { name: '결정 기록' })).toBeNull();
-  fireEvent.click(drawer.getByRole('button', { name: 'rule-result 열기' }));
+  fireEvent.click(drawer.getByRole('button', { name: '규칙 결과 열기' }));
   expect(screen.getByRole('tab', { name: '결과·결함' })).toHaveAttribute('aria-selected', 'true');
 });
 
