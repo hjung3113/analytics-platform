@@ -12,6 +12,11 @@ export const messages = {
     ko: '이 화면은 내가 결정할 수 있는 로그 검증 항목을 보여 줍니다. 로그 검증 항목에 확인, 거절 또는 미확인 종료를 기록하려면 관리자에게 ‘로그 검증 항목 결정’ 권한을 요청해 주세요. 권한을 받은 뒤에는 권한 정보가 갱신될 때까지 기다리거나 메뉴를 다시 열어 주세요.',
     en: 'This screen shows the log validation items you can decide. To record a confirmation, rejection or unresolved close on a log validation item, ask an administrator for the ‘Decide log validation items’ permission. After the permission is granted, wait for the permission refresh or reopen this menu.',
   },
+  /** The denial body when the card offers the request form itself (L-03, #3764). */
+  deniedRequestBody: {
+    ko: '이 화면은 내가 결정할 수 있는 로그 검증 항목을 보여 줍니다. 로그 검증 항목에 확인, 거절 또는 미확인 종료를 기록하려면 ‘로그 검증 항목 결정’ 권한을 요청하세요.',
+    en: 'This screen shows the log validation items you can decide. To record a confirmation, rejection or unresolved close on a log validation item, request the ‘Decide log validation items’ permission.',
+  },
   loadError: { ko: '데이터를 불러오지 못했습니다.', en: 'Could not load data.' },
   cursorReset: { ko: '목록 기준이 바뀌어 첫 페이지부터 다시 불러왔습니다.', en: 'List criteria changed; reloaded from the first page.' },
   emptyTitle: { ko: '결정할 로그 검증 항목이 없습니다.', en: 'No log validation items to decide.' },

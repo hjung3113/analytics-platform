@@ -21,6 +21,13 @@ export { heatmapMinCanvasHeight, rowPitchChartHeight } from './chart/analysisCha
 export { AuditTimeline, type AuditTimelineProps, type AuditFieldDisplay } from './drawer/AuditTimeline';
 export { ActivityStream, type ActivityStreamEntry, type ActivityStreamProps } from './activity/ActivityStream';
 export { RichCommentComposer, useCommentFieldErrorText, type RichCommentComposerProps } from './activity/RichCommentComposer';
+export { FileAttachButton, type FileAttachButtonProps } from './file-attach/FileAttachButton';
+export { FileLink, type FileLinkProps } from './file-attach/FileLink';
+export { FilePreview, type FilePreviewProps } from './file-preview/FilePreview';
+export { RowReferenceChip, type RowReferenceChipProps } from './file-preview/RowReferenceChip';
+export type { FilePreviewErrorCode, FilePreviewRequest, FilePreviewWindow } from '@ap/contracts';
+export type { FilePreviewFetch } from './file-preview/usePreviewWindows';
+export type { FilePreviewInitialRange, FilePreviewRange } from './file-preview/rowRange';
 export { useCommentSends, type CommentSend, type CommentSendComposerProps, type CommentSendResult, type CommentSends, type CommentSendsOptions } from './activity/useCommentSends';
 export { copyText, useCopyLink } from './state/copyText';
 export * from './state/DataTrustIndicator';
@@ -57,7 +64,7 @@ export type { TableFilterDeclaration, TableFilterColumnProps } from './table/use
 export { useClearFiltersAction } from './table/useClearFiltersAction';
 export type { ClearFiltersActionOptions } from './table/useClearFiltersAction';
 export { RecoverButton } from './state/RecoverButton';
-export { AccessRequestEntry, scopeRequestTarget, useScopeAccessRequest } from './state/AccessRequestEntry';
+export { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot, useScopeAccessRequest, type AccessRequestEntryRead } from './state/AccessRequestEntry';
 export { useAccessRequestRead, useAccessRequestState } from './state/useAccessRequestState';
 export { focusPageFallback } from './state/pageFocus';
 export { useCursorWalk, type CursorWalk, type CursorWalkOptions, type CursorWalkPage, type CursorWalkRead } from './state/useCursorWalk';

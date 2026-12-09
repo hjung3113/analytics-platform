@@ -1,10 +1,12 @@
+import { StatusBadgeFrame, type StatusBadgeTone } from '@ap/ui';
 import { SURVEY_STATUS_LABELS } from '../../../lib/copy/enum-labels';
 import type { SurveyStatus } from '../types';
 
-const TONE_CLASSES: Record<SurveyStatus, string> = {
-  draft: 'border-border-default bg-surface-card text-text-secondary',
-  open: 'border-accent-primary/30 bg-accent-primary/10 text-accent-primary',
-  closed: 'border-border-strong bg-surface-card text-text-secondary',
+// Same lifecycle badge as Milestone (#3764 C-10): draft is not started, open is running, closed has ended.
+const STATUS_TONE: Record<SurveyStatus, StatusBadgeTone> = {
+  draft: 'internal-todo',
+  open: 'internal-doing',
+  closed: 'muted',
 };
 
 export function surveyStatusLabel(status: SurveyStatus): string {
@@ -12,12 +14,5 @@ export function surveyStatusLabel(status: SurveyStatus): string {
 }
 
 export function SurveyStatusBadge({ status }: { status: SurveyStatus }) {
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-tiny font-medium ${TONE_CLASSES[status]}`}
-      data-testid={`survey-status-${status}`}
-    >
-      {SURVEY_STATUS_LABELS[status]}
-    </span>
-  );
+  return <StatusBadgeFrame appearance="compact" tone={STATUS_TONE[status]} dot>{surveyStatusLabel(status)}</StatusBadgeFrame>;
 }

@@ -120,7 +120,7 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
 }
 
 async function openCreate() {
-  fireEvent.click(screen.getByRole('button', { name: '규칙 추가' }));
+  fireEvent.click(screen.getByRole('button', { name: '규칙 생성' }));
   return screen.findByRole('radio', { name: '설비 조회' });
 }
 
@@ -168,7 +168,7 @@ it('posts the documented body and refreshes the list', async () => {
   const post = request.mock.calls.find(([, init]) => init?.method === 'POST');
   expect(String(post?.[0])).toMatch(/\/permissions\/department-rules$/);
   expect(JSON.parse(String(post?.[1]?.body))).toEqual(BODY);
-  expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary', { name: '규칙 생성' })).not.toBeInTheDocument();
 });
 
 it('posts both scopes for a mixed permission group and renders them in the refreshed row', async () => {
@@ -260,7 +260,7 @@ it('shows a duplicate 422 as a form error without closing the drawer', async () 
   await fillCreate();
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('같은 부서, 그룹, 범위의 규칙이 이미 있습니다.');
-  expect(screen.getByRole('complementary', { name: '규칙 추가' })).toBeVisible();
+  expect(screen.getByRole('complementary', { name: '규칙 생성' })).toBeVisible();
 });
 
 it('deletes from the selected drawer, refreshes the list and closes', async () => {
@@ -282,7 +282,7 @@ it.each(['POST', 'DELETE'] as const)('keeps the drawer open for a stale %s ackno
   const creating = method === 'POST';
   if (creating) await fillCreate();
   else fireEvent.click(await screen.findByRole('button', { name: /설비기술팀/ }));
-  const drawer = creating ? '규칙 추가' : '설비기술팀';
+  const drawer = creating ? '규칙 생성' : '설비기술팀';
   fireEvent.click(screen.getByRole('button', { name: creating ? '저장' : '규칙 삭제' }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining(PATH), expect.objectContaining({ method })));
 
@@ -349,7 +349,7 @@ function expectRulesHidden() {
   expect(screen.queryByRole('button', { name: /설비기술팀/ })).not.toBeInTheDocument();
   expect(screen.queryByText('설비 조회 · 시스템 설비 운영')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '규칙 삭제' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '규칙 추가' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '규칙 생성' })).not.toBeInTheDocument();
 }
 
 async function refreshRules(status: number) {
@@ -371,7 +371,7 @@ it('keeps a denial in force across a later failed refresh until an authorized re
   await refreshRules(200);
   expect(await screen.findByRole('button', { name: /설비기술팀/ })).toBeVisible();
   expect(screen.getByRole('button', { name: '규칙 삭제' })).toBeVisible();
-  expect(screen.getByRole('button', { name: '규칙 추가' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '규칙 생성' })).toBeVisible();
 });
 
 it('hides the rules when a sibling admin list is denied, until its own authorized read (#3305 Q1)', async () => {
@@ -392,10 +392,10 @@ it('closes the add drawer on a denial and leaves it closed after recovery', asyn
   mount([ROW]);
   await openCreate();
   await refreshRules(403);
-  await waitFor(() => expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '규칙 생성' })).not.toBeInTheDocument());
   await refreshRules(200);
   expect(await screen.findByRole('button', { name: /설비기술팀/ })).toBeVisible();
-  expect(screen.queryByRole('complementary', { name: '규칙 추가' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary', { name: '규칙 생성' })).not.toBeInTheDocument();
 });
 
 it('shows a denied create as form feedback', async () => {
@@ -404,7 +404,7 @@ it('shows a denied create as form feedback', async () => {
   await fillCreate();
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('권한이 없습니다.');
-  expect(screen.getByRole('complementary', { name: '규칙 추가' })).toBeVisible();
+  expect(screen.getByRole('complementary', { name: '규칙 생성' })).toBeVisible();
 });
 
 it('asks for another system when a refresh archives the chosen one, without posting', async () => {
@@ -439,7 +439,7 @@ it('retries only the department rules list after an ordinary list error', async 
 });
 
 async function expectSaveBlocked(request: ReturnType<typeof mount>, notice: string) {
-  fireEvent.click(screen.getByRole('button', { name: '규칙 추가' }));
+  fireEvent.click(screen.getByRole('button', { name: '규칙 생성' }));
   const message = await screen.findByText(notice);
   const save = screen.getByRole('button', { name: '저장' });
   expect(save).toBeDisabled();

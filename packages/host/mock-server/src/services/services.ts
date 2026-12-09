@@ -22,7 +22,9 @@ function pin(opts?: ServiceOptions): Pinned {
   const role = opts?.role ?? getRole();
   return { role, userId: activeWorld().users[role].role, scenario: getScenario() };
 }
-const wait = (pinned: Pinned, signal: AbortSignal | undefined, opts?: ServiceOptions) => sleep((opts?.latency ?? defaultDelay(DEFAULT_LATENCY_MS)) + (pinned.scenario === 'slow' ? 2200 : 0), signal);
+const serviceDelay = (pinned: Pinned, opts?: ServiceOptions) =>
+  (opts?.latency ?? defaultDelay(DEFAULT_LATENCY_MS)) + (pinned.scenario === 'slow' ? 2200 : 0);
+const wait = (pinned: Pinned, signal: AbortSignal | undefined, opts?: ServiceOptions) => sleep(serviceDelay(pinned, opts), signal);
 const baseOf = (): Base => ({ correlationId: nextCorrelation(), data: null, trust: null, assessments: [] });
 
 /** The scenario outcome an envelope read answers before looking at the request, or null for normal service. */
@@ -340,12 +342,27 @@ async function uploadSha256(buffer: ArrayBuffer, bytes: Uint8Array): Promise<str
 
 export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<UploadedFile>> {
   const pinned = pin(opts);
-  await wait(pinned, signal, opts);
+  const delay = serviceDelay(pinned, opts);
+  const report = input?.onProgress;
+  if (typeof report === 'function' && input.file instanceof Blob && input.file.size > 0 && delay > 0) {
+    const bytes = input.file.size;
+    const progressTimers = [0.25, 0.5, 0.75].map(fraction =>
+      setTimeout(() => report(Math.floor(bytes * fraction), bytes), delay * fraction));
+    try {
+      await sleep(delay, signal);
+      report(bytes, bytes);
+    } finally {
+      for (const timer of progressTimers) clearTimeout(timer);
+    }
+  } else {
+    await sleep(delay, signal);
+  }
   if (pinned.scenario === 'error') return answer<UploadedFile>('error', { message: '상류 요청이 실패했습니다' });
   if (pinned.scenario === 'forbidden') return answer<UploadedFile>('forbidden', { message: '권한이 회수되었습니다(시나리오)' });
   const body: unknown = input;
   if (!isPlain(body)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: [], code: 'invalid' }] });
-  const errors: FieldError[] = Object.keys(body).filter(key => !['file', 'name', 'idempotencyKey', 'profile'].includes(key)).map(key => ({ path: [key], code: 'unknown_key' }));
+  const errors: FieldError[] = Object.keys(body).filter(key => !['file', 'name', 'idempotencyKey', 'profile', 'onProgress'].includes(key)).map(key => ({ path: [key], code: 'unknown_key' }));
+  if (report !== undefined && typeof report !== 'function') errors.push({ path: ['onProgress'], code: 'invalid' });
   const profile = body['profile'] === undefined ? 'default' : body['profile'];
   const dataFile = profile === 'data-file';
   if (profile !== 'default' && !dataFile) errors.push({ path: ['profile'], code: 'invalid' });

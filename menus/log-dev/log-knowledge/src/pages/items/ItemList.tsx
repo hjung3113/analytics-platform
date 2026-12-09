@@ -141,7 +141,7 @@ export default function ItemList() {
   const creating = canWrite && pageParam('focus') === 'new';
   const owner = useOwnerPreset(creating ? pageParam('owner') : null);
   return <PlatformPage description={tx(itemMessages.listDescription)}
-    primaryAction={canWrite ? <Button type="button" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{tx(modelsMessages.newItem)}</Button> : undefined}>
+    primaryAction={canWrite ? <Button type="button" size="sm" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{tx(modelsMessages.newItem)}</Button> : undefined}>
     {creating && owner.state === 'refused' && <PageKeyWarning sentences={[tx(itemMessages.ownerInactive)]} onRecover={() => setPage({ owner: null })} />}
     {creating && owner.state === 'failed' && <Callout tone="amber" title={tx(itemMessages.ownerCheck)}><p role="alert">{tx(itemMessages.ownerCheckFailed)}</p><Button variant="secondary" size="sm" onClick={owner.retry}>{tx(itemMessages.retryOwner)}</Button><Button variant="secondary" size="sm" onClick={() => setPage({ owner: null })}>{tx(itemMessages.chooseOwnerManually)}</Button></Callout>}
     {creating && owner.state !== 'pending' && owner.state !== 'failed' && <ItemWriteDrawer target={{ mode: 'create', ownerModelId: owner.state === 'ok' ? owner.id : '' }} onClose={() => setPage({ focus: null, owner: null })} />}

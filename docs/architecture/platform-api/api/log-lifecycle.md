@@ -138,7 +138,7 @@ A VF item opens its discussion on an issue through `vfItemCreateIssue` and `vfIt
 `{ attachmentId, sha256, sheet, rowFrom, rowTo, delimiter }`: a spreadsheet citation names its `sheet` and has a null
 `delimiter`, a text citation names the `delimiter` its preview used (`comma`, `tab` or `none`, the preview contract's
 `ATTACHMENT_PREVIEW_DELIMITERS`) and has a null `sheet`. Rows are source rows (1-based, header row counted), inclusive.
-The limits are `ROW_REFERENCE_LIMITS` (`@ap/feature-shared`, shared with the [지식 Item comment](log-knowledge.md#item-comment-row-references-3808-f)): at most 10 citations, at most 1,000 rows
+The limits are `ROW_REFERENCE_LIMITS` (`@ap/contract-schemas/row-reference`, shared with the [지식 Item comment](log-knowledge.md#item-comment-row-references-3808-f)): at most 10 citations, at most 1,000 rows
 each; the sheet bound is the preview's `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` (128 code points). Sheet names and row
 bounds are not re-read from the file. The citations are stored with the comment in one transaction, in the order given;
 a correction carries its own and the corrected comment's stay unchanged. The audit detail does not change (ids only).

@@ -163,7 +163,7 @@ The detail contains only `{ commentId, correctsCommentId }`. For an original com
 body, by the same rule as a validation issue comment ([Comment row references](log-lifecycle.md#comment-row-references-3807-d)):
 each citation is `{ attachmentId, sha256, sheet, rowFrom, rowTo, delimiter }` with exactly one of `sheet` (spreadsheet)
 and `delimiter` (`comma`, `tab` or `none`, the preview contract's), source rows (1-based, header row counted)
-inclusive; the limits are `ROW_REFERENCE_LIMITS` (`@ap/feature-shared`): at most 10 citations, at most 1,000 rows each,
+inclusive; the limits are `ROW_REFERENCE_LIMITS` (`@ap/contract-schemas/row-reference`): at most 10 citations, at most 1,000 rows each,
 a sheet of at most 128 code points. The shape is parsed with `id` and `correctsCommentId`, before the document. After the
 Item's share lock and the visibility, archived and correction checks, every cited file must be an active file of this
 Item (linked to it in the workspace, not archived) with that stored SHA-256, read through the Attachments barrel. The

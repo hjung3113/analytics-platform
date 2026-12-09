@@ -40,11 +40,11 @@ const failure = (outcome: 'error' | 'empty', message = 'Same response'): ApiResp
 const query = (outcome: 'error' | 'empty', refetch = vi.fn(), message = 'Same response'): QueryState<unknown> =>
   ({ response: failure(outcome, message), refetch, missing: [], completedAt: null, status: 'done' });
 
-function Page({ loadPage, sibling, scoped = true }: { loadPage: TableLoadPage<Row>; sibling?: QueryState<unknown>; scoped?: boolean }) {
+function Page({ loadPage, sibling, scoped = true, emptyText, emptyBody, pageSize = 25 }: { loadPage: TableLoadPage<Row>; sibling?: QueryState<unknown>; scoped?: boolean; emptyText?: string; emptyBody?: string; pageSize?: number }) {
   const body = <>
     {scoped && <OutcomeBanners />}
     {sibling && <QueryView query={sibling} widgetName="Sibling">{() => <p>Success</p>}</QueryView>}
-    <PlatformDataTable title="T" ariaLabel="지표 표" columns={columns} getRowId={r => r.id} loadPage={loadPage} filterKey="f" preferenceKey="scope-table" pageSize={25} height={200} />
+    <PlatformDataTable title="T" ariaLabel="지표 표" columns={columns} getRowId={r => r.id} loadPage={loadPage} filterKey="f" preferenceKey="scope-table" pageSize={pageSize} height={200} emptyText={emptyText} emptyBody={emptyBody} />
   </>;
   return <I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter} registry={registry}>{scoped ? <div data-outcome-focus-target tabIndex={-1}><OutcomeScope>{body}</OutcomeScope></div> : body}</PlatformProvider></I18nProvider>;
 }
@@ -157,5 +157,60 @@ describe('PlatformDataTable in an OutcomeScope (#1175)', () => {
     await screen.findByRole('group', { name: '위젯 상태 요약' });
     expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
     expect(loadPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps declared table guidance out of a shared banner', async () => {
+    const emptyText = '등록된 지표가 없습니다.';
+    const emptyBody = '지표를 등록한 뒤 조회하세요.';
+    render(<Page loadPage={async () => failure('empty')} sibling={query('empty')} emptyText={emptyText} emptyBody={emptyBody} />);
+
+    const state = await screen.findByRole('group', { name: '지표 표' });
+    expect(screen.queryByRole('group', { name: '위젯 상태 요약' })).toBeNull();
+    expect(state).not.toHaveAttribute('aria-describedby');
+    expect(state).toHaveTextContent(emptyText);
+    expect(state).toHaveTextContent(emptyBody);
+    expect(state).not.toHaveTextContent('위 안내 참고(0건)');
+    expect(state).not.toHaveTextContent('조건에 맞는 결과가 없습니다');
+    expect(state).not.toHaveTextContent('조회는 성공했고 결과가 0건입니다.');
+  });
+
+  it('keeps a retained declared empty out of the shared banner during refresh', async () => {
+    const emptyText = '등록된 지표가 없습니다.';
+    const sibling = query('empty');
+    const loadPage = vi.fn<TableLoadPage<Row>>()
+      .mockImplementationOnce(async () => failure('empty'))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const props = { loadPage, sibling, emptyText };
+    const { rerender } = render(<Page {...props} />);
+    expect(await screen.findByText(emptyText)).toBeVisible();
+    expect(screen.queryByRole('group', { name: '위젯 상태 요약' })).toBeNull();
+
+    rerender(<Page {...props} pageSize={50} />);
+    await waitFor(() => expect(loadPage).toHaveBeenCalledTimes(2));
+
+    expect(screen.queryByRole('group', { name: '위젯 상태 요약' })).toBeNull();
+    expect(screen.getByRole('group', { name: '지표 표' })).not.toHaveAttribute('aria-describedby');
+    const siblingState = screen.getByRole('group', { name: 'Sibling' });
+    expect(siblingState).not.toHaveAttribute('data-widget-state');
+    expect(siblingState).not.toHaveAttribute('aria-describedby');
+    expect(within(siblingState).getByText('조회는 성공했고 결과가 0건입니다.')).toBeVisible();
+    expect(screen.queryByText(emptyText)).toBeNull();
+  });
+
+  it('groups a confirmed empty cause even when the table declares empty text', async () => {
+    const emptyText = '등록된 지표가 없습니다.';
+    const detail = 'Confirmed source explanation';
+    const response: ApiResponse<PageResult<Row>> = {
+      ...failure('empty'),
+      assessments: [{ kind: 'collection', state: 'confirmed', explainsEmpty: true, detail, statusSource: 'worker', observedAt: '2026-10-04' }],
+    };
+    render(<Page loadPage={async () => response} sibling={{ ...query('empty'), response }} emptyText={emptyText} />);
+
+    const banner = await screen.findByRole('group', { name: '위젯 상태 요약' });
+    expect(banner).toHaveTextContent(detail);
+    const state = screen.getByRole('group', { name: '지표 표' });
+    expect(state).toHaveAttribute('aria-describedby', banner.id);
+    expect(state).toHaveTextContent('위 안내 참고(0건)');
+    expect(screen.queryByText(emptyText)).toBeNull();
   });
 });

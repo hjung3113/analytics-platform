@@ -405,8 +405,8 @@ it.each([true, false])('applies the annotation feature gate (%s) before the writ
 });
 
 it.each([
-  { drill: false, brushing: false, hint: '클릭으로 선택 · ⌘/Shift+클릭으로 추가 · 구간 선택을 켠 뒤 끌기' },
-  { drill: true, brushing: false, hint: '클릭으로 선택 · ⌘/Shift+클릭으로 추가 · 더블클릭/Enter로 안쪽 단계 · 구간 선택을 켠 뒤 끌기' },
+  { drill: false, brushing: false, hint: '클릭으로 선택 · Ctrl(⌘)/Shift+클릭으로 추가 · 구간 선택을 켠 뒤 끌기' },
+  { drill: true, brushing: false, hint: '클릭으로 선택 · Ctrl(⌘)/Shift+클릭으로 추가 · 더블클릭/Enter로 안쪽 단계 · 구간 선택을 켠 뒤 끌기' },
   { drill: true, brushing: true, hint: '끌어서 구간 선택' },
 ])('shows only the available gestures ($drill, $brushing)', async ({ drill, brushing, hint }) => {
   render(<I18nProvider><AnalysisChartFrame chartId="window" title="Window" unit="ea" series={timeSeries} period={period} onPointClick={drill ? vi.fn() : undefined} /></I18nProvider>);

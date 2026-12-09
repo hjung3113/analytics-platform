@@ -1,5 +1,5 @@
 // #1291 B2 — the real 권한 부여 screen through the bridge: its one grant button is drawn in the platform page head, once, and stays behind the menu gate.
-import { act, cleanup } from '@testing-library/react';
+import { act, cleanup, screen } from '@testing-library/react';
 import { KeyRound } from 'lucide-react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
@@ -16,6 +16,7 @@ function installFetch() {
     if (url.includes('/me/permissions/check')) return json({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
     if (url.includes('/actors/resolve')) return json({ actors: [], teams: [] });
     if (url.includes('/permissions/grants')) return json({ grants: [], items: [], count: 0, total: 0 });
+    if (url.includes('/permission-groups') || url.includes('/permissions/department-rules')) return json({ items: [] });
     if (url.includes('/permissions/requests')) return json({ requests: [], count: 0 });
     if (url.includes('/default-diagnostics')) return json({ items: [] });
     if (url.includes('/default-candidates')) return json({ owners: [], reviewers: [] });
@@ -49,4 +50,18 @@ describe('권한 부여 through the bridge', () => {
     await expectHeadPrimaryAction({ container, locate: { name: '권한 부여' }, drawn: false, noSlot: true, settled: async () => { await warmPages(); await act(async () => {}); } });
     expect(request).not.toHaveBeenCalled();
   });
+});
+
+describe('create actions through the bridge', () => {
+  it.each([
+    ['/operations/permission-groups', '권한 그룹 생성'],
+    ['/operations/department-rules', '규칙 생성'],
+  ] as const)('uses the small page action with a leading plus on %s', async (path, name) => {
+    installFetch();
+    const { container } = mountAt(path);
+    await expectHeadPrimaryAction({ container, locate: { name }, drawn: true });
+    const action = screen.getByRole('button', { name });
+    expect.soft(action.className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
+    expect.soft(action.firstElementChild?.matches('svg.lucide-plus.size-3\\.5[aria-hidden="true"]')).toBe(true);
+  }, 20_000);
 });

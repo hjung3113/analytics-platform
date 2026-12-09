@@ -74,9 +74,6 @@ export const knownFailures: readonly KnownFailure[] = [
   ['log-rule', 'logRules.ruleSets', 'empty', 'endpoint', 'unchanged'],
   ['log-rule', 'logRules.ruleSets', 'too_large', 'endpoint', 'unchanged'],
   ['log-rule', 'logRules.ruleSets', 'forbidden', 'endpoint', 'unchanged'],
-  ['log-datasets', 'logDataset.datasets', 'too_large', 'endpoint', 'generic-error'],
-  ['log-datasets', 'logDataset.datasets', 'forbidden', 'endpoint', 'generic-error'],
-  ['log-datasets', 'logDataset.datasets', 'forbidden', 'menu-forbidden', 'generic-error'],
   ['log-dataset', 'logDataset.datasetDetail', 'too_large', 'endpoint', 'generic-error'],
   ['log-dataset', 'logDataset.suiteDetail', 'empty', 'endpoint', 'unchanged'],
   ['log-dataset', 'logDataset.suiteDetail', 'too_large', 'endpoint', 'unchanged'],
@@ -140,6 +137,4 @@ export const knownFailures: readonly KnownFailure[] = [
   ['log-validation-requests', 'logLifecycle.queueStatus', 'forbidden', 'menu-forbidden', 'generic-error'],
   ['log-validation-requests', 'logLifecycle.requests', 'forbidden', 'endpoint', 'generic-error'],
   ['log-validation-requests', 'logLifecycle.requests', 'forbidden', 'menu-forbidden', 'generic-error'],
-  // lane node 3772g
-  ['eqv-onboarding', 'eqv.baselineInventory', 'empty', 'endpoint', 'unchanged'],
 ];

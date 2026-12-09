@@ -137,6 +137,13 @@ describe('모델 탐색 table', () => {
 });
 
 describe('모델 탐색 editor-only action', () => {
+  it('uses the small page action with a leading plus for model registration', async () => {
+    mount(`&sort=name:asc${filterQuery([ACTIVE])}`);
+    const action = await screen.findByRole('link', { name: '모델 등록' }, slow);
+    expect.soft(action.classList.contains('h-8')).toBe(true);
+    expect.soft(action.firstElementChild?.matches('svg.lucide-plus.size-3\\.5[aria-hidden="true"]')).toBe(true);
+  });
+
   it('a catalog manager sees 모델 등록 linking to the catalog models tab; a viewer does not', async () => {
     mount(`&sort=name:asc${filterQuery([ACTIVE])}`);
     const register = await screen.findByRole('link', { name: '모델 등록' }, slow);

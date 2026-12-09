@@ -9,7 +9,7 @@ import { Dialog as UiDialog, DialogContent, DialogDescription, DialogTitle } fro
 import { PlatformPage } from '../../archetypes/PlatformPage';
 import { QueryView } from '../../StateView';
 import { useRegisterContextEditorFocus } from '../../filters/QueryBarStatus';
-import { scopeRequestTarget } from '../AccessRequestEntry';
+import { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot } from '../AccessRequestEntry';
 
 // Synthetic site and room names only (ADR-0151).
 const registry = createRegistry({
@@ -69,6 +69,86 @@ describe('scopeRequestTarget: the room place target (ADR-0154 decision 5: room n
     ['the first ungranted room of several', ['RB5', 'RB4'], { kind: 'site_room', site: 'SITE-B', room: 'RB5' }],
   ] as const)('%s', (_, roomNames, expected) => {
     expect(scopeRequestTarget('SITE-B', roomNames === null ? null : [...roomNames], ['RB1', 'RB2'])).toEqual(expected);
+  });
+});
+
+// L-03 (#3764): a menu's own permission denial asks for a capability, not a site, so it needs the app's slot whatever the session's Scope data.
+describe('useAccessRequestSlot: the app request slot for a menu', () => {
+  let seen: AccessRequestSlot | null | undefined;
+  function Probe() { seen = useAccessRequestSlot(); return null; }
+  const renderProbe = (session: Session, slot?: AccessRequestSlot) => render(<I18nProvider><PlatformProvider adapter={adapterFor(session, forbiddenCheck)} registry={registry} slots={slot ? { accessRequest: slot } : undefined}><Probe /></PlatformProvider></I18nProvider>);
+  beforeEach(() => { seen = undefined; });
+
+  it.each([
+    ['a session from the grant table', requestable()],
+    ['a session without Scope request data', testSession(['platform:view'])],
+  ])('returns the app slot for %s', (_, session) => {
+    renderProbe(session, fakeSlot);
+    expect(seen).toBe(fakeSlot);
+  });
+
+  it('returns null when the app injects no slot', () => {
+    renderProbe(requestable());
+    expect(seen).toBeNull();
+  });
+});
+
+// L-03 (#3764): a permission target has no in-place dialog; the entry follows the app's form link like the shell's menu denial card.
+describe('AccessRequestEntry kind="link"', () => {
+  const permissionTarget: PermissionRequestTarget = { kind: 'permission', permission: 'platform:view' };
+  const linkSlot = (state: AccessRequestState): AccessRequestSlot => ({
+    Pending: ({ children }) => <>{children(state)}</>,
+    Dialog: ({ open, target, returnTo }) => { dialogMounts += 1; if (open) dialogs.push({ target, returnTo }); return null; },
+  });
+  let dialogMounts = 0;
+  const messages: (string | undefined)[] = [];
+  const renderEntry = (state: AccessRequestState) => render(<I18nProvider><PlatformProvider adapter={adapterFor(testSession(['platform:view']), forbiddenCheck)} registry={registry}>
+    <AccessRequestEntry kind="link" slot={linkSlot(state)} target={permissionTarget}>
+      {(_shown, action, request) => { messages.push(request.readMessage); return <div data-testid="card">{action}</div>; }}
+    </AccessRequestEntry>
+  </PlatformProvider></I18nProvider>);
+  beforeEach(() => { messages.length = 0; dialogMounts = 0; });
+
+  it('offers the app form link and never renders a dialog', () => {
+    renderEntry({ pending: false, statusHref: null, requestHref: '/permission-requests?v=1&capability=x' });
+    expect(within(screen.getByTestId('card')).getByRole('link', { name: '권한 요청' })).toHaveAttribute('href', '/permission-requests?v=1&capability=x');
+    expect(within(screen.getByTestId('card')).queryByRole('button')).toBeNull();
+    expect(dialogMounts).toBe(0);
+    expect(messages.at(-1)).toBeUndefined();
+  });
+
+  it('keeps a busy, inert request in place and says so while the read is checking', () => {
+    renderEntry({ pending: null, statusHref: null, read: 'checking' });
+    const busy = within(screen.getByTestId('card')).getByRole('button', { name: '권한 요청' });
+    expect(busy).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(busy);
+    expect(dialogs).toEqual([]);
+    expect(messages.at(-1)).toBe('요청 상태를 확인하는 중입니다.');
+  });
+
+  it('offers retry and no request when the read failed, and says why', () => {
+    const retry = vi.fn();
+    renderEntry({ pending: null, statusHref: null, read: 'error', retry });
+    const card = within(screen.getByTestId('card'));
+    expect(card.queryByRole('button', { name: '권한 요청' })).toBeNull();
+    expect(card.queryByRole('link')).toBeNull();
+    fireEvent.click(card.getByRole('button', { name: '다시 시도' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(messages.at(-1)).toBe('요청 상태를 확인하지 못했습니다.');
+  });
+
+  it('offers no request after a failed read even when the slot kept a form link', () => {
+    renderEntry({ pending: null, statusHref: null, requestHref: '/permission-requests?v=1&capability=x', read: 'error', retry: vi.fn() });
+    const card = within(screen.getByTestId('card'));
+    expect(card.queryByRole('link')).toBeNull();
+    expect(card.queryByRole('button', { name: '권한 요청' })).toBeNull();
+    expect(card.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+  });
+
+  it('never offers the request-status address as the request', () => {
+    renderEntry({ pending: false, statusHref: '/permission-requests?v=1&mine=1' });
+    expect(within(screen.getByTestId('card')).queryByRole('link')).toBeNull();
+    expect(within(screen.getByTestId('card')).queryByRole('button', { name: '권한 요청' })).toBeNull();
   });
 });
 

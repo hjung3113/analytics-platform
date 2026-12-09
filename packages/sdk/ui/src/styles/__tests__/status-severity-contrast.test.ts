@@ -11,8 +11,11 @@ import fs from 'node:fs';
  * below AA — parsed with postcss, same technique as token-fidelity.test.ts.
  */
 import path from 'node:path';
+import { render } from '@testing-library/react';
 import postcss from 'postcss';
+import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
+import { StatusBadgeFrame } from '../../badges/StatusBadgeFrame';
 
 const TOKENS_CSS_PATH = path.resolve(__dirname, '../tokens.css');
 
@@ -76,6 +79,50 @@ function blend(
 }
 
 const WCAG_AA_TEXT = 4.5;
+
+describe('#3764 muted StatusBadgeFrame contrast (WCAG AA)', () => {
+  const defaults = parseCustomProps(TOKENS_CSS_PATH);
+  const violet = new Map([
+    ...defaults,
+    ...parseCustomProps(path.resolve(__dirname, '../themes.css'), ':root[data-theme="violet"]'),
+  ]);
+  const surfaces = [
+    { name: 'canvas', token: '--surface-canvas', props: defaults },
+    { name: 'card', token: '--surface-card', props: defaults },
+    { name: 'hover', token: '--surface-row-hover', props: defaults },
+    { name: 'default selected', token: '--surface-row-selected', props: defaults },
+    { name: 'violet selected', token: '--surface-row-selected', props: violet },
+  ];
+
+  it.each([
+    { appearance: 'compact', dot: true },
+    { appearance: 'compact', dot: false },
+    { appearance: 'link', dot: false },
+  ] as const)('keeps the muted $appearance label readable on every tinted surface (dot: $dot)', ({ appearance, dot }) => {
+    const { getByText } = render(createElement(StatusBadgeFrame, {
+      appearance,
+      tone: 'muted',
+      dot,
+      children: 'Closed',
+    }));
+    const badge = getByText('Closed');
+    const foreground = badge.className.match(/(?:^| )text-(text-[\w-]+)(?: |$)/)?.[1];
+    const tint = badge.classList.contains('bg-(--status-badge-tint)')
+      ? badge.style.getPropertyValue('--status-badge-tint')
+      : badge.className;
+    const tintMatch = tint.match(/rgb\(var\((--[\w-]+)\)\s*\/\s*(0\.12)\)/);
+    if (!foreground || !tintMatch?.[1] || !tintMatch[2]) {
+      throw new Error(`Missing foreground or 12% tint for muted badge: ${badge.outerHTML}`);
+    }
+
+    for (const surface of surfaces) {
+      const label = resolveRgb(surface.props, `--${foreground}`);
+      const tintColor = resolveRgb(surface.props, tintMatch[1]);
+      const background = blend(tintColor, resolveRgb(surface.props, surface.token), Number(tintMatch[2]));
+      expect.soft(contrastRatio(label, background), surface.name).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+    }
+  });
+});
 
 describe('#525 status/severity label contrast (WCAG AA)', () => {
   const props = parseCustomProps(TOKENS_CSS_PATH);

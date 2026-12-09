@@ -20,7 +20,7 @@ describe('Panel chart chrome', () => {
   it('describes the ⓘ button with the chart description and gestures, without opening the tooltip (#2364)', () => {
     mount();
     expect(screen.getByRole('button', { name: '차트 설명' })).toHaveAccessibleDescription(
-      'Chart explanation 클릭으로 선택 · ⌘/Shift+클릭으로 추가 · 구간 선택을 켠 뒤 끌기',
+      'Chart explanation 클릭으로 선택 · Ctrl(⌘)/Shift+클릭으로 추가 · 구간 선택을 켠 뒤 끌기',
     );
   });
   it('keeps the Frame primary actions in one icon row and secondary actions in More with visible legends', () => {

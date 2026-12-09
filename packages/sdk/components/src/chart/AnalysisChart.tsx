@@ -36,6 +36,10 @@ import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMar
 import { releaseFocusLater } from '../state/releaseFocusLater';
 import { fittedSplit, type FittedSplit } from './valueAxisTicks';
 import { itemAt } from '../itemAt';
+import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
+
+/** ECharts series mouse event; `event.event` is the native event. */
+type PlotEvent = { componentType?: string; seriesIndex: number; dataIndex: number; event?: { event?: PointerGesture & { preventDefault?: () => void } } };
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
@@ -225,6 +229,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const [previousFollowed, setPreviousFollowed] = useState(followedKey);
   const brushedKeys = useRef<string[]>([]);
   const [brushMode, setBrushMode] = useState(false);
+  const ctrlPress = useCtrlPrimaryPress();
   const [instanceReady, setInstanceReady] = useState(0);
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
@@ -597,6 +602,19 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const rendered = !(spec.kind === 'topNBar' && spec.hideWhenEmpty && empty);
   useDockChartHead(titleId, { mounted: rendered, acceptsHead: false });
   if (!rendered) return null;
+  const plotClick = (params: PlotEvent) => {
+    if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
+    activateCell('click', params);
+    const key = plotKey(params.seriesIndex, params.dataIndex);
+    if (!key || !keySet.has(key)) return;
+    if (!topN) {
+      toggle(key, 'plot');
+      return;
+    }
+    if (brushMode) return;
+    const add = !singleSelect && addsToSelection(params.event?.event);
+    setSelected(previous => add ? [...(previous ?? active).filter(item => item !== key), key] : [key]);
+  };
   const toolbarButtonSize = compactChrome ? 'icon-xs' : 'toolbar';
   const categoryToolbar = !topN && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
@@ -643,18 +661,14 @@ export function AnalysisChart(p: AnalysisChartProps) {
         <EChart key={spec.kind} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
-          click: params => {
-            if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
-            activateCell('click', params);
-            const key = plotKey(params.seriesIndex, params.dataIndex);
-            if (!key || !keySet.has(key)) return;
-            if (!topN) {
-              toggle(key, 'plot');
-              return;
-            }
-            if (brushMode) return;
-            const add = !singleSelect && (params.event?.event?.metaKey || params.event?.event?.shiftKey);
-            setSelected(previous => add ? [...(previous ?? active).filter(item => item !== key), key] : [key]);
+          mousedown: ctrlPress.down,
+          click: (params: PlotEvent) => { if (!ctrlPress.tail()) plotClick(params); },
+          contextmenu: (params: PlotEvent) => {
+            const event = params.event?.event;
+            // Only a press on a chart mark is the chart's: elsewhere the browser keeps its menu.
+            if (!ctrlPress.menu(event) || params.componentType !== 'series') return;
+            event?.preventDefault?.();
+            plotClick(params);
           },
           ...(canDrill || cellDrill ? { dblclick: (params: { componentType?: string; seriesIndex: number; dataIndex: number }) => {
             if (brushMode || params.componentType !== 'series') return;

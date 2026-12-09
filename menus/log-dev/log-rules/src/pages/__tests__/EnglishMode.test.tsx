@@ -230,7 +230,9 @@ describe('dataset routes in English mode (#3761)', () => {
     for (const header of ['Name', 'Tags', 'Model scope', 'Latest Revision', 'Owner', 'Updated']) expect(within(table).getAllByRole('columnheader', { name: header }).length).toBeGreaterThan(0);
     expect(within(table).getByText('Synthetic')).toBeTruthy();
     expect(screen.getByRole('searchbox', { name: 'Search datasets' })).toBeTruthy();
-    expect(screen.getByText('1 item · page 1/1')).toBeTruthy();
+    expect(screen.getByText('1 result · page 1/1')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeTruthy();
     assertNoHangulUi();
   });
   it('names the dataset detail, its tabs and the Baseline tab in English without a duplicate crumb', async () => {

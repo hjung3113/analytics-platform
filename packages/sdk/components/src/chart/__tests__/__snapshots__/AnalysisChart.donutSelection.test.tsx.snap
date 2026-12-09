@@ -22,7 +22,9 @@ exports[`default donut keeps rendering, events, local selection and CSV unchange
     ],
   ],
   "events": [
+    "mousedown",
     "click",
+    "contextmenu",
     "finished",
     "globalcursortaken",
     "brushselected",

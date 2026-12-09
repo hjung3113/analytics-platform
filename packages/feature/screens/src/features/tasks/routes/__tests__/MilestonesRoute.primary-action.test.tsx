@@ -45,6 +45,12 @@ describe('MilestonesScreen 마일스톤 생성 placement', () => {
     vi.mocked(listMilestones).mockReset().mockResolvedValue({ items: [] });
   });
 
+  it('uses the small button variant in the host head', async () => {
+    render(<HeadTargetHost base={seam}>{screenOf()}</HeadTargetHost>);
+    const action = await within(screen.getByTestId('host-head')).findByRole('button', CREATE);
+    expect(action).toHaveClass('h-8', 'px-3');
+  });
+
   it('is in the host head and not in the toolbar, and opens the create block', async () => {
     render(<HeadTargetHost base={seam}>{screenOf()}</HeadTargetHost>);
     const head = within(screen.getByTestId('host-head'));

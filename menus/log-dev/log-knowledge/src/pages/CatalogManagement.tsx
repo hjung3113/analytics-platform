@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
 import type { CatalogPageParams } from '../endpoints';
 import type { EndpointSpec } from '@ap/contracts';
 import type { QueryState } from '@ap/kernel';
@@ -77,7 +78,7 @@ export default function CatalogManagement() {
     <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={focus} rowsRef={rowsRef} options={options} labels={options.labels} rememberLinkLabel={options.rememberLinkLabel} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
   </div>;
   return <PlatformPage description={tx(c.description)}
-    primaryAction={kind && !importing && <Button type="button" onClick={() => setPage({ focus: 'new' })}>{tx(c.add(tx(TAB_LABEL_TEXT[kind])))}</Button>}>
+    primaryAction={kind && !importing && <Button type="button" size="sm" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{tx(c.add(tx(TAB_LABEL_TEXT[kind])))}</Button>}>
     {importing ? <ImportWizard onExit={() => { setImporting(false); written(); }} /> : <ManagementLayout table={body}
       drawer={!keys.invalid && kind && focus && <CatalogDrawer kind={kind} focus={focus} rowsRef={rowsRef} options={options} onWritten={written} leaveRef={drawerLeave} />} />}
   </PlatformPage>;

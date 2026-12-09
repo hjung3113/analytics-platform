@@ -1,6 +1,5 @@
 import type { TipTapDoc } from '@ap/ui';
-import type { RowReferenceRead } from './row-reference';
-export type { RowReference, RowReferenceRead } from './row-reference';
+import type { RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
