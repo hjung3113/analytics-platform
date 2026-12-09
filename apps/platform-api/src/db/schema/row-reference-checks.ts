@@ -2,7 +2,7 @@ import { type AnyColumn, sql } from 'drizzle-orm';
 import { check } from 'drizzle-orm/pg-core';
 
 /**
- * The SQL bounds of a comment's row citations: the same values as `ROW_REFERENCE_LIMITS` (`@ap/feature-shared`) and the
+ * The SQL bounds of a comment's row citations: the same values as `ROW_REFERENCE_LIMITS` (`@ap/contracts`) and the
  * preview contract's `ATTACHMENT_PREVIEW_DELIMITERS` / `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` (`@ap/contract-schemas`); the
  * schema bundle for drizzle-kit cannot load those packages, so
  * `modules/log-lifecycle/__tests__/validation-issue-references.test.ts` pins these copies to them.

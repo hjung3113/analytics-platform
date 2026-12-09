@@ -7,7 +7,7 @@
 import type { FieldError } from '@ap/contracts';
 
 /**
- * COPY of `ROW_REFERENCE_LIMITS` (`@ap/feature-shared`), `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` and
+ * COPY of `ROW_REFERENCE_LIMITS` (`@ap/contracts`), `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` and
  * `ATTACHMENT_PREVIEW_DELIMITERS` (`@ap/contract-schemas`): menus may import neither package. Pinned by
  * `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-references-menu-drift.test.ts`.
  */

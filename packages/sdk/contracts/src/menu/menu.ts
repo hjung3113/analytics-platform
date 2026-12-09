@@ -1,4 +1,4 @@
-import type { AnalysisSelectionShape, PanelBinding, PanelDeclaration } from './panels';
+import type { AnalysisSelectionShape, PanelBinding, PanelDeclaration } from './panels.js';
 import type { MenuChartFields } from './chart-fields.js';
 import type { Text } from '../i18n.js';
 import type { PageConditions } from './page-conditions.js';

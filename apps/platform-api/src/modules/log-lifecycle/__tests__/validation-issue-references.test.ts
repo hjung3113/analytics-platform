@@ -1,7 +1,7 @@
 // #3807 d: the input shape of a comment's row citations and the SQL copies of its bounds. The file judgment (active
 // file of this issue, stored hash) and the transaction are covered by validation-issue-references.integration.test.ts.
 import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
-import { type RowReference, ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
+import { type RowReference, ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
 import { describe, expect, it } from 'vitest';
 
 import { COMMENT_REFERENCE_SQL } from '../../../db/schema/row-reference-checks.js';

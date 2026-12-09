@@ -1,3 +1,4 @@
+import type { RowReference, RowReferenceRead } from '@ap/contracts';
 import { normalizeCommentDocument, randomUuidV4, type FieldError } from '@ap/contracts';
 import {
   compareFields, defineMockAction, defineMockEndpoint, keysetPage, MockActionInvalid, MockRequestError, signedCursor,
@@ -5,7 +6,7 @@ import {
 import {
   isUuid, itemActivityEndpoint, itemAttachFiles, itemComment, ITEM_ACTIVITY_CATEGORIES, ITEM_FILES_PER_ATTACH, ITEM_ACTIVITY_KINDS_BY_CATEGORY,
   ITEM_ACTIVITY_LIMITS, type AssessmentDimension, type ItemActivityEntry, type ItemActivityParams,
-  type ItemAttachFilesInput, type ItemCommentInput, type RowReference, type RowReferenceRead,
+  type ItemAttachFilesInput, type ItemCommentInput,
 } from '../endpoints';
 import { allItems, itemById, type ItemRec } from './items';
 import { rowReferenceFileErrors, rowReferenceShapeErrors } from './row-references';
