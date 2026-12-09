@@ -34,6 +34,13 @@ function submit() {
 }
 
 describe('BatchActionBar', () => {
+  it('sits the selected count on the input row (the 32px control height), not centred on the labelled field', () => {
+    renderBar();
+    const count = screen.getByText('3개 선택');
+    expect(count).toHaveClass('h-8', 'items-center');
+    expect(count).not.toHaveClass('self-center');
+  });
+
   it('runs the three selected rows with one shared reason and reports one success', async () => {
     const { run, feedback } = renderBar();
     reason();

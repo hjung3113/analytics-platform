@@ -137,7 +137,7 @@ export function BatchActionBar<Row>({
   const hasSelection = selectedIds.length > 0;
   return <div className={cn((hasSelection || report) && 'space-y-2 border border-border-subtle bg-surface-card p-3', className)}>
     {hasSelection && <div className="flex flex-wrap items-end gap-2" aria-busy={pending}>
-      <span className="self-center text-sm font-medium tabular">{t('selected', { count: selectedIds.length })}</span>
+      <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: selectedIds.length })}</span>
       {action && action.reason !== 'forbidden' && <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}>
         {control => <Input {...control} ref={reasonInput} inputSize="toolbar" maxLength={action.reasonMaxLength} value={reason} disabled={pending}
           aria-invalid={reasonError || undefined} aria-describedby={reasonError ? `${reasonId}-error` : undefined}
@@ -152,7 +152,7 @@ export function BatchActionBar<Row>({
         setReport(null);
         onClear();
       }}>{t('clear')}</Button>}
-      <p id={`${reasonId}-error`} aria-live="polite" className={reasonError ? 'self-center text-xs text-text-danger-label' : 'sr-only'}>
+      <p id={`${reasonId}-error`} aria-live="polite" className={reasonError ? 'flex h-8 items-center text-xs text-text-danger-label' : 'sr-only'}>
         {reasonError && t('reasonRequired')}
       </p>
       {pending && <span className="text-sm text-text-secondary">{t('running')}</span>}
