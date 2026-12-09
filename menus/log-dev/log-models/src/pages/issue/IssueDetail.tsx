@@ -113,7 +113,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
       : <StateMessage compact tone={denied || failed ? 'danger' : 'neutral'} icon={<CircleAlert aria-hidden />}
         title={tx(message)} action={failed ? <Button size="sm" variant="outline" onClick={detail.retry}>{tx(issueText.retry)}</Button> : undefined} />,
       // A protected read shows nothing while it loads. The drawer keeps the item it drew behind the loading, hidden, so a state
-      // change or comment being typed survives the re-read another write causes, and keeps the reader's place (LOG-09, CMP-14).
+      // change or comment being typed survives the re-read another write causes, and keeps the reader's place (LOG-09, CMP-16).
       reading: detail.status === 'loading' };
   }
 
