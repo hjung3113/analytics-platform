@@ -149,6 +149,7 @@ export async function deleteNotice(
       [noticeDeletions.updatedAt, sql`now()`],
       [noticeDeletions.deletedBy, sql`${deletedBy}::uuid`],
     ],
+    key: current.id,
     where: sql`${eq(notices.workspaceId, current.workspaceId)} and ${eq(notices.id, current.id)}`,
   });
 }
@@ -166,6 +167,7 @@ export async function restoreNotice(
       [notices.revision, sql`${noticeDeletions.revision} + 1`],
       [notices.updatedAt, sql`now()`],
     ],
+    key: current.id,
     where: sql`${eq(noticeDeletions.workspaceId, current.workspaceId)} and ${eq(noticeDeletions.id, current.id)}`,
   });
 }

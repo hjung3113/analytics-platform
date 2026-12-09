@@ -875,15 +875,20 @@ actor's `core.idempotency_keys` rows before `core.actors`.
 the write's transaction (same id and columns, `revision` + 1, plus `deleted_at` and `deleted_by` → `core.actors`) and
 removes it from `platform.notices`; restore moves it back with the same id and `revision` + 1. The move is the shared
 `src/lib/tombstone/row-move.ts` (the later restore users — saved views, validation and permission requests — reuse it):
-`moveRow(tx, { from, to, columns, where })` takes the open transaction's client only (`DrizzleTx`; a pool-backed `Db`
-does not compile, so the copy and the removal commit or roll back together). It copies the row with
-`INSERT … SELECT … ON CONFLICT (<destination primary key>) DO NOTHING RETURNING` and then removes the one row the copy
-returned (`DELETE … WHERE <the same predicate> AND <primary key> = <copied key> RETURNING`), so `created_at` keeps the
-microseconds PostgreSQL stored (a JavaScript `Date` would keep milliseconds). A listed column must belong to its table
-(a source column to `from`, a destination column to `to`, once each) or the move throws before any statement runs. Each
-table's primary key is enforced on its own: when the destination already holds a row with that id (a seeded or imported
-row), the move answers `occupied`, nothing is removed, and the write answers `conflict` without reading the occupying
-row; when no source row matches the predicate it answers `missing` and the write answers `not_found`. Another unique
+`moveRow(tx, { from, to, columns, key, where })` takes the open transaction's client only (`DrizzleTx`; a pool-backed `Db`
+does not compile). `key` is the primary key of the row to move and `where` the caller's scope; together they must name
+exactly one row of `from`. The helper selects the candidate first, so a destination collision cannot hide a second
+match: when `where` names two or more rows it throws `RowMoveError` (`code: 'ambiguous'`) and nothing moves; when the
+row with `key` is not among them it answers `missing`. The move itself (copy and removal) runs in a savepoint of the
+helper's own inside the caller's transaction: `INSERT … SELECT … ON CONFLICT (<destination primary key>) DO NOTHING
+RETURNING`, then `DELETE … WHERE <source primary key> = <key> RETURNING`, so `created_at` keeps the microseconds
+PostgreSQL stored (a JavaScript `Date` would keep milliseconds). The removal is bound to the key the caller gave,
+never to a destination value, which may be an expression or a default. An error after the copy, thrown through the
+caller or caught by it inside its own transaction callback, rolls back both statements; the caller's transaction stays
+usable. A listed column must belong to its table (a source column to `from`, a destination column to `to`, once each)
+or the move throws before any statement runs. Each table's primary key is enforced on its own: when the destination
+already holds a row with that id (a seeded or imported row), the move answers `occupied`, nothing is removed, and the
+write answers `conflict` without reading the occupying row; `missing` the write answers `not_found`. Another unique
 constraint of the destination (none on the notice tables) is a database error, never `occupied`. No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
 with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
 (ADR-0177) runs the previous backend, which reads `platform.notices` without the filter and would list and serve

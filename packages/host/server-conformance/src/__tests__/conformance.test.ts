@@ -2340,6 +2340,45 @@ describe('declared gaps: implemented ports, site grants, siteless destinations (
     expect((await listNotices()).data?.items.some(item => gone!.startsWith(item.id))).toBe(false);
   });
 
+  it('the restore check deletes its fixture at the version a wrongly accepted stale write left, and keeps its original failure (C10)', async () => {
+    const h = fresh();
+    const base = h.adapter;
+    const deleted: string[] = [];
+    let restoredId: string | null = null;
+    let liveVersion: string | null = null;
+    const adapter: PlatformAdapter = {
+      ...base,
+      restoreNotice: async (input, signal) => {
+        const r = await base.restoreNotice!(input, signal);
+        if (r.outcome === 'ok') {
+          restoredId = input.id;
+          liveVersion = r.version;
+        }
+        return r;
+      },
+      saveNotice: async (input, signal) => {
+        // A defective host: an update under the pre-delete version lands and advances the version.
+        const stale = liveVersion !== null && 'expectedVersion' in input && input.id === restoredId && input.expectedVersion !== liveVersion;
+        return stale ? base.saveNotice({ ...input, expectedVersion: liveVersion! }, signal) : base.saveNotice(input, signal);
+      },
+      deleteNotice: async (input, signal) => {
+        const r = await base.deleteNotice(input, signal);
+        if (r.outcome === 'ok' && input.id === restoredId) deleted.push(`${input.id}@${input.expectedVersion}`);
+        return r;
+      },
+    };
+    const results = await runServerConformance({ ...h, adapter });
+    const check = results.find(r => r.id.startsWith('port · restoreNotice undoes a delete'));
+    expect(check?.status).toBe('failed');
+    // The stale write itself is the failure, not a fixture left behind by the cleanup.
+    expect(check?.failure).toContain('an update under the pre-delete version after the restore: expected conflict');
+    // v1 created, v2 deleted, v3 restored, v4 the stale write: the fixture is deleted at its true current version.
+    expect(deleted).toEqual([expect.stringMatching(/^N-\d+@v4$/)]);
+    restoredId = null;
+    liveVersion = null;
+    expect((await base.listNotices()).data?.items.some(item => deleted[0]!.startsWith(item.id))).toBe(false);
+  });
+
   it('the restore check rejects a restore that answers the full notice instead of the id only (C15)', async () => {
     const h = fresh();
     const base = h.adapter;

@@ -225,9 +225,15 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
     uses: ['listNotices', 'saveNotice', 'deleteNotice', 'restoreNotice'],
     mode: 'console',
     run: async () => {
-      // The restored fixture, captured the moment restore answers ok; null while the notice is not known to be live.
+      // The known fixture when it is live, at the version its last successful write left; null while the notice is not known to be live.
+      // Every write to it, a wrongly accepted stale one included, is tracked before its outcome is judged, so the
+      // `finally` below deletes at the version the fixture holds now.
       const fixture: { live: { id: string; version: string } | null } = { live: null };
       const judge = async (): Promise<string | null> => {
+        /** Any successful write to the fixture advances it: the `finally` below must delete at the version it holds now. */
+        const written = (answer: { outcome: string; version: string | null }) => {
+          if (answer.outcome === 'ok' && typeof answer.version === 'string') fixture.live = { id: notice.id, version: answer.version };
+        };
         const created = await adapter.saveNotice({ ...draft(), idempotencyKey: crypto.randomUUID() });
         const createdBad = noticeProblem(created, 'saveNotice (create)');
         if (createdBad) return createdBad;
@@ -244,7 +250,7 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
         const restored = await adapter.restoreNotice!({ id: notice.id, expectedVersion: gone.version, idempotencyKey: crypto.randomUUID() });
         // Captured before anything else is judged: from here the notice is live, and the `finally` below deletes it
         // whatever the following reads answer or throw.
-        if (restored.outcome === 'ok' && typeof restored.version === 'string') fixture.live = { id: notice.id, version: restored.version };
+        written(restored);
         // The success data is the id and nothing else: the receipt rule keeps the notice body out of a restore answer.
         if (restored.outcome !== 'ok' || restored.data?.id !== notice.id || restored.version === null) return `restoreNotice: expected ok with the notice id, got ${describeAction(restored)}`;
         if (Object.keys(restored.data).length !== 1) return `restoreNotice: expected ok with the notice id only (data is { id }, no notice body), got ${describeAction(restored)}`;
@@ -255,6 +261,9 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
         if (again.outcome !== 'ok' || !again.data?.items.some(item => item.id === notice.id)) return 'listNotices does not return the restored notice';
         if (again.data.items.filter(item => item.id === notice.id && item.version === restored.version).length !== 1) return 'the listed restored notice carries the version restore answered';
         const stale = await adapter.saveNotice({ ...draft(), id: notice.id, expectedVersion: notice.version, idempotencyKey: crypto.randomUUID() });
+        // A defective host may have accepted it: the fixture then holds the version that write answered. Tracked
+        // before the outcome is judged; the failure below is kept over the cleanup's.
+        written(stale);
         if (stale.outcome !== 'conflict') return `an update under the pre-delete version after the restore: expected conflict, got ${describeAction(stale)}`;
         if (stale.version !== restored.version) return 'a conflict answers the current version';
         const resting = await adapter.restoreNotice!({ id: notice.id, expectedVersion: restored.version, idempotencyKey: crypto.randomUUID() });
