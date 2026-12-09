@@ -403,10 +403,11 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   const periodReady = spec.context.time !== 'apply' || (global.from !== null && global.to !== null);
   const transport = async (context: MenuQueryContext, params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => {
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
-    // Copy the request Context before transport so recovery cannot bind to adapter-mutated inputs.
+    // Keep the submitted Context apart from both platform state and adapter normalization.
     const submitted = structuredClone(context);
+    const requestContext = structuredClone(submitted);
     const projectedKey = jsonHash([projected]);
-    const response = await adapter.menuQuery({ endpoint: spec.id, context, params }, signal);
+    const response = await adapter.menuQuery({ endpoint: spec.id, context: requestContext, params }, signal);
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     const checked = checkMenuResponse(spec, submitted, response);
     return lent ? checked : bindQueryRecovery(checked, submitted, inputs,
@@ -497,11 +498,13 @@ export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
   const platform = useHostPlatform();
   const queryEngine = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
-  const { ready, send, notReady } = menuRequest(spec, { ...platform, queryEngine }, { detached: true, lent });
-  const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => ready && (!lent || lent.current())
-    ? send(params, signal)
-    : Promise.resolve(notReady());
-  return { ready, fetch };
+  return useMemo(() => {
+    const { ready, send, notReady } = menuRequest(spec, { ...platform, queryEngine }, { detached: true, lent });
+    const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => ready && (!lent || lent.current())
+      ? send(params, signal)
+      : Promise.resolve(notReady());
+    return { ready, fetch };
+  }, [spec, platform, queryEngine, lent]);
 }
 
 /**

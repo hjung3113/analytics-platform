@@ -57,6 +57,8 @@ export interface ComboboxProps {
   onLoadMore?: () => void;
   loadingText?: string;
   moreLabel?: string;
+  /** Keep option labels on one line and ellipsize them at the popover edge. */
+  truncateOptionLabels?: boolean;
   options: ComboboxOption[];
   value: string | null;
   onChange: (value: string) => void;
@@ -91,7 +93,7 @@ function scrollOptionIntoView(option: HTMLLIElement | null) {
 }
 
 export function Combobox({
-  getLabel, selectedContent, emptyContent, searchLabel, onClear,
+  getLabel, selectedContent, emptyContent, searchLabel, onClear, truncateOptionLabels = false,
   loading = false, hasMore = false, onLoadMore, loadingText = '불러오는 중…', moreLabel = '더 보기',
   options,
   value,
@@ -112,11 +114,19 @@ export function Combobox({
   filterOptions = true,
   disabled,
 }: ComboboxProps) {
-  const [open, setOpen] = React.useState(false);
+  const [requestedOpen, setOpen] = React.useState(false);
+  const open = requestedOpen && !disabled;
   const [search, setSearch] = React.useState('');
   const [activeIndex, setActiveIndex] = React.useState<number>(-1);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const ime = useImeEnterGuard();
+
+  React.useEffect(() => {
+    if (!disabled || !requestedOpen) return;
+    setOpen(false);
+    setSearch('');
+    onSearchChange?.('');
+  }, [disabled, requestedOpen, onSearchChange]);
 
   // Stable IDs for a11y
   const listboxId = React.useId();
@@ -156,7 +166,7 @@ export function Combobox({
       : undefined;
 
   function selectOption(option: ComboboxOption) {
-    if (option.disabled) return;
+    if (disabled || option.disabled) return;
     onChange(option.value);
     setOpen(false);
     setSearch('');
@@ -306,7 +316,7 @@ export function Combobox({
                 option.value === value ? 'opacity-100' : 'opacity-0',
               )}
             />
-            {option.label}
+            {truncateOptionLabels ? <span className="min-w-0 truncate">{option.label}</span> : option.label}
           </li>
         ))
       )}

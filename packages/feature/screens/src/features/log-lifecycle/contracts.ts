@@ -181,5 +181,17 @@ export type ProjectOwnerInput = {
   initialOptions: readonly OwnerChoice[];
   initialOptionsLabel: string;
 };
+export type SoftwareChoice = { id: string; label: string; detail?: string };
+export type ProjectSoftwarePickerProps = {
+  modelId: string;
+  id: string;
+  label: string;
+  /** Empty-state text of the box, e.g. «SW 버전 선택». */
+  placeholder?: string;
+  value: SoftwareChoice | null;
+  onChange(value: SoftwareChoice | null): void;
+  disabled: boolean;
+  error: string | undefined;
+};
 export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
 export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; /** Approved resolver for VF apply report references (`VfReference.locator` is never a UI URL; draw no link when absent or returning null). */ resolveVfReport?(ref: VfReference): string | null; state?: Record<string, string>; /** One address write. A host calls `onWritten` once when that very write lands (also after the unsaved-edit guard's confirm), never for a write kept out («머무르기») or dropped (`@ap/kernel` `setPage` `onWritten`). */ setState?(patch: Record<string, string | undefined>, options?: { onWritten?(): void }): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; /** Session generation for memory-only drafts (`adapter:revision:userId`, K6). */ sessionGeneration?: string; /** Workspace boundary for memory-only drafts (K6). */ workspaceId?: string; selection?: string; setSelection(id: string | undefined): void };

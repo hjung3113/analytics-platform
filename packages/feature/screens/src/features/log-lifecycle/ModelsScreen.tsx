@@ -2,9 +2,9 @@ import { useHostIds } from '../../lib/host/host-seam';
 import { useLifecycleNavigate } from './host';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { usePageValue } from './usePageValue';
-import { useState } from 'react';
+import { useState, type ComponentType } from 'react';
 import { Button, Input, useImeEnterGuard } from '@ap/ui';
-import { STAGES, STAGE_TEXT, STATE_TEXT, type Model, type Page, type ProjectOwnerInput, type ScreenProps } from './contracts';
+import { STAGES, STAGE_TEXT, STATE_TEXT, type Model, type Page, type ProjectOwnerInput, type ProjectSoftwarePickerProps, type ScreenProps } from './contracts';
 import { Choice, Disclosure, GateBadge, Pager, ReadView, StageBadge, StateBadge } from './presentation';
 import { CatalogChoice } from './CatalogChoice';
 import { LifecycleForm } from './forms';
@@ -16,7 +16,7 @@ const MODEL_COL_SIZE = {
   en: { validation: 132, gate: 118 },
 } as const;
 
-export function ModelsScreen({ title, projectOwner, ...props }: ScreenProps & { projectOwner?: ProjectOwnerInput; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
+export function ModelsScreen({ title, projectOwner, ProjectSoftwarePicker, ...props }: ScreenProps & { projectOwner?: ProjectOwnerInput; ProjectSoftwarePicker?: ComponentType<ProjectSoftwarePickerProps> | undefined; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const ime = useImeEnterGuard();
@@ -51,6 +51,6 @@ export function ModelsScreen({ title, projectOwner, ...props }: ScreenProps & { 
       { id: 'pending', size: 80, header: tx(modelsText.colPending), sortable: false, cell: m => m.pendingRequests },
       { id: 'updatedAt', size: 130, header: tx(modelsText.colUpdated), sortable: false, cell: m => <FeatureTimestamp at={m.updatedAt} notation="list" /> },
     ], rowAction: m => (!m.project || ['completed', 'cancelled'].includes(m.project.stage)) && canProject && m.active !== false ? <Button variant="secondary" size="toolbar" onClick={() => setCreating(m)}>{tx(modelsText.createProject)}</Button> : null })}</ReadView>
-    {creating ? <LifecycleForm key={creating.id} {...props} name="projectCreate" title={tx(modelsText.createProject)} model={creating} initial={{ modelId: creating.id, kind: creating.project ? 'redevelopment' : 'new' }} projectOwner={projectOwner} onClose={() => setCreating(null)} onSuccess={r => { if (typeof r.data?.projectId === 'string') navigate('project', r.data.projectId); }} /> : null}
+    {creating ? <LifecycleForm key={creating.id} {...props} name="projectCreate" title={tx(modelsText.createProject)} model={creating} initial={{ modelId: creating.id, kind: creating.project ? 'redevelopment' : 'new' }} projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onClose={() => setCreating(null)} onSuccess={r => { if (typeof r.data?.projectId === 'string') navigate('project', r.data.projectId); }} /> : null}
   </div> });
 }
