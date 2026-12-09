@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { executionRequests as requests, validationRounds as rounds, vfFollowupRequests as followups, vfItemDecisions as decisions } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
+import { vfDecisionReason } from '../domain/vf-human-input.js';
 import { vfReviewDecision } from '../domain/vf-item-decision.js';
 import { requestVisibleSql, roundVisibleSql, vfRequestVisible } from './access-visibility.js';
 import type { VfFollowupRow } from './vf-followups.js';
@@ -61,6 +62,12 @@ export async function readFrozenVfApplyDelivery(tx: Tx, viewer: Viewer, row: VfF
       const decision = byId.get(decisionId);
       if (!decision || decision.itemId !== itemId || decision.decisionVersion !== decisionVersion || decision.decisionDigest !== decisionDigest) {
         throw new Error('VF frozen decision does not match the recorded decision');
+      }
+      // The one place a stored reason enters an apply claim (LLC-18): VF refuses the whole claim for a reason its parser rejects,
+      // whoever wrote it and whenever it was stored. Fail closed like the mismatch above: the transaction rolls back, no lease
+      // is set and the follow-up stays queued until the stored decision is corrected.
+      if (!vfDecisionReason.safeParse(decision.reason).success) {
+        throw new Error('VF stored decision reason is refused by the apply-claim reason rule');
       }
       return { ...vfReviewDecision(decision, decision), submitted_at: decision.recordedAt.toISOString(), decisionVersion, decisionDigest };
     }),

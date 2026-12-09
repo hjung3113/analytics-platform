@@ -28,7 +28,8 @@ function vfReason({ claimBound }: { claimBound: boolean }) {
 }
 
 export const vfHumanReason = vfReason({ claimBound: false });
-// Use for every reason that can be copied into an apply claim, including rule and reuse reasons.
+// Use for every reason that can be copied into an apply claim, including rule and reuse reasons (LLC-18). `vfHumanReason`
+// is only for text that never enters a claim.
 export const vfDecisionReason = vfReason({ claimBound: true });
 
 export function parseVfHumanInput<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, input: Record<string, unknown>) {

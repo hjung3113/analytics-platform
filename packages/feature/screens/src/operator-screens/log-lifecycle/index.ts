@@ -14,4 +14,4 @@ export { useVfAccess, VfDecisionBadges, withdrawal } from '../../features/log-li
 export { ReadView, WriteError } from '../../features/log-lifecycle/presentation';
 export { sharedText } from '../../features/log-lifecycle/messages';
 export { vfText } from '../../features/log-lifecycle/VfReview.messages';
-export { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError } from '../../features/log-lifecycle/VfReviewConflict';
+export { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError, type VfReasonUnit } from '../../features/log-lifecycle/VfReviewConflict';

@@ -55,6 +55,36 @@
       "why": "Whitespace-only reason"
     },
     {
+      "text": "\u00a0x",
+      "vfRefuses": true,
+      "apRefuses": true,
+      "why": "Leading no-break space, which JS trim removes"
+    },
+    {
+      "text": "x\ufeff",
+      "vfRefuses": true,
+      "apRefuses": true,
+      "why": "Trailing byte order mark, which JS trim removes"
+    },
+    {
+      "text": "\u3000x",
+      "vfRefuses": true,
+      "apRefuses": true,
+      "why": "Leading ideographic space, which JS trim removes"
+    },
+    {
+      "text": "\tx",
+      "vfRefuses": true,
+      "apRefuses": true,
+      "why": "Leading tab"
+    },
+    {
+      "text": "x\r",
+      "vfRefuses": true,
+      "apRefuses": true,
+      "why": "Trailing carriage return"
+    },
+    {
       "text": "synthetic reason",
       "vfRefuses": false,
       "apRefuses": false,
@@ -139,6 +169,18 @@
       "why": "Platform prefix without a word boundary"
     },
     {
+      "text": "\u00e9ap_x",
+      "vfRefuses": true,
+      "apRefuses": true,
+      "why": "Platform prefix after a non-ASCII letter: JS word boundaries are ASCII-only, so the boundary holds"
+    },
+    {
+      "text": "ap_\u00e9",
+      "vfRefuses": false,
+      "apRefuses": false,
+      "why": "Platform prefix followed only by a non-ASCII letter: no payload character"
+    },
+    {
       "text": "-----BEGIN PRIVATE KEY-----",
       "vfRefuses": true,
       "apRefuses": true,
@@ -149,6 +191,12 @@
       "vfRefuses": true,
       "apRefuses": true,
       "why": "Private key with multiple qualifiers and a digit"
+    },
+    {
+      "text": "-----BEGIN RSA PRIVATE KEY-----",
+      "vfRefuses": true,
+      "apRefuses": true,
+      "why": "Private key with one qualifier"
     },
     {
       "text": "-----BEGIN TEST2 CODE PUBLIC KEY-----",

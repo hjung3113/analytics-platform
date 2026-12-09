@@ -22,7 +22,9 @@ export function findSecretPattern(text: string): string | null {
 
 export const looksSecret = (text: string): boolean => findSecretPattern(text) !== null;
 
-// VF applies these patterns to the reason in every apply-claim decision.
+// Mirror of verification-framework `packages/host/src/ap/wire.ts` SECRET_PATTERNS (pinned 9e8cbe8), which `followup.ts`
+// `decisionInput` applies to the reason of every apply-claim decision. Keep it byte-identical; VF adds vectors to
+// `packages/sdk/contract-schemas/fixtures/vf-apply-reason-vectors.json` before it changes a pattern (LLC-18).
 const VF_CLAIM_SECRET_PATTERNS = [
   /\bap_[a-z0-9_-]+/i,
   /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/,
