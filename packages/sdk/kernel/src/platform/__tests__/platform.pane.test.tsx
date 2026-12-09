@@ -154,6 +154,19 @@ describe('PaneScreenProvider — independent screen state (ADR-0049)', () => {
     expect(at('p').pageParam('page')).toBeNull();
   });
 
+  it('runs a write\'s onWritten once its proposal went to the parent, and never for an unchanged one (#3763)', async () => {
+    const p = spies();
+    mount(<Pane id="p" initial={screenA()} spies={p} />, fixture().adapter);
+    await flush();
+    const written = vi.fn();
+    act(() => at('p').setPage({ page: '2' }, { onWritten: () => written(p.onChange.mock.calls.length) }));
+    expect(written).toHaveBeenCalledExactlyOnceWith(1);
+    await flush();
+    const unchanged = vi.fn();
+    act(() => at('p').setPage({ page: '2' }, { onWritten: unchanged }));
+    expect(unchanged).not.toHaveBeenCalled();
+  });
+
   it('can retry a proposal the controlled parent did not accept', async () => {
     const p = spies();
     mount(<Pane id="p" initial={screenA()} spies={p} echo={false} />, fixture().adapter);

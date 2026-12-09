@@ -1,6 +1,6 @@
 import { shortId } from '@ap/contracts';
-import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
-import { useActorLabels, useI18n, usePlatform } from '@ap/kernel';
+import { ActorName, DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
+import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, Callout, copyText, DetailPanelHeaderActions, FieldList, FieldRow } from '@ap/ui';
 import { CircleAlert } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -112,7 +112,6 @@ const own = <T,>(table: Readonly<Record<string, T>>, key: string | undefined): T
 function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDetail; roundSeq: number; attemptNo: number | undefined; issueLink: ReactNode }) {
   const { tx } = useI18n();
   const actor = (item.currentDecision ?? item.previousDecision)?.actor;
-  const actorLabel = useActorLabels(actor && !actor.displayName ? [actor.id] : []);
   const reviewState = own(vfItemText.reviewState, item.reviewState);
   const applyState = own(vfItemText.applyStates, item.applyState);
   return <section className="grid gap-2">
@@ -123,7 +122,8 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
       <FieldRow layout="property" label={tx(item.previousDecision ? vfText.previousDecision : vfText.decision)}>
         <div className="flex flex-wrap items-center gap-1">
           <VfDecisionBadges item={item} />
-          {actor ? <span>{actor.displayName || actorLabel(actor.id)}</span> : null}
+          {/* The read's name first, else the Kernel rule; the one name is its own tab stop to the id. */}
+          {actor ? <ActorName id={actor.id} name={actor.displayName} /> : null}
         </div>
       </FieldRow>
       <FieldRow layout="property" label={tx(vfItemText.applyState)}>{applyState ? tx(applyState) : '—'}</FieldRow>

@@ -300,6 +300,23 @@ describe('기술 Item detail', () => {
     expect((screen.getByRole('button', { name: '검증 상태 변경' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('a revision button is the row\'s one tab stop, described by its publisher id; in the activity only each actor\'s first name is a tab stop (#3763)', async () => {
+    mountDetail(idOf(1));
+    await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
+    const list = await findDetailSection('리비전');
+    const button = within(list).getByRole('button', { name: /r3/ });
+    const description = document.getElementById(button.getAttribute('aria-describedby') ?? '');
+    expect([description?.hidden, description?.textContent]).toEqual([true, 'actor-aaaa-1111']);
+    // Inside the button the name takes no tab stop of its own; it keeps the id as its hover title.
+    expect(within(list).getAllByTitle('actor-aaaa-1111').every(name => !name.hasAttribute('tabindex'))).toBe(true);
+    // The activity repeats the same actor: the first name is the tab stop, the rest point at its id element.
+    const activity = document.querySelector<HTMLElement>('[data-detail-region="activity"]')!;
+    await waitFor(() => expect(within(activity).getAllByTitle('actor-aaaa-1111').length).toBeGreaterThan(1));
+    const [first, ...repeats] = within(activity).getAllByTitle('actor-aaaa-1111');
+    expect(first?.getAttribute('tabindex')).toBe('0');
+    expect(repeats.every(name => !name.hasAttribute('tabindex') && name.getAttribute('aria-describedby') === first?.getAttribute('aria-describedby'))).toBe(true);
+  });
+
   it('selecting a revision writes ?rev= and marks the current one', async () => {
     mountDetail(idOf(1));
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);

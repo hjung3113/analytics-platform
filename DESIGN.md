@@ -148,7 +148,7 @@ components:
 
 ### Typography roles
 
-[tokens.css](packages/sdk/ui/src/styles/tokens.css)가 크기를, [index.css](packages/sdk/ui/src/styles/index.css)가 역할을 정의한다. 라틴·한글은 `--font-sans`(Inter + Pretendard)를, 기술 문자열은 `--font-mono`를 쓴다. 한국어 UI 문구는 단어 단위로 줄을 바꾼다(`break-keep`, #1167).
+[tokens.css](packages/sdk/ui/src/styles/tokens.css)가 크기를, [index.css](packages/sdk/ui/src/styles/index.css)가 역할을 정의한다. 라틴·한글은 `--font-sans`(Inter + Pretendard)를, 기술 문자열은 `--font-mono`를 쓴다. 한국어 UI 문구는 단어 단위로 줄을 바꾼다(`break-keep`, #1167). 사람이 쓴 평문은 `@ap/ui`의 `user-text`가 줄바꿈 보존·낱말 단위·긴 낱말 줄바꿈을 한 번에 준다([components §13](docs/contract/components.md#richeditor--richcontentrenderer-decided-adr-0127)).
 
 | 역할 | 크기 / 굵기 | 글자색 | 사용 |
 | --- | --- | --- | --- |
@@ -252,6 +252,14 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 - 폼 안 선택 목록은 안 여백 4단위, `GroupedSelectionList`의 `comfortable` 밀도. 행 위아래 여백 각각 3단위, 행 사이 2단위.
 - 기본 폼은 마지막 동작 줄 위에 `border-subtle`. 선과 동작 사이 4단위, 동작은 오른쪽 정렬. 긴 목록 폼의 동작은 요약 열 끝에 배치.
 - 요약 열은 `surface-sunken`, 안 여백 4단위와 항목 간격 2단위. 권한 그룹처럼 한 줄짜리 내부 섹션도 `surface-sunken`, 안 여백 3단위와 항목 간격 2단위.
+
+입력·수정의 동작 규칙(제자리 편집, 저장 시점, 서식 문서, 되돌리기·확인, 저장하지 않은 변경, 키보드, 제출·검증)은 [입력·수정 계약](docs/contract/components.md#입력수정-계약-decided-adr-0183-3764)이 소유한다. 이 문서는 그 규칙의 모양만 정한다.
+
+- **면 고르기:** 있는 값 고치기는 제자리, 짧은 만들기는 대화상자, 긴 글이 있는 만들기는 비모달 상세 패널의 «새로 만들기» 상태나 `FormLayout` 화면, 입력이 필요한 결정은 그 자리의 인라인 패널. 대화상자 위 대화상자, 드로어 위 드로어는 그리지 않는다.
+- **필수 표시:** 필수 칸에 글자 «필수»(`requiredMark="text"`), 선택 칸에는 표시가 없다. 별표는 쓰지 않는다.
+- **제자리 편집의 모양:** 읽기 모양과 편집 모양은 같은 상자 치수를 써서 화면이 움직이지 않는다. 편집 권한이 없으면 마우스를 올려도 상자와 연필이 나오지 않는다. 연필·테두리의 표현은 실제 화면 시안으로 정한 안을 따른다.
+- **토스트:** 성공 토스트는 약 4초 뒤(되돌리기가 있으면 8초) 스스로 닫히고, 동시에 두 개까지 보인다. 오류는 입력 가까이에 두고 토스트에만 두지 않는다.
+- **제출 단추:** 저장 중이 아니면 늘 누를 수 있다. 막는 이유는 단추 옆 글로 보인다.
 
 ### Compact analysis — Decided (#1141)
 

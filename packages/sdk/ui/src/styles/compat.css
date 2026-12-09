@@ -102,6 +102,15 @@
   border-radius: calc(var(--radius-md) - 2px);
 }
 
+/* Plain text a person wrote (a comment, a description, a reason): keeps its line breaks, breaks Korean between words
+ * (DESIGN.md, #1167) and wraps a long unbroken token (a path, URL or hash) inside the box (UI-01). Rich content gets the
+ * same word breaking on the renderer root. */
+@utility user-text {
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 /* Private QueryView frame values. Canvas owners use the top-level Panel recipe;
  * a painted surface clears the inherited frame for its descendants. */
 @utility ap-query-loading-frame {
@@ -317,6 +326,13 @@
  * token cannot widen a narrow parent such as a detail drawer. */
 .rich-editor .ProseMirror {
   overflow-wrap: anywhere;
+}
+
+/* Engine DOM: writing breaks Korean between words, as reading does (UI-02). Unlayered like the rule above, on the editable root
+ * (ProseMirror always sets `contenteditable`, also read-only). Tiptap's `white-space: break-spaces` stays, so typed line
+ * breaks and trailing spaces, the caret and the selection are untouched. */
+.rich-editor .ProseMirror[contenteditable] {
+  word-break: keep-all;
 }
 
 /* Editor-only gutter: the stacked 28px handle controls remain inside clipping scroll hosts.

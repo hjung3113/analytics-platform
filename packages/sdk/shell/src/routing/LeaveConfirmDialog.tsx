@@ -45,16 +45,19 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
     <AlertDialogContent role="alertdialog" above
       onOpenAutoFocus={event => {
         event.preventDefault();
+        // §26: the control that started the move, whatever usage `via` it carries (a link, a button, a drawer control). A
+        // history move and a move nothing focused started fall back to main.
         const active = document.activeElement;
-        opener.current = request.via !== 'history' && active instanceof HTMLElement && active !== document.body && (request.via !== null || active.matches('a[href]'))
-          ? active : document.getElementById('platform-main');
+        opener.current = request.via !== 'history' && active instanceof HTMLElement && active !== document.body ? active : null;
         safe.current?.focus();
       }}
       onCloseAutoFocus={event => {
         event.preventDefault();
         if (confirmed.current) return;
-        const target = opener.current?.isConnected ? opener.current : document.getElementById('platform-main');
-        target?.focus({ preventScroll: true });
+        // A starter that is gone, hidden or disabled cannot take focus back; main takes it then.
+        const starter = opener.current;
+        starter?.focus({ preventScroll: true });
+        if (!starter || document.activeElement !== starter) document.getElementById('platform-main')?.focus({ preventScroll: true });
       }}>
       <AlertDialogHeader>
         <AlertDialogTitle>{tx(copy.title)}</AlertDialogTitle>

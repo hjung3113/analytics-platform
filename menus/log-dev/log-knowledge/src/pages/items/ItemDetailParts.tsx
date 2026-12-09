@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
-import { FileLink, RowReferenceChip, type FilePreviewInitialRange } from '@ap/components';
+import { useId, type ReactNode } from 'react';
+import { ActorName, FileLink, RowReferenceChip, type FilePreviewInitialRange } from '@ap/components';
 import { commonMessages, itemMessages, modelsMessages } from '../../messages';
-import { useActorLabels, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
+import { useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import type { ItemDetail, ItemEvidence, ItemLinkRow } from '../../endpoints';
 import { OwnerChip } from './ItemBadges';
@@ -22,7 +22,7 @@ function Block({ title, kind, text }: { title: string; kind: 'fact' | 'opinion';
     <h3 className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
       {title}{kind === 'opinion' && <span className="rounded-sm border border-border-default px-1 text-tiny font-normal text-text-muted">{tx(itemMessages.opinion)}</span>}
     </h3>
-    <p className={cn('whitespace-pre-wrap text-sm leading-6', empty ? 'text-text-muted' : 'text-text-primary')}>{empty ? tx(itemMessages.noRecord) : text}</p>
+    <p className={cn('user-text text-sm leading-6', empty ? 'text-text-muted' : 'text-text-primary')}>{empty ? tx(itemMessages.noRecord) : text}</p>
   </section>;
 }
 
@@ -95,16 +95,18 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
   revisions: ItemDetail['revisions']; latest: number; viewing: number; onSelect: (revisionNo: number) => void;
 }) {
   const { tx } = useI18n();
-  const label = useActorLabels(revisions.map(r => r.publishedBy));
+  // The revision's button is the row's one tab stop; the publisher's id describes it (and stays on the name's hover title).
+  const publisherIds = useId();
   return <ol className="grid grid-cols-[minmax(0,1fr)] gap-1">{revisions.map(r => {
     const current = r.revisionNo === latest, shown = r.revisionNo === viewing;
+    const publisherId = `${publisherIds}-publisher-${r.revisionNo}`;
     return <li key={r.revisionNo}>
-      <button type="button" aria-current={shown ? 'true' : undefined} onClick={() => onSelect(r.revisionNo)}
+      <button type="button" aria-current={shown ? 'true' : undefined} aria-describedby={r.publishedBy ? publisherId : undefined} onClick={() => onSelect(r.revisionNo)}
         className={cn('grid w-full grid-cols-[2.5rem_minmax(0,1fr)] gap-2 rounded-sm px-1.5 py-1 text-left text-sm hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', shown && 'bg-surface-row-selected')}>
         <span className={cn('t-mono', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>r{r.revisionNo}</span>
         <span className="grid min-w-0">
           <span className={cn('truncate', shown ? 'text-text-primary' : 'text-text-secondary')}>{r.changeNote ?? r.title}{current && <span className="ml-1.5 text-xs text-text-muted">{tx(itemMessages.current)}</span>}</span>
-          <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <span title={r.publishedBy}>{label(r.publishedBy)}</span></span>
+          <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <ActorName id={r.publishedBy} mode="inControl" descriptionId={publisherId} /></span>
         </span>
       </button>
     </li>;

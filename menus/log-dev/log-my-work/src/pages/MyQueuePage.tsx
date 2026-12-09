@@ -297,6 +297,7 @@ function DeniedNotice() {
     renderPendingAction={href => href === null ? null : <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>{t('accessRequestViewMine')}</PlatformLink></Button>}>
     {(state, action, request) => {
       const unavailable = state.requestHref === null && !state.pending;
+      // No request can be made, but a direct grant (the app's slot decides who may) stays on the card: `action` then holds only that link.
       // While the read checks or after it failed the card says so; with a form link it asks for the request itself.
       let description = request.readMessage;
       if (description === undefined && !state.pending) description = m(typeof state.requestHref === 'string' ? 'deniedRequestBody' : 'deniedBody');
@@ -305,7 +306,7 @@ function DeniedNotice() {
       else if (state.pending) requestStatus = 'pending';
       return <PermissionBlockedPanel {...card} state={unavailable ? 'blocked_not_requestable' : 'request_access'}
         description={description} missing={state.missing} requiredRole={state.requiredRole}
-        requestStatus={requestStatus} requestAction={unavailable ? null : action} />;
+        requestStatus={requestStatus} requestAction={unavailable && state.grantHref === undefined ? null : action} />;
     }}
   </AccessRequestEntry>;
 }

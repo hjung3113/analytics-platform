@@ -540,7 +540,8 @@ describe('지식 Item 상세 frame (#3808)', () => {
     mount();
     await loaded();
     const text = await within(region('activity')).findByText('현장 로그에서 확인', {}, slow);
-    expect(text.className).toContain('break-keep');
+    // The SDK's one user-text rule carries `word-break: keep-all` (@ap/ui UI-02), in place of a hand-written `break-keep`.
+    expect(text.className).toContain('user-text');
   });
 
   it('shows a file the server linked as «첨부 추가» with its name under 전체 (#3808 f)', async () => {
@@ -614,6 +615,22 @@ describe('지식 Item 상세 frame (#3808)', () => {
       expect(rows[0]!.textContent).toContain('18.0 KB');
       expect(rows[1]!.textContent).toContain('5.0 KB');
     });
+  });
+
+  it('names each uploader once as a tab stop and points a later file of the same person at that id (ActorName list)', async () => {
+    const FILE_C: ItemFile = { ...FILE_B, id: '0000000a-0000-4000-8000-000000000003', fileName: 'again.log', uploadedBy: FILE_A.uploadedBy };
+    recOf(ITEM)!.files = [FILE_A, FILE_B, FILE_C];
+    mount();
+    await loaded();
+    const rows = within(detailSection('첨부')).getAllByRole('listitem');
+    const first = rows[0]!.querySelector('[aria-describedby]') as HTMLElement;
+    expect(first.getAttribute('tabindex')).toBe('0');
+    const descriptionId = first.getAttribute('aria-describedby')!;
+    expect(document.getElementById(descriptionId)!.textContent).toBe(FILE_A.uploadedBy);
+    const repeat = rows[2]!.querySelector(`[title="${FILE_A.uploadedBy}"]`) as HTMLElement;
+    expect(repeat.hasAttribute('tabindex')).toBe(false);
+    expect(repeat.getAttribute('aria-describedby')).toBe(descriptionId);
+    expect(rows[1]!.querySelector('[aria-describedby][tabindex="0"]')).not.toBeNull();
   });
 
   it('lists the Item’s files in «첨부» right after 근거: name, time and uploader, never a hash or key (#3808 f2)', async () => {
