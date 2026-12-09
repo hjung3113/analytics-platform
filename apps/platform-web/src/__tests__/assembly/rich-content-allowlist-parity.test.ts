@@ -204,6 +204,37 @@ describe('rich-content allowlist parity with the feature-screens source', () => 
     });
   });
 
+  // One `document` format (#3764): both sides carry the same membership, not only equal copies of each other.
+  it.each(['ui', 'source'] as const)('%s side: internal surfaces carry the structural set, external ones tables and code blocks', async (side) => {
+    const { uiAllowlist, featureAllowlist } = await getParitySources();
+    const allowlists = side === 'ui' ? uiAllowlist.UI_ALLOWLISTS : featureAllowlist.SHARED_ALLOWLISTS;
+    const capabilities = side === 'ui' ? uiAllowlist.UI_SURFACE_EXTENSION_CAPABILITIES : featureAllowlist.SHARED_SURFACE_EXTENSION_CAPABILITIES;
+    const structuralNodes = ['heading', 'blockquote', 'horizontalRule', 'taskList', 'taskItem', 'table', 'tableRow', 'tableHeader', 'tableCell',
+      'details', 'detailsSummary', 'detailsContent', 'tableOfContents'];
+    const structuralMarks = ['underline', 'strike', 'highlight', 'textStyle'];
+    const tableNodes = ['table', 'tableRow', 'tableHeader', 'tableCell'];
+
+    for (const surface of ['comment', 'internal-comment', 'voc-description']) {
+      const allowlist = allowlists[surface];
+      expect(structuralNodes.filter((node) => !allowlist?.nodes.has(node)), `${surface} missing nodes`).toEqual([]);
+      expect(structuralMarks.filter((mark) => !allowlist?.marks.has(mark)), `${surface} missing marks`).toEqual([]);
+      expect(capabilities[surface], surface).toEqual(expect.arrayContaining(['heading', 'table', 'taskList', 'details', 'codeBlock']));
+      expect(allowlist?.nodeAttrs.codeBlock?.language?.kind, surface).toBe('string');
+    }
+    for (const surface of ['public-update', 'reporter-reply']) {
+      const allowlist = allowlists[surface];
+      expect([...tableNodes, 'codeBlock'].filter((node) => !allowlist?.nodes.has(node)), `${surface} missing nodes`).toEqual([]);
+      expect(allowlist?.nodes.has('mention'), surface).toBe(false);
+      expect(capabilities[surface], surface).toEqual(expect.arrayContaining(['table', 'codeBlock']));
+    }
+    // Provider-dependent nodes stay with the surfaces whose write path validates them.
+    expect(allowlists['comment']?.nodes.has('mention')).toBe(false);
+    expect(allowlists['comment']?.nodes.has('attachmentRef')).toBe(false);
+    expect(allowlists['comment']?.nodes.has('image')).toBe(false);
+    expect(allowlists['internal-comment']?.nodes.has('mention')).toBe(true);
+    expect(allowlists['internal-comment']?.nodes.has('attachmentRef')).toBe(true);
+  });
+
   it('matches the feature-screens valid and invalid fixture corpus and error codes', async () => {
     const { uiFixtures, featureFixtures } = await getParitySources();
 

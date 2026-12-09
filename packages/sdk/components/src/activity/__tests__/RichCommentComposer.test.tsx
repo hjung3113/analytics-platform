@@ -286,6 +286,26 @@ describe('RichCommentComposer', () => {
     expect(screen.getByRole('link', { name: 'Reference' })).toBeInTheDocument();
   });
 
+  // #3764 WP-5a: the comment surface carries the structural document set; the composer keeps its own compact toolbar.
+  it('keeps its own toolbar buttons and gains no block chrome while the comment surface carries tables', async () => {
+    const table = {
+      type: 'table',
+      content: [{ type: 'tableRow', content: [
+        { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: '장비' }] }] },
+        { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: '상태' }] }] },
+      ] }],
+    };
+    const { onSubmit } = renderComposer({ limit: 100, initialDraft: { type: 'doc', content: [table] } });
+    const editor = await findEditor();
+    expect(editor.querySelector('table th')).toHaveTextContent('장비');
+    const toolbar = screen.getByRole('group', { name: '댓글 서식' });
+    expect(within(toolbar).getAllByRole('button').map(button => button.getAttribute('aria-label')).sort())
+      .toEqual(['굵게', '글머리 목록', '기울임', '링크', '인라인 코드'].sort());
+    expect(screen.queryByRole('button', { name: '블록 끌어 옮기기' })).not.toBeInTheDocument();
+    fireEvent.click(submitButton());
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ type: 'doc', content: [expect.objectContaining({ type: 'table' })] });
+  });
+
   it('reports a refused link URL and submits the comment without a link', async () => {
     vi.spyOn(window, 'prompt').mockReturnValue('javascript:alert(1)');
     const { onSubmit } = renderComposer();

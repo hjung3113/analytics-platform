@@ -93,6 +93,35 @@ const cellAttrs: Readonly<Record<string, AttrSchema>> = {
 };
 const paletteAttr: AttrSchema = { kind: 'enum', values: RICH_CONTENT_PALETTE, required: false };
 
+// Code language is a label for highlighting, not a closed set: any string up to 32 characters (#3764).
+const codeBlockAttrs: Readonly<Record<string, AttrSchema>> = {
+  language: { kind: 'string', maxLen: 32, nullable: true, required: false },
+};
+
+// The structural part of the one `document` format. Internal reader surfaces carry all of it; external surfaces
+// carry the tables only. Provider-dependent nodes (mention, attachmentRef, image) are listed per surface.
+const TABLE_NODES = ['table', 'tableRow', 'tableHeader', 'tableCell'] as const;
+const tableNodeAttrs: Readonly<Record<string, Readonly<Record<string, AttrSchema>>>> = {
+  tableCell: cellAttrs,
+  tableHeader: cellAttrs,
+};
+const STRUCTURAL_NODES = [
+  'heading', 'blockquote', 'horizontalRule', 'taskList', 'taskItem',
+  ...TABLE_NODES, 'details', 'detailsSummary', 'detailsContent', 'tableOfContents',
+] as const;
+const STRUCTURAL_LEAF_NODES = ['horizontalRule', 'tableOfContents'] as const;
+const STRUCTURAL_MARKS = ['underline', 'strike', 'highlight', 'textStyle'] as const;
+const structuralNodeAttrs: Readonly<Record<string, Readonly<Record<string, AttrSchema>>>> = {
+  heading: { level: { kind: 'int', min: 1, max: 3, required: false } },
+  taskItem: { checked: { kind: 'boolean', required: false } },
+  details: { open: { kind: 'boolean', required: false } },
+  ...tableNodeAttrs,
+};
+const structuralMarkAttrs: Readonly<Record<string, Readonly<Record<string, AttrSchema>>>> = {
+  highlight: { color: paletteAttr },
+  textStyle: { color: paletteAttr },
+};
+
 // ── Surface definitions ──────────────────────────────────────────────────────
 
 export const UI_ALLOWLISTS: UIAllowlists = {
@@ -109,7 +138,7 @@ export const UI_ALLOWLISTS: UIAllowlists = {
       attachmentRef: attachmentRefAttrs,
       image: { id: uuidRequired, width: { kind: 'int', ...RICH_CONTENT_IMAGE_WIDTH, required: false } },
       heading: { level: { kind: 'int', min: 1, max: 3, required: false } },
-      codeBlock: { language: { kind: 'enum', values: RICH_CONTENT_LANGUAGES, nullable: true, required: false } },
+      codeBlock: codeBlockAttrs,
       taskItem: { checked: { kind: 'boolean', required: false } },
       tableCell: cellAttrs,
       tableHeader: cellAttrs,
@@ -124,10 +153,10 @@ export const UI_ALLOWLISTS: UIAllowlists = {
   },
 
   'public-update': {
-    nodes: new Set(['doc', 'paragraph', 'text', 'bulletList', 'orderedList', 'listItem']),
+    nodes: new Set(['doc', 'paragraph', 'text', 'bulletList', 'orderedList', 'listItem', 'codeBlock', ...TABLE_NODES]),
     leafNodes: new Set<string>(),
     marks: new Set(['bold', 'italic']),
-    nodeAttrs: {},
+    nodeAttrs: { codeBlock: codeBlockAttrs, ...tableNodeAttrs },
     markAttrs: {},
     allowedLinkSchemes: new Set<string>(),
     maxTextBytes: 50 * 1024,
@@ -140,11 +169,11 @@ export const UI_ALLOWLISTS: UIAllowlists = {
     nodes: new Set([
       'doc', 'paragraph', 'text',
       'bulletList', 'orderedList', 'listItem',
-      'attachmentRef',
+      'attachmentRef', 'codeBlock', ...TABLE_NODES,
     ]),
     leafNodes: new Set(['attachmentRef']),
     marks: new Set(['bold', 'italic', 'link']),
-    nodeAttrs: { attachmentRef: attachmentRefAttrs },
+    nodeAttrs: { attachmentRef: attachmentRefAttrs, codeBlock: codeBlockAttrs, ...tableNodeAttrs },
     markAttrs: { link: linkMarkAttrs },
     allowedLinkSchemes: HTTP_ONLY,
     maxTextBytes: 50 * 1024,
@@ -159,17 +188,17 @@ export const UI_ALLOWLISTS: UIAllowlists = {
       'codeBlock',
       'bulletList', 'orderedList', 'listItem',
       'mention', 'attachmentRef',
+      ...STRUCTURAL_NODES,
     ]),
-    leafNodes: new Set(['mention', 'attachmentRef']),
-    marks: new Set(['bold', 'italic', 'code', 'link']),
+    leafNodes: new Set(['mention', 'attachmentRef', ...STRUCTURAL_LEAF_NODES]),
+    marks: new Set(['bold', 'italic', 'code', 'link', ...STRUCTURAL_MARKS]),
     nodeAttrs: {
       attachmentRef: attachmentRefAttrs,
       mention: { actor_id: uuidRequired },
-      codeBlock: {
-        language: { kind: 'string', maxLen: 32, nullable: true, required: false },
-      },
+      codeBlock: codeBlockAttrs,
+      ...structuralNodeAttrs,
     },
-    markAttrs: { link: linkMarkAttrs },
+    markAttrs: { link: linkMarkAttrs, ...structuralMarkAttrs },
     allowedLinkSchemes: HTTP_ONLY,
     maxTextBytes: 50 * 1024,
     maxDepth: 32,
@@ -177,21 +206,21 @@ export const UI_ALLOWLISTS: UIAllowlists = {
     maxMarks: 1000,
   },
 
-  // Formatting of `internal-comment` without `mention` and `attachmentRef` (#3763).
+  // The `internal-comment` document without `mention` and `attachmentRef`: those need a write path that validates them (#3763, #3764).
   'comment': {
     nodes: new Set([
       'doc', 'paragraph', 'text',
       'codeBlock',
       'bulletList', 'orderedList', 'listItem',
+      ...STRUCTURAL_NODES,
     ]),
-    leafNodes: new Set<string>(),
-    marks: new Set(['bold', 'italic', 'code', 'link']),
+    leafNodes: new Set<string>(STRUCTURAL_LEAF_NODES),
+    marks: new Set(['bold', 'italic', 'code', 'link', ...STRUCTURAL_MARKS]),
     nodeAttrs: {
-      codeBlock: {
-        language: { kind: 'string', maxLen: 32, nullable: true, required: false },
-      },
+      codeBlock: codeBlockAttrs,
+      ...structuralNodeAttrs,
     },
-    markAttrs: { link: linkMarkAttrs },
+    markAttrs: { link: linkMarkAttrs, ...structuralMarkAttrs },
     allowedLinkSchemes: HTTP_ONLY,
     maxTextBytes: 50 * 1024,
     maxDepth: 32,
@@ -204,11 +233,38 @@ export const UI_SURFACE_EXTENSION_CAPABILITIES: UISurfaceExtensionCapabilities =
   'voc-description': ['bold', 'italic', 'underline', 'code', 'list', 'link', 'attachmentRef',
     'heading', 'strike', 'highlight', 'color', 'blockquote', 'horizontalRule',
   'codeBlock', 'taskList', 'table', 'details', 'tableOfContents', 'image'],
-  'reporter-reply': ['bold', 'italic', 'link', 'attachmentRef'],
-  'public-update': ['bold', 'italic', 'list'],
-  'internal-comment': ['bold', 'italic', 'code', 'list', 'link', 'mention', 'attachmentRef'],
-  'comment': ['bold', 'italic', 'code', 'list', 'link'],
+  'reporter-reply': ['bold', 'italic', 'link', 'attachmentRef', 'codeBlock', 'table'],
+  'public-update': ['bold', 'italic', 'list', 'codeBlock', 'table'],
+  'internal-comment': [
+    'bold', 'italic', 'underline', 'code', 'list', 'link', 'mention', 'attachmentRef',
+    'heading', 'strike', 'highlight', 'color',
+    'blockquote', 'horizontalRule', 'codeBlock', 'taskList', 'table', 'details', 'tableOfContents',
+  ],
+  'comment': [
+    'bold', 'italic', 'underline', 'code', 'list', 'link', 'heading', 'strike', 'highlight', 'color',
+    'blockquote', 'horizontalRule', 'codeBlock', 'taskList', 'table', 'details', 'tableOfContents',
+  ],
 };
+
+// Capabilities whose nodes the reader draws with the structural block schemas rather than the base set. A surface
+// that carries any of them renders extended, whichever reader it is (comment, document or external).
+const STRUCTURAL_READER_CAPABILITIES: readonly UIRichContentExtensionCapability[] = [
+  'heading', 'table', 'taskList', 'details', 'tableOfContents', 'image', 'highlight', 'color',
+];
+
+export function rendersStructuralBlocks(surface: UISurface): boolean {
+  const capabilities = UI_SURFACE_EXTENSION_CAPABILITIES[surface];
+  return STRUCTURAL_READER_CAPABILITIES.some(capability => capabilities.includes(capability));
+}
+
+// Surfaces whose editor carries the full chrome: the full toolbar, the `/` menu, the block drag handle and the
+// selection bar. The other surfaces keep the compact toolbar until they adopt it (#3764 WP-5b); the capability list
+// no longer says which, because comment surfaces now carry the structural capabilities without the chrome.
+const FULL_EDITOR_CHROME_SURFACES: ReadonlySet<UISurface> = new Set<UISurface>(['voc-description']);
+
+export function hasFullEditorChrome(surface: UISurface): boolean {
+  return FULL_EDITOR_CHROME_SURFACES.has(surface);
+}
 
 export function getExtensionsForSurface(
   surface: UISurface,

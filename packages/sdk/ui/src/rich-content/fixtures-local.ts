@@ -158,7 +158,7 @@ export const UI_INVALID_RICH_CONTENT_FIXTURES: Record<UISurface, UIInvalidRichCo
       expectedCode: 'rich_content.external_image_forbidden',
     },
     {
-      doc: doc({ type: 'codeBlock', content: [{ type: 'text', text: 'internal stack trace' }] }),
+      doc: doc({ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'internal stack trace' }] }),
       expectedCode: 'rich_content.disallowed_node',
     },
     {
@@ -236,10 +236,42 @@ for (const node of [
   { type: 'tableCell', attrs: { colwidth: [0] } },
   { type: 'tableCell', attrs: { colspan: 21 } },
   { type: 'tableCell', attrs: { colwidth: Array.from({ length: 21 }, () => 120) } },
-  { type: 'codeBlock', attrs: { language: 'unbundled' } },
+  { type: 'codeBlock', attrs: { language: 'x'.repeat(33) } },
   paragraph('색', [{ type: 'highlight', attrs: { color: '#ffffff' } }]),
   paragraph('색', [{ type: 'textStyle', attrs: { color: 'red' } }]),
 ]) UI_INVALID_RICH_CONTENT_FIXTURES['voc-description'].push({ doc: doc(node), expectedCode: 'rich_content.invalid_attr_value' });
+
+// One `document` format (#3764): the structural set on the internal reader surfaces, tables and code blocks on the
+// external ones. The bounded-attribute rules above apply to every surface that carries the node.
+const docTable = {
+  type: 'table',
+  content: [{ type: 'tableRow', content: [
+    { type: 'tableHeader', attrs: { colspan: 1 }, content: [paragraph('장비')] },
+    { type: 'tableHeader', content: [paragraph('상태')] },
+  ] }, { type: 'tableRow', content: [
+    { type: 'tableCell', content: [paragraph('EQ-A')] },
+    { type: 'tableCell', content: [paragraph('정상')] },
+  ] }],
+};
+const docCode = { type: 'codeBlock', attrs: { language: 'kotlin' }, content: [{ type: 'text', text: 'val x = 1' }] };
+const docStructure = [
+  { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '개요' }] },
+  { type: 'blockquote', content: [paragraph('인용')] },
+  { type: 'horizontalRule' }, { type: 'tableOfContents' },
+  { type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: true }, content: [paragraph('확인')] }] },
+  { type: 'details', attrs: { open: false }, content: [{ type: 'detailsSummary', content: [{ type: 'text', text: '요약' }] }, { type: 'detailsContent', content: [paragraph('내용')] }] },
+  docTable, docCode,
+  paragraph('표시', [{ type: 'underline' }, { type: 'strike' }, { type: 'highlight', attrs: { color: 'warning' } }, { type: 'textStyle', attrs: { color: 'info' } }]),
+];
+for (const surface of ['internal-comment', 'comment'] as const) UI_VALID_RICH_CONTENT_FIXTURES[surface].push(doc(...docStructure));
+for (const surface of ['public-update', 'reporter-reply'] as const) {
+  UI_VALID_RICH_CONTENT_FIXTURES[surface].push(doc(docTable, docCode));
+  UI_INVALID_RICH_CONTENT_FIXTURES[surface].push(
+    { doc: doc({ type: 'tableCell', attrs: { colspan: 21 } }), expectedCode: 'rich_content.invalid_attr_value' },
+    { doc: doc({ type: 'codeBlock', attrs: { language: 'x'.repeat(33) } }), expectedCode: 'rich_content.invalid_attr_value' },
+    { doc: doc({ type: 'heading', attrs: { level: 1 } }), expectedCode: 'rich_content.disallowed_node' },
+  );
+}
 
 // `{ doc, text }` pairs for `richContentPlainText` (plain-text.ts); copied from
 // `PLAIN_TEXT_FIXTURES` in the feature-shared fixtures.
