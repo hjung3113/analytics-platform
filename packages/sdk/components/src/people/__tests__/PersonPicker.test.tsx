@@ -143,19 +143,14 @@ it('treats an opaque id with trailing space as the person\'s id in the option, s
   expect(document.body.textContent).not.toContain('opa-42');
 });
 
-it.each([
-  [uuid, '사용자 abcdef12', ` 설비기술팀 (${uuid}) `, '이름 확인 불가', '설비기술팀'],
-  ['opaque-42', '김민준[opaque-42]', '설비opaque-42기술팀', '김민준[opaque-42]', '설비opaque-42기술팀'],
-] as const)('applies the display ID rule (%s) to the option, selection and clear name', (userId, displayName, affiliation, name, department) => {
-  const member = { userId, displayName, affiliation };
-  const shortFallback = { userId: 'fedcba21-3456-4000-8000-000000000003', displayName: '사용자 abcdef12', affiliation: '' };
-  const label = `${name} (${department})`;
-  mount({ initialOptions: [member, shortFallback], value: member });
+it('preserves a supplied name containing its UUID verbatim after trimming', () => {
+  const name = `설비기술팀 (${uuid})`;
+  const member = { userId: uuid, displayName: ` ${name} `, affiliation: '' };
+  mount({ initialOptions: [member], value: member });
   fireEvent.click(field());
-  expect(screen.getByRole('option', { name: label })).toHaveTextContent(label);
-  expect(field()).toHaveAccessibleDescription(label);
+  expect(screen.getByRole('option', { name }).textContent).toBe(name);
+  expect(field()).toHaveAccessibleDescription(name);
   expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
-  expect(screen.getByRole('option', { name: '사용자 abcdef12' })).toBeVisible();
 });
 
 it('shows a search failure, retries and distinguishes an empty reply', async () => {

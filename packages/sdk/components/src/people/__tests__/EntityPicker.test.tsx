@@ -67,33 +67,60 @@ it.each([
   }
 });
 
-it('removes an embedded full id from the label and detail on every display surface', () => {
-  const entity = { id: uuid, label: `제어SW (${uuid.toUpperCase()})`, detail: ` v3.2 [${uuid}] ` };
+it.each([
+  [{ id: '1', label: ' 장비 101 ', detail: ' v1.1 ' }, '장비 101 (v1.1)', '장비 101'],
+  [{ id: '1', label: '제어 SW', detail: 'v2.3-1' }, '제어 SW (v2.3-1)', '제어 SW'],
+  [{ id: 'abc', label: '김abc' }, '김abc', '김abc'],
+  [{ id: 'OPAQUE-42', label: 'SW [OPAQUE-42]' }, 'SW [OPAQUE-42]', 'SW [OPAQUE-42]'],
+  [{ id: uuid, label: `설비기술팀 (${uuid})` }, `설비기술팀 (${uuid})`, `설비기술팀 (${uuid})`],
+] as const)('preserves the supplied name and detail verbatim after trimming (%j)', (entity, line, name) => {
   mount({ value: entity, initialOptions: [entity] });
   fireEvent.click(field());
-  const option = screen.getByRole('option', { name: '제어SW (v3.2)' });
-  expect(field()).toHaveAccessibleDescription('제어SW (v3.2)');
-  expect(screen.getByRole('button', { name: '제어SW 선택 해제' })).toBeVisible();
-  expect(option).toHaveTextContent('제어SW (v3.2)');
-  expect(document.body.textContent?.toLowerCase()).not.toContain(uuid);
+  expect(screen.getByRole('option', { name: line }).textContent).toBe(line);
+  expect(field()).toHaveAccessibleDescription(line);
+  expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
 });
 
 it.each([
-  [{ id: 'ab', label: ' 김abc ', detail: 'labtech' }, '김abc (labtech)'],
-  [{ id: '1', label: '장비 101', detail: 'v1.1' }, '장비 101 (v1.1)'],
-  [{ id: '1', label: '제어 SW', detail: 'v2.3-1' }, '제어 SW (v2.3-1)'],
-  [{ id: 'ab', label: '김abc ab', detail: ' [ ab ] ' }, '김abc ab ([ ab ])'],
-  [{ id: 'ab', label: '김abc', detail: ' ab ' }, '김abc'],
-  [{ id: uuid, label: '사용자 abcdef12', detail: '설비기술팀' }, '이름 확인 불가 (설비기술팀)'],
-  [{ id: uuid, label: 'User abcdef12' }, '이름 확인 불가'],
-  [{ id: uuid, label: '사용자  abcdef12' }, '사용자 abcdef12'],
-  [{ id: uuid, label: `ReleaseX${uuid}` }, `ReleaseX${uuid}`],
-  [{ id: uuid, label: `Release ${uuid.toUpperCase()}`, detail: ` [ ${uuid} ] ` }, 'Release'],
-] as const)('applies the display ID rule to the option and selected value (%j)', (entity, label) => {
+  ['opaque', { id: 'opaque-release', label: 'opaque-release', detail: 'opaque-release' }],
+  ['uppercase UUID', { id: uuid, label: uuid.toUpperCase(), detail: uuid.toUpperCase() }],
+  ['padded', { id: ' padded-release ', label: ' padded-release', detail: 'padded-release ' }],
+] as const)('suppresses a whole-value echo of the %s id in the name and detail', (_case, entity) => {
   mount({ value: entity, initialOptions: [entity] });
   fireEvent.click(field());
-  expect(screen.getByRole('option', { name: label })).toHaveTextContent(label);
-  expect(field()).toHaveAccessibleDescription(label);
+  const fallback = '이름 확인 불가';
+  expect(screen.getByRole('option', { name: fallback }).textContent).toBe(fallback);
+  expect(field()).toHaveAccessibleDescription(fallback);
+  expect(screen.getByRole('button', { name: `${fallback} 선택 해제` })).toBeVisible();
+});
+
+it('does not render a sentinel id when closed, open, selected or cleared', async () => {
+  const user = userEvent.setup();
+  const sentinel = 'INTERNAL-RELEASE-ID-42';
+  const entity = { id: sentinel, label: '제어 SW', detail: 'v3.2' };
+  const line = '제어 SW (v3.2)';
+  mount({ initialOptions: [entity] });
+  const expectNoId = () => {
+    expect(document.body.textContent).not.toContain(sentinel);
+    for (const element of document.body.querySelectorAll('*')) {
+      for (const { name, value } of element.attributes) {
+        if (name === 'title' || name.startsWith('aria-')) expect(value).not.toContain(sentinel);
+      }
+    }
+    expect(field()).not.toHaveAccessibleDescription(new RegExp(sentinel));
+  };
+
+  expect(field()).toHaveAttribute('aria-expanded', 'false');
+  expectNoId();
+  await user.click(field());
+  const option = screen.getByRole('option', { name: line });
+  expectNoId();
+  await user.click(option);
+  expect(field()).toHaveAccessibleDescription(line);
+  expectNoId();
+  await user.click(screen.getByRole('button', { name: '제어 SW 선택 해제' }));
+  expect(field()).not.toHaveAccessibleDescription();
+  expectNoId();
 });
 
 it.each(['query', 'provider'] as const)('hides completed options on the first commit after a %s change', async change => {

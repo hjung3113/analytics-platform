@@ -49,3 +49,22 @@ it.each(['field', 'model'] as const)('keeps completed results scoped to the mode
     expect(screen.getByRole('option', { name: 'Beta (v2.0)' })).toBeVisible();
   }
 });
+
+it('returns an empty label when the catalog has neither a name nor a version', async () => {
+  vi.useFakeTimers();
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session, menuQuery: async () => ({
+    outcome: 'ok', data: { total: 1, rows: [{ id: firstVersion, modelId: firstModel, name: '', versionLabel: '' }] },
+    assessments: [], trust: null, correlationId: 'test',
+  }) });
+  const onChange = vi.fn();
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    <ProjectSoftwarePicker modelId={firstModel} id="software" label="SW 버전" value={null} onChange={onChange} disabled={false} error={undefined} />
+  </PlatformProvider></I18nProvider>);
+
+  fireEvent.click(screen.getByRole('combobox', { name: 'SW 버전' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'SW 버전' }), { target: { value: 'v2' } });
+  await act(() => vi.advanceTimersByTimeAsync(250));
+  fireEvent.click(screen.getByRole('option', { name: '이름 확인 불가' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ id: firstVersion, label: '', detail: undefined });
+});

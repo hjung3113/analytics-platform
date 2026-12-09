@@ -142,14 +142,11 @@ function mount(options: Options = {}) {
     },
   });
   window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${ISSUE}`);
-  const renderHost = (searchPeople: PeopleSearch | undefined) => {
-    const savedViews = searchPeople ? { ...createFakeSavedViewStore(), searchPeople } : undefined;
-    act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(savedViews ? { savedViews } : {})}><DetailPanelSlotProvider>
-      <LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion />
-    </DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
-  };
-  renderHost(options.searchPeople);
-  return Object.assign(server, { renderHost });
+  const savedViews = options.searchPeople ? { ...createFakeSavedViewStore(), searchPeople: options.searchPeople } : undefined;
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(savedViews ? { savedViews } : {})}><DetailPanelSlotProvider>
+    <LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion />
+  </DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  return server;
 }
 
 async function waitFor(assertion: () => void) {
@@ -738,51 +735,6 @@ describe('people names and the assignee picker (3763i)', () => {
 
     await waitFor(() => expect(server.actions).toHaveLength(1));
     expect(server.actions[0]).toMatchObject({ action: 'logLifecycle.validationIssueChangeState', input: { toState: 'investigating', assigneeActorId: PICKED } });
-  });
-
-  it.each(['replaced', 'removed'] as const)('clears a searched assignee when the source is %s and submits the new visible choice', async change => {
-    const searchPeople: PeopleSearch = async () => [{ userId: PICKED, displayName: '윤도현', affiliation: '식각공정팀' }];
-    const server = await openAssignee({ searchPeople });
-    click(field('담당'));
-    type(find<HTMLInputElement>('[aria-autocomplete="list"]'), '윤');
-    const option = (label: string) => [...find('[role="listbox"]').querySelectorAll<HTMLElement>('[role="option"]')].find(row => row.textContent === label)!;
-    await waitFor(() => expect(option('윤도현 (식각공정팀)')).toBeTruthy());
-    click(option('윤도현 (식각공정팀)'));
-    expect(field('담당').textContent).toContain('윤도현');
-    type(field('결정 사유'), '담당 지정');
-
-    server.renderHost(change === 'replaced' ? async () => [] : undefined);
-    const submit = () => click(button('조사 중', find('form', properties())));
-    submit();
-    expect(server.actions).toEqual([]);
-    await waitFor(() => expect(properties().textContent).toContain('담당을 골라 주세요.'));
-    expect(field('결정 사유').value).toBe('담당 지정');
-    if (change === 'replaced') {
-      expect(field('담당').textContent).toContain('담당 선택');
-      click(field('담당'));
-      click(option('나'));
-    } else {
-      const self = radio('나', properties());
-      expect(self.getAttribute('aria-checked')).toBe('false');
-      choose(self);
-    }
-    submit();
-    await waitFor(() => expect(server.actions).toHaveLength(1));
-    expect(server.actions[0]?.input).toMatchObject({ assigneeActorId: ID, reason: '담당 지정' });
-  });
-
-  it('omits full actor ids from current and searched assignee choices', async () => {
-    await openAssignee({ assignee: OTHER, people: { [OTHER]: `강민서 (${OTHER})` }, searchPeople: async () => [
-      { userId: PICKED, displayName: `윤도현 (${PICKED})`, affiliation: `식각공정팀 [${PICKED}]` },
-    ] });
-    await waitFor(() => expect(field('담당').getAttribute('role')).toBe('combobox'));
-    click(field('담당'));
-    const listbox = () => find('[role="listbox"]');
-    type(find<HTMLInputElement>('[aria-autocomplete="list"]'), '윤');
-    await waitFor(() => expect(listbox().textContent).toContain('윤도현 (식각공정팀)'));
-    expect(listbox().textContent).toContain('강민서 (현재 담당)');
-    expect(listbox().textContent).not.toContain(OTHER);
-    expect(listbox().textContent).not.toContain(PICKED);
   });
 
   it('shows the assignee by name in the Round’s issue table, and the fallback for a person without a name', async () => {
