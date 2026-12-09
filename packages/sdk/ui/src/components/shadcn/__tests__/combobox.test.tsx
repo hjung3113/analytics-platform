@@ -69,6 +69,23 @@ it('shows a selected label outside the current page and owns loading/more contro
   expect(screen.getByRole('button', { name: 'Loading' })).toBeDisabled();
 });
 
+it('keeps the selected content in the value colour while searching outside the current options', () => {
+  const view = render(
+    <Combobox options={[{ value: 'owner', label: '한지우' }]} value="owner" onChange={() => {}}
+      selectedContent={<span>한지우</span>} />,
+  );
+  const trigger = screen.getByRole('combobox');
+  expect(trigger).not.toHaveClass('text-text-muted');
+  fireEvent.click(trigger);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '김민준' } });
+  view.rerender(<Combobox options={[]} value="owner" onChange={() => {}} selectedContent={<span>한지우</span>} />);
+
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(trigger).toHaveTextContent('한지우');
+  expect(trigger).toHaveClass('text-text-primary');
+  expect(trigger).not.toHaveClass('text-text-muted');
+});
+
 // #2215: the Enter that confirms a Korean composition is not a selection (useImeEnterGuard).
 describe('Combobox IME Enter guard (#2215)', () => {
   const OPTIONS = [{ value: 'a', label: '가나' }, { value: 'b', label: '다라' }];

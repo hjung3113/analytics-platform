@@ -31,7 +31,7 @@ function DetailHost() {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it.each(['a', 'b'] as const)('variant %s opens the real create form, searches names and submits the chosen id', async variant => {
+it('opens the real create form, searches names and submits the chosen id', async () => {
   const restoreGeometry = stubCompactTableGeometry(900);
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
@@ -55,7 +55,7 @@ it.each(['a', 'b'] as const)('variant %s opens the real create form, searches na
       return { outcome: 'ok', data: {}, fieldErrors: [], correlationId: 'fixture', version: '1', replayed: false };
     },
   });
-  window.history.replaceState(null, '', `/logDev/log-models?v=1&variant=${variant}`);
+  window.history.replaceState(null, '', '/logDev/log-models?v=1');
   try {
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews}><DetailPanelSlotProvider>
       <LifecyclePage params={{}} /><DetailHost />
@@ -63,8 +63,8 @@ it.each(['a', 'b'] as const)('variant %s opens the real create form, searches na
     fireEvent.click(await screen.findByRole('button', { name: '개발 건 만들기' }));
     const field = await screen.findByRole('combobox', { name: '담당자' });
     expect(field).toHaveAccessibleDescription('한지우');
-    if (variant === 'a') fireEvent.click(field);
-    const input = variant === 'a' ? screen.getByRole('textbox', { name: '담당자' }) : field;
+    fireEvent.click(field);
+    const input = screen.getByRole('textbox', { name: '담당자' });
     fireEvent.change(input, { target: { value: '김민준' } });
     fireEvent.click(await screen.findByRole('option', { name: '김민준 (설비기술팀)' }));
     expect(field).toHaveAccessibleDescription('김민준 설비기술팀');

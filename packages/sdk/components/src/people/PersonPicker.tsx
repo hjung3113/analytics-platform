@@ -18,7 +18,6 @@ export interface PersonPickerProps {
   /** Candidates before typing. The caller supplies a selected candidate through `value`. */
   initialOptions?: readonly GroupMember[];
   initialOptionsLabel?: string;
-  presentation?: 'popover' | 'inline';
   required?: boolean;
   error?: ReactNode;
   hint?: ReactNode;
@@ -26,7 +25,7 @@ export interface PersonPickerProps {
 }
 
 export function PersonPicker({
-  id, label, value, onChange, search, initialOptions = [], initialOptionsLabel, presentation = 'popover',
+  id, label, value, onChange, search, initialOptions = [], initialOptionsLabel,
   required, error, hint, disabled,
 }: PersonPickerProps) {
   const { t } = useI18n();
@@ -59,14 +58,13 @@ export function PersonPicker({
   return <FormField id={id} label={label} required={required} requiredMark="text" requiredText={message('personPickerRequired')}
     error={error} hint={hint} describedBy={value ? selectionId : undefined}>
     {control => {
-      const inline = presentation === 'inline';
       const clear = value ? <Button type="button" variant="ghost" size="icon-sm" disabled={disabled}
         aria-label={message('personPickerClear', { name: selectedName ?? '' })}
         onClick={event => {
           onChange(null);
           event.currentTarget.ownerDocument.getElementById(control.id)?.focus();
         }}><X className="size-4" aria-hidden /></Button> : null;
-      const picker = <Combobox {...control} presentation={presentation} disabled={disabled} value={value?.userId ?? null}
+      const picker = <Combobox {...control} disabled={disabled} value={value?.userId ?? null}
         options={options} onChange={selected => {
           const person = selectable.find(candidate => candidate.userId === selected);
           if (person) onChange(person);
@@ -78,10 +76,6 @@ export function PersonPicker({
         emptyText={message('svSearchEmpty')} emptyContent={status}
         loading={searching && people.status === 'loading'} />;
 
-      if (inline) return <div className="grid gap-1.5">
-        {value && <div className="flex w-fit max-w-full items-center gap-1 rounded-md bg-surface-sunken pl-2 text-sm">{selection}{clear}</div>}
-        {picker}
-      </div>;
       return <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5">{picker}{clear}</div>;
     }}
   </FormField>;

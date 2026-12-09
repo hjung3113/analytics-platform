@@ -528,7 +528,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 ### PersonPicker (#3764)
 
-`@ap/components`의 `PersonPicker`는 `label`, 호스트의 `search: PeopleSearch`, `value: GroupMember | null`과 `onChange`를 받는 단일 사람 선택 필드다. 선택값의 `userId`는 소비자가 쓰기 명령에 전달한다. 화면과 접근성 이름에는 필드 라벨과 사람의 표시 이름·부서를 쓴다. 이름이 같은 사람은 `personLabel`에 포함된 부서로 구분한다. 부서까지 같으면 디렉터리가 제공한 표기가 같다.
+`@ap/components`의 `PersonPicker`는 `label`, 호스트의 `search: PeopleSearch`, `value: GroupMember | null`과 `onChange`를 받는 단일 사람 선택 필드다. 선택값의 `userId`는 소비자가 쓰기 명령에 전달한다. 화면과 접근성 이름에는 필드 라벨과 사람의 표시 이름·부서를 쓴다. 콤보박스 목록에는 «이름 (부서)»로 표시해 동명이인을 구분한다. 부서까지 같으면 디렉터리가 제공한 표기가 같다. 목록을 연 채 검색해도 현재 선택 이름은 값의 글자색을 유지한다.
 
 `initialOptions`를 주면 입력 전 후보를 보여 준다. 미리 고를 사람은 소비자가 `value`로 넘긴다. 검색은 입력이 잠시 멈춘 뒤 시작하며 새 검색에서 이전 요청을 중단한다. 조회 중, 실패·다시 시도, 빈 결과를 목록 자리에 표시한다. 화살표로 이동하고 Enter로 고른다. Escape로 목록을 접고, 빈 검색칸의 Backspace나 선택 해제 버튼으로 선택을 비운다. `required`와 `error`는 `FormField`의 필수 표시, 오류 연결과 `aria-invalid`에 반영한다.
 

@@ -44,8 +44,6 @@ export interface ComboboxOption {
 export interface ComboboxProps {
   /** Label of a selection that is outside the current options page. */
   getLabel?: (value: string) => string | undefined;
-  /** The inline presentation keeps the search and choices in the document flow. */
-  presentation?: 'popover' | 'inline';
   /** Rich content for the collapsed trigger when a value is selected. */
   selectedContent?: React.ReactNode;
   /** Content below the listbox when it has no choices, including actionable status. */
@@ -89,7 +87,7 @@ export interface ComboboxProps {
 }
 
 export function Combobox({
-  getLabel, presentation = 'popover', selectedContent, emptyContent, searchLabel, onClear,
+  getLabel, selectedContent, emptyContent, searchLabel, onClear,
   loading = false, hasMore = false, onLoadMore, loadingText = '불러오는 중…', moreLabel = '더 보기',
   options,
   value,
@@ -110,9 +108,7 @@ export function Combobox({
   filterOptions = true,
   disabled,
 }: ComboboxProps) {
-  const inline = presentation === 'inline';
-  const [open, setOpen] = React.useState(inline);
-  const inlineInput = React.useRef<HTMLInputElement>(null);
+  const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [activeIndex, setActiveIndex] = React.useState<number>(-1);
   const ime = useImeEnterGuard();
@@ -129,6 +125,7 @@ export function Combobox({
 
   const selected = options.find((o) => o.value === value);
   const selectedLabel = selected?.label ?? (value === null ? undefined : getLabel?.(value));
+  const showsPlaceholder = (selectedContent ?? selectedLabel) === undefined;
 
   // Typing or opening starts a new choice: nothing stays highlighted.
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentional — search and open are signals, not values read here.
@@ -156,8 +153,7 @@ export function Combobox({
   function selectOption(option: ComboboxOption) {
     if (option.disabled) return;
     onChange(option.value);
-    if (inline) inlineInput.current?.focus();
-    else setOpen(false);
+    setOpen(false);
     setSearch('');
     onSearchChange?.('');
     setActiveIndex(-1);
@@ -179,13 +175,7 @@ export function Combobox({
       onClear();
       return;
     }
-    if (!open) {
-      if (inline && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-        e.preventDefault();
-        setOpen(true);
-      } else if (inline && e.key === 'Enter') e.preventDefault();
-      return;
-    }
+    if (!open) return;
 
     switch (e.key) {
       case 'ArrowDown': {
@@ -245,38 +235,23 @@ export function Combobox({
 
   const searchInput = (
     <input
-      ref={inline ? inlineInput : undefined}
       // biome-ignore lint/a11y/noAutofocus: the popover focuses its search so the keyboard can immediately filter
-      autoFocus={!inline}
+      autoFocus
       value={search}
       onChange={e => {
         setSearch(e.target.value);
         onSearchChange?.(e.target.value);
-        if (inline) setOpen(true);
       }}
-      onClick={inline ? () => setOpen(true) : undefined}
       onKeyDown={handleKeyDown}
       onCompositionStart={ime.onCompositionStart}
       onCompositionEnd={ime.onCompositionEnd}
       placeholder={searchPlaceholder}
-      role={inline ? 'combobox' : undefined}
-      id={inline ? id : undefined}
-      aria-label={inline ? undefined : searchLabel}
-      aria-expanded={inline ? open && !disabled : undefined}
-      aria-required={inline ? ariaRequired : undefined}
-      aria-invalid={inline ? ariaInvalid : undefined}
-      aria-describedby={inline ? ariaDescribedBy : undefined}
+      aria-label={searchLabel}
       aria-autocomplete="list"
-      aria-controls={inline && (!open || disabled) ? undefined : listboxId}
+      aria-controls={listboxId}
       aria-activedescendant={open && !disabled ? activeOptionId : undefined}
       disabled={disabled}
-      className={cn(
-        'w-full text-sm text-text-primary placeholder:text-text-muted',
-        inline
-          ? 'h-10 rounded-md border border-border-control aria-invalid:border-accent-danger bg-surface-field px-3 focus-visible:outline-2 focus-visible:outline-focus-ring disabled:opacity-50'
-          : 'bg-transparent outline-hidden',
-        inline && className,
-      )}
+      className="w-full bg-transparent text-sm text-text-primary outline-hidden placeholder:text-text-muted"
     />
   );
   const results = <>
@@ -337,11 +312,6 @@ export function Combobox({
       </p>
     )}
   </>;
-  if (inline) return <div className="grid gap-1.5">
-    {searchInput}
-    {open && !disabled && <div className="rounded-md border border-border-subtle bg-surface-raised">{results}</div>}
-  </div>;
-
   return (
     <Popover open={open} onOpenChange={next => { if (!disabled) setOpen(next); }}>
       <PopoverTrigger asChild>
@@ -366,7 +336,7 @@ export function Combobox({
             font === 'mono' && 'font-mono',
             'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2',
             'disabled:cursor-not-allowed disabled:opacity-50',
-            selectedLabel === undefined && 'text-text-muted',
+            showsPlaceholder && 'text-text-muted',
             className,
           )}
         >

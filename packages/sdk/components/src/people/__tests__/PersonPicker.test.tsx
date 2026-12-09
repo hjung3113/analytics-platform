@@ -9,7 +9,6 @@ import { PersonPicker, type PersonPickerProps } from '../PersonPicker';
 const kim: GroupMember = { userId: 'opaque-user-1', displayName: '김민준', affiliation: '포토공정1팀' };
 const namesake: GroupMember = { userId: 'opaque-user-2', displayName: '김민준', affiliation: '설비기술팀' };
 const sameDepartment: GroupMember = { ...kim, userId: 'opaque-user-3' };
-const variants = ['popover', 'inline'] as const;
 
 function mount(props: Partial<PersonPickerProps> = {}) {
   function Harness() {
@@ -24,8 +23,7 @@ function field() {
   return screen.getByRole('combobox', { name: '담당자' });
 }
 
-async function searchField(user: ReturnType<typeof userEvent.setup>, presentation: typeof variants[number]) {
-  if (presentation === 'inline') return field();
+async function searchField(user: ReturnType<typeof userEvent.setup>) {
   await user.click(field());
   return screen.getByRole('textbox', { name: '담당자' });
 }
@@ -38,8 +36,9 @@ it('debounces typing, aborts the in-flight search and ignores its late reply', a
   const search = vi.fn<PeopleSearch>()
     .mockImplementationOnce(() => new Promise(resolve => { olderResult = resolve; }))
     .mockResolvedValueOnce([namesake]);
-  mount({ presentation: 'inline', search });
-  const input = field();
+  mount({ search });
+  fireEvent.click(field());
+  const input = screen.getByRole('textbox', { name: '담당자' });
   fireEvent.change(input, { target: { value: '김' } });
   await act(() => vi.advanceTimersByTimeAsync(100));
   fireEvent.change(input, { target: { value: '김민' } });
@@ -59,17 +58,17 @@ it('debounces typing, aborts the in-flight search and ignores its late reply', a
   expect(screen.queryByRole('option', { name: '김민준 (포토공정1팀)' })).toBeNull();
 });
 
-it.each(variants)('%s searches and selects with arrows and Enter, and Escape dismisses the choices', async presentation => {
+it('searches and selects with arrows and Enter, and Escape dismisses the choices', async () => {
   const user = userEvent.setup();
   const onChange = vi.fn();
-  mount({ presentation, onChange });
-  const input = await searchField(user, presentation);
+  mount({ onChange });
+  const input = await searchField(user);
   await user.type(input, '김');
   await screen.findByRole('option', { name: '김민준 (설비기술팀)' });
   await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
   expect(onChange).toHaveBeenCalledExactlyOnceWith(namesake);
   expect(field()).toHaveAccessibleDescription('김민준 설비기술팀');
-  const next = await searchField(user, presentation);
+  const next = await searchField(user);
   await user.type(next, '김');
   await screen.findByRole('option', { name: '김민준 (포토공정1팀)' });
   await user.keyboard('{Escape}');
@@ -77,14 +76,14 @@ it.each(variants)('%s searches and selects with arrows and Enter, and Escape dis
   expect(field()).toHaveFocus();
 });
 
-it.each(variants)('%s clears the selection by Backspace and with its clear button', async presentation => {
+it('clears the selection by Backspace and with its clear button', async () => {
   const user = userEvent.setup();
   const onChange = vi.fn();
-  mount({ presentation, value: kim, initialOptions: [kim], onChange });
+  mount({ value: kim, initialOptions: [kim], onChange });
   await user.click(screen.getByRole('button', { name: '김민준 선택 해제' }));
   expect(onChange).toHaveBeenLastCalledWith(null);
   expect(field()).toHaveFocus();
-  await searchField(user, presentation);
+  await searchField(user);
   await user.click(screen.getByRole('option', { name: '김민준 (포토공정1팀)' }));
   expect(onChange).toHaveBeenLastCalledWith(kim);
   await user.keyboard('{Backspace}');
@@ -92,10 +91,10 @@ it.each(variants)('%s clears the selection by Backspace and with its clear butto
   expect(screen.queryByRole('button', { name: '김민준 선택 해제' })).toBeNull();
 });
 
-it.each(variants)('%s labels namesakes with departments and exposes no ids as text or accessible names', async presentation => {
+it('labels namesakes with departments and exposes no ids as text or accessible names', async () => {
   const user = userEvent.setup();
-  mount({ initialOptions: [kim, namesake, sameDepartment], value: kim, presentation });
-  const input = await searchField(user, presentation);
+  mount({ initialOptions: [kim, namesake, sameDepartment], value: kim });
+  const input = await searchField(user);
   expect(input).toHaveAccessibleName('담당자');
   expect(screen.getAllByRole('option', { name: '김민준 (포토공정1팀)' })).toHaveLength(2);
   expect(screen.getByRole('option', { name: '김민준 (설비기술팀)' })).toHaveTextContent('김민준 (설비기술팀)');
@@ -108,18 +107,19 @@ it.each(variants)('%s labels namesakes with departments and exposes no ids as te
 
 it('uses a generic name when the directory returned the id as the display name', () => {
   const member = { ...kim, displayName: kim.userId };
-  mount({ presentation: 'inline', initialOptions: [member], value: member });
+  mount({ initialOptions: [member], value: member });
+  fireEvent.click(field());
   expect(screen.getByRole('option', { name: '이름 확인 불가 (포토공정1팀)' })).toBeVisible();
   expect(field()).toHaveAccessibleDescription('이름 확인 불가 포토공정1팀');
   expect(screen.getByRole('button', { name: '이름 확인 불가 선택 해제' })).toBeVisible();
   expect(document.body.textContent).not.toContain(kim.userId);
 });
 
-it.each(variants)('%s shows a search failure, retries and distinguishes an empty reply', async presentation => {
+it('shows a search failure, retries and distinguishes an empty reply', async () => {
   const user = userEvent.setup();
   const search = vi.fn<PeopleSearch>().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce([]);
-  mount({ presentation, search });
-  await user.type(await searchField(user, presentation), '없음');
+  mount({ search });
+  await user.type(await searchField(user), '없음');
   expect(await screen.findByRole('alert')).toHaveTextContent('검색하지 못했습니다.');
   expect(screen.queryByText('검색 결과가 없습니다.')).toBeNull();
   await user.click(screen.getByRole('button', { name: '다시 시도' }));
@@ -127,8 +127,8 @@ it.each(variants)('%s shows a search failure, retries and distinguishes an empty
   expect(search.mock.calls.map(([query]) => query)).toEqual(['없음', '없음']);
 });
 
-it.each(variants)('%s connects its label, required state and validation error', presentation => {
-  mount({ presentation, required: true, error: '담당자를 선택해 주세요.' });
+it('connects its label, required state and validation error', () => {
+  mount({ required: true, error: '담당자를 선택해 주세요.' });
   expect(field()).toHaveAttribute('aria-required', 'true');
   expect(field()).toHaveAttribute('aria-invalid', 'true');
   expect(field()).toHaveAccessibleDescription('담당자를 선택해 주세요.');
