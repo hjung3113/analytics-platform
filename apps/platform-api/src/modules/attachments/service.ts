@@ -78,7 +78,7 @@ export interface AttachmentsServiceDeps {
   db: Db;
   idempotencyService: IdempotencyService;
   vocReadService: VocAttachmentReader;
-  /** Existing OIDC secret when configured. Deployments without it sign with a process-local key. */
+  /** Resume-token key from `ATTACHMENT_PREVIEW_RESUME_KEY` (never an IdP credential); absent = a process-local key. */
   previewSigningKey?: string;
   /** Public-read arm of the download entitlement (ADR-0110 decision 3); absent = no public arm. */
   vocPublicAttachmentReader?: VocPublicAttachmentReader;

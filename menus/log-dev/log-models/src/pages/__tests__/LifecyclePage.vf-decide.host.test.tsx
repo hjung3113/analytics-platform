@@ -654,11 +654,12 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     setInput(reasonInput(), '저장한 사유');
     act(() => button('결정 기록').click());
 
-    // Held: the drawer stays, with its loading inside.
+    // Held: the drawer stays, with its loading inside. The item it drew stays mounted behind the loading, hidden (SDK
+    // `regions.reading`), so no item content shows.
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
     await waitFor(() => expect(drawerHost().textContent).toContain('불러오는 중…'));
     expect(detailTitle()).toBe('VF-002');
-    expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
+    expect([...drawerHost().querySelectorAll('[data-testid="vf-review-drawer"]')].filter(node => !node.closest('[hidden]'))).toEqual([]);
 
     // Failed: the read error and its retry stay inside the same drawer.
     mode = 'answer';

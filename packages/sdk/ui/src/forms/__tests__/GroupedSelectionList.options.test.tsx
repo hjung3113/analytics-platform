@@ -71,6 +71,14 @@ describe('GroupedSelectionList opt-in options (#2405)', () => {
     expect(screen.getByRole('checkbox', { name: 'Beta' })).toHaveFocus();
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
+  it('compact row descriptions wrap a long token inside the tooltip width bound (#3764)', async () => {
+    const user = userEvent.setup();
+    render(<Multiple density="compact" />);
+    const alpha = screen.getByRole('checkbox', { name: 'Alpha' });
+    while (document.activeElement !== alpha) await user.tab();
+    const content = (await screen.findByRole('tooltip')).closest<HTMLElement>('[data-side]')!;
+    expect(content).toHaveClass('max-w-72', 'wrap-anywhere');
+  });
   it('lists the selection as removable chips and folds past six into «+N» without an inner scroll', () => {
     function Chips() {
       const [value, onChange] = useState(many[0]!.items.map(item => item.id));

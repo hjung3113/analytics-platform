@@ -143,6 +143,9 @@ export const stateChangeErrorText = {
 
 /** The VF 검토 항목 detail (#3809). Copy shared with the Round's VF tab stays in the screen's `vfText`. */
 export const vfItemText = {
+  copyLink: { ko: '링크 복사', en: 'Copy link' },
+  linkCopied: { ko: '링크를 복사했습니다.', en: 'Link copied.' },
+  copyFailed: { ko: '링크를 복사하지 못했습니다.', en: 'Could not copy the link.' },
   classification: { ko: '분류', en: 'Classification' },
   description: { ko: '설명', en: 'Description' },
   decidability: { ko: '결정 가능 여부', en: 'Decidability' },

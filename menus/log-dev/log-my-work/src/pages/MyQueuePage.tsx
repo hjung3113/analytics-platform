@@ -102,6 +102,8 @@ export default function MyQueuePage(_props: PageProps) {
   const list = useProtectedCursorList(vfMyQueue, {
     stacks: STACKS,
     empty: EMPTY_RESPONSE,
+    // Sent decisions and issue writes invalidate the VF read even after their drawer generation ends.
+    alsoInvalidatedBy: ['logLifecycle.vfReviewItems'],
     params: ({ queue: cursor }) => ({ order, limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) }),
   });
   const cursor = list.cursor.queue;
@@ -223,6 +225,7 @@ export default function MyQueuePage(_props: PageProps) {
           hideTitle
           ariaLabel={title}
           getRowId={rowId}
+          activeRowId={vfItem.activeRowId('queue')}
           rows={data.rows}
           columns={columns}
           pageControls={controls}

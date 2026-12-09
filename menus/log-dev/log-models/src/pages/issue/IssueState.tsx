@@ -1,4 +1,4 @@
-import { personLabel, StatusChangeControl, useCursorWalk, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
+import { personLabel, StatusChangeControl, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { isUuid, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
@@ -166,14 +166,15 @@ function TransitionFields({ fields, requirements, context }: { fields: StatusCha
 }
 
 /**
- * The state control of the properties area. Targets come only from the detail's `allowedTransitions`. `hidden` is set by
- * the detail while it re-reads after a write: the control stays mounted so the person's choice, input and answer survive,
- * but shows nothing of the previous answer.
+ * The state control of the properties area. Targets come only from the detail's `allowedTransitions`. While the detail
+ * re-reads after a write, the drawer keeps the control mounted behind the loading (`useDetailReading`), so the person's
+ * choice, input and answer survive; it shows nothing of the previous answer meanwhile.
  */
-export function IssueStateControl({ api, issue, action, actorId, binding, occurrences, hidden }: Omit<FieldContext, 'issue'> & {
-  issue: IssueStateIssue; action: Action; hidden: boolean;
+export function IssueStateControl({ api, issue, action, actorId, binding, occurrences }: Omit<FieldContext, 'issue'> & {
+  issue: IssueStateIssue; action: Action;
 }) {
   const { tx } = useI18n();
+  const hidden = useDetailReading();
   const findIssueNo = useIssueNoLookup();
   const root = useRef<HTMLDivElement>(null);
   // Set from a send until the re-read it causes has shown the control again (or the answer causes none).

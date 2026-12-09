@@ -121,6 +121,8 @@ export default function DefectsPage(_props: PageProps) {
   const list = useProtectedCursorList(vfDefects, {
     stacks: STACKS,
     empty: EMPTY_RESPONSE,
+    // Sent decisions and issue writes invalidate the VF read even after their drawer generation ends.
+    alsoInvalidatedBy: ['logLifecycle.vfReviewItems'],
     params: ({ defects: cursor, reconfirm: reconfirmCursor }) => ({
       ...(filters.modelId ? { modelId: filters.modelId } : {}),
       period: filters.period,
@@ -382,6 +384,7 @@ export default function DefectsPage(_props: PageProps) {
               hideTitle
               ariaLabel={title}
               getRowId={rowId}
+              activeRowId={vfItem.activeRowId('defects')}
               rows={data.rows}
               columns={defectColumns}
               pageControls={controls}
@@ -437,6 +440,7 @@ export default function DefectsPage(_props: PageProps) {
               hideTitle
               ariaLabel={m('reconfirmHeading', { total: data.reconfirm.total })}
               getRowId={rowId}
+              activeRowId={vfItem.activeRowId('reconfirm') ?? vfItem.activeRowId('reconfirmSummary')}
               rows={data.reconfirm.rows}
               columns={reconfirmColumns}
               filterKey={JSON.stringify([filters.modelId, filters.period, filters.order, reconfirmCursor ?? null])}

@@ -26,6 +26,11 @@ interface PreviewFile {
 
 type ResumeRequest = Pick<AttachmentPreviewRequest, 'from' | 'encoding' | 'resume'> & Pick<TextPreviewWindow, 'delimiter'>;
 
+/** The resume token's key comes only from its own setting; an IdP credential never signs app tokens (rq16 Q64). */
+export function previewResumeSigningKey(config: { ATTACHMENT_PREVIEW_RESUME_KEY?: string | undefined }): string | undefined {
+  return config.ATTACHMENT_PREVIEW_RESUME_KEY;
+}
+
 export function createPreviewResumeCodec(signingKey: string | undefined) {
   const sign = (payload: string) => createHmac('sha256', signingKey ?? ephemeralKey).update(DOMAIN).update(payload).digest();
 

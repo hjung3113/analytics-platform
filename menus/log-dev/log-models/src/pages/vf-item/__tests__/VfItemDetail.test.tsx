@@ -59,7 +59,7 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
 
     expect(property('종류')).toHaveTextContent('단일');
     expect(property('결정 가능 여부')).toHaveTextContent('결정 가능');
-    expect(property('현재 결정')).toHaveTextContent(/^확인$/);
+    expect(property('현재 결정')).toHaveTextContent(/^확인검토자 A$/);
     expect(property('적용 상태')).toHaveTextContent('적용됨');
     expect(property('Round · 시도')).toHaveTextContent('Round 3 · 시도 #1');
     expect(property('사람 등록 항목')).toHaveTextContent('없음');
@@ -71,11 +71,11 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
   it.each([
     { label: '현재 결정', state: { currentDecision: decision('confirm', 1, '검토자 A'), pending: false } },
     { label: '이전 결정', state: { previousDecision: decision('confirm', 1, '검토자 A'), stale: true, waitingReason: 'binding_changed' as const } },
-  ])('shows only the decision chip in the $label property; who, when and why are the activity entry (one value per property)', ({ label, state }) => {
+  ])('shows the decision and actor in the $label property and keeps the time and reason in activity', ({ label, state }) => {
     mount(detail({ ...state, decisions: [decision('confirm', 1, '검토자 A')], decisionVersion: 1, reason: '사유 1' }));
     const cell = property(label);
     expect(cell).toHaveTextContent(/^확인/);
-    expect(cell).not.toHaveTextContent('검토자 A');
+    expect(cell).toHaveTextContent('검토자 A');
     expect(cell).not.toHaveTextContent('사유 1');
     expect(cell.querySelector('time')).toBeNull();
 

@@ -243,6 +243,8 @@ services:
       OIDC_SCOPES: ${OIDC_SCOPES:-openid email profile}
       # Pass through from the Compose environment so the app defaults only when unset.
       OIDC_DEPARTMENT_CLAIM:
+      # Optional text-preview resume key (>= 32 characters, never the OIDC secret); unset = a key per process.
+      ATTACHMENT_PREVIEW_RESUME_KEY:
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:?set TRUSTED_PROXY_HOPS (>=1) in .env.production}
       PUBLIC_ATTACHMENT_ORIGIN: ${PUBLIC_ATTACHMENT_ORIGIN:-'self'}
       # #3252 deploy switch for Space approval grants; keep disabled until the rollback target release reads them (ADR-0177).
