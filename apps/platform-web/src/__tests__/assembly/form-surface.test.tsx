@@ -247,6 +247,43 @@ describe('Permission request exit and draft lifecycle', () => {
   });
 });
 
+it.each(['open', 'reopen'])('focuses the milestone title in the detail slot on %s', async opening => {
+  function DetailSlot() {
+    const { ref } = useDetailPanelSlotHost();
+    return <aside ref={ref} />;
+  }
+  setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+  const { adapter } = switchableAdapter('developer', { featureAccess: true });
+  stubFetch(async url => {
+    switch (new URL(url, window.location.origin).pathname) {
+      case '/api/features/me':
+        return json({ actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'developer' }, workspace_id: ID_A });
+      case '/api/features/me/permissions/check':
+        return json({ state: 'approved', decision: { allow: true } });
+      case '/api/features/actors':
+        return json({ actors: [] });
+      default:
+        return json({ items: [], total: 0 });
+    }
+  });
+  window.history.replaceState(null, '', '/flow/milestones');
+  render(<StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+    <KernelFormSurfaceHost><DetailPanelSlotProvider><TestRoutes /><DetailSlot /></DetailPanelSlotProvider></KernelFormSurfaceHost>
+  </PlatformProvider></I18nProvider></StrictMode>);
+
+  const create = await screen.findByRole('button', { name: '마일스톤 생성' });
+  act(() => create.focus());
+  fireEvent.click(create);
+  if (opening === 'reopen') {
+    fireEvent.click(await screen.findByRole('button', { name: '상세 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '제목' })).toBeNull());
+    expect.soft(document.activeElement).toBe(create);
+    fireEvent.click(create);
+  }
+  const title = await screen.findByRole('textbox', { name: '제목' });
+  expect(document.activeElement).toBe(title);
+});
+
 it('keeps the milestone purpose while changing the System and Analytics Area', async () => {
   function DetailSlot() {
     const { ref } = useDetailPanelSlotHost();
