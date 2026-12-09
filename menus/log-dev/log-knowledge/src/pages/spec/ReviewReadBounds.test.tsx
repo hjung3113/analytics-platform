@@ -46,7 +46,7 @@ function mount(search: string, setup: Setup = {}) {
   return { reads, writes };
 }
 const targetReads = (reads: MenuQuery[]) => reads.filter(r => r.endpoint === 'logKnowledge.conceptMappings' && (r.params as { kind?: string }).kind === 'event' && (r.params as { modelId?: string }).modelId && (r.params as { reviewState?: string }).reviewState && (r.params as { pageSize: number }).pageSize === 50);
-const cardName = `검토 suggestion-ROBOT/MOVE-${partner}-ROBOT/MOVE`;
+const cardName = '검토 ROBOT/MOVE · B · ROBOT/MOVE';
 
 it('confirming a computed suggestion resolves its two targets with a bounded, filtered read', async () => {
   const { reads, writes } = mount('&tab=concept', { suggestions: [suggestion] });
