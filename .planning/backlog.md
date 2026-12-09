@@ -73,6 +73,10 @@
 
 ## 작은 후속 (확인된 것)
 
+- **구현 안 함 — 영문 모드에서 권한 요청·VOC·처리함(업무 흐름 기능 화면)의 문구가 한국어 (v0.61 마감 화면 걷기 UX4-1):** `platform:lang=en`이어도 `packages/feature/screens`의 권한 요청 선택·설명, VOC 목록·상태·상세·대화·작성 도구 문구와 접근 이름이 한국어다. 영문 모드 범위는 로그 메뉴였고(#3722·#3761) 기능 화면은 처음부터 한국어였다. 이유: 사용자가 한국어 사내 사용자뿐이다(팀장 2026-12-09). 다시 여는 조건: 영문 사용자가 실제로 생기거나 owner가 영문 지원을 요청할 때(그때 기능 화면의 문구를 `useHostText`/Kernel `t()` 경로로 옮기는 일을 화면 묶음 단위로 센다).
+
+- **구현 안 함 — 서명(HMAC) 토큰 코덱 둘을 키 있는 하나로 (`lib/cursor`, rq16 Q64·rq18 Q70):** 미리보기 이어 읽기 토큰(`attachments/preview-resume.ts`, 키는 `ATTACHMENT_PREVIEW_RESUME_KEY`, 없으면 프로세스별 난수)과 지식 검색 커서(`log-knowledge/domain/search-cursor.ts`, 프로세스별 난수)가 각자 HMAC-SHA256으로 서명·검증한다. 인스턴스 봉인 커서(`lib/cursor/sealed-cursor.ts`)는 AES-256-GCM 암호화(`createSealedCursor`마다 프로세스별 난수 키를 새로 만듦)로 서명 방식이 아니라 이 합치기 대상이 아니다. 둘을 `lib/cursor`의 키 있는 서명 코덱 하나로 모으는 일은 하지 않았다. 이유: 얻는 것은 사본 줄이기뿐이고 사용자에게 달라지는 동작이 없어 안정화 릴리스(owner 2026-12-05)에서 서명 경로를 건드리지 않는다. 다시 여는 조건: HMAC 서명 토큰이 셋째로 늘거나 키 교체(rotation) 요구가 생길 때.
+
 - **구현 안 함 — 멈춘 상세 서랍에 마우스로 연 닫기 툴팁이 남을 수 있음 (#3764 서랍 닫기 툴팁 portal, review-final C1):** 닫기 툴팁을 `document.body` portal로 그린 뒤로, 마우스를 닫기 버튼에 둔 채 키보드로 보드를 접어 서랍이 멈추면(`DetailDrawer`의 `TransientOverlayScope`는 툴팁을 닫지 않음, ADR-0088이 툴팁을 범위에서 뺌) 툴팁이 다음 마우스 움직임까지 화면에 남고 Escape를 먼저 받을 수 있다. 이유: 마우스를 버튼 위에 둔 채 키보드로 보드를 접는 드문 경로이고, 툴팁 전체를 범위에 묶으면 저장된 뷰 승인 미리보기의 읽기 툴팁이 꺼지며 셸이 범위를 켠 채 서랍을 숨기는 경로도 남아(2차 리뷰 C2–C4) 머리 툴팁을 서랍의 실제 보임에 묶는 지역 제어와 ADR-0088 수정이 함께 필요하다. 다시 여는 조건: 이 경로가 실제로 보고되거나, 서랍 머리의 펼치기·링크 복사 툴팁도 같은 가림 문제로 portal이 필요해질 때.
 
 - **구현 안 함 — 표 왼쪽 끝 고른 칸에서 현재 행 표식이 선택 막대와 겹침 (#3918 review-final C2, rq17 Q68):** 현재 행 표식(`TableBody.tsx`의 sticky 2px 막대)과 분석 선택 칸의 `RowSelectionBar`가 같은 자리·폭·색이라, 고른 칸이 스크롤 왼쪽 끝에 있으면 두 표식이 한 줄로 보인다. 이유: 현재 행은 나머지 칸의 현재 행 바탕·첫 칸 굵기·`aria-current`로 계속 보이고, 둘을 떼려면 현재 행 표식이나 선택 막대 자리를 옮겨 모든 표의 모양이 바뀐다(owner 모양 결정 C). 다시 여는 조건: 현재 행이 열 하나짜리 표처럼 바탕으로 구별되지 않는 화면이 생기거나 owner가 둘을 구별하라고 할 때.
@@ -448,6 +452,7 @@
 
 - **미구현 — 파일 내려받기를 플랫폼 포트 경로로 (#3808 리뷰 C2):** `PlatformAdapter.fileDownloadHref`(#3808)는 http-adapter에서 기능 API 경로 `/api/features/attachments/:id/download`를 가리킨다. 다른 포트 메서드는 모두 `/api/v1/platform/…`이고, `/api/features` 접두사는 앱의 `FEATURE_API_PREFIX`와 http-adapter 상수 두 곳에 있다. 메뉴는 href만 보므로 경로를 바꿔도 메뉴는 그대로다. 이유: 내려받기 판정·열람 감사는 이미 `admitRead` 한 관문이 하고, 같은 일을 하는 두 번째 HTTP 경로를 이번 릴리스에 더하지 않았다. 다시 열 조건: 플랫폼 포트 경로만 여는 배포(기능 API 접두사를 막는 edge)가 생기거나, `GET /api/v1/platform/files/:id`가 다른 이유로 필요해질 때.
 - **미구현 — 파일 크기 표기 사본 정리 (#3808 리뷰 C3):** `@ap/kernel` `formatFileSize`(#3808)와 같은 일을 VOC `packages/feature/screens/src/features/voc/lib/format-file-size.ts`와 topview-studio `ImportWindow.tsx`의 `KiB` 손 표기가 따로 한다. VOC 표기는 Kernel과 다르다(1 MiB 바로 아래를 `1024.0 KB`로, GB 단위 없음, NaN은 `0 B`·음수는 `-5 B`, Kernel은 `1.0 MB`·`—`): 바꾸면 VOC 문자열과 그 시험 단언이 바뀐다. 이유: `@ap/feature-screens`는 `@ap/kernel`에 의존하지 않아 의존을 더하는 경계 결정이 필요하고, topview는 표기가 `KiB`→`KB`로 바뀌어 그 메뉴의 화면 변경이다. 다시 열 조건: 두 곳 중 하나를 고치는 다음 작업.
+- **구현 안 함 — 권한 요청 거절 행의 «다시 요청»(#3764 WP-4):** 거절된 요청 행에서 같은 대상(기능·시스템 또는 Site·공정)으로 새 요청 폼을 채우는 단추. 폼을 제자리에서 채우는 안은 검토에서 재진입 경쟁이 다섯 가지 나왔다(보낸 뒤 완료가 새 선택을 지움, 비동기 그룹 확인이 선택을 덮음, 보관된 시스템의 숨은 오류, 같은 경로 새 prefill에 옛 요청이 되살아남, 지운 Site·공정이 제출 가능). 폼 표면이 제출 중 잠금·작성 보호·초안을 한 번에 맡는 `FormSurface`(WP-1)가 있어야 안전하므로 미룬다. 거절 사유·명시적 거부 안내(`latest_admin_decision`)는 이미 들어갔다. 다시 열 조건: `FormSurface`가 병합되고 권한 요청 폼이 그것을 쓸 때 — 행의 정확한 대상, 보관된 시스템은 다시 고르게 하기, 쓰던 사유 보존을 수용 기준으로 한다.
 
 ## Dependabot holds (#2322)
 

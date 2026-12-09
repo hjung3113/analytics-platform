@@ -20,7 +20,7 @@ import {
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { findWorkspaceActorDisplay } from '../auth/index.js';
-import { latestPermissionRequestQuestion } from '../core/audit/index.js';
+import { latestPermissionRequestDecision, latestPermissionRequestQuestion } from '../core/audit/index.js';
 import { permissionTaskSourceSummary } from '../tasks/index.js';
 import { permissionVocSourceSummary } from '../voc/index.js';
 import { getResolvedWorkspaceSettings } from '../workspace-settings/index.js';
@@ -135,11 +135,16 @@ export function createSelectedReadService(deps: { db: Db; checkService: CheckSer
           actor.workspace_id,
           row.id,
         );
+        // Only a rejected request carries a decision to explain; any other status shows none, whatever older events exist.
+        const latest_admin_decision = row.status === 'rejected'
+          ? await latestPermissionRequestDecision(tx, actor.workspace_id, row.id)
+          : null;
         const open = row.status === 'pending' || row.status === 'needs_more_info';
         if (isOrphan(row)) {
           return permissionRequestOwnerDetailSchema.parse({
             ...(await common(tx, actor, row)),
             latest_admin_question,
+            latest_admin_decision,
             editable_scope_candidates: [],
             allowed_actions: open ? ['withdraw'] : [],
           });
@@ -156,6 +161,7 @@ export function createSelectedReadService(deps: { db: Db; checkService: CheckSer
         return permissionRequestOwnerDetailSchema.parse({
           ...(await common(tx, actor, row)),
           latest_admin_question,
+          latest_admin_decision,
           editable_scope_candidates,
           allowed_actions:
             row.status === 'pending'

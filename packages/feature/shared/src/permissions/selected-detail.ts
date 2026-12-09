@@ -93,6 +93,12 @@ export const permissionRequestOwnerDetailSchema = permissionSelectedRequestSchem
     .object({ note: z.string().min(1), created_at: z.string().datetime() })
     .strict()
     .nullable(),
+  /** How a refused request ended, for its owner: `rejected` carries the reviewer's reason; `denied` (explicit deny) never carries one. Null unless the request is rejected. */
+  latest_admin_decision: z
+    .object({ outcome: z.enum(['rejected', 'denied']), reason: z.string().min(1).nullable(), created_at: z.string().datetime() })
+    .strict()
+    .nullable()
+    .optional(),
   editable_scope_candidates: z.array(permissionScopeCandidateSchema),
   allowed_actions: z.array(z.enum(['edit', 'supplement', 'withdraw'])),
 });

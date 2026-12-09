@@ -87,6 +87,7 @@ const WORKSPACE_WIDE = '__workspace__';
 const REASON_MAX = 2000;
 const SKELETON_KEYS = ['skeleton-0', 'skeleton-1', 'skeleton-2'];
 const SELECTION_COPY = GROUPED_SELECTION_MESSAGES.ko;
+const REFUSAL_REASON_ROWS = 5;
 // The request target kind: a feature capability (today's form) or a Site·공정 `scope.read` target (ADR-0154).
 type TargetKind = 'capability' | PermissionScopeTargetKind;
 type PermissionRequestsProps = {
@@ -587,6 +588,8 @@ function MyRequests(): React.ReactElement {
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
   });
+  // The newest few refused rows read their reviewer reason up front; older ones reveal it on demand (one small read per row).
+  const refusedEager = new Set((list.data?.requests ?? []).filter(row => row.status === 'rejected').slice(0, REFUSAL_REASON_ROWS).map(row => row.id));
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
   // Where focus goes after the next commit: the confirm's 취소, a row's 요청 철회 (else the heading), or the row.
   const [focusTarget, setFocusTarget] = React.useState<
@@ -699,6 +702,13 @@ function MyRequests(): React.ReactElement {
               <p className="line-clamp-2 text-sm text-text-primary">{row.reason}</p>
               {row.batch_id && row.status === 'needs_more_info' ? <BatchMoreInfo batchId={row.batch_id} rowId={row.id} /> : null}
               {row.status === 'needs_more_info' && <MoreInfoNote id={row.id} batch={Boolean(row.batch_id)} />}
+              {row.status === 'rejected' && (
+                <RefusalNote
+                  id={row.id}
+                  eager={refusedEager.has(row.id)}
+                  label={requestedScopeTargetLabel(row) ?? `${getCapabilityDisplayLabel(row.requested_capability, declared)} · ${systemName(row.requested_managed_system_id)}`}
+                />
+              )}
               {returnAction ? (
                 <div className="pt-1" data-row-actions="">
                   <Button type="button" variant="secondary" size="sm" onClick={returnAction}>
@@ -783,6 +793,34 @@ function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
 
 // The latest admin question comes from the owner detail, fetched only for a row that asks for more information.
 // While it loads or if it fails, the row shows the hint alone.
+/**
+ * How a refused request ended, read from the owner detail. A rejection shows the reviewer's reason; an explicit deny keeps its reason
+ * private and says so (the operator's record). The newest few rows read it up front; older ones reveal it on demand so a long history
+ * costs no extra reads, and a failed read can be retried.
+ */
+function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: string }): React.ReactElement | null {
+  const [revealed, setRevealed] = React.useState(false);
+  const detail = useQuery({
+    queryKey: permissionRequestOwnerDetailKey(id),
+    queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
+    enabled: eager || revealed,
+    retry: false,
+  });
+  if (!eager && !revealed) {
+    return <div className="pt-1" data-row-actions=""><Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonShow}: ${label}`} onClick={() => setRevealed(true)}>{COPY.refusalReasonShow}</Button></div>;
+  }
+  if (detail.isError) {
+    return <div className="flex flex-wrap items-center gap-2 pt-1" data-row-actions="">
+      <span className="text-sm text-text-primary">{COPY.refusalReasonFailed}</span>
+      <Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonRetry}: ${label}`} onClick={() => void detail.refetch()}>{COPY.refusalReasonRetry}</Button>
+    </div>;
+  }
+  if (!detail.isSuccess) return <p className="text-xs text-text-muted">{COPY.refusalReasonLoading}</p>;
+  const decision = detail.data.latest_admin_decision;
+  if (decision?.outcome === 'denied') return <p className="text-sm text-text-primary">{COPY.refusalDenied}</p>;
+  return <p className="text-sm text-text-primary">{decision?.reason ? `${COPY.refusalReason}: ${decision.reason}` : COPY.refusalNoReason}</p>;
+}
+
 function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement {
   const detail = useQuery({
     queryKey: permissionRequestOwnerDetailKey(id),

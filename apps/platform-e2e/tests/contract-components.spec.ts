@@ -461,6 +461,52 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
     await evidence(page, testInfo, 'shared-error-banner');
   });
 
+  test('지표 요약 카드는 좁아도 값과 비교 칩이 잘리지 않고 칩이 값 아래 줄로 내려온다 (1280, rq18 Q73)', async ({ page }, testInfo) => {
+    await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/mars/productivity-overview?v=1&scopeId=MEM&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00');
+    const summary = page.getByRole('main').getByRole('region', { name: 'Metric summary', exact: true });
+    // The loaded cycle-time card: both numbers and its change pill (a placeholder shows only «—»).
+    const card = summary.getByRole('button').filter({ hasText: 'Cycle time P50 / P95' });
+    await expect(card.locator('.t-stat-2')).toBeVisible();
+    await expect(card.locator('.t-delta').first()).toBeVisible();
+    // Natural tile, any mock text: nothing is cut or outside the tile, and the pill sits under the numbers exactly when the two do not fit one line.
+    const natural = await card.evaluate(node => {
+      const box = (el: Element) => el.getBoundingClientRect();
+      const tile = box(node);
+      const pill = node.querySelector('.t-delta') as HTMLElement;
+      const numbers = (node.querySelector('.t-stat') as HTMLElement).parentElement as HTMLElement;
+      const row = numbers.parentElement as HTMLElement;
+      const inside = (el: Element) => box(el).left >= tile.left - 0.5 && box(el).right <= tile.right + 0.5 && box(el).bottom <= tile.bottom + 0.5;
+      const cut = [...node.querySelectorAll('.t-stat, .t-stat-2, .t-delta span.truncate')].filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent);
+      const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+      const fitsOneLine = box(numbers).width + gap + box(pill).width <= box(row).width + 0.01;
+      return { cut, allInside: inside(pill) && inside(numbers), wrapped: box(pill).top >= box(numbers).bottom - 1, fitsOneLine };
+    });
+    expect(natural.cut).toEqual([]);
+    expect(natural.allInside).toBe(true);
+    expect(natural.wrapped).toBe(!natural.fitsOneLine);
+    await evidence(page, testInfo, 'kpi-values-whole');
+    // Controlled case, independent of the mock's text: a pinned value pair and pill in a 220px tile (the pair and the pill each fit a line, not together).
+    const forced = await card.evaluate(node => {
+      const tile = node as HTMLElement;
+      tile.style.width = '220px';
+      tile.style.maxWidth = '220px';
+      const set = (selector: string, text: string) => { (tile.querySelector(selector) as HTMLElement).textContent = text; };
+      set('.t-stat', '39.5');
+      set('.t-stat-2', '67.2');
+      // A flat comparison has no amount span: pin the pill's text itself then.
+      const amount = tile.querySelector('.t-delta span.truncate') as HTMLElement | null;
+      if (amount) amount.textContent = 'P50 0.5min'; else (tile.querySelector('.t-delta') as HTMLElement).textContent = 'P50 0.5min';
+      const box = (el: Element) => el.getBoundingClientRect();
+      const numbers = [tile.querySelector('.t-stat'), tile.querySelector('.t-stat-2')].map(el => box(el as Element));
+      const pill = box(tile.querySelector('.t-delta') as Element);
+      const cut = [...tile.querySelectorAll('.t-stat, .t-stat-2, .t-delta span.truncate')].filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent);
+      return { cut, below: pill.top >= Math.max(...numbers.map(rect => rect.bottom)) - 1, inside: [pill, ...numbers].every(rect => rect.left >= box(tile).left - 0.5 && rect.right <= box(tile).right + 0.5 && rect.bottom <= box(tile).bottom + 0.5) };
+    });
+    expect(forced).toEqual({ cut: [], below: true, inside: true });
+  });
+
   test('권한 거부 네 개도 배너 하나와 패널 이름을 유지한다 (#1994)', async ({ page }, testInfo) => {
     await page.goto('/mars/productivity-overview?v=1&scopeId=MEM');
     await expect(page.getByRole('heading', { name: '지표 요약' })).toBeVisible();
