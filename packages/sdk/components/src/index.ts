@@ -143,6 +143,5 @@ export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view
 
 export { OUTCOME_OPEN_CONDITIONS } from './messages';
 
-export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchActionResult } from './table/BatchActionBar';
-export { PastedRowsInput, type PastedRowError, type PastedRowsColumn, type PastedRowsInputHandle, type PastedRowsInputProps } from './table/PastedRowsInput';
+export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';
 export { useTableSelection } from './table/useTableSelection';

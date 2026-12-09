@@ -8,8 +8,9 @@ import {
 } from '@tanstack/react-query';
 
 import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, canReadAdminLists, isCurrentAdminData, readAdminList } from '../../../lib/api/admin-read-denial';
-import type { ApiError } from '../../../lib/api/types';
-import { errorMapper } from '../../../lib/api/errorMapper';
+import { ApiError, isRateLimited, rateLimitWaitSeconds } from '../../../lib/api/types';
+import { errorMapper, mapUnknownError } from '../../../lib/api/errorMapper';
+import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
@@ -86,8 +87,8 @@ export interface RevokePermissionArgs {
   signal?: AbortSignal;
 }
 
-export class RevokeSendRefused extends CancelledError {
-  constructor(readonly refusal: string | { kind: 'unavailable' }) {
+class RevokeSendRefused extends CancelledError {
+  constructor(readonly refusal: string) {
     super();
   }
 }
@@ -142,4 +143,64 @@ export function useRevokePermission(
       }
     },
   });
+}
+
+export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, reasonMaxLength: number) {
+  const client = useQueryClient();
+  const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline' });
+  const copy = ADMIN_PERMISSIONS_COPY.batchRevoke;
+
+  function canSend(id: string): string | null {
+    if (!canReadAdminLists(client)) return copy.denied;
+    const active = client.getQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey)?.find(grant => grant.id === id);
+    if (!active) return 'gone';
+    if (active.expires_at !== null && Date.parse(active.expires_at) <= Date.now()) return copy.inactive;
+    return null;
+  }
+
+  function prepare(id: string, reason: string | undefined) {
+    return { id, reason, idempotencyKey: mintIdempotencyKey(), boundary: adminDataBoundary(client) };
+  }
+
+  async function send(
+    { id, reason, idempotencyKey, boundary }: ReturnType<typeof prepare>,
+    { signal, resend }: { signal: AbortSignal; resend: boolean },
+  ) {
+    if (!reason || reason.length > reasonMaxLength) return { kind: 'refused', message: copy.reasonInvalid } as const;
+    const canWrite = () => !signal.aborted && canAcceptAdminWrite(client, boundary);
+    // A resend refused locally can still have applied on an earlier send.
+    const blocked = (message: string) => resend
+      ? { kind: 'unknown', message } as const
+      : { kind: 'refused', message } as const;
+    if (!canWrite()) return blocked(copy.denied);
+    let sent = false;
+    try {
+      await revoke.mutateAsync({
+        kind: 'grants', id, reason, idempotencyKey, signal,
+        beforeSend: () => {
+          // A paused mutation can resume after its grant or admin approval has changed.
+          if (!canWrite()) throw new RevokeSendRefused(copy.denied);
+          const refusal = resend ? null : canSend(id);
+          if (refusal !== null) throw new RevokeSendRefused(refusal);
+          sent = true;
+        },
+      });
+      return { kind: 'done' } as const;
+    } catch (error) {
+      if (error instanceof RevokeSendRefused) {
+        return error.refusal === 'gone' ? { kind: 'gone' } as const : blocked(error.refusal);
+      }
+      const message = mapUnknownError(error).message;
+      if (!sent) return blocked(message);
+      if (!canWrite()) return { kind: 'unknown', message } as const;
+      if (isRateLimited(error)) return { kind: 'retry-after', seconds: rateLimitWaitSeconds(error), message } as const;
+      // A disconnected response, invalid success body or gateway failure can follow a committed revoke.
+      if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) {
+        return { kind: 'unknown', message } as const;
+      }
+      return { kind: 'refused', message } as const;
+    }
+  }
+
+  return { canSend, prepare, send };
 }

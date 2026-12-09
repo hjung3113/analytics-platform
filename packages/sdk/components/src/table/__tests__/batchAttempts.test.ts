@@ -1,19 +1,19 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   applyOutcome, planRun, settledAttempts, waitingRows, type BatchAttempt,
 } from '../batchAttempts';
 
-const confirm = { kind: 'confirm', run: vi.fn() } as const;
-const active = { kind: 'active', run: vi.fn() } as const;
+const confirm = { key: 'confirm' };
+const active = { key: 'active' };
 const original = { rowId: 'row', label: 'Grant', reason: 'original reason' };
-const unknown = { ...original, state: 'sent-unknown', message: 'Response lost', retry: confirm } as const;
-const failed = { ...original, state: 'settled-failed', message: 'Rejected', retry: active } as const;
+const unknown = { ...original, state: 'sent-unknown', message: 'Response lost', request: confirm } as const;
+const failed = { ...original, state: 'settled-failed', message: 'Rejected' } as const;
 const waiting = { ...original, state: 'waiting' } as const;
 const succeeded = { ...original, state: 'settled-ok' } as const;
 const dropped = { ...original, state: 'dropped-before-send' } as const;
 const selection = new Map([['row', 'Grant']]);
 
-function records(...attempts: BatchAttempt[]) {
+function records(...attempts: BatchAttempt<typeof confirm>[]) {
   return new Map(attempts.map(attempt => [attempt.rowId, attempt]));
 }
 
@@ -30,7 +30,7 @@ describe('planRun', () => {
   });
 
   it.each([
-    { visibility: 'listed', label: 'Grant', expected: { ...waiting, retry: confirm, previous: unknown } },
+    { visibility: 'listed', label: 'Grant', expected: { ...waiting, request: confirm, previous: unknown } },
     { visibility: 'absent', label: undefined, expected: unknown },
   ])('preserves a $visibility unknown request when the reason changes', ({ label, expected }) => {
     const plan = planRun(new Map([['row', label]]), records(unknown), 'edited reason', 'new');
@@ -39,8 +39,8 @@ describe('planRun', () => {
   });
 
   it.each([
-    { previous: unknown, label: undefined, expected: { ...waiting, retry: confirm, previous: unknown } },
-    { previous: failed, label: 'Grant', expected: { ...waiting, retry: active, previous: failed } },
+    { previous: unknown, label: undefined, expected: { ...waiting, request: confirm, previous: unknown } },
+    { previous: failed, label: 'Grant', expected: { ...waiting, previous: failed } },
     { previous: failed, label: undefined, expected: failed },
     { previous: waiting, label: 'Grant', expected: undefined },
     { previous: succeeded, label: 'Grant', expected: succeeded },
@@ -53,30 +53,30 @@ describe('planRun', () => {
 
 describe('applyOutcome', () => {
   it.each([
-    { state: 'settled-ok', result: { ok: true }, expected: succeeded },
-    { state: 'dropped-before-send', result: { ok: false, unavailable: true }, expected: dropped },
-    { state: 'settled-failed', result: { ok: false, reason: 'Rejected', retry: active }, expected: failed },
-    { state: 'sent-unknown', result: { ok: false, reason: 'Response lost', retry: confirm }, expected: unknown },
+    { state: 'settled-ok', result: { kind: 'done' }, expected: succeeded },
+    { state: 'dropped-before-send', result: { kind: 'gone' }, expected: dropped },
+    { state: 'settled-failed', result: { kind: 'refused', message: 'Rejected' }, expected: failed },
+    { state: 'sent-unknown', result: { kind: 'unknown', message: 'Response lost' }, expected: unknown },
   ] as const)('records $state after a row leaves the queue', ({ result, expected }) => {
-    expect(applyOutcome(waiting, result)).toEqual({ attempt: expected });
+    expect(applyOutcome({ ...waiting, request: confirm }, result)).toEqual({ attempt: expected });
   });
 
   it.each([
-    { kind: 'active', request: waiting, returnedRetry: active, expectedRetry: active },
-    { kind: 'confirm', request: { ...waiting, retry: confirm, previous: unknown }, returnedRetry: undefined, expectedRetry: confirm },
-  ])('keeps the $kind request in the queue after a rate limit', ({ request, returnedRetry, expectedRetry }) => {
+    { kind: 'active', request: { ...waiting, request: active }, expectedRequest: active },
+    { kind: 'confirm', request: { ...waiting, request: confirm, previous: unknown }, expectedRequest: confirm },
+  ])('keeps the $kind request in the queue after a rate limit', ({ request, expectedRequest }) => {
     expect(applyOutcome(request, {
-      ok: false, reason: 'Rate limited', retryAfterSeconds: 2.2, retry: returnedRetry,
+      kind: 'retry-after', message: 'Rate limited', seconds: 2.2,
     })).toEqual({
-      attempt: { ...request, retry: expectedRetry }, seconds: 3,
+      attempt: { ...request, request: expectedRequest }, seconds: 3,
     });
   });
 
   it('replaces or retains a previous failure according to whether the queued request settled', () => {
-    const confirmation = { ...waiting, retry: confirm, previous: unknown };
+    const confirmation = { ...waiting, request: confirm, previous: unknown };
     const fresh = { ...waiting, rowId: 'fresh', label: 'Fresh grant' };
     expect(settledAttempts(records(confirmation, fresh))).toEqual([unknown]);
-    const { attempt } = applyOutcome(confirmation, { ok: true });
+    const { attempt } = applyOutcome(confirmation, { kind: 'done' });
     expect(settledAttempts(records(attempt, fresh))).toEqual([succeeded]);
   });
 });
@@ -84,9 +84,9 @@ describe('applyOutcome', () => {
 describe('waitingRows', () => {
   it('retains a queued confirmation across a refresh and omits newly unavailable or deselected rows', () => {
     const plan = records(
-      { ...waiting, retry: confirm, previous: unknown },
+      { ...waiting, request: confirm, previous: unknown },
       { ...waiting, rowId: 'removed' },
-      { ...waiting, rowId: 'deselected', retry: confirm },
+      { ...waiting, rowId: 'deselected', request: confirm },
       { ...waiting, rowId: 'visible' },
       { ...unknown, rowId: 'explicit-only' },
     );

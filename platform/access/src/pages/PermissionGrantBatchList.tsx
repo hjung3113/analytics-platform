@@ -15,7 +15,7 @@ export function PermissionGrantBatchList(parts: PermissionGrantBatchParts) {
   return <GrantBatch key={JSON.stringify([user.id, revision, serializeGlobal(global)])} {...parts} />;
 }
 
-function GrantBatch({ copy, rows, canRun, run, onSuccess, onLeaveDuringWait, reasonMaxLength }: PermissionGrantBatchParts) {
+function GrantBatch({ copy, rows, canSend, prepare, send, onSuccess, onLeaveDuringWait, reasonMaxLength }: PermissionGrantBatchParts) {
   const [ids, setIds] = useState<Record<string, boolean>>({});
   const anchor = useRef<string | null>(null);
   const runSignal = useRef<AbortSignal | null>(null);
@@ -35,7 +35,7 @@ function GrantBatch({ copy, rows, canRun, run, onSuccess, onLeaveDuringWait, rea
     getRowId={getRowId} getRowLabel={getRowLabel}
     actions={[{
       id: 'revoke', label: copy.action, tone: 'danger', reason: 'required', reasonMaxLength,
-      canRun: row => canRun(row.id), run: (row, reason) => run(row.id, reason, runSignal.current),
+      canSend: row => canSend(row.id), prepare: (row, reason) => prepare(row.id, reason), send,
     }]}
     onClear={() => {
       anchor.current = null;

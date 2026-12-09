@@ -1,11 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@ap/kernel';
-import { Button, FormField, Input, cn } from '@ap/ui';
+import { Button, FormField, Input } from '@ap/ui';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
 import {
-  applyOutcome, hasRetryableRows, isConfirmation, planRun, settledAttempts, waitingRows,
-  type AttemptRecords, type RowOutcome, type RunMode,
+  hasRetryableRows, hasSentRequest, planRun, settledAttempts, waitingRows,
+  type AttemptRecords, type RunMode,
 } from './batchAttempts';
+import { runBatch } from './batchRun';
 
 const messages = {
   selected: { ko: '{count}개 선택', en: '{count} selected' },
@@ -22,78 +23,61 @@ const messages = {
   unexpected: { ko: '처리 결과를 확인하지 못했습니다.', en: 'Could not confirm the result.' },
 };
 
-export type BatchActionRetry = { kind: 'active' | 'confirm'; run(signal: AbortSignal): Promise<BatchActionResult> };
+export type BatchRowOutcome =
+  | { kind: 'done' }
+  | { kind: 'refused'; message: string }
+  | { kind: 'gone' }
+  | { kind: 'unknown'; message: string }
+  | { kind: 'retry-after'; seconds: number; message: string };
 
-export type BatchActionResult = { ok: true } | {
-  ok: false;
-  reason: string;
-  /** The row left the list before the command was sent. Remove it from selection without recording a failure. */
-  unavailable?: true;
-  retryAfterSeconds?: number;
-  /** Retains the approved command's identity. A confirmation may run after the row leaves the list. */
-  retry?: BatchActionRetry;
-};
-
-export type BatchAction<Row> = {
+export type BatchAction<Row, Request> = {
   id: string;
   label: string | ((count: number) => string);
   tone?: 'danger';
   reason: StatusChangeTarget['reason'];
   reasonMaxLength?: number;
-  /** Return a refusal message, a marker for a row no longer listed, or null to send it. */
-  canRun(row: Row): string | { kind: 'unavailable' } | null;
-  run(row: Row, reason: string | undefined): Promise<BatchActionResult>;
+  /** Before a first send, return a refusal message, 'gone', or null to proceed. */
+  canSend(row: Row): null | string | 'gone';
+  /** Capture the approved reason, request identity and permission boundary once per attempt. */
+  prepare(row: Row, reason: string | undefined): Request;
+  /** Resends reuse the prepared request. Check its permission boundary before sending. */
+  send(request: Request, ctx: { signal: AbortSignal; resend: boolean }): Promise<BatchRowOutcome>;
 };
 
-export type BatchActionBarProps<Row> = {
+export type BatchActionBarProps<Row, Request> = {
   rows: readonly Row[];
   /** Use the explicit IDs from the table's selection, resolved against rows. */
   selectedIds: readonly string[];
   getRowId(row: Row): string;
   getRowLabel(row: Row): string;
-  actions: readonly BatchAction<Row>[];
+  actions: readonly BatchAction<Row, Request>[];
   /** Subtract the reported IDs from the current selection as each row succeeds. */
   onRowsSucceeded(ids: readonly string[]): void;
   /** Remove selected IDs found missing before any command could be sent. */
   onRowsUnavailable?(ids: readonly string[]): void;
   /** Lock the consumer's selection synchronously while the signal is present. */
   onRunChange?(signal: AbortSignal | null): void;
-  /** One notification per attempt with at least one success. */
+  /** One notification per run with at least one new success. */
   onSuccess?(count: number): void;
   /** Report settled outcomes when an unmount interrupts a wait. */
   onLeaveDuringWait?: LeaveNotice;
   onClear?(): void;
-  className?: string;
 };
 
 type LeaveNotice = (succeeded: number, failures: readonly { label: string; reason: string }[]) => void;
-type Batch = { actionId: string; records: AttemptRecords };
-type RunPhase =
-  | { kind: 'idle' | 'running'; batch?: Batch }
-  | { kind: 'waiting'; seconds: number; batch: Batch };
-type ActiveRun = {
+type Batch<Request> = { actionId: string; records: AttemptRecords<Request> };
+type RunPhase<Request> =
+  | { kind: 'idle' | 'running'; batch?: Batch<Request> }
+  | { kind: 'waiting'; seconds: number; batch: Batch<Request> };
+type ActiveRun<Request> = {
   controller: AbortController;
   unlock(): void;
   onLeaveDuringWait: LeaveNotice | undefined;
   succeededBefore: number;
-  wait?: Batch;
+  wait?: Batch<Request>;
 };
 
-const MAX_TIMER_SECONDS = 2_147_483;
-
-function waitForRetry(seconds: number, signal: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    const finish = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, seconds * 1000);
-    signal.addEventListener('abort', finish, { once: true });
-  });
-}
-
-function summarize(records: AttemptRecords) {
+function summarize<Request>(records: AttemptRecords<Request>) {
   let succeeded = 0;
   const failures = [];
   for (const attempt of settledAttempts(records)) {
@@ -105,15 +89,15 @@ function summarize(records: AttemptRecords) {
   return { succeeded, failures };
 }
 
-export function BatchActionBar<Row>({
-  rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, onClear, className,
-}: BatchActionBarProps<Row>) {
+export function BatchActionBar<Row, Request>({
+  rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, onClear,
+}: BatchActionBarProps<Row, Request>) {
   const t = useMessages(messages);
   const reasonId = useId();
   const reasonInput = useRef<HTMLInputElement>(null);
-  const activeRun = useRef<ActiveRun | null>(null);
+  const activeRun = useRef<ActiveRun<Request> | null>(null);
   const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
-  const [phase, setPhase] = useState<RunPhase>({ kind: 'idle' });
+  const [phase, setPhase] = useState<RunPhase<Request>>({ kind: 'idle' });
   const pending = phase.kind !== 'idle';
   if (!pending && selectedIds.length === 0 && draft !== null) setDraft(null);
   const action = actions.length === 1 ? actions[0] : actions.find(item => item.id === draft?.actionId);
@@ -130,7 +114,7 @@ export function BatchActionBar<Row>({
   useLayoutEffect(() => { latest.current = current; });
   useLayoutEffect(() => {
     if (pending || !onRowsUnavailable) return;
-    const missing = selectedIds.filter(id => !byId.has(id) && !isConfirmation(phase.batch?.records.get(id)));
+    const missing = selectedIds.filter(id => !byId.has(id) && !hasSentRequest(phase.batch?.records.get(id)));
     if (missing.length > 0) onRowsUnavailable(missing);
   });
   useLayoutEffect(() => () => {
@@ -145,7 +129,7 @@ export function BatchActionBar<Row>({
   }, []);
   useLayoutEffect(() => { if (reasonError) reasonInput.current?.focus(); }, [reasonError, action?.id]);
 
-  function press(target: BatchAction<Row>) {
+  function press(target: BatchAction<Row, Request>) {
     const current = target.id === action?.id;
     if (target.reason === 'required' && (!current || !reason.trim())) {
       if (current && reasonError) reasonInput.current?.focus();
@@ -156,71 +140,33 @@ export function BatchActionBar<Row>({
     else void execute(target, 'new', reason);
   }
 
-  async function execute(target: BatchAction<Row>, mode: RunMode, enteredReason?: string) {
+  async function execute(target: BatchAction<Row, Request>, mode: RunMode, enteredReason?: string) {
     if (activeRun.current || selection.size === 0) return;
     const sharedReason = target.reason === 'forbidden' ? undefined : enteredReason?.trim() || undefined;
     if (mode === 'new' && target.reason === 'required' && !sharedReason) return;
-    const prior = phase.batch?.actionId === target.id ? phase.batch.records : new Map();
-    const records = planRun(selection, prior, sharedReason, mode);
+    const prior: AttemptRecords<Request> = phase.batch?.actionId === target.id ? phase.batch.records : new Map();
+    const planned = planRun(selection, prior, sharedReason, mode);
     const controller = new AbortController();
     const unlock = () => onRunChange?.(null);
     const succeededBefore = mode === 'retry' ? summarize(prior).succeeded : 0;
-    const run: ActiveRun = { controller, unlock, onLeaveDuringWait, succeededBefore };
+    const run: ActiveRun<Request> = { controller, unlock, onLeaveDuringWait, succeededBefore };
     activeRun.current = run;
     onRunChange?.(controller.signal);
     setPhase({ kind: 'running' });
-    for (const [id, planned] of records) {
-      if (planned.state !== 'waiting') continue;
-      let attempt = planned;
-      while (!controller.signal.aborted) {
-        const live = latest.current;
-        const liveAction = live.actions.find(item => item.id === target.id);
-        if (!liveAction || !live.selection.has(id)) break;
-        const row = live.byId.get(id);
-        const label = isConfirmation(attempt) ? attempt.label : live.selection.get(id) ?? attempt.label;
-        let result: RowOutcome;
-        try {
-          if (attempt.retry?.kind === 'confirm') {
-            result = await attempt.retry.run(controller.signal);
-          } else {
-            const blocked = row === undefined ? null : liveAction.canRun(row);
-            if (row === undefined || (blocked !== null && typeof blocked !== 'string')) {
-              result = { ok: false, unavailable: true };
-            } else if (typeof blocked === 'string') {
-              result = { ok: false, reason: blocked };
-            } else {
-              result = await (attempt.retry ? attempt.retry.run(controller.signal) : liveAction.run(row, attempt.reason));
-            }
-          }
-        } catch {
-          result = { ok: false, reason: t('unexpected') };
-        }
-        if (controller.signal.aborted) return;
-        const outcome = applyOutcome({ ...attempt, label }, result);
-        records.set(id, outcome.attempt);
-        if (!('seconds' in outcome)) {
-          if (outcome.attempt.state === 'settled-ok') onRowsSucceeded([id]);
-          break;
-        }
-        attempt = outcome.attempt;
-        const { seconds } = outcome;
-        const batch: Batch = { actionId: target.id, records: new Map(records) };
+    const records = await runBatch({
+      actionId: target.id, records: planned, signal: controller.signal, getLive: () => latest.current,
+      onRowsSucceeded, unexpected: t('unexpected'),
+      onWait: (seconds, records) => {
+        const batch = { actionId: target.id, records: new Map(records) };
         run.wait = batch;
         setPhase({ kind: 'waiting', seconds, batch });
-        const retryAt = Date.now() + seconds * 1000;
-        while (!controller.signal.aborted && Date.now() < retryAt) {
-          await waitForRetry(Math.min(MAX_TIMER_SECONDS, (retryAt - Date.now()) / 1000), controller.signal);
-        }
-        if (controller.signal.aborted) return;
+      },
+      onResume: () => {
+        setPhase({ kind: 'running', batch: run.wait });
         delete run.wait;
-        setPhase({ kind: 'running', batch });
-      }
-      // The selection or action can change before a queued request is sent.
-      if (records.get(id)?.state !== 'waiting') continue;
-      if (attempt.previous) records.set(id, attempt.previous);
-      else records.delete(id);
-    }
-    if (controller.signal.aborted) return;
+      },
+    });
+    if (!records || controller.signal.aborted) return;
     activeRun.current = null;
     unlock();
     setPhase({ kind: 'idle', batch: { actionId: target.id, records } });
@@ -242,7 +188,7 @@ export function BatchActionBar<Row>({
     activeRun.current = null;
     active?.unlock();
     setDraft(null);
-    let batch: Batch | undefined;
+    let batch: Batch<Request> | undefined;
     if (active && wait) {
       const { succeeded, failures } = summarize(wait.records);
       const newlySucceeded = succeeded - active.succeededBefore;
@@ -261,7 +207,7 @@ export function BatchActionBar<Row>({
   const waiting = phase.kind === 'waiting' ? waitingRows(phase.batch.records, selection) : [];
   const results = phase.batch && summarize(phase.batch.records);
   const report = results && (phase.kind === 'idle' || results.succeeded > 0 || results.failures.length > 0) ? results : null;
-  return <div className={cn((hasSelection || report) && 'space-y-2 border border-border-subtle bg-surface-card p-3', className)}>
+  return <div className={hasSelection || report ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined}>
     {hasSelection && <div className="flex flex-wrap items-end gap-2" aria-busy={pending}>
       <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>
       {action && action.reason !== 'forbidden' && <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}>

@@ -7,11 +7,8 @@ import * as React from 'react';
 import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
 import { useMeBridge } from '../../../lib/api/me';
 import { grantTargetRefusal } from './permission-grant-target';
-import { adminDataBoundary, canAcceptAdminWrite, canReadAdminLists } from '../../../lib/api/admin-read-denial';
-import { mapUnknownError } from '../../../lib/api/errorMapper';
-import { ApiError, isRateLimited, rateLimitWaitSeconds } from '../../../lib/api/types';
-import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { RevokeSendRefused, permissionGrantsListKey, useRevokePermission } from './useRevokePermission';
+import { canReadAdminLists } from '../../../lib/api/admin-read-denial';
+import { useBatchRevokePermission } from './useRevokePermission';
 
 import { type DeclaredCapabilityItem, useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
@@ -41,20 +38,10 @@ import {
 const PERMISSION_GRANTS_PANEL_ID = 'permission-grants-list-panel';
 const REVOKE_REASON_MAX_LENGTH = 2_000;
 
-type BatchRevokeResult = { ok: true } | {
-  ok: false;
-  reason: string;
-  unavailable?: true;
-  retryAfterSeconds?: number;
-  retry?: { kind: 'active' | 'confirm'; run(signal: AbortSignal): Promise<BatchRevokeResult> };
-};
-
-export type PermissionGrantBatchParts = {
+export type PermissionGrantBatchParts = ReturnType<typeof useBatchRevokePermission> & {
   copy: typeof ADMIN_PERMISSIONS_COPY.batchRevoke;
   reasonMaxLength: number;
   rows: readonly { id: string; label: string; content: React.ReactNode }[];
-  canRun(id: string): string | { kind: 'unavailable' } | null;
-  run(id: string, reason: string | undefined, signal: AbortSignal | null): Promise<BatchRevokeResult>;
   onSuccess(count: number): void;
   onLeaveDuringWait(succeeded: number, failures: readonly { label: string; reason: string }[]): void;
 };
@@ -99,8 +86,8 @@ export function PermissionGrantsScreen({
     grantTarget,
     clearGrantTarget,
   } = usePermissionGrantsConsole({ autoSelect });
+  const batchRevoke = useBatchRevokePermission(discardReturnedGrant, REVOKE_REASON_MAX_LENGTH);
   // ADR-0157 decision 9: one declaration read for the whole list, issued only when a row names a declared capability.
-  const revokeBatchRow = useRevokePermission(discardReturnedGrant, { feedback: 'inline' });
   const declared = useDeclaredCapabilities(
     visiblePermissions.some((permission) => isDeclaredCapabilityId(permission.item.capability)),
   );
@@ -282,67 +269,11 @@ export function PermissionGrantsScreen({
     };
   });
   const batchCopy = ADMIN_PERMISSIONS_COPY.batchRevoke;
-  const canRun: PermissionGrantBatchParts['canRun'] = id => {
-    if (!canReadAdminLists(client)) return batchCopy.denied;
-    const active = client.getQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey)?.find(grant => grant.id === id);
-    if (!active) return { kind: 'unavailable' };
-    if (active.expires_at !== null && Date.parse(active.expires_at) <= Date.now()) return batchCopy.inactive;
-    return null;
-  };
-
-  function refusedRevoke(refusal: RevokeSendRefused['refusal']): BatchRevokeResult {
-    if (typeof refusal === 'string') return { ok: false, reason: refusal };
-    return { ok: false, reason: batchCopy.inactive, unavailable: true };
-  }
-
-  async function runBatchRevoke(id: string, reason: string | undefined, signal: AbortSignal | null): Promise<BatchRevokeResult> {
-    if (!reason || reason.length > REVOKE_REASON_MAX_LENGTH) return { ok: false, reason: batchCopy.reasonInvalid };
-    if (!signal) return { ok: false, reason: batchCopy.denied };
-    const boundary = adminDataBoundary(client);
-    const idempotencyKey = mintIdempotencyKey();
-    const approvedReason = reason;
-    async function send(sendSignal: AbortSignal, kind: 'active' | 'confirm'): Promise<BatchRevokeResult> {
-      const sendRefusal = () => {
-        if (sendSignal.aborted || !canAcceptAdminWrite(client, boundary)) return batchCopy.denied;
-        return kind === 'confirm' ? null : canRun(id);
-      };
-      const refusal = sendRefusal();
-      if (refusal !== null) return refusedRevoke(refusal);
-      let sent = false;
-      try {
-        await revokeBatchRow.mutateAsync({
-          kind: 'grants', id, reason: approvedReason, idempotencyKey, signal: sendSignal,
-          beforeSend: () => {
-            // A paused mutation can resume after its grant or admin approval has changed.
-            const refusal = sendRefusal();
-            if (refusal !== null) throw new RevokeSendRefused(refusal);
-            sent = true;
-          },
-        });
-        return { ok: true };
-      } catch (error) {
-        if (error instanceof RevokeSendRefused) return refusedRevoke(error.refusal);
-        const reason = mapUnknownError(error).message;
-        if (!sent || sendSignal.aborted || !canAcceptAdminWrite(client, boundary)) return { ok: false, reason };
-        if (isRateLimited(error)) {
-          return { ok: false, reason, retryAfterSeconds: rateLimitWaitSeconds(error), retry: { kind, run: next => send(next, kind) } };
-        }
-        // A disconnected response, invalid success body or gateway failure can follow a committed revoke.
-        if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) {
-          return { ok: false, reason, retry: { kind: 'confirm', run: next => send(next, 'confirm') } };
-        }
-        return { ok: false, reason };
-      }
-    }
-    return send(signal, 'active');
-  }
-
   const batch = renderBatch && activeTab === 'grants' && admin.allowed ? renderBatch({
     rows,
     copy: batchCopy,
     reasonMaxLength: REVOKE_REASON_MAX_LENGTH,
-    canRun,
-    run: runBatchRevoke,
+    ...batchRevoke,
     onSuccess: count => { notify({ tone: 'success', message: batchCopy.success(count) }); },
     onLeaveDuringWait: (succeeded, failures) => {
       queueMicrotask(() => {

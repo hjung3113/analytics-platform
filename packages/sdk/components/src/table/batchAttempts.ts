@@ -1,59 +1,60 @@
-import type { BatchActionResult, BatchActionRetry } from './BatchActionBar';
+import type { BatchRowOutcome } from './BatchActionBar';
 
-type AttemptRequest = {
+type AttemptRow = {
   rowId: string;
   label: string;
   reason: string | undefined;
 };
 
-type FailedAttempt = AttemptRequest & { message: string } & (
-  | { state: 'sent-unknown'; retry: BatchActionRetry }
-  | { state: 'settled-failed'; retry?: BatchActionRetry }
+type FailedAttempt<Request> = AttemptRow & { message: string } & (
+  | { state: 'sent-unknown'; request: Request }
+  | { state: 'settled-failed' }
 );
 
-export type WaitingAttempt = AttemptRequest & {
+type UnpreparedAttempt<Request> = AttemptRow & {
   state: 'waiting';
-  // The consumer's replay retains the wire key and approved request.
-  retry?: BatchActionRetry;
   // An earlier failure still counts until this request settles.
-  previous?: FailedAttempt;
+  previous?: FailedAttempt<Request>;
 };
 
-type SettledAttempt = FailedAttempt | (AttemptRequest & { state: 'settled-ok' | 'dropped-before-send' });
-export type BatchAttempt = WaitingAttempt | SettledAttempt;
-export type AttemptRecords = ReadonlyMap<string, BatchAttempt>;
-type Selection = ReadonlyMap<string, string | undefined>;
+export type PreparedAttempt<Request> = UnpreparedAttempt<Request> & { request: Request };
+type WaitingAttempt<Request> = UnpreparedAttempt<Request> | PreparedAttempt<Request>;
+type SettledAttempt<Request> = FailedAttempt<Request> | (AttemptRow & { state: 'settled-ok' | 'dropped-before-send' });
+export type BatchAttempt<Request> = WaitingAttempt<Request> | SettledAttempt<Request>;
+export type AttemptRecords<Request> = ReadonlyMap<string, BatchAttempt<Request>>;
+export type Selection = ReadonlyMap<string, string | undefined>;
 export type RunMode = 'new' | 'retry';
 
-export function settledAttempts(records: AttemptRecords): SettledAttempt[] {
+export function settledAttempts<Request>(records: AttemptRecords<Request>): SettledAttempt<Request>[] {
   return Array.from(records.values()).flatMap(attempt => {
     if (attempt.state !== 'waiting') return [attempt];
     return attempt.previous ? [attempt.previous] : [];
   });
 }
 
-export function isConfirmation(attempt: BatchAttempt | undefined): boolean {
-  return attempt?.state === 'sent-unknown' || (attempt?.state === 'waiting' && attempt.retry?.kind === 'confirm');
+export function hasSentRequest<Request>(attempt: BatchAttempt<Request> | undefined): boolean {
+  return attempt?.state === 'sent-unknown' || (attempt?.state === 'waiting' && 'request' in attempt);
 }
 
-function canRetry(attempt: SettledAttempt, selection: Selection): attempt is FailedAttempt {
+function canRetry<Request>(attempt: SettledAttempt<Request>, selection: Selection): attempt is FailedAttempt<Request> {
   if (!selection.has(attempt.rowId)) return false;
   return attempt.state === 'sent-unknown' || (attempt.state === 'settled-failed' && selection.get(attempt.rowId) !== undefined);
 }
 
-export function hasRetryableRows(records: AttemptRecords, selection: Selection): boolean {
+export function hasRetryableRows<Request>(records: AttemptRecords<Request>, selection: Selection): boolean {
   return settledAttempts(records).some(attempt => canRetry(attempt, selection));
 }
 
-function queue(attempt: FailedAttempt): WaitingAttempt {
-  const { rowId, label, reason, retry } = attempt;
-  return { rowId, label, reason, state: 'waiting', retry, previous: attempt };
+function queue<Request>(attempt: FailedAttempt<Request>): WaitingAttempt<Request> {
+  const { rowId, label, reason } = attempt;
+  const pending = { rowId, label, reason, state: 'waiting', previous: attempt } as const;
+  return attempt.state === 'sent-unknown' ? { ...pending, request: attempt.request } : pending;
 }
 
-export function planRun(
-  selection: Selection, records: AttemptRecords, reason: string | undefined, mode: RunMode,
-): Map<string, BatchAttempt> {
-  const plan = new Map<string, BatchAttempt>();
+export function planRun<Request>(
+  selection: Selection, records: AttemptRecords<Request>, reason: string | undefined, mode: RunMode,
+): Map<string, BatchAttempt<Request>> {
+  const plan = new Map<string, BatchAttempt<Request>>();
   const settled = settledAttempts(records);
   if (mode === 'retry') {
     for (const attempt of settled) {
@@ -80,29 +81,36 @@ export function planRun(
   return plan;
 }
 
-export type RowOutcome = BatchActionResult | { ok: false; unavailable: true };
+type Refusal = Extract<BatchRowOutcome, { kind: 'gone' | 'refused' }>;
 
-export function applyOutcome(attempt: WaitingAttempt, outcome: RowOutcome):
-  { attempt: SettledAttempt } | { attempt: WaitingAttempt; seconds: number } {
-  const { rowId, label, reason } = attempt;
-  const request = { rowId, label, reason };
-  if (outcome.ok) return { attempt: { ...request, state: 'settled-ok' } };
-  if (outcome.unavailable) return { attempt: { ...request, state: 'dropped-before-send' } };
-  if (outcome.retryAfterSeconds !== undefined && Number.isFinite(outcome.retryAfterSeconds)) {
-    return {
-      attempt: { ...attempt, retry: outcome.retry ?? attempt.retry },
-      seconds: Math.max(1, Math.ceil(outcome.retryAfterSeconds)),
-    };
-  }
-  const { reason: message, retry } = outcome;
-  if (retry?.kind === 'confirm') return { attempt: { ...request, state: 'sent-unknown', message, retry } };
-  return { attempt: { ...request, state: 'settled-failed', message, retry } };
+export function settleRefusal<Request>({ rowId, label, reason }: WaitingAttempt<Request>, outcome: Refusal): SettledAttempt<Request> {
+  if (outcome.kind === 'gone') return { rowId, label, reason, state: 'dropped-before-send' };
+  return { rowId, label, reason, state: 'settled-failed', message: outcome.message };
 }
 
-export function waitingRows(records: AttemptRecords, selection: Selection): { rowId: string; label: string }[] {
+export function applyOutcome<Request>(attempt: PreparedAttempt<Request>, outcome: BatchRowOutcome):
+  { attempt: SettledAttempt<Request> } | { attempt: PreparedAttempt<Request>; seconds: number } {
+  const { rowId, label, reason, request } = attempt;
+  if (outcome.kind === 'retry-after' && Number.isFinite(outcome.seconds)) {
+    return { attempt, seconds: Math.max(1, Math.ceil(outcome.seconds)) };
+  }
+  switch (outcome.kind) {
+    case 'done':
+      return { attempt: { rowId, label, reason, state: 'settled-ok' } };
+    case 'gone':
+    case 'refused':
+      return { attempt: settleRefusal(attempt, outcome) };
+    // An invalid delay cannot schedule a timer. Keep the request for confirmation.
+    case 'retry-after':
+    case 'unknown':
+      return { attempt: { rowId, label, reason, state: 'sent-unknown', message: outcome.message, request } };
+  }
+}
+
+export function waitingRows<Request>(records: AttemptRecords<Request>, selection: Selection): { rowId: string; label: string }[] {
   return Array.from(records.values()).flatMap(attempt => {
     if (attempt.state !== 'waiting' || !selection.has(attempt.rowId)) return [];
-    const label = isConfirmation(attempt) ? attempt.label : selection.get(attempt.rowId);
+    const label = hasSentRequest(attempt) ? attempt.label : selection.get(attempt.rowId);
     return label === undefined ? [] : [{ rowId: attempt.rowId, label }];
   });
 }

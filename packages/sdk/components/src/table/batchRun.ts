@@ -1,0 +1,98 @@
+import type { BatchAction, BatchRowOutcome } from './BatchActionBar';
+import { applyOutcome, settleRefusal, type AttemptRecords, type BatchAttempt, type Selection } from './batchAttempts';
+
+type LiveBatch<Row, Request> = {
+  byId: ReadonlyMap<string, Row>;
+  selection: Selection;
+  actions: readonly BatchAction<Row, Request>[];
+};
+
+type BatchRunOptions<Row, Request> = {
+  actionId: string;
+  records: Map<string, BatchAttempt<Request>>;
+  signal: AbortSignal;
+  getLive(): LiveBatch<Row, Request>;
+  onWait(seconds: number, records: AttemptRecords<Request>): void;
+  onResume(): void;
+  onRowsSucceeded(ids: readonly string[]): void;
+  unexpected: string;
+};
+
+const MAX_TIMER_SECONDS = 2_147_483;
+
+function waitForRetry(seconds: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, seconds * 1000);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
+export async function runBatch<Row, Request>({
+  actionId, records, signal, getLive, onWait, onResume, onRowsSucceeded, unexpected,
+}: BatchRunOptions<Row, Request>): Promise<AttemptRecords<Request> | undefined> {
+  for (const [id, planned] of records) {
+    if (signal.aborted) return;
+    if (planned.state !== 'waiting') continue;
+    let attempt = planned;
+    for (;;) {
+      const { selection, byId, actions } = getLive();
+      const action = actions.find(item => item.id === actionId);
+      if (!action || !selection.has(id)) break;
+      let resend = true;
+      if (!('request' in attempt)) {
+        resend = false;
+        const row = byId.get(id);
+        attempt = { ...attempt, label: selection.get(id) ?? attempt.label };
+        try {
+          const refusal = row === undefined ? 'gone' : action.canSend(row);
+          if (row === undefined || refusal === 'gone') {
+            records.set(id, settleRefusal(attempt, { kind: 'gone' }));
+            break;
+          }
+          if (refusal !== null) {
+            records.set(id, settleRefusal(attempt, { kind: 'refused', message: refusal }));
+            break;
+          }
+          attempt = { ...attempt, request: action.prepare(row, attempt.reason) };
+        } catch {
+          records.set(id, settleRefusal(attempt, { kind: 'refused', message: unexpected }));
+          break;
+        }
+      }
+
+      let result: BatchRowOutcome;
+      try {
+        result = await action.send(attempt.request, { signal, resend });
+      } catch {
+        // A rejected send can follow a committed write. Keep the request for confirmation.
+        result = { kind: 'unknown', message: unexpected };
+      }
+      if (signal.aborted) return;
+      const outcome = applyOutcome(attempt, result);
+      records.set(id, outcome.attempt);
+      if (!('seconds' in outcome)) {
+        if (outcome.attempt.state === 'settled-ok') onRowsSucceeded([id]);
+        break;
+      }
+
+      attempt = outcome.attempt;
+      onWait(outcome.seconds, records);
+      const retryAt = Date.now() + outcome.seconds * 1000;
+      while (!signal.aborted && Date.now() < retryAt) {
+        await waitForRetry(Math.min(MAX_TIMER_SECONDS, (retryAt - Date.now()) / 1000), signal);
+      }
+      if (signal.aborted) return;
+      onResume();
+    }
+    // Selection or action changes can stop a queued row before its next send.
+    if (records.get(id)?.state !== 'waiting') continue;
+    if (attempt.previous) records.set(id, attempt.previous);
+    else records.delete(id);
+  }
+  return records;
+}
