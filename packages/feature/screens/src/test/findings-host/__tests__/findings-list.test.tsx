@@ -464,6 +464,8 @@ describe('FindingsListPage', () => {
       const badge = within(row).getByTestId(`finding-status-badge-${status}`);
 
       expect(badge.textContent).toBe(FINDING_STATUS_LABELS[status]);
+      // rq17 Q66: the same lifecycle badge (tone dot) as the other workflow statuses.
+      expect(badge.querySelector(':scope > [data-token] > [aria-hidden="true"]')).not.toBeNull();
     },
   );
 

@@ -163,6 +163,14 @@ describe('Task Request source card default summary (#1168 C-2)', () => {
     expect(screen.queryByText('출처 Finding 요약')).toBeNull();
   });
 
+  it('finding: shows the source Finding status as the workflow lifecycle badge (rq17 Q66)', () => {
+    const finding = makeFinding({ title: '출처 Finding 제목', summary: '출처 Finding 요약' });
+    render(<TaskRequestSourceSection item={makeItem('finding', null)} sourceFinding={finding} />);
+
+    const badge = screen.getByTestId(`finding-status-badge-${finding.status}`);
+    expect(badge.querySelector(':scope > [data-token] > [aria-hidden="true"]')).not.toBeNull();
+  });
+
   it('finding: shows the seeded finding summary when it differs from the title', () => {
     const finding = makeFinding({ title: '출처 Finding 제목', summary: '출처 Finding 요약' });
     const item = { ...makeItem('finding', null), evidence_summary: finding.summary };

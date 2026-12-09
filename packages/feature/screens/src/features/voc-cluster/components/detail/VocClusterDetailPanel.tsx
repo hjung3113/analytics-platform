@@ -3,6 +3,7 @@ import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 // Properties sections, CTA footer, and cross-system flow mounts.
 
 import { ManagedSystemPill, OutlineBadge, SeverityBadge, UnassignedBadge } from '../../../../ui/index';
+import { FindingStatusBadge } from '../../../../ui/badges/FindingStatusBadge';
 import {
   Button,
   DetailPanelHeader,
@@ -30,7 +31,6 @@ import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import {
   FINDING_CONFIDENCE_LABELS,
   FINDING_SEVERITY_LABELS,
-  FINDING_STATUS_LABELS,
 } from '../../../../lib/copy/enum-labels';
 import { VOC_CLUSTER_GROUPING_REASON_LABEL } from '../../../../lib/copy/voc-cluster';
 import { useManagedSystem } from '../../../../lib/cross-system/useManagedSystem';
@@ -293,9 +293,7 @@ export function useClusterDetailParts({
                       data-testid={`cluster-linked-finding-${finding.id}`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <OutlineBadge data-testid={`finding-status-badge-${finding.status}`}>
-                          {FINDING_STATUS_LABELS[finding.status]}
-                        </OutlineBadge>
+                        <FindingStatusBadge status={finding.status} />
                       </div>
                       <div className="min-w-0">
                         <span className="text-xs text-text-muted">{finding.display_id}</span>
