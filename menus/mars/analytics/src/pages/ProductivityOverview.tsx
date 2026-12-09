@@ -229,9 +229,12 @@ export default function ProductivityOverview(_: PageProps) {
     })) } : {}),
   };
   const trustQuery = drill.depth === 0 ? kpiQ : drill.depth >= 2 && equipmentQ.response?.outcome === 'ok' ? equipmentQ : stgroupQ;
+  // Abbreviation meanings sit in the notes of the panels where the terms are read (#3764 UX-06).
+  const abbreviationNotes = <><p>{m('productivityOverviewAbbrNonProcessDwell')}</p><p>{m('productivityOverviewAbbrPercentiles')}</p></>;
   const kpiTitleNote = <InfoTip label={m('guidanceLabel')}>
-    {m('productivityOverviewSelectACardToShowItsTrend')}
-    {' '}{CYCLE_VERSION_NOTE[lang]}
+    {abbreviationNotes}
+    <p className="mt-2">{m('productivityOverviewSelectACardToShowItsTrend')}
+    {' '}{CYCLE_VERSION_NOTE[lang]}</p>
   </InfoTip>;
   const unknownTrendTotal = shownKpi === 'throughput' && trendQ.response?.outcome === 'empty' && trendQ.response.data !== null
     && trendQ.response.data.equipmentCount > 0 && trendQ.response.data.current.length > 0
@@ -389,7 +392,8 @@ export default function ProductivityOverview(_: PageProps) {
 
       {/* Attention List: ranking only, no threshold verdicts (wireframe 11 §1) */}
       <QueryView query={attentionQ} panel={{ kind: 'table', height: 0, title: m('productivityOverviewAttention'),
-        subtitle: m('productivityOverviewTopEquipmentByNonProcessDwellAnd'), selection }}>
+        subtitle: m('productivityOverviewTopEquipmentByNonProcessDwellAnd'), selection,
+        titleNote: <InfoTip label={m('guidanceLabel')}>{abbreviationNotes}</InfoTip> }}>
         {(rows: AttentionRow[], _response, { stale }) => {
           const rankings = [
             { kind: 'dwell', label: m('productivityOverviewTopDwell') },

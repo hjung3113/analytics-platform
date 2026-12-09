@@ -273,6 +273,9 @@ _Avoid_: 모듈 타입(단독 한글).
 Module이 수행하는 동작 한 종류(예: Chuck·Dechuck·Pump·Vent·Transfer)로, 동작시간분석 드릴의 두 번째 단계다. Module 타입 → Motion → Module 순으로 좁히고, 어떤 Module이 기록하지 않는 Motion은 그 Module에서 값이 없다.
 _Avoid_: 동작(단독) — CLAS의 `설비 동작시간` 메뉴와 섞인다.
 
+**LL · TM · CH** (Module 이름 약어):
+설비 안 Module 이름의 약어. LL은 Load Lock(대기압 ↔ 진공 전환실), TM은 Transfer Module(이송 로봇실), CH는 Chamber(공정실)이고 뒤 숫자는 같은 종류 Module의 순번이다(LL1·LL2, CH1–CH3). CLAS 모듈별 동작 흐름의 행 이름이다(#3764 소유자 확인).
+
 **HTM**:
 Motion 동작 1회 소요시간의 상·하한 기준. 기준은 Motion에만 두며 키는 Maker + Model + PPID + Recipe + Module + Motion이다. 판정은 서버가 정상/상한 초과/하한 미달/판정 불가로 제공한다(판정 `HtmStatus`: normal·over·under·unjudgeable). 화면 문구는 `HTM` 그대로 쓴다.
 
@@ -322,6 +325,12 @@ _Avoid_: Job — Lot과 Job은 다른 개념이다(아래 Job 참고). Carrier�
 
 **Job**:
 한 Lot이 **특정 시점에** 수행하는 작업(실행 인스턴스). 한 Lot이 하나의 Operation을 수행할 때도 여러 Job으로 나뉠 수 있다 — Lot:Job은 1:1이 아니다. XFR/FNC/PRC 동작의 시간 기반 생산성 분석은 이 Job 단위로 이뤄진다.
+
+**비Process 체류**:
+Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(이송·대기). 생산성 개요는 체류 시간 합을 완료 Job 수로 나눈 Job 1건당 시간으로 보인다(#3764 소유자 확인).
+
+**P50 · P95**:
+완료 Job 사이클타임의 50번째·95번째 백분위수. 절반이 P50 안에, 95%가 P95 안에 끝난다(#3764 소유자 확인).
 
 **Occurrence** (`equipmentId`, `entityType`, `anchor`):
 파서가 완료한 실행 한 건을 가리키는 식별 키이며 세 값의 조합이다. Lot ID로 대체하지 않는다. anchor는 파서의 RecordSequence를 담은 불투명 숫자 문자열로 시각이 아니며 한 설비 안에서만 같음을 비교한다. 시작 시각은 키와 별도 표시 필드다([ADR-0094](docs/adr/0094-occurrence-anchor-is-record-sequence.md)). 분석 Context와 별개인 목적지 객체 ID로 전달한다([06 §6.1](docs/contract/kernel.md#61-식별자와-url-소유-상태-decided)).
