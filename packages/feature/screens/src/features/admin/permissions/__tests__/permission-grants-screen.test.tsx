@@ -115,7 +115,7 @@ vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
 
 import { ADMIN_PERMISSIONS_COPY } from '../../../../lib/copy/admin-permissions';
 import { PermissionGrantsScreen } from '../permission-grants-screen';
-import { permissionGrantsSearchSchema } from '../permission-grants-search';
+import { isPermissionGrantsSearchValueValid, permissionGrantsSearchSchema } from '../permission-grants-search';
 import { permissionDeniesListKey, permissionGrantsListKey } from '../useRevokePermission';
 import { WORKSPACE_ADMIN_CHECK_KEY } from '../../../../test/workspace-admin';
 
@@ -2758,4 +2758,55 @@ describe('/admin/permissions/grants screen — host head action (#1291 B2)', () 
       within(screen.getByTestId('host-head')).getByRole('button', { name: '권한 부여' }),
     );
   });
+});
+
+// A blocked place's «운영 콘솔에서 직접 부여» link (#3764 owner decision): the page keys name the target, the reader is the recipient.
+describe('/admin/permissions/grants prefilled direct grant from a blocked place', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: PINNED_NOW });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const grantKeys = (router: ReturnType<typeof renderScreen>['router']) => Object.keys(router.state.location.search).filter((key) => key.startsWith('grant'));
+  const posted = (api: ReturnType<typeof installApi>) =>
+    api.requests.some((request) => request.method === 'POST' && request.path.startsWith('/permissions/grants'));
+
+  test('opens the form for the reader with the target selected, submits nothing, and drops the keys from the address', async () => {
+    const api = installApi({ grantOptionsByActor: { [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { candidates: [DEFAULT_GRANT_CANDIDATE] }) } });
+    const { router } = renderScreen(`/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`);
+
+    const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    await waitFor(() => expect(within(dialog).getByTestId('direct-grant-recipient')).toHaveTextContent('Admin One'));
+    expect(await within(dialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+
+  test.each([
+    ['a target the reader cannot be granted', `grantCapability=voc.triage&grantSystem=${MANAGED_SYSTEM_ID}`, 'allowed', /본인에게 직접 부여할 수 없어 부여 창을 열지 않았습니다/],
+    ['a workspace that forbids self approval', `grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`, 'forbidden', /자기 승인을 허용하지 않아/],
+    ['a room without its site', 'grantCapability=scope.read&grantRoom=RB4', 'allowed', /링크의 부여 대상을 읽을 수 없어/],
+  ] as const)('says why and opens no form for %s', async (_name, query, selfPolicy, notice) => {
+    const api = installApi({ grantOptionsByActor: { [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy, candidates: [DEFAULT_GRANT_CANDIDATE] }) } });
+    const { router } = renderScreen(`/admin/permissions/grants?${query}`);
+
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+});
+
+test.each([
+  ['grantCapability', 'finding.manage', true],
+  ['grantCapability', 'not.a.capability', false],
+  ['grantSystem', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', true],
+  ['grantSystem', 'payments', false],
+  ['grantSite', 'SITE-B', true],
+  ['grantSite', 'SITE\u0007B', false],
+  ['grantRoom', '', false],
+] as const)('the grants page accepts %s=%s only when valid (#3764, a refused value is rejected by the platform)', (key, value, valid) => {
+  expect(isPermissionGrantsSearchValueValid(key, value)).toBe(valid);
 });

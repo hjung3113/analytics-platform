@@ -415,6 +415,25 @@ describe('Kernel blocked screens: next actions (#1940)', () => {
     expect(main.getAllByRole('link').map(link => link.textContent)).toEqual(['권한 요청', '홈으로']);
   });
 
+  it('an admin who may grant the menu permission to themself also gets «운영 콘솔에서 직접 부여» beside the request (#3764)', () => {
+    const grantHref = '/operations/permission-grants?v=1&grantCapability=voc.read';
+    const Pending: AccessRequestSlot['Pending'] = ({ children }) => <>{children({
+      pending: false, statusHref: null, requestHref: '/permission-requests?new=1', grantHref,
+    })}</>;
+    mountWith('/mars/equipment?v=1', { accessRequest: { ...slot, Pending } });
+    const main = within(screen.getByRole('main'));
+    expect(main.getByRole('link', { name: '운영 콘솔에서 직접 부여' })).toHaveAttribute('href', grantHref);
+    expect(main.getAllByRole('link').map(link => link.textContent)).toEqual(['권한 요청', '운영 콘솔에서 직접 부여', '홈으로']);
+  });
+
+  it('without grantHref the menu card offers no console link (#3764)', () => {
+    const Pending: AccessRequestSlot['Pending'] = ({ children }) => <>{children({
+      pending: true, statusHref: '/permission-requests?id=1', requestHref: '/permission-requests?new=1',
+    })}</>;
+    mountWith('/mars/equipment?v=1', { accessRequest: { ...slot, Pending } });
+    expect(within(screen.getByRole('main')).queryByRole('link', { name: '운영 콘솔에서 직접 부여' })).toBeNull();
+  });
+
   it.each(['/permission-requests?id=1', null])('shows the pending body and permitted links with status URL %s', statusHref => {
     const Pending: AccessRequestSlot['Pending'] = ({ children }) => <>{children({
       pending: true, statusHref, requestHref: '/permission-requests?new=1',

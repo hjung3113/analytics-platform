@@ -163,6 +163,9 @@ function SiteRows({ state, site, onRequest, onStatus }: { state: AccessRequestSt
       onSelect={() => { if (requestHref === undefined) onRequest(); else onStatus(requestHref); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
       {t('accessRequestSiteRooms', { site: site.label, count: site.missing })}
     </DropdownMenuItem>
+    {shown.grantHref !== undefined && <DropdownMenuItem data-access-request="grant" onSelect={() => { if (shown.grantHref !== undefined) onStatus(shown.grantHref); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+      {t('accessRequestSiteDirectGrant', { site: site.label })}
+    </DropdownMenuItem>}
     {shown.read === 'error' && canRetry && <DropdownMenuItem aria-disabled={retrying || undefined} aria-busy={retrying || undefined}
       onSelect={event => { event.preventDefault(); if (retrying) return; retryFocus.current = true; run(); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
       {retrying ? <Loader2 className="mr-2 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <RotateCw className="mr-2 size-3.5" aria-hidden />}{t('accessRequestRecheck')}
