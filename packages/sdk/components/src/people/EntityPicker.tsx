@@ -32,11 +32,12 @@ interface PickerProps<T extends EntityOption> {
   disabled?: boolean;
 }
 
-export type EntityPickerProps = PickerProps<EntityOption>;
+/** `placeholder`: the empty-state text of the box; the menu names what is picked («SW 버전 선택»). Default «항목 선택». */
+export type EntityPickerProps = PickerProps<EntityOption> & { placeholder?: string };
 
 export function EntityPicker(props: EntityPickerProps) {
   const message = useMessages(COMPONENTS_MESSAGES);
-  return <NamedEntityPicker {...props} placeholder={message('entityPickerPlaceholder')} />;
+  return <NamedEntityPicker {...props} placeholder={props.placeholder ?? message('entityPickerPlaceholder')} />;
 }
 
 const NO_OPTIONS: readonly never[] = [];

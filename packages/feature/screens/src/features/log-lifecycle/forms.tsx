@@ -105,7 +105,7 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, p
     {control => <Input {...control} inputSize="toolbar" disabled />}
   </FormField>;
   const createSoftwareField = ProjectSoftwarePicker && model ? <ProjectSoftwarePicker
-    modelId={model.id} id="lifecycle-softwareId" label={tx(formText.softwareVersion)} value={software}
+    modelId={model.id} id="lifecycle-softwareId" label={tx(formText.softwareVersion)} placeholder={tx(formText.softwareVersionPlaceholder)} value={software}
     disabled={locked} error={errors.softwareId} onChange={next => { setSoftware(next); clearError('softwareId'); }} /> : null;
   const createTargetDateField = <FormField id="lifecycle-targetDate" label={tx(formText.targetDate)} error={errors.targetDate}>
     {control => <div className="grid gap-1.5">

@@ -108,6 +108,7 @@ export const formText = {
   ownerSearchUnavailable: { ko: '담당자를 검색할 수 없습니다.', en: 'Owner search is unavailable.' },
   ownerActorId: { ko: '담당 Actor ID', en: 'Owner Actor ID' }, softwareId: { ko: 'SW ID', en: 'SW ID' }, targetDate: { ko: '목표일', en: 'Target date' },
   softwareVersion: { ko: 'SW 버전', en: 'SW version' },
+  softwareVersionPlaceholder: { ko: 'SW 버전 선택', en: 'Select an SW version' },
   targetDateOffset: (days: number): HostText => ({ ko: `+${days}일`, en: `+${days} ${countedNoun(days, 'day')}` }),
   targetDateInvalid: { ko: '목표일을 YYYY-MM-DD 형식으로 입력해 주세요.', en: 'Enter the target date as YYYY-MM-DD.' },
   openCalendar: { ko: '달력 열기', en: 'Open calendar' }, clearDate: { ko: '날짜 지우기', en: 'Clear date' },

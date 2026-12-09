@@ -186,6 +186,8 @@ export type ProjectSoftwarePickerProps = {
   modelId: string;
   id: string;
   label: string;
+  /** Empty-state text of the box, e.g. «SW 버전 선택». */
+  placeholder?: string;
   value: SoftwareChoice | null;
   onChange(value: SoftwareChoice | null): void;
   disabled: boolean;

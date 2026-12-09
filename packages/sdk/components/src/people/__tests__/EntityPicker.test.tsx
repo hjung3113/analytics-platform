@@ -21,6 +21,11 @@ const searchField = () => screen.getByRole('textbox', { name: 'SW 버전' });
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+it.each([[undefined, '항목 선택'], ['SW 버전 선택', 'SW 버전 선택']])('shows the empty-state text of the box (placeholder=%s)', (placeholder, shown) => {
+  mount({ placeholder });
+  expect(field()).toHaveTextContent(shown);
+});
+
 it('searches by name and uses the same single line after keyboard selection', async () => {
   const user = userEvent.setup();
   const search = vi.fn<EntityPickerProps['search']>().mockResolvedValue([release]);

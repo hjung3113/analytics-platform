@@ -72,6 +72,11 @@ async function openForm({ fieldErrors = [] }: { fieldErrors?: { path: string[]; 
   }
 }
 
+it('names what the SW box picks in its empty state', async () => {
+  const { form } = await openForm();
+  expect(form.getByRole('combobox', { name: label })).toHaveTextContent('SW 버전 선택');
+});
+
 it.each([false, true])('submits the SW id only when a choice is kept (clear=%s)', async clear => {
   const { actions, form, softwareQueries } = await openForm();
   const sw = form.getByRole('combobox', { name: label });
