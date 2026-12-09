@@ -1,4 +1,5 @@
 import {
+  adminModuleBypassFor,
   isCapability,
   isDeclaredCapabilityId,
   isTokenOnlyCapability,
@@ -498,6 +499,11 @@ function DirectGrantFields({
     return candidate ? [candidate] : [];
   });
   const selectedCandidate = selectedCandidates[0];
+  // The Admin role satisfies a capability only where a module bypass says so (`CAPABILITY_META.adminModuleBypass`);
+  // elsewhere the grant changes what the Admin holds, so the note covers the chosen targets only when all are bypassed.
+  const adminAlreadyHolds = options.recipient.role_level === 'admin'
+    && selectedCandidates.length > 0
+    && selectedCandidates.every(candidate => isCapability(candidate.capability) && adminModuleBypassFor(candidate.capability) !== 'none');
   const originGroup = (groups.data ?? []).find(group => group.id === presetOrigin && selectedCandidates.length > 0 && selectedCandidates.every(candidate => presetScopeCandidates(systemCandidates, group.capabilities, presetSystem).includes(candidate)));
   const batch = scopeGrant === null && (selectedCandidates.length > 1 || originGroup !== undefined);
   const overLimit = selectedCandidateKeys.length > PERMISSION_BATCH_MAX_ITEMS;
@@ -654,7 +660,7 @@ function DirectGrantFields({
               ? `${options.recipient.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}`
               : `${options.recipient.display_name} · ${roleLevelLabel(options.recipient.role_level)}`}
         </p>
-        {options.recipient.role_level === 'admin' ? (
+        {adminAlreadyHolds ? (
           <p className="text-sm text-text-secondary" data-testid="direct-grant-admin-note">
             {DIRECT_GRANT_COPY.adminRoleNote}
           </p>

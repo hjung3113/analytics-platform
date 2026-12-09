@@ -1350,6 +1350,9 @@ describe('/admin/permissions/grants screen', () => {
     await waitFor(() =>
       expect(screen.getByTestId('direct-grant-recipient')).toHaveTextContent('Admin Two'),
     );
+    // No target is chosen yet, so there is nothing an Admin could already hold.
+    expect(screen.queryByTestId('direct-grant-admin-note')).toBeNull();
+    await chooseSelectOption('부여 권한 및 범위', /Finding 관리.*Payments/);
     expect(within(dialog).getByTestId('direct-grant-admin-note')).toHaveTextContent(
       'Admin은 이미 모든 권한을 가지고 있어서 이 부여로 바뀌는 권한은 없습니다.',
     );
@@ -1364,9 +1367,11 @@ describe('/admin/permissions/grants screen', () => {
     await waitFor(() =>
       expect(screen.getByTestId('direct-grant-recipient')).toHaveTextContent('Admin Two'),
     );
-    expect(within(dialog).getByTestId('direct-grant-admin-note')).toBeInTheDocument();
+    // A new recipient starts with no target, so the note waits for one again.
+    expect(screen.queryByTestId('direct-grant-admin-note')).toBeNull();
 
     await chooseSelectOption('부여 권한 및 범위', /Finding 관리.*Payments/);
+    expect(within(dialog).getByTestId('direct-grant-admin-note')).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('사유 · 필수'), {
       target: { value: '관리자가 확인한 권한을 부여합니다.' },
     });
@@ -1390,6 +1395,36 @@ describe('/admin/permissions/grants screen', () => {
       managed_system_id: MANAGED_SYSTEM_ID,
       reason: '관리자가 확인한 권한을 부여합니다.',
     });
+  });
+
+  test('does not say an Admin already holds a permission the Admin role does not cover', async () => {
+    // workspace.admin and the log-verification decision are `adminModuleBypass: 'none'`: Admin gets nothing for
+    // free there, so «이미 모든 권한» would read as "do not grant this to an Admin".
+    installApi({
+      grantOptionsByActor: {
+        [ADMIN_RECIPIENT_ID]: grantOptionsFor(ADMIN_RECIPIENT_ID, { roleLevel: 'admin' }),
+      },
+    });
+    workspaceActorsMock.actors = [
+      { id: ADMIN_RECIPIENT_ID, display_name: 'Admin Two', email: 'admin-two@example.com', actor_type: 'internal_member' },
+    ];
+    renderScreen();
+
+    const dialog = await openDirectGrantDialog();
+    await chooseSelectOption('대상자', /^Admin Two/);
+    await waitFor(() =>
+      expect(screen.getByTestId('direct-grant-recipient')).toHaveTextContent('Admin Two'),
+    );
+    await chooseSelectOption('부여 권한 및 범위', /Finding 관리.*Payments/);
+    expect(within(dialog).getByTestId('direct-grant-admin-note')).toBeTruthy();
+
+    // Adding a capability the Admin role does not cover withdraws the claim for the whole selection.
+    fireEvent.click(await screen.findByRole('checkbox', { name: /관리자 권한.*전체/ }));
+    expect(screen.queryByTestId('direct-grant-admin-note')).toBeNull();
+
+    // Only the uncovered capability stays selected.
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Finding 관리.*Payments/ }));
+    expect(screen.queryByTestId('direct-grant-admin-note')).toBeNull();
   });
 
   test('blocks malformed expiration drafts from empty and previously valid dates', async () => {
