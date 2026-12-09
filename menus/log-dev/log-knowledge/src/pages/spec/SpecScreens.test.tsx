@@ -121,7 +121,7 @@ describe('production model spec screen', () => {
     mount('&module=ARM');
     fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
     const drawer = await screen.findByRole('dialog', { name: 'Move' });
-    expect(within(drawer).getByText(/Move → af038e23…/)).toBeTruthy();
+    expect(within(drawer).getByText(/Move → af038e23…/).getAttribute('title')).toBe(`e1 → ${targetEventId}`);
     expect(drawer.textContent).not.toContain(targetEventId);
   });
   it('opens the change tab, filters revalidation and preserves URL state', async () => {

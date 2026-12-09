@@ -1,11 +1,11 @@
-import { parseFilterParams, type ColumnFilter, type ColumnFilterSpec } from '@ap/contracts';
+import { shortUuidsIn, parseFilterParams, type ColumnFilter, type ColumnFilterSpec } from '@ap/contracts';
 import { useMemo, useState } from 'react';
 import { formatText, useI18n, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField, type FilterValueCheck } from '@ap/components';
 import { Button, Input, useImeEnterGuard } from '@ap/ui';
 import { RULE_SORT_IDS, SUPPORTS, ruleFilterSpecs, rulesEndpoint, ruleSetsEndpoint, type RuleRow } from '../endpoints';
 import { rulesMessages } from '../messages';
-import { Original, ScopeText, SupportBadge } from './presentation';
+import { IdLabel, ScopeText, SupportBadge } from './presentation';
 import { SnapshotTable } from './SnapshotTable';
 import { usePageWriter } from './usePageWriter';
 
@@ -61,14 +61,14 @@ export function RulesTable({ onOpen, activeRule }: { onOpen: () => void; activeR
   const filters = useMemo(() => ({ key: 'filter', specs, labels: fieldLabels, validate }), [specs, fieldLabels]);
   const url = useTableUrlState(RULE_SORT_IDS, { filters });
   const columns = useMemo<PlatformColumn<RuleRow>[]>(() => [
-    { id: 'ruleSetKey', header: 'RuleSet', size: 130, filter: specs.ruleSetKey, filterPinned: 1, cell: r => <Button type="button" variant="link" size="sm" aria-label={formatText(m.ruleSetHistoryOf(r.ruleSetKey), lang)} onClick={() => { onOpen(); setPage({ ruleSetKey: r.ruleSetKey, ruleKey: null }); }}>{r.ruleSetKey}</Button> },
-    { id: 'ruleKey', header: 'Rule', size: 110, cell: r => <Button type="button" variant="link" size="sm" aria-label={formatText(m.viewDetailOf(r.ruleKey), lang)} onClick={() => { onOpen(); setPage({ ruleSetKey: r.ruleSetKey, ruleKey: r.ruleKey }); }}>{r.ruleKey}</Button> },
+    { id: 'ruleSetKey', header: 'RuleSet', size: 130, filter: specs.ruleSetKey, filterPinned: 1, cell: r => <Button type="button" variant="link" size="sm" title={r.ruleSetKey} aria-label={formatText(m.ruleSetHistoryOf(shortUuidsIn(r.ruleSetKey)), lang)} onClick={() => { onOpen(); setPage({ ruleSetKey: r.ruleSetKey, ruleKey: null }); }}>{shortUuidsIn(r.ruleSetKey)}</Button> },
+    { id: 'ruleKey', header: 'Rule', size: 110, cell: r => <Button type="button" variant="link" size="sm" title={r.ruleKey} aria-label={formatText(m.viewDetailOf(shortUuidsIn(r.ruleKey)), lang)} onClick={() => { onOpen(); setPage({ ruleSetKey: r.ruleSetKey, ruleKey: r.ruleKey }); }}>{shortUuidsIn(r.ruleKey)}</Button> },
     { id: 'title', header: m.colShortName[lang], size: 180, cell: r => <span className="block truncate break-keep">{r.title}</span> },
     { id: 'support', header: m.colSupport[lang], size: COL_SIZE.support[lang], filter: specs.support, filterPinned: 2, cell: r => <SupportBadge value={r.support} /> },
     { id: 'scopeSummary', header: m.colScopeSummary[lang], size: COL_SIZE.scopeSummary[lang], sortable: false, cell: r => <ScopeText scope={r.scope} summary lang={lang} /> },
     { id: 'targetCount', header: m.colDeclaredTargets[lang], size: 250, filter: specs.targetCount, filterPinned: 4, filterLabel: m.field.targetText[lang], cell: r => r.firstTarget ? <span className="t-mono block truncate">{r.firstTarget.format} · {r.firstTarget.target}{r.targetCount > 1 ? m.moreTargets(r.targetCount - 1)[lang] : ''}</span> : m.noneDeclared[lang] },
     { id: 'requirementIdCount', header: m.colRequirementIdCount[lang], size: COL_SIZE.requirementIdCount[lang], align: 'right' },
-    { id: 'revision', header: 'Revision', size: 110, cell: r => <Original>{r.revision}</Original> },
+    { id: 'revision', header: 'Revision', size: 110, cell: r => <IdLabel value={r.revision} /> },
   ], [specs, setPage, onOpen, lang]);
   const fields = useMemo<TableFilterField[]>(() => (['scope', 'requirementIds'] as const).map((id, i) => ({ id, label: FIELD_LABELS[id], spec: specs[id], pinned: id === 'requirementIds' ? 3 : false, order: i })), [specs]);
   const search = <CommittedSearch pageKey="q" placeholder={m.searchPlaceholder[lang]} />;

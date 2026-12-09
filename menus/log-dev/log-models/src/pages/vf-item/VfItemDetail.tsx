@@ -1,7 +1,7 @@
 import { shortId } from '@ap/contracts';
 import { DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
 import { useActorLabels, useI18n, usePlatform } from '@ap/kernel';
-import { Button, Callout, DetailPanelHeaderActions, FieldList, FieldRow } from '@ap/ui';
+import { Button, Callout, copyText, DetailPanelHeaderActions, FieldList, FieldRow } from '@ap/ui';
 import { CircleAlert } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -70,6 +70,7 @@ function VfDetailState({ query }: { query: ReadState<VfReview> }) {
 /** The item's content: classification, description or hold guidance (codes), VF references as locator text, rule links. */
 function VfItemBody({ item, ruleLabels, onOpenRule }: { item: VfDetail; ruleLabels: Record<string, string>; onOpenRule(id: string): void }) {
   const { tx } = useI18n();
+  const { toast } = usePlatform();
   // VF references are `artifact:` locators, never UI URLs (API doc §vf-review); AP evidence is reached through the rule links.
   const references = [...new Set([item.contentRef?.locator, item.membersRef?.locator, ...item.evidenceRefs.map(ref => ref.locator)].filter((locator): locator is string => !!locator))];
   return <section className="grid gap-2" aria-label={tx(vfText.evidence)}>
@@ -77,12 +78,19 @@ function VfItemBody({ item, ruleLabels, onOpenRule }: { item: VfDetail; ruleLabe
     <FieldList>
       <FieldRow layout="detail" label={tx(vfItemText.classification)}>{tx(vfText.kindLabel[item.reviewKind])}</FieldRow>
       {item.candidateReasonCode ? <FieldRow layout="detail" label={tx(vfItemText.description)}><span className="break-all font-mono text-xs">{item.candidateReasonCode}</span></FieldRow> : null}
-      {references.length ? <FieldRow layout="detail" label={tx(vfText.evidenceRef)}><span className="break-all font-mono text-xs">{references.map(locator => locator.startsWith('artifact:') ? `artifact:${shortId(locator.slice('artifact:'.length))}` : shortId(locator)).join(' · ')}</span></FieldRow> : null}
+      {references.length ? <FieldRow layout="detail" label={tx(vfText.evidenceRef)}><ul className="grid min-w-0 gap-1">{references.map(locator => <li key={locator} className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="break-all font-mono text-xs">{locator}</span>
+        <Button type="button" variant="secondary" size="toolbar" aria-label={`${tx(vfItemText.copyLocator)} · ${locator}`} onClick={async () => {
+          const copied = await copyText(locator);
+          if (copied) toast(tx(vfItemText.locatorCopied));
+          else toast(tx(vfItemText.locatorCopyFailed), { tone: 'warning' });
+        }}>{tx(vfItemText.copyLocator)}</Button>
+      </li>)}</ul></FieldRow> : null}
       {item.ruleResultIds.length ? <FieldRow layout="detail" label={tx(vfText.ruleResult)} className="[&>dd]:min-w-0"><div className="flex flex-wrap gap-1">
         {item.ruleResultIds.map((id, index) => {
           const label = own(ruleLabels, id);
           const fallback = item.ruleResultIds.length === 1 ? vfItemText.openRuleResult : vfItemText.openNumberedRuleResult(index + 1);
-          return <Button key={id} type="button" variant="link" size="toolbar" title={label ? undefined : id}
+          return <Button key={id} type="button" variant="link" size="toolbar" title={id}
             className="h-auto min-w-0 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" onClick={() => onOpenRule(id)}>{label || tx(fallback)}</Button>;
         })}
       </div></FieldRow> : null}

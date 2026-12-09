@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useActorLabels, useEndpointRefreshEpoch, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery } from '@ap/kernel';
+import { useActorLabels, useEndpointRefreshEpoch, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, usePlatformQuery } from '@ap/kernel';
 import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type EndpointSpec } from '@ap/contracts';
 import type { Action, LifecycleApi, Params, ReadState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actions, endpoints } from '../endpoints';
@@ -46,7 +46,7 @@ function useAction(name: string): Action {
   return useMenuAction(spec);
 }
 // People's labels join the page's one lookup (`PeopleNamesScope` below), so a screen asks for its names once, not per row.
-export const lifecycleApi: LifecycleApi = { useRead, useAction, useActorLabels };
+export const lifecycleApi: LifecycleApi = { useRead, useAction, useActorLabels, useActorNames: usePeopleNames };
 const adapterEpochs = new WeakMap<object, number>();
 let nextAdapterEpoch = 1;
 export function adapterEpoch(adapter: object): number {

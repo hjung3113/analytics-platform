@@ -221,6 +221,7 @@ export const vfText = {
   failureCode: (code: string): HostText => ({ ko: `작업자 오류 코드: ${code}`, en: `Worker error code: ${code}` }),
   report: { ko: '보고서 열기', en: 'Open report' },
   reportUnavailable: { ko: '보고서 이용 불가', en: 'Report unavailable' },
+  copyReportLocation: { ko: '보고서 위치 복사', en: 'Copy report location' },
   reportRefUnavailable: (locator: string): HostText => ({
     ko: `${locator} · 보고서 이용 불가`,
     en: `${locator} · Report unavailable`,

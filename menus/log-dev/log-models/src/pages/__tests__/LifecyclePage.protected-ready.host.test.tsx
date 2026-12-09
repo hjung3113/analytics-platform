@@ -84,7 +84,7 @@ async function waitFor(assertion: () => void) {
   }
 }
 
-it('shortens identifiers in the project history snapshot', async () => {
+it('keeps identifiers exact in the project history snapshot', async () => {
   window.history.replaceState(null, '', `/log/models/${PROJECT}?v=1&tab=history`);
   const actorId = 'fa000000-0000-4000-8000-000000000001';
   const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'admin' } });
@@ -94,8 +94,7 @@ it('shortens identifiers in the project history snapshot', async () => {
     return ok(endpoint ? await endpoint.handle({ params: q.params, actor: 'admin' } as never) : null);
   } });
   act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><LifecyclePage params={{ projectId: PROJECT }} /></PlatformProvider></I18nProvider>));
-  await waitFor(() => expect(container.textContent).toContain('fa000000…'));
-  expect(container.textContent).not.toContain(actorId);
+  await waitFor(() => expect(container.textContent).toContain(actorId));
 });
 
 describe('protected reads follow the screen read gate (#3565)', () => {

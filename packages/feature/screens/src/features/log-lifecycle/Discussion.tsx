@@ -21,7 +21,8 @@ const withoutLabels = (_ids: readonly string[]) => () => undefined;
 export function ActorName({ api, id }: { api: LifecycleApi; id: string }) {
   const { shortUuidsIn } = useHostIds();
   const useActorLabels = api.useActorLabels ?? withoutLabels;
-  return useActorLabels([id])(id) ?? shortUuidsIn(id);
+  const label = useActorLabels([id])(id) ?? shortUuidsIn(id);
+  return <span title={id}>{label}</span>;
 }
 
 type Draft = Record<string, string>;

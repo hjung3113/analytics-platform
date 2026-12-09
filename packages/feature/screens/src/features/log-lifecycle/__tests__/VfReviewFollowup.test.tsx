@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
 import { RoundFrame } from '../RoundScreen';
@@ -146,7 +147,7 @@ const panel = () => within(screen.getByRole('tabpanel', { name: /로그 검증 �
 const followups = () => within(screen.getByTestId('vf-followups'));
 const dialog = () => within(screen.getByRole('alertdialog'));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('VF follow-up area (#3426 part c)', () => {
   it.each(['open request', 'history entry'])('uses the short request identifier in the %s when the requester has only a UUID', surface => {
@@ -209,14 +210,24 @@ describe('VF follow-up area (#3426 part c)', () => {
     }
   });
 
-  it('shortens a UUID in the unavailable report locator', () => {
+  it('shows and copies the exact unavailable report locator', async () => {
     const id = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
     const entry = makeFollowup({ state: 'succeeded', reportRef: makeReportRef(id) });
     setup({ read: () => done(makeReview({
       followups: { open: null, lastSuccessfulApply: entry, history: [entry], hasMoreHistory: false, updateNeeded: false },
     })) });
-    expect(screen.getByTestId('vf-followups')).not.toHaveTextContent(id);
-    expect(followups().getAllByText(/artifact:af038e23…/)).toHaveLength(2);
+    const locator = `artifact:${id}`;
+    const shown = followups().getAllByText(text => text.includes(locator));
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toHaveClass('break-all');
+    vi.stubGlobal('isSecureContext', true);
+    const user = userEvent.setup();
+    for (const button of followups().getAllByRole('button', { name: '보고서 위치 복사' })) {
+      await user.click(button);
+      expect(await navigator.clipboard.readText()).toBe(locator);
+      await navigator.clipboard.writeText('');
+    }
+    expect(followups().getAllByRole('button', { name: '보고서 위치 복사' })).toHaveLength(2);
   });
 
   it('shows last successful apply with update-needed badge when no open request exists', () => {
@@ -231,6 +242,27 @@ describe('VF follow-up area (#3426 part c)', () => {
     // Without an approved resolver, no report link is drawn; locator/unavailable is shown as plain text.
     expect(followups().queryByRole('link', { name: '보고서 열기' })).toBeNull();
     expect(followups().getAllByText(/artifact:rep-1.*보고서 이용 불가/).length).toBeGreaterThan(0);
+  });
+
+  it('passes the original UUID reference to the resolver and keeps the location copyable', async () => {
+    const reportRef = makeReportRef('af038e23-68bd-4da9-b2f3-43cbe63a256c');
+    const entry = makeFollowup({ state: 'succeeded', reportRef });
+    const resolveVfReport = vi.fn(() => 'https://reports.internal.example/report');
+    setup({ resolveVfReport, read: () => done(makeReview({
+      followups: { open: null, lastSuccessfulApply: entry, history: [entry], hasMoreHistory: false, updateNeeded: false },
+    })) });
+    expect(resolveVfReport).toHaveBeenCalledWith(reportRef);
+    expect(followups().getAllByText(reportRef.locator)).toHaveLength(2);
+    vi.stubGlobal('isSecureContext', true);
+    const user = userEvent.setup();
+    const buttons = followups().getAllByRole('button', { name: '보고서 위치 복사' });
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      await user.click(button);
+      expect(await navigator.clipboard.readText()).toBe(reportRef.locator);
+      await navigator.clipboard.writeText('');
+    }
+    expect(followups().getAllByRole('link', { name: '보고서 열기' })[0]).toHaveAttribute('href', 'https://reports.internal.example/report');
   });
 
   it('draws report link only through an approved resolver and rejects unsafe schemes', () => {

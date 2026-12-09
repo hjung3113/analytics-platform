@@ -49,8 +49,8 @@ function ChangeList({ rows, software, canWrite, navigate, person }: { rows: Spec
       <div className="flex min-h-8 flex-wrap items-center gap-2 text-sm"><span>{c.softwareLabel}{tx(specMessages.onward)}{c.endsBeforeLabel && ` · ${c.endsBeforeLabel}${tx(specMessages.excluded)}`} [{c.softwareLabel}, {c.endsBeforeLabel ?? '∞'})</span><ChangeMark kind={c.changeKind} />{c.needsRevalidation && <StatusBadge tone="warning">{tx(specMessages.needsRevalidation)}</StatusBadge>}{c.retiredAt && <StatusBadge tone="neutral">{tx(specMessages.retired)}</StatusBadge>}</div>
       <ChangeComparison row={c} /><p className="text-xs text-text-muted">{formatListTime(c.createdAt)} · {person(c.createdBy)}</p>
       {c.retiredByChangeId && (canWrite
-        ? <Button size="sm" variant="link" onClick={() => navigate({ change: c.retiredByChangeId, drawer: 'retire' })}>{tx(specMessages.replacementRecord)}: {shortId(c.retiredByChangeId)}</Button>
-        : <p className="text-sm">{tx(specMessages.replacementRecord)}: {shortId(c.retiredByChangeId)}</p>)}
+        ? <Button size="sm" variant="link" title={c.retiredByChangeId} onClick={() => navigate({ change: c.retiredByChangeId, drawer: 'retire' })}>{tx(specMessages.replacementRecord)}: {shortId(c.retiredByChangeId)}</Button>
+        : <p className="text-sm" title={c.retiredByChangeId}>{tx(specMessages.replacementRecord)}: {shortId(c.retiredByChangeId)}</p>)}
       {canWrite && !c.retiredAt && <div className="flex gap-2"><Button size="sm" variant="secondary" onClick={() => navigate({ drawer: 'retire', change: c.id })}>{tx(specMessages.retireOrReplace)}</Button>{c.needsRevalidation && <Button size="sm" variant="secondary" onClick={() => navigate({ drawer: 'confirm', change: c.id })}>{tx(specMessages.confirmReview)}</Button>}</div>}
     </article>)}
   </section>;

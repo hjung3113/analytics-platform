@@ -10,6 +10,7 @@ import { WriteError } from './presentation';
 import { vfReasonTooLong, vfReasonValidationError } from './VfReviewConflict';
 import { requestsText, sharedText } from './messages';
 import { useHostIds } from '../../lib/host/host-seam';
+import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { vfText } from './VfReview.messages';
 import type { VfFollowup, VfReference, VfReview, VfRow, VfTarget } from './VfReview.types';
 import type { VfFollowupWrite, VfWriteController } from './VfWriteController';
@@ -113,19 +114,16 @@ function FollowupRequestLabel({ entry }: { entry: VfFollowup }) {
 function VfReportControl({ reportRef, isApplySucceeded, resolveVfReport }: {
   reportRef: VfReference | null; isApplySucceeded: boolean; resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
 }) {
-  const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
-  if (!isApplySucceeded && !reportRef) return null;
+  if (!reportRef) return isApplySucceeded ? <span className="text-xs text-text-secondary">{tx(vfText.reportUnavailable)}</span> : null;
   const link = approvedReportHref(resolveVfReport, reportRef);
-  if (link) {
-    return <Button asChild variant="link" size="toolbar">
+  return <div className="grid min-w-0 gap-1">
+    {link && <Button asChild variant="link" size="toolbar" className="justify-self-start">
       <a href={link.href} {...(link.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{tx(vfText.report)}</a>
-    </Button>;
-  }
-  if (reportRef) {
-    return <span className="break-all font-mono text-xs text-text-secondary">{tx(vfText.reportRefUnavailable(shortUuidsIn(reportRef.locator)))}</span>;
-  }
-  return <span className="text-xs text-text-secondary">{tx(vfText.reportUnavailable)}</span>;
+    </Button>}
+    <span className="break-all font-mono text-xs text-text-secondary">{link ? reportRef.locator : tx(vfText.reportRefUnavailable(reportRef.locator))}</span>
+    <CopyEvidenceButton key={reportRef.locator} text={reportRef.locator} label={tx(vfText.copyReportLocation)} />
+  </div>;
 }
 
 function blockedFromQuery(query: ReadState<VfReview>): VfFollowupBlock | null {

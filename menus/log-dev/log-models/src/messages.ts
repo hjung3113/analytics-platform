@@ -142,6 +142,9 @@ export const stateChangeErrorText = {
 
 /** The VF 검토 항목 detail (#3809). Copy shared with the Round's VF tab stays in the screen's `vfText`. */
 export const vfItemText = {
+  copyLocator: { ko: '산출물 위치 복사', en: 'Copy artifact location' },
+  locatorCopied: { ko: '산출물 위치를 복사했습니다.', en: 'Artifact location copied.' },
+  locatorCopyFailed: { ko: '산출물 위치를 복사하지 못했습니다.', en: 'Could not copy the artifact location.' },
   copyLink: { ko: '링크 복사', en: 'Copy link' },
   linkCopied: { ko: '링크를 복사했습니다.', en: 'Link copied.' },
   copyFailed: { ko: '링크를 복사하지 못했습니다.', en: 'Could not copy the link.' },

@@ -16,6 +16,7 @@ export const gateText = {
   rawBasisJson: { ko: '원시 근거 JSON', en: 'Raw basis JSON' }, decision: sharedText.decision, reasonOneLine: { ko: '결정 사유 (한 줄)', en: 'Decision reason (one line)' }, decisionReasonRequired: { ko: '결정 사유를 입력해 주세요.', en: 'Enter a decision reason.' },
   riskAccepter: { ko: '위험 수용자 Actor ID', en: 'Risk acceptor’s Actor ID' }, exceptionScope: { ko: '예외 범위', en: 'Exception scope' }, exceptionUntil: { ko: '예외 기한', en: 'Exception expiry' },
   recording: { ko: '기록 중…', en: 'Recording…' }, recordDecision: { ko: 'Gate 결정 기록', en: 'Record Gate decision' }, recorded: { ko: 'Gate 결정을 기록했습니다.', en: 'Gate decision recorded.' }, verdictKept: { ko: '검증 판정은 유지됩니다.', en: 'The validation verdict remains unchanged.' },
+  copyBasis: { ko: '근거 JSON 복사', en: 'Copy evidence JSON' },
   exceptionConfirm: (scope: string, risk: string): HostText => ({ ko: `예외 범위 ${scope} · 위험 수용자 ${risk}`, en: `Exception scope ${scope} · Risk acceptor ${risk}` }),
   immutableWarning: { ko: '기록하면 이력에 남고 지울 수 없습니다. 바꾸려면 새 결정을 기록합니다.', en: 'Once recorded, this remains in history and cannot be erased. Record a new decision to change it.' },
   cancel: { ko: '취소', en: 'Cancel' }, record: { ko: '기록', en: 'Record' }, historyTitle: { ko: 'Gate 결정 이력', en: 'Gate decision history' }, noDecisions: { ko: '아직 결정 없음', en: 'No decisions yet' },

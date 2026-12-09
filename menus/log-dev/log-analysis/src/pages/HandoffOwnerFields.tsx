@@ -37,9 +37,11 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
       <RadioGroup appearance="segmented" aria-label={t('ownerKindAria')} disabled={disabled} value={value.ownerKind} onValueChange={kind => onChange({ ownerKind: kind === 'software' ? 'software' : 'model', softwareId: '' })}>
         <RadioGroupItem appearance="segmented" value="model">{t('ownerModel')}</RadioGroupItem><RadioGroupItem appearance="segmented" value="software">{t('ownerSoftware')}</RadioGroupItem>
       </RadioGroup>
-      <Combobox id={`${uid}-model`} aria-invalid={!!errors.model} aria-describedby={`${uid}-owner-hint${errors.model ? ` ${uid}-model-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : shortId(id)} value={value.modelId || null} disabled={disabled} filterOptions={false}
-        onChange={modelId => { setPicked(options.find(row => row.value === modelId) ?? null); onChange({ modelId, softwareId: '' }); }}
-        onSearchChange={q => { setSearch(q); setPage(0); setOptions([]); }} placeholder={t('selectModelPlaceholder')} searchPlaceholder={t('searchModelPlaceholder')} listboxLabel={t('modelListAria')} emptyText={models.loading ? kt('loading') : t('noResults')} loading={models.loading} hasMore={hasMore} onLoadMore={() => setPage(n => n + 1)} moreLabel={t('loadMoreModels')} />
+      <div title={value.modelId && picked?.value !== value.modelId && !options.some(option => option.value === value.modelId) ? value.modelId : undefined}>
+        <Combobox id={`${uid}-model`} aria-invalid={!!errors.model} aria-describedby={`${uid}-owner-hint${errors.model ? ` ${uid}-model-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : shortId(id)} value={value.modelId || null} disabled={disabled} filterOptions={false}
+          onChange={modelId => { setPicked(options.find(row => row.value === modelId) ?? null); onChange({ modelId, softwareId: '' }); }}
+          onSearchChange={q => { setSearch(q); setPage(0); setOptions([]); }} placeholder={t('selectModelPlaceholder')} searchPlaceholder={t('searchModelPlaceholder')} listboxLabel={t('modelListAria')} emptyText={models.loading ? kt('loading') : t('noResults')} loading={models.loading} hasMore={hasMore} onLoadMore={() => setPage(n => n + 1)} moreLabel={t('loadMoreModels')} />
+      </div>
       {errors.model && <p id={`${uid}-model-error`} className="text-xs text-text-danger-label">{errors.model}</p>}
       {models.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('modelListLoadFailed')}</span><Button type="button" variant="ghost" size="sm" onClick={models.retry}>{kt('retry')}</Button></div>}
       {value.ownerKind === 'software' && <SoftwarePicker key={value.modelId} id={`${uid}-software`} hintId={`${uid}-owner-hint`} error={errors.software} modelId={value.modelId} value={value.softwareId} disabled={disabled} onChange={softwareId => onChange({ softwareId })} />}
@@ -61,9 +63,11 @@ function SoftwarePicker({ id, modelId, value, disabled, onChange, hintId, error 
   const options = matches.slice(0, limit).map(row => ({ value: row.id, label: `${row.versionLabel} · ${row.name}` }));
   return <>
     <Label htmlFor={id} className="sr-only">{t('ownerSoftware')}</Label>
-    <Combobox id={id} aria-invalid={!!error} aria-describedby={`${hintId}${error ? ` ${id}-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : shortId(id)} value={value || null} disabled={disabled || !modelId} filterOptions={false}
-      onChange={next => { setPicked(options.find(row => row.value === next) ?? null); onChange(next); }} onSearchChange={q => { setSearch(q); setLimit(20); }}
-      placeholder={t('selectSoftwarePlaceholder')} searchPlaceholder={t('searchVersionPlaceholder')} listboxLabel={t('softwareListAria')} emptyText={read.loading ? kt('loading') : t('noActiveSoftware')} loading={read.loading} hasMore={matches.length > limit} onLoadMore={() => setLimit(n => n + 20)} moreLabel={t('loadMoreSoftware')} />
+    <div title={value && picked?.value !== value && !options.some(option => option.value === value) ? value : undefined}>
+      <Combobox id={id} aria-invalid={!!error} aria-describedby={`${hintId}${error ? ` ${id}-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : shortId(id)} value={value || null} disabled={disabled || !modelId} filterOptions={false}
+        onChange={next => { setPicked(options.find(row => row.value === next) ?? null); onChange(next); }} onSearchChange={q => { setSearch(q); setLimit(20); }}
+        placeholder={t('selectSoftwarePlaceholder')} searchPlaceholder={t('searchVersionPlaceholder')} listboxLabel={t('softwareListAria')} emptyText={read.loading ? kt('loading') : t('noActiveSoftware')} loading={read.loading} hasMore={matches.length > limit} onLoadMore={() => setLimit(n => n + 20)} moreLabel={t('loadMoreSoftware')} />
+    </div>
     {error && <p id={`${id}-error`} className="text-xs text-text-danger-label">{error}</p>}
     {read.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('softwareListLoadFailed')}</span><Button type="button" size="sm" variant="ghost" onClick={read.retry}>{kt('retry')}</Button></div>}
   </>;

@@ -53,9 +53,8 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
     mount(detail({ itemId, contentRef: ref(`artifact:${artifactId}`) }), { itemId });
     const drawer = await screen.findByRole('dialog');
     expect(drawer).not.toHaveTextContent(itemId);
-    expect(drawer).not.toHaveTextContent(artifactId);
     expect(within(drawer).getByText('af038e23…')).toBeVisible();
-    expect(within(drawer).getByText('artifact:c0b75f16…')).toBeVisible();
+    expect(within(drawer).getByText(`artifact:${artifactId}`)).toBeVisible();
     expect(within(drawer).getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', itemId);
   });
   it('opens the Round tab\'s item in the frame with body, properties and activity regions', () => {
@@ -136,9 +135,29 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
     expect(reason()).toHaveValue('');
   });
 
+  it('shows and copies each UUID locator exactly', () => {
+    const content = 'artifact:af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const members = 'artifact:c0b75f16-9f03-4344-97be-373b68c05522';
+    const evidence = 'artifact:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    mount(detail({ contentRef: ref(content), membersRef: ref(members), evidenceRefs: [ref(content), ref(evidence)] }));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('isSecureContext', true);
+    const original = navigator;
+    vi.stubGlobal('navigator', new Proxy(original, {
+      get(target, key) { return key === 'clipboard' ? { writeText } : Reflect.get(target, key, target); },
+    }));
+    for (const locator of [content, members, evidence]) {
+      expect(region('body').getByText(locator)).toHaveClass('break-all');
+      fireEvent.click(region('body').getByRole('button', { name: `산출물 위치 복사 · ${locator}` }));
+      expect(writeText).toHaveBeenLastCalledWith(locator);
+    }
+  });
+
   it('shows VF references as de-duplicated locator text with no source opener', () => {
     mount(detail({ contentRef: ref('artifact:vf.content'), membersRef: ref('artifact:vf.members'), evidenceRefs: [ref('artifact:vf.content'), ref('artifact:vf.evidence')] }));
-    expect(region('body').getByText('산출물 위치').nextElementSibling).toHaveTextContent(/^artifact:vf\.content · artifact:vf\.members · artifact:vf\.evidence$/);
+    for (const locator of ['artifact:vf.content', 'artifact:vf.members', 'artifact:vf.evidence']) {
+      expect(region('body').getByText(locator)).toBeVisible();
+    }
     expect(region('body').queryByRole('link')).toBeNull();
     expect(region('body').queryByRole('button', { name: /원본에서 보기/ })).toBeNull();
   });

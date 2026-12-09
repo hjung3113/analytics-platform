@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
-import { shortId, type AuditEvent, type Text } from '@ap/contracts';
+import type { AuditEvent, Text } from '@ap/contracts';
 import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
@@ -23,7 +23,7 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
   if (value === null || value === undefined) return null;
-  if (typeof value !== 'object') return shortId(String(value));
+  if (typeof value !== 'object') return String(value);
   return Object.entries(value).map(([key, entry]) => {
     const field = own(lifecycleMessages.timelineFields, key);
     const label = field ? formatText(field, lang) : key;
@@ -34,7 +34,7 @@ function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
       case 'decision': text = own(GATE_TEXT, String(entry)); break;
       default: if (entry === null) text = lifecycleMessages.unassigned;
     }
-    return `${label}: ${text ? formatText(text, lang) : shortId(String(entry))}`;
+    return `${label}: ${text ? formatText(text, lang) : String(entry)}`;
   }).join(' · ');
 }
 function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projectId: string }) {
@@ -44,7 +44,7 @@ function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projec
     const label = event ? formatText(event, lang) : e.kind;
     return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [snapshot(e.before, lang), snapshot(e.after, lang)] } };
   });
-  return <AuditTimeline events={mapped} />;
+  return <div className="min-w-0 [overflow-wrap:anywhere]"><AuditTimeline events={mapped} /></div>;
 }
 const roundSourceMessages = { roundSourceReadonly: lifecycleMessages.roundSourceReadonly };
 

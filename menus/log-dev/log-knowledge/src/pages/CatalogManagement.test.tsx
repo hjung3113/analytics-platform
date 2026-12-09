@@ -347,16 +347,16 @@ describe('the default filter and the shared state (F1, U3)', () => {
     await waitFor(() => expect(lastRead('logKnowledge.models')?.filters).toEqual([{ id: 'active', op: 'in', value: ['true'] }, { id: 'vendorId', op: 'in', value: [vendorRow.id] }]));
   });
 
-  it('shortens a catalog filter ID without changing its value when its name is missing', () => {
+  it('shows an exact catalog filter ID when its name is missing', () => {
     const filters = filterSpecsFor('model', { vendors: [], processes: [], models: [] }, { vendorId: [vendorRow.id] });
-    expect(filters.vendorId).toMatchObject({ options: [{ value: vendorRow.id, label: '00000001…' }] });
+    expect(filters.vendorId).toMatchObject({ options: [{ value: vendorRow.id, label: vendorRow.id }] });
   });
   it('keeps the values the address chose in the filter row\'s options when the bounded list lacks them', () => {
     const options = { vendors: [{ value: vendorRow.id, label: 'Alpha Semicap', disabled: false }], processes: [], models: [] };
     const chosen = chosenIds([`vendorId:in:${vendorRow.id}~${zeta.id}`, 'active:in:true']);
     const spec = filterSpecsFor('model', options, chosen, new Map([[zeta.id, 'Zeta Corp']])).vendorId;
     expect(spec && 'options' in spec ? spec.options : null).toEqual([{ value: vendorRow.id, label: 'Alpha Semicap' }, { value: zeta.id, label: 'Zeta Corp' }]);
-    expect(filterSpecsFor('model', options, chosen).vendorId).toMatchObject({ options: [expect.anything(), { value: zeta.id, label: '0000000a…' }] });
+    expect(filterSpecsFor('model', options, chosen).vendorId).toMatchObject({ options: [expect.anything(), { value: zeta.id, label: zeta.id }] });
   });
 });
 
