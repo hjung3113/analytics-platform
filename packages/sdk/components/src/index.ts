@@ -78,6 +78,7 @@ export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
 export { ACTION_OUTCOME_DURATION_MS, useActionOutcome, type ActionOutcome, type ActionOutcomeError, type ActionOutcomeOpen, type ActionOutcomeSpec, type ActionOutcomeUndo } from './action-outcome/useActionOutcome';
+export { useWriteAttempts, type WriteAttempt, type WriteAttemptSpec, type WriteAttempts } from './action-outcome/useWriteAttempts';
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
 export { LoadingBlock, OutcomeView, QueryView, StateMessage, useOutcomeLabel } from './StateView';

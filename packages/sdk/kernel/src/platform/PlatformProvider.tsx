@@ -1,3 +1,4 @@
+import { createWriteAttempts } from './write-attempts';
 import { stripDetailExpansion } from '../links/detail-expansion';
 import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortCache } from '../scope/selection-port-cache';
@@ -122,6 +123,7 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     setAdapterEpoch({ adapter, epoch });
   }
   const gen = `${epoch}:${revision}:${userId}`;
+  const [writeAttempts] = useState(createWriteAttempts);
   // Temporary screen UI also resets on a new session snapshot without a query revision bump.
   const [screenSession, setScreenSession] = useState({ session, epoch: 0 });
   const sessionEpoch = screenSession.session === session ? screenSession.epoch : screenSession.epoch + 1;
@@ -331,6 +333,7 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     if (committedGen.current !== gen) retiredGens.current.add(committedGen.current);
     committedGen.current = gen;
   }, [gen]);
+  useLayoutEffect(() => { writeAttempts.retainGeneration(gen); }, [writeAttempts, gen]);
   const isCurrentGeneration = useCallback(() => revisions.state === 'active' && revisions.get() === revision
     && !retiredGens.current.has(gen) && adapter.session() === session, [revisions, revision, gen, adapter, session]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
@@ -472,11 +475,11 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     pub: {
       registry, adapter, location, absoluteUrl, equipmentAxes, queryHistoryStore: queryHistory, savedViewStore: savedViews, searchPeople, shareSnapshotStore: shareSnapshots,
       addressStateMode: addressState !== undefined, ...(addressState && { ensureAddressStored: addressState.ensureAddressStored }),
-      session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
+      session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
     internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, screenSessionGeneration, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
-  }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, searchPeople, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
+  }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, searchPeople, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
     toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, screenSessionGeneration, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
