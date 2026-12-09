@@ -2,7 +2,7 @@ import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { SavedViewPreview, useHostPlatform, useToastList } from '@ap/kernel/host';
-import { ApprovalReviewPanel, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
+import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
@@ -41,7 +41,7 @@ const SCOPE_CHIP = <PageScopeChip />;
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
   const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatform();
   const inBoard = platformScreen === 'board';
-  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><ShellLayout productName={productName}>{children}</ShellLayout></DetailPanelSlotProvider>;
+  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><ShellLayout productName={productName}>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
 }
 
 function ShellLayout({ children, productName }: { children: ReactNode; productName: string | undefined }) {

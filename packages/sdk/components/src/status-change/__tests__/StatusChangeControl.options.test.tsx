@@ -94,7 +94,7 @@ describe('StatusChangeControl confirmDiscard', () => {
 
     expect(confirmDialog()).not.toBeNull();
     expect(panel()).not.toBeNull();
-    expect(screen.getByRole('alertdialog', { name: '작성 중인 상태 변경을 버릴까요?' })).toBeVisible();
+    expect(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: '버리기' }));
     await dialogFocusReturn();
 
@@ -140,8 +140,8 @@ describe('StatusChangeControl confirmDiscard', () => {
     expect(trigger()).toHaveFocus();
   });
 
-  it.each(CLOSE_METHODS)('without the prop, %s discards input at once', async (method) => {
-    const { user } = renderControl();
+  it.each(CLOSE_METHODS)('with confirmDiscard false, %s discards input at once', async (method) => {
+    const { user } = renderControl({ confirmDiscard: false });
     await openTarget(user, 'Accept');
     await user.type(reasonField(), 'Discard me');
     await close(user, method);
@@ -199,7 +199,7 @@ describe('StatusChangeControl confirmDiscard', () => {
     await user.click(screen.getByRole('button', { name: 'Change status' }));
     await user.click(screen.getByRole('radio', { name: 'Return' }));
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('alertdialog', { name: 'Discard this status change?' })).toBeVisible();
+    expect(screen.getByRole('alertdialog', { name: 'Discard what you were writing?' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Discard' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Keep editing' })).toBeVisible();
   });
@@ -308,8 +308,8 @@ describe('StatusChangeControl confirmDiscard and the address (rq12 Q48)', () => 
     expect(address()).toBe(OTHER_ROW);
   });
 
-  it('without the prop, an address change never asks', async () => {
-    const { user } = renderInPlatform();
+  it('with confirmDiscard false, an address change never asks', async () => {
+    const { user } = renderInPlatform({ confirmDiscard: false });
     await openTarget(user, 'Accept');
     await user.type(reasonField(), 'Unguarded reason');
     await user.click(screen.getByRole('button', { name: 'Other row' }));

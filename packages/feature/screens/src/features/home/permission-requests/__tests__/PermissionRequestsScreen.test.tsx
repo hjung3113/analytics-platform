@@ -206,7 +206,11 @@ describe('새 권한 요청', () => {
     await user.click(await screen.findByRole('checkbox', { name: '배포 선언 권한 모두 선택' }));
     await user.type(reasonBox(), 'Many requests');
     expect(screen.getByRole('alert')).toHaveTextContent('한 번에 50개까지');
-    expect(submitButton()).toBeDisabled();
+    expect(submitButton()).not.toBeDisabled();
+    expect(submitButton()).toHaveAttribute('aria-disabled', 'true');
+    expect(submitButton()).toHaveAccessibleDescription(/한 번에 50개까지/);
+    await user.click(submitButton());
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
     expect(screen.queryByRole('combobox', { name: '시스템' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: /Declared 0 / }));
     expect(submitButton()).toBeEnabled();
@@ -420,6 +424,7 @@ describe('새 권한 요청', () => {
     await waitFor(() => expect(posts()).toHaveLength(1));
     if (toast !== null) {
       await waitFor(() => expect(seam.notifyError).toHaveBeenCalledWith(toast));
+      expect(await screen.findByText(toast, { selector: '[role=alert]' })).toBeVisible();
     } else {
       expect(await screen.findByText(field as string)).toBeInTheDocument();
       expect(seam.notifyError).not.toHaveBeenCalled();
@@ -589,12 +594,15 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
     await waitFor(() => expect(focused()).toBe(withdrawButton()));
   });
 
-  it('X3 a successful submit focuses the 기능 trigger', async () => {
+  it.each(['click', 'shortcut'])('X3 a successful submit by %s focuses the 기능 trigger', async method => {
     const { seam, user } = mount();
+    expect(screen.getByRole('combobox', { name: '요청 대상' })).toHaveFocus();
     await choose(user, '기능', 'VOC 조회');
     await choose(user, '시스템', 'Alpha');
     await user.type(reasonBox(), '사유');
-    await user.click(submitButton());
+    if (method === 'shortcut') await user.keyboard('{Control>}{Enter}{/Control}');
+    else await user.click(submitButton());
+    expect(posts()).toHaveLength(1);
     await waitFor(() => expect(seam.notifySuccess).toHaveBeenCalled());
     await waitFor(() => expect(focused()).toBe(screen.getByLabelText('기능')));
   });
@@ -630,7 +638,7 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
       const { user } = mount();
       await fill(user);
       await user.click(submitButton());
-      expect(await screen.findByText(alert)).toHaveAttribute('role', 'alert');
+      expect(await screen.findByText(alert, { selector: '[role=alert]' })).toHaveAttribute('role', 'alert');
       expect(control()).toHaveAttribute('aria-invalid', 'true');
       expect(control()).toHaveAccessibleDescription(alert);
       expect(focused()).toBe(control());
@@ -643,7 +651,7 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
     await choose(user, '기능', 'VOC 분류');
     expect(screen.getByText('시스템 · 필수')).toBeInTheDocument();
     await user.click(submitButton());
-    expect(await screen.findByText('시스템을 선택하세요.')).toBeInTheDocument();
+    expect(await screen.findByText('시스템을 선택하세요.', { selector: '[role=alert]' })).toBeInTheDocument();
     await choose(user, '시스템', 'Alpha');
     expect(screen.queryByText('시스템을 선택하세요.')).not.toBeInTheDocument();
   });
@@ -728,7 +736,7 @@ describe('기능 요청 요약', () => {
     const list = screen.getByRole('group', { name: '요청할 기능 선택 목록' });
     expect(target).not.toContainElement(list);
     expect(within(target).getByText('기능', { exact: true })).toBeVisible();
-    expect(target).toContainElement(screen.getByText('기능을 선택하세요.'));
+    expect(target).toContainElement(screen.getByText('기능을 선택하세요.', { selector: '[role=alert]' }));
     expect(target.compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(target).toHaveClass('scroll-mt-[var(--page-sticky-offset,0px)]');
   });

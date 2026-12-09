@@ -1,9 +1,10 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { useI18n, useMessages, useUnsavedGuard } from '@ap/kernel';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useI18n, useMessages } from '@ap/kernel';
 import {
-  Button, DecisionReasonField, DirtyConfirmation, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
-  requiredDecisionReasonError, useImeEnterGuard, type Tone,
+  Button, DecisionReasonField, FormSurfaceSubmit, useFormSurface, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
+  requiredDecisionReasonError, type Tone,
 } from '@ap/ui';
+import { KernelFormSurfaceHost } from '../forms/FormSurface';
 import { COMPONENTS_MESSAGES } from '../messages';
 
 export interface StatusChangeFields {
@@ -56,7 +57,7 @@ export interface StatusChangeControlProps {
   /** Opens the panel at mount when the control can change the status. Read at mount only, like an uncontrolled default. */
   defaultOpen?: boolean;
   /**
-   * 취소, Escape and the open trigger ask before they discard a chosen target and its values, and so does leaving the address (the Kernel's
+   * By default, 취소, Escape, the open trigger and leaving the address ask before discarding a chosen target and its values (the Kernel's
    * unsaved-edit guard, `leaves: 'address'`, which also covers a reload or closing the tab); confirming the leave discards them. A submit in
    * flight asks for none of these. Withdrawing the target or disabling the control still discards at once.
    */
@@ -72,7 +73,6 @@ type Outcome = StatusChangeResult | 'error';
 
 interface Feedback {
   fields: Readonly<Record<string, string>>;
-  reasonRequired?: true;
   target?: string;
   notice?: 'conflict' | 'error';
 }
@@ -80,15 +80,11 @@ interface Panel {
   selection: Selection | null;
   values: StatusChangeValues;
   feedback: Feedback;
-  /** The discard question is open. */
-  asking?: true;
 }
 
 type FocusIntent =
   | { kind: 'enter' }
-  | { kind: 'leave' }
   | { kind: 'discarded' }
-  | { kind: 'invalid' }
   | { kind: 'settle'; feedback: Feedback };
 
 interface State {
@@ -99,17 +95,11 @@ interface State {
 
 type Action =
   | { type: 'open' }
-  /** `ask`: a panel that holds input asks before it closes. */
-  | { type: 'cancel'; ask: boolean }
-  | { type: 'discard' }
-  | { type: 'keep' }
+  | { type: 'cancel' }
   | { type: 'withdraw' }
   | { type: 'unavailable' }
-  /** The person confirmed leaving the address. */
-  | { type: 'left' }
   | { type: 'choose'; targetId: string }
   | { type: 'edit'; selection: Selection; key: string; value: string }
-  | { type: 'invalid'; selection: Selection }
   | { type: 'submit'; selection: Selection }
   | { type: 'settle'; selection: Selection; outcome: Outcome }
   | { type: 'unlinked'; feedback: Feedback };
@@ -145,7 +135,6 @@ function reduceStatusChange(state: State, action: Action): State {
     case 'withdraw':
       return panel ? { ...state, panel: CHOOSING } : state;
     case 'unavailable':
-    case 'left':
       return { ...state, panel: null };
     // Every response unlocks the control. Failure feedback belongs to the selection that sent the request.
     case 'settle': {
@@ -170,13 +159,7 @@ function reduceStatusChange(state: State, action: Action): State {
       return panel ? state : { panel: CHOOSING, locked: false, focus: { kind: 'enter' } };
     case 'cancel':
       if (!panel) return state;
-      if (action.ask && hasInput(panel)) return { ...state, panel: { ...panel, asking: true } };
-      return { panel: null, locked: false, focus: { kind: 'leave' } };
-    case 'discard':
-      return panel?.asking ? { panel: null, locked: false, focus: { kind: 'discarded' } } : state;
-    // The question's own focus return puts focus back where the user asked from.
-    case 'keep':
-      return panel?.asking ? { ...state, panel: { ...panel, asking: undefined } } : state;
+      return { panel: null, locked: false, focus: { kind: 'discarded' } };
     case 'choose':
       return panel ? { ...state, panel: { ...CHOOSING, selection: { targetId: action.targetId } } } : state;
     default:
@@ -188,12 +171,9 @@ function reduceStatusChange(state: State, action: Action): State {
       const feedback = {
         ...panel.feedback,
         fields,
-        reasonRequired: action.key === 'reason' ? undefined : panel.feedback.reasonRequired,
       };
       return { ...state, panel: { ...panel, values: { ...panel.values, [action.key]: action.value }, feedback } };
     }
-    case 'invalid':
-      return { ...state, panel: { ...panel, feedback: { fields: {}, reasonRequired: true } }, focus: { kind: 'invalid' } };
     case 'submit':
       return { ...state, panel: { ...panel, feedback: NO_FEEDBACK }, locked: true };
   }
@@ -204,8 +184,12 @@ function openAtMount(open: boolean): State {
 }
 
 /** An inline status change whose available actions and command come from the consumer. */
-export function StatusChangeControl({
-  current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = false,
+export function StatusChangeControl(props: StatusChangeControlProps) {
+  return <KernelFormSurfaceHost><StatusChangeForm {...props} /></KernelFormSurfaceHost>;
+}
+
+function StatusChangeForm({
+  current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = true,
 }: StatusChangeControlProps) {
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -221,8 +205,6 @@ export function StatusChangeControl({
   const selectedTargetRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
-  // Guard a second submit from the same render while the reducer update is pending.
-  const inFlight = useRef(false);
   const attachTrigger = useCallback((node: HTMLButtonElement | null) => {
     const previous = triggerRef.current;
     // A refresh can remove the trigger after a successful submission has already focused it.
@@ -239,9 +221,27 @@ export function StatusChangeControl({
   if (panel && !available) dispatch({ type: 'unavailable' });
   else if (selection && !target) dispatch({ type: 'withdraw' });
   const { values, feedback } = panel ?? CHOOSING;
-  const ime = useImeEnterGuard();
-  // Like 취소 and Escape, the guard does not ask while a submit is in flight.
-  useUnsavedGuard(confirmDiscard && !locked && panel !== null && hasInput(panel), { leaves: 'address', onDiscard: () => dispatch({ type: 'left' }) });
+  const reasonRequired = target?.reason === 'required' && requiredDecisionReasonError(values.reason ?? '')
+    ? messages?.reasonRequired ?? m('statusChangeReasonRequired')
+    : undefined;
+  const surface = useFormSurface<StatusChangeValues>({
+    active: panel !== null,
+    values,
+    dirty: confirmDiscard && !locked && panel !== null && hasInput(panel),
+    onClose: () => dispatch({ type: 'cancel' }),
+    disabledReason: reasonRequired,
+    validate: () => reasonRequired ? { reason: reasonRequired } : {},
+    onSubmit: async ({ reason, ...fields }) => {
+      if (!target || !selection) return;
+      const payload = target.reason !== 'forbidden' && reason?.trim() ? { ...fields, reason } : fields;
+      await send(selection, payload);
+    },
+  });
+  const { ref: attachSurfaceForm } = surface.formProps;
+  const attachForm = useCallback((node: HTMLFormElement | null) => {
+    formRef.current = node;
+    attachSurfaceForm(node);
+  }, [attachSurfaceForm]);
 
   useLayoutEffect(() => {
     const control = controlRef.current;
@@ -250,9 +250,7 @@ export function StatusChangeControl({
     const anchor = triggerRef.current ?? statusRef.current;
     const invalid = form?.querySelector<HTMLElement>(INVALID_CONTROL);
     if (focus.kind === 'enter') firstTargetRef.current?.focus();
-    else if (focus.kind === 'leave') anchor?.focus();
     else if (focus.kind === 'discarded') return;
-    else if (focus.kind === 'invalid') invalid?.focus();
     else {
       const { feedback } = focus;
       const linked = feedback.target !== undefined || invalid != null;
@@ -273,8 +271,6 @@ export function StatusChangeControl({
   }, [focus]);
 
   async function send(sent: Selection, payload: StatusChangeValues) {
-    if (inFlight.current) return;
-    inFlight.current = true;
     dispatch({ type: 'submit', selection: sent });
     let outcome: Outcome;
     try {
@@ -282,24 +278,11 @@ export function StatusChangeControl({
     } catch {
       outcome = 'error';
     }
-    inFlight.current = false;
     dispatch({ type: 'settle', selection: sent, outcome });
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    if (event.target !== event.currentTarget || event.defaultPrevented) return;
-    event.preventDefault();
-    if (!target || !selection || locked) return;
-    const { reason, ...fields } = values;
-    if (target.reason === 'required' && requiredDecisionReasonError(reason ?? '')) {
-      dispatch({ type: 'invalid', selection });
-      return;
-    }
-    const payload = target.reason !== 'forbidden' && reason?.trim() ? { ...fields, reason } : fields;
-    void send(selection, payload);
-  }
-
   function setValue(key: string, value: string) {
+    if (key === 'reason') surface.clearError('reason');
     if (selection) dispatch({ type: 'edit', selection, key, value });
   }
 
@@ -308,11 +291,7 @@ export function StatusChangeControl({
     if (!event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     event.stopPropagation();
-    cancel();
-  }
-
-  function cancel() {
-    dispatch({ type: 'cancel', ask: confirmDiscard });
+    surface.requestExit();
   }
 
   let formError: string | undefined;
@@ -321,7 +300,7 @@ export function StatusChangeControl({
   const targetError = feedback.target;
   const { reason: reasonIssue, ...fieldErrors } = feedback.fields;
   const reasonLabel = messages?.reasonLabel ?? m('statusChangeReason');
-  const reasonError = feedback.reasonRequired ? messages?.reasonRequired ?? m('statusChangeReasonRequired') : reasonIssue;
+  const reasonError = surface.errors.reason ? messages?.reasonRequired ?? m('statusChangeReasonRequired') : reasonIssue;
   const open = panel !== null;
   const pending = locked;
 
@@ -343,7 +322,10 @@ export function StatusChangeControl({
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
           disabled={pending}
-          onClick={open ? cancel : () => dispatch({ type: 'open' })}
+          onClick={() => {
+            if (open) surface.requestExit();
+            else dispatch({ type: 'open' });
+          }}
           onKeyDown={handleEscape}
         >
           {triggerLabel ?? m('statusChangeTrigger')}
@@ -351,18 +333,12 @@ export function StatusChangeControl({
       )}
       {open && (
         <form
-          ref={formRef}
+          {...surface.formProps}
+          ref={attachForm}
           id={panelId}
           role="group"
           aria-labelledby={triggerId}
           className="grid w-full gap-3"
-          onSubmit={submit}
-          onCompositionStart={ime.onCompositionStart}
-          onCompositionEnd={ime.onCompositionEnd}
-          onKeyDown={(event) => {
-            ime.onKeyDown(event);
-            handleEscape(event);
-          }}
         >
           <div className="grid gap-1">
             <span id={targetLabelId} className="text-xs text-text-secondary">
@@ -373,7 +349,7 @@ export function StatusChangeControl({
               aria-invalid={targetError ? true : undefined}
               aria-describedby={targetError ? targetErrorId : undefined}
               value={target?.id ?? null}
-              onValueChange={(targetId) => dispatch({ type: 'choose', targetId })}
+              onValueChange={(targetId) => { surface.clearErrors(); dispatch({ type: 'choose', targetId }); }}
               disabled={pending}
             >
               {targets.map((option, index) => {
@@ -430,22 +406,14 @@ export function StatusChangeControl({
           )}
           {formError && <p role="alert" className="break-keep text-xs text-text-danger-label">{formError}</p>}
           <div className="flex flex-wrap gap-2">
-            {target && <Button ref={submitRef} type="submit" size="sm" loading={pending}>{target.label}</Button>}
-            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={cancel}>
+            {target && <FormSurfaceSubmit ref={submitRef} size="sm" {...surface.submitProps}>{target.label}</FormSurfaceSubmit>}
+            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => surface.requestExit()}>
               {messages?.cancelLabel ?? t('cancel')}
             </Button>
           </div>
         </form>
       )}
-      <DirtyConfirmation
-        open={panel?.asking === true}
-        onConfirm={() => dispatch({ type: 'discard' })}
-        onCancel={() => dispatch({ type: 'keep' })}
-        title={m('statusChangeDiscardTitle')}
-        message={m('statusChangeDiscardMessage')}
-        confirmLabel={m('statusChangeDiscardConfirm')}
-        cancelLabel={m('statusChangeDiscardKeep')}
-      />
+      {surface.confirmation}
     </div>
   );
 }

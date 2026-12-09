@@ -7,8 +7,9 @@ import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 import type { CreateMilestoneRequest, MilestoneDto } from '@ap/feature-shared';
 import {
   Button,
+  FormSurfaceSubmit,
+  useFormSurface,
   DatePicker,
-  DirtyConfirmation,
   FieldRow,
   RequiredMark,
   FormField,
@@ -19,8 +20,6 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
-  useImeEnterGuard,
-  useValidatedSubmit,
 } from '@ap/ui';
 import { useMutation } from '@tanstack/react-query';
 import * as React from 'react';
@@ -53,9 +52,8 @@ export interface MilestoneCreatePanelProps {
   /** Concrete Managed System uuid to preselect; the `all` scope passes null. */
   defaultManagedSystemId: string | null;
   onCreated: (id: string, managedSystemId: string) => void;
-  /** B2e fixup — reports whether the form holds unsaved edits, so the route
-      can confirm before a selection discards them. */
-  onDirtyChange?: (dirty: boolean) => void;
+  /** Share the create form's guarded exit with the list's row selection. */
+  registerExit?: (request: ((proceed: () => void) => void) | null) => void;
   onCancel: () => void;
 }
 
@@ -74,10 +72,9 @@ export function useMilestoneCreateParts({
   actors,
   defaultManagedSystemId,
   onCreated,
-  onDirtyChange,
+  registerExit,
   onCancel,
 }: MilestoneCreatePanelProps): MilestoneCreateParts {
-  const ime = useImeEnterGuard();
   const [title, setTitle] = React.useState('');
   const [why, setWhy] = React.useState('');
   const [managedSystemId, setManagedSystemId] = React.useState(defaultManagedSystemId ?? '');
@@ -86,8 +83,6 @@ export function useMilestoneCreateParts({
   const [startDate, setStartDate] = React.useState('');
   const [targetDate, setTargetDate] = React.useState('');
   const [formError, setFormError] = React.useState<string | null>(null);
-  // B2e fixup — the header close confirms before discarding an unsaved draft.
-  const [confirmingClose, setConfirmingClose] = React.useState(false);
 
   // Same literal field order every render, so retry equality below is sound.
   const payload: CreateMilestoneRequest = {
@@ -139,20 +134,6 @@ export function useMilestoneCreateParts({
     if (!areaStillValid) setAnalyticsAreaId('');
   }
 
-  React.useEffect(() => {
-    onDirtyChange?.(dirty);
-    // Unmount always reports clean (cancel, create success, confirmed switch).
-    return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
-
-  function requestClose(): void {
-    if (dirty) {
-      setConfirmingClose(true);
-      return;
-    }
-    onCancel();
-  }
-
   // R5 (Astra P2-1) — the mounted instance is the create session. React
   // Query may deliver the mutation result after the form was dismissed or
   // superseded; such a completion is stale and must not drive the route
@@ -181,27 +162,30 @@ export function useMilestoneCreateParts({
       // session: ignore it so it cannot close a newer create form or select
       // the abandoned record.
       if (!sessionMountedRef.current) return;
+      surface.markSaved();
       onCreated(created.id, created.primary_managed_system_id);
     },
     onError: (err) => setFormError(mapUnknownError(err).message),
   });
 
-  const { errors, handleSubmit, clearError } = useValidatedSubmit<MilestoneCreateValues>({
-    validate: (values) => {
-      const next: Partial<Record<keyof MilestoneCreateValues, string>> = {};
-      if (values.title.trim() === '') next.title = MILESTONE_CREATE_COPY.titleRequired;
-      if (values.why.trim() === '') next.why = MILESTONE_CREATE_COPY.whyRequired;
-      if (values.managedSystemId === '') {
-        next.managedSystemId = MILESTONE_CREATE_COPY.systemRequired;
-      } else if (!managedSystems.some((system) => system.id === values.managedSystemId)) {
-        // A scoped deep link can retain an archived system that the choices never offered.
-        next.managedSystemId = MILESTONE_CREATE_COPY.systemUnavailable;
-      }
-      if (values.startDate === '') next.startDate = MILESTONE_CREATE_COPY.startDateRequired;
-      if (values.targetDate === '') next.targetDate = MILESTONE_CREATE_COPY.targetDateRequired;
-      return next;
-    },
-    onValid: () => {
+  const validation: Partial<Record<keyof MilestoneCreateValues, string>> = {};
+  if (title.trim() === '') validation.title = MILESTONE_CREATE_COPY.titleRequired;
+  if (why.trim() === '') validation.why = MILESTONE_CREATE_COPY.whyRequired;
+  if (managedSystemId === '') {
+    validation.managedSystemId = MILESTONE_CREATE_COPY.systemRequired;
+  } else if (!managedSystems.some(system => system.id === managedSystemId)) {
+    // A scoped deep link can retain an archived system that the choices never offered.
+    validation.managedSystemId = MILESTONE_CREATE_COPY.systemUnavailable;
+  }
+  if (startDate === '') validation.startDate = MILESTONE_CREATE_COPY.startDateRequired;
+  if (targetDate === '') validation.targetDate = MILESTONE_CREATE_COPY.targetDateRequired;
+  const surface = useFormSurface<MilestoneCreateValues>({
+    values: { title, why, managedSystemId, startDate, targetDate },
+    dirty,
+    onRouteDiscard: onCancel,
+    disabledReason: Object.values(validation)[0],
+    validate: () => validation,
+    onSubmit: async () => {
       setFormError(null);
       // Astra finding 3 — an uncertain create (the server may have committed the
       // row but the response was lost) leaves the form open with an error. Keep
@@ -219,15 +203,16 @@ export function useMilestoneCreateParts({
         key = k;
       }
       lastAttemptFingerprintRef.current = fingerprint;
-      createMutation.mutate({ payload, idempotencyKey: key });
+      // onError publishes the failure beside this form's actions.
+      await createMutation.mutateAsync({ payload, idempotencyKey: key }).catch(() => {});
     },
   });
-  const submit = handleSubmit({ title, why, managedSystemId, startDate, targetDate });
-
-  function submitForm(event: React.FormEvent<HTMLFormElement>): void {
-    setFormError(null);
-    submit(event);
-  }
+  const { errors, clearError } = surface;
+  const { requestExit } = surface;
+  React.useLayoutEffect(() => {
+    registerExit?.(requestExit);
+    return () => registerExit?.(null);
+  }, [registerExit, requestExit]);
 
   const requiredLabel = (label: React.ReactNode) => (
     <>
@@ -238,14 +223,13 @@ export function useMilestoneCreateParts({
 
   return {
     kind: 'create',
-    requestClose,
+    requestClose: () => requestExit(onCancel),
     title: GLOSSARY.milestoneCreate,
     body: (
       <>
-        <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
+        <form {...surface.formProps}
           className="min-h-0 flex-1 overflow-y-auto"
           data-testid="milestone-create-panel"
-          onSubmit={submitForm}
         >
           <div className="px-4 pb-3 pt-4">
             <MilestonePanelSectionTitle>{GLOSSARY.milestoneCreate}</MilestonePanelSectionTitle>
@@ -429,29 +413,14 @@ export function useMilestoneCreateParts({
             </FieldRow>
           </div>
           <div className="flex items-center gap-2 border-t border-border-subtle px-4 py-3">
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={createMutation.isPending}
-              disabledReason={createMutation.isPending ? MILESTONE_CREATE_COPY.submitting : undefined}
-            >
-              생성
-            </Button>
-            <Button type="button" variant="subtle" size="sm" onClick={onCancel}>
+            <FormSurfaceSubmit {...surface.submitProps} variant="primary" size="sm">생성</FormSurfaceSubmit>
+            <Button type="button" variant="subtle" size="sm" onClick={() => requestExit(onCancel)}>
               취소
             </Button>
             {formError !== null && <span className="text-sm text-accent-danger">{formError}</span>}
           </div>
         </form>
-        <DirtyConfirmation
-          open={confirmingClose}
-          onConfirm={() => {
-            setConfirmingClose(false);
-            onCancel();
-          }}
-          onCancel={() => setConfirmingClose(false)}
-        />
+        {surface.confirmation}
       </>
     ),
   };

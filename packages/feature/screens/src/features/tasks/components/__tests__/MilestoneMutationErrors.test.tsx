@@ -161,7 +161,7 @@ describe('Milestone create idempotency', () => {
 
     await user.click(submit);
 
-    expect(screen.getByText('제목을 입력해 주세요.')).toBeVisible();
+    expect(screen.getByText('제목을 입력해 주세요.', { selector: 'p' })).toBeVisible();
     expect(screen.queryByText('제목, 사유, 시스템, 시작일, 목표일을 입력해 주세요.')).toBeNull();
     expect(title).toHaveAttribute('aria-invalid', 'true');
     expect(title).toHaveFocus();
@@ -175,7 +175,7 @@ describe('Milestone create idempotency', () => {
     expect(screen.getByRole('textbox', { name: '이 마일스톤의 목적' })).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('시작일')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('목표일')).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByText('사유를 입력해 주세요.')).toBeVisible();
+    expect(screen.getByText('사유를 입력해 주세요.', { selector: 'p' })).toBeVisible();
     expect(screen.getByText('시작일을 선택해 주세요.')).toBeVisible();
     expect(screen.getByText('목표일을 선택해 주세요.')).toBeVisible();
   });

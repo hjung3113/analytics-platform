@@ -14,8 +14,8 @@ const view = (over: Partial<SaveViewDialogProps> = {}) => render(<I18nProvider><
 const fail = (reason: 'conflict' | 'forbidden' | 'unavailable' | 'invalid'): Result<unknown> => ({ ok: false, reason });
 
 describe('SaveViewDialog', () => {
-  it('keeps the unblocked submit button enabled without block attributes', () => {
-    view();
+  it('keeps a valid unblocked submit button enabled without block attributes', () => {
+    view({ initialName: 'My view' });
     const save = screen.getByRole('button', { name: '저장' });
     expect(save).toBeEnabled();
     expect(save).not.toHaveAttribute('aria-disabled');
@@ -63,15 +63,17 @@ describe('SaveViewDialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it('closes on success and sends the unit, name and chosen audience only on the final save', async () => {
+  it.each(['click', 'shortcut'])('closes on success and sends the chosen audience only on the final save by %s', async method => {
     const user = userEvent.setup();
     const onSubmit = vi.fn().mockResolvedValue({ ok: true, value: null });
     const onOpenChange = vi.fn();
     view({ onSubmit, onOpenChange, visibilityOptions: [{ value: 'private', label: '나만' }, { value: 'team', label: '팀' }] });
+    await waitFor(() => expect(screen.getByRole('radio', { name: /조건 세트/ })).toHaveFocus());
     await user.type(screen.getByRole('textbox', { name: '뷰 이름' }), '  뷰1 ');
     await user.click(screen.getByRole('radio', { name: '팀' }));
     expect(onSubmit).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '저장' }));
+    if (method === 'shortcut') await user.keyboard('{Meta>}{Enter}{/Meta}');
+    else await user.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(onSubmit).toHaveBeenCalledWith({ mode: 'new', unit: 'condition-set', name: '뷰1', visibility: 'team' });
   });
