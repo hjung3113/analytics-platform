@@ -1,11 +1,11 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { groupId, type GroupMember } from '@ap/contracts';
 import { createRegistry, I18nProvider, PeopleNamesScope, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
-import { ActorName, useActorNameList } from '../ActorName';
+import { ActorName } from '../ActorName';
 
 const KNOWN = 'a1b2c3d4-0000-4000-8000-000000000001';
 /** What a tooltip shows of an id: the first eight characters and «…» (`shortId`). */
@@ -19,21 +19,14 @@ const menu = testMenu();
 const registry = createRegistry({ spaces: [space], groups: [{ id: groupId('overview'), space: space.id, label: menu.label, icon: menu.icon }], menus: [menu] });
 const person = (userId: string, displayName: string): GroupMember => ({ userId, displayName, affiliation: '' });
 
-function mount(children: ReactNode) {
-  const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.flatMap(id => id === KNOWN || id === NAMESAKE ? [person(id, '김개발')] : []));
+function mount(children: ReactNode, lookup = async (ids: readonly string[]) => ids.flatMap(id => id === KNOWN || id === NAMESAKE ? [person(id, '김개발')] : [])) {
+  const lookupPeople = vi.fn(lookup);
   const session = testSession([], { user: { id: ME } });
   const adapter = testAdapter({ lookupPeople, session: () => session });
   render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{children}</PlatformProvider></I18nProvider>);
   return lookupPeople;
 }
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
-/** Text a person can see: text under a `hidden` element is out of the page. */
-function visibleText(root: Element): string {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let text = '';
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('[hidden]')) text += node.textContent;
-  return text;
-}
 
 afterEach(cleanup);
 
@@ -51,9 +44,39 @@ it('reads the looked-up name, «나» for the viewer and a short id for anyone e
 it('shows a name the read already carries and asks nothing for it; an empty one falls back to the Kernel rule', async () => {
   const lookupPeople = mount(<PeopleNamesScope><ActorName id={UNNAMED} name="서버 이름" /> <ActorName id={KNOWN} name="" /></PeopleNamesScope>);
   await flush();
-  expect(screen.getByText('서버 이름')).toHaveAttribute('title', UNNAMED);
+  expect(screen.getByText('서버 이름')).not.toHaveAttribute('title');
   expect(screen.getByText('김개발')).toBeInTheDocument();
   expect(lookupPeople.mock.calls.flatMap(([ids]) => ids)).toEqual([KNOWN]);
+});
+
+it('uses a generic name when the Kernel fallback would expose the whole id, and keeps a shortened fallback', async () => {
+  mount(<><ActorName id="opaque" /><ActorName id={UNNAMED} /></>);
+  await flush();
+  expect(screen.getByText('이름 확인 불가')).toBeVisible();
+  expect(screen.getByText('사용자 abcdef12')).toBeVisible();
+  expect(document.body.textContent).not.toContain('opaque');
+  expect(document.body.textContent).not.toContain(UNNAMED);
+});
+
+it.each([
+  ['exact', KNOWN, KNOWN, '이름 확인 불가'],
+  ['padded', KNOWN, ` ${KNOWN} `, '이름 확인 불가'],
+  ['uppercase UUID', KNOWN, KNOWN.toUpperCase(), '이름 확인 불가'],
+  ['padded display', KNOWN, ' 김개발 ', '김개발'],
+  ['case-sensitive opaque id', 'opaque', 'OPAQUE', 'OPAQUE'],
+  ['opaque id padded on both sides', 'opa-42 ', 'opa-42 ', '이름 확인 불가'],
+  ['opaque id padded, the name is its Kernel fallback', 'opa-42 ', '사용자 opa-42', '이름 확인 불가'],
+])('normalises %s text from both the read and the directory', async (_case, id, name, expected) => {
+  const mountLookup = mount(<>
+    <button type="button">읽기 <ActorName id={id} name={name} /></button>
+    <button type="button">조회 <ActorName id={id} /></button>
+  </>, async () => [person(id, name)]);
+  await flush();
+  expect(mountLookup).toHaveBeenCalledWith([id], expect.any(AbortSignal));
+  for (const source of ['읽기', '조회']) {
+    const button = screen.getByRole('button', { name: `${source} ${expected}` });
+    expect(button.querySelector('span')?.textContent).toBe(expected);
+  }
 });
 
 it.each([null, undefined, ''])('reads «—» without a person (%s)', id => {
@@ -63,81 +86,55 @@ it.each([null, undefined, ''])('reads «—» without a person (%s)', id => {
   expect(lookupPeople).not.toHaveBeenCalled();
 });
 
-it('describes the name by a hidden element holding the full id, once, closed and open (C7)', async () => {
-  mount(<ActorName id={KNOWN} />);
+it('renders plain text without an id in the DOM, title, description or tooltip', async () => {
+  const user = userEvent.setup();
+  mount(<><ActorName id={KNOWN} /><button type="button">다음 동작</button></>);
   await flush();
   const name = screen.getByText('김개발');
-  expect(name).toHaveAttribute('tabindex', '0');
-  const described = document.getElementById(name.getAttribute('aria-describedby') ?? '');
-  expect(described).toHaveAttribute('hidden');
-  expect(described).toHaveTextContent(new RegExp(`^${KNOWN}$`));
-  expect(name).toHaveAccessibleDescription(KNOWN);
+  expect(name).not.toHaveAttribute('tabindex');
+  expect(name).not.toHaveAttribute('title');
+  expect(name).not.toHaveAttribute('aria-describedby');
   expect(name).not.toHaveAttribute('aria-description');
-  // Closed, the id is never visible text of the page.
-  expect(visibleText(document.body)).not.toContain(KNOWN);
-  // Pointer hover keeps the native title (the look before this piece).
-  expect(name).toHaveAttribute('title', KNOWN);
-  // Keyboard focus opens the short id (first eight characters and «…») as a tooltip, never the full id as visible text;
-  // the description (and the native title on hover) stays the full id.
-  act(() => { name.focus(); });
-  expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN_SHORT);
-  expect(screen.getByRole('tooltip')).not.toHaveTextContent(KNOWN);
-  expect(visibleText(document.body)).not.toContain(KNOWN);
-  expect(name).toHaveAccessibleDescription(KNOWN);
-  expect(name).toHaveAttribute('title', KNOWN);
+  expect(name).not.toHaveAccessibleDescription();
+  expect(document.body.textContent).not.toContain(KNOWN);
+  await user.hover(name);
+  await user.tab();
+  expect(screen.getByRole('button', { name: '다음 동작' })).toHaveFocus();
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  expect(document.body.textContent).not.toContain(KNOWN_SHORT);
 });
 
-it('draws its keyboard focus outline clear of the glyphs, like other inline focusables', async () => {
-  mount(<ActorName id={KNOWN} />);
-  await flush();
-  expect(screen.getByText('김개발')).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-focus-ring');
-});
-
-it('in a list, each person\'s first name is the tab stop with the tooltip; a repeat is not focusable and is described by that same id element', async () => {
+it('keeps repeated names as text and Tab moves directly to the next control', async () => {
   const user = userEvent.setup();
   const ids = [KNOWN, UNNAMED, KNOWN, null, KNOWN];
-  function Rows() {
-    const names = useActorNameList(ids);
-    return <ul>{ids.map((id, index) => <li key={index}><ActorName id={id} {...names(index)} /></li>)}</ul>;
-  }
-  mount(<PeopleNamesScope><Rows /><button type="button">다음 동작</button></PeopleNamesScope>);
+  mount(<PeopleNamesScope><ul>{ids.map((id, index) => <li key={index}><ActorName id={id} /></li>)}</ul><button type="button">다음 동작</button></PeopleNamesScope>);
   await flush();
   const [first, ...repeats] = screen.getAllByText('김개발');
   expect(repeats).toHaveLength(2);
-  expect(first).toHaveAttribute('tabindex', '0');
-  const description = document.getElementById(first!.getAttribute('aria-describedby') ?? '');
-  expect([description?.hidden, description?.textContent]).toEqual([true, KNOWN]);
-  for (const repeat of repeats) {
-    expect(repeat).not.toHaveAttribute('tabindex');
-    expect(repeat).toHaveAttribute('title', KNOWN);
-    expect(repeat.getAttribute('aria-describedby')).toBe(first!.getAttribute('aria-describedby'));
+  for (const name of [first, ...repeats]) {
+    expect(name).not.toHaveAttribute('tabindex');
+    expect(name).not.toHaveAttribute('title');
+    expect(name).not.toHaveAccessibleDescription();
   }
-  // One id element per person: the repeats render none of their own.
-  expect(document.querySelectorAll('[hidden]')).toHaveLength(2);
-  // Tab visits one name per person, then moves on; the first name opens the tooltip.
-  await user.tab();
-  expect(first).toHaveFocus();
-  expect(screen.getByRole('tooltip')).toHaveTextContent(KNOWN_SHORT);
-  expect(screen.getByRole('tooltip')).not.toHaveTextContent(KNOWN);
-  await user.tab();
-  expect(screen.getByText('사용자 abcdef12')).toHaveFocus();
+  expect(screen.getByText('사용자 abcdef12')).toBeVisible();
   await user.tab();
   expect(screen.getByRole('button', { name: '다음 동작' })).toHaveFocus();
+  expect(screen.queryByRole('tooltip')).toBeNull();
 });
 
-it('inside a control: no tab stop; it holds the id element the control is described by, and the id stays on pointer hover', async () => {
+it('inside a control: the name reads as part of the control and does not describe it with an id', async () => {
   const user = userEvent.setup();
   const select = vi.fn();
-  mount(<button type="button" aria-describedby="publisher" onClick={select}>r2 <ActorName id={KNOWN} mode="inControl" descriptionId="publisher" /></button>);
+  mount(<button type="button" onClick={select}>r2 <ActorName id={KNOWN} /></button>);
   await flush();
   const button = screen.getByRole('button', { name: 'r2 김개발' });
-  expect(button).toHaveAccessibleDescription(KNOWN);
+  expect(button).not.toHaveAccessibleDescription();
   const name = screen.getByText('김개발');
   expect(name).not.toHaveAttribute('tabindex');
-  expect(name).toHaveAttribute('title', KNOWN);
+  expect(name).not.toHaveAttribute('title');
   await user.tab();
   expect(button).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(select).toHaveBeenCalledTimes(1);
-  expect(visibleText(document.body)).not.toContain(KNOWN);
+  expect(document.body.textContent).not.toContain(KNOWN);
 });

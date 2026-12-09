@@ -241,19 +241,19 @@ export interface GroupRecord {
   id: string;
   name: string;
   /** Existing internal members only (a person who left the directory is not shown or counted). */
-  members: { id: string; displayName: string }[];
+  members: PersonRow[];
   managerIds: string[];
 }
 
 interface GroupRow extends Record<string, unknown> {
   id: string;
   name: string;
-  members: { id: string; displayName: string }[];
+  members: PersonRow[];
   manager_ids: string[];
 }
 
 const GROUP_COLUMNS = sql`g.id, g.name,
-  coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'displayName', a.display_name) order by a.display_name, a.id)
+  coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'displayName', a.display_name, 'department', a.department) order by a.display_name, a.id)
             from platform.saved_view_group_members m join core.actors a on a.id = m.actor_id
             where m.group_id = g.id and m.is_member and a.workspace_id = g.workspace_id and a.actor_type = 'internal_member'), '[]'::jsonb) as members,
   coalesce((select array_agg(m.actor_id::text order by m.actor_id)
@@ -358,6 +358,7 @@ export async function existingGroupIds(
 export interface PersonRow {
   id: string;
   displayName: string;
+  department: string | null;
 }
 
 export async function peopleByIds(
@@ -366,11 +367,11 @@ export async function peopleByIds(
   ids: readonly string[],
 ): Promise<PersonRow[]> {
   if (ids.length === 0) return [];
-  const { rows } = await tx.execute<{ id: string; display_name: string }>(sql`
-    select id::text as id, display_name from core.actors
+  const { rows } = await tx.execute<{ id: string; display_name: string; department: string | null }>(sql`
+    select id::text as id, display_name, department from core.actors
     where workspace_id = ${workspaceId} and actor_type = 'internal_member' and id = any(${sqlUuidArray(ids)})
     order by display_name, id`);
-  return rows.map((r) => ({ id: r.id, displayName: r.display_name }));
+  return rows.map((r) => ({ id: r.id, displayName: r.display_name, department: r.department }));
 }
 
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -381,11 +382,11 @@ export async function searchPeopleByName(
   query: string,
   limit: number,
 ): Promise<PersonRow[]> {
-  const { rows } = await tx.execute<{ id: string; display_name: string }>(sql`
-    select id::text as id, display_name from core.actors
+  const { rows } = await tx.execute<{ id: string; display_name: string; department: string | null }>(sql`
+    select id::text as id, display_name, department from core.actors
     where workspace_id = ${workspaceId} and actor_type = 'internal_member' and display_name ilike ${`%${escapeLike(query)}%`}
     order by display_name, id limit ${limit}`);
-  return rows.map((r) => ({ id: r.id, displayName: r.display_name }));
+  return rows.map((r) => ({ id: r.id, displayName: r.display_name, department: r.department }));
 }
 
 // ---- import mapping ----

@@ -780,7 +780,7 @@ Saved View는 단순 Filter 저장 기능이 아니라 플랫폼 공통 자산�
 
 저장소는 `SavedViewStore` 포트(앱이 `PlatformProvider`에 주입, QueryHistory와 같은 방식; 없으면 기능과 UI가 없다)다. mock 빌드는 브라우저 로컬 시뮬레이션이고, 실서버 조립은 `@ap/http-adapter`의 HTTP 저장소(같은 transport·세션·CSRF)를 주입한다.
 
-- **결정됨([ADR-0099](../adr/0099-server-saved-view-persistence.md), 2026-10-29)**: 객체 ACL만 서버가 판정, 회수 뒤 소유자 비공개(승인본 유지), 대기 제안과 승인본 분리, 공유 그룹 관리자, 낙관적 동시성(`expectedVersion` 원자), 감사에 페이로드 없음, 브라우저 로컬 이전의 멱등·부분 실패 복구, 사람 조회는 같은 workspace 활성 구성원(`affiliation` 빈 문자열). 전송 계약은 `@ap/contract-schemas`의 명령·응답 스키마다. 시안의 임의 재등록은 계약이 아니다.
+- **결정됨([ADR-0099](../adr/0099-server-saved-view-persistence.md), 2026-10-29)**: 객체 ACL만 서버가 판정, 회수 뒤 소유자 비공개(승인본 유지), 대기 제안과 승인본 분리, 공유 그룹 관리자, 낙관적 동시성(`expectedVersion` 원자), 감사에 페이로드 없음, 브라우저 로컬 이전의 멱등·부분 실패 복구, 사람 조회는 같은 workspace의 내부 구성원으로 한정하며 소속(`affiliation`)은 ADR-0099 §6의 사람 디렉터리 규칙을 따른다. 전송 계약은 `@ap/contract-schemas`의 명령·응답 스키마다. 시안의 임의 재등록은 계약이 아니다.
 - **구현됨(#1105a)**: `POST /api/v1/platform/saved-views/commands`·`POST /api/v1/platform/people/lookup`(Fastify, `platform` 스키마 저장, 감사, 이전 멱등). 세부는 ADR-0099 §6.
 - **공식 신청과 판정(#2765)**
 

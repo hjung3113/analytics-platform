@@ -536,15 +536,17 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 ### ActorName (#3763)
 
-`@ap/components`의 `ActorName`은 사람 id 하나를 이름으로 보인다. 문구는 Kernel `useActorLabels` 규칙 하나다(이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>», [Kernel §4](kernel.md#4-platform-kernel-responsibilities)). `usePeopleNames`를 거치므로 `PeopleNamesScope` 안에서는 화면의 조회 하나에 합쳐진다. 행마다 쓰는 목록은 화면을 범위로 감싼다. `id`가 `null`·`undefined`·빈 문자열이면 «—»를 주변 줄의 글자로 보이고 아무것도 묻지 않는다. 읽기가 이미 표시 이름을 싣고 오면 선택 `name`으로 넘긴다: 그 이름을 그대로 보이고 그 id는 묻지 않으며, 빈 이름이면 Kernel 규칙으로 돌아간다. 메뉴는 `<span title={id}>{label(id)}</span>`를 직접 만들지 않는다.
+`@ap/components`의 `ActorName`은 사람 id 하나를 Kernel `useActorLabels` 규칙으로 표시한다. 조회한 이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>»를 쓴다([Kernel §4](kernel.md#4-platform-kernel-responsibilities)). 목록을 `PeopleNamesScope`로 감싸면 행의 이름 조회를 하나로 묶는다. `id`가 `null`·`undefined`·빈 문자열이면 «—»를 표시한다. 읽기에 표시 이름이 있으면 `name`으로 넘겨 조회를 건너뛴다. 공백만 있는 `name`은 Kernel 규칙을 따른다. 전달받거나 조회한 이름은 앞뒤 공백을 걷어 내고, 전체 id와 같으면 «이름 확인 불가»로 표시한다. UUID는 대소문자 차이도 같은 값으로 본다. Kernel의 대체 표기가 전체 id를 포함할 때도 «이름 확인 불가»를 쓴다.
 
-전체 id는 모든 사용자에게 닿고 화면의 보이는 글자가 되지 않는다. 포인터는 지금처럼 native `title`로 본다.
+이름은 주변 문장이나 컨트롤의 일부인 평문이다. 이름에 별도 Tab 정지나 id 툴팁·`title`·접근성 설명을 두지 않는다. 목록과 버튼 안에서도 `<ActorName id={id} />`를 쓰고, 글자 스타일은 감싼 자리와 `className`으로 정한다.
 
-- **단독 이름**(머리글의 만든 사람·발행자처럼 한 번 나오는 이름, 기본 `mode="own"`): 이름이 Tab 정지이고 키보드 포커스(`:focus-visible`)에서 id의 짧은 꼴(`shortId`: 앞 8자와 «…»)을 `@ap/ui` `FocusTooltip`으로 연다. 전체 id는 툴팁 글자로도 보이지 않고 native `title`(포인터)과 숨은 id 요소(보조 기술)에만 있다. 이름 조회가 이름만 돌려주고 소속·역할은 돌려주지 않아(`usePeopleNames`는 id→이름 맵) 툴팁에 읽을 수 있는 정보는 이 짧은 id뿐이다([LOG-12](../../menus/log-dev/AGENTS.md)의 사람 눈에 보이는 id는 짧게). 포커스 표시는 인라인 글자의 공유 모양(`focus-ring` outline, 글자에서 2px 바깥)이다. 설명은 `hidden` 요소에 담은 id를 `aria-describedby`로 가리킨다: 닫힌 동안과 열린 동안 모두 그 id 한 번이고, 보이는 화면 글자에는 이름만 든다. `aria-description`은 쓰지 않는다(보조 기술 지원이 더 좁다). 숨은 요소의 글자는 DOM `textContent`에는 남으므로, 테스트는 「보이는 글자」와 「설명」을 따로 단언한다.
-- **목록**(변경점·이력·활동·첨부처럼 같은 사람이 행마다 나오는 목록): 목록이 그리는 순서의 id 배열로 `useActorNameList(ids)`를 한 번 부르고 각 행에 `{...names(index)}`를 준다. 사람마다 첫 이름만 위의 단독 이름(Tab 정지·툴팁·id 요소)이고, 같은 사람의 뒤 이름(`mode="repeat"`)은 Tab 정지 없이 `title`을 두고 첫 이름의 id 요소를 `aria-describedby`로 가리킨다. 그래서 Tab은 사람마다 한 번 멈춘다. 반복 이름은 같은 id 요소를 `aria-describedby`로 가리키는 것까지가 코드가 보장하는 범위이고, 낭독기가 이를 실제로 어떻게 안내하는지는 확인하지 않았다. 사람별 첫 이름의 Tab 정지·툴팁으로 키보드·낭독기 모두 id에 닿으므로 목록마다 따로 두는 id 버튼은 없다.
-- **컨트롤 안의 이름**(리비전 행 버튼처럼 이름이 버튼·링크 안에 있을 때): 이름은 `mode="inControl"`과 `descriptionId`를 받아 Tab 정지 없이 `title`과 그 id의 숨은 id 요소를 둔다. 컨트롤이 그 행의 Tab 정지 하나로 남고 `aria-describedby={descriptionId}`로 사람 id를 설명으로 갖는다. 새 툴팁은 없다(포인터는 이름의 `title`). **받아들인 한계(결정: 단순함 우선):** 이 버튼에 키보드로 포커스해도 id가 눈에 보이게 열리지 않는다. 눈으로 보는 키보드 사용자는 같은 사람의 첫 이름에서 Tab 정지와 툴팁으로 id에 닿으므로, 행 버튼마다 같은 정보를 한 번 더 주는 툴팁이나 목록당 버튼은 두지 않는다.
+### PersonPicker (#3764)
 
-모양은 기존과 같다(글자 스타일은 감싼 자리를 따르고 `className`으로 더한다).
+`@ap/components`의 `PersonPicker`는 `label`, 호스트의 `search: PeopleSearch`, `value: GroupMember | null`과 `onChange`를 받는 단일 사람 선택 필드다. 선택값의 `userId`는 소비자가 쓰기 명령에 전달한다. 화면과 접근성 이름에는 필드 라벨과 사람의 표시 이름·부서를 쓴다. 콤보박스 목록에는 «이름 (부서)»로 표시해 동명이인을 구분한다. 부서까지 같으면 디렉터리가 제공한 표기가 같다. 목록을 연 채 검색해도 현재 선택 이름은 값의 글자색을 유지한다.
+
+이름과 부서의 앞뒤 공백을 걷어 낸다. 이름이 비어 있거나 전체 id와 같으면 «이름 확인 불가»로 표시한다. 부서가 전체 id와 같으면 생략한다. UUID의 일치 여부는 `ActorName`과 같은 규칙으로 판정한다.
+
+`initialOptions`를 주면 입력 전 후보를 보여 준다. 미리 고를 사람은 소비자가 `value`로 넘긴다. 검색은 입력이 잠시 멈춘 뒤 시작하며 새 검색에서 이전 요청을 중단한다. 팝업이 열려 있는 동안 하나의 라이브 영역에서 조회 중, 실패, 빈 결과를 알린다. 실패 시 «다시 시도»를 누르면 검색 입력으로 포커스를 돌린 뒤 조회한다. 화살표로 이동하면 활성 후보가 보이는 위치로 목록이 스크롤되며 Enter로 고른다. Escape로 목록을 접고, 빈 검색칸의 Backspace나 선택 해제 버튼으로 선택을 비운다. `required`와 `error`는 `FormField`의 필수 표시, 오류 연결과 `aria-invalid`에 반영한다.
 
 ### Domain Component
 

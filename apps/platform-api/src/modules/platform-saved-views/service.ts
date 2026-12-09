@@ -95,6 +95,11 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x) => b.includes(x));
 const hashOf = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const ok = <T>(value: T): { ok: true; value: T } => ({ ok: true, value });
+const asMember = (row: repo.PersonRow) => ({
+  userId: row.id,
+  displayName: row.displayName,
+  affiliation: row.department?.trim() ?? '',
+});
 
 export function createSavedViewService(deps: SavedViewServiceDeps) {
   const now = deps.now ?? Date.now;
@@ -668,11 +673,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
           memberCount: group.members.length,
           ...(group.managerIds.length > 0 ? { managerIds: group.managerIds } : {}),
         },
-        members: group.members.map((m) => ({
-          userId: m.id,
-          displayName: m.displayName,
-          affiliation: '',
-        })),
+        members: group.members.map(asMember),
         capabilities: {
           canView: actor.approver || member || manager,
           canEditMembers: mutable,
@@ -791,12 +792,6 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
     });
 
   // ---- people ----
-
-  const asMember = (p: repo.PersonRow) => ({
-    userId: p.id,
-    displayName: p.displayName,
-    affiliation: '',
-  });
 
   /** Same directory as `lookupPeople`; an exact id hit is always kept, whatever the result cap. */
   const searchPeople = (session: SavedViewSession, rawQuery: string) =>
