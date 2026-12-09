@@ -45,6 +45,14 @@ function mount(search = '', draft: Record<string, unknown> | null = null, id = m
   }, menuAction: async req => { writes.push(req); if (createInvalid && req.action === 'logKnowledge.specDraftCreate') return { outcome: 'invalid', fieldErrors: [{ path: ['modelId'], code: 'draft_exists' }] } as unknown as ActionResponse<never>; return saveInvalid ? { outcome: 'invalid', fieldErrors: [{ path: ['text'], code: 'malformed' }] } as unknown as ActionResponse<never> : (conflict ? { outcome: 'conflict', currentVersion: '2' } : { outcome: 'ok', data: { revisionId: rev, version: '2' }, version: '2' }) as unknown as ActionResponse<never>; } });
   return mountWith({ registry, adapter, ui: <SpecScreen params={{ modelId: id }} />, slot: true });
 }
+/** Text a person can see: a name's id sits in a hidden element (`ActorName`, #3763), DOM text but out of the page. */
+function visibleText(root: Element): string {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('[hidden]')) text += node.textContent;
+  return text;
+}
+
 describe('production model spec screen', () => {
   it('opens a connected change by its existing link without printing the UUID', async () => {
     mount('&module=ARM');
@@ -448,7 +456,7 @@ describe('production model spec screen', () => {
     const history = await screen.findByRole('tabpanel', { name: lang === 'ko' ? 'Revision 이력' : 'Revision history' });
     // The publisher is a person label since rq12 Q47 («사용자 admin»: the lookup knows no name for the fixture id).
     const line = `${lang === 'ko' ? '사용자' : 'User'} admin · 2026-11-01 09:00`;
-    expect(await within(history).findByText((_, node) => node?.tagName === 'P' && node.textContent === line)).toBeTruthy();
+    expect(await within(history).findByText((_, node) => node?.tagName === 'P' && visibleText(node) === line)).toBeTruthy();
   });
 
   // UX C3: every dialog names its close button in the active language.
@@ -530,7 +538,11 @@ describe('people on the model spec', () => {
     const history = await screen.findByRole('tabpanel', { name: 'Revision 이력' });
     await person(history, EARLIER, '강민서');
     expect(within(history).getByText('— · —')).toBeTruthy();
-    for (const id of [PUBLISHER, EARLIER]) expect(document.body.textContent).not.toContain(id);
+    // The id is never visible text; the header name (its own tab stop) is described by it through a hidden element (#3763 C7).
+    for (const id of [PUBLISHER, EARLIER]) expect(visibleText(document.body)).not.toContain(id);
+    const publisher = header.querySelector<HTMLElement>(`[title="${PUBLISHER}"]`)!;
+    const description = document.getElementById(publisher.getAttribute('aria-describedby') ?? '');
+    expect([description?.hidden, description?.textContent]).toEqual([true, PUBLISHER]);
   });
 
   it('names each change author, and one without a name as «사용자 xxxxxxxx», with the id as its title', async () => {
@@ -540,6 +552,19 @@ describe('people on the model spec', () => {
     const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
     await person(changes, AUTHOR, '윤도현');
     await person(changes, UNNAMED, '사용자 bbbbbbbb');
-    for (const id of [AUTHOR, UNNAMED]) expect(changes.textContent).not.toContain(id);
+    for (const id of [AUTHOR, UNNAMED]) expect(visibleText(changes)).not.toContain(id);
+  });
+
+  it('makes only each change author\'s first name a tab stop; repeats point at its id element (#3763)', async () => {
+    people = { [AUTHOR]: '윤도현' };
+    extraChanges = [AUTHOR, AUTHOR, UNNAMED].map((createdBy, index) => ({ ...change, id: `00000007-0000-4000-8000-00000000001${index}`, createdBy }));
+    mount('&tab=changes');
+    const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
+    await person(changes, AUTHOR, '윤도현');
+    const [first, ...repeats] = changes.querySelectorAll<HTMLElement>(`[title="${AUTHOR}"]`);
+    expect(first?.getAttribute('tabindex')).toBe('0');
+    expect(repeats.length).toBe(1);
+    expect(repeats.every(name => !name.hasAttribute('tabindex') && name.getAttribute('aria-describedby') === first?.getAttribute('aria-describedby'))).toBe(true);
+    expect(changes.querySelector(`[title="${UNNAMED}"]`)?.getAttribute('tabindex')).toBe('0');
   });
 });

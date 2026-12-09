@@ -91,6 +91,10 @@ describe('confirmed knowledge search', () => {
     expect(document.body.textContent).not.toMatch(/9854|9853|총\s*\d|\d+\s*\/\s*\d+/);
     expect(screen.getByRole('button', { name: '더 보기' })).toBeTruthy();
   });
+  it('reads the excerpt through the SDK user-text rule, so Korean breaks between words (#3763)', async () => {
+    mount();
+    expect((await screen.findByText(item.excerpt)).className).toContain('user-text');
+  });
   it('shows no-result guidance with no result title or fabricated counts', async () => {
     data.items = [];
     mount();

@@ -20,7 +20,7 @@ const entryTitle = (entry: IssueActivityEntry) => {
 };
 
 function PlainText({ text }: { text: string }) {
-  return <p className="whitespace-pre-wrap break-words">{text}</p>;
+  return <p className="user-text">{text}</p>;
 }
 
 function ActivityContent({ entry, roundLabels, onPreview }: {

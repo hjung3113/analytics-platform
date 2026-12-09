@@ -2,8 +2,8 @@ import { fileMessages, itemBadgeMessages, itemMessages } from '../../messages';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, attachmentReferenceError, FileAttachmentEntry, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead, type useFileAttachments } from '@ap/components';
-import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
+import { ActivityStream, ActorName, attachmentReferenceError, FileAttachmentEntry, OutcomeView, RichCommentComposer, useActorNameList, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead, type useFileAttachments } from '@ap/components';
+import { useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
   ITEM_COMMENT_BODY_MAX, itemActivityEndpoint, itemComment,
@@ -54,7 +54,7 @@ function EntryContent({ entry, onPreview }: { entry: ItemActivityEntry; onPrevie
         <ArrowRight className="size-3 text-text-muted" aria-label={tx(itemMessages.from)} />
         <span>{stateLabel(entry.axis, entry.to, lang)}</span>
       </p>
-      <p className="whitespace-pre-wrap break-words break-keep">{entry.rationale}</p>
+      <p className="user-text">{entry.rationale}</p>
     </>;
     case 'revision': return <p className="t-mono">r{entry.revisionNo}</p>;
     case 'attachment': return <FileAttachmentEntry entry={entry} onPreview={onPreview} />;
@@ -150,13 +150,13 @@ export function ItemActivity({ item, hasFiles, files, comments }: {
   // One fragment in every state, so a failed read never remounts the composer (its draft and unconfirmed send live in it).
   const composerAndOutcome = <>{composer}{outcome && <OutcomeView response={outcome} onRetry={pages.restart} emptyText={tx(itemMessages.activityEmpty)} compact>{() => null}</OutcomeView>}</>;
 
-  // The screen's one people lookup (`PeopleNamesScope` in `ItemDetail`): one person reads the same in the header, revisions and here.
-  const label = useActorLabels(pages.rows.map(entry => entry.actorId));
-  const entries: ActivityStreamEntry[] = pages.rows.map(entry => {
+  // Each actor's first name is the tab stop to the id; repeats point at it (one stop per person).
+  const names = useActorNameList(pages.rows.map(entry => entry.actorId));
+  const entries: ActivityStreamEntry[] = pages.rows.map((entry, index) => {
     const Icon = ICON[entry.kind];
     return {
       id: entry.id, at: entry.at, icon: <Icon aria-hidden />, title: tx(entryTitle(entry)),
-      actor: <span title={entry.actorId}>{label(entry.actorId)}</span>, content: <EntryContent entry={entry} onPreview={files.openFile} />,
+      actor: <ActorName id={entry.actorId} {...names(index)} />, content: <EntryContent entry={entry} onPreview={files.openFile} />,
       references: entry.kind === 'comment' ? entry.references?.map(files.readChip) : undefined,
     };
   });

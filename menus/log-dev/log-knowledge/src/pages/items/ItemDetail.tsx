@@ -2,8 +2,8 @@ import { catalogMessages, commonMessages, fileMessages, itemMessages } from '../
 import { SearchX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ApiResponse } from '@ap/contracts';
-import { formatSummaryTime, PeopleNamesScope, PlatformLink, useActorLabels, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
-import { DetailDrawer, DetailRegions, FileAttachmentRegion, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
+import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
+import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useActorNameList, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
@@ -34,10 +34,9 @@ function NotFound({ revision }: { revision: number | null }) {
 function Header({ detail, viewing }: { detail: ItemDetailData; viewing: number }) {
   const { lang, t, tx } = useI18n();
   const { item, revision } = detail;
-  const label = useActorLabels([item.createdBy]);
   return <header className="grid gap-2">
     <p className="text-xs text-text-muted">
-      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <span title={item.createdBy}>{label(item.createdBy)}</span> {formatSummaryTime(item.createdAt, lang)} · {t('updated')} {formatSummaryTime(item.updatedAt, lang)}
+      <span className="t-mono">{itemNoLabel(item.itemNo)}</span> · r{viewing} · {tx(itemMessages.created)} <ActorName id={item.createdBy} /> {formatSummaryTime(item.createdAt, lang)} · {t('updated')} {formatSummaryTime(item.updatedAt, lang)}
       {viewing !== item.latestRevisionNo && <> · r{viewing} {tx(itemMessages.released)} {formatSummaryTime(revision.publishedAt, lang)}</>}
     </p>
   </header>;
@@ -158,7 +157,7 @@ function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, wa
   const attach = useMenuAction(itemAttachFiles);
   const remove = useMenuAction(itemDeleteFile);
   const { fetch } = useMenuFetch(itemAttachmentPreviewEndpoint);
-  const actor = useActorLabels(detail.files.map(file => file.uploadedBy));
+  const uploaders = useActorNameList(detail.files.map(file => file.uploadedBy));
   const files = useFileAttachments({
     files: detail.files, canCite: canComment && !comments.locked, draft, updateDraft,
     archivedAttachmentIds: new Set(detail.archivedAttachmentIds),
@@ -171,7 +170,7 @@ function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, wa
         appearance="card" canAttach={canAttach} canDelete={canDelete} onPreview={files.openFile} link={files.link}
         linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} disabledReason={waitingReason}
         deletePending={remove.pending} deleteFile={(attachmentId, reason) => remove.run({ id: itemId, attachmentId, reason })}
-        renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <span title={file.uploadedBy}>{actor(file.uploadedBy)}</span></>} />} />,
+        renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <ActorName id={file.uploadedBy} {...uploaders(detail.files.indexOf(file))} /></>} />} />,
       properties: <ItemProperties detail={detail} write={write} />,
       activity: <ItemActivity item={detail.item} hasFiles={detail.files.length > 0} files={files} comments={comments} />,
     }} />

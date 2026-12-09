@@ -103,6 +103,7 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
     current.url = next;
     const q = next.indexOf('?');
     latest.current.onChange({ menuId, params, query: q === -1 ? '' : next.slice(q) }, how);
+    options.onWritten?.();
     return true;
   }, [navigation, readAddress, menuId, params]);
   const { matchRoute } = registry;

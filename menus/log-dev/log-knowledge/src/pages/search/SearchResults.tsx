@@ -23,7 +23,7 @@ export function SearchRows({ items, lag }: { items: KnowledgeSearchItem[]; lag: 
         {lag && <StatusBadge tone="warning">{tx(s.indexLag)}</StatusBadge>}
         {item.relatedCount > 0 && <PlatformLink href={href} className="text-accent-primary hover:underline">{tx(s.relatedItems(item.relatedCount))}</PlatformLink>}
       </div>
-      <p className="break-words text-sm text-text-secondary">{item.excerpt}</p>
+      <p className="user-text text-sm text-text-secondary">{item.excerpt}</p>
     </ObjectRow>;
   })}</>;
 }
