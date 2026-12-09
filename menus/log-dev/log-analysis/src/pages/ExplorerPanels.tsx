@@ -2,7 +2,7 @@ import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import { Info } from 'lucide-react';
 import { formatNumber, type ActionResult } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, type Lang } from '@ap/kernel';
-import { DetailDrawer, StateMessage } from '@ap/components';
+import { DetailDrawer, OutcomeView, StateMessage } from '@ap/components';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Skeleton, Textarea } from '@ap/ui';
 import { usePageKeys } from './pageKeys';
 import { evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer, type SourceState } from '../endpoints';
@@ -220,10 +220,13 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   const parsedRead = useSourceRead(parsedEndpoint, { sourceOwner: set.sourceOwner, ...location });
   const add = useMenuAction(evidenceAdd);
   const [notice, setNotice] = useState<MessageRef | null>(null);
-  const windowData = windowRead.response?.data;
-  const parsed = parsedRead.response?.data;
+  const windowOutcome = windowRead.cancelled ? null : windowRead.response;
+  const parsedOutcome = parsedRead.cancelled ? null : parsedRead.response;
+  const windowData = windowOutcome?.outcome === 'ok' ? windowOutcome.data : null;
+  const parsed = parsedOutcome?.outcome === 'ok' ? parsedOutcome.data : null;
+  const refused = windowOutcome?.outcome === 'forbidden' || parsedOutcome?.outcome === 'forbidden';
   // A refusal from either read hides every source-derived field in this drawer, including the other request's older answer.
-  const denied = blocked || windowData?.state === 'permission_denied' || parsed?.state === 'permission_denied';
+  const denied = blocked || refused || windowData?.state === 'permission_denied' || parsed?.state === 'permission_denied';
   useEffect(() => { if (denied) onDenied(); }, [denied, onDenied]);
   const row = !denied && windowData && sourceReadable(windowData.state) ? windowData.rows.find(r => r.fileRef === selection.fileRef && r.line === selection.line) : null;
   const ref = evidenceFor(set, selection);
@@ -238,14 +241,16 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
       {!investigation.canInvestigate && <p>{t('roundInvestigationPermission')}</p>}<p role="status">{notice ? t(notice.key, notice.params) : ''}</p></>}
     </section>
     {windowRead.loading || parsedRead.loading ? <div aria-busy="true"><Skeleton className="h-16" /><p>{t('loadingSource')}</p></div> : null}
-    {denied ? <SourceNotice answer={{ state: 'permission_denied', reason: null, synthetic: false, label: null }} /> : <><SourceNotice answer={windowData} /><SourceNotice answer={parsed} />
-      {windowRead.failed && <Button variant="secondary" size="toolbar" onClick={windowRead.retry}>{t('retrySource')}</Button>}
+    {windowOutcome && windowOutcome.outcome !== 'ok' && (!denied || windowOutcome.outcome === 'forbidden')
+      && <OutcomeView compact response={windowOutcome} onRetry={windowRead.retry}>{() => null}</OutcomeView>}
+    {denied ? !refused && <SourceNotice answer={{ state: 'permission_denied', reason: null, synthetic: false, label: null }} /> : <><SourceNotice answer={windowData} /><SourceNotice answer={parsed} />
       {row && <><section><h3 className="text-xs font-semibold text-text-secondary">{t('sourceLineHeading')}</h3><pre className="mt-2 whitespace-pre-wrap break-all t-mono">{row.text}</pre>{row.timeReversal && <p>{t('timeReversalNote')}</p>}</section>
         <details><summary>{t('surroundingLines')}</summary>{windowData?.rows.map(r => <pre key={`${r.fileRef}:${r.line}`} className="mt-2 whitespace-pre-wrap break-all t-mono">{r.line} {r.text}</pre>)}</details></>}
-      {!parsedRead.loading && parsedRead.failed && <Button variant="secondary" size="toolbar" onClick={parsedRead.retry}>{t('retryParser')}</Button>}
       {parsed && sourceReadable(parsed.state) && <><section><h3 className="text-xs font-semibold text-text-secondary">{t('extractedFields')}</h3><dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{Object.entries(parsed.extractedFields ?? {}).map(([k, v]) => <div key={k} className="contents"><dt className="text-text-secondary">{k}</dt><dd className="min-w-0 break-all">{v}</dd></div>)}</dl></section>
         <section><h3 className="text-xs font-semibold text-text-secondary">{t('parserInOut')}</h3><p className="mt-2 text-text-secondary">{t('parserInput')}</p><pre className="whitespace-pre-wrap break-all t-mono">{parsed.parserIn}</pre><p className="mt-3 text-text-secondary">{t('parserOutput')}</p><pre className="whitespace-pre-wrap break-all t-mono">{parsed.parserOut}</pre></section></>}
     </>}
+    {parsedOutcome && parsedOutcome.outcome !== 'ok' && (!denied || parsedOutcome.outcome === 'forbidden')
+      && <OutcomeView compact response={parsedOutcome} onRetry={parsedRead.retry}>{() => null}</OutcomeView>}
   </div> }]} />;
 }
 
@@ -310,7 +315,7 @@ type RecentSourcesState = {
 type RecentSourcesAction =
   | { type: 'reset'; identity: string }
   | { type: 'page'; identity: string; page: number; responseKey: string; rows: InvestigationSummary[]; total: number }
-  | { type: 'error'; identity: string; page: number; responseKey: string };
+  | { type: 'error'; identity: string; page: number; responseKey: string; clearRows?: boolean };
 
 export function recentSourcesReducer(state: RecentSourcesState, action: RecentSourcesAction): RecentSourcesState {
   if (action.type === 'reset') return { identity: action.identity, page: 0, rows: [], loaded: 0, status: 'idle', processedPage: null, responseKey: null };
@@ -319,8 +324,8 @@ export function recentSourcesReducer(state: RecentSourcesState, action: RecentSo
   if (!firstPage && (current.status === 'done' || current.processedPage !== action.page - 1)) return current;
   if (current.processedPage === action.page && current.responseKey === action.responseKey) return current;
   if (action.type === 'error') {
-    if (current.status === 'done') return current;
-    return { ...current, status: 'error', responseKey: action.responseKey };
+    if (current.status === 'done' && !action.clearRows) return current;
+    return { ...current, ...(action.clearRows ? { rows: [], loaded: 0 } : {}), status: 'error', responseKey: action.responseKey };
   }
   const baseRows = firstPage ? [] : current.rows;
   const baseLoaded = firstPage ? 0 : current.loaded;
@@ -347,11 +352,13 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   const [recentState, dispatchRecent] = useReducer(recentSourcesReducer, { identity: recentIdentity, page: 0, rows: [], loaded: 0, status: 'idle', processedPage: null, responseKey: null });
   const recentPage = recentState.identity === recentIdentity ? recentState.page : 0;
   const recent = useMenuQuery(investigationsEndpoint, { status: 'open', page: recentPage, pageSize: INVESTIGATION_LIST_PAGE_SIZE }, { enabled: open });
-  const recentRows = recentState.identity === recentIdentity ? recentState.rows : [];
+  const recentAnswer = recent.status === 'done' ? recent.response : null;
+  const recentRows = recentState.identity === recentIdentity && recentAnswer?.outcome !== 'forbidden' ? recentState.rows : [];
   const recentStatus = recentState.identity === recentIdentity ? recentState.status : 'idle';
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const selectedSource = useMenuQuery(investigationDetailEndpoint, { investigationId: selectedSourceId ?? '' }, { enabled: open && !!selectedSourceId });
   const [manualOpen, setManualOpen] = useState(false);
+  const selectedAnswer = selectedSourceId && selectedSource.status === 'done' ? selectedSource.response : null;
   const [sourceError, setSourceError] = useState<MessageRef | null>(null);
   const prefilledSourceId = useRef<string | null>(null);
   const [title, setTitle] = useState('');
@@ -364,7 +371,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   const recentSources = recentRows.filter(row => row.origin === 'standalone' && row.status === 'open')
     .slice().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, RECENT_SOURCE_LIMIT);
   const recentLoading = recentStatus === 'idle' || recentStatus === 'loading' || recent.status === 'loading' || recent.status === 'refreshing';
-  const recentError = recentStatus === 'error';
+  const recentNotice = recentAnswer && recentAnswer.outcome !== 'ok' && (recentAnswer.outcome !== 'empty' || recentSources.length === 0);
 
   useEffect(() => {
     if (!open) {
@@ -388,7 +395,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     } else if (response.outcome === 'empty') {
       dispatchRecent({ type: 'page', identity: recentIdentity, page: recentPage, responseKey: response.correlationId, rows: [], total: 0 });
     } else {
-      dispatchRecent({ type: 'error', identity: recentIdentity, page: recentPage, responseKey: response.correlationId });
+      dispatchRecent({ type: 'error', identity: recentIdentity, page: recentPage, responseKey: response.correlationId, clearRows: response.outcome === 'forbidden' });
     }
   }, [open, recentIdentity, recent.status, recent.response, recentPage]);
 
@@ -398,7 +405,8 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
 
   useEffect(() => {
     if (!open || !selectedSourceId || selectedSource.status !== 'done' || prefilledSourceId.current === selectedSourceId) return;
-    const source = selectedSource.response?.outcome === 'ok' ? selectedSource.response.data : null;
+    if (selectedSource.response?.outcome !== 'ok') return;
+    const source = selectedSource.response.data;
     if (!source || source.id !== selectedSourceId || source.origin !== 'standalone' || source.status !== 'open' || !source.sampleSet) {
       setSourceError(msg('recentSourceError'));
       return;
@@ -413,7 +421,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   }, [open, selectedSourceId, selectedSource.status, selectedSource.response]);
 
   function chooseRecentSource(id: string) {
-    if (id === selectedSourceId) selectedSource.refetch();
+    if (id === selectedSourceId && selectedAnswer?.outcome === 'ok') selectedSource.refetch();
     prefilledSourceId.current = null;
     setSelectedSourceId(id);
     setManualOpen(true);
@@ -469,13 +477,14 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     <section aria-labelledby="explorer-recent-heading" className="grid gap-2">
       <h3 id="explorer-recent-heading" className="text-sm font-semibold">{t('recentSources')}</h3>
       {recentLoading && <p role="status" className="text-xs text-text-secondary">{t('recentSourcesLoading')}</p>}
-      {recentError && <p role="status" className="text-xs text-text-secondary">{t(recentRows.length ? 'recentSourcesPartialError' : 'recentSourcesError')}</p>}
-      {!recentLoading && !recentError && recentSources.length === 0 && <p className="text-xs text-text-secondary">{t('recentSourcesEmpty')}</p>}
+      {recentNotice && <OutcomeView compact response={recentAnswer} onRetry={recent.refetch} emptyText={t('recentSourcesEmpty')}>{() => null}</OutcomeView>}
+      {!recentLoading && !recentNotice && recentSources.length === 0 && <p className="text-xs text-text-secondary">{t('recentSourcesEmpty')}</p>}
       {recentSources.length > 0 && <ul className="grid gap-1">{recentSources.map(source => <li key={source.id}>
         <Button type="button" variant={selectedSourceId === source.id ? 'secondary' : 'ghost'} size="sm" onClick={() => chooseRecentSource(source.id)}>{source.title}</Button>
       </li>)}</ul>}
       {selectedSourceId && (selectedSource.status === 'loading' || selectedSource.status === 'refreshing') && <p role="status" className="text-xs text-text-secondary">{t('recentSourceLoading')}</p>}
-      {sourceError && <p role="alert" className="text-xs text-text-danger-label">{t(sourceError.key, sourceError.params)}</p>}
+      {selectedAnswer && selectedAnswer.outcome !== 'ok' && <OutcomeView compact response={selectedAnswer} onRetry={selectedSource.refetch}>{() => null}</OutcomeView>}
+      {sourceError && selectedAnswer?.outcome === 'ok' && <p role="alert" className="text-xs text-text-danger-label">{t(sourceError.key, sourceError.params)}</p>}
     </section>
     <Label htmlFor="explorer-title">{t('investigationTitleLabel')}</Label><Input id="explorer-title" aria-invalid={!!fieldErrors.title || undefined} aria-describedby={fieldErrors.title ? 'explorer-title-error' : undefined} value={title} onChange={e => edit(setTitle)(e.target.value)} maxLength={SAMPLE_OWNER_MAX_LENGTH} />
     {fieldErrors.title && <p id="explorer-title-error" className="text-xs text-text-danger-label">{t(fieldErrors.title.key, fieldErrors.title.params)}</p>}

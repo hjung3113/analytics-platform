@@ -1,3 +1,4 @@
+import type { ApiResponse } from '@ap/contracts';
 import { useLayoutEffect, useState } from 'react';
 
 /**
@@ -9,6 +10,8 @@ export type CursorWalkRead<D> = {
   data: D | null;
   denied?: boolean | undefined;
   code?: string | undefined;
+  /** Optional envelope to present if this later page fails or blocks the walk. */
+  response?: ApiResponse<unknown> | null;
   retry(): void;
 };
 
@@ -45,13 +48,14 @@ export type CursorWalk<T> = {
   loading: boolean;
   /** The later page failed for another reason; `retry` reads it again. */
   error: boolean;
+  failureResponse?: ApiResponse<unknown> | undefined;
   load(): void;
   retry(): void;
   /** Drops the later pages and reads the first page again. */
   restart(): void;
 };
 
-type Walk<T> = { binding: unknown; pages: CursorWalkPage<T>[]; request?: string | undefined; blocked?: 'denied' | 'hidden' | undefined };
+type Walk<T> = { binding: unknown; pages: CursorWalkPage<T>[]; request?: string | undefined; blocked?: 'denied' | 'hidden' | undefined; failureResponse?: ApiResponse<unknown> | undefined };
 
 const start = <T>(binding: unknown): Walk<T> => ({ binding, pages: [] });
 
@@ -79,7 +83,7 @@ export function useCursorWalk<D, T>({
   let accepted = walk;
   if (walk.request !== undefined && (next.denied || next.status === 'done')) {
     if (next.denied || next.data === null || (accept && !accept(next.data))) {
-      accepted = { ...start(binding), blocked: next.denied ? 'denied' : 'hidden' };
+      accepted = { ...start(binding), blocked: next.denied ? 'denied' : 'hidden', failureResponse: next.response?.outcome === 'ok' ? undefined : next.response ?? undefined };
     } else {
       accepted = { binding, pages: [...walk.pages, select(next.data)] };
     }
@@ -91,12 +95,15 @@ export function useCursorWalk<D, T>({
   const firstPage = readable && first.data !== null ? select(first.data) : null;
   const pages = firstPage && !accepted.blocked ? [firstPage, ...accepted.pages] : [];
   const cursor = pages.at(-1)?.cursor;
+  const error = accepted.request !== undefined && next.status === 'error' && !invalidCursor;
+  const failureResponse = error ? next.response : accepted.failureResponse;
   return {
+    ...(failureResponse ? { failureResponse } : {}),
     rows: (newestFirst ? pages.reverse() : pages).flatMap(page => page.rows),
     cursor,
     blocked: accepted.blocked,
     loading: accepted.request !== undefined && (next.status === 'loading' || invalidCursor),
-    error: accepted.request !== undefined && next.status === 'error' && !invalidCursor,
+    error,
     load: () => { if (cursor && !accepted.request) setWalk({ ...accepted, request: cursor }); },
     retry: next.retry,
     restart: () => { setWalk(start(binding)); retryFirst(); },

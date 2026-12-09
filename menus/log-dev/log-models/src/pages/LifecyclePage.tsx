@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, useActorLabels, useMessages, usePlatform, usePlatformQuery, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
-import { defineEndpoint, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { defineEndpoint, type ApiResponse, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
+import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { actions, endpoints, isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
 import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
 import { Button } from '@ap/ui';
+import type { IssueRead } from './issue/issueApi';
 import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
@@ -18,7 +19,7 @@ const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fr
 
 /** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, activity, Round discussion, titles). */
 const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
-function useRead<T>(name: string, params: Params, enabled = true, readKey?: string): ReadState<T> {
+function useRead<T>(name: string, params: Params, enabled = true, readKey?: string): IssueRead<T> {
   const { pageParam, route } = usePlatform();
   const listRead = name === 'models' && route?.menu.id === 'log-models';
   const modelId = listRead ? pageParam('modelId') : null;
@@ -43,9 +44,10 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
   // Within one instance a re-read (retry, write refresh) never shows the prior answer either: a revoked right must not re-show it.
   // A closed read gate (Scope revalidation, drill gap, period change; contract §19) hides it too: the disabled query keeps
   // the answer it accepted, so the gate decides here, as `classifyProtectedCursorRead` does for the cursor lists (#3565).
-  const response = gated && (!enabled || !ready || query.status === 'refreshing') ? undefined : query.response;
+  const response = (gated && (!enabled || !ready || query.status === 'refreshing') ? null : query.response) as ApiResponse<T> | null;
   const answered = response ? isAnswered(response.outcome) : false;
-  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
+  const settledStatus = answered ? 'done' : 'error';
+  return { response, status: response ? settledStatus : 'loading', completedAt: gated && !response ? null : query.completedAt, data: response?.data ?? null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
 }
 function useAction(name: string): Action {
   const spec = actions[name];

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, Combobox, FieldLabel, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
+import { OutcomeView } from '@ap/components';
+import { Combobox, FieldLabel, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { handoffModelsEndpoint, handoffSoftwareEndpoint, type HandoffModel } from '../endpoints';
 import { EXPLORER_MESSAGES } from '../messages';
 import { useSourceRead } from './useSourceRead';
@@ -23,12 +24,17 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
   const [options, setOptions] = useState<Option[]>([]);
   const [picked, setPicked] = useState<Option | null>(null);
   const models = useSourceRead(handoffModelsEndpoint, { q: search || null, page, pageSize: 20 });
-  const data = models.response?.outcome === 'ok' ? models.response.data : null;
+  const answer = models.cancelled ? null : models.response;
+  const data = answer?.outcome === 'ok' ? answer.data : null;
+  const visibleOptions = answer?.outcome === 'forbidden' ? [] : options;
   useEffect(() => {
-    if (!data) return;
+    if (!data) {
+      if (answer?.outcome === 'forbidden') { setOptions([]); setPicked(null); }
+      return;
+    }
     const next = data.rows.filter(row => row.active).map(modelOption);
     setOptions(previous => page === 0 ? next : [...previous, ...next.filter(row => !previous.some(p => p.value === row.value))]);
-  }, [data, page]);
+  }, [answer, data, page]);
   const hasMore = data !== null && (page + 1) * 20 < data.total;
   return <div className="grid gap-1.5">
     <FieldLabel htmlFor={`${uid}-model`} required>{t('ownerTargetLabel')}</FieldLabel>
@@ -36,11 +42,11 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
       <RadioGroup appearance="segmented" aria-label={t('ownerKindAria')} disabled={disabled} value={value.ownerKind} onValueChange={kind => onChange({ ownerKind: kind === 'software' ? 'software' : 'model', softwareId: '' })}>
         <RadioGroupItem appearance="segmented" value="model">{t('ownerModel')}</RadioGroupItem><RadioGroupItem appearance="segmented" value="software">{t('ownerSoftware')}</RadioGroupItem>
       </RadioGroup>
-      <Combobox id={`${uid}-model`} aria-invalid={!!errors.model} aria-describedby={`${uid}-owner-hint${errors.model ? ` ${uid}-model-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : id} value={value.modelId || null} disabled={disabled} filterOptions={false}
+      <Combobox id={`${uid}-model`} aria-invalid={!!errors.model} aria-describedby={`${uid}-owner-hint${errors.model ? ` ${uid}-model-error` : ''}`} options={visibleOptions} getLabel={id => answer?.outcome !== 'forbidden' && picked?.value === id ? picked.label : id} value={value.modelId || null} disabled={disabled} filterOptions={false}
         onChange={modelId => { setPicked(options.find(row => row.value === modelId) ?? null); onChange({ modelId, softwareId: '' }); }}
         onSearchChange={q => { setSearch(q); setPage(0); setOptions([]); }} placeholder={t('selectModelPlaceholder')} searchPlaceholder={t('searchModelPlaceholder')} listboxLabel={t('modelListAria')} emptyText={models.loading ? kt('loading') : t('noResults')} loading={models.loading} hasMore={hasMore} onLoadMore={() => setPage(n => n + 1)} moreLabel={t('loadMoreModels')} />
       {errors.model && <p id={`${uid}-model-error`} className="text-xs text-text-danger-label">{errors.model}</p>}
-      {models.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('modelListLoadFailed')}</span><Button type="button" variant="ghost" size="sm" onClick={models.retry}>{kt('retry')}</Button></div>}
+      {answer && answer.outcome !== 'ok' && <OutcomeView compact response={answer} onRetry={models.retry} emptyText={t('noResults')}>{() => null}</OutcomeView>}
       {value.ownerKind === 'software' && <SoftwarePicker key={value.modelId} id={`${uid}-software`} hintId={`${uid}-owner-hint`} error={errors.software} modelId={value.modelId} value={value.softwareId} disabled={disabled} onChange={softwareId => onChange({ softwareId })} />}
     </div>
     <p id={`${uid}-owner-hint`} className="text-xs text-text-muted">{t('ownerTargetHint')}</p>
@@ -55,15 +61,16 @@ function SoftwarePicker({ id, modelId, value, disabled, onChange, hintId, error 
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(20);
   const [picked, setPicked] = useState<Option | null>(null);
-  const rows = read.response?.outcome === 'ok' ? read.response.data ?? [] : [];
+  const answer = read.cancelled ? null : read.response;
+  const rows = answer?.outcome === 'ok' ? answer.data ?? [] : [];
   const matches = rows.filter(row => row.active && `${row.versionLabel} ${row.name}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const options = matches.slice(0, limit).map(row => ({ value: row.id, label: `${row.versionLabel} · ${row.name}` }));
   return <>
     <Label htmlFor={id} className="sr-only">{t('ownerSoftware')}</Label>
-    <Combobox id={id} aria-invalid={!!error} aria-describedby={`${hintId}${error ? ` ${id}-error` : ''}`} options={options} getLabel={id => picked?.value === id ? picked.label : id} value={value || null} disabled={disabled || !modelId} filterOptions={false}
+    <Combobox id={id} aria-invalid={!!error} aria-describedby={`${hintId}${error ? ` ${id}-error` : ''}`} options={options} getLabel={id => answer?.outcome !== 'forbidden' && picked?.value === id ? picked.label : id} value={value || null} disabled={disabled || !modelId} filterOptions={false}
       onChange={next => { setPicked(options.find(row => row.value === next) ?? null); onChange(next); }} onSearchChange={q => { setSearch(q); setLimit(20); }}
       placeholder={t('selectSoftwarePlaceholder')} searchPlaceholder={t('searchVersionPlaceholder')} listboxLabel={t('softwareListAria')} emptyText={read.loading ? kt('loading') : t('noActiveSoftware')} loading={read.loading} hasMore={matches.length > limit} onLoadMore={() => setLimit(n => n + 20)} moreLabel={t('loadMoreSoftware')} />
     {error && <p id={`${id}-error`} className="text-xs text-text-danger-label">{error}</p>}
-    {read.failed && <div className="flex items-center gap-2 text-xs text-text-danger-label"><span role="alert">{t('softwareListLoadFailed')}</span><Button type="button" size="sm" variant="ghost" onClick={read.retry}>{kt('retry')}</Button></div>}
+    {answer && answer.outcome !== 'ok' && <OutcomeView compact response={answer} onRetry={read.retry} emptyText={t('noActiveSoftware')}>{() => null}</OutcomeView>}
   </>;
 }

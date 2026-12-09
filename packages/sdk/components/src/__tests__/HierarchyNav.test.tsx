@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
-import { groupId, spaceId, HierarchyFailure, isHierarchyFailure, type HierarchyNode, type HierarchySource } from '@ap/contracts';
+import { groupId, spaceId, HierarchyFailure, isHierarchyFailure, type ApiResponse, type HierarchyNode, type HierarchySource } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, type PlatformMenuEntry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { TooltipProvider } from '@ap/ui';
@@ -52,6 +52,28 @@ describe('HierarchyNav (#1448)', () => {
     await screen.findByText(kind === 'forbidden' ? '표시할 수 있는 항목이 없습니다. 접근 권한을 확인하세요.' : kind === 'deleted' ? '삭제되었거나 이동된 항목입니다.' : '항목을 불러오지 못했습니다.');
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     await screen.findByRole('link', { name: 'gone' });
+  });
+  it.each([
+    ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['too_large', '조회 범위가 너무 큽니다'],
+  ] as const)('uses the SDK state when a hierarchy failure supplies %s', async (outcome, title) => {
+    const response: ApiResponse<never> = { outcome, data: null, trust: null, assessments: [], correlationId: 'hierarchy-read', recovery: { retryable: true } };
+    const failure = new HierarchyFailure(outcome === 'forbidden' ? 'forbidden' : 'error', undefined, response);
+    mount({
+      resolveAncestors: async () => [],
+      listChildren: async ({ cursor }) => {
+        if (cursor) throw failure;
+        return { nodes: [node('Earlier page')], nextCursor: 'next' };
+      },
+      searchNodes: async () => ({ nodes: [node('Search result')] }),
+    });
+    expect(await screen.findByRole('link', { name: 'Earlier page' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
+    await screen.findByText(title);
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Earlier page' }) === null).toBe(outcome === 'forbidden');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Search' } });
+    expect(await screen.findByRole('link', { name: 'Search result' })).toBeTruthy();
   });
   it('restores ancestors, marks location and scrolls without autofocus or tooltips', async () => {
     const source: HierarchySource = { resolveAncestors: async () => [node('parent', true)], listChildren: async () => ({ nodes: [node('selected')] }) };
