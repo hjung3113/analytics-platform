@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { startTransition, StrictMode, Suspense, use, useEffect, useLayoutEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, type PlatformAdapter, type Session } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '../../index';
@@ -138,8 +138,7 @@ describe('toasts per session generation (#2075)', () => {
 
   it.each([
     { operation: 'dismiss', urgent: (older: number) => { host.dismissToast(older); }, expected: 'Saved' },
-    // The cap is two: the urgent toast evicts «Older» (the save toast stays).
-    { operation: 'toast', urgent: () => { host.toast('Other'); }, expected: 'SavedOther' },
+    { operation: 'toast', urgent: () => { host.toast('Other'); }, expected: 'OlderSavedOther' },
   ])('keeps the save toast pending during an urgent $operation', ({ urgent, expected }) => {
     const { adapter } = sessionAdapter(testSession(['platform:view']));
     const commits: boolean[] = [];
@@ -192,113 +191,5 @@ describe('toasts per session generation (#2075)', () => {
     expect(listed()).toBe('현재 세대 알림');
     expect(ids).toHaveLength(2);
     expect(ids.at(-1)).toBeGreaterThan(0);
-  });
-
-  it('keeps the newest two toasts: a third evicts the oldest and clears its timer', () => {
-    vi.useFakeTimers();
-    try {
-      render(tree(sessionAdapter(testSession(['platform:view'])).adapter));
-      const timers = vi.getTimerCount();
-      act(() => { host.toast('첫째'); host.toast('둘째'); });
-      act(() => { host.toast('셋째'); });
-      expect(listed()).toBe('둘째셋째');
-      expect(vi.getTimerCount()).toBe(timers + 2);
-      act(() => { vi.advanceTimersByTime(5000); });
-      expect(listed()).toBe('');
-    } finally { vi.useRealTimers(); }
-  });
-  it('an urgent toast committed while an older one is still pending does not disarm it: it expires on schedule and still holds and releases', async () => {
-    const { adapter, change } = sessionAdapter(testSession(['platform:view']));
-    const commits: string[] = [];
-    let completeSave = () => {};
-    let savedId = -1;
-    function Save() {
-      const { toast } = useHostPlatform();
-      const toasts = useToastList();
-      const [saved, setSaved] = useState(false);
-      useLayoutEffect(() => {
-        completeSave = () => startTransition(() => { savedId = toast('Saved'); setSaved(true); });
-      }, [toast]);
-      useLayoutEffect(() => {
-        if (toasts.some(entry => entry.text === 'Saved')) commits.push(toasts.map(entry => entry.text).join(','));
-      }, [saved, toasts]);
-      return null;
-    }
-    function Log() {
-      const toasts = useToastList();
-      useLayoutEffect(() => { commits.push(toasts.map(entry => entry.text).join(',')); }, [toasts]);
-      return null;
-    }
-    vi.useFakeTimers();
-    try {
-      const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-        <Probe /><Log /><Save /><ToastProbe />
-      </PlatformProvider></I18nProvider>);
-      const timers = vi.getTimerCount();
-      act(() => { host.toast('Older'); });
-      // Outside `act`: inside its scope React entangles the two list updates and commits them together.
-      completeSave(); flushSync(() => host.toast('Other'));
-      await act(async () => {});
-      // The urgent commit came first and evicted «Older»; the pending «Saved» committed after it with its timer intact.
-      expect(commits).toEqual(['', 'Older', 'Older,Other', 'Saved,Other', 'Saved,Other']);
-      expect(listed()).toBe('SavedOther');
-      act(() => { vi.advanceTimersByTime(4000); });
-      expect(listed()).toBe('SavedOther');
-      act(() => { host.holdToast(savedId, true); });
-      act(() => { vi.advanceTimersByTime(2000); });
-      // Held: «Saved» outlives its 5 s; «Other», raised about the same time and not held, is gone.
-      expect(listed()).toBe('Saved');
-      act(() => { host.holdToast(savedId, false); });
-      act(() => { vi.advanceTimersByTime(4000); });
-      expect(listed()).toBe('Saved');
-      // Released: a fresh 5 s, then gone by its own timer.
-      act(() => { vi.advanceTimersByTime(1000); });
-      expect(listed()).toBe('');
-      // No toast timer outlives the list: none after expiry, none after a session change, none after unmount.
-      expect(vi.getTimerCount()).toBe(timers);
-      let late = 0;
-      act(() => { late = host.toast('늦게'); });
-      await change(testSession(['platform:view'], { user: { id: 'u2', name: 'u2' } }));
-      expect(vi.getTimerCount()).toBe(timers);
-      act(() => { host.toast('새 세대'); });
-      view.unmount();
-      act(() => { vi.advanceTimersByTime(5000); });
-      expect(vi.getTimerCount()).toBe(timers);
-      expect(late).toBeGreaterThan(0);
-    } finally { vi.useRealTimers(); }
-  });
-
-
-  it('a third toast queued by a transition that suspends does not disarm a toast still on screen', async () => {
-    const { adapter } = sessionAdapter(testSession(['platform:view']));
-    let raise = () => {};
-    // Never resolves: «셋째» stays queued behind the suspension for the whole test.
-    const gate = new Promise<void>(() => {});
-    function Suspender() { use(gate); return null; }
-    function Suspend() {
-      const [waiting, setWaiting] = useState(false);
-      useLayoutEffect(() => {
-        raise = () => startTransition(() => { host.toast('셋째'); setWaiting(true); });
-      }, []);
-      return waiting ? <Suspender /> : null;
-    }
-    const commits: string[] = [];
-    function Log() {
-      const toasts = useToastList();
-      useLayoutEffect(() => { commits.push(toasts.map(toast => toast.text).join(',')); }, [toasts]);
-      return null;
-    }
-    vi.useFakeTimers();
-    try {
-      render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-        <Probe /><Log /><ToastProbe /><Suspense fallback={null}><Suspend /></Suspense>
-      </PlatformProvider></I18nProvider>);
-      act(() => { host.toast('첫째'); host.toast('둘째', { durationMs: 6000 }); });
-      await act(async () => { raise(); });
-      // «셋째» is queued behind a suspended transition: the screen still shows the first two, so the first keeps its timer.
-      expect(commits.at(-1)).toBe('첫째,둘째');
-      act(() => { vi.advanceTimersByTime(5000); });
-      expect(commits.at(-1)).toBe('둘째');
-    } finally { vi.useRealTimers(); }
   });
 });

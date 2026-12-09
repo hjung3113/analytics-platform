@@ -191,6 +191,24 @@ describe('useActionOutcome', () => {
     expect(listed()).toEqual([]);
   });
 
+  it('the screen unmounts while the Provider and the toast stay: in the same session its «되돌리기» still runs once and says «되돌렸습니다»', async () => {
+    const run = vi.fn(async () => ok(null));
+    const { adapter } = sessionAdapter();
+    const view = render(tree(adapter));
+    act(() => { outcome.report(ok(1), undoSpec(run)); });
+    view.rerender(tree(adapter, false));
+    // The hook's screen is gone; the observer still draws the toast, so the Provider kept it.
+    expect(screenGone).toBe(true);
+    expect(listed()).toEqual(['숨겼습니다.되돌리기']);
+    expect(live).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '되돌리기' })); });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(listed()).toEqual(['되돌렸습니다']);
+    expect(screen.queryByRole('button')).toBeNull();
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(listed()).toEqual([]);
+  });
+
   it('a failed write raises no toast and goes to onError with the failure', () => {
     mount();
     const onError = vi.fn();
