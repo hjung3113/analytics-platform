@@ -376,6 +376,8 @@ function RenameDialogBody({ entry, live, listError, onRetryList, onRename, onDon
   const [failure, setFailure] = useState<string | null>(null);
   // The listed version a write conflicted at: no retry at that version, only once the reread lists a newer one (the Kernel's reread is not awaited).
   const [conflictAt, setConflictAt] = useState<number | null>(null);
+  // Once a write conflicted, «unchanged» means the listed name, not the opening one (the opening name may be a real rename back).
+  const [conflicted, setConflicted] = useState(false);
   // A dialog closed while its write was pending ignores the answer; a later dialog is a new attempt.
   const alive = useRef(true);
   // Set in setup, not only at creation: Strict Mode replays setup → cleanup → setup on mount.
@@ -393,7 +395,7 @@ function RenameDialogBody({ entry, live, listError, onRetryList, onRename, onDon
     setTouched(true);
     if (missing) return;
     const next = name.trim();
-    if (next === entry.view.name) { onDone(); return; }
+    if (next === (conflicted && live ? live : entry).view.name) { onDone(); return; }
     const sentAt = (live ?? entry).view.version;
     setBusy(true); setFailure(null); setConflictAt(null);
     let result: Result<unknown>;
@@ -401,7 +403,7 @@ function RenameDialogBody({ entry, live, listError, onRetryList, onRename, onDon
     if (!alive.current) return;
     setBusy(false);
     if (result.ok) onDone();
-    else if (result.reason === 'conflict') setConflictAt(sentAt);
+    else if (result.reason === 'conflict') { setConflictAt(sentAt); setConflicted(true); }
     else setFailure(failureText(result, tx));
   };
   return (

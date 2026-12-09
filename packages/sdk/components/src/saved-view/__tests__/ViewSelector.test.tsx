@@ -620,6 +620,25 @@ describe('ViewSelector rename (#3764 UX-05)', () => {
       expect(onRename).toHaveBeenLastCalledWith('a', 'My draft');
     });
 
+    it('after the stored name changed, typing the opening name back is a real rename, also on a retry after a failure (C10)', async () => {
+      const onRename = vi.fn()
+        .mockResolvedValueOnce({ ok: false, reason: 'conflict' })
+        .mockResolvedValueOnce({ ok: false, reason: 'invalid' })
+        .mockResolvedValue({ ok: true, value: null });
+      const { user, dialog, field, submit } = await conflicted(onRename);
+      press('새 판');
+      await within(dialog).findByText(/저장된 이름: Stored elsewhere/);
+      await user.clear(field);
+      await user.type(field, 'Alpha');
+      await user.click(submit);
+      expect(await within(dialog).findByText(/저장할 수 없는 내용입니다/)).toBeVisible();
+      expect(onRename).toHaveBeenLastCalledWith('a', 'Alpha');
+      await user.click(submit);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+      expect(onRename).toHaveBeenCalledTimes(3);
+      expect(onRename).toHaveBeenLastCalledWith('a', 'Alpha');
+    });
+
     it('a failed reread says so with a retry inside the dialog; a later newer version unlocks it', async () => {
       const onRetry = vi.fn();
       const { dialog, field, submit } = await conflicted(conflictOnce(), onRetry);
