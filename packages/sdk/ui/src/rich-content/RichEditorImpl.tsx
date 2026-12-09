@@ -34,7 +34,8 @@ export default function RichEditorImpl({
   const completedAttachments = React.useRef<JSONContent[]>([]);
   const [uploadError, setUploadError] = React.useState(false);
   // A pasted table too large for the document limits is not inserted: the author is asked what to do with its text (file or plain lines).
-  const [largePaste, setLargePaste] = React.useState<LargePaste | null>(null);
+  // It carries the draft it was pasted into: a replaced or cleared document ends it (`draftGeneration`).
+  const [largePaste, setLargePaste] = React.useState<(LargePaste & { generation: number }) | null>(null);
   // From the first document: no update event reports a value that arrives over the limit until the author edits (#3043).
   const [overLimit, setOverLimit] = React.useState(() => normalizeClient(value ?? defaultValue ?? { type: 'doc', content: [{ type: 'paragraph' }] }, surface).overLimit);
   // The last value handed to onChange: a parent that echoes this same object needs no comparison.
@@ -67,7 +68,7 @@ export default function RichEditorImpl({
       resolveAttachmentUrl: id => callbacks.current.resolveAttachmentUrl?.(id) ?? null,
       resolveMentionLabel: id => callbacks.current.resolveMentionLabel?.(id),
       onFiles: (editor, files, pos) => { void uploadFiles(editor, files, pos); },
-      onLargePaste: setLargePaste,
+      onLargePaste: paste => setLargePaste({ ...paste, generation: draftGeneration.current }),
     }), [surface, placeholder, uploadFiles],
   );
 
@@ -160,6 +161,7 @@ export default function RichEditorImpl({
     if (!same || value == null) {
       draftGeneration.current += 1;
       completedAttachments.current = [];
+      setLargePaste(null);
     }
     if (!same) {
       editor.commands.setContent(targetDoc, { emitUpdate: false });
@@ -233,6 +235,7 @@ export default function RichEditorImpl({
   }, [editor, largePaste]);
   const pastePlainText = () => {
     if (!editor || !largePaste) return;
+    if (largePaste.generation !== draftGeneration.current) { setLargePaste(null); return; }
     const lines = largePaste.text.split(/\r\n|\r|\n/);
     if (lines.at(-1) === '') lines.pop();
     setLargePaste(null);
@@ -240,10 +243,12 @@ export default function RichEditorImpl({
   };
   const attachPastedTable = async () => {
     if (!largePaste) return;
-    const text = largePaste.text;
+    const { text, generation } = largePaste;
     setLargePaste(null);
+    if (generation !== draftGeneration.current) return;
     setUploadError(false);
-    try { await toolbarApi.attach(new File([text], 'pasted-table.tsv', { type: 'text/tab-separated-values' })); } catch { setUploadError(true); }
+    // text/plain: the attachment service's MIME allowlist has no tab-separated-values; the .tsv name stays and previews read the tabs.
+    try { await toolbarApi.attach(new File([text], 'pasted-table.tsv', { type: 'text/plain' })); } catch { setUploadError(true); }
   };
 
   const fullChrome = hasFullEditorChrome(surface);

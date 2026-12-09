@@ -27,4 +27,3 @@ export function clipboard(data: { plain?: string; html?: string }) {
 export const grid = (rows: number, cols: number) => Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => `r${r}c${c}`));
 export const tablesOf = (doc: JSONContent): JSONContent[] => (doc.content ?? []).filter(node => node.type === 'table');
 export const cellTexts = (table: JSONContent) => (table.content ?? []).map(row => (row.content ?? []).map(cell => JSON.stringify(cell.content).match(/"text":"([^"]*)"/)?.[1] ?? ''));
-

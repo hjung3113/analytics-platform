@@ -60,4 +60,13 @@ describe('copying out of the editor', () => {
     act(() => { editor.commands.setTextSelection({ from: 3, to: cells[1]! + 3 }); });
     expect(copyOut(editor)['text/plain']).not.toContain('\t');
   });
+
+  it('keeps leading, trailing and consecutive blank lines of a cell when it is copied out (C7)', async () => {
+    const { editor } = await mountEditor('comment');
+    const rows = [['\nA\n', 'B'], ['A\n\nB', 'C']];
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ plain: rowsToTsv(rows) }) });
+    const cells = cellPositions(editor);
+    act(() => { editor.commands.setCellSelection({ anchorCell: cells[0]!, headCell: cells.at(-1)! }); });
+    expect(copyOut(editor)['text/plain']).toBe(rowsToTsv(rows));
+  });
 });

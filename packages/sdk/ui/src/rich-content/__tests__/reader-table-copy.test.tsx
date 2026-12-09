@@ -100,3 +100,74 @@ describe('the table copy button', () => {
     expect(within(container).getByRole('button', { name: '표 복사' })).toBeInTheDocument();
   });
 });
+
+const cell = (text: string, attrs: Record<string, number> = {}) => ({ type: 'tableCell', ...(Object.keys(attrs).length ? { attrs } : {}), content: [paragraph(text)] });
+const row = (...cells: unknown[]) => ({ type: 'tableRow', content: cells });
+const table = (...rowsOf: unknown[]) => ({ type: 'table', content: rowsOf });
+const htmlRows = (html: string) => Array.from(new DOMParser().parseFromString(html, 'text/html').querySelectorAll('tr'), tr => Array.from(tr.cells));
+const widthOf = (cells: HTMLTableCellElement[]) => cells.reduce((sum, td) => sum + td.colSpan, 0);
+
+describe('a selection that changes columns between rows (C4)', () => {
+  it('keeps B and E in their own columns: A B C / D E F, selecting B through E', () => {
+    const { container } = render(<RichContentRenderer doc={doc(tableDocFromRows([['A', 'B', 'C'], ['D', 'E', 'F']]))} mode="internal" surface="comment" />);
+    const cells = container.querySelectorAll('td');
+    select(textOf(cells[1]!), 0, textOf(cells[4]!), 1);
+    const { data } = copyFrom(container.querySelector('.rich-content')!);
+    expect(data['text/plain']).toBe('\tB\tC\nD\tE\t');
+    expect(htmlRows(data['text/html']!).map(widthOf)).toEqual([3, 3]);
+  });
+
+  it('keeps a merged cell\'s width in the text and the HTML alike', () => {
+    const merged = table(row(cell('AB', { colspan: 2, rowspan: 1 }), cell('C')), row(cell('D'), cell('E'), cell('F')));
+    const { container } = render(<RichContentRenderer doc={doc(merged)} mode="internal" surface="comment" />);
+    const cells = container.querySelectorAll('td');
+    select(textOf(cells[0]!), 0, textOf(cells[2]!), 1);
+    const { data } = copyFrom(container.querySelector('.rich-content')!);
+    expect(data['text/plain']).toBe('AB\t\tC\nD\t\t');
+    expect(htmlRows(data['text/html']!).map(widthOf)).toEqual([3, 3]);
+    expect(htmlRows(data['text/html']!)[0]![0]!.colSpan).toBe(2);
+  });
+
+  it('copies the whole merged table with the same grid in the button', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const merged = table(row(cell('AB', { colspan: 2, rowspan: 1 }), cell('C')), row(cell('D'), cell('E'), cell('F')));
+    render(<RichContentRenderer doc={doc(merged)} mode="internal" surface="comment" />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '표 복사' })); });
+    expect(writeText).toHaveBeenCalledWith('AB\t\tC\nD\tE\tF');
+  });
+});
+
+describe('blank lines in a cell (C7)', () => {
+  const blankRows = [['\nA\n', 'B'], ['A\n\nB', 'C']];
+
+  it('keeps leading, trailing and consecutive blank lines when selected cells are copied and when the whole table is', async () => {
+    const { container } = render(<RichContentRenderer doc={doc(tableDocFromRows(blankRows))} mode="internal" surface="comment" />);
+    const cells = container.querySelectorAll('td');
+    select(cells[0]!.querySelector('p:nth-child(2)')!.firstChild!, 0, textOf(cells[3]!), 1);
+    expect(copyFrom(container.querySelector('.rich-content')!).data['text/plain']).toBe(rowsToTsv(blankRows));
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '표 복사' })); });
+    expect(writeText).toHaveBeenCalledWith(rowsToTsv(blankRows));
+  });
+});
+
+describe('the success state follows the request (C9)', () => {
+  it('starts no timer when the copy finishes after the reader is gone', async () => {
+    let finish: () => void = () => {};
+    const writeText = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const timers = vi.spyOn(window, 'setTimeout');
+    const view = render(<RichContentRenderer doc={doc(tableDocFromRows([['a', 'b']]))} mode="internal" surface="comment" />);
+    fireEvent.click(screen.getByRole('button', { name: '표 복사' }));
+    view.unmount();
+    timers.mockClear();
+    await act(async () => { finish(); });
+    expect(timers.mock.calls.filter(call => call[1] === 1500)).toHaveLength(0);
+    timers.mockRestore();
+  });
+});

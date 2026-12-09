@@ -6,37 +6,45 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../components/Button';
 import { copyText } from '../utils/copyText';
-import { padRows, rowsFromSpannedCells, rowsToTsv, type SpannedCell } from './tsv';
+import { boundingRect, cellTextOfBlocks, placeCells, rowsToTsv, textGrid, type PlacedCell } from './tsv';
 
-const BLOCK_TAGS = new Set(['P', 'DIV', 'UL', 'OL', 'LI', 'PRE', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'DETAILS', 'SUMMARY']);
+// A cell's text blocks, in document order; a nested one (list item, quote, details) is found inside its container.
+const TEXT_BLOCKS = 'p, h1, h2, h3, pre, summary';
 
-/** A cell's text with its blocks and line breaks as lines (a quoted TSV cell keeps them in one cell). */
-function cellText(cell: Element): string {
+function blockText(block: Element): string {
   let text = '';
   const walk = (node: Node) => {
-    if (node.nodeType === Node.TEXT_NODE) { text += node.textContent ?? ''; return; }
-    if (!(node instanceof Element) || node.tagName === 'INPUT') return;
-    if (node.tagName === 'BR') { text += '\n'; return; }
-    const block = BLOCK_TAGS.has(node.tagName);
-    if (block && text !== '' && !text.endsWith('\n')) text += '\n';
-    node.childNodes.forEach(walk);
-    if (block && text !== '' && !text.endsWith('\n')) text += '\n';
+    if (node.nodeType === Node.TEXT_NODE) text += node.textContent ?? '';
+    else if (node instanceof Element) { if (node.tagName === 'BR') text += '\n'; else node.childNodes.forEach(walk); }
   };
-  cell.childNodes.forEach(walk);
-  return text.replace(/^\n+|\n+$/g, '');
+  block.childNodes.forEach(walk);
+  return text;
 }
 
-const spanned = (cell: HTMLTableCellElement): SpannedCell => ({ text: cellText(cell), colspan: cell.colSpan, rowspan: cell.rowSpan });
+/** A cell's text by the editor's rule (`cellTextOfBlocks`): every text block is a line, an empty one too, nothing trimmed. */
+function cellText(cell: Element): string {
+  const blocks = Array.from(cell.querySelectorAll(TEXT_BLOCKS), blockText);
+  return blocks.length > 0 ? cellTextOfBlocks(blocks) : cell.textContent ?? '';
+}
+
+interface DomCell { element: HTMLTableCellElement; colspan: number; rowspan: number }
+
+/** Every cell of a rendered table on the table grid, with its spans. */
+function placedCells(table: HTMLTableElement): PlacedCell<DomCell>[] {
+  return placeCells(Array.from(table.rows, row => Array.from(row.cells, element => ({ element, colspan: element.colSpan, rowspan: element.rowSpan }))));
+}
 
 /** The TSV rows of a whole rendered table, merged cells kept aligned. */
 export function tableRowsOf(table: HTMLTableElement): string[][] {
-  return rowsFromSpannedCells(Array.from(table.rows, row => Array.from(row.cells, spanned)));
+  const placed = placedCells(table);
+  return textGrid(placed, boundingRect(placed), cell => cellText(cell.element));
 }
 
 /**
  * The `copy` handler of the reader root. A selection that reaches two or more cells of one table copies those cells: TSV in
- * `text/plain` (Excel fills one cell each) and a table of them in `text/html`. A selection inside one cell, outside tables, or
- * mixing a table with other text keeps the browser's default copy.
+ * `text/plain` (Excel fills one cell each) and a table of them in `text/html`, both laid out on the same grid, so a cell stays in
+ * its own column when the selection changes columns between rows. A selection inside one cell, outside tables, or mixing a table
+ * with other text keeps the browser's default copy.
  */
 export function copyTableSelection(event: React.ClipboardEvent<HTMLElement>): void {
   const selection = window.getSelection();
@@ -51,14 +59,21 @@ export function copyTableSelection(event: React.ClipboardEvent<HTMLElement>): vo
     rest.querySelectorAll('table, [data-rich-table-copy-host]').forEach(node => node.remove());
     if ((rest.textContent ?? '').trim() !== '') return;
   }
-  const picked = Array.from(table.rows, row => Array.from(row.cells).filter(cell => range.intersectsNode(cell))).filter(cells => cells.length > 0);
-  const count = picked.reduce((total, cells) => total + cells.length, 0);
-  if (count < 2) return;
-  const whole = count === table.querySelectorAll('td, th').length;
-  const rows = whole ? tableRowsOf(table) : padRows(picked.map(cells => cells.map(cellText)));
+  const picked = placedCells(table).filter(({ cell }) => range.intersectsNode(cell.element));
+  if (picked.length < 2) return;
+  const rect = boundingRect(picked);
   const html = document.createElement('table');
-  for (const cells of picked) html.insertRow().append(...cells.map(cell => cell.cloneNode(true)));
-  event.clipboardData.setData('text/plain', rowsToTsv(rows));
+  const origins = new Map(picked.map(placed => [`${placed.row},${placed.col}`, placed]));
+  const covered = new Set(picked.flatMap(({ row, col, colspan, rowspan }) => Array.from({ length: rowspan * colspan }, (_, index) => `${row + Math.floor(index / colspan)},${col + (index % colspan)}`)));
+  for (let row = rect.top; row <= rect.bottom; row++) {
+    const tr = html.insertRow();
+    for (let col = rect.left; col <= rect.right; col++) {
+      const origin = origins.get(`${row},${col}`);
+      if (origin) tr.append(origin.cell.element.cloneNode(true));
+      else if (!covered.has(`${row},${col}`)) tr.append(document.createElement('td'));
+    }
+  }
+  event.clipboardData.setData('text/plain', rowsToTsv(textGrid(picked, rect, cell => cellText(cell.element))));
   event.clipboardData.setData('text/html', html.outerHTML);
   event.preventDefault();
 }
@@ -66,10 +81,13 @@ export function copyTableSelection(event: React.ClipboardEvent<HTMLElement>): vo
 function TableCopyButton({ table }: { table: HTMLTableElement }) {
   const [copied, setCopied] = React.useState(false);
   const timer = React.useRef<number | undefined>(undefined);
-  React.useEffect(() => () => window.clearTimeout(timer.current), []);
+  // A copy that finishes after the button is gone, or after a newer request, shows nothing and starts no timer.
+  const request = React.useRef(0);
+  React.useEffect(() => () => { request.current += 1; window.clearTimeout(timer.current); }, []);
   const copy = () => {
+    const mine = ++request.current;
     void copyText(rowsToTsv(tableRowsOf(table))).then(ok => {
-      if (!ok) return;
+      if (!ok || mine !== request.current) return;
       setCopied(true);
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setCopied(false), 1500);

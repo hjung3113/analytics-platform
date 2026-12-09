@@ -70,6 +70,17 @@ describe('pasting spreadsheet text', () => {
   });
 });
 
+describe('pasting into a code block (C6)', () => {
+  it('keeps tab-indented lines as literal code and makes no table', async () => {
+    const { editor } = await mountEditor('voc-description');
+    act(() => { editor.commands.setContent('<pre><code>start</code></pre>'); editor.commands.setTextSelection(6); });
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ plain: '\tif (x) {\n\t\treturn 1;\n\t}' }) });
+    expect(tablesOf(editor.getJSON())).toHaveLength(0);
+    expect(editor.state.doc.firstChild?.type.name).toBe('codeBlock');
+    expect(editor.state.doc.firstChild?.textContent).toContain('\tif (x) {');
+  });
+});
+
 describe('pasting an HTML table', () => {
   const html = (rows: number, cols: number) => `<table>${grid(rows, cols).map(row => `<tr>${row.map(text => `<td>${text}</td>`).join('')}</tr>`).join('')}</table>`;
 

@@ -9,7 +9,7 @@ vi.mock('@tiptap/extension-drag-handle-react', () => ({ default: ({ children }: 
 import RichEditorImpl from '../RichEditorImpl';
 import type { RichEditorAttachmentResult, RichEditorSurface } from '../RichEditor';
 import { rowsToTsv } from '../tsv';
-import { clipboard, grid, tablesOf } from './clipboard-helpers';
+import { clipboard, grid, mountEditor, tablesOf } from './clipboard-helpers';
 
 const RESULT: RichEditorAttachmentResult = { attachment_id: '33333333-3333-4333-8333-333333333333', name: 'pasted-table.tsv', size_bytes: 10, mime_type: 'text/tab-separated-values' };
 const BIG = rowsToTsv(grid(1000, 8));
@@ -66,7 +66,7 @@ describe('a pasted table over the document limits', () => {
     await waitFor(() => expect(onAttach).toHaveBeenCalledOnce());
     const file = onAttach.mock.calls[0]![0];
     expect(file.name).toBe('pasted-table.tsv');
-    expect(file.type).toBe('text/tab-separated-values');
+    expect(file.type).toBe('text/plain'); // text/plain is in the server's MIME allowlist; tab-separated-values is not
     expect(await read(file)).toBe(BIG);
     await waitFor(() => expect(JSON.stringify(editor.getJSON())).toContain('attachmentRef'));
     expect(screen.queryByText(/붙여넣은 표가 큽니다/)).toBeNull();
@@ -115,5 +115,91 @@ describe('a pasted table over the document limits', () => {
     paste(editor, rowsToTsv(grid(30, 8)));
     expect(tablesOf(editor.getJSON())).toHaveLength(1);
     expect(screen.queryByText(/붙여넣은 표가 큽니다/)).toBeNull();
+  });
+});
+
+const htmlTable = (rows: readonly (readonly string[])[]) => `<table>${rows.map(row => `<tr>${row.map(text => `<td>${text}</td>`).join('')}</tr>`).join('')}</table>`;
+const emptyRows = (rows: number, cols: number) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => ''));
+const emptyParagraphs = (count: number) => ({ type: 'doc', content: Array.from({ length: count }, () => ({ type: 'paragraph' })) }) as never;
+const noticeGone = () => expect(screen.queryByText(/붙여넣은 표가 큽니다/)).toBeNull();
+
+describe('both clipboard shapes pass the same final-document check (C2)', () => {
+  it('offers the file instead of inserting a 2,000x8 range that carries both an HTML table and TSV', async () => {
+    const editor = await mount('voc-description', async () => RESULT);
+    const before = JSON.stringify(editor.getJSON());
+    const rows = grid(2000, 8);
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(rows), plain: rowsToTsv(rows) }) });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('붙여넣은 표가 큽니다(2,000행). 파일로 첨부할까요?');
+    expect(JSON.stringify(editor.getJSON())).toBe(before);
+  });
+
+  it('falls through to the default paste and the existing length notice when the HTML table has no tab-separated text', async () => {
+    const editor = await mount('comment');
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(grid(2000, 8)) }) });
+    expect(await screen.findByText('내용이 너무 깁니다. 줄여야 저장할 수 있습니다.')).toBeInTheDocument();
+    expect(tablesOf(editor.getJSON())).toHaveLength(1);
+    expect(screen.queryByText(/붙여넣은 표가 큽니다/)).toBeNull();
+  });
+
+  it('counts the nodes the selection frees: a table that fits only by replacing the selection is inserted', async () => {
+    const { editor } = await mountEditor('comment', emptyParagraphs(2000));
+    act(() => { editor.commands.selectAll(); });
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ plain: rowsToTsv(emptyRows(40, 40)) }) });
+    expect(tablesOf(editor.getJSON())).toHaveLength(1);
+    noticeGone();
+  }, 20_000);
+
+  it('refuses the same table when nothing is replaced', async () => {
+    const { editor } = await mountEditor('comment', emptyParagraphs(2000));
+    const before = JSON.stringify(editor.getJSON());
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ plain: rowsToTsv(emptyRows(40, 40)) }) });
+    expect(await screen.findByRole('alert')).toHaveTextContent('붙여넣은 표가 큽니다(40행).');
+    expect(JSON.stringify(editor.getJSON())).toBe(before);
+  }, 20_000);
+
+  // An empty table of R rows and C columns is 1 + R + 2RC nodes; with the document node 2 + R + 2RC, and the trailing paragraph adds 1.
+  it('counts the trailing paragraph the editor adds: 5,000 nodes in the end fit, 5,001 do not', async () => {
+    const fits = await mountEditor('comment');
+    fireEvent.paste(fits.editor.view.dom, { clipboardData: clipboard({ plain: rowsToTsv(emptyRows(263, 9)) }) });
+    expect(tablesOf(fits.editor.getJSON())).toHaveLength(1);
+    expect(fits.editor.state.doc.lastChild?.type.name).toBe('paragraph');
+    fits.unmount();
+    const over = await mountEditor('comment');
+    const before = JSON.stringify(over.editor.getJSON());
+    fireEvent.paste(over.editor.view.dom, { clipboardData: clipboard({ plain: rowsToTsv(emptyRows(98, 25)) }) });
+    expect(await screen.findByRole('alert')).toHaveTextContent('붙여넣은 표가 큽니다(98행).');
+    expect(JSON.stringify(over.editor.getJSON())).toBe(before);
+  });
+});
+
+describe('a pending offer belongs to its draft (C5)', () => {
+  const blank = { type: 'doc', content: [{ type: 'paragraph' }] } as never;
+  const other = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'next draft' }] }] } as never;
+  async function controlled(onAttach?: (file: File) => Promise<RichEditorAttachmentResult>) {
+    let editor: Editor | null = null;
+    const element = (value: unknown) => <RichEditorImpl surface="voc-description" ariaLabel="본문" value={value as never} {...(onAttach ? { onAttach } : {})} toolbar={live => { editor = live; return null; }} />;
+    const view = render(element(blank));
+    await waitFor(() => expect(editor).not.toBeNull());
+    return { editor: editor as unknown as Editor, replace: (value: unknown) => view.rerender(element(value)) };
+  }
+
+  it.each([['a replaced document', other], ['an explicit clear', null]] as const)('closes the offer on %s', async (_name, next) => {
+    const { editor, replace } = await controlled(async () => RESULT);
+    paste(editor, BIG);
+    await screen.findByRole('alert');
+    replace(next);
+    await waitFor(noticeGone);
+  });
+
+  it('never inserts the old text into the new draft', async () => {
+    const onAttach = vi.fn(async (_file: File) => RESULT);
+    const { editor, replace } = await controlled(onAttach);
+    paste(editor, BIG);
+    await screen.findByRole('button', { name: '일반 텍스트로 붙여넣기' });
+    replace(other);
+    await waitFor(noticeGone);
+    expect(editor.getText()).toBe('next draft');
+    expect(onAttach).not.toHaveBeenCalled();
   });
 });

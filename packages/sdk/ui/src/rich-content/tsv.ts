@@ -18,8 +18,9 @@ function readQuoted(text: string, start: number): { value: string; end: number }
   }
 }
 
-/** Tab-separated cells, `\n` or `\r\n` rows. One trailing empty row (the newline Excel ends a copy with) is dropped. */
+/** Tab-separated cells, `\n` or `\r\n` rows. The newline Excel ends a copy with does not start another row. */
 export function parseTsv(text: string): string[][] {
+  if (text === '') return [];
   const rows: string[][] = [];
   let row: string[] = [];
   let at = 0;
@@ -38,16 +39,18 @@ export function parseTsv(text: string): string[][] {
     at += text[at] === '\r' ? 2 : 1;
     rows.push(row);
     row = [];
+    // The newline that ends the text makes no row; an empty row the text spells out (a blank line, or a quoted `""`) stays.
+    if (at >= text.length) break;
   }
-  const last = rows[rows.length - 1];
-  if (last && last.length === 1 && last[0] === '') rows.pop();
   return rows;
 }
 
 /** Inverse of `parseTsv`: a cell that holds a tab, a newline or a quote is quoted, so every cell reaches Excel in its own cell. */
 export function rowsToTsv(rows: readonly (readonly string[])[]): string {
   const cell = (value: string) => /[\t\r\n"]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
-  return rows.map(row => row.map(cell).join('\t')).join('\n');
+  // A last row that is one empty cell would end in a bare newline, which reads back as no row: spell it out.
+  const lastIsBlank = rows.length > 0 && rows[rows.length - 1]?.length === 1 && rows[rows.length - 1]?.[0] === '';
+  return rows.map((row, index) => lastIsBlank && index === rows.length - 1 ? '""' : row.map(cell).join('\t')).join('\n');
 }
 
 /** Ragged rows get empty cells up to the widest row. */
@@ -56,9 +59,20 @@ export function padRows(rows: readonly (readonly string[])[]): string[][] {
   return rows.map(row => Array.from({ length: width }, (_, index) => row[index] ?? ''));
 }
 
-/** Text is a table only when a tab separates cells; one line without a tab, or several lines without one, stay text. */
+/** The rows of text that is a table: only when a tab separates cells; one line without a tab, or several lines without one, stay text (null). */
+export function tsvRows(text: string): string[][] | null {
+  if (!text.includes('\t')) return null;
+  const rows = parseTsv(text);
+  return rows.some(row => row.length > 1) ? rows : null;
+}
+
 export function looksLikeTable(text: string): boolean {
-  return text.includes('\t') && parseTsv(text).some(row => row.length > 1);
+  return tsvRows(text) !== null;
+}
+
+/** The one rule for a cell's text, shared by the editor and the reader: its text blocks in order, an empty block as an empty line, nothing trimmed. */
+export function cellTextOfBlocks(blocks: readonly string[]): string {
+  return blocks.join('\n');
 }
 
 /** A `table` node: no header row (nothing is guessed about headers), an empty cell is an empty paragraph, a cell's lines are paragraphs. */
@@ -77,22 +91,53 @@ export interface SpannedCell { text: string; colspan: number; rowspan: number }
 
 const span = (value: number): number => Math.min(1000, Math.max(1, Math.trunc(value) || 1));
 
-/** Table cells to a rectangular grid: a merged cell keeps its text in its first slot and leaves the slots it covers empty, so the columns stay aligned in Excel. */
-export function rowsFromSpannedCells(rows: readonly (readonly SpannedCell[])[]): string[][] {
-  const grid: string[][] = rows.map(() => []);
-  rows.forEach((cells, rowIndex) => {
-    let column = 0;
+export interface PlacedCell<T> { cell: T; row: number; col: number; colspan: number; rowspan: number }
+
+/** Where each cell of the rows sits on the table grid: a cell takes the next free slot of its row, and its spans cover the slots under and beside it. */
+export function placeCells<T extends { colspan: number; rowspan: number }>(rows: readonly (readonly T[])[]): PlacedCell<T>[] {
+  const taken: boolean[][] = rows.map(() => []);
+  const placed: PlacedCell<T>[] = [];
+  rows.forEach((cells, row) => {
+    let col = 0;
     for (const cell of cells) {
-      while (grid[rowIndex]?.[column] !== undefined) column += 1;
+      while (taken[row]?.[col]) col += 1;
       const colspan = span(cell.colspan);
-      const rowspan = Math.min(span(cell.rowspan), rows.length - rowIndex);
+      const rowspan = Math.min(span(cell.rowspan), rows.length - row);
       for (let down = 0; down < rowspan; down++) {
-        const covered = grid[rowIndex + down];
-        if (!covered) continue;
-        for (let across = 0; across < colspan; across++) covered[column + across] = down === 0 && across === 0 ? cell.text : '';
+        const covered = taken[row + down];
+        if (covered) for (let across = 0; across < colspan; across++) covered[col + across] = true;
       }
-      column += colspan;
+      placed.push({ cell, row, col, colspan, rowspan });
+      col += colspan;
     }
   });
-  return padRows(grid.map(row => Array.from(row, cell => cell ?? '')));
+  return placed;
+}
+
+/** Inclusive grid rectangle. */
+export interface GridRect { top: number; left: number; bottom: number; right: number }
+
+/** The smallest rectangle that holds every placed cell with all of its spans. */
+export function boundingRect<T>(placed: readonly PlacedCell<T>[]): GridRect {
+  return placed.reduce<GridRect>((rect, { row, col, colspan, rowspan }) => ({
+    top: Math.min(rect.top, row), left: Math.min(rect.left, col),
+    bottom: Math.max(rect.bottom, row + rowspan - 1), right: Math.max(rect.right, col + colspan - 1),
+  }), { top: Infinity, left: Infinity, bottom: -Infinity, right: -Infinity });
+}
+
+/** The text grid of a rectangle: a cell's text sits in its first slot, every other slot (a merged cell's rest, a cell not placed) is empty. */
+export function textGrid<T>(placed: readonly PlacedCell<T>[], rect: GridRect, text: (cell: T) => string): string[][] {
+  if (placed.length === 0) return [];
+  const grid = Array.from({ length: rect.bottom - rect.top + 1 }, () => Array.from({ length: rect.right - rect.left + 1 }, () => ''));
+  for (const { cell, row, col } of placed) {
+    const line = grid[row - rect.top];
+    if (line && col >= rect.left && col <= rect.right) line[col - rect.left] = text(cell);
+  }
+  return grid;
+}
+
+/** Table cells to a rectangular grid: a merged cell keeps its text in its first slot and leaves the slots it covers empty, so the columns stay aligned in Excel. */
+export function rowsFromSpannedCells(rows: readonly (readonly SpannedCell[])[]): string[][] {
+  const placed = placeCells(rows);
+  return textGrid(placed, boundingRect(placed), cell => cell.text);
 }

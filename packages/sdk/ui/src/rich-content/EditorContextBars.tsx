@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/core';
+import type { Node as ProseNode } from '@tiptap/pm/model';
 import * as React from 'react';
 import { BetweenHorizontalStart, BetweenHorizontalEnd, BetweenVerticalStart, BetweenVerticalEnd, Check, Copy, TableCellsMerge, TableColumnsSplit, TableProperties, TableRowsSplit, Trash2, ChevronDown } from 'lucide-react';
 import { Button } from '../components/Button';
@@ -21,7 +22,7 @@ function selectedBlock(editor: Editor, type: 'table' | 'codeBlock'): HTMLElement
   return null;
 }
 
-function selectedTableNode(editor: Editor) {
+function selectedTableNode(editor: Editor): ProseNode | null {
   const { $from } = editor.state.selection;
   for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type.name === 'table') return $from.node(depth);
   return null;
@@ -37,9 +38,11 @@ export function EditorContextBars({ editor }: { editor: Editor }) {
   const [placement, setPlacement] = React.useState<Placement | null>(null);
   const [, update] = React.useReducer(n => n + 1, 0);
   const [codeOpen, setCodeOpen] = React.useState(false);
-  const [copied, setCopied] = React.useState(false);
+  // The table whose copy succeeded: the success shows on that table only, and a copy that finishes after the bar is gone shows nothing.
+  const [copiedTable, setCopiedTable] = React.useState<ProseNode | null>(null);
   const copiedTimer = React.useRef<number | undefined>(undefined);
-  React.useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  const copyRequest = React.useRef(0);
+  React.useEffect(() => () => { copyRequest.current += 1; window.clearTimeout(copiedTimer.current); }, []);
   React.useEffect(() => { editor.on('transaction', update); editor.on('update', update); return () => { editor.off('transaction', update); editor.off('update', update); }; }, [editor]);
   const type = editor.isEditable ? editor.isActive('table') ? 'table' : editor.isActive('codeBlock') ? 'codeBlock' : null : null;
   // Listeners follow the watched elements (block, marker, bar), not the document: a transaction only re-measures, so typing in a table
@@ -88,14 +91,19 @@ export function EditorContextBars({ editor }: { editor: Editor }) {
   const copyTable = () => {
     const table = selectedTableNode(editor);
     if (!table) return;
+    const mine = ++copyRequest.current;
     void copyText(rowsToTsv(tableNodeRows(table))).then(ok => {
-      if (!ok) return;
-      setCopied(true);
+      if (!ok || mine !== copyRequest.current) return;
+      setCopiedTable(table);
       window.clearTimeout(copiedTimer.current);
-      copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
+      copiedTimer.current = window.setTimeout(() => setCopiedTable(null), 1500);
     });
   };
-  const headerOn = type === 'table' && selectedTableNode(editor)?.firstChild?.firstChild?.type.name === 'tableHeader';
+  const currentTable = type === 'table' ? selectedTableNode(editor) : null;
+  const copied = currentTable !== null && currentTable === copiedTable;
+  // Pressed only when the whole first row is header cells, as `toggleHeaderRow` reads it.
+  const firstRow = currentTable?.firstChild;
+  const headerOn = Boolean(firstRow && firstRow.childCount > 0 && Array.from({ length: firstRow.childCount }, (_, index) => firstRow.child(index)).every(cell => cell.type.name === 'tableHeader'));
   const actions = type === 'table' && allowed ? [
     ['위에 행 추가', BetweenHorizontalStart, () => editor.chain().focus().addRowBefore().run(), allowed.addRowBefore],
     ['아래에 행 추가', BetweenHorizontalEnd, () => editor.chain().focus().addRowAfter().run(), allowed.addRowAfter],

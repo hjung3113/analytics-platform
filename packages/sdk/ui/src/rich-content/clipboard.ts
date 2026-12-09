@@ -2,17 +2,25 @@
 // ragged rows); a tab-separated text becomes a table of the same shape; Ctrl/Cmd+Shift+V pastes plain text; a table too large for
 // the document limits is offered as a file instead. Copy: a selection that is only table cells puts TSV in `text/plain`.
 import { Extension } from '@tiptap/core';
-import type { Fragment, Node as ProseNode, Slice } from '@tiptap/pm/model';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { DOMParser as ProseDOMParser, type Fragment, type Node as ProseNode, type Slice } from '@tiptap/pm/model';
+import { type EditorState, type Transaction, Plugin, PluginKey } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
+import { UI_ALLOWLISTS } from './allowlist-local';
 import type { RichEditorSurface, TipTapDoc } from './RichEditor';
 import { normalizeClient } from './sanitizeClient';
-import { looksLikeTable, padRows, parseTsv, rowsFromSpannedCells, rowsToTsv, tableDocFromRows, type SpannedCell } from './tsv';
+import { cellTextOfBlocks, padRows, rowsFromSpannedCells, rowsToTsv, tableDocFromRows, tsvRows, type SpannedCell } from './tsv';
 
 export interface LargePaste { rowCount: number; text: string }
 
-/** One cell's text: its blocks as lines, so a cell with two paragraphs stays one (quoted) cell in the TSV. */
+/** One cell's text: its text blocks as lines (empty ones too), so a cell with two paragraphs stays one (quoted) cell in the TSV. */
 function cellText(cell: ProseNode): string {
-  return cell.textBetween(0, cell.content.size, '\n', () => '').replace(/^\n+|\n+$/g, '');
+  const blocks: string[] = [];
+  cell.descendants(node => {
+    if (!node.isTextblock) return true;
+    blocks.push(node.textBetween(0, node.content.size, '', leaf => leaf.type.name === 'hardBreak' ? '\n' : ''));
+    return false;
+  });
+  return cellTextOfBlocks(blocks);
 }
 
 function rowCells(row: ProseNode): SpannedCell[] {
@@ -46,11 +54,16 @@ export function tsvOfSlice(slice: Slice): string {
   return rows ? rowsToTsv(rowsFromSpannedCells(rows)) : '';
 }
 
-const insideTable = (state: import('@tiptap/pm/state').EditorState): boolean => {
+const insideTable = (state: EditorState): boolean => {
   const { $from } = state.selection;
   for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type.name === 'table') return true;
   return false;
 };
+
+/** Whether the document would be over its limits once the transaction and everything plugins append to it (the trailing paragraph) are applied. */
+function overLimit(view: EditorView, tr: Transaction, surface: RichEditorSurface): boolean {
+  return normalizeClient(view.state.apply(tr).doc.toJSON() as TipTapDoc, surface).overLimit;
+}
 
 export interface SpreadsheetClipboardOptions {
   surface: RichEditorSurface;
@@ -80,17 +93,26 @@ export const SpreadsheetClipboard = Extension.create<SpreadsheetClipboardOptions
           plainPaste = false;
           if (escaped) return false;
           const data = event.clipboardData;
-          if (!data || /<table[\s>]/i.test(data.getData('text/html'))) return false;
+          // Inside a code block the pasted tabs are code; inside a table cell the table editing paste decides.
+          if (!data || view.state.selection.$from.parent.type.spec.code || insideTable(view.state)) return false;
+          const html = data.getData('text/html');
           const text = data.getData('text/plain');
-          if (!looksLikeTable(text) || insideTable(view.state)) return false;
-          const rows = padRows(parseTsv(text));
-          let table: ProseNode;
-          try { table = view.state.schema.nodeFromJSON(tableDocFromRows(rows)); } catch { return false; }
-          const tr = view.state.tr.replaceSelectionWith(table);
-          if (normalizeClient(tr.doc.toJSON() as TipTapDoc, surface).overLimit) {
-            onLargePaste()?.({ rowCount: rows.length, text });
-            return true;
+          const rows = tsvRows(text);
+          const offer = () => { if (rows) onLargePaste()?.({ rowCount: rows.length, text }); return rows !== null; };
+          if (/<table[\s>]/i.test(html)) {
+            // The default path inserts the HTML table. Dry-run the same insertion; only a result over the limits is taken over.
+            try {
+              const slice = ProseDOMParser.fromSchema(view.state.schema).parseSlice(new window.DOMParser().parseFromString(html, 'text/html').body, { context: view.state.selection.$from });
+              return overLimit(view, view.state.tr.replaceSelection(slice), surface) ? offer() : false;
+            } catch { return false; }
           }
+          if (!rows) return false;
+          // The table alone needs this many nodes however it is placed: refuse before padding rows or building any node.
+          const width = rows.reduce((widest, row) => Math.max(widest, row.length), 0);
+          if (1 + rows.length + 2 * rows.length * width > UI_ALLOWLISTS[surface].maxNodes) return offer();
+          let tr: Transaction;
+          try { tr = view.state.tr.replaceSelectionWith(view.state.schema.nodeFromJSON(tableDocFromRows(padRows(rows)))); } catch { return false; }
+          if (overLimit(view, tr, surface)) return offer();
           view.dispatch(tr.scrollIntoView());
           return true;
         },

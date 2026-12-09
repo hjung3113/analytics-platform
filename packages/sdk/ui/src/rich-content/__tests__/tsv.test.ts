@@ -24,6 +24,20 @@ describe('parseTsv', () => {
   });
 });
 
+describe('blank lines and the end of the text (C7)', () => {
+  it('drops only the empty row a final newline makes, not a quoted empty row', () => {
+    expect(parseTsv('a\tb\n')).toEqual([['a', 'b']]);
+    expect(parseTsv('a\tb\n""')).toEqual([['a', 'b'], ['']]);
+    expect(parseTsv('a\tb\n\n')).toEqual([['a', 'b'], ['']]);
+    expect(parseTsv('')).toEqual([]);
+  });
+
+  it('round-trips a last row that is one empty cell, and leading, trailing and consecutive blank lines in a cell', () => {
+    const rows = [['\nA\n', 'B'], ['A\n\nB', 'C'], ['\n\n', 'D'], ['']];
+    expect(parseTsv(rowsToTsv(rows))).toEqual(rows);
+  });
+});
+
 describe('rowsToTsv', () => {
   it('joins cells with tabs and rows with newlines', () => {
     expect(rowsToTsv([['a', 'b'], ['c', '']])).toBe('a\tb\nc\t');
