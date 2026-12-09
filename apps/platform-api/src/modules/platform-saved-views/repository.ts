@@ -1,10 +1,15 @@
-// SQL for platform saved views. Every statement filters on workspace_id (the workspace fence). Callers pass the
-// transaction handle; this file owns no transaction and no policy.
+// SQL for platform saved views. Reads and writes are workspace-fenced. The destination id check runs
+// after a scoped source check. Callers pass the transaction handle and own the policy.
 
-import { sql } from 'drizzle-orm';
+import { type SQL, getTableColumns, sql } from 'drizzle-orm';
 
 import { sqlUuidArray } from '../../db/sql-arrays.js';
-import type { Tx } from '../../db/tx.js';
+import {
+  platformSavedViews, savedViewDefaults, savedViewDeletionDefaults, savedViewDeletionGroupShares,
+  savedViewDeletionPeople, savedViewDeletions, savedViewGroupShares, savedViewPeople,
+} from '../../db/schema/platform-saved-views.js';
+import type { DrizzleTx, Tx } from '../../db/tx.js';
+import { moveRow, moveRows } from '../../lib/tombstone/row-move.js';
 import { type ActorContext, type Pending, type Standings, type ViewBody, type ViewRecord, hasApprovalAuthority } from './acl.js';
 
 interface ViewRow extends Record<string, unknown> {
@@ -185,10 +190,119 @@ export async function dropDefaultsExcept(
   );
 }
 
-export async function deleteView(tx: Tx, workspaceId: string, id: string): Promise<void> {
-  await tx.execute(
-    sql`delete from platform.saved_views where workspace_id = ${workspaceId} and id = ${id}`,
-  );
+const liveColumns = getTableColumns(platformSavedViews);
+const deletedColumns = getTableColumns(savedViewDeletions);
+const deleteColumns = (Object.keys(liveColumns) as (keyof typeof liveColumns)[])
+  .filter(field => field !== 'version')
+  .map(field => [deletedColumns[field], liveColumns[field]] as const);
+const restoreColumns = deleteColumns
+  .filter(([, live]) => live !== platformSavedViews.updatedAtMs)
+  .map(([deleted, live]) => [live, deleted] as const);
+
+export function moveView(
+  tx: DrizzleTx, actor: ActorContext, id: string, direction: 'delete' | 'restore', version: number, now: number,
+) {
+  const from = direction === 'delete' ? platformSavedViews : savedViewDeletions;
+  const to = direction === 'delete' ? savedViewDeletions : platformSavedViews;
+  return moveRow(tx, {
+    from, to, key: id,
+    columns: direction === 'delete' ? deleteColumns : restoreColumns,
+    set: [
+      [to.version, version],
+      ...(direction === 'delete' ? [
+        [savedViewDeletions.deletedAt, sql`now()`],
+        [savedViewDeletions.deletedBy, actor.id],
+      ] as const : [[platformSavedViews.updatedAtMs, now]] as const),
+    ],
+    where: sql`${from.workspaceId} = ${actor.workspaceId} and ${from.ownerId} = ${actor.id}`,
+  });
+}
+
+/** The parent move will also check occupancy. Check before moving any children to the occupied parent. */
+export async function deletionIdOccupied(tx: Tx, id: string) {
+  const { rows } = await tx.execute<{ occupied: boolean }>(sql`
+    select exists (select 1 from platform.saved_view_deletions where id = ${id}) as occupied`);
+  return rows[0]?.occupied === true;
+}
+
+export async function deletionOf(tx: Tx, actor: ActorContext, id: string) {
+  const { rows } = await tx.execute<{ version: number; visibility_kind: ViewRecord['visibilityKind']; name_occupied: boolean }>(sql`
+    select d.version, d.visibility_kind, exists (
+      select 1 from platform.saved_views v
+      where v.workspace_id = d.workspace_id and v.owner_id = d.owner_id and v.kind = d.kind
+        and v.menu_id is not distinct from d.menu_id and v.name = d.name and v.id <> d.id
+    ) as name_occupied
+    from platform.saved_view_deletions d
+    where d.id = ${id} and d.workspace_id = ${actor.workspaceId} and d.owner_id = ${actor.id}`);
+  return rows[0] ?? null;
+}
+
+const peopleColumns = [
+  [savedViewDeletionPeople.viewId, savedViewPeople.viewId],
+  [savedViewDeletionPeople.actorId, savedViewPeople.actorId],
+] as const;
+const groupColumns = [
+  [savedViewDeletionGroupShares.viewId, savedViewGroupShares.viewId],
+  [savedViewDeletionGroupShares.groupId, savedViewGroupShares.groupId],
+] as const;
+const defaultColumns = [
+  [savedViewDeletionDefaults.viewId, savedViewDefaults.viewId],
+  [savedViewDeletionDefaults.workspaceId, savedViewDefaults.workspaceId],
+  [savedViewDeletionDefaults.actorId, savedViewDefaults.actorId],
+  [savedViewDeletionDefaults.menuKey, savedViewDefaults.menuKey],
+] as const;
+
+const parentInWorkspace = (viewId: SQL, workspaceId: string) => sql`
+  exists (select 1 from platform.saved_views v where v.id = ${viewId} and v.workspace_id = ${workspaceId})`;
+
+export async function moveChildrenToDeletion(tx: DrizzleTx, workspaceId: string, id: string) {
+  for (const [from, to, columns] of [
+    [savedViewPeople, savedViewDeletionPeople, peopleColumns],
+    [savedViewGroupShares, savedViewDeletionGroupShares, groupColumns],
+    [savedViewDefaults, savedViewDeletionDefaults, defaultColumns],
+  ] as const) {
+    await moveRows(tx, { from, to, columns, parent: [from.viewId, id], where: parentInWorkspace(sql`${from.viewId}`, workspaceId) });
+  }
+}
+
+export async function restoreAudience(tx: DrizzleTx, workspaceId: string, id: string) {
+  await moveRows(tx, {
+    from: savedViewDeletionPeople, to: savedViewPeople,
+    columns: peopleColumns.map(([deleted, live]) => [live, deleted] as const),
+    parent: [savedViewDeletionPeople.viewId, id],
+    where: parentInWorkspace(sql`${savedViewDeletionPeople.viewId}`, workspaceId),
+  });
+  await moveRows(tx, {
+    from: savedViewDeletionGroupShares, to: savedViewGroupShares,
+    columns: groupColumns.map(([deleted, live]) => [live, deleted] as const),
+    parent: [savedViewDeletionGroupShares.viewId, id],
+    where: sql`${parentInWorkspace(sql`${savedViewDeletionGroupShares.viewId}`, workspaceId)}
+      and exists (select 1 from platform.saved_view_groups g
+        where g.id = ${savedViewDeletionGroupShares.groupId} and g.workspace_id = ${workspaceId})`,
+  });
+}
+
+export async function restoreDefaults(
+  tx: DrizzleTx, workspaceId: string, id: string, reachableActors: readonly string[] | null,
+) {
+  const from = savedViewDeletionDefaults;
+  await moveRows(tx, {
+    from, to: savedViewDefaults,
+    columns: defaultColumns.map(([deleted, live]) => [live, deleted] as const),
+    parent: [from.viewId, id],
+    where: sql`${parentInWorkspace(sql`${from.viewId}`, workspaceId)} and ${from.workspaceId} = ${workspaceId}
+      and ${reachableActors === null ? sql`true` : sql`${from.actorId} = any(${sqlUuidArray(reachableActors)})`}
+      and not exists (select 1 from platform.saved_view_defaults live
+        where live.workspace_id = ${from.workspaceId} and live.actor_id = ${from.actorId} and live.menu_key = ${from.menuKey})`,
+  });
+}
+
+export async function discardDeletedChildren(tx: DrizzleTx, workspaceId: string, id: string) {
+  const groups = await tx.delete(savedViewDeletionGroupShares).where(sql`
+    ${savedViewDeletionGroupShares.viewId} = ${id} and ${parentInWorkspace(sql`${savedViewDeletionGroupShares.viewId}`, workspaceId)}`);
+  const defaults = await tx.delete(savedViewDeletionDefaults).where(sql`
+    ${savedViewDeletionDefaults.viewId} = ${id} and ${parentInWorkspace(sql`${savedViewDeletionDefaults.viewId}`, workspaceId)}`);
+  return (groups.rowCount ?? 0) + (defaults.rowCount ?? 0);
 }
 
 const menuKey = (menuId: string | null) => menuId ?? '';

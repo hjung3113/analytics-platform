@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 
-import type { NotificationDto, NotificationEventType } from '@ap/feature-shared';
+import { listNotificationsResponseSchema, type NotificationDto, type NotificationEventType } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
@@ -1068,6 +1068,39 @@ describe.skipIf(!runIntegration)('notification inbox routes', () => {
     expect(responses.slice(0, 60).every((response) => response.statusCode === 200)).toBe(true);
     expect(responses[60]?.statusCode).toBe(429);
     expect(responses[60]?.json<{ code: string }>().code).toBe('rate_limited.actor');
+  });
+
+  it('keeps the unread cursor and an unprocessed row after the notification-state limit', async () => {
+    const reader = await createActorSession(WORKSPACE_ID, 'bulk-rate-limit');
+    const recent = await insertNotification(reader, { createdAt: '2026-07-28T00:00:00Z' });
+    const older = await insertNotification(reader, { createdAt: '2026-07-27T00:00:00Z' });
+    const headers = cookieHeader(reader);
+    const pagePath = '/notifications?unread=true&limit=1';
+    const first = await app.inject({ method: 'GET', url: pagePath, headers });
+    expect(first.statusCode).toBe(200);
+    const { items, page } = listNotificationsResponseSchema.parse(first.json());
+    expect(items.map(row => row.id)).toEqual([recent.id]);
+    expect(page.has_more).toBe(true);
+    const next = await app.inject({
+      method: 'GET', url: `${pagePath}&cursor=${encodeURIComponent(page.cursor ?? '')}`, headers,
+    });
+    expect(next.statusCode).toBe(200);
+    expect(listNotificationsResponseSchema.parse(next.json()).items.map(row => row.id)).toEqual([older.id]);
+
+    const limit = 60;
+    for (let attempt = 0; attempt < limit; attempt += 1) {
+      const read = await app.inject({ method: 'POST', url: `/notifications/${recent.id}/read`, headers });
+      expect(read.statusCode).toBe(200);
+    }
+    const limited = await app.inject({ method: 'POST', url: `/notifications/${older.id}/read`, headers });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().code).toBe('rate_limited.actor');
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+    const stored = await appDb.pool.query(
+      'select id from core.notifications where id = any($1::uuid[]) and read_at is null',
+      [[recent.id, older.id]],
+    );
+    expect(stored.rows).toEqual([{ id: older.id }]);
   });
 
   it('allows notification reads when the Actor mutation bucket is exhausted', async () => {
