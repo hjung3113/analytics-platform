@@ -84,6 +84,15 @@ it.each([
   expect(screen.getByText('이전 8초 · 전기 대비')).toBeVisible();
 });
 
+it('compact tile: the value and the paired secondary never shrink, so a narrow tile cuts the change pill, not «39.5» to «3…» (rq18 Q73)', () => {
+  render(<I18nProvider><StatCard label="사이클타임 P50 / P95" value="39.5" secondary="67.2" unit="분" comparison={comparison} /></I18nProvider>);
+  for (const number of ['39.5', '67.2']) {
+    expect(screen.getByText(number)).toHaveClass('shrink-0');
+    expect(screen.getByText(number)).not.toHaveClass('truncate');
+  }
+  expect(screen.getByText('4초').closest('.t-delta')).not.toHaveClass('shrink-0');
+});
+
 it('includes the boundary in the neutral no-change band', () => {
   render(<I18nProvider><StatCard label="사이클타임" value="12" comparison={{ ...comparison, good: 'up', noChangeBand: 4 }} /></I18nProvider>);
   // Inside the band the pill says only «변화 없음»: no arrow or change that would contradict it (#2743).

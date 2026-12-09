@@ -461,6 +461,20 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
     await evidence(page, testInfo, 'shared-error-banner');
   });
 
+  test('지표 요약 카드는 비교 칩이 좁아져도 값이 먼저 줄지 않아 숫자를 온전히 읽는다 (1280, rq18 Q73)', async ({ page }, testInfo) => {
+    await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/mars/productivity-overview?v=1&scopeId=MEM&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00');
+    const summary = page.getByRole('main').getByRole('region', { name: 'Metric summary', exact: true });
+    await expect(summary.getByText('Job throughput', { exact: true })).toBeVisible();
+    const values = summary.locator('.t-stat, .t-stat-2');
+    await expect(values.first()).toBeVisible();
+    // A value that overflows its box is cut with an ellipsis: «39.5» read as «3…».
+    const cut = await values.evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent));
+    expect(cut).toEqual([]);
+    await evidence(page, testInfo, 'kpi-values-whole');
+  });
+
   test('권한 거부 네 개도 배너 하나와 패널 이름을 유지한다 (#1994)', async ({ page }, testInfo) => {
     await page.goto('/mars/productivity-overview?v=1&scopeId=MEM');
     await expect(page.getByRole('heading', { name: '지표 요약' })).toBeVisible();
