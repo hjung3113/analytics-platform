@@ -67,3 +67,6 @@ export const ATTACHMENT_AUDIT_EVENT_DETAIL_SCHEMAS = {
   attachment_uploaded: attachmentUploadedDetailSchema,
   attachment_read: attachmentReadDetailSchema,
 } as const satisfies Record<(typeof ATTACHMENT_AUDIT_EVENT_TYPES)[number], z.ZodTypeAny>;
+
+/** File deletion audits identify the row and history event. */
+export const attachmentDeletedDetail = z.object({ attachmentId: z.string().uuid(), eventId: z.string().uuid() }).strict();

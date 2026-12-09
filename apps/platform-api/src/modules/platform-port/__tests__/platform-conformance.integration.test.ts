@@ -152,8 +152,6 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
   serverSpec('logKnowledge.searchIndexStatus', 'log-knowledge-access', 'knowledge:access-manage', []),
   serverSpec('logExplorer.evidenceLinks', 'log-explorer', 'platform:view', ['fileRef', 'line', 'fileSha256', 'page', 'pageSize']),
   serverSpec('logExplorer.usage', 'log-explorer', 'console:access', ['day']),
-  // #3807 c1: the issue file preview; the log-dev menu declares it with the file evidence screen (#3807 g).
-  serverSpec('logLifecycle.issueAttachmentPreview', 'log-models', 'platform:view', ['attachmentId', 'sheet', 'from', 'limit', 'encoding', 'delimiter', 'resume', 'issueId']),
 ];
 /** Reads only an admin session passes (`console:access` is the workspace-admin rule); the pool's developers cannot. */
 const ADMIN_ONLY_ENDPOINTS: readonly string[] = ['logExplorer.usage'];
@@ -223,6 +221,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logKnowledge.searchSuggest': { q: 'STEP' },
   'logKnowledge.itemDetail': { itemId: NO_ROW },
   'logKnowledge.itemActivity': { itemId: NO_ROW },
+  'logKnowledge.itemAttachmentPreview': { itemId: NO_ROW, attachmentId: NO_ROW_2, from: 1, limit: 10 },
   'logKnowledge.modelSpec': { modelId: NO_ROW },
   'logKnowledge.specCoverage': { modelId: NO_ROW },
   'logKnowledge.modelSpecRevisions': { modelId: NO_ROW, ...pagedList },
@@ -910,8 +909,11 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       // A snapshot endpoint no module registers is answered `Unknown endpoint`; once one is registered it needs a case.
       expect(registered.filter((id) => NOT_REGISTERED.includes(id))).toEqual([]);
       expect(registered.filter((id) => registry.endpoint(id)?.spec.requiresScope)).toEqual([]);
-      // Check inline server specs and the EQV and VF review contracts backed by the SDK snapshot.
-      for (const spec of [...INLINE_SPECS, ...menuSpecs.filter((s) => s.id.startsWith('eqv.') || s.id.startsWith('logLifecycle.vf'))]) {
+      // Compare inline specs and the EQV, VF review and attachment preview declarations from the SDK snapshot.
+      const snapshotChecks = menuSpecs.filter(({ id }) =>
+        id.startsWith('eqv.') || id.startsWith('logLifecycle.vf')
+        || id === 'logLifecycle.issueAttachmentPreview' || id === 'logKnowledge.itemAttachmentPreview');
+      for (const spec of [...INLINE_SPECS, ...snapshotChecks]) {
         const declared = registry.endpoint(spec.id)?.spec;
         expect({ id: spec.id, permission: declared?.permission, paramKeys: [...(declared?.paramKeys ?? [])].sort() }).toEqual({
           id: spec.id,

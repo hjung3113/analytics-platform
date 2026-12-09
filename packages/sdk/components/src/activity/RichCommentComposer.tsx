@@ -19,6 +19,8 @@ export interface RichCommentComposerProps {
   onDraftChange?: (doc: TipTapDoc | null) => void;
   disabled?: boolean;
   disabledReason?: string;
+  /** Field validation that blocks new sends while leaving the draft and its controls editable. */
+  submitBlockedReason?: string | undefined;
   toolbar?: ReactNode;
   references?: ReactNode;
   /** A send answer the caller announces itself (a replay's refusal), shown as a status line under the editor. */
@@ -112,7 +114,7 @@ type Submission =
 /** Controlled rich editor with a local draft. Remount by key when the comment target changes. */
 export function RichCommentComposer({
   surface, label, placeholder, limit, submitLabel, onSubmit, initialDraft = null, onDraftChange,
-  disabled = false, disabledReason, toolbar, references, sendStatus, unconfirmed,
+  disabled = false, disabledReason, submitBlockedReason, toolbar, references, sendStatus, unconfirmed,
 }: RichCommentComposerProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const [draft, setDraft] = useState(initialDraft);
@@ -149,11 +151,12 @@ export function RichCommentComposer({
   const params = { count, limit };
   const blank = count === 0;
   const overLimit = count > limit;
-  const blocked = disabled || blank || overLimit;
+  const blocked = disabled || blank || overLimit || !!submitBlockedReason;
   let reason: string | undefined;
   // An unconfirmed send says why in one place, the alert above the replay button.
   if (unconfirmed) reason = undefined;
   else if (disabled) reason = disabledReason ?? m('commentDisabled');
+  else if (submitBlockedReason) reason = submitBlockedReason;
   else if (overLimit) reason = m('commentOverLimit', params);
   else if (blank) reason = m('commentBlank');
 
@@ -226,7 +229,7 @@ export function RichCommentComposer({
     {references && <div className="flex flex-wrap items-center gap-1" inert={readOnly || undefined}>{references}</div>}
     <div className="flex items-center gap-2">
       <span className="t-caption shrink-0 tabular-nums">{m('commentCount', params)}</span>
-      {reason && <span id={reasonId} className="t-caption break-keep">{reason}</span>}
+      {reason && <span id={reasonId} role={reason === submitBlockedReason ? 'status' : undefined} className="t-caption break-keep">{reason}</span>}
       <Button type="button" size="sm" disabled={!submitting && blocked}
         aria-busy={submitting || undefined} aria-disabled={submitting || undefined}
         className="ml-auto shrink-0 aria-disabled:opacity-50" aria-describedby={unconfirmed ? unconfirmedId : reason ? reasonId : undefined}

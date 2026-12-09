@@ -571,8 +571,7 @@ export const itemCommentReferences = knowledgeSchema.table(
   }),
 );
 
-// #3808 f: the attach record of a 지식 Item file (an attachment with parent kind `knowledge_item`). One `attached` event
-// per file; the runtime role only inserts. No `deleted` arm yet: deleting an Item file is not built.
+// Attachment history of a 지식 Item file. The runtime role only inserts.
 export const itemAttachmentEvents = knowledgeSchema.table(
   'item_attachment_event',
   {
@@ -585,6 +584,7 @@ export const itemAttachmentEvents = knowledgeSchema.table(
       .notNull()
       .references(() => vocAttachments.id),
     action: text('action').notNull(),
+    reason: text('reason'),
     actorId: uuid('actor_id')
       .notNull()
       .references(() => actors.id),
@@ -597,7 +597,7 @@ export const itemAttachmentEvents = knowledgeSchema.table(
       columns: [t.workspaceId, t.itemId],
       foreignColumns: [knowledgeItems.workspaceId, knowledgeItems.id],
     }).onDelete('restrict'),
-    actionCheck: check('item_attachment_event_action_check', sql`${t.action} in ('attached')`),
+    actionCheck: check('item_attachment_event_action_check', sql`(${t.action} = 'attached' and ${t.reason} is null) or (${t.action} = 'deleted' and ${t.reason} is not null)`),
     pageIdx: index('item_attachment_event_page_idx').on(t.workspaceId, t.itemId, t.createdAt, t.id),
   }),
 );

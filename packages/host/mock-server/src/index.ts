@@ -1,5 +1,5 @@
 export { createMockAdapter } from './adapter';
-export { MockActionInvalid, defineMockAction, defineMockAsyncAction, type AnyMockAction, type MockAction } from './actions/actions';
+export { MockActionInvalid, MockActionNotFound, defineMockAction, defineMockAsyncAction, type AnyMockAction, type MockAction } from './actions/actions';
 export type { UploadContent } from './services/services';
 export { defineMockEndpoint, MockRegistrationError, MockRequestError, type AnyMockEndpoint, type MockEndpoint } from './query/endpoints';
 export { compareFields, keysetPage, mockDigest, signedCursor, type CompareField, type SignedCursor } from './query/keyset';
@@ -21,3 +21,6 @@ export { MOCK_PEOPLE, personName, personRef, type DirectoryPerson } from './serv
 export { createLocalSavedViewStore, savedViewDefaultStorageKey, savedViewGroupsStorageKey, savedViewsStorageKey } from './saved-view/saved-view-store';
 export { createLocalShareSnapshotStore } from './share-snapshot/share-snapshot-store';
 export { createMockAddressStateServer } from './address-state/address-state-store';
+export { ROW_REFERENCE_RULES, rowReferenceFileErrors, rowReferenceShapeErrors } from './row-references';
+export { mockFilePreview, mockPreviewParamsError } from './file-preview';
+export { mockFileDeleteReasonErrors, mockReasonNamesFile, scrubFileDeleteReason } from './file-delete-reason';

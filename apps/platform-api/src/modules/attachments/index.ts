@@ -28,7 +28,6 @@ export {
 export type { DataFileIntakeResult } from './data-file-intake.js';
 export {
   LinkAttachmentsRejected,
-  eraseLinkedAttachment,
   linkAttachments,
   linkRejectedFields,
   toAttachmentRefForAudit,
@@ -42,3 +41,4 @@ export {
 } from './parent-kinds.js';
 export { attachmentArchivedSql, listAttachmentsByParent, type ParentAttachmentRow } from './repo-read.js';
 export { recordAttachmentRead } from './read-audit.js';
+export { deleteParentFile } from './delete-parent-file.js';

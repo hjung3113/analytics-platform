@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACTORS, createMockAddressStateServer, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
-import { setConformanceDataFiles, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
+import { setConformanceDataFiles, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceItemFilesToDelete, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
 import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
@@ -49,9 +49,6 @@ const OVERSIZE_PARAMS: Record<string, Record<string, unknown>> = { 'configuratio
 // `knowledge.catalog.manage` on top of `platform:view`, and the kit's granted account holds `platform:view` only, so it is answered
 // `forbidden` where the kit wants `ok` or `empty`. `menus/log-dev/log-knowledge/src/mock/topview.test.ts` covers the refusal and the manager answer.
 const LEFT_OUT = new Set(['logKnowledge.topViewRevisionOptions']);
-const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => ({
-  spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id], context: sampleContext(spec.id),
-}));
 // One fixed action checks the mock write engine independently of the registered menu actions (ADR-0054).
 // existing analytics menu; the version counter is the stored row the handler bumps and `currentVersion` reads.
 const trendSpec = endpoints.find(({ spec }) => spec.id === 'analytics.productivity.trend')!.spec;
@@ -120,11 +117,47 @@ const onboardingBatchDir = join(process.cwd(), '../../packages/eqv/assets/observ
 const onboardingBatch = readFileSync(join(onboardingBatchDir, readdirSync(onboardingBatchDir)[0]!), 'utf8');
 const onboardingUploadId = (await asRole(GRANTED, () => adapter.uploadFile!({ file: new Blob([onboardingBatch], { type: 'application/json' }), name: 'conformance.batch.json', idempotencyKey: crypto.randomUUID() }))).data!.id;
 setConformanceUpload(onboardingUploadId);
-// `itemAttachFiles` (#3808 f) links the admin's own data-file uploads, one fresh file per sample: a linked file is refused.
-const conformanceDataFiles = await asRole('admin', () => Promise.all(Array.from({ length: 40 }, (_, n) => adapter.uploadFile!({
-  file: new Blob([`run,step\n${n},PM\n`]), name: `conformance-${n}.csv`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
-}))));
-setConformanceDataFiles(conformanceDataFiles.map(upload => upload.data!.id));
+// The kit samples repeatedly at planning and execution. Give each attach a fresh admin upload and each
+// delete its own linked file. Link one additional file per endpoint and keep it for the preview reads.
+const filesPerAction = 16;
+async function stageAttachmentSamples(
+  action: string,
+  parentKey: 'id' | 'issueId',
+  setUploads: (ids: readonly string[]) => void,
+) {
+  return asRole('admin', async () => {
+    const uploads = await Promise.all(Array.from({ length: filesPerAction * 2 + 1 }, async (_, n) => {
+      const upload = await adapter.uploadFile!({
+        file: new Blob([`run,step\n${n},PM\n`]), name: `conformance-${n}.csv`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
+      });
+      if (upload.outcome !== 'ok' || !upload.data) throw new Error(`Could not stage upload for ${action}: ${upload.outcome}`);
+      return upload.data.id;
+    }));
+    setUploads(uploads);
+    const linkFile = async () => {
+      const input = sampleOf(action)();
+      const parentId = input[parentKey];
+      const attachmentId = (input.attachmentIds as string[])[0]!;
+      if (typeof parentId !== 'string') throw new Error(`Missing ${parentKey} in ${action} sample`);
+      const linked = await adapter.menuAction({ action, input, context: {}, idempotencyKey: crypto.randomUUID() });
+      if (linked.outcome !== 'ok') throw new Error(`Could not link sample file for ${action}: ${linked.outcome}`);
+      return { parentId, attachmentId };
+    };
+    const preview = await linkFile();
+    const deletes = [];
+    for (let i = 0; i < filesPerAction; i++) deletes.push(await linkFile());
+    return { preview, deletes };
+  });
+}
+const itemFiles = await stageAttachmentSamples('logKnowledge.itemAttachFiles', 'id', setConformanceDataFiles);
+const issueFiles = await stageAttachmentSamples('logLifecycle.validationIssueAttachFiles', 'issueId', setConformanceIssueUploads);
+setConformanceItemFilesToDelete(itemFiles.deletes.map(({ parentId: id, attachmentId }) => ({ id, attachmentId })));
+setConformanceIssueFilesToDelete(issueFiles.deletes.map(({ parentId: issueId, attachmentId }) => ({ issueId, attachmentId })));
+PARAMS['logKnowledge.itemAttachmentPreview'] = { itemId: itemFiles.preview.parentId, attachmentId: itemFiles.preview.attachmentId, from: 1, limit: 10 };
+PARAMS['logLifecycle.issueAttachmentPreview'] = { issueId: issueFiles.preview.parentId, attachmentId: issueFiles.preview.attachmentId, from: 1, limit: 10 };
+const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => ({
+  spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id], context: sampleContext(spec.id),
+}));
 
 // The SavedViewStore conformance sample (#1131): the browser-local store judged by the same checks as the real
 // server's. Both actors come from the mock directory of @ap/mock-server so the group share between them is real;
@@ -245,8 +278,8 @@ const harness: ServerConformanceHarness = {
   },
   withoutPermission: async (permission: Permission, fn) => {
     const previous = getRole();
-    // `platform:view` too (#3808): `logKnowledge.itemComment` is a log-knowledge write, which `menuAction` above runs as admin.
-    setRole(permission === 'platform:view' || permission === CATALOG_PERMISSION || permission === ITEM_PUBLISH || permission === IMPROVEMENT_MANAGE || permission === SPEC_PUBLISH || permission === EXPLORER_INVESTIGATE || permission === EXPLORER_HANDOFF || String(permission).startsWith('lifecycle:') ? 'admin' : GRANTED);
+    // The Item comment and both file deletes run as admin, so their permission checks must remove the grant from admin too.
+    setRole(permission === 'platform:view' || permission === 'console:access' || permission === CATALOG_PERMISSION || permission === ITEM_PUBLISH || permission === IMPROVEMENT_MANAGE || permission === SPEC_PUBLISH || permission === EXPLORER_INVESTIGATE || permission === EXPLORER_HANDOFF || String(permission).startsWith('lifecycle:') ? 'admin' : GRANTED);
     // The adapter's world is built from the vocabulary above, not the default USERS, so the granted role's list is the session's own array.
     const permissions = adapter.session().user.permissions as Permission[];
     const kept = [...permissions];

@@ -69,7 +69,6 @@ uploads are never claimed.
 
 The same job erases the bytes of deleted files (#3807 h): a row whose owning module
 requested the erase (`erase_requested_at`, set with `archived_at` by
-`eraseLinkedAttachment` in that module's transaction, today the admin file delete of
-a validation issue) loses its object, and the job marks it `bytes_erased_at`. The row
+`deleteParentFile` in that module's transaction, for an admin-deleted validation issue or 지식 Item file) loses its object, and the job marks it `bytes_erased_at`. The row
 stays, because the owner's deletion record and citations reference it. A storage
 failure leaves the request for the next run; nothing without a request is erased.

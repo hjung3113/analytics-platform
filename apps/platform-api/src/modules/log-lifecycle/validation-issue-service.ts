@@ -108,8 +108,7 @@ export function createValidationIssueService(deps: { db: Db }) {
         // #3807 h: the caller judged the admin right; the lock above is the issue's project lock (LLC-17).
         const v = parse(action, raw);
         const i = await issueOwner(tx, viewer, v.issueId);
-        const { eventId, attachmentId } = await deleteIssueFile(tx, viewer, { ...v, issueId: i.id });
-        await audit.record(tx, { ...base, event_type: 'lifecycle.validation_issue.file_deleted', subject_type: 'validation_issue', subject_id: i.id, summary: 'validation issue file deleted', detail: { attachmentId, eventId } });
+        const { eventId } = await deleteIssueFile(tx, viewer, { ...v, issueId: i.id });
         return { id: eventId, issueId: i.id };
       }
       case 'commentRound': {

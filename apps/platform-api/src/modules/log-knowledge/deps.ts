@@ -1,6 +1,7 @@
 import type pg from 'pg';
 
 import type { Db } from '../../db/client.js';
+import type { AttachmentsService } from '../attachments/index.js';
 import type { EqvReadService } from '../eqv/read-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import type { ImportApplyHooks } from './import-apply-service.js';
@@ -10,6 +11,8 @@ import type { SpecCoverageSource } from './spec-coverage-endpoint.js';
 export interface LogKnowledgeDeps {
   db: Db;
   checkService: CheckService;
+  /** The service that applies the Item parent gate and writes the file read audit. */
+  attachmentPreview?: Pick<AttachmentsService, 'previewAttachment'>;
   /**
    * The runner pool of `importApply` (`createApplyRunnerPool`): separate from the command pool behind `db`, which the
    * action's own transaction occupies, so the runner never waits on command capacity.
