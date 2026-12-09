@@ -18,7 +18,7 @@ const ADAPTER_METHODS = {
   menuAction: true, defaultRangeTo: true, recordUsage: true, reportClientError: true, usageSummary: true,
   usageNextScreens: true, auditTrail: true, entityAudit: true, accessDirectory: true, listAnnotations: true,
   saveAnnotation: true, deleteAnnotation: true, readPreferences: true, patchPreferences: true, importPreferences: true,
-  lookupPeople: true, listNotices: true, saveNotice: true, deleteNotice: true, subscribe: true,
+  lookupPeople: true, listNotices: true, saveNotice: true, deleteNotice: true, restoreNotice: true, subscribe: true,
 } satisfies Record<Exclude<PortMethod, OptionalPortMethod>, true>;
 const OPTIONAL_ADAPTER_METHODS: readonly OptionalPortMethod[] = ['listEquipmentFacts', 'uploadFile', 'fileDownloadHref'];
 

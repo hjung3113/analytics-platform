@@ -22,6 +22,7 @@ import type {
   PlatformAdapter,
   NoticeListPage,
   ScopeCheck,
+  RestoreNoticeInput,
   SelectionEvaluation,
   SelectionInput,
   SelectionResolveResult,
@@ -142,6 +143,8 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
       actionCall(context, { method: 'POST', path: `${PLATFORM}/notices/save`, body: input }, noticeAction('notice.save', input), signal) as Promise<ActionResponse<Notice>>,
     deleteNotice: (input, signal) =>
       actionCall(context, { method: 'POST', path: `${PLATFORM}/notices/delete`, body: input }, noticeAction('notice.delete', input), signal) as Promise<ActionResponse<{ id: string }>>,
+    restoreNotice: (input, signal) =>
+      actionCall(context, { method: 'POST', path: `${PLATFORM}/notices/restore`, body: input }, noticeAction('notice.restore', input), signal) as Promise<ActionResponse<Notice>>,
 
     // A link the browser follows with its own session cookie; the server judges and audits each download (contract §1).
     fileDownloadHref: (fileId) => (typeof fileId === 'string' && isUuid(fileId) ? `${config.base}${FEATURE_EDGE}/attachments/${encodeURIComponent(fileId)}/download` : null),

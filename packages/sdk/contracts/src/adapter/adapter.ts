@@ -8,7 +8,7 @@ import type { Condition, IdSet } from '../links/url.js';
 import type { MenuQuery } from '../menu/menu-query.js';
 import type { ActionResponse, MenuAction } from './action.js';
 import type { GroupMember } from '../links/saved-view.js';
-import type { DeleteNoticeInput, NoticeListPage, Notice, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadedFile, UploadFileInput } from './service-ports.js';
+import type { DeleteNoticeInput, NoticeListPage, Notice, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadedFile, UploadFileInput } from './service-ports.js';
 
 /**
  * Kernel port to the platform server (docs/integration/platform-packages.md §4). The kernel consumes it;
@@ -393,6 +393,12 @@ export type PlatformAdapter = {
   saveNotice(input: SaveNoticeInput, signal?: AbortSignal): Promise<ActionResponse<Notice>>;
   /** Deletes one notice; console:access, optimistic `expectedVersion`, replay-safe `idempotencyKey`. */
   deleteNotice(input: DeleteNoticeInput, signal?: AbortSignal): Promise<ActionResponse<{ id: string }>>;
+  /**
+   * Undoes a `deleteNotice`: the notice leaves the deleted state and is listed and served to Home again; console:access.
+   * `expectedVersion` is the version the delete answered (the revision rose on the delete), so a write that happened in
+   * between is `conflict`; a notice that is not deleted is `not_found`. Answers the restored notice.
+   */
+  restoreNotice(input: RestoreNoticeInput, signal?: AbortSignal): Promise<ActionResponse<Notice>>;
   /**
    * Optional. Stores one file and answers an opaque id. The server decides size, file type, name and permission.
    * The default profile (also used when omitted) accepts up to 32 MiB and requires a declared MIME from a closed set.

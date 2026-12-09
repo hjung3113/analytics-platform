@@ -18,7 +18,7 @@ Implemented (#622): `POST /usage-events` (`{ events }` → `{ accepted: n }`), `
 
 ## Method support
 
-Which of the 31 `PlatformAdapter` methods this server answers. `implemented`: served and judged by the conformance run (`fileDownloadHref` sends no request: it is served when `GET /attachments/:id/download` is, and the kit has no check of its own for it). `partial`: the route exists but answers only part of the declared contract (`menuQuery` answers the Scope-less endpoints the modules register, `menuAction` the writes they register; a Scope-requiring endpoint requires a configured Scope resolver at registration). `gate-only`: the route exists and answers `forbidden` to everyone, so the kit counts it as not implemented. `none`: no server handler. This table is checked against the constants `IMPLEMENTED`, `SERVED_PARTIAL` and `GATE_ONLY` of `apps/platform-api/src/modules/platform-port/__tests__/platform-conformance.integration.test.ts`; a method that changes status fails that test until the row changes with it.
+Which of the 32 `PlatformAdapter` methods this server answers. `implemented`: served and judged by the conformance run (`fileDownloadHref` sends no request: it is served when `GET /attachments/:id/download` is, and the kit has no check of its own for it). `partial`: the route exists but answers only part of the declared contract (`menuQuery` answers the Scope-less endpoints the modules register, `menuAction` the writes they register; a Scope-requiring endpoint requires a configured Scope resolver at registration). `gate-only`: the route exists and answers `forbidden` to everyone, so the kit counts it as not implemented. `none`: no server handler. This table is checked against the constants `IMPLEMENTED`, `SERVED_PARTIAL` and `GATE_ONLY` of `apps/platform-api/src/modules/platform-port/__tests__/platform-conformance.integration.test.ts`; a method that changes status fails that test until the row changes with it.
 
 | Method | Support |
 | --- | --- |
@@ -53,8 +53,13 @@ Which of the 31 `PlatformAdapter` methods this server answers. `implemented`: se
 | `listNotices` | implemented |
 | `saveNotice` | implemented |
 | `deleteNotice` | implemented |
+| `restoreNotice` | implemented |
 | `uploadFile` | implemented |
 | `fileDownloadHref` | implemented |
+
+## 공지 되돌리기
+
+`POST /api/v1/platform/notices/restore`(#3764, ADR-0183 rule 8): 삭제된 공지를 되돌린다. 삭제(`POST …/notices/delete`)는 행을 지우지 않고 `platform.notices.deleted_at`에 시각을 찍고 수정과 똑같이 `revision`을 하나 올린다(migration `0165_notice_soft_delete`). 삭제된 공지는 관리 목록(`GET /notices`)·Home 배너(`home.notices`)·수정·삭제 어디서도 «없음»이다(`not_found`). 입력은 삭제와 같은 `{ id, expectedVersion, idempotencyKey }`이고 `expectedVersion`은 삭제 답의 `version`이다. 판정 순서·헤더 규칙(`Idempotency-Key` = 본문 키, `If-Match` = `expectedVersion`)·권한(`console:access`, 본문을 읽기 전과 트랜잭션 안 두 번)은 삭제와 같다. 성공은 `deleted_at = null`·`revision` 하나 증가, 공지 본문(`ActionResponse<Notice>`)을 답한다. 감사는 `platform_notice_restored`(아이디·판만, 본문 없음). 판정된 결과는 모두 HTTP 200이다: `ok`(같은 키 재시도는 `replayed: true`), `conflict`(오래된 `expectedVersion`, 현재 판을 싣는다), `not_found`(삭제되지 않은 공지, 다른 작업 공간·없는 id), `invalid`(`fieldErrors`), `forbidden`(`console:access` 없음), `error`(헤더 불일치). 테이블에 유일 제약이 없어 되돌림이 다른 공지와 충돌하지 않는다. 삭제된 공지는 영구 보관한다(정리 작업 없음, `.planning/backlog.md`).
 
 ## 파일 올리기
 

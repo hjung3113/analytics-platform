@@ -118,7 +118,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
   const prefsAnswer = (store: { values: Record<string, JsonValue>; importedAt: string | null }): ApiResponse<PreferencesSnapshot> =>
     ({ ...envelope, outcome: 'ok', data: { values: { ...store.values }, importedAt: store.importedAt } });
   const PREF_KEY = /^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$/;
-  type StoredNotice = Notice & { n: number };
+  type StoredNotice = Notice & { n: number; deleted?: boolean };
   const noticeRows: StoredNotice[] = [];
   let noticeSeq = 0;
   const noticeReplays = new Map<string, ActionResponse<Notice>>();
@@ -624,7 +624,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
         return [breaks.has('people-console-data') ? ({ ...person, role: 'admin' } as GroupMember) : person];
       });
     },
-    listNotices: async () => ({ ...envelope, outcome: 'ok', data: { items: noticeRows.map(toNotice) } }),
+    listNotices: async () => ({ ...envelope, outcome: 'ok', data: { items: noticeRows.filter(r => !r.deleted).map(toNotice) } }),
     saveNotice: async input => {
       if (!noticeWriter()) return noticeAnswer('forbidden');
       const body = input as Record<string, unknown>;
@@ -653,11 +653,23 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
     },
     deleteNotice: async input => {
       if (!noticeWriter()) return noticeAnswer('forbidden');
-      const index = noticeRows.findIndex(r => r.id === input.id);
+      const index = noticeRows.findIndex(r => r.id === input.id && !r.deleted);
       if (index < 0) return noticeAnswer('not_found');
       if (noticeRows[index]!.version !== input.expectedVersion) return noticeAnswer('conflict', { version: noticeRows[index]!.version });
-      noticeRows.splice(index, 1);
-      return noticeAnswer('ok', { data: { id: input.id }, version: input.expectedVersion });
+      noticeRows[index]!.deleted = true;
+      noticeRows[index]!.n += 1;
+      noticeRows[index]!.version = `v${noticeRows[index]!.n}`;
+      return noticeAnswer('ok', { data: { id: input.id }, version: noticeRows[index]!.version });
+    },
+    restoreNotice: async input => {
+      if (!noticeWriter()) return noticeAnswer('forbidden');
+      const row = noticeRows.find(r => r.id === input.id);
+      if (!row || !row.deleted) return noticeAnswer('not_found');
+      if (row.version !== input.expectedVersion) return noticeAnswer('conflict', { version: row.version });
+      row.deleted = false;
+      row.n += 1;
+      row.version = `v${row.n}`;
+      return noticeAnswer('ok', { data: toNotice(row), version: row.version });
     },
     uploadFile: async input => {
       const type = input.file.type;
@@ -1243,10 +1255,12 @@ describe('server conformance kit (#145)', () => {
       'port · saveNotice rejects an impossible date',
       'port · saveNotice replays a UUID key regardless of letter case',
       'port · notices: create, update under the version, stale update conflicts, delete, delete again not_found',
+      'port · restoreNotice undoes a delete under the version; the notice is listed again',
       'port · saveNotice with the same idempotency key replays without a second write',
       'port · saveNotice rejects a supplied author, id on create and unknown keys',
       'port · saveNotice without console:access → forbidden',
       'port · deleteNotice without console:access → forbidden',
+      'port · restoreNotice without console:access → forbidden',
       'port · uploadFile stores one file and answers its id with the size and type recorded',
       'port · uploadFile with the same idempotency key replays without a second object; the same key with another file conflicts',
       'port · uploadFile refuses a file over the size limit as invalid, and stores nothing',
@@ -2169,7 +2183,7 @@ describe('declared gaps: implemented ports, site grants, siteless destinations (
 
   it('shows the new ports as visibly skipped when a server has not implemented them yet', async () => {
     const h = fresh();
-    const NEW = ['readPreferences', 'patchPreferences', 'importPreferences', 'lookupPeople', 'listNotices', 'saveNotice', 'deleteNotice', 'uploadFile'];
+    const NEW = ['readPreferences', 'patchPreferences', 'importPreferences', 'lookupPeople', 'listNotices', 'saveNotice', 'deleteNotice', 'restoreNotice', 'uploadFile'];
     const implemented = ALL_METHODS.filter(m => !NEW.includes(m));
     const boom = async () => { throw new Error('not implemented'); };
     const adapter = { ...h.adapter, ...Object.fromEntries(NEW.map(m => [m, boom])) } as PlatformAdapter;

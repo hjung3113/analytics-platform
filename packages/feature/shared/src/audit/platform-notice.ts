@@ -7,6 +7,7 @@ export const PLATFORM_NOTICE_AUDIT_EVENT_TYPES = [
   'platform_notice_created',
   'platform_notice_updated',
   'platform_notice_deleted',
+  'platform_notice_restored',
 ] as const;
 
 const revisionSchema = z.number().int().nonnegative();
@@ -25,10 +26,13 @@ export const platformNoticeUpdatedDetailSchema = z
 export const platformNoticeDeletedDetailSchema = z
   .object({ revision_before: revisionSchema, correlation_id: correlationIdSchema })
   .strict();
+/** Restore: ids and revisions only, like the other notice events. */
+export const platformNoticeRestoredDetailSchema = platformNoticeUpdatedDetailSchema;
 export type PlatformNoticeUpdatedDetail = z.infer<typeof platformNoticeUpdatedDetailSchema>;
 
 export const PLATFORM_NOTICE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   platform_notice_created: platformNoticeCreatedDetailSchema,
   platform_notice_updated: platformNoticeUpdatedDetailSchema,
   platform_notice_deleted: platformNoticeDeletedDetailSchema,
+  platform_notice_restored: platformNoticeRestoredDetailSchema,
 } as const satisfies Record<(typeof PLATFORM_NOTICE_AUDIT_EVENT_TYPES)[number], z.ZodTypeAny>;

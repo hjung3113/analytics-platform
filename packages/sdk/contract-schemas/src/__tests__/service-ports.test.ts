@@ -11,6 +11,7 @@ import {
   SCHEMA_FILES,
   createNoticeInputSchema,
   deleteNoticeInputSchema,
+  restoreNoticeInputSchema,
   jsonValueSchema,
   noticeSchema,
   peopleLookupRequestSchema,
@@ -198,6 +199,13 @@ describe('notices', () => {
     expect(deleteNoticeInputSchema.safeParse({ id: 'N-1', expectedVersion: 'v1', idempotencyKey: 'k' }).success).toBe(true);
     expect(deleteNoticeInputSchema.safeParse({ id: 'N-1', idempotencyKey: 'k' }).success).toBe(false);
     expect(deleteNoticeInputSchema.safeParse({ id: 'N-1', expectedVersion: 'v1', idempotencyKey: 'k', author: 'u' }).success).toBe(false);
+  });
+
+  it('restore takes the same three fields as delete and nothing else', () => {
+    expect(restoreNoticeInputSchema.safeParse({ id: 'N-1', expectedVersion: 'v2', idempotencyKey: 'k' }).success).toBe(true);
+    for (const body of [{ id: 'N-1', idempotencyKey: 'k' }, { id: 'N-1', expectedVersion: 'v2', idempotencyKey: 'k', title: { ko: 'x', en: 'x' } }]) {
+      expect(restoreNoticeInputSchema.safeParse(body).success).toBe(false);
+    }
   });
 
   it('artifacts forbid unknown identity keys', () => {

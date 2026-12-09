@@ -215,6 +215,31 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
     },
   });
   checks.push({
+    id: 'port · restoreNotice undoes a delete under the version; the notice is listed again',
+    uses: ['listNotices', 'saveNotice', 'deleteNotice', 'restoreNotice'],
+    mode: 'console',
+    run: async () => {
+      const created = await adapter.saveNotice({ ...draft(), idempotencyKey: crypto.randomUUID() });
+      const createdBad = noticeProblem(created, 'saveNotice (create)');
+      if (createdBad) return createdBad;
+      const notice = created.data!;
+      const gone = await adapter.deleteNotice({ id: notice.id, expectedVersion: notice.version, idempotencyKey: crypto.randomUUID() });
+      if (gone.outcome !== 'ok') return `deleteNotice: expected ok, got ${describeAction(gone)}`;
+      if (gone.version === null) return 'deleteNotice: the ok answer carries the version to restore under';
+      const listed = await adapter.listNotices();
+      if (listed.outcome !== 'empty' && listed.data?.items.some(item => item.id === notice.id)) return 'a deleted notice is still listed';
+      const restored = await adapter.restoreNotice({ id: notice.id, expectedVersion: gone.version, idempotencyKey: crypto.randomUUID() });
+      const restoredBad = noticeProblem(restored, 'restoreNotice');
+      if (restoredBad) return restoredBad;
+      if (restored.data!.id !== notice.id) return 'restoreNotice answers the restored notice';
+      const again = await adapter.listNotices();
+      if (again.outcome !== 'ok' || !again.data?.items.some(item => item.id === notice.id)) return 'listNotices does not return the restored notice';
+      const live = await adapter.restoreNotice({ id: notice.id, expectedVersion: restored.data!.version, idempotencyKey: crypto.randomUUID() });
+      if (live.outcome !== 'not_found') return `restoring a notice that is not deleted: expected not_found, got ${describeAction(live)}`;
+      return null;
+    },
+  });
+  checks.push({
     id: 'port · saveNotice with the same idempotency key replays without a second write',
     uses: NOTICES,
     mode: 'console',
@@ -248,6 +273,7 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
   for (const [method, send] of [
     ['saveNotice', () => adapter.saveNotice({ ...draft(), idempotencyKey: crypto.randomUUID() })],
     ['deleteNotice', () => adapter.deleteNotice({ id: 'conformance-none', expectedVersion: 'v1', idempotencyKey: crypto.randomUUID() })],
+    ['restoreNotice', () => adapter.restoreNotice({ id: 'conformance-none', expectedVersion: 'v1', idempotencyKey: crypto.randomUUID() })],
   ] as const) {
     checks.push({
       id: `port · ${method} without console:access → forbidden`,

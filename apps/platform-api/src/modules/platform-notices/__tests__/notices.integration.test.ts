@@ -79,7 +79,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
 
   /** A write with the person's cookie and CSRF token; the key travels in header and body unless overridden. */
   async function write(
-    path: 'save' | 'delete',
+    path: 'save' | 'delete' | 'restore',
     body: Record<string, unknown>,
     opts: {
       who?: Person;
@@ -271,9 +271,12 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       expect(removed.answer).toMatchObject({
         outcome: 'ok',
         data: { id: notice.id },
-        version: 'v2',
+        version: 'v3',
       });
-      expect(await rowsOf()).toHaveLength(0);
+      // A soft delete: the row stays with `deleted_at` and the revision an edit would have produced.
+      const [tombstone] = await rowsOf();
+      expect(tombstone.deleted_at).toBeInstanceOf(Date);
+      expect(tombstone.revision).toBe(3);
       const again = await write('delete', { id: notice.id, expectedVersion: 'v2' });
       expect(again.answer).toMatchObject({ outcome: 'not_found', data: null });
     });
@@ -297,6 +300,239 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       ).toContain(idOf(expired));
       const home = (await query(null)).json<{ data: Array<{ id: string }> | null }>();
       expect((home.data ?? []).map((r) => r.id)).not.toContain(idOf(expired));
+    });
+  });
+
+  describe('soft delete and restore (#3764, ADR-0183 rule 8)', () => {
+    const listedIds = async () =>
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/v1/platform/notices',
+          headers: cookieHeader(user.cookie),
+        })
+      )
+        .json<{ data: { items: Array<{ id: string }> } | null }>()
+        .data?.items.map((item) => item.id) ?? [];
+    const homeIds = async () =>
+      (await query(null)).json<{ data: Array<{ id: string }> | null }>().data?.map((r) => r.id) ??
+      [];
+    const auditEvents = async (id: string) =>
+      (
+        await migrateHandle.pool.query(
+          'select event_type, detail from core.audit_log where subject_type = $1 and subject_id = $2 order by created_at, id',
+          ['platform_notice', id],
+        )
+      ).rows as Array<{ event_type: string; detail: Record<string, unknown> }>;
+
+    it('delete keeps the row with deleted_at and a risen revision; the management list and Home exclude it', async () => {
+      const created = await write('save', draft('soft-hide'));
+      const id = idOf(created);
+      expect(await listedIds()).toContain(id);
+      expect(await homeIds()).toContain(id);
+
+      const removed = await write('delete', { id, expectedVersion: 'v1' });
+      expect(removed.answer).toMatchObject({ outcome: 'ok', data: { id }, version: 'v2' });
+      const [row, ...rest] = await rowsOf(`${PREFIX} soft-hide`);
+      expect(rest).toHaveLength(0);
+      expect(row.deleted_at).toBeInstanceOf(Date);
+      expect(row.revision).toBe(2);
+      expect(row.title_ko).toBe(`${PREFIX} soft-hide`);
+
+      expect(await listedIds()).not.toContain(id);
+      expect(await homeIds()).not.toContain(id);
+    });
+
+    it('an edit or a delete of a deleted notice is not_found, whatever version it names, and writes nothing', async () => {
+      const id = idOf(await write('save', draft('soft-gone')));
+      await write('delete', { id, expectedVersion: 'v1' });
+      for (const expectedVersion of ['v1', 'v2', 'v9']) {
+        const edited = await write('save', { ...draft('soft-gone-2'), id, expectedVersion });
+        expect(edited.answer, `edit under ${expectedVersion}`).toMatchObject({
+          outcome: 'not_found',
+          data: null,
+          version: null,
+        });
+        const removed = await write('delete', { id, expectedVersion });
+        expect(removed.answer, `delete under ${expectedVersion}`).toMatchObject({
+          outcome: 'not_found',
+          data: null,
+        });
+      }
+      const [row, ...rest] = await rowsOf(`${PREFIX} soft-gone%`);
+      expect(rest).toHaveLength(0);
+      expect([row.title_ko, row.revision]).toEqual([`${PREFIX} soft-gone`, 2]);
+      expect(row.deleted_at).toBeInstanceOf(Date);
+      expect((await auditEvents(id)).map((r) => r.event_type)).toEqual([
+        'platform_notice_created',
+        'platform_notice_deleted',
+      ]);
+    });
+
+    it('restore brings the notice back with a bumped revision and one body-free platform_notice_restored audit row', async () => {
+      const created = await write('save', draft('soft-back'));
+      const id = idOf(created);
+      const removed = await write('delete', { id, expectedVersion: 'v1' });
+      expect(removed.answer?.outcome).toBe('ok');
+      expect(await listedIds()).not.toContain(id);
+
+      const key = randomUUID();
+      const restored = await write('restore', { id, expectedVersion: 'v2' }, { key });
+      expect(restored.answer).toMatchObject({
+        outcome: 'ok',
+        replayed: false,
+        version: 'v3',
+        data: { ...ans(created).data, version: 'v3' },
+      });
+      expect(restored.res.headers['cache-control']).toBe('no-store');
+      expect(JSON.stringify(restored.answer)).not.toMatch(/author|createdAt|updatedAt|deletedAt/);
+      const [row, ...rest] = await rowsOf(`${PREFIX} soft-back`);
+      expect(rest).toHaveLength(0);
+      expect([row.deleted_at, row.revision, row.title_ko]).toEqual([null, 3, `${PREFIX} soft-back`]);
+      expect(await listedIds()).toContain(id);
+      expect(await homeIds()).toContain(id);
+
+      const rows = await auditEvents(id);
+      expect(rows.map((r) => r.event_type)).toEqual([
+        'platform_notice_created',
+        'platform_notice_deleted',
+        'platform_notice_restored',
+      ]);
+      expect(rows[2]?.detail).toEqual({
+        revision_before: 2,
+        revision_after: 3,
+        correlation_id: ans(restored).correlationId,
+      });
+      for (const audit of rows) {
+        expect(JSON.stringify(audit)).not.toContain(PREFIX);
+        expect(JSON.stringify(audit)).not.toContain('본문');
+      }
+      expect((await cacheRow(admin.id, key))?.response_status).toBe(200);
+    });
+
+    it('restore under a stale expectedVersion is conflict with the current version; the row stays deleted and nothing is recorded', async () => {
+      const id = idOf(await write('save', draft('soft-stale')));
+      await write('delete', { id, expectedVersion: 'v1' });
+      const key = randomUUID();
+      const stale = await write('restore', { id, expectedVersion: 'v1' }, { key });
+      expect(stale.answer).toMatchObject({ outcome: 'conflict', data: null, version: 'v2' });
+      const [row] = await rowsOf(`${PREFIX} soft-stale`);
+      expect(row.deleted_at).toBeInstanceOf(Date);
+      expect(row.revision).toBe(2);
+      expect(await cacheRow(admin.id, key)).toBeUndefined();
+      expect((await auditEvents(id)).map((r) => r.event_type)).toEqual([
+        'platform_notice_created',
+        'platform_notice_deleted',
+      ]);
+    });
+
+    it('restore of a notice that is not deleted, of an unknown id, or of a non-UUID id is not_found', async () => {
+      const live = idOf(await write('save', draft('soft-live')));
+      const key = randomUUID();
+      expect((await write('restore', { id: live, expectedVersion: 'v1' }, { key })).answer).toMatchObject({
+        outcome: 'not_found',
+        data: null,
+      });
+      expect((await write('restore', { id: randomUUID(), expectedVersion: 'v1' })).answer?.outcome).toBe('not_found');
+      expect(
+        (await write('restore', { id: 'N-mock-1', expectedVersion: 'v1' })).answer?.outcome,
+      ).toBe('not_found');
+      const [row] = await rowsOf(`${PREFIX} soft-live`);
+      expect([row.deleted_at, row.revision]).toEqual([null, 1]);
+      expect(await cacheRow(admin.id, key)).toBeUndefined();
+      expect((await auditEvents(live)).map((r) => r.event_type)).toEqual(['platform_notice_created']);
+    });
+
+    it('a non-console user is forbidden on restore before the body is judged and before any replay; the row stays deleted', async () => {
+      const id = idOf(await write('save', draft('soft-user')));
+      await write('delete', { id, expectedVersion: 'v1' });
+      const key = randomUUID();
+      const first = await write('restore', { id, expectedVersion: 'v2' }, { key });
+      expect(first.answer?.outcome).toBe('ok');
+      const id2 = idOf(await write('save', draft('soft-user-2')));
+      await write('delete', { id: id2, expectedVersion: 'v1' });
+      const stateBefore = JSON.stringify(await rowsOf(`${PREFIX} soft-user-2`));
+
+      const denied = await write('restore', { id: id2, expectedVersion: 'v2' }, { who: user });
+      expect(denied.answer).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
+      const malformed = await write('restore', {}, { who: user, raw: '{nope' });
+      expect(malformed.answer).toMatchObject({ outcome: 'forbidden', replayed: false });
+      const replay = await write('restore', { id, expectedVersion: 'v2' }, { who: user, key });
+      expect(replay.answer).toMatchObject({ outcome: 'forbidden', replayed: false });
+      const versionProbe = await write('restore', { id: id2, expectedVersion: 'v9' }, { who: user });
+      expect(versionProbe.answer).toMatchObject({ outcome: 'forbidden', version: null });
+
+      expect(JSON.stringify(await rowsOf(`${PREFIX} soft-user-2`))).toBe(stateBefore);
+      expect(await cacheCount(user)).toBe(0);
+      expect((await auditEvents(id2)).map((r) => r.event_type)).toEqual([
+        'platform_notice_created',
+        'platform_notice_deleted',
+      ]);
+    });
+
+    it('a delete and a restore each replay their stored answer with one write, one audit row and one receipt', async () => {
+      const id = idOf(await write('save', draft('soft-replay')));
+      const deleteKey = randomUUID();
+      const firstDelete = await write('delete', { id, expectedVersion: 'v1' }, { key: deleteKey });
+      expect(firstDelete.answer).toMatchObject({ outcome: 'ok', replayed: false });
+      const deleteAgain = await write('delete', { id, expectedVersion: 'v1' }, { key: deleteKey });
+      expect(deleteAgain.answer).toMatchObject({
+        outcome: 'ok',
+        replayed: true,
+        data: { id },
+        version: 'v2',
+      });
+      expect(ans(deleteAgain).correlationId).not.toBe(ans(firstDelete).correlationId);
+      expect((await rowsOf(`${PREFIX} soft-replay`))[0]?.revision).toBe(2);
+      expect((await auditEvents(id)).map((r) => r.event_type)).toEqual([
+        'platform_notice_created',
+        'platform_notice_deleted',
+      ]);
+
+      const restoreKey = randomUUID();
+      const firstRestore = await write('restore', { id, expectedVersion: 'v2' }, { key: restoreKey });
+      expect(firstRestore.answer).toMatchObject({ outcome: 'ok', replayed: false, version: 'v3' });
+      const restoreAgain = await write('restore', { id, expectedVersion: 'v2' }, { key: restoreKey });
+      expect(restoreAgain.answer).toMatchObject({
+        outcome: 'ok',
+        replayed: true,
+        data: ans(firstRestore).data,
+        version: 'v3',
+      });
+      expect((await rowsOf(`${PREFIX} soft-replay`))[0]?.revision).toBe(3);
+      expect((await auditEvents(id)).map((r) => r.event_type)).toEqual([
+        'platform_notice_created',
+        'platform_notice_deleted',
+        'platform_notice_restored',
+      ]);
+      expect((await cacheRow(admin.id, deleteKey))?.response_status).toBe(200);
+      expect((await cacheRow(admin.id, restoreKey))?.response_status).toBe(200);
+
+      // The stored delete answer is still a replay after the restore: a retry of the delete does not delete again.
+      const deleteRetry = await write('delete', { id, expectedVersion: 'v1' }, { key: deleteKey });
+      expect(deleteRetry.answer).toMatchObject({ outcome: 'ok', replayed: true });
+      expect((await rowsOf(`${PREFIX} soft-replay`))[0]?.deleted_at).toBeNull();
+      // One key names one request: the same key sent as the other operation is a reuse.
+      const reused = await write('delete', { id, expectedVersion: 'v2' }, { key: restoreKey });
+      expect(reused.answer).toMatchObject({
+        outcome: 'invalid',
+        fieldErrors: [{ path: ['idempotencyKey'], code: 'reused' }],
+      });
+      expect(await auditEvents(id)).toHaveLength(3);
+    });
+
+    it('restore judges the headers like delete: If-Match must equal expectedVersion and the key header the body key', async () => {
+      const id = idOf(await write('save', draft('soft-headers')));
+      await write('delete', { id, expectedVersion: 'v1' });
+      const key = randomUUID();
+      expect((await write('restore', { id, expectedVersion: 'v2' }, { ifMatch: null })).answer?.outcome).toBe('error');
+      expect((await write('restore', { id, expectedVersion: 'v2' }, { ifMatch: 'v1' })).answer?.outcome).toBe('error');
+      expect((await write('restore', { id, expectedVersion: 'v2' }, { key, headerKey: null })).answer?.outcome).toBe('invalid');
+      expect(
+        (await write('restore', { ...draft('x'), id, expectedVersion: 'v2' }, { key })).answer,
+      ).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['title'], code: 'unknown_key' }] });
+      expect((await rowsOf(`${PREFIX} soft-headers`))[0]?.deleted_at).toBeInstanceOf(Date);
+      expect(await cacheRow(admin.id, key)).toBeUndefined();
     });
   });
 
@@ -997,6 +1233,25 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
         const got = await afterLockWait(
           holdRow(id),
           () => write('delete', { id, expectedVersion: 'v9' }, { who }),
+          () => change(who),
+        );
+        expect(got.answer).toMatchObject({ outcome: 'forbidden', data: null, version: null });
+        expect(await noticeState(id)).toBe(stateBefore);
+        expect(await cacheCount(who)).toBe(0);
+      },
+    );
+
+    it.each(changes)(
+      'restore queued on the object row lock is forbidden when access is lost (%s); the row stays deleted, no receipt',
+      async (_label, change) => {
+        const who = await grantedUser();
+        const id = idOf(await write('save', draft('lock-restore')));
+        const removed = await write('delete', { id, expectedVersion: 'v1' });
+        expect(removed.answer?.outcome).toBe('ok');
+        const stateBefore = await noticeState(id);
+        const got = await afterLockWait(
+          holdRow(id),
+          () => write('restore', { id, expectedVersion: 'v2' }, { who }),
           () => change(who),
         );
         expect(got.answer).toMatchObject({ outcome: 'forbidden', data: null, version: null });

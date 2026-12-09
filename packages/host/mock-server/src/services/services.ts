@@ -5,7 +5,7 @@
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
 import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
-import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
+import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
 import { isBareUuid } from '../access/uuid';
@@ -150,7 +150,7 @@ export async function lookupPeople(ids: readonly string[], signal?: AbortSignal,
 
 // ───────────────────────────── notices ─────────────────────────────
 
-type StoredNotice = Notice & { revision: number; authorId: string; createdAt: string };
+type StoredNotice = Notice & { revision: number; authorId: string; createdAt: string; deletedAt?: string };
 const SEED: readonly StoredNotice[] = [
   { id: 'N-mock-1', title: { ko: '정기 점검 안내', en: 'Scheduled maintenance' }, content: { ko: '이번 주말 점검이 있습니다.', en: 'Maintenance this weekend.' }, scopeId: null, until: '2026-10-01T00:00:00', version: 'v1', revision: 1, authorId: 'admin', createdAt: '2026-09-20T09:00:00Z' },
   { id: 'N-mock-2', title: { ko: 'MEM 마스터 정정', en: 'MEM master correction' }, content: { ko: '지난 7일 값이 달라질 수 있습니다.', en: 'The last 7 days may change.' }, scopeId: 'MEM', until: '2026-09-01T00:00:00', version: 'v1', revision: 1, authorId: 'admin', createdAt: '2026-08-20T09:00:00Z' },
@@ -174,7 +174,7 @@ export async function listNotices(signal?: AbortSignal, opts?: ServiceOptions): 
   const failed = scenarioFail(pinned.scenario);
   if (failed) return { ...base, ...failed };
   // A site-targeted notice is data of that site: a user without a grant there does not read it (targeting is not authorization).
-  const items = pinned.scenario === 'empty' ? [] : notices.filter(row => row.scopeId === null || checkScope(pinned.role, row.scopeId).status === 'valid').map(toNotice);
+  const items = pinned.scenario === 'empty' ? [] : notices.filter(row => !row.deletedAt && (row.scopeId === null || checkScope(pinned.role, row.scopeId).status === 'valid')).map(toNotice);
   return items.length === 0 ? { ...base, outcome: 'empty' } : { ...base, outcome: 'ok', data: { items } };
 }
 
@@ -250,7 +250,7 @@ export const saveNotice = (input: SaveNoticeInput, signal?: AbortSignal, opts?: 
       notices = [...notices, stored];
       return answer('ok', { data: toNotice(stored), version: stored.version });
     }
-    const index = notices.findIndex(row => row.id === body['id']);
+    const index = notices.findIndex(row => row.id === body['id'] && !row.deletedAt);
     if (index < 0) return answer('not_found');
     const current = notices[index]!;
     if (current.version !== body['expectedVersion']) return answer('conflict', { version: current.version });
@@ -262,11 +262,26 @@ export const saveNotice = (input: SaveNoticeInput, signal?: AbortSignal, opts?: 
 
 export const deleteNotice = (input: DeleteNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<{ id: string }>> =>
   noticeWrite<{ id: string }>(input, signal, opts, checkDelete, (_pinned, body) => {
-    const current = notices.find(row => row.id === body['id']);
+    const current = notices.find(row => row.id === body['id'] && !row.deletedAt);
     if (!current) return answer('not_found');
     if (current.version !== body['expectedVersion']) return answer('conflict', { version: current.version });
-    notices = notices.filter(row => row !== current);
-    return answer('ok', { data: { id: current.id }, version: current.version });
+    const revision = current.revision + 1;
+    notices = notices.map(row => (row === current ? { ...row, deletedAt: new Date().toISOString(), revision, version: `v${revision}` } : row));
+    return answer('ok', { data: { id: current.id }, version: `v${revision}` });
+  });
+
+/** Undoes the soft delete: the row loses `deletedAt`, its revision rises again, and it is listed again. */
+export const restoreNotice = (input: RestoreNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<Notice>> =>
+  noticeWrite<Notice>(input, signal, opts, checkDelete, (_pinned, body) => {
+    const index = notices.findIndex(row => row.id === body['id']);
+    if (index < 0 || !notices[index]!.deletedAt) return answer('not_found');
+    const current = notices[index]!;
+    if (current.version !== body['expectedVersion']) return answer('conflict', { version: current.version });
+    const revision = current.revision + 1;
+    const { deletedAt: _deleted, ...rest } = current;
+    const stored: StoredNotice = { ...rest, revision, version: `v${revision}` };
+    notices = notices.map((row, i) => (i === index ? stored : row));
+    return answer('ok', { data: toNotice(stored), version: stored.version });
   });
 
 // ───────────────────────────── file upload ─────────────────────────────

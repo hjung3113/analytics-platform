@@ -120,6 +120,8 @@ export const notices = platformSchema.table(
     revision: integer('revision').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Soft delete (#3764, ADR-0183 rule 8): the row stays so a delete can be undone by a server write. */
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (t) => ({
     workspaceUntilIdx: index('notices_workspace_until_idx').on(t.workspaceId, t.until),

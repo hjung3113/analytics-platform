@@ -1,7 +1,7 @@
 // Persistence of `platform.notices`. Every statement is scoped to the session's workspace; the
 // wall-clock `until` goes in and out as `YYYY-MM-DDTHH:mm:ss` (the column is a naive timestamp).
 
-import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 
 import { notices } from '../../db/schema/platform.js';
 import type { Tx } from '../../db/tx.js';
@@ -54,12 +54,26 @@ export async function insertNotice(
   return row as Row;
 }
 
-/** The workspace's row under a row lock, so a concurrent update/delete waits for this transaction. */
-export async function lockNotice(tx: Tx, workspaceId: string, id: string): Promise<Row | null> {
+/**
+ * The workspace's row under a row lock, so a concurrent update/delete waits for this transaction. A soft-deleted row
+ * is «not found» for an edit or a delete and a live one for a restore, so the state is part of what is looked up.
+ */
+export async function lockNotice(
+  tx: Tx,
+  workspaceId: string,
+  id: string,
+  deleted: boolean,
+): Promise<Row | null> {
   const rows = await tx
     .select()
     .from(notices)
-    .where(and(eq(notices.workspaceId, workspaceId), eq(notices.id, id)))
+    .where(
+      and(
+        eq(notices.workspaceId, workspaceId),
+        eq(notices.id, id),
+        deleted ? isNotNull(notices.deletedAt) : isNull(notices.deletedAt),
+      ),
+    )
     .for('update')
     .limit(1);
   return rows[0] ?? null;
@@ -74,10 +88,23 @@ export async function updateNotice(tx: Tx, current: Row, draft: NoticeDraft): Pr
   return row as Row;
 }
 
-export async function deleteNotice(tx: Tx, current: Row): Promise<void> {
-  await tx
-    .delete(notices)
-    .where(and(eq(notices.workspaceId, current.workspaceId), eq(notices.id, current.id)));
+/** A soft delete (#3764): the row stays, `deleted_at` is stamped and the revision rises like an edit's. */
+export async function deleteNotice(tx: Tx, current: Row): Promise<Row> {
+  return setDeleted(tx, current, sql`now()`);
+}
+
+/** Undoes a soft delete: the row is live again and the revision rises once more. */
+export async function restoreNotice(tx: Tx, current: Row): Promise<Row> {
+  return setDeleted(tx, current, null);
+}
+
+async function setDeleted(tx: Tx, current: Row, deletedAt: SQL | null): Promise<Row> {
+  const [row] = await tx
+    .update(notices)
+    .set({ deletedAt, revision: current.revision + 1, updatedAt: sql`now()` })
+    .where(and(eq(notices.workspaceId, current.workspaceId), eq(notices.id, current.id)))
+    .returning();
+  return row as Row;
 }
 
 /**
@@ -88,7 +115,7 @@ export async function listGlobalNotices(tx: Tx, workspaceId: string): Promise<No
   const rows = await tx
     .select()
     .from(notices)
-    .where(and(eq(notices.workspaceId, workspaceId), isNull(notices.scopeId)))
+    .where(and(eq(notices.workspaceId, workspaceId), isNull(notices.scopeId), isNull(notices.deletedAt)))
     .orderBy(desc(notices.updatedAt), asc(notices.id));
   return rows.map(toNotice);
 }
@@ -111,6 +138,7 @@ export async function listHomeNotices(
         eq(notices.workspaceId, workspaceId),
         targetScopeId === null ? isNull(notices.scopeId) : eq(notices.scopeId, targetScopeId),
         gt(notices.until, nowWallClock),
+        isNull(notices.deletedAt),
       ),
     )
     .orderBy(asc(notices.until), asc(notices.id));

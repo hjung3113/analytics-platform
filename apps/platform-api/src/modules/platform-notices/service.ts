@@ -24,6 +24,7 @@ import {
   listGlobalNotices,
   listHomeNotices,
   lockNotice,
+  restoreNotice,
   toNotice,
   updateNotice,
 } from './notice-store.js';
@@ -125,7 +126,7 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
       });
     }
     const { input } = judged;
-    const operation = input.kind === 'delete' ? 'notice.delete' : 'notice.save';
+    const operation = input.kind === 'create' || input.kind === 'update' ? 'notice.save' : `notice.${input.kind}`;
     const requestHash = hashRequestBody({
       operation,
       workspaceId: actor.workspace_id,
@@ -157,7 +158,11 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
       // Ids and revisions only; the notice title/body never enter an audit row. A throw here rolls
       // back the mutation (same transaction).
       const auditNotice = (
-        eventType: 'platform_notice_created' | 'platform_notice_updated' | 'platform_notice_deleted',
+        eventType:
+          | 'platform_notice_created'
+          | 'platform_notice_updated'
+          | 'platform_notice_deleted'
+          | 'platform_notice_restored',
         noticeId: string,
         revisions: { revision_before?: number; revision_after?: number },
       ) =>
@@ -180,7 +185,7 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
         }
         // A non-UUID id can never name a row; never let it reach a uuid cast.
         const current = isUuid(input.id)
-          ? await lockNotice(tx, actor.workspace_id, input.id)
+          ? await lockNotice(tx, actor.workspace_id, input.id, input.kind === 'restore')
           : null;
         // The row lock may have queued behind another writer; judge again before revealing anything.
         if (!(await stillHoldsConsole(tx))) return refused();
@@ -190,14 +195,24 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
           return answer(correlationId, 'conflict', { version: currentVersion });
         }
         if (input.kind === 'delete') {
-          await deleteNotice(tx, current);
+          // The revision rises like an edit's, so the answer carries the version to restore under.
+          const deleted = await deleteNotice(tx, current);
           await auditNotice('platform_notice_deleted', current.id, {
             revision_before: current.revision,
           });
           return answer<{ id: string }>(correlationId, 'ok', {
             data: { id: current.id },
-            version: currentVersion,
+            version: versionOf(deleted.revision),
           });
+        }
+        if (input.kind === 'restore') {
+          const restored = await restoreNotice(tx, current);
+          await auditNotice('platform_notice_restored', current.id, {
+            revision_before: current.revision,
+            revision_after: restored.revision,
+          });
+          const notice = toNotice(restored);
+          return answer<Notice>(correlationId, 'ok', { data: notice, version: notice.version });
         }
         const updated = await updateNotice(tx, current, input.draft);
         await auditNotice('platform_notice_updated', current.id, {
