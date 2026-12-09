@@ -65,7 +65,7 @@ describe('log lifecycle screens', () => {
     render(<Component {...props({ [name]: { rows: [], total: 0 } })} />);
     expect(screen.getByText(name === 'models' ? '등록된 모델이 없습니다.' : '검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBeVisible();
   });
-  it('extends only colliding request IDs to the shortest unique prefix on the current page', async () => {
+  it('shows the same short request label when the current page changes', async () => {
     const first = 'aaaaaaaa-a000-4000-8000-000000000001';
     const second = 'aaaaaaaa-a100-4000-8000-000000000002';
     const third = 'aaaaaaaa-b000-4000-8000-000000000003';
@@ -75,22 +75,30 @@ describe('log lifecycle screens', () => {
     const view = render(<RequestsScreen {...p} />);
     const table = within(screen.getByRole('table', { name: '검증 실행 요청' }));
     expect(table.getAllByRole('button').map(button => button.textContent)).toEqual([
-      'aaaaaaaa-a0', 'aaaaaaaa-a1', 'aaaaaaaa-b', 'bbbbbbbb',
+      'aaaaaaaa…', 'aaaaaaaa…', 'aaaaaaaa…', 'bbbbbbbb…',
     ]);
-    await userEvent.setup().click(table.getByRole('button', { name: 'aaaaaaaa-a1' }));
+    await userEvent.setup().click(table.getByTitle(second));
     expect(p.setSelection).toHaveBeenCalledWith(second);
 
     const remaining = props({ requests: { rows: [{ ...gateRequestDetail, id: second }], total: 26 } });
     view.rerender(<MenuQueryHost navigate={vi.fn()}><RequestsScreen {...remaining} /></MenuQueryHost>);
-    expect(within(screen.getByRole('table', { name: '검증 실행 요청' })).getByRole('button', { name: 'aaaaaaaa' })).toBeVisible();
+    expect(within(screen.getByRole('table', { name: '검증 실행 요청' })).getByTitle(second)).toHaveTextContent(/^aaaaaaaa…$/u);
   });
-  it('keeps request labels distinct when UUIDs differ only in the last character', () => {
+  it('keeps the full request ID in the title when UUIDs differ only in the last character', () => {
     const otherId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab';
     const rows = [ID, otherId].map(id => ({ ...gateRequestDetail, id }));
     const { container } = render(<RequestsScreen {...props({ requests: { rows, total: 2 } })} />);
     expect(container).not.toHaveTextContent(ID);
     expect(container).not.toHaveTextContent(otherId);
-    expect(new Set(within(screen.getByRole('table')).getAllByRole('button').map(button => button.textContent)).size).toBe(2);
+    const table = within(screen.getByRole('table'));
+    expect(table.getByTitle(ID)).toHaveTextContent(/^aaaaaaaa…$/u);
+    expect(table.getByTitle(otherId)).toHaveTextContent(/^aaaaaaaa…$/u);
+  });
+  it('keeps the full worker ID in the request drawer attempt history title', () => {
+    const p = props({ requestDetail: gateRequestDetail });
+    render(<RequestsScreen {...p} selection={gateRequestDetail.id} />);
+    const drawer = within(screen.getByRole('dialog'));
+    expect(drawer.getByText('aaaaaaaa…')).toHaveAttribute('title', ID);
   });
   it.each([true, false])('shortens the worker UUID in attempt history (compact: %s)', compact => {
     const { container } = render(<Attempts attempts={[decisiveRequestAttempt]} ui={ui} compact={compact} />);

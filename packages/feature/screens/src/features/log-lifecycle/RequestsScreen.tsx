@@ -33,7 +33,7 @@ const ATTEMPT_COL_SIZE = {
 export function Attempts({ attempts, selected, onSelect, ui, compact = false, RuleSetLink }: { RuleSetLink?: ScreenProps['RuleSetLink']; compact?: boolean; attempts: Attempt[]; selected?: string | undefined; onSelect?(id: string): void; ui: ScreenProps['ui'] }) {
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
-  return attempts.length === 0 ? <p className="text-sm text-text-secondary">{tx(requestsText.attemptsEmpty)}</p> : compact ? <section aria-label={tx(requestsText.attemptHistory)} className="grid min-w-0 grid-cols-1 gap-3"><h3 className="text-sm font-semibold">{tx(requestsText.attemptHistory)}</h3>{[...attempts].reverse().map(a => <div key={a.id} className="grid min-w-0 grid-cols-1 gap-2 border-t border-border-subtle pt-3"><div className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(requestsText.attemptLabel(a.attemptNo))}</span><StateBadge value={a.outcome} /><StateBadge value={a.verdict} /></div><dl className="grid min-w-0 grid-cols-1 gap-1 text-xs"><div><dt className="text-text-secondary">{tx(requestsText.worker)}</dt><dd className="break-all font-mono">{shortUuidsIn(a.workerActorId)}</dd></div><div><dt className="text-text-secondary">{tx(requestsText.ruleSet)}</dt><dd><RuleSetCell attempt={a} RuleSetLink={RuleSetLink} /></dd></div><div><dt className="text-text-secondary">{tx(requestsText.started)}</dt><dd><FeatureTimestamp at={a.startedAt} notation="feed" /></dd></div></dl></div>)}</section> : ui.table({ title: tx(requestsText.attemptHistory), preferenceKey: 'log-lifecycle-attempts', rows: [...attempts].reverse(), columns: [
+  return attempts.length === 0 ? <p className="text-sm text-text-secondary">{tx(requestsText.attemptsEmpty)}</p> : compact ? <section aria-label={tx(requestsText.attemptHistory)} className="grid min-w-0 grid-cols-1 gap-3"><h3 className="text-sm font-semibold">{tx(requestsText.attemptHistory)}</h3>{[...attempts].reverse().map(a => <div key={a.id} className="grid min-w-0 grid-cols-1 gap-2 border-t border-border-subtle pt-3"><div className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(requestsText.attemptLabel(a.attemptNo))}</span><StateBadge value={a.outcome} /><StateBadge value={a.verdict} /></div><dl className="grid min-w-0 grid-cols-1 gap-1 text-xs"><div><dt className="text-text-secondary">{tx(requestsText.worker)}</dt><dd className="break-all font-mono" title={a.workerActorId}>{shortUuidsIn(a.workerActorId)}</dd></div><div><dt className="text-text-secondary">{tx(requestsText.ruleSet)}</dt><dd><RuleSetCell attempt={a} RuleSetLink={RuleSetLink} /></dd></div><div><dt className="text-text-secondary">{tx(requestsText.started)}</dt><dd><FeatureTimestamp at={a.startedAt} notation="feed" /></dd></div></dl></div>)}</section> : ui.table({ title: tx(requestsText.attemptHistory), preferenceKey: 'log-lifecycle-attempts', rows: [...attempts].reverse(), columns: [
     { id: 'attemptNo', size: ATTEMPT_COL_SIZE[lang].attemptNo, header: tx(requestsText.colAttempt), sortable: false, cell: a => onSelect ? <Button variant={a.id === selected ? 'secondary' : 'link'} size="toolbar" onClick={() => onSelect(a.id)}>{tx(requestsText.attemptLabel(a.attemptNo))}</Button> : a.attemptNo },
     { id: 'state', size: ATTEMPT_COL_SIZE[lang].state, header: tx(requestsText.colRunState), sortable: false, cell: a => <StateBadge value={a.outcome} /> },
     { id: 'verdict', size: ATTEMPT_COL_SIZE[lang].verdict, header: tx(requestsText.colServerVerdict), sortable: false, cell: a => <StateBadge value={a.verdict} /> },
@@ -117,19 +117,6 @@ const REQUEST_COL_SIZE = {
   en: { priority: 124, attempts: 96, requester: 108 },
 } as const;
 
-const MIN_REQUEST_ID_LENGTH = 8;
-
-function requestIdPrefix(id: string, pageIds: string[], ids: ReturnType<typeof useHostIds>) {
-  let length = MIN_REQUEST_ID_LENGTH;
-  while (length < id.length && pageIds.some(other => other !== id && other.startsWith(id.slice(0, length)))) {
-    length += 1;
-  }
-  if (length === id.length && ids.isUuid(id)) {
-    return `${ids.shortId(id)} (#${pageIds.indexOf(id) + 1})`;
-  }
-  return id.slice(0, length);
-}
-
 export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string; seq: number }; register?: boolean; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
   const ids = useHostIds();
   const { lang, tx } = useHostText();
@@ -157,7 +144,6 @@ export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string;
   const q = api.useRead<Page<RequestRow>>('requests', { page, pageSize: 25, ...(state === 'all' ? {} : { states: [state] }), ...(priority === 'all' ? {} : { priority: Number(priority) }), ...(modelId ? { modelId } : {}), ...(from ? { from: requestPeriodInstant(from) ?? from } : {}), ...(to ? { to: requestPeriodInstant(to) ?? to } : {}) });
   const ready = q.status === 'done' ? q.data : null;
   const rows = ready?.rows ?? [];
-  const pageIds = rows.map(row => row.id);
   const filtered = state !== 'all' || priority !== 'all' || !!modelId || !!from || !!to;
   function clearFilters() {
     if (props.setState) props.setState({ state: undefined, priority: undefined, modelId: undefined, requestedFrom: undefined, requestedTo: undefined, page: undefined });
@@ -169,10 +155,7 @@ export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string;
     {/* ReadView draws only the pending and failed reads; the 0-row guidance is the table's own empty action, so the table is mounted once for every state (its filter popover never remounts) and says it once. */}
     <ReadView query={q}>{() => null}</ReadView>
     {ui.table({ title: tx(requestsText.title), filterKey: JSON.stringify([state, priority, modelId, from, to, page]), rows, emptyAction: ready ? <div className="grid w-full min-w-0 grid-cols-1 justify-items-start gap-2"><p role="status" className="text-sm text-text-secondary">{filtered ? tx(requestsText.emptyFiltered) : tx(requestsText.empty)}</p>{filtered ? <Button variant="secondary" size="toolbar" onClick={clearFilters}>{tx(requestsText.clearFilters)}</Button> : null}</div> : undefined, activeRowId: selection, preferenceKey: 'log-lifecycle-requests', loading: q.status === 'loading', pageControls, pagination: <Pager page={page} total={ready?.total ?? 0} onChange={setPage} />, columns: [
-      { id: 'request', size: 110, header: tx(requestsText.colRequest), sortable: false, cell: r => {
-        const prefix = requestIdPrefix(r.id, pageIds, ids);
-        return <Button variant="link" size="toolbar" wrapText={prefix.length > MIN_REQUEST_ID_LENGTH} className="max-w-full text-left" title={r.id} onClick={() => setSelection(r.id)}><span className="min-w-0 font-mono text-xs">{prefix}</span></Button>;
-      } },
+      { id: 'request', size: 110, header: tx(requestsText.colRequest), sortable: false, cell: r => <Button variant="link" size="toolbar" className="max-w-full text-left" title={r.id} onClick={() => setSelection(r.id)}><span className="min-w-0 font-mono text-xs">{ids.shortId(r.id)}</span></Button> },
       { id: 'model', size: 125, header: tx(requestsText.colModelSw), sortable: false, cell: r => <div><p>{r.modelCode}</p><p className="text-xs text-text-muted">SW {r.softwareLabel ?? tx(sharedText.unassigned)}</p></div> },
       { id: 'round', size: 70, header: 'Round', sortable: false, cell: r => r.roundSeq },
       { id: 'priority', size: REQUEST_COL_SIZE[lang].priority, header: tx(requestsText.priority), sortable: false, cell: r => `${r.priority}${r.immediate ? tx(requestsText.immediateTag) : ''}` },
