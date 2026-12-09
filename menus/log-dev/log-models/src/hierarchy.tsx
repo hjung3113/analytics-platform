@@ -6,17 +6,20 @@ import { endpointNamed, isUuid } from './endpoints';
 
 type Fetch = (params: Record<string, unknown>, signal?: AbortSignal) => Promise<ApiResponse<unknown>>;
 export function createModelHierarchySource(fetch: Fetch): HierarchySource {
-  async function read<T>(params: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  async function read<T>(params: Record<string, unknown>, empty: () => T, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted();
     try {
       const response = await fetch(params, signal);
       signal?.throwIfAborted();
-      if (response.outcome === 'forbidden') throw new HierarchyFailure('forbidden');
-      if (!isAnswered(response.outcome)) throw new HierarchyFailure('error');
+      if (!isAnswered(response.outcome)) {
+        const kind = response.outcome === 'forbidden' ? 'forbidden' : 'error';
+        throw new HierarchyFailure(kind, kind, response);
+      }
       const data = response.data;
       if (data && typeof data === 'object' && 'failure' in data) {
         throw new HierarchyFailure(data.failure === 'deleted' ? 'deleted' : data.failure === 'forbidden' ? 'forbidden' : 'error');
       }
+      if (data === null && response.outcome === 'empty') return empty();
       if (data === null) throw new HierarchyFailure('deleted');
       return data as T;
     } catch (error) {
@@ -26,9 +29,9 @@ export function createModelHierarchySource(fetch: Fetch): HierarchySource {
     }
   }
   return {
-    listChildren: ({ signal, ...params }) => read<HierarchyPage>({ op: 'children', ...params }, signal),
-    resolveAncestors: (nodeId, signal) => read<HierarchyNode[]>({ op: 'ancestors', nodeId }, signal),
-    searchNodes: ({ signal, ...params }) => read<HierarchyPage>({ op: 'search', ...params }, signal),
+    listChildren: ({ signal, ...params }) => read<HierarchyPage>({ op: 'children', ...params }, () => ({ nodes: [] }), signal),
+    resolveAncestors: (nodeId, signal) => read<HierarchyNode[]>({ op: 'ancestors', nodeId }, () => [], signal),
+    searchNodes: ({ signal, ...params }) => read<HierarchyPage>({ op: 'search', ...params }, () => ({ nodes: [] }), signal),
   };
 }
 

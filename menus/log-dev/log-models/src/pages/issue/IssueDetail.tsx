@@ -1,4 +1,4 @@
-import { DetailDrawer, LoadingBlock, StateMessage, useCursorWalk, type DetailDrawerRegions } from '@ap/components';
+import { DetailDrawer, LoadingBlock, OutcomeView, StateMessage, useCursorWalk, type DetailDrawerRegions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, useActorLabels, useI18n, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
 import { useState } from 'react';
@@ -79,10 +79,9 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           </FieldList>
         </section>
         <IssueOccurrences issue={readable} rows={pages.rows} roundLabels={labels} source={source} hostRoundId={hostRoundId} label={label} />
-        {pages.error ? <div className="flex items-center gap-2">
-          <p role="alert" className="t-caption">{tx(issueText.occurrencesError)}</p>
-          <Button size="sm" variant="outline" onClick={pages.retry}>{tx(issueText.retry)}</Button>
-        </div> : null}
+        {pages.error && pages.failureResponse
+          ? <OutcomeView compact response={pages.failureResponse} onRetry={pages.retry}>{() => null}</OutcomeView>
+          : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
       </div>,
       // The SDK label–value list (owner 2026-12-08); `property` keeps a 120px label so the value, and the state form in it, keeps
@@ -106,12 +105,16 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           : <p className="t-caption">{tx(issueText.sendDenied)}</p>} />,
     };
   } else {
-    const denied = detail.denied || pages.blocked === 'denied';
-    const failed = detail.status === 'error' && !denied;
-    const message = denied ? issueText.issueDenied : failed ? issueText.issueError : mismatch ? issueText.wrongProjectIssue : issueText.issueEmpty;
-    regions = { body: detail.status === 'loading' ? <LoadingBlock rows={2} height={56} />
-      : <StateMessage compact tone={denied || failed ? 'danger' : 'neutral'} icon={<CircleAlert aria-hidden />}
-        title={tx(message)} action={failed ? <Button size="sm" variant="outline" onClick={detail.retry}>{tx(issueText.retry)}</Button> : undefined} />,
+    const response = pages.blocked ? pages.failureResponse : detail.response;
+    let body;
+    if (detail.status === 'loading') body = <LoadingBlock rows={2} height={56} />;
+    else if (response && response.outcome !== 'ok') {
+      body = <OutcomeView compact response={response} onRetry={pages.blocked ? pages.restart : detail.retry}
+        emptyText={tx(issueText.issueEmpty)}>{() => null}</OutcomeView>;
+    } else {
+      body = <StateMessage compact icon={<CircleAlert aria-hidden />} title={tx(mismatch ? issueText.wrongProjectIssue : issueText.issueEmpty)} />;
+    }
+    regions = { body,
       // A protected read shows nothing while it loads. The drawer keeps the item it drew behind the loading, hidden, so a state
       // change or comment being typed survives the re-read another write causes, and keeps the reader's place (LOG-09, CMP-16).
       reading: detail.status === 'loading' };

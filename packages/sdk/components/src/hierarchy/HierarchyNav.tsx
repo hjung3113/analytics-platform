@@ -10,6 +10,7 @@ import { ClippedLabel, useSidebarListSpace } from './hierarchyLayout';
 import { hierarchyTreeKey } from './treeKeyboard';
 import { useHierarchyNavState } from './useHierarchyNavState';
 import { itemAt } from '../itemAt';
+import { OutcomeView } from '../StateView';
 
 export type HierarchyNavProps = {
   menuId: string;
@@ -199,6 +200,7 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
   const failure = (load: Load<unknown> | undefined, retry: () => void) => {
     const status = load?.status ?? 'loading';
     if (status === 'ready') return null;
+    if (load?.response) return <OutcomeView compact response={load.response} onRetry={retry}>{() => null}</OutcomeView>;
     const key = status === 'forbidden' ? 'hierarchyForbidden' : status === 'deleted' ? 'hierarchyDeleted' : status === 'error' ? 'hierarchyError' : 'hierarchyLoading';
     return <div role="status" className={MESSAGE}>{t(key)}{status !== 'loading' && <Button type="button" variant="navigation" size="toolbar" onClick={retry}>{t('hierarchyRetry')}</Button>}</div>;
   };
@@ -222,7 +224,10 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
         <div role="presentation" className="relative h-(--hierarchy-total) w-full" style={{ '--hierarchy-total': `${virtual.getTotalSize()}px` } as CSSProperties}>
           {windowRows.map(item => {
             const row = itemAt(rows, item.index);
-            if (row.kind === 'state') return <div key={row.key} className="absolute left-0 top-0 w-full translate-y-(--hierarchy-offset)" style={{ '--hierarchy-offset': `${item.start}px` } as CSSProperties}>{pageState(row.key, row.parentId, null)}</div>;
+            if (row.kind === 'state') {
+              const measure = snapshot.pages[row.key]?.response !== undefined;
+              return <div key={row.key} data-index={measure ? item.index : undefined} ref={measure ? virtual.measureElement : undefined} className="absolute left-0 top-0 w-full translate-y-(--hierarchy-offset)" style={{ '--hierarchy-offset': `${item.start}px` } as CSSProperties}>{pageState(row.key, row.parentId, null)}</div>;
+            }
             const { node, depth } = row;
             const href = resolvedHref(node);
             const current = node.id === currentNodeId;

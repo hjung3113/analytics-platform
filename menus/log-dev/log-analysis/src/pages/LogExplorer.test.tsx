@@ -12,7 +12,7 @@ import { manifests } from '../index';
 import type { Investigation, SourceRow, SourceState } from '../endpoints';
 import LogExplorer, { InvestigationScreen } from './LogExplorer';
 import { RoundSourceView } from '../view';
-import { recentSourcesReducer, SampleDialog } from './ExplorerPanels';
+import { recentSourcesReducer, RecordDrawer, SampleDialog } from './ExplorerPanels';
 const id = '14730000-0000-4000-8000-000000000001';
 const set = { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-b', order: 1, sha256: 'b'.repeat(64) }] };
 const row: SourceRow = { fileRef: 'source-b', fileOrder: 1, line: 1, text: '<script>private-source</script>', timestamp: '2026-11-08T09:00:01', truncated: false, timeReversal: true, synthetic: true };
@@ -76,6 +76,11 @@ beforeEach(() => {
   investigation = { id, title: '합성 샘플', origin: 'standalone', roundId: null, status: 'open', version: '1', createdAt: '2026-11-08T00:00:00Z', updatedAt: '2026-11-08T00:00:00Z', sampleSet: set, sampleSetState: 'inline', canInvestigate: true, handoff: { round: true, knowledgeDraft: false }, filters: {}, evidence: [] };
 });
 afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); });
+const refusedReads = [
+  ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+  ['too_large', '조회 범위가 너무 큽니다'],
+] as const;
+
 describe('confirmed list + right drawer (#1473, synthetic)', () => {
   it('keeps the picker, source label and basket count visible in the body with the head collapsed', async () => {
     const storage = memoryStorage(); storage.setItem('platform:page-head-collapsed:log-explorer', 'true'); vi.stubGlobal('localStorage', storage);
@@ -172,6 +177,24 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     await waitFor(() => expect(pager('이전 범위').disabled).toBe(true));
     expect(pager('다음 범위').disabled).toBe(false);
   });
+  it.each(['window', 'parsed'].flatMap(readName => [...refusedReads, ['empty', '조건에 맞는 결과가 없습니다'] as const].map(([outcome, title]) => ({ readName, outcome, title }))))(
+    'shows the SDK $outcome state for the explorer $readName read', async ({ readName, outcome, title }) => {
+      const normalRead = read.getMockImplementation()!;
+      await read.withImplementation(async (request, signal) => request.endpoint === `logExplorer.${readName}`
+        ? { ...ok(null), outcome } : normalRead(request, signal), async () => {
+        const onClose = vi.fn();
+        mount(<RecordDrawer investigation={investigation} set={set} selection={row} blocked={false} onDenied={vi.fn()} onClose={onClose} />);
+        const drawer = within(screen.getByRole('complementary', { name: '상세' }));
+        await drawer.findByText(title);
+        expect(drawer.queryByRole('button', { name: /다시 시도/ })).toBeNull();
+        if (outcome === 'forbidden') {
+          expect(drawer.queryByText('private-field')).toBeNull();
+          expect((drawer.getByRole('button', { name: '근거 위치 담기' }) as HTMLButtonElement).disabled).toBe(true);
+        }
+        fireEvent.click(drawer.getByRole('button', { name: '상세 닫기' }));
+        expect(onClose).toHaveBeenCalled();
+      });
+    });
   it('hides parser text when the window read refuses source access', async () => {
     deniedWindow = true; mount();
     fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 상세' }));
@@ -374,6 +397,27 @@ describe('recent Sources in the create dialog (#2543b)', () => {
     createdAt: updatedAt, updatedAt,
   });
 
+  it.each(['investigations', 'investigationDetail'].flatMap(readName => [
+    ...refusedReads,
+    ['empty', readName === 'investigations' ? '최근 Source가 없습니다.' : '조건에 맞는 결과가 없습니다'] as const,
+  ].map(([outcome, title]) => ({ readName, outcome, title }))))(
+    'shows the SDK $outcome state in the saved Source picker ($readName)', async ({ readName, outcome, title }) => {
+      const rows = [summary('recent-a', 'Source A', 'standalone', 'open', '2026-11-18T00:00:00Z')];
+      await read.withImplementation(async request => request.endpoint === `logExplorer.${readName}`
+        ? { ...ok(null), outcome } : ok({ rows, total: rows.length }), async () => {
+        dialog();
+        const picker = within(await screen.findByRole('dialog', { name: '조사 만들기' }));
+        if (readName === 'investigationDetail') fireEvent.click(await picker.findByRole('button', { name: 'Source A' }));
+        const notice = await picker.findByText(title);
+        if (outcome === 'empty') expect(notice.closest('[role="status"]')).toBeTruthy();
+        expect(picker.queryByRole('button', { name: '다시 시도' })).toBeNull();
+        const directInput = picker.getByText('직접 입력');
+        if (!directInput.closest('details')?.open) fireEvent.click(directInput);
+        const owner = picker.getByLabelText('Source 소유자') as HTMLInputElement;
+        fireEvent.change(owner, { target: { value: 'manual-owner' } });
+        expect(owner.value).toBe('manual-owner');
+      });
+    });
   it('shows at most five open standalone investigations, newest updated first', async () => {
     const rows = [
       summary('oldest', 'Source 1', 'standalone', 'open', '2026-11-01T00:00:00Z'),
@@ -597,7 +641,7 @@ describe('recent Sources in the create dialog (#2543b)', () => {
   it('keeps direct entry usable after the recent list fails', async () => {
     await read.withImplementation(async () => ({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'recent-error', message: 'offline' }), async () => {
       dialog();
-      expect(await screen.findByText(/최근 Source를 불러오지 못했습니다/)).toBeTruthy();
+      expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
       fireEvent.click(screen.getByText('직접 입력'));
       expect(await screen.findByLabelText('Source 소유자')).toBeTruthy();
       expect(screen.getByLabelText(/파일 참조/)).toBeTruthy();
@@ -781,7 +825,7 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     read.mockImplementation(async (request, signal) => {
       if (request.endpoint === 'logExplorer.handoffCheck') {
         if (checkPaused) return new Promise(resolve => { releaseCheck = resolve; });
-        if (checkFailed) return { ...ok(null), outcome: 'error' };
+        if (checkFailed) return { ...ok(null), outcome: 'error', message: 'network_error', recovery: { retryable: true } };
         return ok(check);
       }
       if (request.endpoint === 'logExplorer.handoffModels') return ok({ rows: [{ id: modelId, code: 'MX-100', name: '식각 설비', vendorName: '제조사', active: true }], total: 1 });
@@ -841,10 +885,32 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     expect(await within(dialog).findByText(state === 'source_forbidden' ? '원본 접근 권한이 없어 넘길 수 없습니다.' : '원본 연결을 확인할 수 없어 넘길 수 없습니다.')).toBeTruthy();
     expect(primary(dialog).disabled).toBe(true);
   });
+  it.each(['handoffCheck', 'handoffDrafts', 'handoffModels', 'handoffSoftware'].flatMap(readName => [
+    ...refusedReads,
+    ['empty', { handoffCheck: '조건에 맞는 결과가 없습니다', handoffDrafts: '덧붙일 내 초안이 없습니다.', handoffModels: '결과가 없습니다', handoffSoftware: '이 모델에 활성 SW 버전이 없습니다' }[readName]!] as const,
+  ].map(([outcome, title]) => ({ readName, outcome, title }))))(
+    'shows the SDK $outcome state for $readName inside the handoff dialog', async ({ readName, outcome, title }) => {
+      const normalRead = read.getMockImplementation()!;
+      await read.withImplementation(async (request, signal) => request.endpoint === `logExplorer.${readName}`
+        ? { ...ok(null), outcome } : normalRead(request, signal), async () => {
+        const dialog = await open();
+        const panel = within(dialog);
+        if (readName === 'handoffDrafts') fireEvent.keyDown(panel.getByRole('tab', { name: '내 초안에 덧붙이기' }), { key: 'Enter' });
+        if (readName === 'handoffSoftware') {
+          fireEvent.click(await panel.findByRole('combobox', { name: /소유 대상/ }));
+          fireEvent.click(await screen.findByRole('option', { name: /MX-100/ }));
+          fireEvent.click(panel.getByRole('radio', { name: 'SW 버전' }));
+        }
+        await panel.findByText(title);
+        expect(panel.queryByRole('button', { name: '다시 시도' })).toBeNull();
+        if (readName !== 'handoffCheck') expect(panel.getByText(/넘길 2 · 제외 1/)).toBeTruthy();
+        expect(panel.getByRole('tab', { name: '새 초안' })).toBeTruthy();
+      });
+    });
   it('retries a failed check', async () => {
     checkFailed = true; const dialog = await open();
-    await within(dialog).findByText('원본 연결을 확인할 수 없어 넘길 수 없습니다.');
-    checkFailed = false; fireEvent.click(within(dialog).getByRole('button', { name: '다시 확인' }));
+    await within(dialog).findByText('데이터를 불러오지 못했습니다');
+    checkFailed = false; fireEvent.click(within(dialog).getByRole('button', { name: '다시 시도' }));
     expect(await within(dialog).findByText('넘길 2 · 제외 1 · 해시 불일치 1')).toBeTruthy();
   });
   it('keeps confirm disabled while the check loads', async () => {
