@@ -323,6 +323,61 @@ it('honors revoke Retry-After and uses the same key for the resumed request', as
   }
 });
 
+it.each([
+  { visibility: 'vanished', stillListed: false, remainingCount: '남은 행 1개' },
+  { visibility: 'still listed', stillListed: true, remainingCount: '남은 행 2개' },
+])('resumes a new revoke with the right waiting rows when a lost-response grant is $visibility', async ({ stillListed, remainingCount }) => {
+  const [lost, limited, completed] = grants;
+  let lostKey: string | null = null;
+  let limitedAttempts = 0;
+  const { start, writes, list, remaining } = await mountBatch(grants, (id, key) => {
+    if (id === limited!.id) {
+      limitedAttempts++;
+      if (limitedAttempts === 1) return Response.json({}, { status: 409 });
+      if (limitedAttempts === 2) return Response.json({}, { status: 429, headers: { 'Retry-After': '3' } });
+    }
+    if (id === lost!.id) {
+      if (lostKey === null) {
+        lostKey = key;
+        if (!stillListed) remaining.delete(id);
+        throw new TypeError('connection closed after commit');
+      }
+      if (key !== lostKey) return Response.json({}, { status: 409 });
+    }
+    return revokeSuccess(id);
+  });
+
+  start(1, 0, 2);
+  await list.findByText('1개 완료 · 2개 실패');
+  expect(writes.map(write => write.id)).toEqual([limited!.id, lost!.id, completed!.id]);
+  expect(lostKey).toEqual(expect.any(String));
+  const revoke = list.getByRole('button', { name: `${stillListed ? 2 : 1}개 권한 회수` });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(revoke);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(list.getByText('3초 뒤 이어서 처리합니다')).toBeTruthy();
+    const waiting = list.getAllByRole('listitem').filter(item => item.textContent?.endsWith(' · 대기 중'));
+    expect(waiting.map(item => item.textContent)).toEqual([
+      expect.stringMatching(/VOC 분류.*대기 중/),
+      ...(stillListed ? [expect.stringMatching(/VOC 조회.*대기 중/)] : []),
+    ]);
+    expect(list.getByText(remainingCount)).toBeTruthy();
+    expect(writes.slice(3)).toEqual([{ id: limited!.id, key: expect.any(String), reason: '접근 검토' }]);
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    const confirmation = { id: lost!.id, key: lostKey, reason: '접근 검토' };
+    expect(writes.slice(4)).toEqual([writes[3], ...(stillListed ? [confirmation] : [])]);
+    if (!stillListed) {
+      fireEvent.click(list.getByRole('button', { name: '실패한 행만 다시 시도' }));
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(writes.slice(5)).toEqual([confirmation]);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('drops a grant removed while its revoke is paused before HTTP, without offering confirmation', async () => {
   const { start, writes, list, remaining } = await mountBatch(grants, revokeSuccess);
   const dropped = grants[0]!;

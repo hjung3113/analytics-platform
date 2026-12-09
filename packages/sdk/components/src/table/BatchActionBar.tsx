@@ -165,20 +165,26 @@ export function BatchActionBar<Row>({
     onRunChange?.(controller.signal);
     setPhase({ kind: 'running' });
     setReport(null);
-    const snapshot = [...new Set(candidates)].filter(id => selection.has(id));
     let succeeded = 0;
     const unavailable: string[] = [];
     const priorReport = report?.actionId === target.id ? report : null;
     const priorFailures = new Map((previous?.failures ?? priorReport?.failures.filter(row => row.retry?.kind === 'confirm'))
       ?.map(failure => [failure.id, failure]));
+    const reusePriorRetries = previous !== undefined || priorReport?.reason === sharedReason;
+    const snapshot = [...new Set(candidates)].flatMap(id => {
+      if (!selection.has(id)) return [];
+      const prior = priorFailures.get(id);
+      // A confirmation already absent from the list belongs to the explicit failed-row retry.
+      if (!previous && !byId.has(id) && prior?.retry?.kind === 'confirm') return [];
+      return [{ id, prior, retry: reusePriorRetries ? prior?.retry : undefined }];
+    });
     const resultSoFar = (): Report => ({
       actionId: target.id, reason: sharedReason, succeeded: (previous?.succeeded ?? 0) + succeeded,
       failures: [...priorFailures.values()],
     });
-    for (const [index, id] of snapshot.entries()) {
-      const prior = priorFailures.get(id);
-      if (!previous && !byId.has(id) && prior?.retry?.kind === 'confirm') continue;
-      let retry = previous || priorReport?.reason === sharedReason ? prior?.retry : undefined;
+    for (const [index, candidate] of snapshot.entries()) {
+      const { id, prior } = candidate;
+      let retry = candidate.retry;
       while (!controller.signal.aborted) {
         const live = latest.current;
         const liveAction = live.actions.find(item => item.id === target.id);
@@ -221,10 +227,9 @@ export function BatchActionBar<Row>({
         if (result.retryAfterSeconds !== undefined && Number.isFinite(result.retryAfterSeconds)) {
           const seconds = Math.max(1, Math.ceil(result.retryAfterSeconds));
           retry = result.retry ?? retry;
-          const waiting = snapshot.slice(index).flatMap(waitingId => {
+          const waiting = snapshot.slice(index).flatMap(({ id: waitingId, prior: failure, retry: plannedRetry }) => {
             const waitingRow = latest.current.byId.get(waitingId);
-            const failure = priorFailures.get(waitingId);
-            const confirmation = waitingId === id ? retry?.kind === 'confirm' : failure?.retry?.kind === 'confirm';
+            const confirmation = (waitingId === id ? retry : plannedRetry)?.kind === 'confirm';
             const waitingLabel = waitingRow === undefined ? failure?.label : getRowLabel(waitingRow);
             const name = waitingId === id ? label : waitingLabel;
             return name === undefined ? [] : [{ id: waitingId, label: name, confirmation }];
