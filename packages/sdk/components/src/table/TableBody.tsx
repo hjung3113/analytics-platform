@@ -3,7 +3,7 @@ import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type 
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { cn, Skeleton } from '@ap/ui';
+import { cn, RowSelectionBar, Skeleton } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { MATRIX_TONE_CLASS } from '../matrix/tones';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
@@ -172,7 +172,9 @@ export function TableBody<T>({
           const highlightEdge = showHighlightEdge && firstData && !selected && 'bg-linear-to-r from-accent-primary from-(length:--spacing) to-transparent to-(length:--spacing)';
           const background = cn('bg-surface-card', !tone && !outputSelected && 'group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected',
             highlightEdge,
-            active && 'bg-surface-row-selected', tone && MATRIX_TONE_CLASS[tone], selected && 'bg-surface-row-selected ring-2 ring-inset ring-border-selected');
+            active && 'bg-surface-row-selected', tone && MATRIX_TONE_CLASS[tone], selected && 'bg-surface-row-selected',
+            // An analysis-selection cell is marked like a selected list row (the bar below), so a focus ring stays distinct on it (#3764).
+            selected && !outputSelected && 'ring-2 ring-inset ring-border-selected');
           const label = declaration?.cellLabel?.(row.original);
           const match = highlighted && cells.indexOf(cell) === Math.max(0, firstDataCell);
           const matchId = match && label ? `${columnPrefsId}-match-${rowIndex}` : undefined;
@@ -183,6 +185,8 @@ export function TableBody<T>({
               (kind === 'instant' || kind === 'instant-seconds') && 'whitespace-nowrap tabular', kind === 'badge' && '[&>*]:min-w-0 [&>*]:whitespace-normal',
               isEmpty && 'text-text-muted not-italic', handlers && pageReady && 'cursor-pointer',
               selectableCell && 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring')}>
+            {/* -bottom-px bridges the row divider so adjacent selected cells read as one continuous bar. */}
+            {outputSelected && <RowSelectionBar className="pointer-events-none -bottom-px" />}
             {content}
             {match && <span id={matchId} className="sr-only"> {m('tableHighlightedRow')}</span>}
           </div>;

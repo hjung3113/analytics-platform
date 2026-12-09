@@ -56,6 +56,8 @@ function mount({ rowAction, highlightedRowIds, bulkActions }: { rowAction?: () =
 }
 
 const selected = () => new URLSearchParams(window.location.search).getAll(output.key);
+/** The decorative `RowSelectionBar` inside a cell, or null. */
+const selectionBar = (cell: HTMLElement) => cell.querySelector<HTMLElement>(':scope > [aria-hidden="true"].bg-border-selected');
 const equipment = (value: string) => screen.getByRole('gridcell', { name: value });
 
 it.each([{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }])('replaces on click and toggles with %o', async modifier => {
@@ -150,10 +152,30 @@ it('distinguishes a selected cell from a highlighted row', async () => {
   mount({ highlightedRowIds: ['r2'] });
   await screen.findByText('E-1');
   fireEvent.click(equipment('E-1'));
-  expect(equipment('E-1')).toHaveClass('bg-surface-row-selected', 'ring-border-selected');
+  expect(equipment('E-1')).toHaveClass('bg-surface-row-selected');
+  expect(selectionBar(equipment('E-1'))).not.toBeNull();
   const highlighted = equipment('E-2 분석 선택에 포함');
   expect(highlighted).toHaveClass('from-accent-primary');
-  expect(highlighted).not.toHaveClass('ring-border-selected', 'bg-surface-row-selected');
+  expect(highlighted).not.toHaveClass('bg-surface-row-selected');
+  expect(selectionBar(highlighted)).toBeNull();
+});
+
+// Owner decision #3764 (C): a selected cell is the list-row selection mark — selected surface plus the 2px left bar —
+// not a square ring, so keyboard focus (a full inset ring) stays visible on it and adjacent bars join across the divider.
+it('marks selected cells with the row selection bar, joined across rows, and keeps the ring for focus only', async () => {
+  mount();
+  await screen.findByText('E-1');
+  fireEvent.click(equipment('E-1'));
+  fireEvent.click(equipment('E-2'), { ctrlKey: true });
+  for (const value of ['E-1', 'E-2']) {
+    const cell = equipment(value);
+    expect(cell).toHaveClass('bg-surface-row-selected', 'focus-visible:ring-2');
+    expect(cell).not.toHaveClass('ring-2', 'ring-border-selected');
+    expect(selectionBar(cell)).toHaveClass('-bottom-px');
+  }
+  fireEvent.click(equipment('E-2'), { ctrlKey: true });
+  expect(selectionBar(equipment('E-2'))).toBeNull();
+  expect(equipment('E-2')).not.toHaveClass('bg-surface-row-selected');
 });
 
 it('reserves output-cell interactions for selection and preserves the other cells and action control', async () => {
