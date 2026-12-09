@@ -54,6 +54,7 @@ export { PageConditionCategories, type PageConditionCategoriesProps, type PageCo
 export { PageConditionTree, type PageConditionTreeProps } from './filters/PageConditionTree';
 export { usePageConditionOptionsLoader, PageConditionOptionsError } from './filters/usePageConditionOptionsLoader';
 export * from './table/PlatformDataTable';
+export { PastedRowsInput, type PastedRowsColumn, type PastedRowError, type PastedRowsInputHandle, type PastedRowsInputProps } from './table/PastedRowsInput';
 export type { PlatformColumnGroup } from './table/PlatformDataTable';
 export * from './table/tableUrlWarning';
 export { TableQuickSearch, type TableQuickSearchProps } from './table/TableQuickSearch';

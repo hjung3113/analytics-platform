@@ -1,0 +1,16 @@
+/** Accepted model header aliases, checked against the API declaration by modelImportContract.test.ts. */
+export const MODEL_HEADER_ALIASES = {
+  vendor_name: ['설비사명', '설비사', '메이커명', '메이커', '제조사', 'vendor_name'],
+  model_name: ['모델명', '모델', 'model_name'],
+  process_names: ['공정명', '공정', 'process_names'],
+  vendor_code: ['vendor_code'],
+  model_code: ['model_code'],
+  process_codes: ['process_codes'],
+} as const;
+
+/** Order of the name columns in the grid and in the copied template. */
+export const MODEL_TEMPLATE_COLUMNS = [
+  { field: 'vendor_name', required: true },
+  { field: 'process_names', required: false },
+  { field: 'model_name', required: true },
+] as const;

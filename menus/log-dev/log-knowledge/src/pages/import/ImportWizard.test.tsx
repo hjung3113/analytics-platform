@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
@@ -87,12 +87,26 @@ function open(tab = 'model') {
   window.history.replaceState(null, '', `/log/knowledge/catalog?v=1&tab=${tab}`);
   mountWith({ registry, adapter, ui: <CatalogManagement /> });
 }
-const paste = async (text = '설비사명\t모델명\nA\tB') => {
+const makerCell = () => screen.findByRole<HTMLInputElement>('textbox', { name: '1 · 설비사명' }, slow);
+const gridValues = () => within(screen.getByRole('table', { name: '붙여넣을 목록' }))
+  .getAllByRole<HTMLInputElement>('textbox').map(cell => cell.value);
+async function fillGrid(text = 'A\t\tB') {
+  fireEvent.paste(await makerCell(), { clipboardData: { getData: (type: string) => type === 'text/plain' ? text : '' } });
+}
+async function chooseCsv(name: string, text: string) {
+  const bytes = new TextEncoder().encode(text);
+  const file = Object.assign(new File([bytes], name), { arrayBuffer: async () => bytes.buffer });
+  fireEvent.change(screen.getByLabelText('CSV 파일 선택'), { target: { files: [file] } });
+  await screen.findByText(`· 파일 ${name}`, {}, slow);
+}
+const paste = async () => {
   fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
-  fireEvent.change(await screen.findByLabelText('붙여넣을 목록'), { target: { value: text } });
+  await fillGrid();
   fireEvent.click(screen.getByRole('button', { name: '검사' }));
 };
-const draftSaved = () => readDraft('admin') !== null;
+const draftOwner = { adapter, session, revision: 0, scopeId: null };
+const savedDraft = () => readDraft(draftOwner);
+const draftSaved = () => savedDraft() !== null;
 const stepName = () => document.querySelector('[aria-current="step"]')?.textContent ?? '';
 const next = () => fireEvent.click(screen.getByRole('button', { name: '다음 단계' }));
 const toApplyStep = async () => {
@@ -159,12 +173,19 @@ describe('catalog import wizard', () => {
   it('shows the refusal sentence and keeps the check button usable', async () => {
     refuse = { outcome: 'invalid', fieldErrors: [{ path: ['text'], code: 'missing_header' }, { path: ['text', 'headers', '모델명'], code: 'missing_header' }] };
     open();
-    await paste('설비사명\nA');
+    fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
+    await chooseCsv('missing-model.csv', '설비사명\nA');
+    expect(await makerCell()).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
     expect(await screen.findByText(/‘모델명’ 머리글이 없습니다/, {}, slow)).toBeTruthy();
     expect(stepName()).toContain('목록 붙여넣기');
     expect(screen.queryByText(/missing_header/)).toBeNull();
     expect((screen.getByRole('button', { name: '검사' }) as HTMLButtonElement).disabled).toBe(false);
     expect(actions()).toEqual(['importPaste']);
+    expect(calls[0]?.input).toEqual({ text: '설비사명\nA', sourceName: 'missing-model.csv' });
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    await waitFor(() => expect(actions()).toEqual(['importPaste', 'importPaste']), slow);
+    expect(calls[1]?.input).toEqual(calls[0]?.input);
   });
 
   it('asks before leaving and cancels the staged job with its current version', async () => {
@@ -180,14 +201,16 @@ describe('catalog import wizard', () => {
     expect(actions()).not.toContain('importApply');
   });
 
-  // #2574 variant b: «검사» used to be off with nothing saying why.
-  it('names why 검사 is off until something is pasted', async () => {
+  it('focuses the first cell and explains what to add when an empty grid is checked', async () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
     const check = await screen.findByRole('button', { name: '검사' }, slow);
-    expect((check as HTMLButtonElement).disabled).toBe(true);
-    expect(document.getElementById(check.getAttribute('aria-describedby') ?? '')?.textContent).toBe('목록을 붙여넣거나 CSV 파일을 열면 검사할 수 있습니다.');
-    fireEvent.change(screen.getByLabelText('붙여넣을 목록'), { target: { value: '설비사명\t모델명\nA\tB' } });
+    expect((check as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(check);
+    expect(document.activeElement).toBe(await makerCell());
+    expect(screen.getByText('목록을 붙여넣거나 CSV 파일을 열면 검사할 수 있습니다.')).toBeTruthy();
+    expect(calls).toEqual([]);
+    await fillGrid();
     const ready = screen.getByRole('button', { name: '검사' });
     expect((ready as HTMLButtonElement).disabled).toBe(false);
     expect(ready.getAttribute('aria-describedby')).toBeNull();
@@ -276,12 +299,13 @@ describe('catalog import wizard', () => {
   describe('draft kept across leaving through the menu', () => {
     it('restores the pasted text and offers 이어서 하기 for a staged job', async () => {
       open();
-      await paste('설비사명\t모델명\nA\tB');
+      await paste();
       await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
+      expect(calls[0]?.input).toEqual({ text: '설비사명\t모델명\nA\tB' });
       cleanup();
       open();
       fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
-      expect(((await screen.findByLabelText('붙여넣을 목록')) as HTMLTextAreaElement).value).toBe('설비사명\t모델명\nA\tB');
+      expect(gridValues()).toEqual(['A', '', 'B']);
       const check = screen.getByRole('button', { name: '검사' });
       expect((check as HTMLButtonElement).disabled).toBe(true);
       // #2574: the earlier job's choice is named first, though text is present.
@@ -300,9 +324,9 @@ describe('catalog import wizard', () => {
       open();
       fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
       fireEvent.click(await screen.findByRole('button', { name: '새로 시작' }, slow));
-      await waitFor(() => expect(((screen.getByLabelText('붙여넣을 목록')) as HTMLTextAreaElement).value).toBe(''), slow);
+      await waitFor(() => expect(gridValues()).toEqual(['', '', '']), slow);
       expect(actions()).toContain('importCancel');
-      // The draft is dropped by a passive effect after the commit that empties the textarea, so wait for it.
+      // The draft is dropped by a passive effect after the grid clears.
       await waitFor(() => expect(draftSaved()).toBe(false), slow);
     });
 
@@ -327,7 +351,7 @@ describe('catalog import wizard', () => {
       const blank = new Event('beforeunload', { cancelable: true });
       window.dispatchEvent(blank);
       expect(blank.defaultPrevented).toBe(false);
-      fireEvent.change(await screen.findByLabelText('붙여넣을 목록'), { target: { value: '설비사명\t모델명\nA\tB' } });
+      await fillGrid();
       const draft = new Event('beforeunload', { cancelable: true });
       window.dispatchEvent(draft);
       expect(draft.defaultPrevented).toBe(true);
@@ -337,20 +361,18 @@ describe('catalog import wizard', () => {
     const userB = testSession(['knowledge:catalog-manage', 'platform:view'], { user: { id: 'other', name: 'other', title: { ko: '다른 사용자', en: 'Other' } } });
     const signInAs = (next: typeof session) => act(() => { currentSession = next; sessionListeners.forEach(l => l()); });
 
-    it('C1: a user change shows nothing of the previous draft, saves nothing under the new user, and the first user gets theirs back', async () => {
+    it('C1: changing the session clears the previous generation’s draft', async () => {
       open();
-      await paste('설비사명\t모델명\nA\tB');
+      await paste();
       await screen.findByText('아직 아무것도 저장되지 않았습니다', {}, slow);
       expect(draftSaved()).toBe(true);
       signInAs(userB);
-      await waitFor(() => expect((screen.getByLabelText('붙여넣을 목록') as HTMLTextAreaElement).value).toBe(''), slow);
-      expect(((await screen.findByLabelText('붙여넣을 목록')) as HTMLTextAreaElement).value).toBe('');
+      expect(gridValues()).toEqual(['', '', '']);
       expect(screen.queryByRole('button', { name: '이어서 하기' })).toBeNull();
-      expect(readDraft('other')).toBeNull();
-      expect(readDraft('admin')?.jobId).toBe('job-1');
+      expect(savedDraft()).toBeNull();
       signInAs(session);
-      expect(((await screen.findByLabelText('붙여넣을 목록')) as HTMLTextAreaElement).value).toBe('설비사명\t모델명\nA\tB');
-      expect(await screen.findByRole('button', { name: '이어서 하기' }, slow)).toBeTruthy();
+      expect(gridValues()).toEqual(['', '', '']);
+      expect(screen.queryByRole('button', { name: '이어서 하기' })).toBeNull();
     });
 
     const reopenApplying = async () => {
@@ -367,7 +389,7 @@ describe('catalog import wizard', () => {
     it('C2: resuming an applying job keeps its id and offers 다시 적용, which continues the apply', async () => {
       await reopenApplying();
       const again = await screen.findByRole('button', { name: '다시 적용' }, slow);
-      expect(readDraft('admin')?.jobId).toBe('job-1');
+      expect(savedDraft()?.jobId).toBe('job-1');
       expect(screen.queryByText(/이어서 할 수 없습니다/)).toBeNull();
       fireEvent.click(again);
       await screen.findByText('적용했습니다', {}, slow);
@@ -416,7 +438,7 @@ describe('catalog import wizard', () => {
       open();
       await paste();
       await screen.findByText(/가져오기 작업을 읽지 못했습니다/, {}, slow);
-      await waitFor(() => expect(readDraft('admin')?.jobId).toBe('job-1'), slow);
+      await waitFor(() => expect(savedDraft()?.jobId).toBe('job-1'), slow);
       detailFails = false;
       const retry = await screen.findByRole('button', { name: '이어서 하기' }, slow);
       await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false), slow);
@@ -432,10 +454,10 @@ describe('catalog import wizard', () => {
       open();
       await paste();
       await waitFor(() => expect(actions()).toContain('importPaste'), slow);
-      await waitFor(() => expect(readDraft('admin')?.jobId).toBe('job-1'), slow);
+      await waitFor(() => expect(savedDraft()?.jobId).toBe('job-1'), slow);
       cleanup();
       await act(async () => { release(); await Promise.resolve(); });
-      expect(readDraft('admin')?.jobId).toBe('job-1');
+      expect(savedDraft()?.jobId).toBe('job-1');
       holdDetail = null;
       open();
       fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
@@ -452,7 +474,7 @@ describe('catalog import wizard', () => {
       await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false), slow);
       expect(screen.queryByText('아직 아무것도 저장되지 않았습니다')).toBeNull();
       expect(screen.queryByRole('button', { name: '적용' })).toBeNull();
-      expect(readDraft('admin')?.jobId).toBe('job-1');
+      expect(savedDraft()?.jobId).toBe('job-1');
       detailFails = false;
       fireEvent.click(retry);
       await screen.findByText('적용했습니다', {}, slow);
@@ -482,4 +504,86 @@ it('uses the shared sticky conflict table with numeric alignment (#2192)', async
   expect(header.classList.contains('text-right')).toBe(true);
   expect(header.classList.contains('border-b')).toBe(true);
   expect(header.closest('thead')!.classList.contains('sticky')).toBe(true);
+});
+
+describe('importPaste input', () => {
+  const canonical = '설비사명\t공정명\t모델명';
+  const namesOnly = '설비사명\t모델명';
+  const row = 'Maker\tEtch\tModel';
+  const capRows = Array.from({ length: 1000 }, (_, index) => `Maker\tEtch\tModel ${index + 1}`).join('\n');
+  const unchanged = ['Keep Maker', 'Etch', 'Keep Model'];
+  const csvText = '\uFEFFmodel_name,vendor_name,process_names\r\n"File, Model",File Maker,"Etch, CMP"\r\n';
+
+  beforeEach(async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
+  });
+
+  it.each([
+    ['the Korean template', `${canonical}\n${row}`, `${canonical}\n${row}`],
+    ['the English template', `vendor_name\tprocess_names\tmodel_name\n${row}`, `${canonical}\n${row}`],
+    ['a reordered template', 'model_name\tvendor_name\tprocess_names\nModel\tMaker\tEtch', `${canonical}\n${row}`],
+    ['a two-column template', 'vendor_name\tmodel_name\n"Preview\nMaker"\t"Model ""A"""', `${namesOnly}\nPreview Maker\t"Model ""A"""`],
+    ['a three-column template with no process values', `${canonical}\nMaker\t\tModel`, `${namesOnly}\nMaker\tModel`],
+    ['a process value in a later row', `${canonical}\nMaker\t\tModel 1\nMaker\tEtch\tModel 2`, `${canonical}\nMaker\t\tModel 1\nMaker\tEtch\tModel 2`],
+    ['an unrecognized first row', 'Vendor\tProcess\tModel', `${canonical}\nVendor\tProcess\tModel`],
+    ['a header and 1,000 data rows', `${canonical}\n${capRows}`, `${canonical}\n${capRows}`],
+  ])('sends the exact mapped text for %s', async (_case, range, text) => {
+    await fillGrid(range);
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    await waitFor(() => expect(calls[0]?.input).toEqual({ text }), slow);
+  });
+
+  it.each([
+    ['the Korean header only', canonical],
+    ['the English header only', 'vendor_name\tprocess_names\tmodel_name'],
+  ])('leaves the empty grid unchanged and sends nothing for %s', async (_case, header) => {
+    await fillGrid(header);
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    expect(gridValues()).toEqual(['', '', '']);
+    expect(screen.getByText('목록을 붙여넣거나 CSV 파일을 열면 검사할 수 있습니다.')).toBeTruthy();
+    expect(calls).toEqual([]);
+  });
+
+  it.each(['제조사\tNotes\t모델', 'Notes\t공정명\t모델명'])('keeps the draft and sends nothing for the refused header %s', async header => {
+    await fillGrid(unchanged.join('\t'));
+    await fillGrid(`${header}\nNew\tEtch\tNew Model`);
+    expect(screen.getByText(/Notes.*머리글을 확인해 주세요/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    expect(gridValues()).toEqual(unchanged);
+    expect(calls).toEqual([]);
+  });
+
+  it('keeps the repeated template line in the draft and blocks checking', async () => {
+    await fillGrid(`${canonical}\n${row}\nvendor_name\tprocess_names\tmodel_name\nMaker\tCMP\tOther`);
+    const before = gridValues();
+    expect(before).toEqual(['Maker', 'Etch', 'Model', 'vendor_name', 'process_names', 'model_name', 'Maker', 'CMP', 'Other']);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '검사' })); });
+    expect(calls).toEqual([]);
+    expect(screen.getByText('머리글 행입니다. 이 행을 삭제해 주세요.')).toBeTruthy();
+    expect(gridValues()).toEqual(before);
+  });
+
+  it.each([
+    ['checks the file text byte for byte', { remove: false }],
+    ['checks the untouched grid after removing the file', { remove: true }],
+  ] as const)('%s', async (_case, { remove }) => {
+    await fillGrid(unchanged.join('\t'));
+    await chooseCsv('models.csv', csvText);
+    const maker = await makerCell();
+    expect(maker.disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '1행 삭제' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '행 추가' }).disabled).toBe(true);
+    await fillGrid('Changed\tChanged\tChanged');
+    expect(gridValues()).toEqual(unchanged);
+    if (remove) {
+      fireEvent.click(screen.getByRole('button', { name: 'CSV 제거' }));
+      expect(screen.queryByText('· 파일 models.csv')).toBeNull();
+      expect(maker.disabled).toBe(false);
+      expect(gridValues()).toEqual(unchanged);
+    }
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    const expected = remove ? { text: `${canonical}\n${unchanged.join('\t')}` } : { text: csvText, sourceName: 'models.csv' };
+    await waitFor(() => expect(calls[0]?.input).toEqual(expected), slow);
+  });
 });

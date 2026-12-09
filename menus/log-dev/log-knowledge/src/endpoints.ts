@@ -786,6 +786,7 @@ export const importApply = defineAction<ImportApplyInput, ImportApplyResult>({
 });
 
 export const importActionSpecs = [importMap, importValidate, importResolve, importCancel, importPaste, importApply] as const;
+export { MODEL_HEADER_ALIASES } from './importTemplate';
 export const importEndpointSpecs = [importDetailEndpoint] as const;
 
 // ---- model Top View pointer (#1656) ------------------------------------------------------------------------------
