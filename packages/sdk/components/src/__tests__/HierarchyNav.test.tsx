@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId, HierarchyFailure, isHierarchyFailure, type ApiResponse, type HierarchyNode, type HierarchySource } from '@ap/contracts';
@@ -129,6 +130,46 @@ describe('HierarchyNav (#1448)', () => {
     expect(screen.queryByText(refusal)).toBeNull();
     await waitFor(() => expect(listChildren).toHaveBeenCalledWith(expect.objectContaining({ parentId: parent.id })));
     expect(await screen.findByRole(mode === 'tree' ? 'treeitem' : 'link', { name: child.label })).toBeTruthy();
+  });
+
+  it('reveals and focuses a later-page branch opened by keyboard after a refused ancestor read', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/fixture?v=1&object=selected');
+    const response: ApiResponse<never> = { outcome: 'forbidden', data: null, trust: null, assessments: [], correlationId: 'ancestor-read' };
+    const firstPage = Array.from({ length: 50 }, (_, index) => node(`Root ${index + 1}`));
+    const parent = node('Search result', true);
+    const child = node('Result child');
+    const listChildren = vi.fn<HierarchySource['listChildren']>(async ({ parentId, cursor }) => {
+      if (parentId === parent.id) return { nodes: [child] };
+      return cursor ? { nodes: [parent] } : { nodes: firstPage, nextCursor: 'next' };
+    });
+    mount({
+      resolveAncestors: async id => {
+        if (id === 'selected') throw new HierarchyFailure('forbidden', undefined, response);
+        return [];
+      },
+      listChildren,
+      searchNodes: async () => ({ nodes: [parent] }),
+    }, { currentNodeId: 'selected', mode: 'tree' });
+
+    await screen.findByText('이 Scope에 접근 권한이 없습니다');
+    const originalUrl = window.location.href;
+    const search = screen.getByRole('searchbox');
+    await user.type(search, 'Search');
+    const result = await screen.findByRole('link', { name: parent.label });
+    result.focus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Search result 펼치기' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    expect(search).toHaveValue('');
+    await waitFor(() => expect(listChildren).toHaveBeenCalledWith(expect.objectContaining({ parentId: parent.id })));
+    const opened = await screen.findByRole('treeitem', { name: parent.label });
+    expect(opened).toHaveFocus();
+    expect(opened).toHaveAttribute('aria-expanded', 'true');
+    expect(opened).not.toHaveAttribute('aria-current');
+    expect(await screen.findByRole('treeitem', { name: child.label })).toBeVisible();
+    expect(window.location.href).toBe(originalUrl);
   });
 
   it('keeps a deep-link failure without an envelope on the legacy restore branch during search', async () => {

@@ -76,6 +76,7 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
   const currentKey = searching ? searchKey(snapshot.readyQuery) : childrenKey(parentId);
   const restoredNodeId = restoring ? null : currentNodeId;
   const locateId = browsingLocalBranch && mode === 'tree' ? parentId : restoredNodeId;
+  const revealId = searching ? restoredNodeId : locateId;
   const routeSteps = useMemo(() => {
     if (searching || locateId === null || snapshot.locatedId === locateId) return [];
     const path = pathLoad?.value ?? [];
@@ -162,14 +163,14 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
   useEffect(() => () => state.retain(new Set()), [state]);
 
   useLayoutEffect(() => {
-    if (currentNodeId === null) revealed.current = null;
-    if (!restoring && currentNodeId && revealed.current !== currentNodeId) {
-      const index = rows.findIndex(row => row.kind === 'node' && row.node.id === currentNodeId);
+    if (currentNodeId === null || (restoreAllowsBrowsing && searching)) revealed.current = null;
+    if (revealId && revealed.current !== revealId) {
+      const index = rows.findIndex(row => row.kind === 'node' && row.node.id === revealId);
       if (index >= 0) virtual.scrollToIndex(index, { align: 'auto' });
-      const element = elements.current.get(currentNodeId);
-      if (element) { element.scrollIntoView({ block: 'nearest' }); revealed.current = currentNodeId; }
+      const element = elements.current.get(revealId);
+      if (element) { element.scrollIntoView({ block: 'nearest' }); revealed.current = revealId; }
     }
-  }, [currentNodeId, restoring, rows, windowRows, virtual]);
+  }, [currentNodeId, restoreAllowsBrowsing, searching, revealId, rows, windowRows, virtual]);
   useLayoutEffect(() => {
     const pending = pendingFocus.current;
     if (!pending) return;
