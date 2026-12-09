@@ -9,7 +9,7 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../index';
-import { investigationsEndpoint, type Investigation, type SourceRow, type SourceState } from '../endpoints';
+import { investigationDetailEndpoint, investigationsEndpoint, type Investigation, type SourceRow, type SourceState } from '../endpoints';
 import LogExplorer, { InvestigationScreen } from './LogExplorer';
 import { RoundSourceView } from '../view';
 import { recentSourcesReducer, RecordDrawer, SampleDialog } from './ExplorerPanels';
@@ -531,6 +531,57 @@ describe('recent Sources in the create dialog (#2543b)', () => {
       expect(write).not.toHaveBeenCalled();
       if (manual === 'sourceOwner') fireEvent.change(files, { target: { value: typedFiles } });
       else fireEvent.change(owner, { target: { value: 'typed-owner' } });
+      fireEvent.click(submit);
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+      expect(write.mock.calls[0]![0].input).toEqual({
+        title: 'Typed title', origin: 'standalone', sampleSet: { sourceOwner: 'typed-owner', files: [manualFile] },
+      });
+    });
+  });
+
+  it.each(['missing', 'archived', 'round', 'without sample set'] as const)('withdraws copied values when a recent Source becomes %s', async change => {
+    const sourceId = 'changed-source';
+    const rows = [summary(sourceId, 'Changed Source', 'standalone', 'open', '2026-11-18T00:00:00Z')];
+    const privateFile = { fileRef: 'private.log', order: 1, sha256: 'a'.repeat(64) };
+    const detail: Investigation = { ...investigation, id: sourceId, sampleSet: { sourceOwner: 'private-owner', files: [privateFile] } };
+    const changedDetails: Record<typeof change, Investigation | null> = {
+      missing: null,
+      archived: { ...detail, status: 'archived' },
+      round: { ...detail, origin: 'round' },
+      'without sample set': { ...detail, sampleSet: null },
+    };
+    const manualFile = { fileRef: 'typed.log', order: 1, sha256: 'c'.repeat(64) };
+    const manualLine = manualFile.fileRef + '\t' + manualFile.sha256;
+    let changed = false;
+    function RefreshSource() {
+      const source = useMenuQuery(investigationDetailEndpoint, { investigationId: sourceId });
+      return <button onClick={source.refetch}>Refresh detail</button>;
+    }
+    await read.withImplementation(async request => {
+      if (request.endpoint === 'logExplorer.investigations') return ok({ rows, total: rows.length });
+      return ok(changed ? changedDetails[change] : detail);
+    }, async () => {
+      mount(<><SampleDialog open onOpenChange={() => undefined} /><RefreshSource /></>);
+      const picker = within(await screen.findByRole('dialog', { name: '조사 만들기' }));
+      const choice = await picker.findByRole('button', { name: 'Changed Source' });
+      fireEvent.click(choice);
+      const owner = picker.getByLabelText('Source 소유자') as HTMLInputElement;
+      const files = picker.getByLabelText(/파일 참조/) as HTMLTextAreaElement;
+      await waitFor(() => expect(owner.value).toBe('private-owner'));
+      expect(files.value).toBe(privateFile.fileRef + '\t' + privateFile.sha256);
+      fireEvent.change(picker.getByLabelText('조사 이름'), { target: { value: 'Typed title' } });
+      fireEvent.change(files, { target: { value: files.value + '\n' + manualLine } });
+      changed = true;
+      fireEvent.click(change === 'missing' ? choice : screen.getByText('Refresh detail'));
+      await picker.findByText('선택한 Source를 불러오지 못했습니다. 직접 입력해 주세요.');
+      expect(owner.value).toBe('');
+      expect(files.value).toBe(manualLine);
+      expect(picker.queryByRole('button', { name: 'Changed Source' })).toBeNull();
+
+      const submit = picker.getByRole('button', { name: '조사 만들기' });
+      fireEvent.click(submit);
+      expect(write).not.toHaveBeenCalled();
+      fireEvent.change(owner, { target: { value: 'typed-owner' } });
       fireEvent.click(submit);
       await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
       expect(write.mock.calls[0]![0].input).toEqual({

@@ -55,14 +55,31 @@ type PrependSnapshot = {
   olderVisible: boolean;
 };
 
+type ActivitySnapshot = {
+  prepend: PrependSnapshot | null;
+  focusedControl: Element | null;
+};
+
 // The pre-commit snapshot reads the live position just before rows move, even if the reader
 // scrolled while the request was pending. A layout effect alone only sees the new DOM.
-class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSnapshot | null> {
+class ActivityEntries extends Component<ActivityEntriesProps, object, ActivitySnapshot | null> {
   private readonly list = createRef<HTMLOListElement>();
   private readonly older = createRef<HTMLButtonElement>();
+  private readonly olderNotice = createRef<HTMLDivElement>();
 
-  getSnapshotBeforeUpdate(previous: ActivityEntriesProps): PrependSnapshot | null {
-    if (previous.category !== this.props.category || previous.entries.length === 0) return null;
+  getSnapshotBeforeUpdate(previous: ActivityEntriesProps): ActivitySnapshot | null {
+    if (previous.category !== this.props.category) return null;
+    const notice = this.olderNotice.current;
+    const older = this.older.current;
+    const focused = (notice ?? older)?.ownerDocument.activeElement ?? null;
+    const focusedControl = (previous.olderFailure || this.props.olderFailure) && previous.olderFailure !== this.props.olderFailure
+      && (focused === older || notice?.contains(focused)) ? focused : null;
+    const prepend = this.getPrependSnapshot(previous);
+    return prepend || focusedControl ? { prepend, focusedControl } : null;
+  }
+
+  private getPrependSnapshot(previous: ActivityEntriesProps): PrependSnapshot | null {
+    if (previous.entries.length === 0) return null;
     const previousFirst = itemAt(previous.entries, 0);
     if (this.props.entries.findIndex(entry => entry.id === previousFirst.id) <= 0) return null;
 
@@ -92,22 +109,30 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, PrependSna
     };
   }
 
-  componentDidUpdate(_previous: ActivityEntriesProps, _state: object, snapshot: PrependSnapshot | null) {
+  componentDidUpdate(_previous: ActivityEntriesProps, _state: object, snapshot: ActivitySnapshot | null) {
     if (!snapshot) return;
-    // If native scroll anchoring has already preserved the position, the delta is zero.
-    const delta = snapshot.anchor.getBoundingClientRect().top - snapshot.top;
-    if (snapshot.scroller && delta !== 0) snapshot.scroller.scrollTop += delta;
-    if (!snapshot.olderFocused) return;
-    const target = this.props.hasOlder ? this.older.current : this.list.current?.firstElementChild;
+    const { prepend, focusedControl } = snapshot;
+    if (prepend) {
+      // If native scroll anchoring has already preserved the position, the delta is zero.
+      const delta = prepend.anchor.getBoundingClientRect().top - prepend.top;
+      if (prepend.scroller && delta !== 0) prepend.scroller.scrollTop += delta;
+    }
+    const handoff = focusedControl !== null && !focusedControl.matches(':focus');
+    if (!handoff && !prepend?.olderFocused) return;
+    const notice = this.olderNotice.current;
+    const target = notice?.querySelector<HTMLElement>('[data-outcome-retry]') ?? notice
+      ?? this.older.current ?? this.list.current?.firstElementChild;
     if (!(target instanceof HTMLElement)) return;
-    if (!this.props.hasOlder) target.focus({ preventScroll: true });
-    if (snapshot.olderVisible && target.matches(':focus')) revealFocused(target);
+    if (handoff || !this.props.hasOlder) target.focus({ preventScroll: true });
+    if (prepend?.olderVisible && target.matches(':focus')) revealFocused(target);
   }
 
   render() {
     const { entries, hasOlder, loadingOlder, olderError, olderFailure, onLoadOlder, emptyText, lang, olderLabel } = this.props;
     return <>
-      {olderFailure && <OutcomeView compact response={olderFailure} onRetry={onLoadOlder}>{() => null}</OutcomeView>}
+      {olderFailure && <div ref={this.olderNotice} role="group" aria-label={olderLabel} tabIndex={-1}>
+        <OutcomeView compact response={olderFailure} onRetry={onLoadOlder}>{() => null}</OutcomeView>
+      </div>}
       {!olderFailure && hasOlder && <div className="flex flex-wrap items-center justify-center gap-2">
         <Button ref={this.older} type="button" size="sm" variant="outline" aria-busy={loadingOlder || undefined}
           aria-disabled={loadingOlder || undefined} className="aria-disabled:opacity-50"

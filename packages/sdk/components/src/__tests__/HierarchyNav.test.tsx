@@ -99,6 +99,38 @@ describe('HierarchyNav (#1448)', () => {
     expect(resolveAncestors.mock.calls.filter(([id]) => id === 'selected')).toHaveLength(1);
   });
 
+  it.each(['drill', 'tree'] as const)('opens a search result branch in %s mode after a refused ancestor read', async mode => {
+    const response: ApiResponse<never> = { outcome: 'forbidden', data: null, trust: null, assessments: [], correlationId: 'ancestor-read' };
+    const root = node('Search ancestor', true);
+    const parent = node('Search result', true);
+    const child = node('Result child');
+    const listChildren = vi.fn<HierarchySource['listChildren']>(async ({ parentId, cursor }) => {
+      if (parentId === parent.id) return { nodes: [child] };
+      if (parentId === root.id) return { nodes: [parent] };
+      return cursor ? { nodes: [root] } : { nodes: [node('Other branch')], nextCursor: 'next' };
+    });
+    mount({
+      resolveAncestors: async id => {
+        if (id === 'selected') throw new HierarchyFailure('forbidden', undefined, response);
+        return [root];
+      },
+      listChildren,
+      searchNodes: async () => ({ nodes: [parent] }),
+    }, { currentNodeId: 'selected', mode });
+
+    const refusal = '이 Scope에 접근 권한이 없습니다';
+    await screen.findByText(refusal);
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'Search' } });
+    await screen.findByText(root.label);
+    fireEvent.click(screen.getByRole('button', { name: 'Search result 펼치기' }));
+
+    expect(search).toHaveValue('');
+    expect(screen.queryByText(refusal)).toBeNull();
+    await waitFor(() => expect(listChildren).toHaveBeenCalledWith(expect.objectContaining({ parentId: parent.id })));
+    expect(await screen.findByRole(mode === 'tree' ? 'treeitem' : 'link', { name: child.label })).toBeTruthy();
+  });
+
   it('keeps a deep-link failure without an envelope on the legacy restore branch during search', async () => {
     const searchNodes = vi.fn(async () => ({ nodes: [node('Search result')] }));
     mount({ resolveAncestors: async () => { throw new HierarchyFailure('forbidden'); }, listChildren: async () => ({ nodes: [] }), searchNodes },

@@ -149,6 +149,39 @@ describe('ActivityStream', () => {
     }
   });
 
+  it.each([true, false])('hands focus from older-page failure through Retry to the next control or row (hasOlder=%s)', hasOlder => {
+    const failure: ApiResponse<never> = { outcome: 'timeout', data: null, trust: null, assessments: [], correlationId: 'older-read', recovery: { retryable: true } };
+    const onLoadOlder = vi.fn();
+    const props = { ...options, entries: [recent], hasOlder: true, onLoadOlder };
+    const { rerender } = render(<ActivityStream {...props} loadingOlder />, { wrapper: I18nProvider });
+    screen.getByRole('button', { name: '이전 활동' }).focus();
+    rerender(<ActivityStream {...props} olderFailure={failure} />);
+
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    expect.soft(retry).toHaveFocus();
+    retry.focus();
+    fireEvent.click(retry);
+    expect(onLoadOlder).toHaveBeenCalledOnce();
+    rerender(<ActivityStream {...props} loadingOlder />);
+    const loading = screen.getByRole('button', { name: '이전 활동' });
+    expect.soft(loading).toHaveFocus();
+    expect(loading).toHaveAttribute('aria-busy', 'true');
+
+    rerender(<ActivityStream {...props} entries={[earlier, recent]} hasOlder={hasOlder} />);
+    const target = hasOlder ? screen.getByRole('button', { name: '이전 활동' }) : screen.getByText('Earlier title').closest('li');
+    expect(target).toHaveFocus();
+  });
+
+  it('focuses the older-page notice when the focused control is replaced without a recovery action', () => {
+    const failure: ApiResponse<never> = { outcome: 'too_large', data: null, trust: null, assessments: [], correlationId: 'older-read' };
+    const props = { ...options, entries: [recent], hasOlder: true };
+    const { rerender } = render(<ActivityStream {...props} loadingOlder />, { wrapper: I18nProvider });
+    screen.getByRole('button', { name: '이전 활동' }).focus();
+    rerender(<ActivityStream {...props} olderFailure={failure} />);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toHaveTextContent('조회 범위가 너무 큽니다');
+  });
+
   it.each([{ hasOlder: true }, { hasOlder: false }])('preserves the scroll anchor and hands off focus with hasOlder=$hasOlder', ({ hasOlder }) => {
     const onLoadOlder = vi.fn();
     const props = { ...options, onLoadOlder };

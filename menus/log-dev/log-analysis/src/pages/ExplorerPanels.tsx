@@ -374,11 +374,14 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   const selectedSource = useMenuQuery(investigationDetailEndpoint, { investigationId: selectedSourceId ?? '' }, { enabled: open && !!selectedSourceId });
   const [manualOpen, setManualOpen] = useState(false);
   const selectedAnswer = selectedSourceId && selectedSource.status === 'done' ? selectedSource.response : null;
-  const [sourceError, setSourceError] = useState<MessageRef | null>(null);
+  const source = selectedAnswer?.outcome === 'ok' ? selectedAnswer.data : null;
+  const selectedSampleSet = source && source.id === selectedSourceId && source.origin === 'standalone' && source.status === 'open'
+    ? source.sampleSet : null;
+  const invalidSource = selectedAnswer?.outcome === 'ok' && !selectedSampleSet;
   const prefilledSourceId = useRef<string | null>(null);
   const [copied, setCopied] = useState<SampleSet | null>(null);
   const [revokedSourceIds, setRevokedSourceIds] = useState<ReadonlySet<string>>(() => new Set());
-  const refusedSource = selectedAnswer?.outcome === 'forbidden' || selectedAnswer?.outcome === 'too_large';
+  const unavailableSource = invalidSource || selectedAnswer?.outcome === 'forbidden' || selectedAnswer?.outcome === 'too_large';
   const [title, setTitle] = useState('');
   const [sourceOwner, setOwner] = useState('');
   const [text, setText] = useState('');
@@ -404,7 +407,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     setAgain(null);
     setError(null);
   }
-  if (selectedSourceId && refusedSource && !revokedSourceIds.has(selectedSourceId)) {
+  if (selectedSourceId && unavailableSource && !revokedSourceIds.has(selectedSourceId)) {
     setRevokedSourceIds(new Set([...revokedSourceIds, selectedSourceId]));
     discardCopied();
   }
@@ -420,7 +423,6 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
       prefilledSourceId.current = null;
       setCopied(null);
       setRevokedSourceIds(new Set());
-      setSourceError(null);
       setManualOpen(false);
       setTitle('');
       setOwner('');
@@ -446,22 +448,15 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   }, [open, recentStatus, recentSources.length]);
 
   useEffect(() => {
-    if (!open || !selectedSourceId || revokedSourceIds.has(selectedSourceId) || selectedSource.status !== 'done' || prefilledSourceId.current === selectedSourceId) return;
-    if (selectedSource.response?.outcome !== 'ok') return;
-    const source = selectedSource.response.data;
-    if (!source || source.id !== selectedSourceId || source.origin !== 'standalone' || source.status !== 'open' || !source.sampleSet) {
-      setSourceError(msg('recentSourceError'));
-      return;
-    }
+    if (!open || !selectedSourceId || !selectedSampleSet || revokedSourceIds.has(selectedSourceId) || prefilledSourceId.current === selectedSourceId) return;
     prefilledSourceId.current = selectedSourceId;
-    setCopied(source.sampleSet);
-    setOwner(source.sampleSet.sourceOwner);
-    setText(source.sampleSet.files.slice().sort((a, b) => a.order - b.order).map(file => file.fileRef + '\t' + file.sha256).join('\n'));
-    setSourceError(null);
+    setCopied(selectedSampleSet);
+    setOwner(selectedSampleSet.sourceOwner);
+    setText(selectedSampleSet.files.slice().sort((a, b) => a.order - b.order).map(file => file.fileRef + '\t' + file.sha256).join('\n'));
     setError(null);
     setFieldErrors({});
     setAgain(null);
-  }, [open, selectedSourceId, selectedSource.status, selectedSource.response, revokedSourceIds]);
+  }, [open, selectedSourceId, selectedSampleSet, revokedSourceIds]);
 
   function chooseRecentSource(id: string) {
     if (id === selectedSourceId && selectedAnswer?.outcome === 'ok') selectedSource.refetch();
@@ -469,7 +464,6 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     prefilledSourceId.current = null;
     setSelectedSourceId(id);
     setManualOpen(true);
-    setSourceError(null);
   }
 
   const edit = (set: (value: string) => void) => (value: string) => { set(value); setAgain(null); setError(null); setFieldErrors({}); };
@@ -529,7 +523,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
       </li>)}</ul>}
       {selectedSourceId && (selectedSource.status === 'loading' || selectedSource.status === 'refreshing') && <p role="status" className="text-xs text-text-secondary">{t('recentSourceLoading')}</p>}
       {selectedAnswer && selectedAnswer.outcome !== 'ok' && <OutcomeView compact response={selectedAnswer} onRetry={selectedSource.refetch}>{() => null}</OutcomeView>}
-      {sourceError && selectedAnswer?.outcome === 'ok' && <p role="alert" className="text-xs text-text-danger-label">{t(sourceError.key, sourceError.params)}</p>}
+      {invalidSource && <p role="alert" className="text-xs text-text-danger-label">{t('recentSourceError')}</p>}
     </section>
     <Label htmlFor="explorer-title">{t('investigationTitleLabel')}</Label><Input id="explorer-title" aria-invalid={!!fieldErrors.title || undefined} aria-describedby={fieldErrors.title ? 'explorer-title-error' : undefined} value={title} onChange={e => edit(setTitle)(e.target.value)} maxLength={SAMPLE_OWNER_MAX_LENGTH} />
     {fieldErrors.title && <p id="explorer-title-error" className="text-xs text-text-danger-label">{t(fieldErrors.title.key, fieldErrors.title.params)}</p>}

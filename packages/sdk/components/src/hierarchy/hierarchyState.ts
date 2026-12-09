@@ -9,6 +9,7 @@ export type HierarchySnapshot = {
   pages: Readonly<Record<string, Load<HierarchyPage>>>;
   ancestors: Readonly<Record<string, Load<HierarchyNode[]>>>;
   routeId: string | null | undefined;
+  localBranchRouteId?: string | undefined;
   locatedId?: string;
   path: HierarchyNode[];
   expanded: ReadonlySet<string>;
@@ -35,7 +36,7 @@ export class HierarchyNavState {
     this.source = source;
     for (const controller of this.requests.values()) controller.abort();
     this.requests.clear(); this.cursors.clear();
-    this.update({ source, pages: {}, ancestors: dict({}), routeId: undefined, locatedId: undefined, path: [], expanded: new Set(), query: '', readyQuery: '' });
+    this.update({ source, pages: {}, ancestors: dict({}), routeId: undefined, localBranchRouteId: undefined, locatedId: undefined, path: [], expanded: new Set(), query: '', readyQuery: '' });
   }
   constructor(readonly identity: string) {}
   read = () => this.snapshot;
