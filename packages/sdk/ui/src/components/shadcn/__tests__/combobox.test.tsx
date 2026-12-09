@@ -20,6 +20,30 @@ describe('Combobox accessible labels', () => {
   });
 });
 
+it('closes and clears the search when disabled while open, blocking further selection', () => {
+  const onChange = vi.fn();
+  const picker = (disabled: boolean) => <Combobox disabled={disabled} options={[{ value: 'release', label: 'Release' }]}
+    value={null} onChange={onChange} />;
+  const { rerender } = render(picker(false));
+  const trigger = screen.getByRole('combobox');
+  fireEvent.click(trigger);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Rel' } });
+  const option = screen.getByRole('option', { name: 'Release' });
+
+  rerender(picker(true));
+  fireEvent.click(option);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('listbox')).toBeNull();
+
+  rerender(picker(false));
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(trigger);
+  expect(screen.getByRole('textbox')).toHaveValue('');
+  fireEvent.click(screen.getByRole('option', { name: 'Release' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('release');
+});
+
 describe('Combobox filterOptions (#821 fix1)', () => {
   const OPTIONS = [
     { value: 'voc-12', label: 'VOC-12 · 로그인 오류' },

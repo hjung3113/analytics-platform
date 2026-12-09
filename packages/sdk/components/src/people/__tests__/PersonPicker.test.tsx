@@ -67,7 +67,7 @@ it('searches and selects with arrows and Enter, and Escape dismisses the choices
   await screen.findByRole('option', { name: '김민준 (설비기술팀)' });
   await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
   expect(onChange).toHaveBeenCalledExactlyOnceWith(namesake);
-  expect(field()).toHaveAccessibleDescription('김민준 설비기술팀');
+  expect(field()).toHaveAccessibleDescription('김민준 (설비기술팀)');
   const next = await searchField(user);
   await user.type(next, '김');
   await screen.findByRole('option', { name: '김민준 (포토공정1팀)' });
@@ -110,7 +110,7 @@ it('uses a generic name when the directory returned the id as the display name',
   mount({ initialOptions: [member], value: member });
   fireEvent.click(field());
   expect(screen.getByRole('option', { name: '이름 확인 불가 (포토공정1팀)' })).toBeVisible();
-  expect(field()).toHaveAccessibleDescription('이름 확인 불가 포토공정1팀');
+  expect(field()).toHaveAccessibleDescription('이름 확인 불가 (포토공정1팀)');
   expect(screen.getByRole('button', { name: '이름 확인 불가 선택 해제' })).toBeVisible();
   expect(document.body.textContent).not.toContain(kim.userId);
 });
@@ -128,7 +128,7 @@ it.each([
   fireEvent.click(field());
   const option = department ? `${name} (${department})` : name;
   expect(screen.getByRole('option', { name: option }).textContent).toBe(option);
-  expect(field()).toHaveAccessibleDescription([name, department].filter(Boolean).join(' '));
+  expect(field()).toHaveAccessibleDescription(option);
   expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
   expect(document.body.textContent?.toLowerCase()).not.toContain(uuid);
 });
@@ -141,6 +141,16 @@ it('treats an opaque id with trailing space as the person\'s id in the option, s
   expect(field()).toHaveAccessibleDescription('이름 확인 불가');
   expect(screen.getByRole('button', { name: '이름 확인 불가 선택 해제' })).toBeVisible();
   expect(document.body.textContent).not.toContain('opa-42');
+});
+
+it('preserves a supplied name containing its UUID verbatim after trimming', () => {
+  const name = `설비기술팀 (${uuid})`;
+  const member = { userId: uuid, displayName: ` ${name} `, affiliation: '' };
+  mount({ initialOptions: [member], value: member });
+  fireEvent.click(field());
+  expect(screen.getByRole('option', { name }).textContent).toBe(name);
+  expect(field()).toHaveAccessibleDescription(name);
+  expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
 });
 
 it('shows a search failure, retries and distinguishes an empty reply', async () => {

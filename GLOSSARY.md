@@ -1273,6 +1273,10 @@ _Avoid_: Draft VOC, automatic duplicate decision, join mutation
 A **VOC** selected as a target of a cluster-scoped bulk action; bulk actions apply individually to each candidate rather than to the cluster as a single record.
 _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate" (the code also uses it for a candidate peer in the cluster membership picker, a similar-VOC recommendation candidate, and a Public Update review candidate created when a linked **Task** is released; name which one)
 
+**쓰기 시도 (write attempt)**
+
+누른 쓰기의 종류와 대상 ID별로 Provider가 보관하는 진행 또는 실패 기록. 알 수 없는 답을 같은 입력으로 재시도할 때 같은 멱등 키를 쓴다. 확정 성공은 기록을 끝내고 읽기 갱신 번호를 올린다. [입력·수정 계약](docs/contract/components.md#되돌리기와-확인).
+
 ## Relationships
 
 - 개발 건 하나는 여러 Round를 갖고, Round는 샘플 목록 하나와 여러 검증 실행 요청을 가지며, 검증 실행 요청은 시도마다 규칙 결과를 남긴다. Gate 결정은 최근 시도의 verdict를 근거로 개발 단계를 옮긴다.

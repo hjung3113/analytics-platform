@@ -22,8 +22,8 @@ let recs: Rec[] = [];
 let mappings: { modelId: string; processId: string }[] = [];
 let sequence = 0;
 
-const seed = (kind: Kind, code: string, name: string, active = true, parentId: string | null = null): Rec => {
-  const rec: Rec = { id: uuidOf(kind, ++sequence), kind, code, key: toCodeKey(code), name, active, rowVersion: 1, parentId, createdAt: SEED_AT, updatedAt: SEED_AT };
+const seed = (kind: Kind, code: string, name: string, active = true, parentId: string | null = null, id = uuidOf(kind, ++sequence)): Rec => {
+  const rec: Rec = { id, kind, code, key: toCodeKey(code), name, active, rowVersion: 1, parentId, createdAt: SEED_AT, updatedAt: SEED_AT };
   recs.push(rec);
   return rec;
 };
@@ -45,11 +45,39 @@ export function resetCatalog(): void {
   const [a100, a200, b10] = [models[0]![0], models[1]![0], models[2]![0]];
   seed('software', 'v1.0', '', true, a100.id); seed('software', 'v2.0', 'Major', true, a100.id);
   seed('software', 'v1.0', '', true, a200.id); seed('software', 'v3.1', 'Beta channel', false, b10.id);
+
+  if (lifecycleCatalogRegistered) seedLifecycleCatalog();
+}
+
+let lifecycleCatalogRegistered = false;
+function seedLifecycleCatalog(): void {
+  // Stable IDs let linked Rounds and queues resolve the same catalog rows.
+  const alpha = recs.find(row => row.kind === 'vendor' && row.code === 'ALPHA')!;
+  const beta = recs.find(row => row.kind === 'vendor' && row.code === 'BETA')!;
+  const etch300 = seed('model', 'ETCH-300', '식각 모델', true, alpha.id, '14470000-0000-4000-8000-000000000001');
+  const modelB = seed('model', 'MODEL-B', '모델 B', true, beta.id, '14470000-0000-4000-8000-000000003427');
+  seed('software', '3.2.1', '', true, etch300.id, '14470000-0000-4000-8000-000000000031');
+  seed('software', '3.1.0', '', true, modelB.id, '14470000-0000-4000-8000-000000003401');
+}
+
+export function registerLifecycleMockCatalog(): void {
+  if (lifecycleCatalogRegistered) return;
+  seedLifecycleCatalog();
+  lifecycleCatalogRegistered = true;
 }
 resetCatalog();
 
 export const all = (kind: Kind): Rec[] => recs.filter(r => r.kind === kind);
 export const byId = (id: unknown): Rec | undefined => (typeof id === 'string' ? recs.find(r => r.id === id.toLowerCase()) : undefined);
+
+export function mockSoftwareVersions(modelId: string) {
+  return all('software').filter(row => row.parentId === modelId).map(row => ({ id: row.id, versionLabel: row.code }));
+}
+
+export function mockSoftwareLabel(modelId: string, softwareId: string): string | null {
+  const software = byId(softwareId);
+  return software?.kind === 'software' && software.parentId === modelId ? software.code : null;
+}
 export const processIdsOf = (modelId: string): string[] => mappings.filter(m => m.modelId === modelId).map(m => m.processId);
 export const processesOf = (modelId: string): { id: string; name: string }[] =>
   processIdsOf(modelId).map(id => byId(id)!).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).map(({ id, name }) => ({ id, name }));

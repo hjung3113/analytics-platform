@@ -97,6 +97,18 @@ describe('useActionOutcome', () => {
     expect(listed()).toEqual([]);
   });
 
+  it('uses custom Undo success text for 4 s and falls back for blank text', async () => {
+    mount();
+    act(() => { outcome.report(ok(1), { success: '공지를 삭제했습니다.', undo: { done: '공지를 되돌렸습니다.', run: async () => ok(null) }, onError: vi.fn() }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '되돌리기' })); });
+    expect(listed()).toEqual(['공지를 되돌렸습니다.']);
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(listed()).toEqual([]);
+    act(() => { outcome.report(ok(1), { success: '숨겼습니다.', undo: { done: '  ', run: async () => ok(null) }, onError: vi.fn() }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '되돌리기' })); });
+    expect(listed()).toEqual(['되돌렸습니다']);
+  });
+
   it('undo failure: one danger toast with the failure message and that the change stays', async () => {
     mount();
     act(() => { outcome.report(ok(1), { success: '숨겼습니다.', undo: { run: async () => ({ ok: false, reason: 'conflict', detail: '다른 사람이 먼저 바꿨습니다.' }) }, onError: vi.fn() }); });
