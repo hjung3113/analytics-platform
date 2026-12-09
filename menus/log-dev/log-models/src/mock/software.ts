@@ -12,10 +12,14 @@ export function catalogSoftwareVersions(modelId: string) {
   return readCatalog(modelId);
 }
 
+export function findCatalogSoftware(modelId: string, softwareId: string) {
+  const lookupId = softwareId.toLowerCase();
+  return catalogSoftwareVersions(modelId).find(version => version.id.toLowerCase() === lookupId);
+}
+
 export function catalogSoftwareLabel(modelId: string, softwareId: string | null): string | null {
   if (softwareId === null) return null;
-  const canonicalId = softwareId.toLowerCase();
-  return catalogSoftwareVersions(modelId).find(version => version.id === softwareId || version.id === canonicalId)?.versionLabel ?? null;
+  return findCatalogSoftware(modelId, softwareId)?.versionLabel ?? null;
 }
 
 export function roundSoftwareLabel(roundId: string): string | null {

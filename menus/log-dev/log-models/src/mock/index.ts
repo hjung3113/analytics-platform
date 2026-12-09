@@ -5,7 +5,7 @@ import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReader
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
-import { catalogSoftwareLabel, roundSoftwareLabel } from './software';
+import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from './software';
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
@@ -32,10 +32,11 @@ export { setProjectMockSoftwareCatalog } from './software';
 
 function validatedProjectSoftwareId(modelId: string, softwareId: unknown): string | null {
   if (softwareId === undefined || softwareId === null) return null;
-  if (typeof softwareId !== 'string' || catalogSoftwareLabel(modelId, softwareId) === null) {
+  const software = typeof softwareId === 'string' ? findCatalogSoftware(modelId, softwareId) : undefined;
+  if (!software) {
     throw new MockActionInvalid([field('softwareId', 'not_found')]);
   }
-  return softwareId;
+  return software.id;
 }
 function availability(r: RoundDetail, actor: string) {
   const p = findProject(r.projectId);
@@ -216,7 +217,9 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     }
     const p = findProject(input.id); if (!p) throw new MockActionInvalid([field('id', 'not_found')]);
     if (name === 'projectUpdate') {
-      if ('softwareId' in input && input.softwareId !== p.softwareId) {
+      const inputSoftwareId = typeof input.softwareId === 'string' ? input.softwareId.toLowerCase() : input.softwareId;
+      const currentSoftwareId = p.softwareId?.toLowerCase() ?? null;
+      if ('softwareId' in input && inputSoftwareId !== currentSoftwareId) {
         p.softwareId = validatedProjectSoftwareId(p.modelId, input.softwareId);
       }
       if (input.ownerActorId) p.owner = personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId));

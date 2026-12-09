@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { emptyGlobal, projectContext, type ActionResponse } from '@ap/contracts';
+import type { HierarchyPage } from '@ap/contracts';
 import { resetCatalog } from '@ap/menu-log-knowledge/mock';
 import { ATTEMPT_ID, PROJECT_ID, REQUEST_ID, ROUND_ID, resetLifecycle } from '@ap/menu-log-models/mock';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
@@ -7,6 +8,113 @@ import { expect, it } from 'vitest';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 import { MOCK_ACTIONS, MOCK_ENDPOINTS } from '../mock-assembly';
+
+function softwareAssembly() {
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, actions: MOCK_ACTIONS, registry, permissions: registry.permissions, latency: 0 });
+  const read = (endpoint: string, params: Record<string, unknown>) => {
+    const { spec } = MOCK_ENDPOINTS.find(entry => entry.spec.id === endpoint)!;
+    return adapter.menuQuery({ endpoint, context: projectContext(spec, emptyGlobal), params });
+  };
+  return { adapter, read };
+}
+
+it.each(['create', 'update'] as const)('uses the catalog UUID spelling after project %s with an upper-case SW UUID', async operation => {
+  const role = getRole();
+  setRole('admin');
+  resetLifecycle();
+  try {
+    const { adapter, read } = softwareAssembly();
+    const models = await read('logLifecycle.models', { q: 'A-100' });
+    const [model] = (models.data as { rows: { id: string; vendorId: string }[] }).rows;
+    const versions = await read('logKnowledge.softwareVersions', {
+      q: 'Major', filters: [{ id: 'modelId', op: 'in', value: [model!.id] }],
+    });
+    const [software] = (versions.data as { rows: { id: string }[] }).rows;
+    const upperId = software!.id.toUpperCase();
+    expect(upperId).not.toBe(software!.id);
+    const created = await adapter.menuAction({ action: 'logLifecycle.projectCreate', context: {},
+      input: { modelId: model!.id, softwareId: operation === 'create' ? upperId : null, ownerActorId: 'admin', kind: 'new' },
+      idempotencyKey: crypto.randomUUID(),
+    }) as ActionResponse<{ projectId: string; version: string }>;
+    expect(created.outcome).toBe('ok');
+    const projectId = created.data?.projectId;
+    if (operation === 'update') {
+      expect(await adapter.menuAction({ action: 'logLifecycle.projectUpdate', context: {},
+        input: { id: projectId, softwareId: upperId }, expectedVersion: created.data?.version, idempotencyKey: crypto.randomUUID(),
+      })).toMatchObject({ outcome: 'ok' });
+    }
+    expect(await read('logLifecycle.projectDetail', { projectId })).toMatchObject({
+      outcome: 'ok', data: { softwareId: software!.id },
+    });
+    const parentId = `v/${model!.vendorId}/p/none/m/${model!.id}`;
+    expect(await read('logLifecycle.hierarchy', { op: 'children', parentId })).toMatchObject({
+      outcome: 'ok', data: { nodes: expect.arrayContaining([expect.objectContaining({ id: `${parentId}/s/${software!.id}` })]) },
+    });
+  } finally {
+    resetLifecycle();
+    setRole(role);
+  }
+});
+
+it('lists exactly the catalog SW nodes at each model placement', async () => {
+  const role = getRole();
+  setRole('engineer');
+  try {
+    const { read } = softwareAssembly();
+    const pageSize = 200;
+    const models = await read('logLifecycle.models', { pageSize });
+    expect(models.outcome).toBe('ok');
+    const { rows, total } = models.data as { rows: { id: string; code: string; vendorId: string; processes: { id: string }[] }[]; total: number };
+    expect(rows.some(model => model.code === 'A-100')).toBe(true);
+    expect(rows).toHaveLength(total);
+    for (const model of rows) {
+      const versions = await read('logKnowledge.softwareVersions', {
+        pageSize, filters: [{ id: 'modelId', op: 'in', value: [model.id] }],
+      });
+      expect(versions.outcome).toBe('ok');
+      const catalog = versions.data as { rows: { id: string }[]; total: number };
+      expect(catalog.rows).toHaveLength(catalog.total);
+      const processIds = model.processes.length ? model.processes.map(process => process.id) : ['none'];
+      for (const processId of processIds) {
+        const parentId = `v/${model.vendorId}/p/${processId}/m/${model.id}`;
+        const children = await read('logLifecycle.hierarchy', { op: 'children', parentId, limit: pageSize });
+        expect(children.outcome).toBe('ok');
+        const { nodes, nextCursor } = children.data as HierarchyPage;
+        expect(nextCursor).toBeUndefined();
+        expect(nodes.filter(node => node.kind === 'software').map(node => node.id).sort()).toEqual(
+          catalog.rows.map(software => `${parentId}/s/${software.id}`).sort(),
+        );
+      }
+    }
+  } finally {
+    setRole(role);
+  }
+});
+
+it('targets the model list for SW nodes of A-100 without a development project', async () => {
+  const role = getRole();
+  setRole('engineer');
+  resetLifecycle();
+  try {
+    const { read } = softwareAssembly();
+    const models = await read('logLifecycle.models', { q: 'A-100' });
+    expect(models).toMatchObject({ outcome: 'ok', data: { rows: [{ code: 'A-100', project: null }] } });
+    const [model] = (models.data as { rows: { id: string; vendorId: string }[] }).rows;
+    const parentId = `v/${model!.vendorId}/p/none/m/${model!.id}`;
+    const children = await read('logLifecycle.hierarchy', { op: 'children', parentId });
+    expect(children.outcome).toBe('ok');
+    const { nodes } = children.data as HierarchyPage;
+    const software = nodes.filter(node => node.kind === 'software');
+    expect(software.length).toBeGreaterThan(0);
+    for (const node of software) {
+      expect(node.target).toEqual({
+        menuId: 'log-models', page: { vendorId: model!.vendorId, processId: 'none', modelId: model!.id },
+      });
+    }
+  } finally {
+    setRole(role);
+  }
+});
 
 it('provides named catalog SW versions for a model where a development project can be created', async () => {
   const role = getRole();
