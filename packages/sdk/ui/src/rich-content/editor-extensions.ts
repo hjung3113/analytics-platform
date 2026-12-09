@@ -24,10 +24,12 @@ import { SpreadsheetClipboard, type LargePaste } from './clipboard';
 function htmlCellSpan(element: HTMLElement, attribute: 'colspan' | 'rowspan'): number {
   const digits = /^\s*\+?(\d+)/.exec(element.getAttribute(attribute) ?? '')?.[1];
   const span = digits === undefined ? 1 : Math.min(Number(digits), Number.MAX_SAFE_INTEGER);
-  if (span > 0 || attribute === 'colspan') return span || 1;
+  if (attribute === 'colspan') return span || 1;
   const row = element.closest('tr');
   const group = row?.parentElement;
-  return row && group instanceof HTMLTableSectionElement ? group.rows.length - row.sectionRowIndex : 1;
+  // A row span never reaches past its row group, and ProseMirror's table repair loops by the stored value: store the clamped one.
+  const remaining = row && group instanceof HTMLTableSectionElement ? group.rows.length - row.sectionRowIndex : 1;
+  return span > 0 ? Math.min(span, remaining) : remaining;
 }
 
 const tableSpanAttributes = {

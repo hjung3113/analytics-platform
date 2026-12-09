@@ -201,3 +201,11 @@ it('falls through if constructing a table throws', () => {
     build.mockRestore();
   }
 });
+
+it('parses a positive rowspan no larger than the rows left in its row group: the table repair loops by the stored value, and it runs before any limit check', async () => {
+  const { editor } = await mountEditor('comment');
+  const host = document.createElement('div');
+  host.innerHTML = '<table><tbody><tr><td rowspan="1000000000">a</td><td>b</td></tr><tr><td>c</td></tr></tbody></table>';
+  const slice = DOMParser.fromSchema(editor.schema).parseSlice(host);
+  expect(slice.content.firstChild?.firstChild?.firstChild?.attrs.rowspan).toBe(2);
+});
