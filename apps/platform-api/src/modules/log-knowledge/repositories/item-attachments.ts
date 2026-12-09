@@ -4,7 +4,7 @@
 
 import { itemAttachmentEvents } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
-import { LinkAttachmentsRejected, linkAttachments, listAttachmentsByParent } from '../../attachments/index.js';
+import { LinkAttachmentsRejected, deleteParentFile, linkAttachments, listAttachmentsByParent } from '../../attachments/index.js';
 import { type FieldError, MenuActionInvalidError } from '../../menu-dispatch/types.js';
 import type { EvidencePointer } from '../domain/item-input.js';
 import type { Viewer } from './access-visibility.js';
@@ -89,6 +89,8 @@ export interface ItemFile {
 export interface ItemFiles {
   /** The Item's active files, oldest first (`itemDetail.files`). */
   active: ItemFile[];
+  /** Confirmed archives for draft citations, independent of activity pagination. */
+  archivedAttachmentIds: string[];
   /** Name and state of every file linked to the Item, archived ones included, keyed by attachment id: what an `attachment` pointer shows. */
   byId: Map<string, EvidenceFile>;
 }
@@ -106,6 +108,29 @@ export async function readItemFiles(tx: Tx, workspaceId: string, itemId: string)
     active: files.filter((file) => !file.archived).map((file) => ({
       id: file.id, fileName: file.name, sizeBytes: file.sizeBytes, uploadedBy: file.uploadedByActorId, uploadedAt: file.linkedAt,
     })),
+    archivedAttachmentIds: files.filter((file) => file.archived).map((file) => file.id),
     byId: new Map(files.map((file) => [file.id, { fileName: file.archived ? null : file.name, deleted: file.archived }])),
   };
+}
+
+export async function deleteItemFile(tx: Tx, viewer: Viewer, input: { itemId: string; attachmentId: string; reason: string }) {
+  return deleteParentFile(tx, {
+    attachmentId: input.attachmentId,
+    parentKind: 'knowledge_item',
+    parentId: input.itemId,
+    actorId: viewer.actorId,
+    workspaceId: viewer.workspaceId,
+    reason: input.reason,
+  }, async (fileId) => {
+    const [event] = await tx.insert(itemAttachmentEvents).values({
+      workspaceId: viewer.workspaceId,
+      itemId: input.itemId,
+      attachmentId: fileId,
+      action: 'deleted',
+      reason: input.reason,
+      actorId: viewer.actorId,
+    }).returning({ id: itemAttachmentEvents.id });
+    if (!event) throw new Error('deleteItemFile: the event insert returned no row');
+    return event.id;
+  });
 }

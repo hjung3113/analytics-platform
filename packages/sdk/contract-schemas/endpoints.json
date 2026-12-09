@@ -1741,6 +1741,25 @@
     "mergeTimeDomain": false
   },
   {
+    "id": "logKnowledge.itemAttachmentPreview",
+    "menuId": "log-knowledge-items",
+    "paramKeys": [
+      "itemId",
+      "attachmentId",
+      "from",
+      "limit",
+      "sheet",
+      "encoding",
+      "delimiter",
+      "resume"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
     "id": "logKnowledge.itemDetail",
     "menuId": "log-knowledge-items",
     "paramKeys": [
@@ -2049,6 +2068,25 @@
       "query",
       "cursor",
       "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.issueAttachmentPreview",
+    "menuId": "log-models",
+    "paramKeys": [
+      "issueId",
+      "attachmentId",
+      "from",
+      "limit",
+      "sheet",
+      "encoding",
+      "delimiter",
+      "resume"
     ],
     "permission": "platform:view",
     "requiresScope": false,

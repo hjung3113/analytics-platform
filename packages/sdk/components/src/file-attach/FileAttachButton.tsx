@@ -37,6 +37,15 @@ const FILE_REFUSALS: Readonly<Record<string, RefusalReason>> = {
   too_large: 'size', unsupported_type: 'format', type_mismatch: 'content', invalid_filename: 'name',
 };
 
+const BYTES_PER_MIB = 1024 ** 2;
+const BYTES_PER_GIB = 1024 ** 3;
+
+/** Keep a file just over the cap visibly above it at one decimal place. */
+function formatOversizeFile(bytes: number): string {
+  const bytesPerTenth = (bytes < BYTES_PER_GIB ? BYTES_PER_MIB : BYTES_PER_GIB) / 10;
+  return formatFileSize(Math.ceil(bytes / bytesPerTenth) * bytesPerTenth);
+}
+
 function fileRefusal(response: ActionResponse<UploadedFile>): RefusalReason | undefined {
   if (response.outcome !== 'invalid') return undefined;
   for (const { path, code } of response.fieldErrors) if (path[0] === 'file' && Object.hasOwn(FILE_REFUSALS, code)) return FILE_REFUSALS[code];
@@ -79,7 +88,7 @@ function FileUploadSession({
     format: 'fileAttachFormatRefused', content: 'fileAttachWrongContent', name: 'fileAttachBadName',
   };
   const refusalMessage = (reason: RefusalReason) => {
-    if (reason === 'size') return m('fileAttachTooLarge', { limit: formatFileSize(maxBytes) });
+    if (reason === 'size') return m('fileAttachTooLarge', { limit: formatFileSize(maxBytes).replace('.0 ', ' ') });
     if (reason === 'type') return m('fileAttachWrongType', { extensions: accept.join(', ') });
     return m(refusalMessages[reason]);
   };
@@ -175,6 +184,7 @@ function FileUploadSession({
       const Icon = uploading ? File : CircleAlert;
       const nameId = `${rowId(id)}-name`;
       const progressLabel = m('fileAttachProgress', { name: file.name });
+      const oversize = state === 'refused' && row.reason === 'size' && file.size > maxBytes;
       let error: string | undefined;
       if (state === 'failed') error = m(row.reason === 'relogin' ? 'fileAttachRelogin' : 'fileAttachFailed');
       if (state === 'refused') error = refusalMessage(row.reason);
@@ -183,7 +193,7 @@ function FileUploadSession({
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <Icon className={cn('size-4 shrink-0', uploading ? 'text-text-muted' : 'text-text-danger-label')} aria-hidden="true" />
           <span id={nameId} title={file.name} className="min-w-0 truncate">{file.name}</span>
-          <span className="t-caption shrink-0 tabular-nums text-text-secondary">{formatFileSize(file.size)}</span>
+          <span className="t-caption shrink-0 tabular-nums text-text-secondary">{oversize ? formatOversizeFile(file.size) : formatFileSize(file.size)}</span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {uploading && row.percent !== undefined && <span aria-hidden="true" className="t-caption tabular-nums">{row.percent}%</span>}
             {state === 'failed' && row.reason === 'upload' && <Button type="button" variant="outline" size="toolbar" disabled={disabled} aria-describedby={nameId}

@@ -1,11 +1,11 @@
-import { DetailDrawer, LoadingBlock, OutcomeView, StateMessage, useCursorWalk, type DetailDrawerRegions } from '@ap/components';
-import { PeopleNamesScope, PlatformLink, useActorLabels, useI18n, usePlatform } from '@ap/kernel';
+import { DetailDrawer, FileAttachmentRegion, LoadingBlock, OutcomeView, StateMessage, useCursorWalk, useDetailPartLoading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
+import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CircleAlert } from 'lucide-react';
 import { ISSUE_STATE_TEXT, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { isUuid, type Round, type ValidationIssueDetail } from '../../endpoints';
-import { issueText } from '../../messages';
+import { isUuid, issueAttachmentPreviewEndpoint, validationIssueAttachFiles, validationIssueDeleteFile, type IssueActivityPage, type Round, type ValidationIssueDetail } from '../../endpoints';
+import { fileMessages, issueText } from '../../messages';
 import { IssueActivity, type IssueFilter } from './IssueActivity';
 import { IssueComposer, type IssueComments } from './IssueComposer';
 import { IssueOccurrences } from './IssueOccurrences';
@@ -16,6 +16,8 @@ import type { IssueApi } from './issueApi';
 type IssueDetailParts = Parameters<NonNullable<Presentation['issueDetail']>>[0];
 type Props = IssueDetailParts & {
   api: IssueApi; actorId: string; canContribute: boolean; comments: IssueComments; epoch: number;
+  /** The Round host retains citations with the comment body while this drawer is closed. */
+  citations?: Pick<FileAttachmentsOptions, 'draft' | 'updateDraft'>;
   /** `validationIssueChangeState`, given only to a holder of `lifecycle:issue-triage`; absent, the state is read-only. */
   triage?: Action | undefined;
 };
@@ -29,9 +31,14 @@ export function IssueDetail(props: Props) {
   return <PeopleNamesScope><IssueDetailBody {...props} /></PeopleNamesScope>;
 }
 
-function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, epoch, triage, source, hostRoundId, returnFocusRef, onClose }: Props) {
-  const { tx } = useI18n();
-  const { linkTo, route } = usePlatform();
+function IssueAttachmentLoading({ loading }: { loading: boolean }) {
+  useDetailPartLoading(loading);
+  return null;
+}
+
+function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, citations, epoch, triage, source, hostRoundId, returnFocusRef, onClose }: Props) {
+  const { lang, t, tx } = useI18n();
+  const { can, linkTo, route } = usePlatform();
   const params = { issueId };
   const [filter, setFilter] = useState<IssueFilter>({ category: 'all', change: 0 });
   const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', params);
@@ -46,6 +53,40 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     accept: data => data.id === issueId && data.projectId === issue?.projectId,
   });
   const readable = issue && !pages.blocked ? issue : null;
+  const filesParams = { issueId, categories: ['attachment'] };
+  const firstFiles = api.useRead<IssueActivityPage>('validationIssueActivity', filesParams, !!readable, binding);
+  const loadingFiles = firstFiles.status === 'loading';
+  const filePages = useCursorWalk({
+    binding, first: firstFiles, newestFirst: true,
+    useNext: cursor => api.useRead<IssueActivityPage>('validationIssueActivity', { ...filesParams, cursor }, cursor !== undefined && !!readable, binding),
+    select: page => ({ rows: page.rows, cursor: page.olderCursor }),
+  });
+  const files = filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.action === 'attached' && entry.fileName !== null
+    ? [{ id: entry.attachmentId, fileName: entry.fileName, sizeBytes: entry.sizeBytes, uploadedBy: entry.actorId, uploadedAt: entry.at }] : []);
+  const archivedAttachmentIds = new Set(filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.fileName === null
+    ? [entry.attachmentId] : []));
+  const send = comments.state(issueId);
+  const commentLocked = comments.busy || send?.status === 'unconfirmed';
+  const attach = useMenuAction(validationIssueAttachFiles);
+  const remove = useMenuAction(validationIssueDeleteFile);
+  const { fetch } = useMenuFetch(issueAttachmentPreviewEndpoint);
+  const preview = useFileAttachments({
+    files: filePages.blocked ? [] : files, canCite: !!citations && canContribute && !commentLocked,
+    archivedAttachmentIds, citationCheckPending: loadingFiles,
+    draft: citations?.draft ?? null, updateDraft: update => citations?.updateDraft(update),
+    linkFile: id => attach.run({ issueId, attachmentIds: [id] }), linkPending: attach.pending,
+    fetchPreview: (request, signal) => fetch({ ...request, issueId }, signal),
+  });
+  const canDelete = can(validationIssueDeleteFile.permission);
+  let fileStatus: ReactNode;
+  if (firstFiles.status === 'error' && !firstFiles.denied || filePages.error) {
+    fileStatus = <div className="flex flex-wrap items-center gap-2"><p role="alert" className="t-caption">{tx(fileMessages.listFailed)}</p>
+      <Button type="button" size="sm" variant="outline" onClick={filePages.error ? filePages.retry : firstFiles.retry}>{t('retry')}</Button></div>;
+  } else if (canContribute && loadingFiles) {
+    fileStatus = <LoadingBlock rows={1} height={32} />;
+  } else if (filePages.cursor) {
+    fileStatus = <Button type="button" size="sm" variant="outline" disabled={filePages.loading} onClick={filePages.load}>{tx(fileMessages.more)}</Button>;
+  }
   const label = useActorLabels(readable ? [readable.reporterActorId, ...(readable.assigneeActorId ? [readable.assigneeActorId] : []), ...pages.rows.map(row => row.linkerActorId)] : []);
   const firstRound = api.useRead<Round>('roundDetail', { roundId: readable?.firstRoundId }, !!readable && isUuid(readable.firstRoundId), String(epoch));
   const rounds = api.useRead<{ rows: Round[] }>('rounds', { projectId: readable?.projectId }, !!readable && isUuid(readable.projectId), String(epoch));
@@ -61,6 +102,8 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     more: pages.cursor && !pages.error ? pages.load : undefined,
   };
 
+  const showFiles = !!readable && !filePages.blocked;
+  const uploader = useActorLabels(showFiles ? files.map(file => file.uploadedBy) : []);
   let regions: DetailDrawerRegions;
   if (readable) {
     const count = new Set(pages.rows.filter(row => row.roundId !== readable.firstRoundId).map(row => row.roundId)).size;
@@ -83,6 +126,12 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           ? <OutcomeView compact response={pages.failureResponse} onRetry={pages.retry}>{() => null}</OutcomeView>
           : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
+        <IssueAttachmentLoading loading={loadingFiles} />
+        {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute} canDelete={canDelete}
+          onPreview={preview.openFile} link={preview.link} status={fileStatus}
+          linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} deletePending={remove.pending}
+          deleteFile={(attachmentId, reason) => remove.run({ issueId, attachmentId, reason })}
+          renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · {uploader(file.uploadedBy)}</>} />}
       </div>,
       // The SDK label–value list (owner 2026-12-08); `property` keeps a 120px label so the value, and the state form in it, keeps
       // the 18rem track's width.
@@ -99,8 +148,9 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}
         </FieldList>
       </section>,
-      activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter}
-        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} />
+      activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter} preview={preview}
+        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments}
+          references={preview.references} referenceChips={preview.composer(commentLocked)} submitBlockedReason={preview.submitBlockedReason} />
           // Without the comment right the composer's place says why, instead of leaving a silent gap.
           : <p className="t-caption">{tx(issueText.sendDenied)}</p>} />,
     };
@@ -116,11 +166,11 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     }
     regions = { body,
       // A protected read shows nothing while it loads. The drawer keeps the item it drew behind the loading, hidden, so a state
-      // change or comment being typed survives the re-read another write causes, and keeps the reader's place (LOG-09, CMP-16).
+      // change, comment draft or upload survives the re-read, and the reader keeps their place (LOG-09, CMP-16).
       reading: detail.status === 'loading' };
   }
 
-  return <DetailDrawer identity={issueId} title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}
+  return <><DetailDrawer identity={issueId} title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}
     titleLines={2} subtitle={tx(issueText.subtitle)} onClose={onClose} returnFocusRef={returnFocusRef}
-    copyPage={route?.menu.id === 'log-model-round' ? {} : null} tabs={[{ id: 'detail', label: tx(issueText.detail), regions }]} />;
+    copyPage={route?.menu.id === 'log-model-round' ? {} : null} tabs={[{ id: 'detail', label: tx(issueText.detail), regions }]} />{readable ? preview.dialog : null}</>;
 }

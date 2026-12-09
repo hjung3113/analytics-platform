@@ -1053,3 +1053,11 @@ export const importMessages = {
   skipRow: (row: number): Text => ({ ko: `${row}행 건너뛰기`, en: `Skip row ${row}` }),
   cancelled: { ko: '취소', en: 'Canceled' },
 } as const;
+
+export const fileMessages = {
+  removeHint: { ko: '삭제 사유는 항목을 볼 수 있는 사람에게 공개됩니다. 개인정보는 적지 마세요.', en: 'Anyone who can read this item can see the reason. Leave personal information out.' },
+  latestRevision: { ko: '최신 리비전에서 파일을 첨부할 수 있습니다.', en: 'Open the latest revision to attach a file.' },
+  linkFailed: { ko: '올린 파일을 항목에 첨부하지 못했습니다.', en: 'Could not attach the uploaded file.' },
+  historyAttached: { ko: '첨부 추가', en: 'File attached' },
+  historyDeleted: { ko: '첨부 삭제', en: 'File deleted' },
+} as const;

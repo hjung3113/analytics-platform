@@ -329,6 +329,20 @@ describe('DetailPanelHeader — onClose', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  // #3764: the sticky header is its own stacking layer, so a tooltip drawn inside it is painted over by the sticky section
+  // navigation below; in a portal it stays on top of the drawer.
+  it('draws the close tooltip outside the header, in a portal on document.body', async () => {
+    const user = userEvent.setup();
+    render(<PanelWithHeader onClose={vi.fn()} />);
+
+    await user.tab();
+    const close = screen.getByRole('button', { name: '패널 닫기' });
+    expect(close).toHaveFocus();
+    const tooltip = await screen.findByRole('tooltip', { name: '패널 닫기' });
+    expect(close.closest('header')?.contains(tooltip)).toBe(false);
+    expect(tooltip.closest('[data-radix-popper-content-wrapper]')?.parentElement).toBe(document.body);
+  });
+
   it('omits the close button when no callback is provided', () => {
     render(<DetailPanelHeader kind="survey" id="SRV-1" />);
     expect(screen.queryByRole('button', { name: '패널 닫기' })).not.toBeInTheDocument();

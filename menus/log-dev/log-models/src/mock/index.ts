@@ -1,8 +1,8 @@
 import { type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
-import { defineMockAction, defineMockEndpoint, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
-import { actions, endpoints, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
+import { defineMockAction, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
+import { actions, endpoints, issueAttachmentPreviewEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, models, projects, requests, rounds, rules, resetLifecycle as resetFixtures } from './fixtures';
-import { ISSUE_ACTIONS, ISSUE_READS, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
+import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { readHierarchy, validateHierarchy } from './hierarchy';
@@ -119,7 +119,13 @@ function read(name: string, p: Params, actor: RoleId): unknown {
   }
   return null;
 }
-export const logLifecycleMock: readonly AnyMockEndpoint[] = Object.entries(endpoints).map(([name, spec]) => defineMockEndpoint(spec, { mart: false, validate: ({ params }) => {
+export const logLifecycleMock: readonly AnyMockEndpoint[] = [
+  defineMockEndpoint(issueAttachmentPreviewEndpoint, {
+    mart: false,
+    validate: ({ params }) => mockPreviewParamsError(params.issueId, params),
+    handle: ({ params }) => mockFilePreview(params, findIssuePreviewFile(params.issueId, params.attachmentId)),
+  }),
+  ...Object.entries(endpoints).map(([name, spec]) => defineMockEndpoint(spec, { mart: false, validate: ({ params }) => {
   if (name === 'vfReviewItems') return validateVfRead(params);
   if (name === 'hierarchy') return validateHierarchy(params);
   if (ISSUE_READS.has(name)) return validateIssueRead(name, params, isUuid);
@@ -127,7 +133,8 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = Object.entries(endpo
   if (name === 'diagnosticItem' && (typeof params.producer !== 'string' || !isDiagnosticProducer(params.producer) || typeof params.itemKey !== 'string' || !isDiagnosticItemKey(params.itemKey))) return 'Invalid diagnostic identity';
   const idKey = { projectDetail: 'projectId', projectEvents: 'projectId', rounds: 'projectId', roundDetail: 'roundId', roundEvidence: 'roundId', requestDetail: 'requestId', ruleResults: 'attemptId', opinions: 'attemptId', diagnostics: 'attemptId', diagnosticItem: 'attemptId', excerpt: 'ruleResultId', evidenceStates: 'ruleResultId' }[name];
   return idKey && (typeof params[idKey] !== 'string' || !isUuid(params[idKey] as string)) ? `${idKey} must be UUID` : null;
-}, handle: ({ params, actor }) => read(name, params, actor) }));
+}, handle: ({ params, actor }) => read(name, params, actor) })),
+];
 /** The current version each version-concurrent action compares `expectedVersion` with; the rest use the project's. */
 const versionOf: Record<string, (input: Record<string, unknown>) => string | null> = {
   validationIssueChangeState: input => issueStateVersion(input),
@@ -139,10 +146,10 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
   version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
   validate: input => isVfIssueCommand(name) ? validateVfIssueCommand(name, input) : ISSUE_ACTIONS.has(name) ? validateIssueAction(name, input) : ['projectSetStage', 'projectReopen', 'requestCancel', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [],
-  handle: ({ input, actor, idempotencyKey }) => {
+  handle: ({ input, actor, idempotencyKey, ...uploads }) => {
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);
     if (isVfIssueCommand(name)) return handleVfIssueCommand(name, input, actor);
-    if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules]);
+    if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules], uploads);
     if (name === 'projectCreate') {
       const model = models.find(m => m.id === input.modelId); if (!model || (model.project && !['completed','cancelled'].includes(model.project.stage))) throw new MockActionInvalid([field('modelId', model ? 'open_project_exists' : 'not_found')]);
       const p: Project = { ...structuredClone(projects[0]!), id: crypto.randomUUID(), modelId: model.id, model: { code: model.code, name: model.name, vendorName: model.vendorName }, softwareId: typeof input.softwareId === 'string' ? input.softwareId : null, stage: 'registered', owner: personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId)), targetDate: typeof input.targetDate === 'string' ? input.targetDate : null, openRound: null, version: '0', gate: { latest: null } };
@@ -180,4 +187,4 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
 /** The generator-wired name of the endpoint mocks (tooling/gen-menu spreads `<group>Mock`). */
 export const logModelsMock = logLifecycleMock;
 
-export { logModelsWriteSamples } from './write-samples';
+export { logModelsWriteSamples, setConformanceIssueFilesToDelete, setConformanceIssueUploads } from './write-samples';

@@ -5,7 +5,7 @@ import { itemComments, knowledgeItems } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
 import { canSeeItem, lockOwnerAccess, type Viewer } from './access-visibility.js';
 
-export async function lockItemForComment(tx: Tx, viewer: Viewer, id: string): Promise<{ publicationState: string } | null> {
+export async function lockVisibleItem(tx: Tx, viewer: Viewer, id: string, mode: 'share' | 'update' = 'share'): Promise<{ publicationState: string } | null> {
   if (!(await canSeeItem(tx, viewer, id))) return null;
   const target = and(eq(knowledgeItems.workspaceId, viewer.workspaceId), eq(knowledgeItems.id, id));
   const [owner] = await tx.select({
@@ -17,7 +17,7 @@ export async function lockItemForComment(tx: Tx, viewer: Viewer, id: string): Pr
   // Match the owner-to-Item lock order of revise. SHARE waits for archive and access writes
   // and allows multiple comments. A separate ACL statement gets a fresh snapshot after the wait.
   const [item] = await tx.select({ publicationState: knowledgeItems.publicationState })
-    .from(knowledgeItems).where(target).for('share');
+    .from(knowledgeItems).where(target).for(mode);
   return item && await canSeeItem(tx, viewer, id) ? item : null;
 }
 

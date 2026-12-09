@@ -31,8 +31,8 @@ export const FILE_PREVIEW_MESSAGES = {
   cite: { ko: '인용', en: 'Cite' },
   pick: { ko: '행 번호를 눌러 고르고, Shift로 범위를 넓힙니다.', en: 'Select a row number, then hold Shift to extend the range.' },
   clippedHint: {
-    ko: '잘린 셀이 있으면 행 번호에서 오른쪽 화살표 키를 누르세요. 왼쪽 화살표 키로 행 번호에 돌아갑니다.',
-    en: 'Press Right Arrow from the row number to reach clipped cells. Use Left Arrow to return to the row number.',
+    ko: '잘린 셀: 행 번호에서 →, 돌아올 때 ←',
+    en: 'Clipped cells: → from the row number, ← to return',
   },
   selection: { ko: '{range} 선택 ({count}행)', en: '{range} selected ({count} rows)' },
   rangeLimit: { ko: '한 번에 {max}행까지 인용할 수 있습니다.', en: 'Cite up to {max} rows at a time.' },

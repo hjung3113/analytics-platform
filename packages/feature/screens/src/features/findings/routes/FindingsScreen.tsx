@@ -40,6 +40,7 @@ import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilter
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
 import type { FindingDto } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
+import { FindingStatusBadge } from '../components/FindingStatusBadge';
 import {
   ActiveFilterBar,
   type AvatarUser,
@@ -667,18 +668,6 @@ function FindingRow({
       }
       trailing={owner !== null ? <UserAvatar user={owner} size="sm" /> : null}
     />
-  );
-}
-
-function FindingStatusBadge({
-  status,
-}: {
-  status: FindingDto['status'];
-}): React.ReactElement {
-  return (
-    <OutlineBadge data-testid={`finding-status-badge-${status}`}>
-      {FINDING_STATUS_LABELS[status]}
-    </OutlineBadge>
   );
 }
 

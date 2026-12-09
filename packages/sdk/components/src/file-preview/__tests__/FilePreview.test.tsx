@@ -396,6 +396,21 @@ describe('FilePreview review regressions', () => {
     expect(screen.getByRole('button', { name: '인용' })).toBeDisabled();
   });
 
+  it.each([
+    { name: 'rows.csv', first: textWindow([3, 4], 5), last: textWindow([5, 6, 7]), settings: { encoding: 'utf-8', delimiter: 'comma' } },
+    { name: 'rows.xlsx', first: sheetWindow('Summary', [3, 4], 5), last: sheetWindow('Summary', [5, 6, 7]), settings: { sheet: 'Summary' } },
+  ])('reads saved rows of $name with the server-selected format in Strict Mode', async ({ name, first, last, settings }) => {
+    const fetchWindow = vi.fn<FetchWindow>(async request => request.from === 5 ? last : first);
+    mount(fetchWindow, {
+      file: { ...file, name }, initialRange: { sheet: null, delimiter: null, rowFrom: 3, rowTo: 7 },
+    }, { strict: true });
+    expect(fetchWindow.mock.calls[0]?.[0]).toEqual({ attachmentId: file.id, from: 3, limit: expect.any(Number) });
+    await waitFor(() => expect(screen.getByRole('rowheader', { name: '7' })).toBeVisible());
+    expect(fetchWindow.mock.lastCall?.[0]).toEqual({ attachmentId: file.id, from: 5, limit: expect.any(Number), ...settings });
+    expect(screen.getByText('3–7행 선택 (5행)')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '처음부터 열기' })).toBeNull();
+  });
+
   it('follows an empty non-terminal window once and shows empty only at EOF', async () => {
     const next = deferredWindow();
     const fetchWindow = vi.fn<FetchWindow>().mockResolvedValueOnce(textWindow([], 101)).mockReturnValueOnce(next.promise);
@@ -706,8 +721,8 @@ describe('FilePreview review regressions', () => {
     }
     const focused = range === 'changed range' ? rowButton(3) : first;
     expect(focused).toHaveFocus();
-    expect(focused).toHaveAccessibleDescription(/오른쪽 화살표 키.*왼쪽 화살표 키/);
-    expect(screen.getByText(/오른쪽 화살표 키.*왼쪽 화살표 키/)).toBeVisible();
+    expect(focused).toHaveAccessibleDescription('잘린 셀: 행 번호에서 →, 돌아올 때 ←');
+    expect(screen.getByText('잘린 셀: 행 번호에서 →, 돌아올 때 ←')).toBeVisible();
   });
 
   it('leaves Alt+Right available when the focused row has a clipped value', async () => {

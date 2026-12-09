@@ -1,21 +1,9 @@
-/**
- * The server's checks of a 지식 Item comment's row citations (#3808 f) for the mock: the shape (`lib/input/row-references.ts`)
- * and the file judgment (an active file of this Item with the stored hash), with the same field paths and codes.
- * COPY of `menus/log-dev/log-models/src/mock/row-references.ts` (menus may not import each other); both are pinned to the
- * server by drift tests. No runtime import, so the platform-api drift test can load it beside the server rule.
- */
-import type { FieldError } from '@ap/contracts';
+import { isUuid, type FieldError, type RowReference } from '@ap/contracts';
 
-/**
- * COPY of `ROW_REFERENCE_LIMITS` (`@ap/contracts`), `ATTACHMENT_PREVIEW_SHEET_NAME_MAX` and
- * `ATTACHMENT_PREVIEW_DELIMITERS` (`@ap/contract-schemas`): menus may import neither package. Pinned by
- * `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-references-menu-drift.test.ts`.
- */
+/** Limits of the server citation and preview contracts, pinned by the platform-api drift tests. */
 export const ROW_REFERENCE_RULES = { perComment: 10, rowSpan: 1000, sheetMax: 128, delimiters: ['comma', 'tab', 'none'] } as const;
 /** Rows are stored as Postgres `integer` on the server. */
 const ROW_MAX = 2_147_483_647;
-/** Any 8-4-4-4-12 hex id, as the server's `z.string().uuid()` accepts. */
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
 /** As the server: a sheet name with a control character or a lone surrogate is malformed. */
 const CONTROL = /\p{Cc}/u;
@@ -32,7 +20,7 @@ function citationErrors(value: unknown, i: number): FieldError[] {
   const ref = value as Record<string, unknown>;
   if (Object.keys(ref).some(key => !(KEYS as readonly string[]).includes(key))) return [fieldAt([i], 'malformed')];
   const errors: FieldError[] = [];
-  if (typeof ref.attachmentId !== 'string' || !UUID.test(ref.attachmentId)) errors.push(fieldAt([i, 'attachmentId'], 'malformed'));
+  if (typeof ref.attachmentId !== 'string' || !isUuid(ref.attachmentId)) errors.push(fieldAt([i, 'attachmentId'], 'malformed'));
   if (typeof ref.sha256 !== 'string' || !SHA256.test(ref.sha256)) errors.push(fieldAt([i, 'sha256'], 'malformed'));
   if (ref.sheet !== null && (typeof ref.sheet !== 'string' || ref.sheet.length === 0 || CONTROL.test(ref.sheet) || LONE_SURROGATE.test(ref.sheet))) errors.push(fieldAt([i, 'sheet'], 'malformed'));
   if (!isRow(ref.rowFrom)) errors.push(fieldAt([i, 'rowFrom'], 'malformed'));
@@ -57,8 +45,8 @@ export function rowReferenceShapeErrors(references: unknown): FieldError[] {
   return references.length > ROW_REFERENCE_RULES.perComment ? [...errors, fieldAt([], 'too_many')] : errors;
 }
 
-/** The file judgment, given the Item's active files (id → stored hash): `attachmentId: not_found` or `sha256: mismatch`. */
-export function rowReferenceFileErrors(references: readonly { attachmentId: string; sha256: string }[], activeFiles: ReadonlyMap<string, string>): FieldError[] {
+/** The file judgment, given the parent's active files (id → stored hash): `attachmentId: not_found` or `sha256: mismatch`. */
+export function rowReferenceFileErrors(references: readonly Pick<RowReference, 'attachmentId' | 'sha256'>[], activeFiles: ReadonlyMap<string, string>): FieldError[] {
   return references.flatMap((ref, i) => {
     const sha256 = activeFiles.get(ref.attachmentId.toLowerCase());
     if (sha256 === undefined) return [fieldAt([i, 'attachmentId'], 'not_found')];

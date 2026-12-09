@@ -135,7 +135,7 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../architecture/f
 
 `Badge variant="secondary"`의 바탕·테두리·hover는 [DESIGN의 배지 규칙](../../DESIGN.md#status--badges)을 따른다. `SeverityIndicator`에 `severity={null}`을 주면 막대 폭에 맞춰 가운데에 줄표(—)를 표시한다. 기본 접근 이름은 「심각도 미지정」이며 `label`로 지정할 수 있다. `decorative`를 주면 보조 기술에서 숨긴다.
 
-`StatusBadgeFrame`(`@ap/ui`, #3764)은 소비자가 고른 `tone`으로 글자색과 12% 배경색을 정한다. `dot`을 주면 같은 tone의 장식용 점을 라벨 앞에 표시하며, `indicator`를 주면 그 표시를 우선한다. `tone`과 `token`을 함께 주면 그 token으로 배경을 칠한다. 호출자가 `token` 없이 `tintClassName`을 주면 앞점이 있어도 그 배경을 쓴다. `token`과 `tintClassName`을 모두 생략하고 앞점이 그려질 때(`tone`과 `dot`이 있고 `indicator`가 없을 때)는 앞점의 tone token으로 배경과 `data-token`을 정한다. 그 밖에는 `data-token`에 명시한 `token`을 적고, `token`을 생략했으면 `data-token`이 없다. `muted`는 배경과 점에 muted 색을 쓰고 라벨에는 `text-text-secondary`를 써서 선택 행에서도 읽을 수 있게 한다.
+`StatusBadgeFrame`(`@ap/ui`, #3764)은 소비자가 고른 `tone`으로 글자색과 12% 배경색을 정한다. `dot`을 주면 같은 tone의 장식용 점을 라벨 앞에 표시하며, `indicator`를 주면 그 표시를 우선한다. `tone`과 `token`을 함께 주면 그 token으로 배경을 칠한다. 호출자가 `token` 없이 `tintClassName`을 주면 앞점이 있어도 그 배경을 쓴다. `token`과 `tintClassName`을 모두 생략하고 앞점이 그려질 때(`tone`과 `dot`이 있고 `indicator`가 없을 때)는 앞점의 tone token으로 배경과 `data-token`을 정한다. 그 밖에는 `data-token`에 명시한 `token`을 적고, `token`을 생략했으면 `data-token`이 없다. `muted`는 배경에 muted 색을 쓰고 라벨에는 `text-text-secondary`를 써서 선택 행에서도 읽을 수 있게 한다. 라벨과 점의 색은 `StatusBadge`와 같은 tone 표(`statusTone.ts`, `muted` = `StatusBadge`의 `neutral`)에서 오고, 배경만 배지마다 다르다(`StatusBadge`는 `accent-*-soft`, Frame은 tone 12%) (#3764 rq17 Q67).
 
 **Dialog 닫은 뒤 포커스 (#1169):** `DialogContent`·`DialogContentBare`·`AlertDialogContent`는 열릴 때 `document.activeElement`를 기억하고, 닫을 때 Radix 기본 처리 뒤에도 포커스가 `body`에 있으면(`DialogTrigger`가 없어 Radix가 null 트리거에 포커스를 보낸 경우) 그 요소가 연결돼 있을 때 되돌린다. Escape·닫기 버튼 모두 같다. 트리거가 있는 대화상자는 Radix가 트리거로 보내므로 달라지지 않는다. 소비자의 `onCloseAutoFocus`가 `preventDefault`하면 소비자가 이긴다(다른 요소로 보내거나 되돌리지 않을 때). 오버레이 scope가 숨겨져 `useScopedAutofocus`가 이벤트를 막은 경로는 소비자 호출도 복원도 하지 않는다. 화면은 이 동작을 손으로 되풀이하지 않고, 열기 요소와 다른 대상(행 트리거·목록 제목 등)으로 보낼 때만 `onCloseAutoFocus`를 쓴다.
 
@@ -164,6 +164,14 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 #### 업로드 행 (#3807)
 
 행마다 파일 이름과 크기를 표시한다. 프로필 상한 초과와 허용 확장자 불일치는 전송 전 사유를 표시한다. 업로드 중에는 취소 버튼과 파일 이름으로 식별할 수 있는 진행 막대를 표시한다. 어댑터가 바이트 수를 보고하면 진행률을 표시하고, 보고하지 않으면 진행률 숫자 없이 막대를 표시한다. 취소는 요청을 중단하고 행을 치운다. 실패는 보조 기술에도 알린다. `upload_relogin_required`는 «다시 로그인한 뒤 파일을 다시 골라 올리세요.»로 안내하고 «다시 시도»를 두지 않는다(소유자 결정 2026-12-08). 실서버 호스트가 세션 종료로 로그인 화면에 보낼 때는 같은 안내를 확인 창에 표시하고 확인 후 이동한다. 어댑터가 파일 자체를 거절한 응답(`invalid`의 `file` 필드 오류 `too_large`·`unsupported_type`·`type_mismatch`·`invalid_filename`; 서버 정책이나 HTTP 어댑터의 전송 전 검사)은 같은 파일을 다시 보내도 성공할 수 없으므로 고칠 방법을 안내하고 «다시 시도»를 두지 않는다. `unsupported_type`은 확장자 목록이 아니라 이 형식은 올릴 수 없다고 알리고, `type_mismatch`는 CSV·텍스트는 UTF-8로, Excel 파일은 `.xlsx` 통합 문서로 새로 저장해 다시 고르게 한다(서버가 판단한 확장자는 줄인 이름 기준일 수 있어 한 문장에 둘 다 둔다). 그 밖의 실패는 «다시 시도»에서 같은 파일과 멱등 키를 쓴다. 성공한 행은 목록에서 빠지고 호출자가 `onUploaded`로 받은 파일을 표시한다. 취소, 지우기, 재시도 시 해당 행에 있던 포커스는 활성 첨부 버튼으로 돌아간다.
+
+#### FileAttachmentRegion / useFileAttachments (#3808)
+
+- `FileAttachmentRegion`은 데이터 파일의 «첨부» 섹션에 `FileAttachButton`과 업로드 행, 파일 링크·크기·미리보기·삭제를 배치한다. 호출자는 파일 목록과 읽기 수명, `canAttach`·`canDelete`, 업로드 차단 사유, 삭제 안내와 연결 실패 문구를 넘긴다. `renderMetadata`는 파일별 작성자·시각 표시 자리다. `status`에는 목록의 읽기·오류·더 보기 상태를 넣는다. `appearance="card"`는 테두리와 제목 옆 파일 수를 표시한다.
+- `useFileAttachments`는 업로드가 끝난 순서로 `linkFile(id)`를 한 번에 하나씩 호출한다. 연결에 실패하면 파일별 재시도를 표시한다. 응답이 같은 요청의 `retry`를 제공하면 그 요청을 다시 보낸다. 연결 성공 시 선택 `onLinked`를 호출한다. 목록 재조회 중에도 훅을 살려 두고 대상·세션·Scope가 바뀌면 새로 마운트한다. `deleteFile(id, reason)`은 사유를 입력한 뒤 호출하고, 서버의 `reason` 오류는 입력 칸에 표시한다.
+- `fetchPreview`는 미리보기 조회의 계약 응답을 반환한다. `canCite`가 참이면 새 파일 미리보기에서 행을 고를 수 있다. 훅은 `ROW_REFERENCE_LIMITS`의 행 수와 댓글당 개수 상한을 적용하고 `composer(locked)`에 제거 가능한 칩을, `references`에 전송할 값을 제공한다. 호출자는 `draft`·`updateDraft`로 인용 초안을 댓글 본문과 같은 수명에 두고 전송 성공 시 함께 비운다. `attachmentReferenceError`는 전송의 인용 필드 오류 문구를 제공한다.
+- 호출자는 권한을 확인한 조회에서 삭제가 확인된 파일 ID를 `archivedAttachmentIds`에 넘긴다. 목록의 한 페이지에 파일이 없는 것만으로 삭제를 판정하지 않는다. 삭제가 확인된 초안 인용은 `file: null`로 저장한다. 이 칩은 이름과 미리보기 없이 행 범위와 제거 버튼을 표시한다. `citationCheckPending` 중에는 확인을 기다리는 칩을 숨긴다. 호출자는 훅의 `submitBlockedReason`을 `RichCommentComposer`에 넘긴다. 작성기는 사유를 안내하고 새 전송을 막으며 본문 편집과 표시된 인용의 제거를 허용한다.
+- 활동의 첨부 행은 `FileAttachmentEntry`로 파일 링크·크기와 선택 미리보기를 표시한다. 삭제된 파일은 이름을 감추고 삭제 항목에 사유를 표시한다. 게시된 인용은 훅의 `readChip`으로 저장된 범위를 열며, 삭제된 파일의 인용은 비활성 칩이다.
 
 #### FileLink (#3807)
 
@@ -231,7 +239,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 로드한 옵션에 없는 값은 `이 화면에서 쓸 수 없는 값: <원문>`으로 남겨 개별 제거할 수 있다. 로딩·실패 중에는 부재를 단정하지 않고 `현재 값: <원문>`으로 표시한다. S1 codec이 오류 범주를 반환하지 않으므로 호출자는 `issues`와 원래 `rawPairs`를 함께 전달해 입력 원문·사유를 보존한다. 상한은 S1 인코더로 검사해 사유와 함께 거부하며 자르지 않는다. 범주 선언 순서를 지키고 `sections`는 제목 있는 접기로만 묶는다(비연속 범주는 순서를 유지한 연속 구간별 접기). 컨트롤·그룹은 라벨과 사유 설명을 가지며 선택 토글은 라이브 알림을 만들지 않는다. 자체 overlay·portal·고정 폭·scroll layer·적용 수단은 없고 `PageFilterBar` 내용과 ADR-0160 팝오버의 폭을 따른다.
 
-저장된 뷰 선택 조각은 `ViewSelector`로 공개돼 있다(`@ap/components`, §21 Decided, #1011). 기존 버튼 대신 다른 도구 동작에서 선택기를 열려면 `picker?: { open, onOpenChange, anchorRef, note? }`를 넘긴다(#2539). 선택기와 저장 메뉴는 그 앵커에 열리고 닫힐 때 포커스를 돌려준다. `note`는 선택기에 뷰의 상태와 함께 표시하는 선택 설명이다. `picker`를 생략하면 선택·저장 버튼을 기존 위치에 그린다. 저장소 구현과 실서버 검증 범위는 §21 및 `.planning/README.md`를 따른다.
+저장된 뷰 선택 조각은 `ViewSelector`로 공개돼 있다(`@ap/components`, §21 Decided, #1011). 기존 버튼 대신 다른 도구 동작에서 선택기를 열려면 `picker?: { open, onOpenChange, anchorRef, note? }`를 넘긴다(#2539). 선택기와 저장 메뉴는 그 앵커에 열리고 닫힐 때 포커스를 돌려준다. `note`는 선택기에 뷰의 상태와 함께 표시하는 선택 설명이다. `picker`를 생략하면 선택·저장 버튼을 기존 위치에 그린다. 선택 prop `onRename?(id, name)`은 편집할 수 있는 뷰의 행 동작에 `이름 바꾸기` 대화상자를 더한다. 실패한 `Result`는 대화상자에 사유로 남고 입력은 유지되며, 생략하면 행 동작은 지금과 같다(Kernel §21, #3764). 저장소 구현과 실서버 검증 범위는 §21 및 `.planning/README.md`를 따른다.
 
 `FacetedSetDialog`의 `applyMode?: 'manual' | 'direct'`는 기본 `manual`이다. `direct`는 편집 후 표의 규칙 결과가 준비될 때까지 기본 버튼을 진행 중으로 표시한다. 준비되면 적용 버튼 한 번으로 선택을 제출한다. 규칙 모드의 `조건 적용 · N대`는 현재 규칙에 맞는 결과 수를, 고정 모드의 `고정 N대 적용`은 체크한 ID 수를 표시한다. 고정 모드의 수에는 현재 규칙 밖에 남겨 둔 체크 ID도 포함된다. 별도 조회 단계 없이 결과 표를 계속 표시한다. Escape는 마지막으로 연 분류를 먼저 닫고 대화창은 다음 Escape에서 닫는다. `initialFacet?: string`으로 기존 facet id를 넘기면 열 때 그 분류를 펼친다. 생략하거나 알 수 없는 id면 기존 선택에 따라 펼친다(#2539). `selectAllResults?: boolean`(기본 `false`, `allowFixed`와 함께)을 켜면 결과 표 머리글에 3상태 체크박스 «조회된 {kind} {count} 전체 선택»과 «조회된 {kind} 선택 해제»가 생긴다. 둘은 그려진 행이 아니라 조회 결과 전체에 적용하고, 결과를 고정 ID로 담거나 결과 안 고정 ID만 뺀다. 조건 밖 고정 ID는 남는다. 결과가 낡았거나 불러오는 중이면 둘 다 막는다. 분류 축의 «전체»와 이름이 구별된다. 체크 없이 적용하면 지금처럼 규칙이다([ADR-0164](../adr/0164-target-picker-dialog-and-custom-groups.md), #3199).
 
@@ -352,7 +360,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - 통합 문서는 시트 탭에서 바꾸고, 공간이 부족하면 «시트 더보기»로 나머지 시트에 접근한다. 텍스트는 인코딩과 구분자를 바꿔 다시 읽는다. 첫 읽기가 `preview.unsupported`이면 텍스트 미리보기의 읽기 설정을 표시한다. 초기 형식은 파일 확장자에서 알아내며 소비자가 `formatHint: 'text' | 'sheet'`로 지정할 수 있다.
 - 불러오는 중, 행이 없는 조회 완료, 열 생략·셀 잘림·문자 치환을 글로 알린다. 시간 초과나 통신 실패는 앞서 읽은 구간을 유지하며 실패한 구간을 다시 요청할 수 있다. 용량 초과는 다시 시도 버튼 없이 안내한다. `preview.not_found`와 `forbidden`이면 행·형식·선택·대기 중인 포커스 이동을 지우고, 파일명과 시트명 대신 파일을 열 수 없다는 안내를 보여 주며 «인용»을 비활성화한다.
 - 행 인용을 제공할 때 `rowPicking: { maxRows, onCite }`를 넘긴다. 행 번호를 클릭하거나 Enter/Space로 선택하고, Shift+클릭으로 범위를 늘린다. 행 번호에 포커스가 있을 때 ↑/↓로 이동하고 Shift+↑/↓로 범위를 조정한다. Tab 또는 Shift+Tab으로 행 영역에 돌아오면 마지막으로 포커스한 행이 보이는 경우 그 행으로 돌아온다. 행 버튼은 선택 상태를 읽어 주며, 범위가 다른 구간으로 이어지면 필요한 구간을 읽어 연다. 양 끝을 포함한 원본 행 수가 `maxRows`를 넘으면 안내를 표시하고 «인용»을 비활성화한다. `onCite(range, source)`는 위치 `{ sheet, rowFrom, rowTo, delimiter }`와 같은 조회 응답에서 얻은 `{ attachmentId, sha256 }`를 넘긴다. 위치는 `@ap/contracts`의 `RowReference`에서 고른 필드이며, 시트 또는 구분자 중 하나만 값을 갖는다. 저장과 닫기는 소비자가 맡는다.
-- `initialRange`를 넘기면 저장된 시트 또는 구분자로 인용의 시작 행부터 읽고 범위를 표시한다. 끝 행까지 필요한 구간을 이어 읽는다. 저장한 위치로 읽지 못하면 «처음부터 열기»로 선택과 읽기 설정을 비우고 1행부터 다시 읽는다. 행 선택을 제공하지 않는 미리보기에도 인용 범위를 표시할 수 있다. 열릴 때 포커스는 대화상자에 두고, Escape로 닫으면 연 버튼으로 돌려준다.
+- `initialRange`를 넘기면 저장된 시트 또는 구분자로 인용의 시작 행부터 읽고 범위를 표시한다. 시트와 구분자가 모두 `null`이면 시작 행부터 서버 기본 설정으로 읽고, 이어 읽을 때는 서버가 답한 설정을 쓴다. 끝 행까지 필요한 구간을 이어 읽는다. 저장한 위치로 읽지 못하면 «처음부터 열기»로 선택과 읽기 설정을 비우고 1행부터 다시 읽는다. 행 선택을 제공하지 않는 미리보기에도 인용 범위를 표시할 수 있다. 열릴 때 포커스는 대화상자에 두고, Escape로 닫으면 연 버튼으로 돌려준다.
 
 ### RowReferenceChip (#3807)
 

@@ -205,7 +205,7 @@ function PreviewBody({ file, fetchWindow, formatHint, rowPicking, initialRange, 
           {!rangeLabel && !denied && m('pick')}
           {overLimit && <> {m('rangeLimit', { max: rowPicking.maxRows })}</>}
         </span>
-        {showClippedHint && <p id={clippedHintId} className="t-caption text-text-muted">{m('clippedHint')}</p>}
+        {showClippedHint && <span id={clippedHintId} className="t-caption ml-2 text-text-muted">{m('clippedHint')}</span>}
       </div>
       {rowPicking && <Button type="button" size="sm" disabled={!canCite} onClick={cite}>
         <Quote className="size-4" aria-hidden />{m('cite')}

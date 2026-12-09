@@ -184,3 +184,12 @@ export const vfItemText = {
   activityEmpty: { ko: '결정 이력이 없습니다.', en: 'No decisions yet.' },
   recentOnly: (count: number) => ({ ko: `최근 ${count}건만 표시합니다.`, en: `Showing the latest ${count} only.` }),
 } as const;
+
+export const fileMessages = {
+  removeHint: { ko: '삭제 사유는 항목을 볼 수 있는 사람에게 공개됩니다. 개인정보는 적지 마세요.', en: 'Anyone who can read this item can see the reason. Leave personal information out.' },
+  linkFailed: { ko: '올린 파일을 항목에 첨부하지 못했습니다.', en: 'Could not attach the uploaded file.' },
+  historyAttached: { ko: '첨부 추가', en: 'File attached' },
+  historyDeleted: { ko: '첨부 삭제', en: 'File deleted' },
+  more: { ko: '이전 첨부 보기', en: 'Show earlier attachments' },
+  listFailed: { ko: '첨부 목록을 불러오지 못했습니다.', en: 'Could not load attachments.' },
+} as const;
