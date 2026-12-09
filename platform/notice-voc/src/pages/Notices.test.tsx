@@ -763,8 +763,41 @@ describe('notice delete attempts', () => {
     expect(recovery.getByText('다른 곳에서 먼저 바뀌었습니다')).toBeTruthy();
     fireEvent.click(recovery.getByRole('button', { name: '최신 내용 불러오기' }));
     await settleQueries();
+    expect(ended.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(ended);
     expect(ended.getAttribute('aria-expanded')).toBe('false');
     expect(focus()).toBe('n-old');
+  });
+
+  it('keeps the focused ended notice mounted when a different ended notice retry succeeds', async () => {
+    const retry = deferred<DeleteAnswer>();
+    const { deleteNotice, listNotices } = mount(ADMIN, '/notices?focus=n-old', { del: () => retry.promise });
+    deleteNotice.mockResolvedValueOnce(action<{ id: string }>({ outcome: 'unknown' }));
+    const ended = await screen.findByRole('button', { name: /종료됨 2/ });
+    fireEvent.click(ended);
+    expect(ended.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(deleteButton());
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    expect(ended.getAttribute('aria-expanded')).toBe('true');
+    expect(ended.getAttribute('aria-disabled')).toBe('true');
+    expect(deleteNotice).toHaveBeenCalledTimes(2);
+    const other = row('n-edge');
+    other.focus();
+    fireEvent.click(other);
+
+    listNotices.mockResolvedValueOnce(list(NOTICES.filter(item => item.id !== 'n-old')));
+    await act(async () => retry.resolve(action<{ id: string }>({ data: { id: 'n-old' }, version: 'v2' })));
+    await screen.findByRole('button', { name: /종료됨 1/ });
+    expect({ connected: other.isConnected, activeElement: document.activeElement })
+      .toEqual({ connected: true, activeElement: other });
+    expect(row('n-edge')).toBe(other);
+    expect(other.getAttribute('aria-current')).toBe('true');
+    expect(focus()).toBe('n-edge');
+    expect(ended.getAttribute('aria-expanded')).toBe('true');
+    expect(ended.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(ended);
+    expect(ended.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('T5 retries an unknown answer with the same key after selecting away and back', async () => {

@@ -89,16 +89,19 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
 
   const siteLabel = (notice: Notice) => notice.scopeId === null ? m('noticesAll') : (session.scopes.find(s => s.id === notice.scopeId)?.label ?? notice.scopeId);
 
-  const body = (items: readonly Notice[]) => {
-    const { active, expired } = groupNotices(items, clock());
+  const items = query.response?.data?.items ?? [];
+  const { active, expired } = groupNotices(items, clock());
+  const failureOf = (notice: Notice) => noticeDeleteFailure(deletion.of(notice));
+  const hasEndedFailure = expired.some(failureOf);
+  // Remember a failure-driven opening so only a toggle press closes it.
+  if (hasEndedFailure && expiredOpen !== true) setExpiredOpen(true);
+
+  const body = () => {
     const selected = focus !== null ? items.find(n => n.id === focus) ?? null : null;
     const attempt = selected ? deletion.of(selected) : undefined;
     const failure = noticeDeleteFailure(attempt);
     const sending = attempt?.phase === 'sending';
-    const failureOf = (notice: Notice) => noticeDeleteFailure(deletion.of(notice));
-    // Keep failure recovery reachable without overwriting the user's expansion choice.
-    const hasEndedFailure = expired.some(failureOf);
-    const open = hasEndedFailure || (expiredOpen ?? (selected !== null && expired.includes(selected)));
+    const open = expiredOpen ?? (selected !== null && expired.includes(selected));
     const row = (notice: Notice, ended: boolean) => {
       const rowFailure = notice.id === focus ? null : failureOf(notice);
       return <li key={notice.id}>
@@ -168,7 +171,7 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
         ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('noticesNoNotices')}
           action={canWrite ? <Button size="sm" onClick={() => openWith({ kind: 'form', notice: null })}>{m('noticesWriteNotice2')}</Button> : undefined} />
         : <QueryView widgetName={m('noticesNotices')} query={query}>
-          {data => body(data.items)}
+          {body}
         </QueryView>}
     </div>
     {dialog?.kind === 'form' && <NoticeFormDialog key={dialog.notice?.id ?? 'new'} notice={dialog.notice} ko={lang === 'ko'} scopes={session.scopes} onDone={onDone} />}
