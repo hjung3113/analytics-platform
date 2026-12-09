@@ -31,6 +31,10 @@ export const unreachableEndpointGroups = [
       'logKnowledge.specSubjectItems', 'logKnowledge.topViewRevisionOptions'],
   },
   {
+    reason: 'Attachment previews open after selecting a linked file in an Item or validation issue detail.',
+    ids: ['logKnowledge.itemAttachmentPreview', 'logLifecycle.issueAttachmentPreview'],
+  },
+  {
     reason: 'Log Lifecycle needs selected evidence, diagnostics, project/round subviews or a validation issue.',
     ids: ['logLifecycle.diagnosticItem', 'logLifecycle.diagnostics', 'logLifecycle.evidenceStates', 'logLifecycle.excerpt',
       'logLifecycle.hierarchy', 'logLifecycle.projectEvents', 'logLifecycle.roundDiscussion', 'logLifecycle.roundEvidence',

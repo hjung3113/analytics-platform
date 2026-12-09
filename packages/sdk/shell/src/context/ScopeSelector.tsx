@@ -145,13 +145,20 @@ function SiteRows({ state, site, onRequest, onStatus }: { state: AccessRequestSt
     retryFocus.current = false;
     if (document.activeElement === null || document.activeElement === document.body) requestRow.current?.focus();
   }, [shown.read, shown.pending]);
+  // An admin who may grant the site to themself also gets the console's prefilled grant form (#3764), whatever the request's own state.
+  const grantRow = shown.grantHref === undefined ? null : <DropdownMenuItem data-access-request="grant" onSelect={() => { if (shown.grantHref !== undefined) onStatus(shown.grantHref); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+    {t('accessRequestSiteDirectGrant', { site: site.label })}
+  </DropdownMenuItem>;
   if (shown.pending) {
-    return <DropdownMenuItem data-access-request="pending" disabled={shown.statusHref === null} onSelect={() => { if (shown.statusHref !== null) onStatus(shown.statusHref); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
-      {t('accessRequestSitePending', { site: site.label })}
-    </DropdownMenuItem>;
+    return <>
+      <DropdownMenuItem data-access-request="pending" disabled={shown.statusHref === null} onSelect={() => { if (shown.statusHref !== null) onStatus(shown.statusHref); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+        {t('accessRequestSitePending', { site: site.label })}
+      </DropdownMenuItem>
+      {grantRow}
+    </>;
   }
   const { requestHref } = shown;
-  if (requestHref === null) return null;
+  if (requestHref === null) return grantRow;
   if (shown.read === 'checking') {
     // The row keeps its place and stays focusable; selecting it does nothing until the read answers.
     return <DropdownMenuItem data-access-request="checking" aria-disabled="true" aria-busy="true" onSelect={event => event.preventDefault()} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
@@ -163,6 +170,7 @@ function SiteRows({ state, site, onRequest, onStatus }: { state: AccessRequestSt
       onSelect={() => { if (requestHref === undefined) onRequest(); else onStatus(requestHref); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
       {t('accessRequestSiteRooms', { site: site.label, count: site.missing })}
     </DropdownMenuItem>
+    {grantRow}
     {shown.read === 'error' && canRetry && <DropdownMenuItem aria-disabled={retrying || undefined} aria-busy={retrying || undefined}
       onSelect={event => { event.preventDefault(); if (retrying) return; retryFocus.current = true; run(); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
       {retrying ? <Loader2 className="mr-2 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <RotateCw className="mr-2 size-3.5" aria-hidden />}{t('accessRequestRecheck')}

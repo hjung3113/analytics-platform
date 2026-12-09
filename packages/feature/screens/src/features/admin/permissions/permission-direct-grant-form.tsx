@@ -1,4 +1,5 @@
 import {
+  adminModuleBypassFor,
   isCapability,
   isDeclaredCapabilityId,
   isTokenOnlyCapability,
@@ -64,8 +65,10 @@ type DirectGrantCandidate = PermissionGrantOptions['candidates'][number];
 
 export type DirectGrantDraft = {
   actorId: string;
-  capability: 'voc.read';
+  capability: string;
   managedSystemId: string | null;
+  /** A Site or 공정 grant of `scope.read` (the blocked place's target, #3764); absent = a Managed System grant. */
+  scope?: { kind: 'site' | 'site_room'; site: string; room: string };
   reason: string;
   expirationDate: string;
 };
@@ -388,7 +391,8 @@ export function PermissionDirectGrantForm({
               onPendingChange={setBusy}
               {...(prefilledDraft
                 ? {
-                    initialCandidateKey: `voc.read|${prefilledDraft.managedSystemId ?? 'workspace'}`,
+                    initialCandidateKey: `${prefilledDraft.capability}|${prefilledDraft.managedSystemId ?? 'workspace'}`,
+                    ...(prefilledDraft.scope ? { initialScope: prefilledDraft.scope } : {}),
                     initialReason: prefilledDraft.reason,
                     initialExpirationDate: prefilledDraft.expirationDate,
                   }
@@ -419,6 +423,7 @@ function DirectGrantFields({
   onCreated,
   onPendingChange,
   initialCandidateKey = '',
+  initialScope,
   initialReason = '',
   initialExpirationDate = '',
 }: {
@@ -438,6 +443,7 @@ function DirectGrantFields({
   ) => void;
   onPendingChange: (pending: boolean) => void;
   initialCandidateKey?: string;
+  initialScope?: { kind: 'site' | 'site_room'; site: string; room: string };
   initialReason?: string;
   initialExpirationDate?: string;
 }) {
@@ -447,12 +453,12 @@ function DirectGrantFields({
   const actorId = me.data?.actor.id ?? null;
   const [selectedCandidateKeys, setSelectedCandidateKeys] = React.useState<string[]>(initialCandidateKey ? [initialCandidateKey] : []);
   const [submittedCandidates, setSubmittedCandidates] = React.useState<DirectGrantCandidate[]>([]);
-  const [grantScopeKind, setGrantScopeKind] = React.useState<GrantScopeKind>('managed_system');
+  const [grantScopeKind, setGrantScopeKind] = React.useState<GrantScopeKind>(initialScope?.kind ?? 'managed_system');
   const groups = usePermissionGroups({ kind: 'operator' }, grantScopeKind === 'managed_system');
   const [presetSystem, setPresetSystem] = React.useState('');
   const [presetOrigin, setPresetOrigin] = React.useState<string | null>(null);
-  const [scopeSite, setScopeSite] = React.useState('');
-  const [scopeRoom, setScopeRoom] = React.useState('');
+  const [scopeSite, setScopeSite] = React.useState(initialScope?.site ?? '');
+  const [scopeRoom, setScopeRoom] = React.useState(initialScope?.room ?? '');
   // The advisory `scope.read` candidate names the Site·공정 kinds; its catalog values come from the candidate read.
   const scopeCandidate = options.candidates.find((candidate) => candidate.scope_kinds !== undefined);
   const systemCandidates = options.candidates.filter((candidate) => candidate.scope_kinds === undefined);
@@ -493,6 +499,11 @@ function DirectGrantFields({
     return candidate ? [candidate] : [];
   });
   const selectedCandidate = selectedCandidates[0];
+  // The Admin role satisfies a capability only where a module bypass says so (`CAPABILITY_META.adminModuleBypass`);
+  // elsewhere the grant changes what the Admin holds, so the note covers the chosen targets only when all are bypassed.
+  const adminAlreadyHolds = options.recipient.role_level === 'admin'
+    && selectedCandidates.length > 0
+    && selectedCandidates.every(candidate => isCapability(candidate.capability) && adminModuleBypassFor(candidate.capability) !== 'none');
   const originGroup = (groups.data ?? []).find(group => group.id === presetOrigin && selectedCandidates.length > 0 && selectedCandidates.every(candidate => presetScopeCandidates(systemCandidates, group.capabilities, presetSystem).includes(candidate)));
   const batch = scopeGrant === null && (selectedCandidates.length > 1 || originGroup !== undefined);
   const overLimit = selectedCandidateKeys.length > PERMISSION_BATCH_MAX_ITEMS;
@@ -649,7 +660,7 @@ function DirectGrantFields({
               ? `${options.recipient.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}`
               : `${options.recipient.display_name} · ${roleLevelLabel(options.recipient.role_level)}`}
         </p>
-        {options.recipient.role_level === 'admin' ? (
+        {adminAlreadyHolds ? (
           <p className="text-sm text-text-secondary" data-testid="direct-grant-admin-note">
             {DIRECT_GRANT_COPY.adminRoleNote}
           </p>

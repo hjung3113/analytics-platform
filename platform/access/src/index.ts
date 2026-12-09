@@ -29,7 +29,7 @@ export const manifests: MenuEntry[] = [
     description: { ko: '활성 권한·명시적 거부 조회 · 권한 회수·거부 해제', en: 'Active grants and explicit denies · Review · Grant revocation and deny removal' },
     path: '/operations/permission-grants', icon: KeyRound, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
-    pageKeys: ['tab', 'focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
+    pageKeys: ['tab', 'focus', 'grantCapability', 'grantSystem', 'grantSite', 'grantRoom', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
     component: lazy(() => import('./pages/FeaturePermissionGrants')),
   },
   {

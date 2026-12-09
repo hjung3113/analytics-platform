@@ -143,11 +143,16 @@ export const stateChangeErrorText = {
 
 /** The VF 검토 항목 detail (#3809). Copy shared with the Round's VF tab stays in the screen's `vfText`. */
 export const vfItemText = {
+  copyLocator: { ko: '산출물 위치 복사', en: 'Copy artifact location' },
+  locatorCopied: { ko: '산출물 위치를 복사했습니다.', en: 'Artifact location copied.' },
+  locatorCopyFailed: { ko: '산출물 위치를 복사하지 못했습니다.', en: 'Could not copy the artifact location.' },
   copyLink: { ko: '링크 복사', en: 'Copy link' },
   linkCopied: { ko: '링크를 복사했습니다.', en: 'Link copied.' },
   copyFailed: { ko: '링크를 복사하지 못했습니다.', en: 'Could not copy the link.' },
   classification: { ko: '분류', en: 'Classification' },
   description: { ko: '설명', en: 'Description' },
+  openRuleResult: { ko: '규칙 결과 열기', en: 'Open rule result' },
+  openNumberedRuleResult: (number: number) => ({ ko: `규칙 결과 ${number} 열기`, en: `Open rule result ${number}` }),
   decidability: { ko: '결정 가능 여부', en: 'Decidability' },
   reviewState: {
     decidable: { ko: '결정 가능', en: 'Decidable' },
@@ -186,4 +191,13 @@ export const vfItemText = {
   historyCategory: { ko: '결정 이력', en: 'Decision history' },
   activityEmpty: { ko: '결정 이력이 없습니다.', en: 'No decisions yet.' },
   recentOnly: (count: number) => ({ ko: `최근 ${count}건만 표시합니다.`, en: `Showing the latest ${count} only.` }),
+} as const;
+
+export const fileMessages = {
+  removeHint: { ko: '삭제 사유는 항목을 볼 수 있는 사람에게 공개됩니다. 개인정보는 적지 마세요.', en: 'Anyone who can read this item can see the reason. Leave personal information out.' },
+  linkFailed: { ko: '올린 파일을 항목에 첨부하지 못했습니다.', en: 'Could not attach the uploaded file.' },
+  historyAttached: { ko: '첨부 추가', en: 'File attached' },
+  historyDeleted: { ko: '첨부 삭제', en: 'File deleted' },
+  more: { ko: '이전 첨부 보기', en: 'Show earlier attachments' },
+  listFailed: { ko: '첨부 목록을 불러오지 못했습니다.', en: 'Could not load attachments.' },
 } as const;

@@ -147,6 +147,15 @@ function closeStub() {
 const queueHtml = () => (document.querySelector('[data-testid="vf-my-queue"]')?.innerHTML ?? '').replace(/_r_[0-9a-z]+_/g, '_r_');
 
 describe('MyQueuePage with an injected VF item view (#3809)', () => {
+  it('labels a UUID item with a short ID while the Round link keeps the full ID', async () => {
+    const id = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    mount(() => page([id]));
+    await waitFor(() => expect(itemLink('af038e23…')).not.toBeNull());
+    const item = itemLink('af038e23…')!;
+    expect(item.textContent).toBe('af038e23…');
+    expect(new URL(item.href).searchParams.get('vfItem')).toBe(id);
+  });
+
   it('without a view, a plain click on an item link still navigates to the Round item', async () => {
     mount(() => page(['VF-002']));
     await waitFor(() => expect(itemLink('VF-002')).not.toBeNull());

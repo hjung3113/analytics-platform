@@ -5,6 +5,8 @@
 
 import { z } from 'zod';
 
+import { attachmentDeletedDetail } from './attachments.js';
+
 import { KNOWLEDGE_ITEM_FILES_PER_ATTACH } from '../knowledge-item-activity.js';
 
 export const LOG_KNOWLEDGE_ITEM_AUDIT_EVENT_TYPES = [
@@ -13,6 +15,7 @@ export const LOG_KNOWLEDGE_ITEM_AUDIT_EVENT_TYPES = [
   'knowledge.item.assessed',
   'knowledge.item.commented',
   'knowledge.item.files_attached',
+  'knowledge.item.file_deleted',
   'knowledge.item.derived',
   'knowledge.item.archived',
   'knowledge.item.restored',
@@ -49,6 +52,7 @@ export const LOG_KNOWLEDGE_ITEM_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'knowledge.item.assessed': logKnowledgeItemDetailSchema,
   'knowledge.item.commented': logKnowledgeItemCommentDetailSchema,
   'knowledge.item.files_attached': logKnowledgeItemFilesAttachedDetailSchema,
+  'knowledge.item.file_deleted': attachmentDeletedDetail,
   'knowledge.item.derived': logKnowledgeItemDetailSchema,
   'knowledge.item.archived': logKnowledgeItemDetailSchema,
   'knowledge.item.restored': logKnowledgeItemDetailSchema,

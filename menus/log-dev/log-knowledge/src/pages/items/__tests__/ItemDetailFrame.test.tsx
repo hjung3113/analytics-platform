@@ -553,7 +553,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
     };
     const links = (name: string) => within(detailSection(name)).queryAllByRole('link');
 
-    it('links each file name with the adapter’s download href, in «첨부» and on the cited evidence row, never for a gone file', async () => {
+    it('links each file name with the adapter’s download href, in «첨부» and uses a preview chip for a ranged evidence row', async () => {
       citing();
       const downloads = { ...adapter, fileDownloadHref: (id: string) => `/download/${id}` };
       window.history.replaceState(null, '', `/log/knowledge/items/${ITEM}?v=1`);
@@ -562,19 +562,20 @@ describe('지식 Item 상세 frame (#3808)', () => {
       expect(links('첨부').map(link => [link.textContent, link.getAttribute('href')])).toEqual([
         [FILE_A.fileName, `/download/${FILE_A.id}`], [FILE_B.fileName, `/download/${FILE_B.id}`],
       ]);
-      expect(links('근거').map(link => [link.textContent, link.getAttribute('href')])).toEqual([[FILE_A.fileName, `/download/${FILE_A.id}`]]);
+      expect(links('근거')).toEqual([]);
+      expect(within(detailSection('근거')).getByRole('button', { name: `${FILE_A.fileName} · 3–7행` })).toBeTruthy();
       expect(detailSection('근거').textContent).toContain('삭제된 파일');
       expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
     });
 
-    it('marks each file in «첨부» and on the cited evidence row with a file icon, and names the evidence kind «첨부» (owner term)', async () => {
+    it('marks each file in «첨부» and on the cited evidence row with an icon, and names the evidence kind «첨부» (owner term)', async () => {
       citing();
       mount();
       await loaded();
       for (const row of within(detailSection('첨부')).getAllByRole('listitem')) expect(row.querySelector('svg.lucide-file')).not.toBeNull();
       const cited = within(detailSection('근거')).getAllByRole('listitem')[0]!;
       expect(cited.firstElementChild!.textContent).toBe('첨부');
-      expect(cited.querySelector('svg.lucide-file')).not.toBeNull();
+      expect(cited.querySelector('svg.lucide-quote')).not.toBeNull();
     });
 
     it('shows the names as plain text where the adapter hands out no download, and each file’s size', async () => {
@@ -590,6 +591,22 @@ describe('지식 Item 상세 frame (#3808)', () => {
     });
   });
 
+  it('names each uploader once as a tab stop and points a later file of the same person at that id (ActorName list)', async () => {
+    const FILE_C: ItemFile = { ...FILE_B, id: '0000000a-0000-4000-8000-000000000003', fileName: 'again.log', uploadedBy: FILE_A.uploadedBy };
+    recOf(ITEM)!.files = [FILE_A, FILE_B, FILE_C];
+    mount();
+    await loaded();
+    const rows = within(detailSection('첨부')).getAllByRole('listitem');
+    const first = rows[0]!.querySelector('[aria-describedby]') as HTMLElement;
+    expect(first.getAttribute('tabindex')).toBe('0');
+    const descriptionId = first.getAttribute('aria-describedby')!;
+    expect(document.getElementById(descriptionId)!.textContent).toBe(FILE_A.uploadedBy);
+    const repeat = rows[2]!.querySelector(`[title="${FILE_A.uploadedBy}"]`) as HTMLElement;
+    expect(repeat.hasAttribute('tabindex')).toBe(false);
+    expect(repeat.getAttribute('aria-describedby')).toBe(descriptionId);
+    expect(rows[1]!.querySelector('[aria-describedby][tabindex="0"]')).not.toBeNull();
+  });
+
   it('lists the Item’s files in «첨부» right after 근거: name, time and uploader, never a hash or key (#3808 f2)', async () => {
     recOf(ITEM)!.files = [FILE_A, FILE_B];
     mount();
@@ -597,14 +614,15 @@ describe('지식 Item 상세 frame (#3808)', () => {
     const files = detailSection('첨부');
     expect(files.querySelector('h3')!.textContent).toBe('첨부2');
     const rows = within(files).getAllByRole('listitem');
-    expect(rows.map(row => row.firstElementChild!.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
+    expect(rows.map(row => row.querySelector('[title]')?.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
     expect(rows[0]!.querySelector(`[title="${FILE_A.uploadedBy}"]`)).not.toBeNull();
     expect(rows[0]!.textContent).toMatch(/\d/);
     expect(detailSection('근거').compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(files.compareDocumentPosition(detailSection('대상')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('has no «첨부» region for an Item without a file (never an always-empty control)', async () => {
+  it('has no «첨부» region for a reader of an Item without a file', async () => {
+    session = reader;
     mount();
     await loaded();
     expect(detailSection('근거')).toBeTruthy();
@@ -621,8 +639,8 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await loaded();
     const [cited, gone] = within(detailSection('근거')).getAllByRole('listitem');
     const pairs = (row: HTMLElement) => within(row).getAllByRole('term').map(term => [term.textContent, term.nextElementSibling!.textContent]);
-    expect(pairs(cited!)).toEqual([['파일', FILE_A.fileName], ['행', 'Sheet1 · 3–7행'], ['메모', '압력 급변']]);
-    expect(pairs(gone!)).toEqual([['파일', '삭제된 파일'], ['행', '3행']]);
+    expect(pairs(cited!)).toEqual([['파일', `${FILE_A.fileName} · Sheet1 · 3–7행`], ['메모', '압력 급변']]);
+    expect(pairs(gone!)).toEqual([['파일', '삭제된 파일 · 3–3행']]);
     expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
     expect(detailSection('근거').textContent).not.toContain('ab'.repeat(32));
     expect(detailSection('근거').textContent).not.toContain(FILE_A.id);

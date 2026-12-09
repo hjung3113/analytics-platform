@@ -12,7 +12,7 @@ import { Button } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
-import { adapterEpoch, lifecycleApi as api } from './lifecycleApi';
+import { adapterEpoch, lifecycleApi as api, lifecycleIds } from './lifecycleApi';
 
 function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyAction, filterKey, loading }: TableParts<T>) {
   const { lang } = useI18n();
@@ -44,7 +44,7 @@ function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projec
     const label = event ? formatText(event, lang) : e.kind;
     return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [snapshot(e.before, lang), snapshot(e.after, lang)] } };
   });
-  return <AuditTimeline events={mapped} />;
+  return <div className="min-w-0 [overflow-wrap:anywhere]"><AuditTimeline events={mapped} /></div>;
 }
 const roundSourceMessages = { roundSourceReadonly: lifecycleMessages.roundSourceReadonly };
 
@@ -100,6 +100,7 @@ function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Present
   const changeState = api.useAction('validationIssueChangeState');
   if (!comments) throw new Error('Missing issue comment host');
   return <IssueDetail {...parts} api={api} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
+    citations={comments.citationDraft(parts.issueId)}
     triage={can(ISSUE_TRIAGE) ? changeState : undefined} />;
 }
 
@@ -185,7 +186,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     ...['requestedFrom','requestedTo'].map(key => ({ key, label: { ko: key, en: key }, valid: isRequestPeriodValue })),
   ]);
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
-  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
+  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
     {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} {...(roundId ? { roundId } : {})} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : <ModelsScreen {...props} title={tx(lifecycleMessages.models)} />}
   </PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

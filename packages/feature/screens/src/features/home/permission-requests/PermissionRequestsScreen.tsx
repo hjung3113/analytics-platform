@@ -62,6 +62,8 @@ import {
 } from '@ap/feature-shared';
 import {
   Button,
+  FormLayout,
+  GROUPED_SELECTION_MESSAGES,
   GroupedSelectionList,
   Label,
   Select,
@@ -74,6 +76,7 @@ import {
   Textarea,
 } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { X } from 'lucide-react';
 import * as React from 'react';
 
 // What may be requested, by whom, and which capabilities take a Managed System come from the declarations the server's
@@ -83,6 +86,7 @@ const managedSystemScope = (capability: string) => (isCapability(capability) ? (
 const WORKSPACE_WIDE = '__workspace__';
 const REASON_MAX = 2000;
 const SKELETON_KEYS = ['skeleton-0', 'skeleton-1', 'skeleton-2'];
+const SELECTION_COPY = GROUPED_SELECTION_MESSAGES.ko;
 // The request target kind: a feature capability (today's form) or a Site·공정 `scope.read` target (ADR-0154).
 type TargetKind = 'capability' | PermissionScopeTargetKind;
 type PermissionRequestsProps = {
@@ -95,7 +99,7 @@ type PermissionRequestsProps = {
 
 export function PermissionRequestsScreen(props: PermissionRequestsProps = {}): React.ReactElement {
   return (
-    <div className="flex w-full flex-col gap-6" data-testid="permission-requests">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
       <NewRequestForm key={JSON.stringify([props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} />
       <MyRequests />
@@ -295,19 +299,268 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     else if (nextSystemCapabilities.some(capability => managedSystemScope(capability) !== 'optional') && managedSystemId === WORKSPACE_WIDE) setManagedSystemId('');
   };
 
-  return (
-    <section
-      aria-labelledby="permission-request-new-title"
-      className="flex max-w-2xl flex-col gap-4"
-    >
+  const onManualCapabilityChange = (next: string[]) => {
+    if (mutation.isPending) return;
+    setSelectionVersion(version => version + 1);
+    setOrigin(null);
+    onCapabilityChange(next);
+  };
+
+  const header = (
+    <>
       <h2 id="permission-request-new-title" className="text-base font-semibold text-text-primary">
         {COPY.newRequest}
       </h2>
       <PermissionGroupCatalog selected={origin?.id ?? null} selectionVersion={selectionVersion} requestable={requestable}
         {...(sentManagedSystemId ? { managedSystemId: sentManagedSystemId } : {})} {...(permissionGroup ? { linkId: permissionGroup } : {})} {...(groupLink ? { groupLink } : {})}
         disabled={mutation.isPending} onPick={(group, next) => { setTargetKind('capability'); onCapabilityChange(next); setOrigin({ id: group.id, capabilities: group.capabilities }); }} />
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="permission-request-target-kind">{COPY.targetKind}</Label>
+        <Select
+          value={targetKind}
+          onValueChange={(next) => {
+            setTargetKind(next as TargetKind);
+            setSelectionVersion(version => version + 1);
+            setOrigin(null);
+            setBatchError(null);
+            setScopeSite('');
+            setScopeRoom('');
+            setScopeError({ site: null, room: null });
+          }}
+          disabled={mutation.isPending}
+        >
+          <SelectTrigger id="permission-request-target-kind" aria-label={COPY.targetKind}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="capability">{PERMISSION_SCOPE_COPY.kindCapability}</SelectItem>
+              <SelectItem value="site">{PERMISSION_SCOPE_COPY.kindSite}</SelectItem>
+              <SelectItem value="site_room">{PERMISSION_SCOPE_COPY.kindSiteRoom}</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
+    </>
+  );
+
+  const scopeFields = scopeKind !== null ? (
+    <PermissionScopeTargetFields
+      idPrefix="permission-request-scope"
+      mode="request"
+      draft={{ kind: scopeKind, site: scopeSite, room: scopeRoom }}
+      onChange={(next) => {
+        setScopeSite(next.site);
+        setScopeRoom(next.room);
+        setScopeError({ site: null, room: null });
+      }}
+      disabled={mutation.isPending}
+      siteError={scopeError.site}
+      roomError={scopeError.room}
+      siteRef={scopeSiteRef}
+      roomRef={scopeRoomRef}
+    />
+  ) : null;
+
+  const capabilityField = (
+    <div className="flex flex-col gap-2">
+      <div
+        ref={capabilityRef}
+        id="permission-request-capability"
+        tabIndex={-1}
+        className="flex flex-col gap-2 rounded-md scroll-mt-[var(--page-sticky-offset,0px)] outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
+        aria-labelledby="permission-request-capability-label"
+        aria-invalid={capabilityError !== null}
+        aria-describedby={
+          capabilityError !== null ? 'permission-request-capability-error' : undefined
+        }
+      >
+        <Label id="permission-request-capability-label">{COPY.capability}</Label>
+        {capabilityError !== null && (
+          <p
+            id="permission-request-capability-error"
+            role="alert"
+            className="text-xs text-text-danger"
+          >
+            {capabilityError}
+          </p>
+        )}
+      </div>
+      <div className="rounded-md border border-border-subtle p-4 [--grouped-selection-sticky-top:var(--page-sticky-offset,0px)]">
+        <GroupedSelectionList mode="multiple" density="comfortable" selectionSummary="count"
+          aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
+          value={capabilities} onChange={onManualCapabilityChange}
+          groups={groupPermissionItems([
+            ...requestablePlatform.map(capability => {
+              const item = permissionSelectionItem(capability);
+              return requiresScreenRole(capability)
+                ? { ...item, capability, description: `${item.description} ${COPY.findingRoleRequired}` }
+                : { ...item, capability };
+            }),
+            ...requestableDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared), capability: item.id as `ext.${string}` })),
+          ].map(item => ({ ...item,
+            ...(batchError?.capability === item.id ? { badge: { label: COPY.rejected, tone: 'danger' as const } } : {}),
+          })))} />
+      </div>
+    </div>
+  );
+
+  const managedSystemField = showManagedSystem ? (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor="permission-request-managed-system">
+        {managedSystemOptional ? COPY.managedSystem : COPY.managedSystemRequired}
+      </Label>
+      {managedSystems.isLoading ? (
+        <Skeleton className="h-10 w-full" />
+      ) : managedSystems.isError ? (
+        <p className="text-sm text-text-danger">
+          {mapUnknownError(managedSystems.error).message}
+        </p>
+      ) : (
+        <>
+          {activeSystems.length === 0 && (
+            <p className="text-sm text-text-muted">{COPY.noManagedSystems}</p>
+          )}
+          <Select
+            value={managedSystemId}
+            onValueChange={(next) => {
+              setManagedSystemId(next);
+              setSystemError(null);
+            }}
+            disabled={mutation.isPending}
+          >
+            <SelectTrigger
+              ref={systemRef}
+              id="permission-request-managed-system"
+              aria-label={COPY.managedSystem}
+              aria-invalid={systemError !== null}
+              aria-describedby={
+                systemError !== null ? 'permission-request-managed-system-error' : undefined
+              }
+            >
+              <SelectValue placeholder={COPY.managedSystemPlaceholder} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {managedSystemOptional && (
+                  <SelectItem value={WORKSPACE_WIDE}>{COPY.workspaceWide}</SelectItem>
+                )}
+                {activeSystems.map((ms) => (
+                  <SelectItem key={ms.id} value={ms.id}>
+                    {systemLabels.get(ms.id) ?? ms.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {systemError !== null && (
+            <p
+              id="permission-request-managed-system-error"
+              role="alert"
+              className="text-xs text-text-danger"
+            >
+              {systemError}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  ) : null;
+
+  const reasonField = (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor="permission-request-reason">{COPY.reasonRequired}</Label>
+      <Textarea
+        ref={reasonRef}
+        id="permission-request-reason"
+        maxLength={REASON_MAX}
+        value={reason}
+        disabled={mutation.isPending}
+        aria-invalid={reasonError !== null}
+        aria-describedby={reasonError !== null ? 'permission-request-reason-error' : undefined}
+        onChange={(event) => {
+          setReason(event.target.value);
+          setReasonError(null);
+        }}
+      />
+      {reasonError !== null && (
+        <p
+          id="permission-request-reason-error"
+          role="alert"
+          className="text-xs text-text-danger"
+        >
+          {reasonError}
+        </p>
+      )}
+    </div>
+  );
+
+  const findingRoleNote = showFindingRoleNote ? (
+    <p id="permission-request-finding-role-note" className="text-sm text-text-secondary">
+      {COPY.findingRoleRequired}
+    </p>
+  ) : null;
+
+  const summary = isScope ? null : (
+    <>
+      {capabilities.length === 0 ? (
+        <p className="text-xs text-text-secondary">{SELECTION_COPY.none}</p>
+      ) : (
+        <div className="flex max-h-60 shrink-0 flex-wrap gap-2 overflow-y-auto p-1" role="group" aria-label={SELECTION_COPY.selectedCount(capabilities.length)}>
+          {capabilities.map(capability => {
+            const label = getCapabilityDisplayLabel(capability, declared);
+            return (
+              <Button
+                key={capability}
+                type="button"
+                variant="secondary"
+                size="sm"
+                wrapText
+                spacing="compact"
+                padding="compact"
+                className="max-w-full"
+                aria-label={SELECTION_COPY.removeSelection(label)}
+                disabled={mutation.isPending}
+                onClick={event => {
+                  const button = event.currentTarget;
+                  if (event.detail === 0 && button.ownerDocument.activeElement === button) {
+                    const adjacent = button.nextElementSibling ?? button.previousElementSibling;
+                    // With no capability selected, Managed System is also removed and the reason remains.
+                    (adjacent instanceof HTMLButtonElement ? adjacent : reasonRef.current)?.focus();
+                  }
+                  onManualCapabilityChange(capabilities.filter(selected => selected !== capability));
+                }}
+              >
+                <span className="min-w-0 wrap-anywhere">{label}</span>
+                <X className="size-3 shrink-0 text-text-muted" aria-hidden />
+              </Button>
+            );
+          })}
+        </div>
+      )}
+      {managedSystemField}
+      {reasonField}
+      {findingRoleNote}
+      {overLimit ? <p role="alert" className="text-xs text-text-danger">{COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p> : null}
+      {batchError ? <p role="alert" className="text-xs text-text-danger">{getCapabilityDisplayLabel(batchError.capability, declared)}: {batchError.message}</p> : null}
+    </>
+  );
+
+  const actions = (
+    <Button
+      type="submit"
+      variant="primary"
+      size="sm"
+      aria-describedby={showFindingRoleNote ? 'permission-request-finding-role-note' : undefined}
+      disabled={mutation.isPending || overLimit}
+    >
+      {COPY.submit}
+    </Button>
+  );
+
+  return (
+    <section aria-labelledby="permission-request-new-title">
       <form
-        className="flex flex-col gap-4"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -315,201 +568,9 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
           submit();
         }}
       >
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="permission-request-target-kind">{COPY.targetKind}</Label>
-          <Select
-            value={targetKind}
-            onValueChange={(next) => {
-              setTargetKind(next as TargetKind);
-              setSelectionVersion(version => version + 1);
-              setOrigin(null);
-              setBatchError(null);
-              setScopeSite('');
-              setScopeRoom('');
-              setScopeError({ site: null, room: null });
-            }}
-            disabled={mutation.isPending}
-          >
-            <SelectTrigger id="permission-request-target-kind" aria-label={COPY.targetKind}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="capability">{PERMISSION_SCOPE_COPY.kindCapability}</SelectItem>
-                <SelectItem value="site">{PERMISSION_SCOPE_COPY.kindSite}</SelectItem>
-                <SelectItem value="site_room">{PERMISSION_SCOPE_COPY.kindSiteRoom}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {scopeKind !== null && (
-          <PermissionScopeTargetFields
-            idPrefix="permission-request-scope"
-            mode="request"
-            draft={{ kind: scopeKind, site: scopeSite, room: scopeRoom }}
-            onChange={(next) => {
-              setScopeSite(next.site);
-              setScopeRoom(next.room);
-              setScopeError({ site: null, room: null });
-            }}
-            disabled={mutation.isPending}
-            siteError={scopeError.site}
-            roomError={scopeError.room}
-            siteRef={scopeSiteRef}
-            roomRef={scopeRoomRef}
-          />
-        )}
-
-        {!isScope && (
-          <div className="flex flex-col gap-2">
-            <Label id="permission-request-capability-label">{COPY.capability}</Label>
-            <div
-                ref={capabilityRef}
-                id="permission-request-capability"
-                tabIndex={-1}
-                // Its own bounded scroll region, as in the token drawers: the reason, submit and «내 권한 요청» stay near, and
-                // the list's sticky selection header sticks inside this box instead of under the page header.
-                className="max-h-[min(28rem,55vh)] overflow-y-auto rounded-md border border-border-subtle px-3 outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
-                aria-labelledby="permission-request-capability-label"
-                aria-invalid={capabilityError !== null}
-                aria-describedby={
-                  capabilityError !== null ? 'permission-request-capability-error' : undefined
-                }
-            >
-              <GroupedSelectionList mode="multiple" density="compact" selectionSummary="chips"
-                aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
-                value={capabilities} onChange={next => { if (!mutation.isPending) { setSelectionVersion(version => version + 1); setOrigin(null); onCapabilityChange(next); } }}
-                groups={groupPermissionItems([
-                  ...requestablePlatform.map(capability => {
-                    const item = permissionSelectionItem(capability);
-                    return requiresScreenRole(capability)
-                      ? { ...item, capability, description: `${item.description} ${COPY.findingRoleRequired}` }
-                      : { ...item, capability };
-                  }),
-                  ...requestableDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared), capability: item.id as `ext.${string}` })),
-                ].map(item => ({ ...item,
-                  ...(batchError?.capability === item.id ? { badge: { label: COPY.rejected, tone: 'danger' as const } } : {}),
-                })))} />
-            </div>
-            {overLimit ? <p role="alert" className="text-xs text-text-danger">{COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p> : null}
-            {batchError ? <p role="alert" className="text-xs text-text-danger">{getCapabilityDisplayLabel(batchError.capability, declared)}: {batchError.message}</p> : null}
-            {capabilityError !== null && (
-              <p
-                id="permission-request-capability-error"
-                role="alert"
-                className="text-xs text-text-danger"
-              >
-                {capabilityError}
-              </p>
-            )}
-          </div>
-        )}
-
-        {showManagedSystem && (
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="permission-request-managed-system">
-              {managedSystemOptional ? COPY.managedSystem : COPY.managedSystemRequired}
-            </Label>
-            {managedSystems.isLoading ? (
-              <Skeleton className="h-10 w-full" />
-            ) : managedSystems.isError ? (
-              <p className="text-sm text-text-danger">
-                {mapUnknownError(managedSystems.error).message}
-              </p>
-            ) : (
-              <>
-                {activeSystems.length === 0 && (
-                  <p className="text-sm text-text-muted">{COPY.noManagedSystems}</p>
-                )}
-                <Select
-                  value={managedSystemId}
-                  onValueChange={(next) => {
-                    setManagedSystemId(next);
-                    setSystemError(null);
-                  }}
-                  disabled={mutation.isPending}
-                >
-                  <SelectTrigger
-                    ref={systemRef}
-                    id="permission-request-managed-system"
-                    aria-label={COPY.managedSystem}
-                    aria-invalid={systemError !== null}
-                    aria-describedby={
-                      systemError !== null ? 'permission-request-managed-system-error' : undefined
-                    }
-                  >
-                    <SelectValue placeholder={COPY.managedSystemPlaceholder} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {managedSystemOptional && (
-                        <SelectItem value={WORKSPACE_WIDE}>{COPY.workspaceWide}</SelectItem>
-                      )}
-                      {activeSystems.map((ms) => (
-                        <SelectItem key={ms.id} value={ms.id}>
-                          {systemLabels.get(ms.id) ?? ms.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                {systemError !== null && (
-                  <p
-                    id="permission-request-managed-system-error"
-                    role="alert"
-                    className="text-xs text-text-danger"
-                  >
-                    {systemError}
-                  </p>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="permission-request-reason">{COPY.reasonRequired}</Label>
-          <Textarea
-            ref={reasonRef}
-            id="permission-request-reason"
-            maxLength={REASON_MAX}
-            value={reason}
-            disabled={mutation.isPending}
-            aria-invalid={reasonError !== null}
-            aria-describedby={reasonError !== null ? 'permission-request-reason-error' : undefined}
-            onChange={(event) => {
-              setReason(event.target.value);
-              setReasonError(null);
-            }}
-          />
-          {reasonError !== null && (
-            <p
-              id="permission-request-reason-error"
-              role="alert"
-              className="text-xs text-text-danger"
-            >
-              {reasonError}
-            </p>
-          )}
-        </div>
-
-        <div>
-          {showFindingRoleNote ? (
-            <p id="permission-request-finding-role-note" className="mb-2 text-sm text-text-secondary">
-              {COPY.findingRoleRequired}
-            </p>
-          ) : null}
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            aria-describedby={showFindingRoleNote ? 'permission-request-finding-role-note' : undefined}
-            disabled={mutation.isPending || overLimit}
-          >
-            {COPY.submit}
-          </Button>
-        </div>
+        <FormLayout header={header} actions={actions} summary={summary}>
+          {isScope ? <>{scopeFields}{reasonField}</> : capabilityField}
+        </FormLayout>
       </form>
     </section>
   );

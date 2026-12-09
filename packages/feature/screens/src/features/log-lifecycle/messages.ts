@@ -1,6 +1,8 @@
 import { countedNoun, type HostText } from '../../lib/host/host-text';
 
 export const sharedText = {
+  evidenceCopied: { ko: '복사했습니다.', en: 'Copied.' },
+  evidenceCopyFailed: { ko: '복사하지 못했습니다.', en: 'Could not copy.' },
   latestExecution: { ko: '최신 실행', en: 'Latest execution' },
   attempt: { ko: '시도', en: 'Attempt' },
   decision: { ko: '결정', en: 'Decision' },

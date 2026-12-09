@@ -1,15 +1,15 @@
-import { catalogMessages, commonMessages, itemMessages } from '../../messages';
+import { catalogMessages, commonMessages, fileMessages, itemMessages } from '../../messages';
 import { SearchX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ApiResponse } from '@ap/contracts';
-import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
-import { ActorName, DetailDrawer, DetailRegions, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
+import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
+import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useActorNameList, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
-import { isUuid, ITEM_PUBLISH_PERMISSION, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
+import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
 import { itemWriteDraftKey, ItemWriteDrawer, useItemWriteDraft, type ItemWriteTarget } from './ItemWriteDrawer';
-import { EvidenceList, FileList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
-import { ItemActivity } from './ItemActivity';
+import { EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
+import { ItemActivity, useItemComments } from './ItemActivity';
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
 import { SubjectChips } from './ItemSubjects';
 import { isRevisionParam, itemNoLabel, revisionOf } from './itemModel';
@@ -46,7 +46,7 @@ function Header({ detail, viewing }: { detail: ItemDetailData; viewing: number }
  * The body region: the viewed Revision's blocks, its evidence, then the Item's lists (files, subjects, links, Revisions; picking one sets `?rev=`).
  * The single values (owner, type, the state axes) live in the properties column.
  */
-function Body({ detail }: { detail: ItemDetailData }) {
+function Body({ detail, attachments, preview }: { detail: ItemDetailData; attachments: React.ReactNode; preview: ReturnType<typeof useFileAttachments> }) {
   const { tx } = useI18n();
   const { setPage } = usePlatform();
   const { item, revision } = detail;
@@ -60,9 +60,8 @@ function Body({ detail }: { detail: ItemDetailData }) {
       <Button type="button" variant="link" size="sm" onClick={() => setPage({ rev: null })}>{tx(itemMessages.viewLatest)}</Button>
     </div>}
     <ItemBodyBlocks revision={revision} />
-    <Section title={tx(commonMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} /></Section>
-    {/* Only an Item with a file has the region (#3808 plan Decision 6: never an always-empty control). */}
-    {detail.files.length > 0 && <Section title={tx(itemMessages.itemFiles)} count={detail.files.length}><FileList files={detail.files} /></Section>}
+    <Section title={tx(commonMessages.evidence)} count={revision.evidence.length}><EvidenceList evidence={revision.evidence} onOpen={preview.openReference} /></Section>
+    {attachments}
     <Section title={tx(itemMessages.target)} count={detail.subjects.length}><SubjectChips subjects={detail.subjects} /></Section>
     <Section title={tx(itemMessages.linkedItems)} count={detail.links.length}><LinkList links={detail.links} /></Section>
     <Section title={tx(itemMessages.revision)} count={detail.revisions.length}>
@@ -147,6 +146,38 @@ export default function ItemDetail({ params }: PageProps) {
   return <PeopleNamesScope><ItemDetailScreen key={`${epoch}:${params.itemId}`} params={params} /></PeopleNamesScope>;
 }
 
+function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, waitingReason, refetch }: {
+  detail: ItemDetailData; write: PropertiesWrite | null;
+  canAttach: boolean; canDelete: boolean; canComment: boolean; waitingReason: string | undefined; refetch: () => void;
+}) {
+  const { lang } = useI18n();
+  const itemId = detail.item.id;
+  const [draft, updateDraft] = useState<FileCitationDraft | null>(null);
+  const comments = useItemComments(itemId, () => updateDraft(null));
+  const attach = useMenuAction(itemAttachFiles);
+  const remove = useMenuAction(itemDeleteFile);
+  const { fetch } = useMenuFetch(itemAttachmentPreviewEndpoint);
+  const uploaders = useActorNameList(detail.files.map(file => file.uploadedBy));
+  const files = useFileAttachments({
+    files: detail.files, canCite: canComment && !comments.locked, draft, updateDraft,
+    archivedAttachmentIds: new Set(detail.archivedAttachmentIds),
+    linkFile: id => attach.run({ id: itemId, attachmentIds: [id] }), linkPending: attach.pending, onLinked: refetch,
+    fetchPreview: (request, signal) => fetch({ ...request, itemId }, signal),
+  });
+  return <>
+    <DetailRegions regions={{
+      body: <Body detail={detail} preview={files} attachments={<FileAttachmentRegion generation={itemId} files={detail.files}
+        appearance="card" canAttach={canAttach} canDelete={canDelete} onPreview={files.openFile} link={files.link}
+        linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} disabledReason={waitingReason}
+        deletePending={remove.pending} deleteFile={(attachmentId, reason) => remove.run({ id: itemId, attachmentId, reason })}
+        renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <ActorName id={file.uploadedBy} {...uploaders(detail.files.indexOf(file))} /></>} />} />,
+      properties: <ItemProperties detail={detail} write={write} />,
+      activity: <ItemActivity item={detail.item} hasFiles={detail.files.length > 0} files={files} comments={comments} />,
+    }} />
+    {files.dialog}
+  </>;
+}
+
 function ItemDetailScreen({ params }: PageProps) {
   const { pageParam, setPage, can } = usePlatform();
   const { t, tx } = useI18n();
@@ -213,10 +244,12 @@ function ItemDetailScreen({ params }: PageProps) {
       action={<Button type="button" size="sm" variant="secondary" onClick={query.refetch}>{t('retry')}</Button>}>{tx(itemMessages.keptDetail)}</Callout>}
     {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
       : !known ? <NotFound revision={null} />
-      : <QueryView widgetName={tx(itemMessages.itemDetail)} query={view}>{data => data ? <DetailRegions regions={{
-        body: <Body detail={data} />,
-        properties: <ItemProperties detail={data} write={write} />,
-        activity: <ItemActivity item={data.item} hasFiles={data.files.length > 0} />,
-      }} /> : <NotFound revision={revisionNo} />}</QueryView>}
+      : <QueryView widgetName={tx(itemMessages.itemDetail)} query={view}>{data => data
+        ? <ItemDetailRegions detail={data} write={write} canAttach={canWrite && !archived}
+          canDelete={!!live && !archived && !previous && can(itemDeleteFile.permission)}
+          canComment={data.item.publicationState !== 'archived' && can(itemComment.permission)}
+          waitingReason={waitingReason ?? (data.revision.revisionNo !== data.item.latestRevisionNo ? tx(fileMessages.latestRevision) : undefined)}
+          refetch={query.refetch} />
+        : <NotFound revision={revisionNo} />}</QueryView>}
   </PlatformPage>;
 }

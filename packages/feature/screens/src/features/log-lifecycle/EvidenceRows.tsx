@@ -2,6 +2,7 @@ import { Button } from '@ap/ui';
 import type { EvidenceStateRow, ExcerptState, RoundDetail, RuleResult, ScreenProps, SourceState } from './contracts';
 import { evidenceText, sharedText } from './messages';
 import { ReadView, Section } from './presentation';
+import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 
 /** Two independent axes, each with its own wording: «원본 확인됨» and «삭제됨»/«만료» are never claimed (the server cannot know either). */
@@ -22,6 +23,7 @@ export const SOURCE_LABEL: Record<SourceState, string> = { no_permission: SOURCE
 /** Mounted only while the rule drawer shows this rule, so every open re-runs the read; the page hook hides a cached prior result. */
 export function RuleEvidence({ api, rule, round, onOpenSource, onExcerpt }: Pick<ScreenProps, 'api'> & { rule: RuleResult; round: RoundDetail; onOpenSource?: ((order: number, line: number) => void) | undefined; onExcerpt(index: number): void }) {
   const { tx } = useHostText();
+  const { shortUuidsIn } = useHostIds();
   const query = api.useRead<{ rows: EvidenceStateRow[] }>('evidenceStates', { ruleResultId: rule.id }, rule.evidence.length > 0);
   if (rule.evidence.length === 0) return <Section title={tx(evidenceText.sectionTitle)}><p role="status" className="text-xs text-text-secondary">{tx(evidenceText.empty)}</p></Section>;
   return <Section title={tx(evidenceText.sectionTitle)}><ReadView query={query} empty={tx(evidenceText.readEmpty)}>{data => data.rows.length === 0 ? <p role="status" className="text-xs text-text-secondary">{tx(evidenceText.empty)}</p> : data.rows.map(row => {
@@ -31,6 +33,6 @@ export function RuleEvidence({ api, rule, round, onOpenSource, onExcerpt }: Pick
     const reason = evidenceText.sourceReasons[row.sourceState];
     return <div key={row.evidenceIndex} className="grid min-w-0 gap-2 text-xs"><p className="break-all font-mono">{fileRef}:{line}</p>
       <dl className="grid gap-0.5"><dd>{tx(EXCERPT_TEXT[row.excerptState])}</dd><dd className={row.sourceState === 'hash_mismatch' ? 'text-text-warning-label' : undefined}>{tx(SOURCE_TEXT[row.sourceState])}</dd></dl>
-      <div className="flex flex-wrap gap-2">{sourceOpen ? <Button variant="link" size="toolbar" aria-label={`${rule.ruleId} ${fileRef}:${line} ${tx(sharedText.openSource)}`} onClick={() => onOpenSource(file.order, line)}>{tx(sharedText.openSource)}</Button> : <><span className="text-text-muted">{tx(sharedText.sourceUnavailable)}</span>{reason ? <span className="text-text-muted">{tx(reason)}</span> : null}</>}{row.excerptState === 'not_loaded' ? <Button variant="link" size="toolbar" onClick={() => onExcerpt(row.evidenceIndex)}>{tx(evidenceText.viewExcerpt)}</Button> : null}</div></div>;
+      <div className="flex flex-wrap gap-2">{sourceOpen ? <Button variant="link" size="toolbar" title={rule.ruleId} aria-label={`${shortUuidsIn(rule.ruleId)} ${fileRef}:${line} ${tx(sharedText.openSource)}`} onClick={() => onOpenSource(file.order, line)}>{tx(sharedText.openSource)}</Button> : <><span className="text-text-muted">{tx(sharedText.sourceUnavailable)}</span>{reason ? <span className="text-text-muted">{tx(reason)}</span> : null}</>}{row.excerptState === 'not_loaded' ? <Button variant="link" size="toolbar" onClick={() => onExcerpt(row.evidenceIndex)}>{tx(evidenceText.viewExcerpt)}</Button> : null}</div></div>;
   })}</ReadView></Section>;
 }

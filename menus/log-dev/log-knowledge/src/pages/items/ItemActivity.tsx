@@ -1,8 +1,8 @@
-import { itemBadgeMessages, itemMessages } from '../../messages';
+import { fileMessages, itemBadgeMessages, itemMessages } from '../../messages';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
-import { ActivityStream, ActorName, useActorNameList, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead } from '@ap/components';
+import { ActivityStream, ActorName, attachmentReferenceError, FileAttachmentEntry, OutcomeView, RichCommentComposer, useActorNameList, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead, type useFileAttachments } from '@ap/components';
 import { useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
 import {
@@ -44,7 +44,7 @@ function useActivityPages(params: ItemActivityParams) {
   return { response: first.response, ...pages };
 }
 
-function EntryContent({ entry }: { entry: ItemActivityEntry }) {
+function EntryContent({ entry, onPreview }: { entry: ItemActivityEntry; onPreview: ReturnType<typeof useFileAttachments>['openFile'] }) {
   const { lang, tx } = useI18n();
   switch (entry.kind) {
     case 'comment': return <RichContentRenderer doc={entry.bodyRichContent as TipTapDoc} mode="internal" surface="comment" />;
@@ -57,7 +57,7 @@ function EntryContent({ entry }: { entry: ItemActivityEntry }) {
       <p className="user-text">{entry.rationale}</p>
     </>;
     case 'revision': return <p className="t-mono">r{entry.revisionNo}</p>;
-    case 'attachment': return <p className="break-words">{entry.fileName}</p>;
+    case 'attachment': return <FileAttachmentEntry entry={entry} onPreview={onPreview} />;
   }
 }
 
@@ -66,7 +66,7 @@ function entryTitle(entry: ItemActivityEntry): Text {
     case 'comment': return itemMessages.commentEntry;
     case 'assessment': return itemMessages.assessmentEntry(itemBadgeMessages.axis[entry.axis]);
     case 'revision': return itemMessages.revisionEntry;
-    case 'attachment': return itemMessages.attachmentEntry;
+    case 'attachment': return entry.action === 'deleted' ? fileMessages.historyDeleted : fileMessages.historyAttached;
   }
 }
 
@@ -85,6 +85,8 @@ function useSendErrorText() {
   const { tx } = useI18n();
   const fieldText = useCommentFieldErrorText();
   return (result: ActionResult<ItemCommentResult>) => {
+    const citation = attachmentReferenceError(result.fieldErrors);
+    if (citation) return tx(citation);
     const body = result.fieldErrors.find(error => error.path[0] === 'body' || error.path[0] === 'bodyRichContent');
     return body && result.outcome !== 'forbidden' ? fieldText(body.code) : tx(itemError(result));
   };
@@ -94,13 +96,24 @@ function useSendErrorText() {
  * Comment composer of one Item. An unconfirmed send (`unknown`) locks the draft until the same request is sent again and
  * answered for certain, so the draft never goes out under a new key and a comment is never posted twice (SDK `useCommentSends`).
  */
-function ItemComposer({ itemId }: { itemId: string }) {
+export function useItemComments(itemId: string, onPosted: () => void) {
   const { tx } = useI18n();
   const { toast } = usePlatform();
   const comment = useMenuAction(itemComment);
-  const sends = useCommentSends<ActionResult<ItemCommentResult>>({ errorText: useSendErrorText(), onPosted: () => toast(tx(itemMessages.commentPosted)) });
-  const { key, props } = sends.composer(itemId, doc => comment.run({ id: itemId, bodyRichContent: doc as ItemCommentDoc }));
+  const sends = useCommentSends<ActionResult<ItemCommentResult>>({ errorText: useSendErrorText(), onPosted: () => { onPosted(); toast(tx(itemMessages.commentPosted)); } });
+  return {
+    locked: sends.busy || sends.state(itemId)?.status === 'unconfirmed',
+    composer: (references: ReturnType<typeof useFileAttachments>['references']) => sends.composer(itemId, doc => comment.run({
+      id: itemId, bodyRichContent: doc as ItemCommentDoc, ...(references.length ? { references } : {}),
+    })),
+  };
+}
+
+function ItemComposer({ files, comments }: { files: ReturnType<typeof useFileAttachments>; comments: ReturnType<typeof useItemComments> }) {
+  const { tx } = useI18n();
+  const { key, props } = comments.composer(files.references);
   return <RichCommentComposer key={key} {...props} surface="comment" label={tx(itemMessages.commentEditor)} placeholder={tx(itemMessages.commentPlaceholder)}
+    references={files.composer(comments.locked)} submitBlockedReason={files.submitBlockedReason}
     limit={ITEM_COMMENT_BODY_MAX} submitLabel={tx(itemMessages.postComment)} />;
 }
 
@@ -108,7 +121,9 @@ function ItemComposer({ itemId }: { itemId: string }) {
  * One activity stream of the Item (#3808): comments, assessment changes, Revision publishes and attached files, oldest first, older
  * pages on request. Every reader may comment; an archived Item and a caller without the comment right get the reason instead of the composer.
  */
-export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; hasFiles: boolean }) {
+export function ItemActivity({ item, hasFiles, files, comments }: {
+  item: ItemDetail['item']; hasFiles: boolean; files: ReturnType<typeof useFileAttachments>; comments: ReturnType<typeof useItemComments>;
+}) {
   const { tx } = useI18n();
   const { can } = usePlatform();
   const offered = hasFiles ? CATEGORIES : WITHOUT_FILES;
@@ -128,7 +143,7 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
   let composer: ReactNode = null;
   if (item.publicationState === 'archived') composer = <p className="t-caption">{tx(itemMessages.commentArchived)}</p>;
   else if (!can(itemComment.permission)) composer = <p className="t-caption">{tx(itemMessages.commentNoRight)}</p>;
-  else composer = <ItemComposer key={item.id} itemId={item.id} />;
+  else composer = <ItemComposer key={item.id} files={files} comments={comments} />;
 
   if (denied || hidden) composer = null;
   // The composer slot is below the category controls. Keep those controls available to leave an empty or refused category.
@@ -141,7 +156,8 @@ export function ItemActivity({ item, hasFiles }: { item: ItemDetail['item']; has
     const Icon = ICON[entry.kind];
     return {
       id: entry.id, at: entry.at, icon: <Icon aria-hidden />, title: tx(entryTitle(entry)),
-      actor: <ActorName id={entry.actorId} {...names(index)} />, content: <EntryContent entry={entry} />,
+      actor: <ActorName id={entry.actorId} {...names(index)} />, content: <EntryContent entry={entry} onPreview={files.openFile} />,
+      references: entry.kind === 'comment' ? entry.references?.map(files.readChip) : undefined,
     };
   });
   return <ActivityStream entries={entries} categories={offered.map(id => ({ id, label: tx(CATEGORY_LABEL[id]) }))}

@@ -47,8 +47,8 @@ export function PermissionGroupCatalog({ selected, requestable, managedSystemId,
     }
   }, [linked.data, appliedLink, disabled, mutate]);
   const items = list.data ?? [];
-  return <section className="flex flex-col gap-3 break-keep" aria-label={COPY.catalog}>
-    <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{COPY.catalog}</h3><Button type="button" variant="secondary" disabled={disabled} onClick={() => setDialog({ kind: 'create' })}>{COPY.personalCreate}</Button></div>
+  return <section className="flex flex-col gap-2 break-keep" aria-label={COPY.catalog}>
+    <div className="flex items-center justify-between gap-2 rounded-md bg-surface-sunken p-3"><h3 className="text-sm font-medium">{COPY.catalog}</h3><Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => setDialog({ kind: 'create' })}>{COPY.personalCreate}</Button></div>
     {list.isPending ? <p role="status">{COPY.loading}</p> : null}
     {list.isError ? <p role="status">{COPY.error}<Button type="button" variant="ghost" onClick={() => void list.refetch()}>{COPY.retry}</Button></p> : null}
     {linkId && (!isApiPathId(linkId) || linked.isError) ? <p role="status">{COPY.unavailable}</p> : null}

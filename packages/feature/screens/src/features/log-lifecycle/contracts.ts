@@ -110,6 +110,8 @@ export type LifecycleApi = {
    * gives it inside one lookup scope per screen, so callers ask per row without a request per row. Absent, the screens show the id.
    */
   useActorLabels?(ids: readonly string[]): (id: string) => string;
+  /** Resolved names for fields whose fallback is the exact actor ID. */
+  useActorNames?(ids: readonly string[]): ReadonlyMap<string, string>;
 };
 export type Column<T> = { id: string; header: string; size?: number; align?: 'right'; cell: (row: T) => ReactNode; sortable: false; exportValue?: (row: T) => string | number | boolean | null };
 export type TableParts<T extends { id: string }> = { title: string; hideTitle?: boolean; compact?: boolean; compactDescription?: ReactNode; embedded?: boolean; rows: T[]; columns: Column<T>[]; rowAction?: (row: T) => ReactNode; activeRowId?: string | undefined; pageControls?: ReactNode; emptyAction?: ReactNode; pagination?: ReactNode; summary?: ReactNode; preferenceKey: string; fill?: boolean; /** The read behind `rows` is in flight: the table shows its loading state instead of an empty result. */ loading?: boolean; /** Identity of the list read (filters, sort, page, subject): a change drops the previous read's rows. */ filterKey?: string };
@@ -151,7 +153,7 @@ export type VfItemDetailParts = {
   postSave?: ((detail: ReadState<VfReview>) => ReactNode) | undefined;
   /** `notice` is the host's SDK notice of the refused read, shown where the withdrawn target was. */
   onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
-  /** Rule ids by rule result id, for the rule result links. */
+  /** Localized VF link text by rule result id, from the Round's loaded rule results. */
   ruleLabels: Record<string, string>;
   onOpenRule(ruleResultId: string): void;
   /** `VI-n 제목` of the 사람 등록 항목 the Round has already loaded, by issue id; a linked issue outside it keeps a generic label. */

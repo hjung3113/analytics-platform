@@ -2,7 +2,7 @@ import { PREVIEW_DELIMITERS, type RowReference } from '@ap/contracts';
 
 type SourceRows = Pick<RowReference, 'rowFrom' | 'rowTo'>;
 
-/** The interpretation and inclusive source row bounds from a stored citation. */
+/** Inclusive source row bounds, with optional stored interpretation (both settings null uses the server defaults). */
 export type FilePreviewRange = Pick<RowReference, 'sheet' | 'rowFrom' | 'rowTo' | 'delimiter'>;
 export type FilePreviewInitialRange = FilePreviewRange;
 export type RowSelection = { anchor: number; end: number };
@@ -20,6 +20,6 @@ export function readInitialRange(range: FilePreviewInitialRange | undefined): Fi
   const { rowFrom, rowTo, sheet, delimiter } = range;
   if (!Number.isSafeInteger(rowFrom) || !Number.isSafeInteger(rowTo) || rowFrom < 1 || rowTo < rowFrom) return null;
   if (sheet && delimiter === null) return range;
-  if (sheet === null && isPreviewDelimiter(delimiter)) return range;
+  if (sheet === null && (delimiter === null || isPreviewDelimiter(delimiter))) return range;
   return null;
 }

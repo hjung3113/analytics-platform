@@ -65,12 +65,36 @@ describe('itemDetail files (mock)', () => {
     expect((await run(a, 'itemAttachFiles', { id: WITH_FILES, attachmentIds: [stored.data!.id] })).outcome).toBe('ok');
     expect((await detail(a, WITH_FILES)).files.map(file => file.fileName)).toEqual(['chamber-pressure-rows.csv', 'robot-handoff-trace.log', 'later.csv']);
   });
+
+  it('lists the archived file id separately from active files and leaves out its name', async () => {
+    const a = adapter();
+    const [file, survivor] = (await detail(a, WITH_FILES)).files;
+    expect((await run(a, 'itemDeleteFile', { id: WITH_FILES, attachmentId: file!.id, reason: 'Uploaded to the wrong record' })).outcome).toBe('ok');
+    const read = await detail(a, WITH_FILES);
+    expect(read.archivedAttachmentIds).toEqual([file!.id]);
+    expect(read.files.map(active => active.id)).toEqual([survivor!.id]);
+    expect(JSON.stringify(read)).not.toContain(file!.fileName);
+  });
 });
 
 describe('an `attachment` evidence pointer on publish (mock)', () => {
   it('accepts the carried pointer unchanged', async () => {
     const a = adapter();
     expect((await revise(a, WITH_FILES, evidence => evidence.map(asSent))).outcome).toBe('ok');
+  });
+
+  it('reads the prior evidence as deleted and refuses to carry it into a new Revision', async () => {
+    const a = adapter();
+    const original = await detail(a, WITH_FILES);
+    const attachmentId = filePointer(original.revision.evidence).sourceRef;
+    expect((await run(a, 'itemDeleteFile', { id: WITH_FILES, attachmentId, reason: 'Uploaded to the wrong record' })).outcome).toBe('ok');
+    const archived = await detail(a, WITH_FILES);
+    expect(archived.files.map(file => file.id)).not.toContain(attachmentId);
+    expect(filePointer(archived.revision.evidence)).toMatchObject({ sourceRef: attachmentId, fileName: null, deleted: true });
+    const at = String(original.revision.evidence.findIndex(e => e.sourceRef === attachmentId));
+    expect(await revise(a, WITH_FILES, evidence => evidence.map(asSent))).toMatchObject({
+      outcome: 'invalid', fieldErrors: [{ path: ['evidence', at, 'sourceRef'], code: 'attachment_not_on_item' }],
+    });
   });
 
   it.each([

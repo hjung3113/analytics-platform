@@ -1,3 +1,4 @@
+import { shortId } from '@ap/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Clock3, Inbox } from 'lucide-react';
 import { AccessRequestEntry, OutcomeView, PlatformDataTable, PlatformPage, StateMessage, useAccessRequestSlot, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
@@ -33,6 +34,7 @@ import {
   type VfWaitingReason,
 } from '../endpoints';
 import { useVfItemDrawer } from './useVfItemDrawer';
+
 
 const ROUND_MENU = 'log-model-round';
 const PAGE_LIMIT = 50;
@@ -163,7 +165,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', m('openItem', { itemId: row.itemId }))}
+          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }))}
         </span>
       ),
     },
@@ -295,6 +297,7 @@ function DeniedNotice() {
     renderPendingAction={href => href === null ? null : <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>{t('accessRequestViewMine')}</PlatformLink></Button>}>
     {(state, action, request) => {
       const unavailable = state.requestHref === null && !state.pending;
+      // No request can be made, but a direct grant (the app's slot decides who may) stays on the card: `action` then holds only that link.
       // While the read checks or after it failed the card says so; with a form link it asks for the request itself.
       let description = request.readMessage;
       if (description === undefined && !state.pending) description = m(typeof state.requestHref === 'string' ? 'deniedRequestBody' : 'deniedBody');
@@ -303,7 +306,7 @@ function DeniedNotice() {
       else if (state.pending) requestStatus = 'pending';
       return <PermissionBlockedPanel {...card} state={unavailable ? 'blocked_not_requestable' : 'request_access'}
         description={description} missing={state.missing} requiredRole={state.requiredRole}
-        requestStatus={requestStatus} requestAction={unavailable ? null : action} />;
+        requestStatus={requestStatus} requestAction={unavailable && state.grantHref === undefined ? null : action} />;
     }}
   </AccessRequestEntry>;
 }

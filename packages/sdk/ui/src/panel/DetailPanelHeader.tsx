@@ -36,6 +36,8 @@ export interface DetailPanelHeaderProps {
    * unavailable record data.
    */
   id?: string | undefined;
+  /** Native tooltip for an abbreviated display ID. */
+  idTitle?: string | undefined;
   title?: React.ReactNode;
   /** Maximum title lines. Defaults to one line in a fixed-height toolbar. */
   titleLines?: 1 | 2;
@@ -98,6 +100,7 @@ export function DetailPanelHeader({
   appearance,
   accent: suppliedAccent,
   id,
+  idTitle,
   title,
   titleLines = 1,
   headingId,
@@ -170,8 +173,8 @@ export function DetailPanelHeader({
         <div className={cn('flex min-w-0 flex-1 break-keep wrap-normal', wrapsTitle ? 'flex-col items-start gap-0.5' : 'items-baseline gap-2')}>
           <div className={cn('flex min-w-0 max-w-full', wrapsTitle ? 'items-center' : 'items-baseline', 'gap-2')}>
             {id !== undefined && (title == null
-              ? <h2 id={headingId} className="t-mono truncate font-mono text-xs text-text-muted leading-none">{id}</h2>
-              : <span className="t-mono max-w-1/2 shrink-0 truncate font-mono text-xs text-text-muted leading-none">{id}</span>)}
+              ? <h2 id={headingId} title={idTitle} className="t-mono truncate font-mono text-xs text-text-muted leading-none">{id}</h2>
+              : <span title={idTitle} className="t-mono max-w-1/2 shrink-0 truncate font-mono text-xs text-text-muted leading-none">{id}</span>)}
             {title != null && <h2 id={headingId} className={cn('t-section-title min-w-0 break-keep', wrapsTitle ? 'line-clamp-2 wrap-anywhere' : 'truncate')}>{title}</h2>}
           </div>
           {wrapsTitle
@@ -193,7 +196,7 @@ export function DetailPanelHeader({
                   onFocus={event => { if (event.currentTarget.hasAttribute('data-detail-initial-focus')) event.preventDefault(); }}>
                   <X className="size-4" aria-hidden />
                 </Button>
-              </TooltipTrigger><TooltipContent onEscapeKeyDown={rememberDetailCloseTooltipEscape}>{closeLabel}</TooltipContent></Tooltip></TooltipProvider>
+              </TooltipTrigger><TooltipContent portal onEscapeKeyDown={rememberDetailCloseTooltipEscape}>{closeLabel}</TooltipContent></Tooltip></TooltipProvider>
             )}
           </div>
         )}

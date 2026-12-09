@@ -1,4 +1,4 @@
-import type { FieldError, Text } from '@ap/contracts';
+import { shortId, type FieldError, type Text } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import type { ModelTopViewData } from '../../endpoints';
 import { commonMessages, modelsMessages } from '../../messages';
@@ -12,7 +12,7 @@ export const startLabel = (version: string | null, lang: Lang = 'ko'): string =>
 type Resolved = NonNullable<ModelTopViewData['resolved']>;
 /** The header line naming what is shown. */
 export const appliedLine = (resolved: Resolved): string =>
-  `적용: ${startLabel(resolved.fromSoftwareVersion)} · Layout ${resolved.layoutId} · Revision ${shortRevision(resolved.revision)}`;
+  `적용: ${startLabel(resolved.fromSoftwareVersion)} · Layout ${shortId(resolved.layoutId)} · Revision ${shortRevision(resolved.revision)}`;
 
 const FIELD_TEXT: Record<string, Text> = modelsMessages.linkFieldErrors;
 /** Server field errors of link by form field (`revision`, `fromSoftwareId`); anything else lands on `form`. */

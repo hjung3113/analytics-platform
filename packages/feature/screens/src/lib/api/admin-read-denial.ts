@@ -10,8 +10,13 @@ const adminCheckOptions = permissionCheckQueryOptions(workspaceAdmin);
 const adminKey = adminCheckOptions.queryKey;
 const adminQueryFilter = { queryKey: adminKey, exact: true };
 
+/** The one rule for «this reader is a workspace admin»: an approved `workspace.admin` check (the console and a blocked place's direct-grant link share it). */
+export function workspaceAdminApproved(check: Pick<PermissionCheckResponse, 'state'> | undefined): boolean {
+  return check?.state === 'approved';
+}
+
 function isAdminApproved(check: Pick<QueryState<PermissionCheckResponse>, 'status' | 'data'> | undefined) {
-  return check?.status === 'success' && check.data?.state === 'approved';
+  return check?.status === 'success' && workspaceAdminApproved(check.data);
 }
 
 export function useWorkspaceAdmin({ enabled = true }: { enabled?: boolean } = {}) {

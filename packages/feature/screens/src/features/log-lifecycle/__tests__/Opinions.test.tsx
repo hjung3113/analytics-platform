@@ -57,6 +57,18 @@ it('keeps FAIL and fixed column widths while appending the opinion column', () =
   const parts = table.mock.calls.map(([p]) => p).find(p => p.title === '규칙 결과');
   expect(parts?.columns.map(c => [c.header, c.size])).toEqual([['규칙 · 상세', 300], ['판정', 100], ['관측 요약', 210], ['의견', 100]]);
 });
+it('shortens the opinion link and preserves the full key and revision in history', async () => {
+  const itemKey = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+  const inputRevision = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+  const { read } = setup({ unlinkedRows: [{ ...summary, itemKey }], history: history.slice(0, 1).map(o => ({ ...o, itemKey, inputRevision, ruleResultId: null })) });
+  const link = screen.getByRole('button', { name: 'af038e23… 의견 이력' });
+  expect(link).toHaveAttribute('title', itemKey);
+  await userEvent.setup().click(link);
+  const drawer = within(screen.getByRole('dialog', { name: '의견 이력' }));
+  expect(drawer.getByText(itemKey)).toHaveClass('break-all');
+  expect(drawer.getByText(new RegExp(inputRevision))).toHaveClass('break-all');
+  expect(read).toHaveBeenCalledWith('opinions', expect.objectContaining({ itemKey }), true);
+});
 it('filters only rule rows in scale order, preserving result chips, summary and the unlinked list', async () => {
   const user = userEvent.setup(); const { read } = setup();
   const counts = screen.getByRole('group', { name: '규칙 결과 필터' }).textContent;

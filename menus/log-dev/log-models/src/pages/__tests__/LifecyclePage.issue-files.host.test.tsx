@@ -1,0 +1,496 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { StrictMode } from 'react';
+import { groupId, spaceId, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type ActionResponse, type ApiResponse, type RowReference } from '@ap/contracts';
+import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { manifests } from '../../index';
+import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { Cpu } from 'lucide-react';
+import { ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, type IssueActivityEntry, type Project, type RoundDetail } from '../../endpoints';
+import LifecyclePage from '../LifecyclePage';
+
+const registry = createRegistry({
+  permissions: [ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST],
+  spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그', en: 'Log' }, homeMenuId: 'log-models' }],
+  groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
+  menus: manifests,
+});
+function Slot() {
+  const slot = useDetailPanelSlotHost();
+  return <aside ref={slot.ref} />;
+}
+const ITEM = '0000000a-0000-4000-8000-000000000001';
+const OTHER_ITEM = '0000000a-0000-4000-8000-000000000004';
+const PROJECT_ID = '0000000a-0000-4000-8000-000000000002';
+const ROUND_ID = '0000000a-0000-4000-8000-000000000003';
+const project = {
+  id: PROJECT_ID, modelId: PROJECT_ID, model: { code: 'ETCH-300', name: '식각', vendorName: '설비사' }, kind: 'new', stage: 'alpha',
+  owner: { id: PROJECT_ID, displayName: 'Developer' }, softwareId: null, targetDate: null, nextStages: [], reopenTo: null, openRound: { id: ROUND_ID, seq: 3 }, version: '1',
+  gateTarget: null, gate: { latest: null },
+} as Project;
+const round = {
+  id: ROUND_ID, projectId: PROJECT_ID, seq: 3, stage: 'alpha', status: 'open', version: '1', sampleManifestDigest: '',
+  sampleSet: { sourceOwner: 'team', files: [] }, gateDecisions: [], gateAvailability: { reasons: [], decisions: {} }, basis: {},
+} as unknown as RoundDetail;
+const FILE = 'rows-0412.csv';
+const CSV = 'time,value\na,1\nb,2\nc,3\nd,4\ne,5\nf,6';
+const wait = { timeout: 8000 };
+vi.setConfig({ testTimeout: 20000 });
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const FILE_ID = '0000000a-0000-4000-8000-000000000091';
+const SEED_ID = '0000000a-0000-4000-8000-000000000092';
+const ACTOR = '0000000a-0000-4000-8000-000000000093';
+const HASH = 'a'.repeat(64);
+const AT = '2026-12-04T09:00:00Z';
+const SEED_NAME = 'synthetic-sample-01.log';
+const ARCHIVED_MESSAGE = '삭제된 파일의 인용을 빼거나 다른 파일의 행을 인용해 주세요.';
+const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'test' }) as ApiResponse<never>;
+const answer = (data: unknown): ActionResponse<never> => ({ outcome: 'ok', data, fieldErrors: [], replayed: false, version: null, correlationId: 'test' }) as ActionResponse<never>;
+type FixtureFile = { id: string; fileName: string; sizeBytes: number; uploadedBy: string; uploadedAt: string };
+const uploaded = { id: FILE_ID, name: FILE, size: CSV.length, mimeType: 'text/csv', sha256: HASH };
+function fileRow(id: string, fileName: string): FixtureFile {
+  return { id, fileName, sizeBytes: CSV.length, uploadedBy: ACTOR, uploadedAt: AT };
+}
+function ScopeProbe() {
+  const { scope, global } = usePlatform();
+  return <output aria-label="Scope">{global.scopeId}: {scope.status}</output>;
+}
+
+function mount(role: 'admin' | 'engineer' | 'viewer', id = ITEM, initialScope?: string) {
+  const attached: FixtureFile[] = [fileRow(SEED_ID, SEED_NAME)];
+  let activity: IssueActivityEntry[] = attached.map(file => ({
+    kind: 'attachment', id: file.id, attachmentId: file.id, fileName: file.fileName, sizeBytes: file.sizeBytes,
+    action: 'attached', reason: null, actorId: ACTOR, at: AT,
+  }));
+  const rights = role === 'viewer' ? [] : [ISSUE_CONTRIBUTE, ...(role === 'admin' ? ['console:access' as const] : [])];
+  const permissions = ['platform:view' as const, ...rights];
+  let session = testSession(permissions, { user: { id: ACTOR } });
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({
+    session: () => session,
+    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    fileDownloadHref: fileId => `/api/files/${fileId}`,
+    uploadFile: async () => answer(uploaded),
+    menuQuery: async request => {
+      const params = request.params as Record<string, unknown>;
+      if (request.endpoint === 'logLifecycle.issueAttachmentPreview') {
+        const from = Number(params.from);
+        const rows = Array.from({ length: 8 - from }, (_, i) => ({ row: from + i, cells: ['value', String(from + i)] }));
+        return ok({
+          attachmentId: params.attachmentId, sha256: HASH, rows, format: 'text', encoding: 'utf-8', delimiter: 'comma',
+          sheet: null, sheets: [], encodingReplaced: false, nextFrom: null, truncated: { columns: false, cells: false },
+        });
+      }
+      if (request.endpoint === 'logLifecycle.validationIssueActivity') {
+        return ok({ rows: Array.isArray(params.categories) ? activity.filter(entry => entry.kind === 'attachment') : activity });
+      }
+      if (request.endpoint === 'logLifecycle.projectDetail') return ok(project);
+      if (request.endpoint === 'logLifecycle.roundDetail') return ok(round);
+      if (request.endpoint === 'logLifecycle.validationIssueDetail') return ok({
+        id: params.issueId === OTHER_ITEM ? OTHER_ITEM : id, projectId: PROJECT_ID, firstRoundId: ROUND_ID,
+        title: params.issueId === OTHER_ITEM ? 'Other validation issue' : 'Synthetic validation issue', body: 'Details',
+        expected: null, actual: null, repro: null, reporterActorId: ACTOR, createdAt: AT, displayNo: 1,
+        state: 'reported', assigneeActorId: null, lastTransition: null, stateVersion: '0', allowedTransitions: [], occurrences: { rows: [] },
+      });
+      return ok({ rows: [], total: 0 });
+    },
+    menuAction: async request => {
+      const input = request.input as Record<string, unknown>;
+      if (request.action === 'logLifecycle.validationIssueAttachFiles') {
+        const [id] = input.attachmentIds as [string];
+        const file = fileRow(id, FILE);
+        attached.push(file);
+        activity.push({ kind: 'attachment', id, actorId: ACTOR, at: AT, attachmentId: id,
+          fileName: FILE, sizeBytes: file.sizeBytes, action: 'attached', reason: null });
+      }
+      if (request.action === 'logLifecycle.validationIssueComment') {
+        const references = (input.references as RowReference[] | undefined) ?? [];
+        const bodyRichContent = input.bodyRichContent as never;
+        const text = (input.bodyRichContent as { content: { content: { text: string }[] }[] }).content[0]?.content[0]?.text ?? '';
+        activity.push({ kind: 'comment', id: 'comment', at: AT, actorId: ACTOR, body: text, bodyRichContent, correctsCommentId: null,
+          references: references.map(ref => ({ ...ref, fileName: FILE, deleted: false })) });
+      }
+      if (request.action === 'logLifecycle.validationIssueDeleteFile') {
+        const file = attached.find(entry => entry.id === input.attachmentId);
+        if (!file) throw new Error('Missing fixture file');
+        if (input.reason === file.fileName) {
+          return { ...answer(null), outcome: 'invalid', fieldErrors: [{ path: ['reason'], code: 'contains_file_name' }] };
+        }
+        attached.splice(attached.indexOf(file), 1);
+        activity = activity.map(entry => {
+          if (entry.kind === 'attachment' && entry.attachmentId === file.id) return { ...entry, fileName: null };
+          if (entry.kind !== 'comment') return entry;
+          return { ...entry, references: entry.references.map(ref => ref.attachmentId === file.id ? { ...ref, fileName: null, deleted: true } : ref) };
+        });
+        activity.push({ kind: 'attachment', id: 'deleted', actorId: ACTOR, at: AT, attachmentId: file.id,
+          fileName: null, sizeBytes: file.sizeBytes, reason: String(input.reason), action: 'deleted' });
+      }
+      return answer({ id });
+    },
+  });
+  const execute = adapter.menuAction;
+  const query = adapter.menuQuery;
+  const actions = vi.spyOn(adapter, 'menuAction');
+  const queries = vi.spyOn(adapter, 'menuQuery');
+  const uploads = vi.spyOn(adapter, 'uploadFile');
+  const path = initialScope ? `/log/models/${PROJECT_ID}/rounds/${ROUND_ID}` : `/logDev/log-model-round/${PROJECT_ID}/${ROUND_ID}`;
+  window.history.replaceState(null, '', `${path}?v=1&issue=${id}${initialScope ? `&scopeId=${initialScope}` : ''}`);
+  render(<StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>
+    <LifecyclePage params={{ projectId: PROJECT_ID, roundId: ROUND_ID }} /><Slot />{initialScope && <ScopeProbe />}
+  </DetailPanelSlotProvider></PlatformProvider></I18nProvider></StrictMode>);
+  return { actions, queries, uploads, execute, query, changeSession: () => {
+    act(() => {
+      session = testSession(permissions, { user: { id: '0000000a-0000-4000-8000-000000000094' } });
+      listeners.forEach(listener => listener());
+    });
+  } };
+}
+const attachmentRegion = () => screen.findByRole('region', { name: '첨부' }, wait);
+const activityRegion = () => document.querySelector<HTMLElement>('[data-detail-region="activity"]')!;
+const upload = (region: HTMLElement, file = new File([CSV], FILE, { type: 'text/csv' })) =>
+  fireEvent.change(region.querySelector('input[type="file"]')!, { target: { files: [file] } });
+const pasteComment = async (text: string) => {
+  const editor = await within(activityRegion()).findByRole('textbox', { name: '댓글 작성' }, wait);
+  fireEvent.paste(editor, { clipboardData: { files: [], items: [], getData: (type: string) => type === 'text/plain' ? text : '' } });
+};
+
+async function citeFile(name = FILE) {
+  fireEvent.click(await waitFor(() => within(screen.getByRole('region', { name: '첨부' })).getByRole('button', { name: `${name} 미리보기` }), wait));
+  const dialog = within(await screen.findByRole('dialog', { name }, wait));
+  fireEvent.click(await dialog.findByRole('button', { name: '3행' }, wait));
+  fireEvent.click(dialog.getByRole('button', { name: '7행' }), { shiftKey: true });
+  fireEvent.click(dialog.getByRole('button', { name: '인용' }));
+}
+
+async function closeIssue() {
+  fireEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: '상세 닫기' })).toBeNull(), wait);
+}
+
+function changeIssueUrl(values: Record<string, string>) {
+  const params = new URLSearchParams(window.location.search);
+  for (const [key, value] of Object.entries(values)) params.set(key, value);
+  act(() => {
+    window.history.pushState(null, '', `?${params}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+}
+
+describe('Validation issue attachment files in Strict Mode', () => {
+  it('offers attachment with the write right and refuses over 64 MiB before upload', async () => {
+    const { uploads } = mount('admin');
+    const region = await attachmentRegion();
+    expect(within(region).getByRole('button', { name: '파일 첨부' })).toBeTruthy();
+    const oversized = new File(['x'], 'too-large.csv');
+    Object.defineProperty(oversized, 'size', { value: UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file'] + 1 });
+    upload(region, oversized);
+    expect(await within(region).findByRole('alert')).toHaveTextContent('64 MB를 넘는 파일');
+    expect(uploads).not.toHaveBeenCalled();
+  });
+
+  it('keeps the attach control when the last active file is deleted', async () => {
+    mount('admin');
+    const region = await attachmentRegion();
+    fireEvent.click(await within(region).findByRole('button', { name: 'synthetic-sample-01.log 삭제' }, wait));
+    const confirm = within(await screen.findByRole('dialog', { name: '파일 삭제' }, wait));
+    fireEvent.change(confirm.getByRole('textbox', { name: /사유/ }), { target: { value: '다른 항목에 올릴 파일' } });
+    fireEvent.click(confirm.getByRole('button', { name: '삭제' }));
+    expect(await screen.findByText('첨부한 파일이 없습니다.', {}, wait)).toBeTruthy();
+    expect(within(await attachmentRegion()).getByRole('button', { name: '파일 첨부' })).toBeEnabled();
+  });
+
+  it('withholds attachment and delete from a viewer', async () => {
+    mount('viewer', ITEM);
+    const region = await attachmentRegion();
+    expect(within(region).getAllByRole('button', { name: /미리보기$/ })).toBeTruthy();
+    expect(within(region).queryByRole('button', { name: '파일 첨부' })).toBeNull();
+    expect(within(region).queryByRole('button', { name: /삭제$/ })).toBeNull();
+  });
+
+  it('restores the issue drawer scroll when attachments answer after the follow window', async () => {
+    const { queries, query } = mount('admin');
+    const comment = 'Activity before the attachments return';
+    await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait);
+    await within(activityRegion()).findByRole('link', { name: SEED_NAME }, wait);
+    await pasteComment(comment);
+
+    // jsdom has no layout. The stand-in has no scroll room; the detail has 300 px until its file rows add height.
+    const main = document.querySelector<HTMLElement>('[data-detail-main-scroll]')!;
+    const visibleGrid = () => main.querySelector('[data-detail-regions]:not([hidden])');
+    const room = () => {
+      const grid = visibleGrid();
+      if (!grid?.querySelector('[data-detail-region="activity"]')) return 0;
+      return grid.querySelector(`[data-detail-region="body"] a[download="${SEED_NAME}"]`) ? 400 : 300;
+    };
+    let offset = 0;
+    Object.defineProperty(main, 'scrollTop', {
+      get() { offset = Math.min(offset, room()); return offset; },
+      set(value: number) { offset = Math.max(0, Math.min(value, room())); },
+    });
+    const savedOffset = 360;
+    act(() => { main.scrollTop = savedOffset; main.dispatchEvent(new Event('scroll')); });
+    expect(main.scrollTop).toBe(savedOffset);
+
+    let releaseDetail = () => {};
+    let releaseFiles = () => {};
+    const detailPending = new Promise<void>(resolve => { releaseDetail = resolve; });
+    const filesPending = new Promise<void>(resolve => { releaseFiles = resolve; });
+    queries.mockImplementation(async (request, signal) => {
+      const params = request.params as { categories?: string[] };
+      if (request.endpoint === 'logLifecycle.validationIssueDetail') await detailPending;
+      if (request.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.includes('attachment')) await filesPending;
+      return query(request, signal);
+    });
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    try {
+      fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+      await waitFor(() => expect(activityRegion().closest('[hidden]')).not.toBeNull(), wait);
+      act(() => { main.dispatchEvent(new Event('scroll')); });
+      expect(main.scrollTop).toBe(0);
+
+      await act(async () => releaseDetail());
+      expect(await within(activityRegion()).findByText(comment, {}, wait)).toBeVisible();
+      expect(within(await attachmentRegion()).queryByRole('link', { name: SEED_NAME })).toBeNull();
+      expect(main.scrollTop).toBe(300);
+
+      const pastFollowWindowMs = 1200;
+      act(() => { vi.advanceTimersByTime(pastFollowWindowMs); });
+      await act(async () => releaseFiles());
+      expect(await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait)).toBeVisible();
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(main.scrollTop).toBe(savedOffset);
+    } finally {
+      releaseDetail();
+      releaseFiles();
+      vi.useRealTimers();
+    }
+  });
+
+  it('uploads, cites 3–7, sends the reference and reopens its window', async () => {
+    const { actions, queries } = mount('admin');
+    upload(await attachmentRegion());
+    const link = await waitFor(() => within(screen.getByRole('region', { name: '첨부' })).getByRole('link', { name: FILE }), wait);
+    expect(link).toHaveAttribute('download', FILE);
+    expect(await waitFor(() => within(activityRegion()).getByRole('link', { name: FILE }), wait)).toBeTruthy();
+    await citeFile();
+    const activity = within(activityRegion());
+    const chip = new RegExp(FILE.replace('.', '\\.') + '.*3.*7');
+    expect(within(activityRegion()).getByRole('button', { name: chip })).toBeTruthy();
+    await pasteComment('Rows cited for review');
+    fireEvent.click(activity.getByRole('button', { name: '댓글 남기기' }));
+    const entry = await waitFor(() => {
+      const posted = within(activityRegion()).getByText('Rows cited for review').closest('li');
+      expect(posted).not.toBeNull();
+      return posted!;
+    }, wait);
+    expect(actions.mock.calls.find(([request]) => request.action === 'logLifecycle.validationIssueComment')?.[0].input).toMatchObject({
+      references: [{ attachmentId: expect.any(String), sha256: expect.stringMatching(/^[a-f0-9]{64}$/), sheet: null, delimiter: 'comma', rowFrom: 3, rowTo: 7 }],
+    });
+    fireEvent.click(within(entry).getByRole('button', { name: chip }));
+    const read = within(await screen.findByRole('dialog', { name: FILE }, wait));
+    expect(await read.findByText('3–7행 선택 (5행)', {}, wait)).toBeTruthy();
+    expect(read.queryByRole('button', { name: '인용' })).toBeNull();
+    expect(queries.mock.calls.filter(([request]) => request.endpoint === 'logLifecycle.issueAttachmentPreview').at(-1)?.[0].params).toMatchObject({ from: 3 });
+  });
+
+  it('keeps the body and cited rows together across closing and reopening only that issue', async () => {
+    const { actions } = mount('admin');
+    const draft = 'Keep these rows with this issue';
+    const chip = /rows-0412\.csv.*3.*7/;
+    const editor = () => screen.findByRole('textbox', { name: '댓글 작성' }, wait);
+    const close = async () => {
+      fireEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: '상세 닫기' })).toBeNull(), wait);
+    };
+    const reopen = (id: string) => {
+      act(() => {
+        window.history.pushState(null, '', `?v=1&issue=${id}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      return editor();
+    };
+
+    upload(await attachmentRegion());
+    await citeFile();
+    await pasteComment(draft);
+    expect(within(activityRegion()).getByRole('button', { name: chip })).toBeTruthy();
+    await close();
+
+    expect(await reopen(OTHER_ITEM)).toHaveTextContent(/^$/);
+    expect(within(activityRegion()).queryByRole('button', { name: chip })).toBeNull();
+    await close();
+
+    expect(await reopen(ITEM)).toHaveTextContent(draft);
+    expect(await within(activityRegion()).findByRole('button', { name: chip }, wait)).toBeTruthy();
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    await waitFor(() => {
+      const input = actions.mock.calls.find(([request]) => request.action === 'logLifecycle.validationIssueComment')?.[0].input as
+        { references?: RowReference[] } | undefined;
+      expect(input).toMatchObject({ issueId: ITEM,
+        bodyRichContent: { content: [{ type: 'paragraph', content: [{ type: 'text', text: draft }] }] } });
+      expect(input?.references).toEqual([{ attachmentId: FILE_ID, sha256: HASH, sheet: null, delimiter: 'comma', rowFrom: 3, rowTo: 7 }]);
+    }, wait);
+    expect(await within(activityRegion()).findByText(draft, {}, wait)).toBeTruthy();
+    expect(await editor()).toHaveTextContent(/^$/);
+    expect(within(activityRegion()).queryByRole('button', { name: '인용 제거' })).toBeNull();
+  });
+
+  it('restores an archived citation as a removable tombstone and blocks sending until removed', async () => {
+    const { actions, queries, execute, query } = mount('admin');
+    upload(await attachmentRegion());
+    await citeFile();
+    await citeFile(SEED_NAME);
+    await pasteComment('Keep the surviving rows');
+    await closeIssue();
+
+    await execute({ action: 'logLifecycle.validationIssueDeleteFile', context: {}, idempotencyKey: FILE_ID,
+      input: { issueId: ITEM, attachmentId: FILE_ID, reason: 'Archived by another admin' } });
+    let resolveRead = () => {};
+    const pending = new Promise<void>(resolve => { resolveRead = resolve; });
+    queries.mockImplementation(async (request, signal) => {
+      const params = request.params as { categories?: string[] };
+      if (request.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.includes('attachment')) await pending;
+      return query(request, signal);
+    });
+    changeIssueUrl({ issue: ITEM });
+    try {
+      expect(await screen.findByRole('textbox', { name: '댓글 작성' }, wait)).toHaveTextContent('Keep the surviving rows');
+      expect(activityRegion()).not.toHaveTextContent(FILE);
+      expect(within(activityRegion()).getByRole('button', { name: '댓글 남기기' })).toHaveAccessibleDescription('인용한 파일을 확인하고 있습니다.');
+    } finally {
+      resolveRead();
+    }
+    await waitFor(() => expect(within(screen.getByRole('region', { name: '첨부' })).getByRole('button', { name: `${SEED_NAME} 미리보기` })).toBeVisible(), wait);
+    const activity = within(activityRegion());
+    const editor = await activity.findByRole('textbox', { name: '댓글 작성' }, wait);
+    expect(editor).toHaveTextContent('Keep the surviving rows');
+    expect(activityRegion()).not.toHaveTextContent(FILE);
+    expect(activity.getByRole('button', { name: /synthetic-sample-01\.log.*3.*7/ })).toBeEnabled();
+    const tombstone = activity.getByText((_, node) => node?.textContent === '삭제된 파일 · 3–7행' && node.hasAttribute('aria-hidden'));
+    expect(tombstone.closest('button, a')).toBeNull();
+    expect(tombstone.parentElement).not.toHaveAttribute('tabindex');
+    expect(tombstone.parentElement?.querySelector('button, a, [tabindex]')).toBeNull();
+    const previewCalls = () => queries.mock.calls.filter(([request]) => request.endpoint === 'logLifecycle.issueAttachmentPreview');
+    const previousPreviews = previewCalls().length;
+    fireEvent.click(tombstone);
+    expect(screen.queryByRole('dialog', { name: FILE })).toBeNull();
+    expect(previewCalls()).toHaveLength(previousPreviews);
+    const send = activity.getByRole('button', { name: '댓글 남기기' });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAccessibleDescription(ARCHIVED_MESSAGE);
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+    expect(actions.mock.calls.some(([request]) => request.action === 'logLifecycle.validationIssueComment')).toBe(false);
+
+    fireEvent.click(within(tombstone.parentElement!.parentElement!).getByRole('button', { name: '인용 제거' }));
+    expect(tombstone).not.toBeInTheDocument();
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    await waitFor(() => expect(actions.mock.calls.find(([request]) => request.action === 'logLifecycle.validationIssueComment')?.[0].input)
+      .toMatchObject({ issueId: ITEM, references: [{ attachmentId: SEED_ID, rowFrom: 3, rowTo: 7 }] }), wait);
+  });
+
+  it.each(['session', 'validated Scope'])('clears the body and citations when the %s changes with the issue closed', async boundary => {
+    const { changeSession } = mount('admin', ITEM, boundary === 'validated Scope' ? 'S1' : undefined);
+    if (boundary === 'validated Scope') await waitFor(() => expect(screen.getByLabelText('Scope')).toHaveTextContent('S1: valid'), wait);
+    upload(await attachmentRegion());
+    await citeFile();
+    await pasteComment('Draft from the previous context');
+    expect(within(activityRegion()).getByRole('textbox', { name: '댓글 작성' })).toHaveTextContent('Draft from the previous context');
+    expect(within(activityRegion()).getByRole('button', { name: /rows-0412\.csv.*3.*7/ })).toBeEnabled();
+    await closeIssue();
+
+    if (boundary === 'session') changeSession();
+    else {
+      changeIssueUrl({ scopeId: 'S2' });
+      await waitFor(() => expect(screen.getByLabelText('Scope')).toHaveTextContent('S2: valid'), wait);
+    }
+    changeIssueUrl({ issue: ITEM });
+    await waitFor(() => expect(within(screen.getByRole('region', { name: '첨부' })).getByRole('button', { name: `${SEED_NAME} 미리보기` })).toBeVisible(), wait);
+    expect(within(activityRegion()).getByRole('textbox', { name: '댓글 작성' })).toHaveTextContent(/^$/);
+    expect(within(activityRegion()).queryByRole('button', { name: '인용 제거' })).toBeNull();
+  });
+
+  it.each(['during the link', 'after the reread'])('links a second upload that finishes %s', async timing => {
+    const { actions, uploads, execute } = mount('admin');
+    let completeFirst = () => {};
+    const first = new Promise<void>(resolve => { completeFirst = resolve; });
+    let completeUpload = () => {};
+    const second = new Promise<void>(resolve => { completeUpload = resolve; });
+    const secondId = '0000000a-0000-4000-8000-000000000094';
+    uploads.mockImplementationOnce(async () => { await second; return answer(uploaded); });
+    uploads.mockResolvedValueOnce(answer({ ...uploaded, id: secondId }));
+    actions.mockImplementationOnce(async request => { await first; return execute(request); });
+    const region = await attachmentRegion();
+    upload(region);
+    upload(region);
+    try {
+      await waitFor(() => expect(actions).toHaveBeenCalledTimes(1), wait);
+      if (timing === 'after the reread') {
+        completeFirst();
+        await waitFor(() => within(screen.getByRole('region', { name: '첨부' })).getByRole('link', { name: FILE }), wait);
+      }
+      completeUpload();
+      if (timing === 'during the link') {
+        await waitFor(() => expect(within(region).queryAllByRole('progressbar')).toHaveLength(0), wait);
+      }
+    } finally {
+      completeFirst();
+    }
+    await waitFor(() => expect(actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueAttachFiles')
+      .map(([request]) => (request.input as { attachmentIds: string[] }).attachmentIds)).toEqual([[secondId], [FILE_ID]]), wait);
+  });
+
+  it('keeps the comment and citation when the server refuses the reference', async () => {
+    const { actions } = mount('admin');
+    upload(await attachmentRegion());
+    await citeFile();
+    await pasteComment('Keep this draft');
+    actions.mockResolvedValueOnce({
+      outcome: 'invalid', fieldErrors: [{ path: ['references', '0', 'attachmentId'], code: 'not_found' }],
+      correlationId: 'citation-refused', data: null, replayed: false, version: null,
+    });
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    expect(await within(activityRegion()).findByText('인용한 파일을 열 수 없습니다. 인용을 빼거나 다시 선택해 주세요.', {}, wait)).toBeTruthy();
+    expect(within(activityRegion()).getByRole('textbox', { name: '댓글 작성' }).textContent).toBe('Keep this draft');
+    expect(within(activityRegion()).getByRole('button', { name: /rows-0412.csv.*3.*7/ })).toBeTruthy();
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '인용 제거' }));
+    expect(within(activityRegion()).queryByRole('button', { name: /rows-0412.csv.*3.*7/ })).toBeNull();
+  });
+
+  it('requires a reason, shows a reason refusal on the field, and archives the file for all earlier references', async () => {
+    const { actions } = mount('admin');
+    upload(await attachmentRegion());
+    await citeFile();
+    await pasteComment('Archive test comment');
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    await waitFor(() => expect(within(activityRegion()).getByText('Archive test comment').closest('li')).not.toBeNull(), wait);
+    const region = await attachmentRegion();
+    fireEvent.click(within(region).getByRole('button', { name: `${FILE} 삭제` }));
+    const confirm = within(await screen.findByRole('dialog', { name: '파일 삭제' }, wait));
+    const reason = confirm.getByRole('textbox', { name: /사유/ });
+    const remove = confirm.getByRole('button', { name: '삭제' });
+    fireEvent.click(remove);
+    expect(reason).toHaveAttribute('aria-invalid', 'true');
+    expect(actions.mock.calls.some(([request]) => request.action.endsWith('DeleteFile'))).toBe(false);
+    fireEvent.change(reason, { target: { value: FILE } });
+    fireEvent.click(remove);
+    expect(await confirm.findByText('사유에서 파일 이름을 빼 주세요.', {}, wait)).toBeTruthy();
+    expect(reason).toHaveValue(FILE);
+    fireEvent.change(reason, { target: { value: '다른 항목에 올릴 파일' } });
+    fireEvent.click(remove);
+    expect(await waitFor(() => within(activityRegion()).getByText('다른 항목에 올릴 파일'), wait)).toBeTruthy();
+    expect(within(await attachmentRegion()).queryByRole('link', { name: FILE })).toBeNull();
+    const tombstone = within(activityRegion()).getByText((_, node) => node?.textContent === '삭제된 파일 · 3–7행' && node.hasAttribute('aria-hidden'));
+    expect(tombstone.closest('button, a')).toBeNull();
+    expect(tombstone.parentElement?.querySelector('button, a, [tabindex="0"]')).toBeNull();
+  });
+});

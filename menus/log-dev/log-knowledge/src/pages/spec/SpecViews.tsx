@@ -1,7 +1,7 @@
 import { specMessages } from '../../messages';
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PanelRight, ChevronRight, ChevronDown } from 'lucide-react';
-import { sortAndPage, type TableQuery } from '@ap/contracts';
+import { shortId, sortAndPage, type TableQuery } from '@ap/contracts';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { DetailDrawer, PlatformDataTable, RowAction, type PlatformColumn } from '@ap/components';
 import { Button, StatusBadge } from '@ap/ui';
@@ -84,7 +84,7 @@ export function ConnectedChanges({ rows, spec, identity, onChange }: { rows: Spe
   return relevant.length ? <div className="grid gap-3">{relevant.map(row => <article key={row.id} className="grid gap-2 border-b border-border-subtle pb-3">
     <div className="flex flex-wrap items-center gap-2"><span>{row.softwareLabel}{tx(specMessages.onward)}</span><ChangeMark kind={row.changeKind} />{row.needsRevalidation && <StatusBadge tone="warning">{tx(specMessages.needsRevalidation)}</StatusBadge>}{row.retiredAt && <StatusBadge tone="neutral">{tx(specMessages.retired)}</StatusBadge>}</div>
     <ChangeComparison row={row} />
-    <Button size="sm" variant="link" onClick={() => onChange(row.id)}>{tx(specMessages.viewChange)}: {row.id}</Button>
+    <Button size="sm" variant="link" onClick={() => onChange(row.id)} title={row.id}>{tx(specMessages.viewChange)}: {shortId(row.id)}</Button>
   </article>)}</div> : <p className="text-text-secondary">{tx(specMessages.noConnectedChanges)}</p>;
 }
 export function EventDrawer({ spec, identity, modelId, rows, count, reload, onClose, connectedChanges }: { spec: Spec; identity: string; modelId: string; rows: ConceptMappingRow[]; count: number | null; reload: () => void; onClose: () => void; connectedChanges: ReactNode }) {
@@ -104,7 +104,7 @@ export function EventDrawer({ spec, identity, modelId, rows, count, reload, onCl
       {fields.length ? fields.map(field => <dl key={field.name} className="grid gap-1 border-b border-border-subtle pb-2"><dt className="t-mono break-all">{field.name}</dt><dd className="break-words">{field.type} · {field.unit ?? tx(specMessages.noUnit)}</dd><dd className="break-words text-text-secondary">{field.description}</dd>{field.allowedValues && field.allowedValues.length > 0 && <dd className="break-words">{tx(specMessages.allowedValues)}: {field.allowedValues.join(', ')}</dd>}</dl>) : <p className="text-text-secondary">{tx(specMessages.noFieldsAreDefined)}</p>}
     </section>
     <section aria-label={tx(specMessages.relations)} className="grid gap-2"><h3 className="font-semibold">{tx(specMessages.relations)}</h3>
-      {relations.length ? <ul>{relations.map((r, i) => <li key={r.id ?? i} className="min-h-8 break-words">{'sourceModuleKey' in r ? `${r.sourceModuleKey}/${r.sourceEventKey} → ${r.targetModuleKey}/${r.targetEventKey}` : `${spec.events.find(e => e.id === r.sourceEventId)?.name ?? r.sourceEventId} → ${spec.events.find(e => e.id === r.targetEventId)?.name ?? r.targetEventId}`} · {r.predicate} · {r.ruleRef ?? tx(specMessages.noReferenceRecorded)}{'changed' in r && r.changed.map(mark => <ChangeMark key={mark.changeId} kind={mark.changeKind} />)}{'needsRevalidation' in r && r.needsRevalidation && <StatusBadge tone="warning">{tx(specMessages.needsRevalidation)}</StatusBadge>}</li>)}</ul> : <p className="text-text-secondary">{tx(specMessages.noRelationsAreDefined)}</p>}
+      {relations.length ? <ul>{relations.map((r, i) => <li key={r.id ?? i} className="min-h-8 break-words">{'sourceModuleKey' in r ? `${r.sourceModuleKey}/${r.sourceEventKey} → ${r.targetModuleKey}/${r.targetEventKey}` : <span title={`${r.sourceEventId} → ${r.targetEventId}`}>{`${spec.events.find(e => e.id === r.sourceEventId)?.name ?? shortId(r.sourceEventId)} → ${spec.events.find(e => e.id === r.targetEventId)?.name ?? shortId(r.targetEventId)}`}</span>} · {r.predicate} · {r.ruleRef ?? tx(specMessages.noReferenceRecorded)}{'changed' in r && r.changed.map(mark => <ChangeMark key={mark.changeId} kind={mark.changeKind} />)}{'needsRevalidation' in r && r.needsRevalidation && <StatusBadge tone="warning">{tx(specMessages.needsRevalidation)}</StatusBadge>}</li>)}</ul> : <p className="text-text-secondary">{tx(specMessages.noRelationsAreDefined)}</p>}
     </section>
     <section aria-label={tx(specMessages.connectedChanges)} className="grid gap-2"><h3 className="font-semibold">{tx(specMessages.connectedChanges)}</h3>{connectedChanges}</section>
   </div> : <p role="status">{tx(specMessages.targetAbsentFromEffectiveSpec)}</p> }]} />;

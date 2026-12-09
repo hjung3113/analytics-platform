@@ -1,7 +1,7 @@
 import type { ActionResponse, ActionSpec, FieldError } from '@ap/contracts';
 import { checkScope, getRole, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
-import { readUploadAs, type UploadContent } from '../services/services';
+import { claimUploads, readUploadAs, type UploadContent } from '../services/services';
 import { isBareUuid } from '../access/uuid';
 
 type ActionInput<I> = {
@@ -10,9 +10,11 @@ type ActionInput<I> = {
   idempotencyKey?: string;
   /**
    * Reads a file the actor stored with `uploadFile` by its id, like the real server reads an unlinked upload (ADR-0140 §6): null for an
-   * unknown id or a file another user uploaded. The engine always passes it; a direct call in a test may omit it.
+   * claimed, unknown or foreign id. The engine always passes it; a direct call in a test may omit it.
    */
   readUpload?(id: string): UploadContent | null;
+  /** Claim a validated batch as part of a synchronous attach handler. */
+  claimUploads?(ids: readonly string[]): void;
 };
 type Handled<T> = { data: T; version: string | null };
 
@@ -59,6 +61,11 @@ export class MockActionInvalid extends Error {
     this.name = 'MockActionInvalid';
     this.fieldErrors = fieldErrors;
   }
+}
+
+/** An unversioned action can also refuse a missing or hidden target. */
+export class MockActionNotFound extends Error {
+  constructor() { super('not_found.record'); this.name = 'MockActionNotFound'; }
 }
 
 /** Heterogeneous list (I invariant, see AnyActionSpec). */
@@ -168,7 +175,7 @@ export async function serveAction(
       if (current === null) return answer('not_found');
       if (current !== req.expectedVersion) return answer('conflict', { version: current });
     }
-    const full = { ...input, readUpload: (id: string) => readUploadAs(actor, id) };
+    const full = { ...input, readUpload: (id: string) => readUploadAs(actor, id), claimUploads };
     const done = action.handleAsync ? await action.handleAsync(full) : action.handle(full);
     const response = answer('ok', { data: done.data, version: done.version });
     // The record is a snapshot: a later handler write or a caller mutating its answer must not change a replay.
@@ -177,6 +184,7 @@ export async function serveAction(
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError') throw error;
     if (error instanceof MockActionInvalid) return answer('invalid', { fieldErrors: [...error.fieldErrors] });
+    if (error instanceof MockActionNotFound) return answer('not_found');
     return shape('action handler failed');
   }
 }

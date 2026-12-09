@@ -129,6 +129,12 @@ export type AccessRequestState = {
   requestHref?: string | null;
   /** The same capability was approved for a different Managed System, while this target remains blocked. */
   approvedPartial?: boolean;
+  /**
+   * The admin console's grant form for this target, prefilled for the reader (#3764 owner decision). Pass it only to an admin the
+   * server lets grant the target to themself, and only once that read has settled: the place draws «운영 콘솔에서 직접 부여» beside its
+   * request. Omit it and the place renders as before.
+   */
+  grantHref?: string;
   missing?: { permission: string; system?: string };
   /** The role the reader needs, shown as «필요한 역할» in place of the missing block. Omit to keep the standard permission display. */
   requiredRole?: string;

@@ -92,6 +92,16 @@ export const findingAccessRegistry = createRegistry({
   ],
 });
 
+/** `findingAccessRegistry` plus the console's grants page, the destination of a blocked place's «운영 콘솔에서 직접 부여» link (#3764). */
+export const findingGrantRegistry = createRegistry({
+  spaces: SPACES, groups: GROUPS,
+  permissions: [eqvView, catalogManage],
+  menus: [
+    ...findingAccessRegistry.menus,
+    { ...filler, primary: false, id: 'permission-grants', path: '/operations/permission-grants', pageKeys: ['tab', 'focus', 'grantCapability', 'grantSystem', 'grantSite', 'grantRoom', 'returnTo'] } as MenuEntry,
+  ],
+});
+
 /** The HomeTodo page's two queue destinations, registered so bridge links resolve to PlatformLink. */
 export const homeTodoRegistry = createRegistry({ spaces: HOME_TODO_SPACES, groups: homeTodoGroups, menus: homeTodoMenus });
 
