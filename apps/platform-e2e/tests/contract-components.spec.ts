@@ -483,6 +483,18 @@ test.describe('공유 위젯 응답 (06 §19, #55)', () => {
     expect(geometry.cut).toEqual([]);
     expect(geometry.allInside).toBe(true);
     expect(geometry.pillBelowNumbers).toBe(true);
+    // The wrap must not depend on how long the mock's numbers are: a tile too narrow for the numbers plus the pill wraps for any data.
+    const forced = await card.evaluate(node => {
+      const tile = node as HTMLElement;
+      tile.style.width = '220px';
+      tile.style.maxWidth = '220px';
+      const box = (el: Element) => el.getBoundingClientRect();
+      const numbers = [tile.querySelector('.t-stat'), tile.querySelector('.t-stat-2')].map(el => box(el as Element));
+      const pill = box(tile.querySelector('.t-delta') as Element);
+      const cut = [...tile.querySelectorAll('.t-stat, .t-stat-2, .t-delta span.truncate')].filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent);
+      return { cut, below: pill.top >= Math.max(...numbers.map(rect => rect.bottom)) - 1, inside: pill.right <= box(tile).right + 0.5 && numbers.every(rect => rect.right <= box(tile).right + 0.5) };
+    });
+    expect(forced).toEqual({ cut: [], below: true, inside: true });
     await evidence(page, testInfo, 'kpi-values-whole');
   });
 

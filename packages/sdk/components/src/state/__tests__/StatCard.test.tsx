@@ -107,6 +107,14 @@ it('compact tile: a value wider than a whole line is cut inside its unit, not pa
   expect(value.parentElement).toHaveClass('max-w-full', 'min-w-0');
 });
 
+it('compact tile: a unit longer than the line is cut with the numbers instead of painting past the tile (review C1)', () => {
+  render(<I18nProvider><StatCard label="누적" value="12" secondary="34" unit="아주 긴 단위 문구 아주 긴 단위 문구" comparison={comparison} /></I18nProvider>);
+  const unit = screen.getByText('아주 긴 단위 문구 아주 긴 단위 문구');
+  expect(unit).toHaveClass('min-w-0', 'truncate');
+  expect(unit).not.toHaveClass('shrink-0');
+  expect(unit.parentElement).toHaveClass('max-w-full', 'min-w-0');
+});
+
 it('includes the boundary in the neutral no-change band', () => {
   render(<I18nProvider><StatCard label="사이클타임" value="12" comparison={{ ...comparison, good: 'up', noChangeBand: 4 }} /></I18nProvider>);
   // Inside the band the pill says only «변화 없음»: no arrow or change that would contradict it (#2743).

@@ -165,7 +165,7 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
     ? <span className="inline-flex max-w-full min-w-0 items-baseline gap-x-1.5">
       <span className="t-stat min-w-0 truncate">{value}</span>
       {secondary && <span className="t-stat-2 min-w-0 truncate text-text-secondary">{secondary}</span>}
-      {unit && <span className="shrink-0 text-xs font-medium text-text-secondary">{unit}</span>}
+      {unit && <span className="min-w-0 truncate text-xs font-medium text-text-secondary">{unit}</span>}
     </span>
     : <>
       <span className="t-stat">{value}</span>
