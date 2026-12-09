@@ -41,4 +41,23 @@ test.describe('열 묶음 넘김', () => {
     await expect.poll(async () => (await a.boundingBox())!.x).toBeCloseTo(aStart, 1);
     await evidence(page, testInfo, 'column-groups-width-keyboard-home');
   });
+
+  // #3764: a width group's cells span the full row height when a cell outside the group wraps, so their divider and
+  // a selected cell's left bar line up with the rest of the row.
+  test('묶음 넓이 지정 칸은 묶음 밖 칸이 줄바꿈해도 행 높이를 채운다', async ({ page }, testInfo) => {
+    await signInAs(page, 'engineer');
+    await page.goto('/bravo/metric-catalog?v=1&scopeId=MEM');
+    await page.getByRole('button', { name: '열 묶음 표 예시' }).click();
+    const dialog = page.getByRole('dialog', { name: '열 묶음 표 예시' });
+    await dialog.getByRole('radio', { name: '묶음 넓이 지정' }).click();
+    const row = dialog.getByRole('table', { name: '열 묶음 표 예시' }).locator('[data-row-id="equipment-1"]');
+    await expect(row).toBeVisible();
+    // Layout probe only: a long note wraps the outside cell and makes the row taller than one line.
+    await row.locator('[data-column="note"]').evaluate(cell => { cell.textContent = '비고 '.repeat(40); });
+    const rowBox = (await row.boundingBox())!;
+    const cellBox = (await row.locator('[data-column="A.val"]').boundingBox())!;
+    expect(rowBox.height).toBeGreaterThan(60);
+    expect(cellBox.y + cellBox.height).toBeCloseTo(rowBox.y + rowBox.height, 0);
+    await evidence(page, testInfo, 'column-groups-width-wrapped-row');
+  });
 });
