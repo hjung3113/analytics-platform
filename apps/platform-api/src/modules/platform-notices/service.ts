@@ -198,36 +198,36 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
         if (currentVersion !== input.expectedVersion) {
           return answer(correlationId, 'conflict', { version: currentVersion });
         }
+        const next = current.revision + 1;
         if (input.kind === 'delete') {
           // The revision rises like an edit's, so the answer carries the version to restore under.
-          const deleted = await deleteNotice(tx, current, actor.actor_id);
+          const deleted = await deleteNotice(tx, current, actor.actor_id, next);
           // A tombstone already holds this id (a seeded or imported row): nothing moved. A conflict carries no data and
           // is never recorded.
-          if (deleted.kind === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
-          if (deleted.kind === 'missing') return answer(correlationId, 'not_found');
+          if (deleted === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
+          if (deleted === 'missing') return answer(correlationId, 'not_found');
           await auditNotice('platform_notice_deleted', current.id, {
             revision_before: current.revision,
           });
           return answer<{ id: string }>(correlationId, 'ok', {
             data: { id: current.id },
-            version: versionOf(deleted.row.revision as number),
+            version: versionOf(next),
           });
         }
         if (input.kind === 'restore') {
-          const restored = await restoreNotice(tx, current);
+          const restored = await restoreNotice(tx, current, next);
           // A live row already holds this id: nothing moved, the tombstone stays.
-          if (restored.kind === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
-          if (restored.kind === 'missing') return answer(correlationId, 'not_found');
-          const revision = restored.row.revision as number;
+          if (restored === 'occupied') return answer(correlationId, 'conflict', { version: currentVersion });
+          if (restored === 'missing') return answer(correlationId, 'not_found');
           await auditNotice('platform_notice_restored', current.id, {
             revision_before: current.revision,
-            revision_after: revision,
+            revision_after: next,
           });
           // Ids and revision only, like delete: the receipt holds no notice body, so a replay after a later write
           // (another delete) answers this without naming what the row holds now.
           return answer<{ id: string }>(correlationId, 'ok', {
             data: { id: current.id },
-            version: versionOf(revision),
+            version: versionOf(next),
           });
         }
         const updated = await updateNotice(tx, current, input.draft);
