@@ -646,8 +646,10 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     const outside = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
       if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return;
+      // The engine draws a floating group's content in an overlay under its `[data-dock-panel]` host, beside the group element, not inside it.
       const group = event.target.closest<HTMLElement>('[data-dock-floating]');
       if (group?.dataset.dockFloating === activePeek.panelId && root.current?.contains(group)) return;
+      if (root.current?.querySelector(`[data-dock-panel="${activePeek.panelId}"]`)?.contains(event.target)) return;
       dismissPeek();
     };
     const escape = (event: globalThis.KeyboardEvent) => {
