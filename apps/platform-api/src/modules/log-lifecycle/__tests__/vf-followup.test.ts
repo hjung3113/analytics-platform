@@ -77,17 +77,22 @@ it('stores and reads both worker response shapes in one follow-up receipt slot',
 
 describe('VF applicable decisions', () => {
   it('freezes the current decision identity, version and digest', () => {
-    expect(applicableVfDecisions(snapshot, [item], [decision])).toEqual([frozen]);
+    expect(applicableVfDecisions([item], [decision])).toEqual([frozen]);
   });
 
-  it.each(['verdictRevision', 'snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
+  it.each(['claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
     'excludes a decision with a mismatched %s', (field) => {
-      expect(applicableVfDecisions(snapshot, [item], [{ ...decision, [field]: other }])).toEqual([]);
+      expect(applicableVfDecisions([item], [{ ...decision, [field]: other }])).toEqual([]);
     },
   );
 
+  it('carries a keyless decision when only the revision and snapshot digest change', () => {
+    const republished = { ...item, verdictRevision: 'rev-2', snapshotDigest: other };
+    expect(applicableVfDecisions([republished], [decision])).toEqual([frozen]);
+  });
+
   it('excludes held, missing and undecided items', () => {
-    expect(applicableVfDecisions(snapshot, [{ ...item, reviewState: 'hold' }, { ...item, itemId: 'undecided' }], [
+    expect(applicableVfDecisions([{ ...item, reviewState: 'hold' }, { ...item, itemId: 'undecided' }], [
       decision, { ...decision, itemId: 'missing' },
     ])).toEqual([]);
   });

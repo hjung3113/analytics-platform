@@ -1,9 +1,11 @@
+import type { VfReviewKind } from '@ap/feature-shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 
 import { vfItemDecisionCurrent, vfItemDecisions } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
 import { requestVisibleSql } from './access-visibility.js';
+import { vfDecidedReviewKindSql } from './vf-review-predicates.js';
 
 const decisions = vfItemDecisions;
 const pointers = vfItemDecisionCurrent;
@@ -17,6 +19,7 @@ export async function lockVfDecisionId(tx: Tx, workspaceId: string, decisionId: 
 export async function vfDecisionById(tx: Tx, workspaceId: string, decisionId: string) {
   const [row] = await tx.select({
     actorId: decisions.actorId,
+    classification: decisions.classification,
     previousDecisionId: decisions.previousDecisionId,
     decisionVersion: decisions.decisionVersion,
     decisionDigest: decisions.decisionDigest,
@@ -54,6 +57,10 @@ export async function currentVfDecisionBindings(tx: Tx, viewer: Viewer, requestI
     decisionVersion: decisions.decisionVersion,
     decisionDigest: decisions.decisionDigest,
     actorId: decisions.actorId,
+    classification: decisions.classification,
+    decidedReviewKind: sql<VfReviewKind | null>`${vfDecidedReviewKindSql({
+      workspaceId: sql`${decisions.workspaceId}`, requestId: sql`${decisions.requestId}`, verdictRevision: sql`${decisions.verdictRevision}`, itemId: sql`${decisions.itemId}`,
+    })}`,
     recordedAt: decisions.recordedAt,
     choice: decisions.choice,
     reason: decisions.reason,

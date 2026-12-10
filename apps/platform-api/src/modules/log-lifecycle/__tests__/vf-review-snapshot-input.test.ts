@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseVfReviewSnapshot, vfSnapshotPayloadDigest } from '../domain/vf-review-snapshot.js';
+import { canonicalJson } from '../../platform-port/index.js';
+import { parseVfReviewSnapshot, vfSnapshotPayloadDigest, VF_SNAPSHOT_BODY_LIMIT } from '../domain/vf-review-snapshot.js';
 
 const hash = 'a'.repeat(64);
 const ref = { artifactId: 'artifact-1', sha256: hash, mediaType: 'application/json', locator: 'artifact:artifact-1', contentClass: 'synthetic' };
@@ -20,7 +21,6 @@ describe('VF snapshot input', () => {
   });
 
   it.each([
-    ['review kind is required', [{ ...item, reviewKind: undefined }], ['items', 0, 'reviewKind'], 'required'],
     ['review kind is closed', [{ ...item, reviewKind: 'other' }], ['items', 0, 'reviewKind'], 'malformed'],
     ['hold needs a reason', [{ ...item, reviewState: 'hold' }], ['items', 0, 'holdReasonCode'], 'required'],
     ['decidable forbids a hold reason', [{ ...item, holdReasonCode: 'waiting' }], ['items', 0, 'holdReasonCode'], 'unexpected_field'],
@@ -44,7 +44,6 @@ describe('VF snapshot input', () => {
     ['evidence count maximum', [{ ...item, evidenceRefs: Array(21).fill(ref) }], ['items', 0, 'evidenceRefs'], 'too_many'],
     ['rule link count maximum', [{ ...item, ruleResultIds: Array.from({ length: 21 }, (_, i) => `5f56a27f-3f14-44e1-9a2a-7839445a${String(i).padStart(4, '0')}`) }], ['items', 0, 'ruleResultIds'], 'too_many'],
     ['item count maximum', Array.from({ length: 501 }, (_, i) => ({ ...item, itemId: `i${i}` })), ['items'], 'too_many'],
-    ['normalized byte limit', Array.from({ length: 500 }, (_, i) => ({ ...item, itemId: `i${i}`, evidenceRefs: [ref, ref, ref] })), [], 'too_long'],
   ])('rejects %s', (_name, items, path, code) => {
     expect(parseVfReviewSnapshot({ ...body, items })).toMatchObject({ success: false, fields: expect.arrayContaining([{ path, code }]) });
   });
@@ -67,3 +66,70 @@ describe('VF snapshot input', () => {
     expect(vfSnapshotPayloadDigest(requestId, 1, first.data)).not.toBe(vfSnapshotPayloadDigest(requestId, 1, reversed.data));
   });
 });
+
+describe('VF snapshot item additions (#3933)', () => {
+  const stableKey = { checkId: 'R1', target: ' Module/03 ' };
+  const recommendation = {
+    recommendedClass: 'practice',
+    rationale: 'Observed at lot change',
+    checks: [{ checkId: 'R1', expected: 'No warning', observed: 'Warning' }],
+    similarCases: [{ kind: 'knowledge_item', itemId: '5f56a27f-3f14-44e1-9a2a-7839445a4728' }],
+  };
+
+  it('accepts optional metadata without rewriting the stable key or worker digests', () => {
+    const input = { ...body, items: [{ ...item, reviewKind: undefined, stableKey, recommendation,
+      logRefs: [{ fileRef: 'synthetic/a.log', lineRange: { start: 10, end: 12 }, role: 'related' }],
+    }] };
+    expect(parseVfReviewSnapshot(input)).toEqual({ success: true, data: input });
+  });
+
+  it('refuses a duplicate stable key even when item IDs differ', () => {
+    expect(parseVfReviewSnapshot({ ...body, items: [
+      { ...item, stableKey }, { ...item, itemId: 'item:2', stableKey },
+    ] })).toEqual({ success: false, fields: [{ path: ['items', 1, 'stableKey'], code: 'duplicate' }] });
+  });
+
+  it('refuses secrets in recommendation excerpts using the VF reason patterns', () => {
+    expect(parseVfReviewSnapshot({ ...body, items: [
+      { ...item, recommendation: { ...recommendation, rationale: 'éap_x' } },
+    ] })).toEqual({ success: false, fields: [{ path: ['items', 0, 'recommendation', 'rationale'], code: 'secret_detected' }] });
+  });
+});
+
+it('refuses a snapshot whose normalized size is over the limit, whole and without truncation', () => {
+  const accepted = parseVfReviewSnapshot(body);
+  if (!accepted.success) throw new Error('the base body must parse');
+  const normalizedBytes = Buffer.byteLength(canonicalJson(accepted.data), 'utf8');
+  expect(parseVfReviewSnapshot(body, normalizedBytes)).toMatchObject({ success: true });
+  expect(parseVfReviewSnapshot(body, normalizedBytes - 1)).toEqual({ success: false, fields: [{ path: [], code: 'too_long' }] });
+});
+
+it('fits 500 items at the field maxima including four-byte UTF-8 text', () => {
+  const wide = (length: number) => '𐐀'.repeat(length);
+  const id = 'a'.repeat(200);
+  const range = { start: Number.MAX_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER };
+  const artifact = {
+    ...ref, artifactId: id, locator: `artifact:${id}`, mediaType: `a/${'a'.repeat(98)}`, lineRange: range,
+  };
+  const uuid = (index: number) => `5f56a27f-3f14-44e1-9a2a-7839445a${String(index).padStart(4, '0')}`;
+  const items = Array.from({ length: 500 }, (_, index) => ({
+    ...item, itemId: String(index).padStart(200, 'i'), itemKind: 'group', memberCount: Number.MAX_SAFE_INTEGER,
+    reviewKind: 'review_candidate', reviewState: 'hold', candidateReasonCode: id, holdReasonCode: id,
+    checkIds: Array.from({ length: 100 }, (_, i) => String(i).padStart(200, 'c')),
+    ruleResultIds: Array.from({ length: 20 }, (_, i) => uuid(i)),
+    contentRef: artifact, membersRef: artifact, evidenceRefs: Array(20).fill(artifact),
+    recommendation: {
+      recommendedClass: 'false_positive', rationale: wide(600),
+      similarCases: Array.from({ length: 3 }, (_, i) => ({ kind: 'vf_item', requestId: uuid(i), itemId: id })),
+      checks: Array.from({ length: 10 }, () => ({ checkId: id, expected: wide(120), observed: wide(120) })),
+    },
+    stableKey: { checkId: id, target: String(index).padStart(3, '0') + wide(197) },
+    logRefs: Array.from({ length: 10 }, () => ({ fileRef: wide(1024), lineRange: range, role: 'related' })),
+  }));
+  const input = { ...body, verdictRevision: id, items, remerge: { followupId: uuid(42), attemptNo: Number.MAX_SAFE_INTEGER, baseVerdictRevision: id } };
+  const bytes = Buffer.byteLength(JSON.stringify(input));
+  expect(bytes).toBeGreaterThan(512 * 1024);
+  expect(bytes).toBeLessThan(VF_SNAPSHOT_BODY_LIMIT);
+  const parsed = parseVfReviewSnapshot(input);
+  expect(parsed.success, JSON.stringify({ bytes, fields: parsed.success ? [] : parsed.fields.slice(0, 3) })).toBe(true);
+}, 20_000);

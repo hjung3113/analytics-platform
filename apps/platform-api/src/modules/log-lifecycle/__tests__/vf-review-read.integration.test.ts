@@ -64,6 +64,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
   const attempts: string[] = [];
   const tokens: string[] = [];
   const rules: string[] = [];
+  const knowledgeItems: string[] = [];
   const sql = (query: string, args: unknown[] = []) => migrate.pool.query(query, args);
 
   beforeAll(async () => {
@@ -249,6 +250,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
       await sql('delete from log_lifecycle.execution_request where id = any($1)', [requests]);
       await sql('delete from log_lifecycle.validation_round where id = any($1)', [rounds]);
       await sql('delete from log_lifecycle.development_project where id = any($1)', [projects]);
+      await sql('delete from knowledge.knowledge_item_revision where item_id = any($1)', [knowledgeItems]);
+      await sql('delete from knowledge.knowledge_item where id = any($1)', [knowledgeItems]);
       await sql('delete from knowledge.object_access_rule where rule_id = any($1)', [rules]);
       await sql('delete from knowledge.software_version where id = any($1)', [software]);
       await sql('delete from knowledge.equipment_model where id = any($1)', [models]);
@@ -366,10 +369,10 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
         { itemId: 'changed', stale: true, waitingReason: 'binding_changed', currentDecision: null, previousDecision: { decisionId: previous.decisionId }, applyState: 'changed' },
         { itemId: 'gone', reviewState: 'missing', reviewKind: 'review_candidate', decisionVersion: 1, previousDecision: { decisionId: gone.decisionId } },
         { itemId: 'hold', reviewState: 'hold', decisionVersion: 0, waitingReason: null, applyState: 'unapplied' },
-        { itemId: 'same', stale: false, currentDecision: { decisionId: same.decisionId }, confirmedDefect: true, applyState: 'changed' },
+        { itemId: 'same', stale: false, currentDecision: { decisionId: same.decisionId }, confirmedDefect: true, applyState: 'applied' },
       ],
       selected: { itemId: 'gone', binding: { verdictRevision: openRev }, reason, decisions: [{ decisionId: gone.decisionId, reason }] },
-      apply: { included: [], excluded: [{ itemId: 'changed', reason: 'stale' }, { itemId: 'hold', reason: 'hold' }, { itemId: 'same', reason: 'stale' }], missingCount: 1 },
+      apply: { included: [{ itemId: 'same', decision: { decisionId: same.decisionId } }], excluded: [{ itemId: 'changed', reason: 'stale' }, { itemId: 'hold', reason: 'hold' }], missingCount: 1 },
       followups: { open: null, updateNeeded: true, history: [{ followupId: remergeId }, { followupId: applyId }], hasMoreHistory: false },
     });
     const union = page(await query(t, { filter: 'all', exceptions: ['hold', 'missing'] }));
@@ -391,7 +394,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     expect((await query(t, { itemId: 'history' })).data).toMatchObject({
       rows: [{ decisionVersion: 52, applyState: 'changed' }],
       apply: { included: [{ itemId: 'history', decision: { decisionId: current.decisionId, version: 52 } }] },
-      selected: { decisions: expect.arrayContaining([{ decisionId: current.decisionId, version: 52, choice: 'confirm',
+      selected: { decisions: expect.arrayContaining([{ decisionId: current.decisionId, version: 52, choice: 'confirm', classification: 'defect',
         actor: { id: reviewer.id, displayName: expect.any(String) }, recordedAt: expect.any(String), reason }]), hasMoreDecisions: true },
       followups: { lastSuccessfulApply: { followupId: applyId, reportRef: artifact }, updateNeeded: true },
     });
@@ -545,5 +548,35 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     expect(await query(t, { itemId: 'a' })).toMatchObject({ outcome: 'ok', data: null });
     expect((await sql(`select event_type from core.audit_log where actor_id = $1 and
       (event_type like 'lifecycle.%' or event_type = 'api_token.session_required_denied')`, [reviewer.id])).rows).toEqual([]);
+  });
+  async function knowledgeItem(modelId: string, accessMode: 'internal' | 'restricted') {
+    const { rows } = await sql(`insert into knowledge.knowledge_item (workspace_id, item_no, owner_model_id, latest_revision_no, publication_state, access_mode, created_by, updated_by)
+      values ($1, (select coalesce(max(item_no), 0) + 1 from knowledge.knowledge_item where workspace_id = $1), $2, 1, 'published', $3, $4, $4) returning id`, [workspaceId, modelId, accessMode, catalog.actorId]);
+    const id = defined(rows[0]).id as string;
+    knowledgeItems.push(id);
+    await sql(`insert into knowledge.knowledge_item_revision (workspace_id, item_id, revision_no, title, type_code, observation, published_by, published_at)
+      values ($1,$2,1,'synthetic','anomaly','synthetic',$3, now())`, [workspaceId, id, catalog.actorId]);
+    return id;
+  }
+
+  it('drops similar cases the viewer cannot see: hidden Round, restricted or denied knowledge item, missing row (LLC-26)', async () => {
+    const t = await target();
+    const visibleRound = await target();
+    const hiddenRound = await target();
+    await publish(visibleRound, openRev, [{ itemId: 'case' }]);
+    await publish(hiddenRound, openRev, [{ itemId: 'case' }]);
+    await deny('model', hiddenRound.modelId);
+    const visibleKnowledge = await knowledgeItem(t.modelId, 'internal');
+    const restrictedKnowledge = await knowledgeItem(t.modelId, 'restricted');
+    const hiddenOwnerKnowledge = await knowledgeItem(hiddenRound.modelId, 'internal');
+    const vfCase = (from: Target) => ({ kind: 'vf_item', requestId: from.requestId, itemId: 'case' }) as const;
+    const knowledgeCase = (itemId: string) => ({ kind: 'knowledge_item', itemId }) as const;
+    const similarCases = [
+      vfCase(hiddenRound), knowledgeCase(restrictedKnowledge), vfCase(visibleRound), knowledgeCase(hiddenOwnerKnowledge),
+      knowledgeCase(randomUUID()), knowledgeCase(visibleKnowledge),
+    ];
+    await publish(t, openRev, [{ itemId: 'selected', recommendation: { recommendedClass: 'practice', similarCases } }]);
+    const read = async (headers: Record<string, string>) => (page(await query(t, { itemId: 'selected' }, headers)) as Page & { selected: { recommendation: { similarCases: unknown[] } } }).selected;
+    expect((await read(reviewer.headers)).recommendation.similarCases).toEqual([vfCase(visibleRound), knowledgeCase(visibleKnowledge)]);
   });
 });

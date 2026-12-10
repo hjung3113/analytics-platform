@@ -1,6 +1,6 @@
 import {
   VF_DECISION_CONFLICT_CODES, VF_ITEM_DECISION_CHOICES, VF_REVIEW_EXCEPTIONS,
-  type VfApplyState, type VfDecisionConflictCode, type VfReviewKind, type VfReviewState, type VfWaitingReason,
+  type VfApplyState, type VfDecisionConflictCode, type VfLogRef, type VfReadDecisionClass, type VfRecommendation, type VfReviewKind, type VfReviewState, type VfWaitingReason,
 } from '@ap/feature-shared';
 
 /** The server's exception chips (`VF_REVIEW_EXCEPTIONS`, shared with its request schema). */
@@ -18,7 +18,7 @@ export const VF_CONFLICT_CODES = VF_DECISION_CONFLICT_CODES;
 export type VfConflictCode = VfDecisionConflictCode;
 /** A memory-only draft, held by the Round's VF write controller for one generation (K6). */
 export type VfDraft = { choice: VfChoice | ''; reason: string; baseVersion: number; baseBinding: VfBinding | null; conflict?: VfConflictCode | undefined };
-export type VfDecision = { decisionId: string; choice: VfChoice; actor: { id: string; displayName: string }; recordedAt: string; version: number };
+export type VfDecision = { decisionId: string; choice: VfChoice; classification?: VfReadDecisionClass; actor: { id: string; displayName: string }; recordedAt: string; version: number };
 export type VfBinding = {
   verdictRevision: string; snapshotDigest: string; claimDigest: string; membershipDigest: string; evidenceDigest: string; ruleDigest: string;
 };
@@ -35,6 +35,7 @@ export type VfRow = VfTarget & Classification & {
 };
 export type VfDetail = VfRow & {
   binding: VfBinding; reason: string | null; holdReasonCode?: string | null; candidateReasonCode?: string | null;
+  stableKey?: string | null; recommendation?: VfRecommendation | null; logRefs?: VfLogRef[];
   contentRef?: VfReference | null; membersRef?: VfReference | null; evidenceRefs: VfReference[];
   ruleResultIds: string[]; checkIds: string[]; memberCount: number; decisions: (VfDecision & { reason: string })[]; hasMoreDecisions: boolean;
 };
@@ -43,7 +44,7 @@ export type VfFrozenDecision = { itemId: string; decisionId: string; decisionVer
 export type VfFollowup = {
   followupId: string; kind: 'apply' | 'remerge'; state: 'queued' | 'claimed' | 'succeeded' | 'failed' | 'expired' | 'cancelled' | 'reason_reentry_required';
   verdictRevision: string; decisionSetDigest: string | null; createdAt: string; requestedByActorId: string;
-  cancelledAt: string | null; cancelledByActorId: string | null; attemptNo: number; failureCode: string | null;
+  cancelledAt: string | null; cancelledByActorId: string | null; attemptNo: number; waitingReason?: 'worker_capability' | null; failureCode: string | null;
   unchanged: boolean; late: boolean; exportDigest: string | null; reportRef: VfReference | null; frozenDecisions: VfFrozenDecision[] | null;
 };
 export type VfReview = {

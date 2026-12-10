@@ -6,7 +6,7 @@ import { AttemptNotSucceededError } from './opinion-service.js';
 import { vfRequestVisible } from './repositories/access-visibility.js';
 import { lockRequest } from './repositories/queue-write.js';
 import {
-  insertVfReviewSnapshot, lockVfOriginalRequest, lockVfSnapshotAttempt, readVfReviewAdmission, vfSnapshotRuleLinks,
+  insertVfReviewSnapshot, lockVfOriginalRequest, lockVfSnapshotAttempt, readVfReviewAdmission, vfSnapshotLogRefs, vfSnapshotRuleLinks,
 } from './repositories/vf-review-snapshots.js';
 import type { VfFollowupRow } from './repositories/vf-followups.js';
 import {
@@ -84,6 +84,8 @@ export function createVfReviewSnapshotService(deps: { db: Db; tokenIsActive: Wor
 
       const fields = await vfSnapshotRuleLinks(tx, workspaceId, attempt.id, body);
       if (fields.length > 0) throw new HttpError('validation.failed', 'VF rule links refused', { fields });
+      const logRefFields = await vfSnapshotLogRefs(tx, workspaceId, request.roundId, body);
+      if (logRefFields.length) throw new HttpError('validation.failed', 'VF log references refused', { fields: logRefFields });
       const key = { workspaceId, requestId: request.id, attemptId: attempt.id };
       const snapshot = { requestId: request.id, attemptNo, verdictRevision, payloadDigest, itemCount: body.items.length };
       const remergeReceipt = completion && { ...snapshot, followupId: completion.row.id };

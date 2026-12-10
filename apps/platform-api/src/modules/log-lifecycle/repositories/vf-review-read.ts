@@ -1,3 +1,4 @@
+import type { VfDecisionClass, VfReviewKind } from '@ap/feature-shared';
 import { and, asc, desc, eq, inArray, sql, type SQLWrapper } from 'drizzle-orm';
 
 import { actors } from '../../../db/schema/core.js';
@@ -8,12 +9,12 @@ import {
   vfFollowupRequests as followups, vfReviewItems as items, vfReviewSnapshots as snapshots,
 } from '../../../db/schema/log-lifecycle.js';
 import type { DrizzleTx, Tx } from '../../../db/tx.js';
-import { ref, type Viewer } from '../../log-knowledge/index.js';
+import { ref, visibleItemSql, type Viewer } from '../../log-knowledge/index.js';
 import type { VfDecisionInput } from '../domain/vf-item-decision.js';
-import type { VfReviewItem } from '../domain/vf-review-snapshot.js';
+import type { VfReviewItem, VfStoredRecommendation } from '../domain/vf-review-snapshot.js';
 import { attemptVisibleSql, requestVisibleSql, roundVisibleSql } from './access-visibility.js';
 import {
-  vfConfirmCandidateSql, vfConfirmedDefectSql, vfKeysetAfterSql, vfOrderBySql, vfPendingSql,
+  vfConfirmCandidateSql, vfConfirmedDefectSql, vfDecidedReviewKindSql, vfKeysetAfterSql, vfOrderBySql, vfPendingSql,
   vfStaleReconfirmEligibleSql, vfUtcMsParamSql, vfUtcMsSql, type VfKeysetAfter, type VfQueueOrder,
   type VfSqlDecisionRefs, type VfSqlItemRefs,
 } from './vf-review-predicates.js';
@@ -87,6 +88,27 @@ export async function readVfItemDetail(tx: Tx, viewer: Viewer, key: { requestId:
   return row ?? null;
 }
 
+export async function readVfRecommendation(
+  tx: Tx, viewer: Viewer, recommendation: VfStoredRecommendation | null,
+) {
+  if (!recommendation?.similarCases?.length) return recommendation;
+  const similarCases = [];
+  for (const candidate of recommendation.similarCases) {
+    const visible = candidate.kind === 'knowledge_item'
+      ? visibleItemSql(viewer, sql`${candidate.itemId}::uuid`)
+      : sql`exists (
+          select 1 from log_lifecycle.vf_review_item candidate
+          where candidate.workspace_id = ${viewer.workspaceId}::uuid
+            and candidate.request_id = ${candidate.requestId}::uuid
+            and candidate.item_id = ${candidate.itemId}
+            and ${requestVisibleSql(viewer, sql`candidate.request_id`)}
+        )`;
+    const result = await tx.execute<{ visible: boolean }>(sql`select ${visible} as visible`);
+    if (result.rows[0]?.visible) similarCases.push(candidate);
+  }
+  return { ...recommendation, similarCases };
+}
+
 export async function readVfVisibleRuleLinks(tx: Tx, viewer: Viewer, attemptId: string, links: string[]) {
   if (links.length === 0) return [];
   const visible = await tx.select({ id: ruleResults.id }).from(ruleResults).where(and(
@@ -102,7 +124,7 @@ const HISTORY_LIMIT = 50;
 export async function readVfDecisionHistory(tx: Tx, viewer: Viewer, requestId: string, itemId: string) {
   const rows = await tx.select({
     decisionId: decisions.decisionId, actorId: decisions.actorId, recordedAt: decisions.recordedAt,
-    choice: decisions.choice, decisionVersion: decisions.decisionVersion, reason: decisions.reason,
+    choice: decisions.choice, classification: decisions.classification, decisionVersion: decisions.decisionVersion, reason: decisions.reason,
   }).from(decisions).where(and(
     eq(decisions.workspaceId, viewer.workspaceId), eq(decisions.requestId, requestId), eq(decisions.itemId, itemId),
     requestVisibleSql(viewer, ref(decisions.requestId)),
@@ -164,7 +186,7 @@ export interface WorkspaceVfItemClassification {
   requestId: string;
   itemId: string;
   itemKind: VfReviewItem['itemKind'];
-  reviewKind: VfReviewItem['reviewKind'];
+  reviewKind: VfReviewKind;
   reviewState: VfReviewItem['reviewState'];
   claimDigest: string;
   membershipDigest: string;
@@ -180,6 +202,9 @@ export interface WorkspaceVfDecisionRow {
   verdictRevision: string;
   itemId: string;
   choice: VfDecisionInput['choice'];
+  classification?: VfDecisionClass | null;
+  /** The raw `review_kind` of the item row at `verdictRevision`, the decision's own revision (`null`: no such row). */
+  decidedReviewKind?: VfReviewKind | null;
   reason: string;
   actorId: string;
   recordedAt: Date;
@@ -210,7 +235,6 @@ export interface WorkspaceVfDefectPageRow {
 
 const itemAliasRefs: VfSqlItemRefs = {
   reviewState: sql`i.review_state`,
-  reviewKind: sql`i.review_kind`,
   claimDigest: sql`i.claim_digest`,
   membershipDigest: sql`i.membership_digest`,
   evidenceDigest: sql`i.evidence_digest`,
@@ -220,7 +244,10 @@ const itemAliasRefs: VfSqlItemRefs = {
 const decisionAliasRefs: VfSqlDecisionRefs = {
   decisionId: sql`d.decision_id`,
   choice: sql`d.choice`,
-  snapshotDigest: sql`d.snapshot_digest`,
+  classification: sql`d.classification`,
+  decidedReviewKind: vfDecidedReviewKindSql({
+    workspaceId: sql`d.workspace_id`, requestId: sql`d.request_id`, verdictRevision: sql`d.verdict_revision`, itemId: sql`d.item_id`,
+  }),
   claimDigest: sql`d.claim_digest`,
   membershipDigest: sql`d.membership_digest`,
   evidenceDigest: sql`d.evidence_digest`,
@@ -247,6 +274,8 @@ const queueItemDecisionColumnsSql = sql`
   d.decision_digest as "decisionDigest",
   d.verdict_revision as "decisionVerdictRevision",
   d.choice as "choice",
+  d.classification as "classification",
+  ${decisionAliasRefs.decidedReviewKind} as "decidedReviewKind",
   d.reason as "reason",
   d.actor_id as "actorId",
   d.recorded_at as "recordedAt",
@@ -263,7 +292,7 @@ interface RawQueueRowJson {
   requestId: string;
   itemId: string;
   itemKind: VfReviewItem['itemKind'];
-  reviewKind: VfReviewItem['reviewKind'];
+  reviewKind: VfReviewKind;
   reviewState: VfReviewItem['reviewState'];
   claimDigest: string;
   membershipDigest: string;
@@ -275,6 +304,8 @@ interface RawQueueRowJson {
   decisionDigest: string | null;
   decisionVerdictRevision: string | null;
   choice: VfDecisionInput['choice'] | null;
+  classification: VfDecisionClass | null;
+  decidedReviewKind: VfReviewKind | null;
   reason: string | null;
   actorId: string | null;
   recordedAt: string | null;
@@ -312,6 +343,8 @@ function mapRawQueueRow(raw: RawQueueRowJson): {
       verdictRevision: raw.decisionVerdictRevision as string,
       itemId: raw.itemId,
       choice: raw.choice as VfDecisionInput['choice'],
+      classification: raw.classification,
+      decidedReviewKind: raw.decidedReviewKind ?? null,
       reason: raw.reason as string,
       actorId: raw.actorId as string,
       recordedAt: toDate(raw.recordedAt as string),
@@ -354,10 +387,9 @@ async function readPendingPageKeysAndCounts(
   if (tips.length === 0) return { pageKeys: [], requestCounts: [] };
   const requestIds = tips.map(t => t.requestId);
   const verdictRevisions = tips.map(t => t.verdictRevision);
-  const snapshotDigests = tips.map(t => t.snapshotDigest);
   const { order, limit, after } = options;
   const pageLimit = limit + 1;
-  const pendingPredicate = vfPendingSql(sql`t.snapshot_digest`, itemAliasRefs, decisionAliasRefs);
+  const pendingPredicate = vfPendingSql(itemAliasRefs, decisionAliasRefs);
   const cursorPredicate = vfKeysetAfterSql(sql`p.waiting_since`, sql`p.request_id`, sql`p.item_id`, order, after);
   const pageOrderBy = vfOrderBySql(sql`p.waiting_since`, sql`p.request_id`, sql`p.item_id`, order);
   const aggOrderBy = vfOrderBySql(sql`k."waitingSince"`, sql`k."requestId"`, sql`k."itemId"`, order);
@@ -367,9 +399,8 @@ async function readPendingPageKeysAndCounts(
       select *
       from unnest(
         ${sql.param(requestIds)}::uuid[],
-        ${sql.param(verdictRevisions)}::text[],
-        ${sql.param(snapshotDigests)}::text[]
-      ) as t(request_id, verdict_revision, snapshot_digest)
+        ${sql.param(verdictRevisions)}::text[]
+      ) as t(request_id, verdict_revision)
     ),
     pending as materialized (
       select
@@ -494,7 +525,6 @@ async function readDefectsPage(
   }
   const requestIds = tips.map(t => t.requestId);
   const verdictRevisions = tips.map(t => t.verdictRevision);
-  const snapshotDigests = tips.map(t => t.snapshotDigest);
   const modelIds = tips.map(t => t.modelId);
   const roundStatuses = tips.map(t => t.roundStatus);
 
@@ -510,8 +540,8 @@ async function readDefectsPage(
   const aggOrderBy = vfOrderBySql(sql`r."recordedAt"`, sql`r."requestId"`, sql`r."itemId"`, order);
 
   const candidateGate = vfConfirmCandidateSql(itemAliasRefs, decisionAliasRefs);
-  const isConfirmedExpr = vfConfirmedDefectSql(sql`t.snapshot_digest`, itemAliasRefs, decisionAliasRefs);
-  const isReconfirmExpr = vfStaleReconfirmEligibleSql(sql`t.snapshot_digest`, itemAliasRefs, decisionAliasRefs);
+  const isConfirmedExpr = vfConfirmedDefectSql(itemAliasRefs, decisionAliasRefs);
+  const isReconfirmExpr = vfStaleReconfirmEligibleSql(itemAliasRefs, decisionAliasRefs);
 
   const result = await tx.execute(sql`
     with tips as (
@@ -519,10 +549,9 @@ async function readDefectsPage(
       from unnest(
         ${sql.param(requestIds)}::uuid[],
         ${sql.param(verdictRevisions)}::text[],
-        ${sql.param(snapshotDigests)}::text[],
         ${sql.param(modelIds)}::uuid[],
         ${sql.param(roundStatuses)}::text[]
-      ) as t(request_id, verdict_revision, snapshot_digest, model_id, round_status)
+      ) as t(request_id, verdict_revision, model_id, round_status)
     ),
     base as materialized (
       select
