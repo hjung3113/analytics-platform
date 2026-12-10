@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
 
-import { VF_DIGEST_PATTERN, VF_REVIEW_KINDS, VF_REVIEW_STATES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '@ap/feature-shared';
+import { VF_DIGEST_PATTERN, VF_LOG_REF_ROLES, VF_RECOMMENDATION_CLASSES, VF_REVIEW_KINDS, VF_REVIEW_STATES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import { UUID_REGEX } from '../../../lib/http-headers.js';
 import { canonicalJson } from '../../platform-port/index.js';
-import { looksSecret } from '../../../lib/secret-text.js';
+import { looksSecret, looksVfClaimSecret } from '../../../lib/secret-text.js';
+import { unsafeText } from '../../../lib/text-safety.js';
+import { FILE_REF_MAX } from './sample-set.js';
 
-export const VF_SNAPSHOT_BODY_LIMIT = 1024 * 1024;
-const NORMALIZED_BYTE_LIMIT = 512 * 1024;
+export const VF_SNAPSHOT_BODY_LIMIT = 64 * 1024 * 1024;
+const NORMALIZED_BYTE_LIMIT = 47 * 1024 * 1024;
 const CHECK_LIMIT = 100;
 const REFERENCE_LIMIT = 20;
 const RULE_LINK_LIMIT = 20;
@@ -50,7 +52,7 @@ const identifier = workerString(IDENTIFIER, ID_LIMIT);
 const digest = workerString(VF_DIGEST_PATTERN, 64);
 const revision = workerString(VF_REVISION_PATTERN, VF_REVISION_MAX_LENGTH);
 
-const itemDigestFields = {
+export const vfItemDigestFields = {
   claimDigest: digest,
   membershipDigest: digest,
   evidenceDigest: digest,
@@ -58,7 +60,7 @@ const itemDigestFields = {
 };
 export const vfBindingDigestFields = {
   snapshotDigest: digest,
-  ...itemDigestFields,
+  ...vfItemDigestFields,
 };
 export const vfBindingFields = {
   verdictRevision: revision,
@@ -90,16 +92,66 @@ export const vfArtifactRefField = z.object({
   lineRange: lineRange.optional(),
 }).strict();
 
+const STABLE_TARGET_LIMIT = 200;
+const RATIONALE_LIMIT = 600;
+const CHECK_EXCERPT_LIMIT = 120;
+const RECOMMENDATION_CHECK_LIMIT = 10;
+const SIMILAR_CASE_LIMIT = 3;
+const LOG_REF_LIMIT = 10;
+const LINE_BREAK_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
+function oneLineText(limit: number, { stableTarget = false, excerpt = false } = {}) {
+  return z.string().superRefine((value, ctx) => {
+    if ((excerpt ? looksVfClaimSecret : looksSecret)(value)) issue(ctx, [], 'secret_detected');
+    else if (unsafeText(value) || LINE_BREAK_OR_CONTROL.test(value)) issue(ctx, [], 'malformed');
+    else if (stableTarget && (value.length === 0 || value.includes('|') || [...value].length > limit)) issue(ctx, [], 'malformed');
+    else if (!excerpt && value.length === 0) issue(ctx, [], 'malformed');
+    else if ([...value].length > limit) issue(ctx, [], 'too_long');
+  });
+}
+
+const stableKeyField = z.object({ checkId: identifier, target: oneLineText(STABLE_TARGET_LIMIT, { stableTarget: true }) }).strict();
+
+export function vfStableKey(key: z.infer<typeof stableKeyField>): string {
+  return `${key.checkId}|${key.target}`;
+}
+
+const similarCase = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('vf_item'), requestId: workerRowId, itemId: identifier }).strict(),
+  z.object({ kind: z.literal('knowledge_item'), itemId: workerRowId }).strict(),
+]);
+
+const checkExcerpt = oneLineText(CHECK_EXCERPT_LIMIT, { excerpt: true });
+const recommendationField = z.object({
+  recommendedClass: z.enum(VF_RECOMMENDATION_CLASSES),
+  rationale: oneLineText(RATIONALE_LIMIT, { excerpt: true }).optional(),
+  similarCases: boundedArray(similarCase, SIMILAR_CASE_LIMIT).optional(),
+  checks: boundedArray(z.object({
+    checkId: identifier,
+    expected: checkExcerpt.optional(),
+    observed: checkExcerpt.optional(),
+  }).strict(), RECOMMENDATION_CHECK_LIMIT).optional(),
+}).strict();
+
+const logRefField = z.object({
+  fileRef: oneLineText(FILE_REF_MAX),
+  lineRange,
+  role: z.enum(VF_LOG_REF_ROLES),
+}).strict();
+
 const reviewItem = z.object({
   itemId: vfItemIdField,
   itemKind: z.enum(['single', 'group']),
-  reviewKind: z.enum(VF_REVIEW_KINDS),
+  reviewKind: z.enum(VF_REVIEW_KINDS).optional(),
+  recommendation: recommendationField.optional(),
+  stableKey: stableKeyField.optional(),
+  logRefs: boundedArray(logRefField, LOG_REF_LIMIT).optional(),
   reviewState: z.enum(VF_REVIEW_STATES),
   holdReasonCode: identifier.optional(),
   candidateReasonCode: identifier.optional(),
   checkIds: boundedArray(identifier, CHECK_LIMIT, { min: 1 }),
   memberCount: vfPositiveInteger,
-  ...itemDigestFields,
+  ...vfItemDigestFields,
   contentRef: vfArtifactRefField,
   membersRef: vfArtifactRefField,
   evidenceRefs: boundedArray(vfArtifactRefField, REFERENCE_LIMIT, { min: 1 }),
@@ -124,10 +176,19 @@ const snapshotBody = z.object({
   }).strict().optional(),
 }).strict().superRefine((body, ctx) => {
   checkUnique(body.items.map((item) => item.itemId), ctx, (i) => ['items', i, 'itemId']);
+  const stableKeys = new Set<string>();
+  for (const [i, item] of body.items.entries()) {
+    if (!item.stableKey) continue;
+    const key = vfStableKey(item.stableKey);
+    if (stableKeys.has(key)) issue(ctx, ['items', i, 'stableKey'], 'duplicate');
+    stableKeys.add(key);
+  }
 });
 
 export type VfArtifactRef = z.infer<typeof vfArtifactRefField>;
 export type VfReviewItem = z.infer<typeof reviewItem>;
+/** The stored recommendation: the submitted shape, or its erased form (free text removed by retention or administrator deletion). */
+export type VfStoredRecommendation = NonNullable<VfReviewItem['recommendation']> & { textErased?: true };
 export type VfReviewSnapshotBody = z.infer<typeof snapshotBody>;
 
 export interface VfReviewSnapshotReceipt {
@@ -161,12 +222,13 @@ export function vfInputFieldErrors(error: z.ZodIssue): FieldError[] {
   }
 }
 
-export function parseVfReviewSnapshot(raw: unknown):
+/** `normalizedByteLimit` is the bound on the canonical UTF-8 size of the parsed body; only tests pass another value. */
+export function parseVfReviewSnapshot(raw: unknown, normalizedByteLimit = NORMALIZED_BYTE_LIMIT):
   | { success: true; data: VfReviewSnapshotBody }
   | { success: false; fields: FieldError[] } {
   const parsed = snapshotBody.safeParse(raw);
   if (!parsed.success) return { success: false, fields: parsed.error.issues.flatMap(vfInputFieldErrors) };
-  if (Buffer.byteLength(canonicalJson(parsed.data), 'utf8') > NORMALIZED_BYTE_LIMIT) {
+  if (Buffer.byteLength(canonicalJson(parsed.data), 'utf8') > normalizedByteLimit) {
     return { success: false, fields: [{ path: [], code: 'too_long' }] };
   }
   return parsed;

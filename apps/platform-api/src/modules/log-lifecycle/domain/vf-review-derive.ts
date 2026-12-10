@@ -1,15 +1,20 @@
-import type { VfApplyState, VfReviewException, VfWaitingReason } from '@ap/feature-shared';
+import type { VfApplyState, VfDecisionClass, VfReviewException, VfReviewKind, VfWaitingReason } from '@ap/feature-shared';
 
 import { applicableVfDecision, sameVfReviewBinding, vfDecisionSetDigest, type VfFrozenDecision } from './vf-followup.js';
 import { vfReasonNeedsReentry } from './vf-human-input.js';
-import type { VfDecisionInput } from './vf-item-decision.js';
+import { isVfDefectDecision, type VfDecisionInput } from './vf-item-decision.js';
 import type { VfReviewItem } from './vf-review-snapshot.js';
 
-type Snapshot = Parameters<typeof applicableVfDecision>[0];
-type Item = Parameters<typeof applicableVfDecision>[1] & Pick<VfReviewItem, 'itemKind' | 'reviewKind'>;
+type Item = Parameters<typeof applicableVfDecision>[0] & Pick<VfReviewItem, 'itemKind'> & { reviewKind: VfReviewKind };
 type ReviewState = Item['reviewState'] | 'missing';
 type ClassifiedItem = Item | (Omit<Item, 'reviewState'> & { reviewState: 'missing' });
-type Decision = NonNullable<Parameters<typeof applicableVfDecision>[2]> & Pick<VfDecisionInput, 'choice'>;
+/**
+ * `decidedReviewKind`: the raw `review_kind` of the item row at the decision's own `verdictRevision` (`null`: no such row). Every
+ * production read supplies it; when it is absent the decision was made against this very item row, so the item's own kind is it.
+ */
+type Decision = NonNullable<Parameters<typeof applicableVfDecision>[1]> & Pick<VfDecisionInput, 'choice'> & {
+  classification?: VfDecisionClass | null | undefined; decidedReviewKind?: VfReviewKind | null | undefined;
+};
 type RoundState = 'open' | 'closed';
 type ApplyExclusionReason = 'missing' | 'hold' | 'stale' | 'pending' | 'reason_reentry_required';
 type ApplyState = VfApplyState;
@@ -25,11 +30,11 @@ function itemApplyState(frozen: VfFrozenDecision | undefined, applicable: VfFroz
 
 /** `reason` is the pointer's stored reason; a pointer without one (a read that does not select it) never reads as refused. */
 export function deriveVfReviewItem<D extends Decision & { reason?: string }>(
-  item: ClassifiedItem, snapshot: Snapshot, pointer: D | null, roundStatus: RoundState, frozen?: VfFrozenDecision,
+  item: ClassifiedItem, pointer: D | null, roundStatus: RoundState, frozen?: VfFrozenDecision,
 ) {
   const { itemId, itemKind, reviewKind, reviewState } = item;
   const stale = reviewState !== 'missing' && pointer !== null &&
-    !sameVfReviewBinding(snapshot, item, pointer);
+    !sameVfReviewBinding(item, pointer);
   const currentDecision = reviewState !== 'missing' && !stale ? pointer : null;
   const previousDecision = currentDecision ? null : pointer;
   const pending = reviewState === 'decidable' && currentDecision === null;
@@ -40,7 +45,7 @@ export function deriveVfReviewItem<D extends Decision & { reason?: string }>(
   let applyExclusionReason: ApplyExclusionReason | null = null;
   let reasonReentryRequired = false;
   if (reviewState === 'decidable') {
-    applyDecision = applicableVfDecision(snapshot, item, pointer);
+    applyDecision = applicableVfDecision(item, pointer);
     if (!applyDecision) applyExclusionReason = pointer ? 'stale' : 'pending';
     else if (pointer?.reason !== undefined && vfReasonNeedsReentry(pointer.reason)) {
       // The decision stays current and editable; only the apply set refuses its stored reason (LLC-18).
@@ -52,12 +57,13 @@ export function deriveVfReviewItem<D extends Decision & { reason?: string }>(
     applyExclusionReason = reviewState;
   }
 
-  const decidableDefect = reviewState === 'decidable' && reviewKind === 'defect_candidate';
+  const decidableDefect = reviewState === 'decidable' && pointer !== null &&
+    isVfDefectDecision(pointer, pointer.decidedReviewKind === undefined ? reviewKind : pointer.decidedReviewKind);
   return {
     itemId, itemKind, reviewKind, reviewState, stale, pending, waitingReason, currentDecision, previousDecision,
     decisionVersion: pointer?.decisionVersion ?? 0, canDecide: roundStatus === 'open' && reviewState === 'decidable',
-    confirmedDefect: decidableDefect && currentDecision?.choice === 'confirm',
-    staleReconfirmEligible: decidableDefect && stale && previousDecision?.choice === 'confirm',
+    confirmedDefect: decidableDefect && currentDecision !== null,
+    staleReconfirmEligible: decidableDefect && stale,
     applyDecision, applyExclusionReason, reasonReentryRequired, applyState: itemApplyState(frozen, applyDecision),
   };
 }
@@ -67,14 +73,14 @@ export function emptyVfReviewCounts() {
 }
 
 export function deriveVfReview<D extends Decision & { reason: string }>(
-  snapshot: Snapshot, current: readonly Item[], missing: readonly Item[],
+  current: readonly Item[], missing: readonly Item[],
   decisions: readonly D[], roundStatus: RoundState, lastApply: LastApply | null,
 ) {
   const pointers = new Map(decisions.map(decision => [decision.itemId, decision]));
   const frozen = new Map(lastApply?.frozenDecisions?.map(decision => [decision.itemId, decision]));
   const items: ClassifiedItem[] = [...current, ...missing.map(item => ({ ...item, reviewState: 'missing' as const }))];
   const rows = items.sort(compareVfItemId).map(item =>
-    deriveVfReviewItem(item, snapshot, pointers.get(item.itemId) ?? null, roundStatus, frozen.get(item.itemId)),
+    deriveVfReviewItem(item, pointers.get(item.itemId) ?? null, roundStatus, frozen.get(item.itemId)),
   );
 
   const counts = emptyVfReviewCounts();
@@ -100,8 +106,7 @@ export function deriveVfReview<D extends Decision & { reason: string }>(
   }
 
   const decisionSetDigest = vfDecisionSetDigest(applicable);
-  const updateNeeded = lastApply !== null &&
-    (lastApply.verdictRevision !== snapshot.verdictRevision || lastApply.decisionSetDigest !== decisionSetDigest);
+  const updateNeeded = lastApply !== null && lastApply.decisionSetDigest !== decisionSetDigest;
   return { rows, counts, decisionSetDigest, updateNeeded, apply: { included, excluded, missingCount: counts.missing } };
 }
 

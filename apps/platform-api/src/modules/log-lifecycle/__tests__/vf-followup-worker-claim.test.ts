@@ -1,9 +1,11 @@
+import { sql, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
 import type { Tx } from '../../../db/tx.js';
 import type { Viewer } from '../../log-knowledge/index.js';
 import { vfDecisionSetDigest } from '../domain/vf-followup.js';
-import { readFrozenVfApplyDelivery } from '../repositories/vf-followup-worker.js';
+import { lockNextVfFollowup, readFrozenVfApplyDelivery } from '../repositories/vf-followup-worker.js';
 import type { VfFollowupRow } from '../repositories/vf-followups.js';
 
 // The single place a stored decision reason enters a VF apply claim. A reason VF's apply-claim parser refuses must not
@@ -38,5 +40,45 @@ describe('VF apply claim reason (LLC-18)', () => {
   ])('requires reason re-entry for %s without building a delivery', async (_name, reason) => {
     await expect(readFrozenVfApplyDelivery(txReading([stored(reason)]), viewer, followup))
       .resolves.toEqual({ kind: 'reason_reentry_required' });
+  });
+});
+
+describe('VF carried decision delivery', () => {
+  it('filters incompatible and other-profile requests in the locking select, before the lock', async () => {
+    const dialect = new PgDialect();
+    const clauses: string[] = [];
+    const lockedSelects: string[] = [];
+    // The claimable-request subselect and the follow-up select both reach `where`; the first is wrapped so `exists` takes it.
+    const tx = {
+      select: () => ({ from: () => ({
+        innerJoin: () => ({ where: (predicate: SQL) => sql`select 1 where ${predicate}` }),
+        where: (predicate: SQL) => {
+          clauses.push(dialect.sqlToQuery(predicate).sql);
+          return { orderBy: () => ({ limit: () => ({
+            for: (_lock: string, options: unknown) => {
+              expect(options).toEqual({ skipLocked: true });
+              lockedSelects.push('locked');
+              return [];
+            },
+          }) }) };
+        },
+      }) }),
+    } as unknown as Tx;
+    await lockNextVfFollowup(tx, viewer, { filter: { kind: 'unprofiled' }, carriedDecisions: false });
+    await lockNextVfFollowup(tx, viewer, { filter: { kind: 'profiles', profiles: ['vf-engine'] }, carriedDecisions: true });
+    expect(lockedSelects).toHaveLength(2);
+    expect(clauses[0]).toContain('jsonb_array_elements');
+    expect(clauses[0]).toMatch(/not exists \([\s\S]+decision\.verdict_revision <> "log_lifecycle"\."vf_followup_request"\."verdict_revision"/u);
+    expect(clauses[0]).toMatch(/"engine_profile_ref" is null/u);
+    expect(clauses[1]).not.toContain('jsonb_array_elements');
+    expect(clauses[1]).toMatch(/"engine_profile_ref" in \(/u);
+  });
+
+  it('delivers the same serialized decision across request revisions', async () => {
+    const tx = txReading([stored('검토 완료')]);
+    const original = await readFrozenVfApplyDelivery(tx, viewer, followup);
+    const carried = await readFrozenVfApplyDelivery(tx, viewer, { ...followup, verdictRevision: 'rev-2' });
+    expect(carried).toMatchObject({ kind: 'deliverable', delivery: { decisions: [{ verdict_revision: 'rev-1' }] } });
+    expect(JSON.stringify(carried)).toBe(JSON.stringify(original));
   });
 });

@@ -1,3 +1,4 @@
+import type { VfDecisionClass } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -18,7 +19,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFollowupState, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
 import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
-import type { VfArtifactRef, VfReviewItem } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
+import type { VfArtifactRef, VfReviewItem, VfStoredRecommendation } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
 import { actors, workspaces } from './core.js';
 import { rowReferenceChecks } from './row-reference-checks.js';
 import { vocAttachments } from './voc.js';
@@ -1024,7 +1025,10 @@ export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
   itemId: text('item_id').notNull(),
   ordinal: integer('ordinal').notNull(),
   itemKind: text('item_kind').$type<VfReviewItem['itemKind']>().notNull(),
-  reviewKind: text('review_kind').$type<VfReviewItem['reviewKind']>().notNull(),
+  reviewKind: text('review_kind').$type<NonNullable<VfReviewItem['reviewKind']>>().notNull(),
+  recommendation: jsonb('recommendation').$type<VfStoredRecommendation>(),
+  stableKey: text('stable_key'),
+  logRefs: jsonb('log_refs').$type<NonNullable<VfReviewItem['logRefs']>>(),
   reviewState: text('review_state').$type<VfReviewItem['reviewState']>().notNull(),
   holdReasonCode: text('hold_reason_code'),
   candidateReasonCode: text('candidate_reason_code'),
@@ -1047,6 +1051,9 @@ export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
     foreignColumns: [vfReviewSnapshots.workspaceId, vfReviewSnapshots.requestId, vfReviewSnapshots.verdictRevision],
   }).onDelete('restrict'),
   ordinalUq: unique('vf_review_item_ordinal_uq').on(t.workspaceId, t.requestId, t.verdictRevision, t.ordinal),
+  stableKeyUq: uniqueIndex('vf_review_item_stable_key_uq').on(
+    t.workspaceId, t.requestId, t.verdictRevision, t.stableKey,
+  ).where(sql`${t.stableKey} is not null`),
   // SQL-only covering index `vf_review_item_waiting_idx` (with INCLUDE columns, unsupported by drizzle-orm 0.38) lives in 0150.
   boundsCheck: check('vf_review_item_bounds_check', sql`
     ${t.ordinal} between 0 and 499
@@ -1078,6 +1085,7 @@ export const vfItemDecisions = logLifecycleSchema.table('vf_item_decision', {
   actorId: uuid('actor_id').notNull().references(() => actors.id),
   recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull(),
   choice: text('choice').$type<VfDecisionInput['choice']>().notNull(),
+  classification: text('classification').$type<VfDecisionClass>(),
   reason: text('reason').notNull(),
   previousDecisionId: uuid('previous_decision_id'),
   decisionVersion: bigint('decision_version', { mode: 'number' }).notNull(),
@@ -1101,6 +1109,13 @@ export const vfItemDecisions = logLifecycleSchema.table('vf_item_decision', {
     ${t.choice} in ('confirm', 'reject', 'close_unverified') and char_length(${t.reason}) between 1 and 1000
     and ${t.decisionVersion} between 1 and 9007199254740991
     and (${t.previousDecisionId} is null) = (${t.decisionVersion} = 1)`),
+  classCheck: check('vf_item_decision_class_check', sql`
+    ${t.classification} is null or case ${t.classification}
+      when 'defect' then ${t.choice} = 'confirm'
+      when 'practice' then ${t.choice} = 'reject'
+      when 'false_positive' then ${t.choice} = 'reject'
+      when 'close_unverified' then ${t.choice} = 'close_unverified'
+      else false end`),
   digestCheck: check('vf_item_decision_digests_check', sql`
     ${t.snapshotDigest} ~ '^[0-9a-f]{64}$' and ${t.claimDigest} ~ '^[0-9a-f]{64}$'
     and ${t.membershipDigest} ~ '^[0-9a-f]{64}$' and ${t.evidenceDigest} ~ '^[0-9a-f]{64}$'

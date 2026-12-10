@@ -51,7 +51,7 @@ describe('request state table', () => {
   });
 
   it('keeps the conditional restore in sync with the guard SQL', () => {
-    const sql = readFileSync(new URL('../../../../migrations/0169_request_cancelled_from.sql', import.meta.url), 'utf8');
+    const sql = readFileSync(new URL('../../../../migrations/0172_request_cancelled_from.sql', import.meta.url), 'utf8');
     const block = /-- REQUEST_RESTORE begin\s+OR \(OLD\.state = '(\w+)' AND NEW\.state = '(\w+)' AND OLD\.cancelled_from = '(\w+)' AND NEW\.cancelled_from IS NULL AND NEW\.attempt_count = OLD\.attempt_count\)\s+-- REQUEST_RESTORE end/.exec(sql);
     expect(block?.slice(1)).toEqual(['cancelled', 'queued', 'queued']);
     for (const state of REQUEST_STATES) {

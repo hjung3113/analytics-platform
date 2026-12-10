@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseVfFollowupResult } from '../domain/vf-followup-worker-input.js';
+import { parseVfFollowupClaim, parseVfFollowupResult } from '../domain/vf-followup-worker-input.js';
 
 const digest = 'a'.repeat(64);
 const reportRef = { artifactId: 'report', sha256: digest, mediaType: 'application/json', locator: 'artifact:report', contentClass: 'synthetic' };
@@ -25,5 +25,17 @@ describe('VF follow-up result input', () => {
     [{ ...failed, outcome: undefined }, ['outcome'], 'required'],
   ] as const)('rejects result input %j at %j', (input, path, code) => {
     expect(parseVfFollowupResult(input)).toMatchObject({ success: false, fields: expect.arrayContaining([{ path, code }]) });
+  });
+});
+
+describe('VF follow-up claim capabilities', () => {
+  it.each([
+    [{}, false],
+    [{ carriedDecisions: false }, false],
+    [{ carriedDecisions: 'true', future: true }, false],
+    [{ carriedDecisions: 1 }, false],
+    [{ carriedDecisions: true, future: true }, true],
+  ] as const)('accepts %j and requires literal true to opt in', (input, carriedDecisions) => {
+    expect(parseVfFollowupClaim(input)).toMatchObject({ success: true, data: { carriedDecisions } });
   });
 });

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { attachmentDeletedDetail } from './attachments.js';
 
 import { VALIDATION_ISSUE_FILES_PER_ATTACH } from '../validation-issue-limits.js';
-import { VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
+import { VF_DECISION_CLASSES, VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
@@ -232,6 +232,7 @@ const lifecycleItemDecidedDetailSchema = z.object({
   decisionId: z.string().uuid(),
   itemId: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
   choice: z.enum(VF_ITEM_DECISION_CHOICES),
+  classification: z.enum(VF_DECISION_CLASSES).optional(),
   verdictRevision: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
   decisionVersion: z.number().int().safe().positive(),
 }).strict();

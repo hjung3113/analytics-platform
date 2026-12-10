@@ -336,8 +336,9 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF Workspace queues via
     const rows = [
       { itemId: 'stale', waitingSince: timestamp(2).toISOString(), waitingReason: 'binding_changed', roundPendingCount: 4 },
       { itemId: 'sibling', waitingSince: timestamp(3).toISOString(), waitingReason: 'undecided', roundPendingCount: 4 },
-      { itemId: 'returns', waitingSince: timestamp(5).toISOString(), waitingReason: 'undecided', roundPendingCount: 4 },
-      { itemId: 'stable', waitingSince: timestamp(5).toISOString(), waitingReason: 'undecided', roundPendingCount: 4 },
+      // ADR-0185 decision 14: revision B changes only `snapshotDigest`, which no longer breaks the waiting run, so it starts at the first snapshot.
+      { itemId: 'returns', waitingSince: timestamp(4).toISOString(), waitingReason: 'undecided', roundPendingCount: 4 },
+      { itemId: 'stable', waitingSince: timestamp(4).toISOString(), waitingReason: 'undecided', roundPendingCount: 4 },
     ];
     const full = page(await query('vfMyQueue'));
     expect(full.rows.map(row => row.itemId)).toEqual(rows.map(row => row.itemId));
