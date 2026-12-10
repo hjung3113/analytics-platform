@@ -62,6 +62,11 @@ function focusInitialClose(button: HTMLButtonElement) {
   button.removeAttribute('data-detail-initial-focus');
 }
 
+/** Whether an element can hold focus now: attached, not the body, and not hidden, inert or disabled. */
+function canHoldFocus(element: HTMLElement | null): element is HTMLElement {
+  return !!element?.isConnected && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"], :disabled');
+}
+
 /** §13: URL-controlled detail content rendered into the shell-owned docked slot. */
 export function DetailDrawer(props: DetailDrawerProps) {
   const { onClose } = props;
@@ -127,6 +132,8 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
   // #353: whether focus lives inside the panel. Unmount blur has no relatedTarget, so it must not
   // clear this; only a real move to an outside element or an outside pointerdown does (06 §13, §26).
   const focusInside = useRef(false);
+  // #3991: where a focus move was heading when the control that had focus blurred (its relatedTarget); cleared when focus lands.
+  const movingTo = useRef<HTMLElement | null>(null);
   const id = useId();
   const platform = useHostPlatformOptional();
   const autoClosed = useRef(false);
@@ -171,21 +178,19 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     }
     const opener = returnFocusRef?.current ?? firstOpener.current ?? null;
     const openerFallback = returnFocusRef ? pageFallbackTarget(opener) : null;
-    const available = (element: HTMLElement | null): element is HTMLElement => !!element?.isConnected
-      && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"], :disabled');
     const destination = { close: null as HTMLButtonElement | null };
     const restoreFocus = () => {
       if (returnFocusLatest.current?.()) return;
       for (const target of [opener, returnFocusRef?.current ?? null]) {
-        if (!available(target)) continue;
+        if (!canHoldFocus(target)) continue;
         target.focus({ preventScroll: true });
         if (document.activeElement === target) return;
       }
-      if (available(destination.close)) {
+      if (canHoldFocus(destination.close)) {
         focusInitialClose(destination.close);
         if (document.activeElement === destination.close) return;
       }
-      const fallback = available(openerFallback) ? openerFallback : detailFocusFallback(null, paneId, available);
+      const fallback = canHoldFocus(openerFallback) ? openerFallback : detailFocusFallback(null, paneId, canHoldFocus);
       fallback?.focus({ preventScroll: true });
     };
     const closeButton = close.current;
@@ -239,7 +244,11 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
   }, [host, pageNavigation, paneId, superseded, firstOpener, paused, focusOnOpen, returnFocusRef, listFocusRef]);
   useLayoutEffect(() => {
     // A pointerdown outside the panel is the user choosing a focus destination (often body).
-    const onPointerDown = (e: PointerEvent) => { if (!panel.current?.contains(e.target as Node)) focusInside.current = false; };
+    const onPointerDown = (e: PointerEvent) => {
+      if (panel.current?.contains(e.target as Node)) return;
+      focusInside.current = false;
+      movingTo.current = null;
+    };
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, []);
@@ -250,6 +259,12 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     // instead; the callback only checks the #353 condition (06 §13, §26).
     const restore = () => {
       if (!focusInside.current || document.activeElement !== document.body) return;
+      // #3991: the outgoing control named where the browser is taking focus (Tab, Shift+Tab, a click) and that
+      // destination can still hold it, so a child dropped on blur (an inline tooltip, the control itself as an editor
+      // closing) is no loss to recover from; acting here would cancel the move and loop Tab. A destination that
+      // cannot hold focus is a real loss.
+      if (canHoldFocus(movingTo.current)) return;
+      movingTo.current = null;
       const target = panel.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? panel.current;
       target?.focus({ preventScroll: true });
     };
@@ -274,9 +289,13 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
   const displayId = recordId === undefined ? undefined : shortId(recordId);
   const fullId = displayId !== recordId ? recordId : undefined;
   return <div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={`${id}-t`} aria-description={fullId}
-    onFocus={() => { focusInside.current = true; }}
-    onPointerDownCapture={() => { focusInside.current = true; }}
-    onBlur={e => { const to = e.relatedTarget as Node | null; if (to && !panel.current?.contains(to)) focusInside.current = false; }}
+    onFocus={() => { focusInside.current = true; movingTo.current = null; }}
+    onPointerDownCapture={() => { focusInside.current = true; movingTo.current = null; }}
+    onBlur={e => {
+      const to = e.relatedTarget as Node | null;
+      if (to && !panel.current?.contains(to)) focusInside.current = false;
+      movingTo.current = to instanceof HTMLElement ? to : null;
+    }}
     onKeyDown={onKeyDown}
     className={cn('flex h-full min-h-0 w-full flex-col bg-surface-detail', tabs.some(tb => tb.regions !== undefined) && '@container/detail-panel')}>
     {!missing && paneLabel && <p data-detail-pane-label className="truncate px-5 pt-2 text-xs text-text-muted">{paneLabel}</p>}
