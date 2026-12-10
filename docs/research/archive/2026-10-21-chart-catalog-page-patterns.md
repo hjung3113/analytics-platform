@@ -1,6 +1,8 @@
 # 차트 카탈로그 페이지 표현 패턴 조사
 
-> 2차 D/E/F 비교와 최종 결정은 [ADR-0062](../adr/0062-chart-catalog-focus-layout.md)에 있다.
+> 과거 기록(2026-12-11, #4007). 조사·점검이 끝난 기록이고 권위 문서가 아니다. 현행 결정은 이 문서가 링크하는 ADR·계약 문서가 원본이다.
+
+> 2차 D/E/F 비교와 최종 결정은 [ADR-0062](../../adr/0062-chart-catalog-focus-layout.md)에 있다.
 
 - 확인일: 2026-10-21
 - 목적: 차트 종류마다 공통 상호작용(Zoom/Brush/Reset/Compare/Annotate/Export/Drill) 중 무엇이 되는지 보여 주는 "차트 카탈로그" 견본 메뉴의 `?variant=` 프로토타입 3안을 설계할 근거를 모은다.

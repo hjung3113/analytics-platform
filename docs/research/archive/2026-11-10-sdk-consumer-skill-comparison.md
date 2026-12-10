@@ -1,6 +1,8 @@
 # SDK 소비자 스킬 사용 전후 비교
 
-근거 기록이며 권위 원본이 아니다. 설계는 [SDK 소비자 스킬 설계](../design/devkit-sdk-consumer-skill.md), 결정은 [ADR-0131](../adr/0131-sdk-consumer-skill-and-intent-table.md)이 소유한다. 실행일: 2026-11-10.
+> 과거 기록(2026-12-11, #4007). 조사·점검이 끝난 기록이고 권위 문서가 아니다. 현행 결정은 이 문서가 링크하는 ADR·계약 문서가 원본이다.
+
+근거 기록이며 권위 원본이 아니다. 설계는 [SDK 소비자 스킬 설계](../../design/devkit-sdk-consumer-skill.md), 결정은 [ADR-0131](../../adr/0131-sdk-consumer-skill-and-intent-table.md)이 소유한다. 실행일: 2026-11-10.
 
 ## 결론
 
@@ -62,4 +64,4 @@
 
 비교 당시의 조건은 "3건 비교에서 잘못된 import나 중복 구현이 줄지 않거나 의도어 표만으로 부족한 경우"였다. 글자대로는 "줄지 않음"에 해당하지만 기준선이 이미 0건이어서 줄어들 수 없었고, 생성형 Catalog가 고칠 오류도 관찰되지 않았다.
 
-리드는 2026-11-10 Catalog, `inspect`, `check`를 계속 닫아 두기로 하고 조건을 바꿨다. 현재 조건은 [ADR-0131](../adr/0131-sdk-consumer-skill-and-intent-table.md)이 소유한다.
+리드는 2026-11-10 Catalog, `inspect`, `check`를 계속 닫아 두기로 하고 조건을 바꿨다. 현재 조건은 [ADR-0131](../../adr/0131-sdk-consumer-skill-and-intent-table.md)이 소유한다.

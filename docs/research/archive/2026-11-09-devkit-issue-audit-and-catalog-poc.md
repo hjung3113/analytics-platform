@@ -1,6 +1,8 @@
 # AP DevKit: 이슈 대조와 카탈로그 PoC
 
-근거 기록이며 권위 원본이 아니다. 설계는 [SDK 소비자 스킬 설계](../design/devkit-sdk-consumer-skill.md)가 소유한다. 기준: `main` @ 2ff629b3f (2026-11-09).
+> 과거 기록(2026-12-11, #4007). 조사·점검이 끝난 기록이고 권위 문서가 아니다. 현행 결정은 이 문서가 링크하는 ADR·계약 문서가 원본이다.
+
+근거 기록이며 권위 원본이 아니다. 설계는 [SDK 소비자 스킬 설계](../../design/devkit-sdk-consumer-skill.md)가 소유한다. 기준: `main` @ 2ff629b3f (2026-11-09).
 
 ## 이슈 본문 대조
 
@@ -34,7 +36,7 @@
 | 주장 | 판정 | 현행 |
 | --- | --- | --- |
 | 데스크톱 캡처 범위 | 일치 | 루트 `AGENTS.md` |
-| 시각 변경 전 `?variant=` 2–3안과 승인 | 낡음 | [ADR-0129](../adr/0129-prototype-only-for-new-or-hard-to-undo-ui.md): 새 화면이거나 되돌리기 어려운 변경에만 |
+| 시각 변경 전 `?variant=` 2–3안과 승인 | 낡음 | [ADR-0129](../../adr/0129-prototype-only-for-new-or-hard-to-undo-ui.md): 새 화면이거나 되돌리기 어려운 변경에만 |
 | `tooling/gen-menu/src/cli.ts`, `tooling/sdk/*`, `capture-page.sh`, `design-review.md` | 일치 | 모두 있음 |
 | `apps/platform-e2e`의 계약·스크린샷·JSON 리포트 | 일치 | `contract-reporter.ts`가 `contract-report/results.json`을 쓴다(생성물) |
 | #1141·#954와 경계 관리 | 낡음 | 둘 다 닫힘. #911·#870은 열림 |
@@ -51,7 +53,7 @@
 
 ### 이슈에 없던 충돌
 
-- `in-house-rollout.md` §5는 사내 메뉴를 이 저장소의 `menus/`와 `GROUPS`에 더하는 절차로 쓴다. [ADR-0053](../adr/0053-host-module-contract-v1.md)의 다른 저장소 모듈은 `@ap/contracts`와 `@ap/ui`만 쓴다. [ADR-0056](../adr/0056-sdk-release-github-release-tarballs.md) 소비자는 다섯 패키지 모두를 설치할 수 있다. 다른 저장소의 소비자가 어느 쪽인지는 문서마다 다르다.
+- `in-house-rollout.md` §5는 사내 메뉴를 이 저장소의 `menus/`와 `GROUPS`에 더하는 절차로 쓴다. [ADR-0053](../../adr/0053-host-module-contract-v1.md)의 다른 저장소 모듈은 `@ap/contracts`와 `@ap/ui`만 쓴다. [ADR-0056](../../adr/0056-sdk-release-github-release-tarballs.md) 소비자는 다섯 패키지 모두를 설치할 수 있다. 다른 저장소의 소비자가 어느 쪽인지는 문서마다 다르다.
 - EV 체크아웃(`2c1273a`, `sdk-v0.19.0` 고정) 대조: 루트에 `node_modules/@ap`가 없고 멤버에만 있다(`platform-adapter`는 contracts와 ui, `studio`·`editor`·`replay`·`ui`·`views`는 ui, `core`·`renderer`·`tooling`은 없음). `lint`는 루트의 `eslint .`뿐이고 `typecheck: tsc --noEmit`은 멤버에 있다. 루트 `typecheck`는 turbo 빌드를 먼저 돌린다. `apps/studio/src/studio.css:2`가 `@ap/ui/styles.css`를 import한다. `tooling/eslint-boundary.test.ts`에는 문자열로 쓴 import가 많고 `export *`, 동적 `import()`, `import()` 타입을 막는다. `eslint.config.js`가 AP의 `hostModule` 규칙을 손으로 옮겨 두었다.
 - 낱말 카탈로그는 이미 Page Archetype `Catalog`, 규칙 카탈로그, 모델 카탈로그에 쓰인다.
 

@@ -2,7 +2,7 @@
 
 상태: **Deferred — 구현 안 함.** 근거 기록이며 권위 원본이 아니다. 현행 설계는 [SDK 소비자 스킬 설계](../design/devkit-sdk-consumer-skill.md)이고, 다시 여는 조건은 그 문서의 Deferred 절에 있다. 이 문서는 생성형 Catalog를 다시 열 때 출발점으로 쓴다.
 
-조사 근거: [이슈 대조와 PoC](2026-11-09-devkit-issue-audit-and-catalog-poc.md).
+조사 근거: [이슈 대조와 PoC](archive/2026-11-09-devkit-issue-audit-and-catalog-poc.md).
 
 ## 목적과 범위
 
@@ -166,7 +166,7 @@ tooling/devkit-examples/src (컴파일되는 예제)       ┘
 
 **다시 여는 조건:** 저장소 밖 패키지(현재 EV 외의 소비자, 또는 EV가 최신 SDK로 올리는 시점)가 이 도구나 확장을 실제로 필요로 할 때.
 
-다시 열 때 지킬 것은 EV 체크아웃으로 확인했다([조사 기록](../research/2026-11-09-devkit-issue-audit-and-catalog-poc.md)).
+다시 열 때 지킬 것은 EV 체크아웃으로 확인했다([조사 기록](../research/archive/2026-11-09-devkit-issue-audit-and-catalog-poc.md)).
 
 - 설치된 패키지로 소비자 유형을 판정하면 금지된 패키지를 설치하는 것만으로 금지가 풀린다. 판정에는 선언을 쓴다.
 - 워크스페이스 루트에는 `@ap/*`가 없을 수 있다. 버전 확인은 대상 경로에서 시작하고, 찾지 못하면 통과시키지 않는다.

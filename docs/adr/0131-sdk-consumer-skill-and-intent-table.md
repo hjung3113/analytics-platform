@@ -10,7 +10,7 @@
 
 - **첫 전달은 스킬 하나와 의도어 표다.** 표는 손으로 쓰고 흔한 필요만 담는다.
 - **이름 검사는 기존 스냅샷을 쓴다.** `tooling/sdk/api/*.api.txt`를 읽고 새 생성기를 두지 않는다.
-- **효과는 실제 비교로 판단한다.** 메뉴 작업 3건의 사용 전후를 [기록](../research/2026-11-10-sdk-consumer-skill-comparison.md)으로 남겼다. 기준선의 잘못된 import와 중복 구현이 이미 0건이어서 효과는 측정되지 않았고, 리드가 2026-11-10 생성형 Catalog를 계속 닫아 두기로 했다.
+- **효과는 실제 비교로 판단한다.** 메뉴 작업 3건의 사용 전후를 [기록](../research/archive/2026-11-10-sdk-consumer-skill-comparison.md)으로 남겼다. 기준선의 잘못된 import와 중복 구현이 이미 0건이어서 효과는 측정되지 않았고, 리드가 2026-11-10 생성형 Catalog를 계속 닫아 두기로 했다.
 - **Context는 있는 것만 안내한다.** `useQueryContext`와 `projectContext`를 안내하고 `candidate` 행을 두지 않는다. #911과 #1210을 기다리지 않는다.
 
 ## Considered Options

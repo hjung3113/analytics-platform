@@ -1,5 +1,7 @@
 # 백로그 — 이슈로 올리지 않은 것
 
+결정을 미루는 규칙은 [PROFILE.md §Deferrals](../.agents/conductor/PROFILE.md#deferrals) 하나다. 여기 남는 행은 다시 여는 조건과 이유를 적는다.
+
 - **미구현 — `vf_review_item_set_waiting_since` 트리거 제거 및 `waiting_since` 앱 측 계산 이전 (#3727):** 마이그레이션 `0150_vf_review_item_waiting_since.sql`의 `BEFORE INSERT` 트리거 `vf_review_item_set_waiting_since`는 롤백 전용이 아니라 `vf_review_item.waiting_since`의 유일한 활성 작성자다(`insertVfReviewSnapshot`은 해당 열을 비우고 삽입하며 트리거가 같은 문장에서 계산한다). 트리거를 제거하려면 먼저 TypeScript 등 앱 측 작성자를 복구해야 한다. 이유: ADR-0177 N-1 롤백 창에서 0150 이전 백엔드가 열 없이 삽입해도 일관되게 채워지며, 단일 작성자로 중복 규칙을 없애기 위해 트리거를 유지했다. 다시 열 조건: ADR-0177 N-1 롤백 창에 `waiting_since` 열을 모르는 백엔드가 더 이상 포함되지 않고, 소유자가 해당 규칙을 앱 측으로 옮기기로 결정할 때.
 - **미구현 — 커밋 전 판정을 다른 모듈 동작에 켜기 (#3431 T6):** 디스패처의 커밋 전 판정(`authorizeAtCommit`, 실서버 체크리스트 `menuAction` 9단계)은 선언한 동작에만 돈다. 지금 선언한 것은 log-lifecycle 동작 전부와 `logDataset.suiteRun`·`logExplorer.evidenceHandoff`뿐이고, eqv·improvement-items·log-knowledge와 log-datasets·log-explorer의 나머지 동작에는 같은 틈(처리기가 기다린 잠금 동안 잃은 권리로 쓰기)이 남는다. 이유: 쓰기 뒤의 권리 판정은 동작마다 «자기 쓰기가 바꾸는 상태를 읽지 않는가»를 따져야 해서 일괄로 켜지 않았다. 다시 열 조건: 각 모듈의 다음 서버 작업, 또는 훅을 필수로 만들기로 한 결정.
 - **미구현 — 폐기와 커밋의 엄격한 직렬화 (#3431 §9):** 커밋 전 판정은 토큰·행위자 행을 `FOR SHARE`로 잡지 않는 평범한 읽기라, 판정과 COMMIT 사이에 커밋된 폐기는 그 쓰기를 막지 못한다(창은 한 문장 길이). 이유: 폐기 호출이 «돌아온 뒤에는 어떤 쓰기도 커밋되지 않는다»를 보장하라는 요구가 없고, 행 잠금은 폐기를 쓰기 뒤로 줄 세운다. 다시 열 조건: 그런 보장이 요구될 때.
@@ -455,7 +457,7 @@
 - **구현 안 함 — 운영 조립이 dev 스크립트를 import(#827):** `apps/platform-web/src/real/http-assembly.tsx`가 `scripts/real-dev-proxy.ts`에서 `FEATURE_API_PREFIX`를 가져온다. 운영 그래프에 들어가는 파일이 개발 프록시 스크립트에 기대는 방향이다. 이유: 지금 가져오는 것은 순수 상수 하나라 번들에 프록시 코드가 들어가지 않고 `check:prod-graph`도 통과한다. 다시 볼 조건: `real-dev-proxy.ts`가 상수 밖의 것(Vite·Node API)을 export하거나 운영 조립이 그 파일의 다른 값을 쓰게 될 때 — 그때 상수를 `src/real/` 쪽으로 옮기고 스크립트가 그것을 import한다.
 - **구현 안 함 — gen-menu `test`의 turbo inputs 정리(#827):** `tooling/gen-menu/turbo.json`이 메뉴 소스·앱 배선 파일을 `test` 입력으로 넓게 적는다. 이유: 입력이 넓으면 캐시 적중만 줄고 거짓 통과는 만들지 않는다(PR CI는 #1019부터 turbo 캐시를 복원하므로 입력이 모자란 쪽만 위험하다). 다시 볼 조건: PR CI의 gen-menu test 캐시 미적중이 비용 문제로 측정될 때.
 - **구현 안 함 — 로컬 `verify:ci` 스크립트(#827):** CI `platform-workspace` 단계 전체를 한 명령으로 도는 루트 스크립트는 두지 않았다. 이유: 단계 순서의 원본은 [패키지 경계 §6](../docs/integration/platform-packages.md#6-경계-강제와-도구)이고 루트 검사 네 개로 충분하며, 16 GB 기기에서 SDK pack·소비자 검사까지 매번 돌리면 무겁다. 다시 볼 조건: CI에서만 깨지는 단계(`check:lazy-chunks`·`sdk:api` 등)를 로컬에서 놓친 PR이 반복될 때. 일부 해결(#1018): `verify-root.sh`와 PROFILE §Verify 7단계가 `sdk:api`·`sdk:pack`/`sdk:consumer-check`·CSS 삭제 라벨을 로컬 단계로 만들었다. `check:lazy-chunks`·`check:prod-graph`는 여전히 CI에서만 돈다.
-- **구현 안 함 — ADR 색인 상태 일치 검사(#827):** `docs/adr/README.md` 표의 상태와 각 ADR 파일 `Status` 줄이 어긋나도(0073·0081, #827에서 손으로 고침) 잡는 검사가 없다. 이유: 상태 문장이 자유 서술이라 기계 비교 규칙을 먼저 정해야 한다. 다시 볼 조건: 색인·파일 상태 불일치가 다시 리뷰에서 나올 때.
+- **구현 안 함 — ADR 색인 상태 일치 검사(#827):** `docs/adr/by-topic.md`(당시 `README.md` 표)의 상태와 각 ADR 파일 `Status` 줄이 어긋나도(0073·0081, #827에서 손으로 고침) 잡는 검사가 없다. 이유: 상태 문장이 자유 서술이라 기계 비교 규칙을 먼저 정해야 한다. 다시 볼 조건: 색인·파일 상태 불일치가 다시 리뷰에서 나올 때.
 - **구현 안 함 — echarts `ToolboxComponent` 등록 제거(#827):** `packages/sdk/components/src/chart/EChartImpl.tsx`가 보이지 않는 toolbox를 등록한다. 이유: Brush 전처리기가 옵션에 `toolbox`를 넣어서, 컴포넌트를 빼면 개발 모드에서 오류 로그가 난다. 얻는 것은 지연 청크 안의 작은 크기뿐이다. 다시 볼 조건: echarts 판 올림에서 Brush가 toolbox 없이 동작하게 되거나, 차트 지연 청크 크기를 줄여야 할 때.
 - **구현 안 함 — `tableFit` 관찰 범위 축소(#389 F-2):** 명시 height 표는 폭만 관찰하고 mutation 경로를 좁히는 안이다. 측정(2026-10-17)에서 hover 1회당 rebind ≈1, long task 0이라 구현하지 않았다(#389는 닫힘, 보드 보류 표에서 옮김). 다시 볼 조건: hover 중 long task가 측정되거나 CPU 4× 감속 측정에서 프레임 저하가 보일 때.
 - **구현 안 함 — Analysis Capability Registry·내부 Recipe Adapter(#292, 닫음 2026-10-26):** 메뉴가 데이터셋·질문·필드 역할만 선언하면 SDK가 차트 엔진 타입을 고르는 등록부. 이유: 분석 화면 조립은 메뉴가 선언하고 SDK가 조각을 주는 방식([ADR-0063](../docs/adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md))으로 가고 있어 등록부를 따로 둘 소비자가 없다. 설계 문서는 닫은 Draft PR #295의 브랜치 `docs/analysis-toolkit-capability-framework-20261013`에 있다. 다시 열 조건: 메뉴 2–3곳이 같은 "데이터셋·질문·필드 역할" 선언을 따로 구현하는 것이 확인될 때.
@@ -527,43 +529,13 @@
 
 질문: "이 숫자는 어느 데이터까지 반영했고, 어떤 정의로 계산했으며, 무엇을 제외했고, 어떤 설비 실행에서 나왔는가?"
 
-## 검토하지 않은 제안 (2026-09-22 3-모델 요구사항 조사)
+## 옮긴 조사 (2026-09-22)
 
-채택 결정이 아니다. 필요해지면 이슈로 올린다.
+'검토하지 않은 제안(3-모델 요구사항 조사)'과 '다른 저장소에서 가져올 수 있는 것' 두 절은 [조사 기록](../docs/research/2026-09-22-platform-backlog-proposals.md)으로 옮겼다(#4007). 채택 결정이 아니고, 다시 열 때는 이슈로 올린다. 그 절 뒤에 쌓여 있던 미루기 항목은 살아 있는 백로그 행이라 다음 절에 그대로 둔다.
 
-- z-index/오버레이 스택 계약(Dropdown·Popover·Drawer·Modal·Palette·Toast).
+## 2026-09-22 조사 절 뒤에 쌓인 미루기 항목
+
 - 부품 전체를 한 상태씩 가로지르는 상태 갤러리(정상·빈값·권한 없음·긴 한글·부분 실패) — 미구현. 다시 열 조건: 시각 회귀 게이트 이슈를 열 때. 개별 상태 예제는 [SDK Storybook](../docs/integration/platform-packages.md#6-경계-강제와-도구)(#2828)의 QueryView·OutcomeView 등 상태 페이지에서 본다. 자기 페이지가 없는 export와 이유는 Storybook «기초/문서 범위».
-- 시간역(timeDomain) 매핑 관리 화면 — 복수 설비 병합을 제공하면 필수.
-- 지연 완료·정정/backfill 후보 목록 화면.
-- 운영 이벤트 뷰어(적재 중단·mart 실패 — 원천이 확인한 사건만).
-- 비동기 작업 모니터(내보내기·재집계 상태·취소).
-- 마스터 필드 원천 소유권 설정 화면.
-- 사용자 온보딩(첫 Scope 선택, Context 개념 안내).
-- 메뉴 간 연결 행렬(출발/목적지별 적용·보존·미지원·권한)을 계약 문서에 첨부.
-- 공통 키보드 단축키 레지스트리.
-- 환경 배너(staging/prod)와 메타데이터 쓰기 경고.
-- 레지스트리 필드로 메뉴 점진 노출(feature flag).
-- 차트 타입 레시피·허용 목록(시계열·분포·히트맵·구간 타임라인).
-- 도식은 도메인 컴포넌트로 유지(반복 확인 전 범용 다이어그램 엔진 금지).
-- 접근성 릴리스 게이트(색만으로 상태 구분 금지).
-- 브라우저 지원 매트릭스(→ #151).
-- 운영 관측/runbook(API 실패·쿼리 지연을 Correlation ID로 연결).
-- 쓰기 동시성/중복 실행 정책(마스터 수정, 지표 발행, VOC 전이, backfill 충돌).
-
-## 다른 저장소에서 가져올 수 있는 것 (2026-09-22 조사)
-
-채택 결정이 아니다. 관련 기능 수요가 생길 때 다시 본다.
-
-| 저장소 | 참고할 것 | 확인할 점 |
-| --- | --- | --- |
-| FileGateway | 설비·기간 기준 원본 로그·설정 파일 조회 | 원문 조회 수요, 권한 전달, wall-clock 매핑. 원문 drill-through는 05에서 defer |
-| ProjectGraph | 원본 필드 → 변환 → 출력 컬럼 계보 | 정적 분석과 실행 데이터 구분 |
-| standard-log-lifecycle | 모델·검증 회차·결함·재검증 흐름 | 원본 `hjung3113/standard-log-lifecycle` @ `2d2dce25087a6a7b469e60fde448a76b29055041` |
-| log-contract-lens | 원본 줄 → 추출 필드 → 진단 근거 | 구현 없음 |
-| jira-voc-nexus | 이벤트 재처리 방지, 근거 제한 답변 | 로컬 POC |
-| vocpage | 알림 수신자·읽음·반복 억제, 목록/상세 UX | FeedbackOps와 중복 제외 |
-| system-survey | 임시저장·첨부·댓글 설문 흐름 | FeedbackOps Survey와 중복 |
-
 - **구현 안 함 — 분석 보드 자유 창 배치**: 떠다니거나 겹치는 창·모서리 자유 resize·별도 OS 창은 #536의 사용자 선택 D에서 제외했다([ADR-0060](../docs/adr/0060-analysis-board-pane-sizing-collapse-maximize.md)). 이유: 고정 비교 공간을 넘어 창별 포커스·z-index·저장 모델을 늘린다. 다시 열 조건: 실제 고정 그리드 사용에서 배치 제약이 반복 보고될 때.
 
 - **구현 안 함 — #553 1024px 미만 모바일 전용 조회 바 재설계:** 기본 줄바꿈·포커스 접근만 유지한다. 이유: 현재 DESIGN.md 데스크톱 범위와 위임된 시안 밖이다. 다시 열 조건: 모바일 배포 범위가 승인될 때 실제 앱 시안으로 좁은 화면 편집·보드 동작을 결정한다.

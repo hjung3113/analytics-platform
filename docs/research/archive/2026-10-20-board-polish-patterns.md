@@ -1,5 +1,7 @@
 # 보드 다듬기 사례 조사 (#536, 2026-10-20)
 
+> 과거 기록(2026-12-11, #4007). 조사·점검이 끝난 기록이고 권위 문서가 아니다. 현행 결정은 이 문서가 링크하는 ADR·계약 문서가 원본이다.
+
 ## Analysis board UI research: patterns for the three problems
 
 ### 1. Fixed-height panes in a 2×2 grid with long content

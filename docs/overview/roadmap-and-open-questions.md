@@ -1,6 +1,6 @@
 # 05. 결정 상태
 
-ADR로 따로 남기지 않은 계약 결정의 목록이다. 실제 대안 중에서 고른 결정은 [ADR 목록](../adr/README.md)에 있고, 아직 답이 없는 결정과 질문은 [`.planning/README.md`](../../.planning/README.md) "결정 대기"와 [`.planning/inputs.md`](../../.planning/inputs.md)가 관리한다. 파일명은 링크 호환을 위해 유지한다.
+ADR로 따로 남기지 않은 계약 결정의 목록이다. 실제 대안 중에서 고른 결정은 [ADR 주제별 색인](../adr/by-topic.md)에 있고, 아직 답이 없는 결정과 질문은 [`.planning/README.md`](../../.planning/README.md) "결정 대기"와 [`.planning/inputs.md`](../../.planning/inputs.md)가 관리한다. 파일명은 링크 호환을 위해 유지한다.
 
 Decided는 계약의 상태이며 구현 완료를 뜻하지 않는다. 각 행의 세부 규칙은 원본 문서가 소유하고, 이 표는 어디에 무엇이 정해져 있는지만 가리킨다.
 
@@ -41,7 +41,7 @@ Decided는 계약의 상태이며 구현 완료를 뜻하지 않는다. 각 행�
 | 라벨–값 행은 `@ap/ui` `FieldList`+`FieldRow` 한 벌로 둔다. 상세 패널 속성 목록은 `FieldRow layout="detail"`(9rem 라벨 칸·행 구분선·camelCase 접기·`mono`)이고, `@ap/components` `Field`는 한 릴리스 폐기 예고 뒤 지웠다. 대안(`Field`를 남기고 `FieldRow`를 줄이기)은 기능·EV가 이미 `FieldList`를 써서 버렸다(#891). 결정자: 에이전트(sdk 흐름) — 팀장 배정 코멘트를 따름 | 2026-10-26 | [변경 기록](../../packages/sdk/CHANGELOG.md#변경-기록) |
 | 조회 조건 안내 중복 제거 — 접힌 조회 바가 편집 중이 아니면 적용 조건 스트립은 `요약 조회 완료 <instant>`만 보이고(A-4), 조회 바가 모든 누락 사유를 그리면 idle 상태는 목록 대신 한 줄 안내를 둔다(A-7). 바가 없거나 일부만 덮으면 그대로. 결정자: 사용자 | 2026-10-31 | [kernel §6 일괄 적용 조회](../contract/kernel.md), [components §19](../contract/components.md), #1170 |
 | 화면 표면 위계 A3 + 소유자 2안 — 캔버스 `#eef2f9` 위 흰 카드(`#ffffff`), 보조 글자 `#5f697b`, 셸 페이지 제목 18px `t-section-title`, 최상위 카드·분석 패널 `elevation-panel`, 목록 선택 2px `border-selected` 막대, 캔버스 띠 위 컨트롤과 도킹 간격은 캔버스 표면. 결정자: 사용자(변형 비교 후 선택) | 2026-11-17 | [DESIGN](../../DESIGN.md#표면-위계선택-표시--decided-2456), [#2456](https://github.com/hjung3113/analytics-platform/issues/2456) |
-| 그 밖의 결정(메뉴 조회 포트, 그리드·표·디자인, 활용률 이벤트, 차트 렌더러 등) | 2026-10-01~05 | [ADR 목록](../adr/README.md) |
+| 그 밖의 결정(메뉴 조회 포트, 그리드·표·디자인, 활용률 이벤트, 차트 렌더러 등) | 2026-10-01~05 | [ADR 주제별 색인](../adr/by-topic.md) |
 | 사람이 등록하는 검증 객체(ValidationIssue)의 한국어 이름은 «사람 등록 항목»이다. 이름만 정했고 정식 결함으로 확정하는 시점 등 다른 질문은 원본 상태를 따른다. 결정자: 소유자 | 2026-12-07 | [GLOSSARY](../../GLOSSARY.md), [논의 설계 §1](../design/features/log-lifecycle/validation-issues-discussion.md#1-도메인-경계) |
 
 ## MVP 지원 환경 — 데스크톱 웹만 (Decided, 2026-09-27)

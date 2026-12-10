@@ -1,6 +1,6 @@
 # 18. 사용자 분석 메뉴 — 제품 방향 (#2906)
 
-상태: **Candidate (방향, 소유자 2026-11-25).** 결정의 원본은 [ADR-0176](../adr/0176-user-analysis-menu-one-definition-two-homes.md)이고 계약 문구는 구현 이슈가 [06](../contract/platform-ui-contract.md)의 해당 절에 넣는다. 이 문서는 그 결정이 향하는 제품 모습, 하지 않는 것, 단계 순서를 한곳에 적는다. 구현 승인이나 보류 해제가 아니다. 근거 기록은 [노코드 사용자 분석 메뉴 리뷰](../reviews/2026-11-23-nocode-user-menu-review.md), 에픽은 [#1761](https://github.com/hjung3113/analytics-platform/issues/1761)이다.
+상태: **Candidate (방향, 소유자 2026-11-25).** 결정의 원본은 [ADR-0176](../adr/0176-user-analysis-menu-one-definition-two-homes.md)이고 계약 문구는 구현 이슈가 [06](../contract/platform-ui-contract.md)의 해당 절에 넣는다. 이 문서는 그 결정이 향하는 제품 모습, 하지 않는 것, 단계 순서를 한곳에 적는다. 구현 승인이나 보류 해제가 아니다. 근거 기록은 [노코드 사용자 분석 메뉴 리뷰](../reviews/archive/2026-11-23-nocode-user-menu-review.md), 에픽은 [#1761](https://github.com/hjung3113/analytics-platform/issues/1761)이다.
 
 ## 1. 방향
 

@@ -2,7 +2,7 @@
 
 상태: **Decided (2026-09-24)**. [ADR-0001](0001-scope-hierarchy-site-line-only.md)의 Site→Line 2단계 Scope 및 Line이 최상위 실무 Scope라는 주장을 대체한다. Factory를 별도 Scope로 모델링하지 않는 결정은 유지한다.
 
-실제 권한·조회 범위는 “포토 공정 담당자”처럼 Site 내 room_name을 기준으로 부여한다. 하나의 room_name은 여러 Line에 걸칠 수 있다. 따라서 포함 관계는 **Site → room_name → StGroup → Equipment**이며, Line은 이 관계와 교차하는 독립 생산·조회 축이다. Site는 물리 DB 분리 경계([ADR-0004](0004-site-is-db-partition-not-column.md))이고, StGroup은 설비의 공정 능력 묶음이다. 이 관계를 UI의 고정 4단 선택기나 각 단계별 별도 권한 역할로 강제하지 않는다.
+실제 권한·조회 범위는 “포토 공정 담당자”처럼 Site 내 room_name을 기준으로 부여한다. 하나의 room_name은 여러 Line에 걸칠 수 있다. 따라서 포함 관계는 **Site → room_name → StGroup → Equipment**이며, Line은 이 관계와 교차하는 독립 생산·조회 축이다. Site는 물리 DB 분리 경계([ADR-0004])(0004-site-is-db-partition-not-column.md))이고, StGroup은 설비의 공정 능력 묶음이다. 이 관계를 UI의 고정 4단 선택기나 각 단계별 별도 권한 역할로 강제하지 않는다.
 
 ## Considered Options
 

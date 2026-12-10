@@ -2,12 +2,12 @@
 
 상태: **Decided (2026-11-12)** — 방향과 규칙. 정확한 필드 이름은 구현 노드가 정하고 이 문서를 고친다.
 - 결정자: 사용자(소유자) — 2026-11-12 [#1839](https://github.com/hjung3113/analytics-platform/issues/1839) 지시 «설계하고 고문한테 리뷰 받고 빨리 구현해»와 그날 팀장이 전달한 소유자 답: (1) 사내 적용은 기존 시스템의 백엔드·DB를 고치지 않고 사내에 새 서버를 두지 않는다(새 사내 서버 안은 기각), (2) 한 Site가 여러 DB 서버로 나뉘고 DB 하나가 여러 Site를 서비스한다, (3) HTTP API를 여는지 DB 접속만 되는지는 시스템마다 다르며 첫 사내 대상은 DB 직접 접속이다, (4) #1839 범위는 빼지 않고 우선순위만 둔다.
-- 소유자 답 (1)·(3)이 직접 덮는 것: 06 계약(kernel.md §6.2 Site)의 변경, [ADR-0004](0004-site-is-db-partition-not-column.md) 대체, [ADR-0095](0095-dual-backend-fastify-core-fastapi-analytics.md) D1(분석 `menuQuery`의 FastAPI 소유)·금지 7·12의 개정, [ADR-0148](0148-minimal-forwarder-and-identity-token.md) 결정 2 대체. 모두 «사내에 새 서버를 두지 않는다»의 직접 결과다.
+- 소유자 답 (1)·(3)이 직접 덮는 것: 06 계약(kernel.md §6.2 Site)의 변경, [ADR-0004])(0004-site-is-db-partition-not-column.md) 대체, [ADR-0095](0095-dual-backend-fastify-core-fastapi-analytics.md) D1(분석 `menuQuery`의 FastAPI 소유)·금지 7·12의 개정, [ADR-0148](0148-minimal-forwarder-and-identity-token.md) 결정 2 대체. 모두 «사내에 새 서버를 두지 않는다»의 직접 결과다.
 - 나머지 세부(병합 규칙·시간 배분·연결기 모양·Scope 집행 방식)는 위 답에서 유도한 에이전트 결정이고, 고문 리뷰(2026-11-12, APPROVE-WITH-CHANGES)를 반영했다. 구현 노드가 되돌릴 수 있다.
 - 사내 사실 가정(되돌릴 수 있음): 첫 사내 대상은 저장 프로시저를 호출해 읽는 MSSQL로 가정한다([기존 시스템](../product/existing-systems.md)). 답이 다르면 노드 b2만 바뀐다.
 - Scope 부여의 원천은 플랫폼이다(소유자 2026-11-12: 운영자 부여 + 사용자 신청, [#1844](https://github.com/hjung3113/analytics-platform/issues/1844)). 이 ADR은 부여를 읽지 않고 Scope resolver 포트가 준 집합만 쓴다(결정 9).
 - Scope: [#1839](https://github.com/hjung3113/analytics-platform/issues/1839). 관련: [#1836](https://github.com/hjung3113/analytics-platform/issues/1836), [#1729](https://github.com/hjung3113/analytics-platform/issues/1729), [#1087](https://github.com/hjung3113/analytics-platform/issues/1087), [#1844](https://github.com/hjung3113/analytics-platform/issues/1844), [#155](https://github.com/hjung3113/analytics-platform/issues/155).
-- Supersedes: [ADR-0004](0004-site-is-db-partition-not-column.md)(Site = 물리 DB 경계).
+- Supersedes: [ADR-0004])(0004-site-is-db-partition-not-column.md)(Site = 물리 DB 경계).
 - Amends: [ADR-0095](0095-dual-backend-fastify-core-fastapi-analytics.md) 결정 1(분석 `menuQuery` 행)·2(시간 예산의 `timeout` 판정자)·3(파서 DB 직접 읽기)·5(토큰 `aud`)·금지 7·10·12, [ADR-0146](0146-core-server-loads-in-house-declarations-from-deployment-config.md) 결정 1·2와 Deferred의 1729a 줄(`limits.maxRows`), [ADR-0148](0148-minimal-forwarder-and-identity-token.md) 결정 2·4.
 
 ## 전제 규칙
