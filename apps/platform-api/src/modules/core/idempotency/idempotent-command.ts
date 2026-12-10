@@ -39,6 +39,8 @@ export interface IdempotentCommandArgs<TBody> {
    */
   beforeReplay?: (tx: Tx) => Promise<void>;
   work: (tx: Tx) => Promise<TBody>;
+  /** Cancellation is observed before and during the transaction body, up to the point COMMIT can start. */
+  signal?: AbortSignal;
   /**
    * Set to true once the transaction body has finished and only COMMIT remains. A rejection while this is false
    * happened before COMMIT (the transaction rolled back); a rejection while it is true is ambiguous because the
@@ -57,8 +59,10 @@ export async function runIdempotentCommand<TBody>(
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtext(${actorId}), hashtext(${idempotencyKey}))`,
     );
+    args.signal?.throwIfAborted();
     if (args.beforeReplay) await args.beforeReplay(tx);
     const hit = await idempotencyService.lookup(tx, actorId, idempotencyKey, requestHash);
+    args.signal?.throwIfAborted();
     if (hit.kind === 'match') {
       if (args.commitPhase) args.commitPhase.reached = true;
       return { status: hit.status, body: hit.body as TBody };
@@ -71,6 +75,7 @@ export async function runIdempotentCommand<TBody>(
     }
     const envelope = await work(tx);
     await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, envelope);
+    args.signal?.throwIfAborted();
     if (args.commitPhase) args.commitPhase.reached = true;
     return { status, body: envelope };
   });

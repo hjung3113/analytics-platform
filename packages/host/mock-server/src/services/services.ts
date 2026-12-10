@@ -5,7 +5,9 @@
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
 import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
-import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileProfile, UploadFileInput, UploadedFile } from '@ap/contracts';
+import { LOG_ARCHIVE_MIME_TYPES, logArchiveExtension, type LogArchiveEntry } from '@ap/contracts';
+import { inspectLogArchive } from './log-archive';
+import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadFileProfile, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
 import { isBareUuid } from '../access/uuid';
@@ -310,12 +312,12 @@ export function resetUploads() { uploads = []; uploadSeq = 1; uploadReplays.clea
 export const storedUploads = (): readonly UploadedFile[] => uploads;
 /** A stored upload as a consuming action reads it by id. */
 export type UploadContent = UploadedFile & { bytes: Uint8Array };
-/** Only the uploader can link an unclaimed file. Claimed, foreign and unknown ids all read back as null. */
+/** Only the uploader can link an unclaimed file through a legacy action; received logs have their own Round link. Claimed, foreign and unknown ids all read back as null. */
 export function readUploadAs(role: RoleId, id: string, profile?: UploadFileProfile): UploadContent | null {
   if (claimedUploads.has(id)) return null;
   const content = uploadContents.get(id);
   const file = uploads.find(upload => upload.id === id);
-  if (!content || !file || content.owner !== activeWorld().users[role].role || (profile !== undefined && content.profile !== profile)) return null;
+  if (!content || !file || content.profile === 'log-archive' || content.owner !== activeWorld().users[role].role || (profile !== undefined && content.profile !== profile)) return null;
   return { ...file, bytes: content.bytes.slice() };
 }
 
@@ -367,6 +369,7 @@ async function uploadSha256(buffer: ArrayBuffer, bytes: Uint8Array): Promise<str
 
 export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<UploadedFile>> {
   const pinned = pin(opts);
+  const canUploadLogArchive = hasPermission(pinned.role, 'lifecycle:round-manage');
   const delay = serviceDelay(pinned, opts);
   const report = input?.onProgress;
   if (typeof report === 'function' && input.file instanceof Blob && input.file.size > 0 && delay > 0) {
@@ -390,16 +393,21 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (report !== undefined && typeof report !== 'function') errors.push({ path: ['onProgress'], code: 'invalid' });
   const profile = body['profile'] === undefined ? 'default' : body['profile'];
   const dataFile = profile === 'data-file';
-  if (profile !== 'default' && !dataFile) errors.push({ path: ['profile'], code: 'invalid' });
+  const logArchive = profile === 'log-archive';
+  const knownProfile = profile === 'default' || dataFile || logArchive;
+  if (!knownProfile) errors.push({ path: ['profile'], code: 'invalid' });
   const key = body['idempotencyKey'];
   if (typeof key !== 'string' || !UUID_V4.test(key)) errors.push({ path: ['idempotencyKey'], code: key === undefined ? 'required' : 'invalid' });
   const file = body['file'];
   if (!(file instanceof Blob)) errors.push({ path: ['file'], code: 'required' });
   if (typeof body['name'] !== 'string') errors.push({ path: ['name'], code: 'required' });
-  if (errors.length > 0 || !(file instanceof Blob) || typeof key !== 'string') return answer<UploadedFile>('invalid', { fieldErrors: errors });
+  if (errors.length > 0 || !knownProfile || !(file instanceof Blob) || typeof key !== 'string') return answer<UploadedFile>('invalid', { fieldErrors: errors });
+  if (logArchive && !canUploadLogArchive) {
+    return answer<UploadedFile>('forbidden', { message: 'No permission lifecycle:round-manage' });
+  }
   // The server reads the base type of the declared Content-Type (`text/plain; charset=utf-8` is `text/plain`).
   const declaredMimeType = (file.type.split(';')[0] ?? '').trim().toLowerCase();
-  if (!dataFile && !UPLOAD_MIME_TYPES.has(declaredMimeType)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+  if (!dataFile && !logArchive && !UPLOAD_MIME_TYPES.has(declaredMimeType)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
   const name = uploadName(String(body['name']));
   if (name === null) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file', 'name'], code: 'invalid_filename' }] });
   // Data-file follows the real server's order: extension, then the content of the first bytes (judged while they stream, before the
@@ -409,15 +417,25 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (extension && dataFileContentMismatch(extension, new Uint8Array(await readBytes(file.slice(0, DATA_FILE_SNIFF_BYTES))))) {
     return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'type_mismatch' }] });
   }
-  if (file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[dataFile ? 'data-file' : 'default']) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
-  const mimeType = extension ? DATA_FILE_MIME_TYPES[extension] : declaredMimeType;
+  const archiveExtension = logArchive ? logArchiveExtension(name) : undefined;
+  if (logArchive && !archiveExtension) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] });
+  if (file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile]) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: 'too_large' }] });
+  let mimeType = declaredMimeType;
+  if (extension) mimeType = DATA_FILE_MIME_TYPES[extension];
+  if (archiveExtension) mimeType = LOG_ARCHIVE_MIME_TYPES[archiveExtension];
 
   // The key is one UUID whatever its letter case (the server stores a `uuid`); the bytes are part of the file's identity.
   const recordKey = `${pinned.userId}\0${key.toLowerCase()}`;
   const buffer = await readBytes(file);
   const bytes = new Uint8Array(buffer);
-  const sha256 = dataFile ? await uploadSha256(buffer, bytes) : undefined;
-  if (dataFile) signal?.throwIfAborted();
+  let archiveEntries: LogArchiveEntry[] | undefined;
+  if (logArchive) {
+    const inspected = await inspectLogArchive(name, bytes, signal);
+    if (!inspected.ok) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: ['file'], code: inspected.reason }] });
+    archiveEntries = inspected.entries;
+  }
+  const sha256 = dataFile || logArchive ? await uploadSha256(buffer, bytes) : undefined;
+  if (dataFile || logArchive) signal?.throwIfAborted();
   const fingerprint = canonical({ profile, name, mimeType, size: file.size, bytes: sha256 ?? bytesFingerprint(bytes) });
   const seen = uploadReplays.get(recordKey);
   if (seen) {
@@ -425,9 +443,9 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
     if (seen.fingerprint !== fingerprint) return answer<UploadedFile>('conflict', { message: 'Idempotency-Key was used with a different file' });
     return { ...seen.answer, replayed: true };
   }
-  const stored: UploadedFile = { id: `f11e0000-0000-4000-8000-${(uploadSeq++).toString(16).padStart(12, '0')}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }) };
+  const stored: UploadedFile = { id: `f11e0000-0000-4000-8000-${(uploadSeq++).toString(16).padStart(12, '0')}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }), ...(archiveEntries && { archiveEntries }) };
   uploads = [...uploads, stored];
-  uploadContents.set(stored.id, { owner: pinned.userId, bytes, profile: dataFile ? 'data-file' : 'default' });
+  uploadContents.set(stored.id, { owner: pinned.userId, bytes, profile });
   const result = answer<UploadedFile>('ok', { data: stored });
   uploadReplays.set(recordKey, { fingerprint, answer: result });
   return result;

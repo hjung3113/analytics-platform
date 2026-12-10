@@ -1,3 +1,4 @@
+import { LOG_ARCHIVE_MAX_BYTES, type LogArchiveEntry } from './log-archive.js';
 import type { Text } from '../i18n.js';
 import type { JsonValue } from '../links/saved-view.js';
 
@@ -37,7 +38,7 @@ export type DeleteNoticeInput = { id: string; expectedVersion: string; idempoten
 export type RestoreNoticeInput = DeleteNoticeInput;
 
 /** Per-profile limits for pre-checks. The server makes the final decision. */
-export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864 } as const;
+export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864, 'log-archive': LOG_ARCHIVE_MAX_BYTES } as const;
 /** Default upload limit (32 MiB). */
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
 export type UploadFileProfile = keyof typeof UPLOAD_FILE_MAX_BYTES_BY_PROFILE;
@@ -62,6 +63,8 @@ export type UploadedFile = {
   name: string;
   size: number;
   mimeType: string;
-  /** Lowercase hex SHA-256 of the stored bytes, present for data-file uploads. */
+  /** Lowercase hex SHA-256 of the stored bytes, present for data-file and log-archive uploads. */
   sha256?: string;
+  /** Entries in inspection order, present for log-archive uploads. */
+  archiveEntries?: LogArchiveEntry[];
 };

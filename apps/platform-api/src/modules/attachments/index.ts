@@ -25,6 +25,7 @@ export {
   type PreviewAttachmentInput,
   type PreviewAttachmentResult,
 } from './service.js';
+export { inspectLogArchive, intakeLogArchive, type LogArchiveIntakeResult } from './log-archive.js';
 export type { DataFileIntakeResult } from './data-file-intake.js';
 export {
   LinkAttachmentsRejected,

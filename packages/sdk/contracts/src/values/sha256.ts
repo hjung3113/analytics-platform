@@ -7,19 +7,16 @@ const K = Uint32Array.from([
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
-/** Dependency-free FIPS 180-4 SHA-256 over bytes, for stable keys and fingerprints; not authentication. */
-export function sha256Hex(message: Uint8Array): string {
-  const length = message.length;
-  const padded = new Uint8Array(Math.ceil((length + 9) / 64) * 64);
-  padded.set(message);
-  padded[length] = 0x80;
-  const view = new DataView(padded.buffer);
-  view.setUint32(padded.length - 8, Math.floor(length / 0x20000000));
-  view.setUint32(padded.length - 4, (length * 8) >>> 0);
+/** Incremental FIPS 180-4 SHA-256. Use one accumulator per message. */
+export function createSha256() {
   const h = Uint32Array.from([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
   const w = new Uint32Array(64);
+  const tail = new Uint8Array(64);
   const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
-  for (let offset = 0; offset < padded.length; offset += 64) {
+  let length = 0;
+  let used = 0;
+
+  function block(view: DataView, offset: number) {
     for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4);
     for (let i = 16; i < 64; i++) {
       const a = w[i - 15] ?? 0;
@@ -36,5 +33,39 @@ export function sha256Hex(message: Uint8Array): string {
     }
     [a, b, c, d, e, f, g, hh].forEach((value, i) => { h[i] = ((h[i] ?? 0) + value) >>> 0; });
   }
-  return Array.from(h, (word) => word.toString(16).padStart(8, '0')).join('');
+
+  return {
+    update(bytes: Uint8Array) {
+      let offset = 0;
+      length += bytes.length;
+      if (used > 0) {
+        offset = Math.min(tail.length - used, bytes.length);
+        tail.set(bytes.subarray(0, offset), used);
+        used += offset;
+        if (used < tail.length) return;
+        block(new DataView(tail.buffer), 0);
+      }
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (; offset + tail.length <= bytes.length; offset += tail.length) block(view, offset);
+      tail.set(bytes.subarray(offset));
+      used = bytes.length - offset;
+    },
+    digest(): string {
+      const padded = new Uint8Array(used + 9 > tail.length ? 2 * tail.length : tail.length);
+      padded.set(tail.subarray(0, used));
+      padded[used] = 0x80;
+      const view = new DataView(padded.buffer);
+      view.setUint32(padded.length - 8, Math.floor(length / 0x20000000));
+      view.setUint32(padded.length - 4, (length * 8) >>> 0);
+      for (let offset = 0; offset < padded.length; offset += tail.length) block(view, offset);
+      return Array.from(h, word => word.toString(16).padStart(8, '0')).join('');
+    },
+  };
+}
+
+/** Dependency-free SHA-256 for stable keys and fingerprints. */
+export function sha256Hex(message: Uint8Array): string {
+  const hash = createSha256();
+  hash.update(message);
+  return hash.digest();
 }

@@ -14,6 +14,7 @@
 
 import { createHash } from 'node:crypto';
 
+import type { LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas/data-file-policy';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 
@@ -24,6 +25,7 @@ import {
   PLATFORM_FILE_MAX_BYTES,
   type AttachmentsService,
   type DataFileIntakeResult,
+  type LogArchiveIntakeResult,
   type UploadAdmission,
   type UploadPartResult,
   readUploadPart,
@@ -44,6 +46,7 @@ import {
 export { PLATFORM_FILE_MAX_BYTES };
 export const PLATFORM_FILES_PATH = '/files';
 export const PLATFORM_DATA_FILE_PATH = '/files/data-file';
+const PLATFORM_LOG_ARCHIVE_PATH = '/files/log-archive';
 const BUSY_RETRY_AFTER_SECONDS = 5;
 /**
  * Time the data-file route leaves between its body budget and the client's `DATA_FILE_UPLOAD_TIMEOUT_MS`: room for the
@@ -77,12 +80,13 @@ export interface UploadedFileWire {
   name: string;
   size: number;
   mimeType: string;
-  /** `data-file` only: the lowercase hex SHA-256 of the stored bytes. */
+  /** The lowercase hex SHA-256 of the stored bytes for hashed profiles. */
   sha256?: string;
+  archiveEntries?: LogArchiveEntry[];
 }
 
 /** A judged refusal of either intake. */
-type IntakeFailure = Extract<UploadPartResult | DataFileIntakeResult, { ok: false }>;
+type IntakeFailure = Extract<UploadPartResult | DataFileIntakeResult | LogArchiveIntakeResult, { ok: false }>;
 /** What one profile's intake answers the shared handler. */
 type IntakeOutcome = { ok: true; data: UploadedFileWire; replayed: boolean } | IntakeFailure;
 
@@ -93,6 +97,7 @@ export interface PlatformFilesRoutesOptions {
   /** The one admission shared with `POST /attachments`: both routes buffer into the same memory budget. */
   uploadAdmission: UploadAdmission;
   workspaceId: string;
+  canUploadLogArchive?: (actor: ReturnType<typeof platformActorOf>) => Promise<boolean>;
   rateLimitConfig?: { attachmentMutation: Record<string, unknown> };
 }
 
@@ -139,7 +144,7 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
     req: FastifyRequest,
     reply: FastifyReply,
   ) => Promise<FastifyReply | undefined>;
-  const gates = async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> => {
+  const gates = async (req: FastifyRequest, reply: FastifyReply, path: string): Promise<FastifyReply | undefined> => {
     const loaded = await authenticate(req, reply, true);
     if (!loaded) return reply;
     authenticated.set(req, loaded);
@@ -153,6 +158,9 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
       return send(answer(cid, 'forbidden', { message: 'No permission platform:view' }));
     }
 
+    if (path === PLATFORM_LOG_ARCHIVE_PATH && !(await opts.canUploadLogArchive?.(actor))) {
+      return send(answer(cid, 'forbidden', { message: 'No permission lifecycle:round-manage' }));
+    }
     const rawKey = req.headers['idempotency-key'];
     const key = Array.isArray(rawKey) ? rawKey[0] : rawKey;
     if (typeof key !== 'string' || !IDEMPOTENCY_KEY_REGEX.test(key)) {
@@ -187,9 +195,22 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
       case 'type_mismatch':
         return invalid(
           cid,
-          'File content does not match its type: a text file must not contain NUL bytes (UTF-16 text is not accepted) and an .xlsx file must be a zip workbook',
+          'extension' in read
+            ? 'File content does not match its type: a text file must not contain NUL bytes (UTF-16 text is not accepted) and an .xlsx file must be a zip workbook'
+            : 'File content does not match its archive extension',
           [{ path: ['file'], code: 'type_mismatch' }],
         );
+      case 'invalid_archive':
+      case 'entry_name_invalid':
+      case 'too_many_entries':
+      case 'entry_too_large':
+      case 'archive_too_large':
+      case 'inflate_ratio':
+      case 'nested_archive':
+      case 'encrypted_entry':
+      case 'symlink_entry':
+      case 'unsupported_text':
+        return invalid(cid, 'Log archive was refused', [{ path: ['file'], code: read.reason }]);
       case 'invalid_filename':
         return invalid(cid, 'File name is not usable', [{ path: ['file', 'name'], code: 'invalid_filename' }]);
       case 'malformed':
@@ -212,14 +233,14 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
   const uploadRoute = (
     path: string,
     { requestBodyTimeoutMs }: { requestBodyTimeoutMs?: number },
-    intake: (req: FastifyRequest, actor: { actor_id: string; workspace_id: string }, key: string) => Promise<IntakeOutcome>,
+    intake: (req: FastifyRequest, actor: { actor_id: string; workspace_id: string }, key: string, reply: FastifyReply) => Promise<IntakeOutcome>,
   ) =>
     app.post(
       path,
       {
         // #1972: the pre-parse gate authenticates first, so it is the route's marked guard.
         preParsing: markAuthGuard(async (req: FastifyRequest, reply: FastifyReply) => {
-          const refused = await gates(req, reply);
+          const refused = await gates(req, reply, path);
           return refused ? (reply as never) : undefined;
         }),
         config: {
@@ -241,7 +262,7 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
           return answer(cid, 'error', { message: 'Too many uploads in progress; retry shortly' });
         }
         try {
-          const outcome = await intake(req, { actor_id: actor.actor_id, workspace_id: actor.workspace_id }, key);
+          const outcome = await intake(req, { actor_id: actor.actor_id, workspace_id: actor.workspace_id }, key, reply);
           if (!outcome.ok) return refusal(req, cid, outcome);
           return answer(cid, 'ok', { data: outcome.data, replayed: outcome.replayed });
         } catch (err) {
@@ -302,5 +323,26 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
     const { id, name, size_bytes: size, mime_type: mimeType } = read.body;
     // A replay matched this fingerprint, hash included, so the measured hash is the stored row's.
     return { ok: true, data: { id, name, size, mimeType, sha256: read.file.sha256 }, replayed: read.replayed };
+  });
+
+  uploadRoute(PLATFORM_LOG_ARCHIVE_PATH, { requestBodyTimeoutMs: DATA_FILE_BODY_TIMEOUT_MS }, async (req, actor, key, reply) => {
+    // The response socket can also close after the entire multipart body has arrived, while inspection or staging runs.
+    const abort = new AbortController();
+    const onClose = () => abort.abort();
+    reply.raw.once('close', onClose);
+    if (reply.raw.destroyed) onClose();
+    try {
+      const read = await opts.attachmentsService.intakeLogArchive(req, {
+        actor,
+        idempotencyKey: key,
+        signal: abort.signal,
+        fingerprint: (file) => hashRequestBody({ route: 'platform.file.upload', profile: 'log-archive', ...file }),
+      });
+      if (!read.ok) return read;
+      const { id, name, size_bytes: size, mime_type: mimeType } = read.body;
+      return { ok: true, data: { id, name, size, mimeType, sha256: read.file.sha256, archiveEntries: read.entries }, replayed: read.replayed };
+    } finally {
+      reply.raw.off('close', onClose);
+    }
   });
 };

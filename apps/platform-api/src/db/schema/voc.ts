@@ -515,10 +515,14 @@ export const vocAttachments = vocSchema.table(
             and ${t.vocId} is null and ${t.commentId} is null)) is true`,
     ),
     sha256Check: check('voc_attachments_sha256_check', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
-    intakeProfileCheck: check('voc_attachments_intake_profile_check', sql`${t.intakeProfile} in ('default','data-file')`),
+    intakeProfileCheck: check('voc_attachments_intake_profile_check', sql`${t.intakeProfile} in ('default','data-file','log-archive')`),
     dataFileHashCheck: check(
       'voc_attachments_data_file_sha256_check',
       sql`${t.intakeProfile} <> 'data-file' or ${t.sha256} is not null`,
+    ),
+    logArchiveHashCheck: check(
+      'voc_attachments_log_archive_sha256_check',
+      sql`${t.intakeProfile} <> 'log-archive' or ${t.sha256} is not null`,
     ),
     parentIdx: index('voc_attachments_parent_idx')
       .on(t.parentKind, t.parentId)

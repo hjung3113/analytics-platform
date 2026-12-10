@@ -17,6 +17,10 @@ import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fix
 // and core.idempotency_keys cleanup; platform_app cannot DELETE from audit_log).
 
 import { randomUUID } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+
+import multipart from '@fastify/multipart';
+import Fastify from 'fastify';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -387,6 +391,43 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
     expect(puts).toHaveLength(1);
     expect(storage.live.has(puts[0]?.key ?? '')).toBe(true);
     expect(JSON.stringify(warnings)).not.toContain(FILENAME);
+  });
+
+  it('rolls back the staged received-log attachment, audit and idempotency key on abort before COMMIT', async () => {
+    const abort = new AbortController();
+    const { actor, idempotencyKey } = commandArgs();
+    const idempotency = createIdempotencyService();
+    const service = createAttachmentsService({
+      ...serviceDeps,
+      idempotencyService: {
+        ...idempotency,
+        async record(...args) {
+          await idempotency.record(...args);
+          abort.abort();
+        },
+      },
+    });
+    const app = Fastify();
+    const boundary = 'archive-transaction-test';
+    const payload = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="hour.gz"\r\n\r\n`),
+      gzipSync('one log line\n'),
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    await app.register(multipart);
+    app.post('/', req => service.intakeLogArchive(req, { actor, idempotencyKey, fingerprint: file => file.sha256, signal: abort.signal }));
+    try {
+      const response = await app.inject({
+        method: 'POST', url: '/', payload, headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      });
+      expect(response.json()).toEqual({ ok: false, reason: 'aborted' });
+      const key = storagePuts()[0]?.key;
+      expect(key).toBeDefined();
+      expect(await attachmentRowCount(adminActorId)).toBe(0);
+      expect(await auditEventTypes(key?.split('/')[1] ?? '')).toEqual([]);
+      expect(await idempotencyRowCount(adminActorId, idempotencyKey)).toBe(0);
+      expect(storage.live.size).toBe(0);
+    } finally { await app.close(); }
   });
 
   it('(f) holds the actor+key advisory lock: the command blocks while the lock is held elsewhere, then completes 201', async () => {

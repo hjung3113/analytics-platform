@@ -18,3 +18,10 @@ export const VF_REVIEW_KINDS = ['defect_candidate', 'review_candidate'] as const
 export const VF_REVIEW_STATES = ['decidable', 'hold'] as const;
 export const VF_RECOMMENDATION_CLASSES = ['defect', 'practice', 'false_positive'] as const;
 export const VF_LOG_REF_ROLES = ['defect', 'related'] as const;
+
+// ADR-0184 inspection refusal codes. service-ports.test.ts checks parity with the Runtime contract.
+export const LOG_ARCHIVE_REFUSALS = [
+  'too_large', 'unsupported_type', 'type_mismatch', 'invalid_archive', 'entry_name_invalid', 'too_many_entries',
+  'entry_too_large', 'archive_too_large', 'inflate_ratio', 'nested_archive', 'encrypted_entry', 'symlink_entry',
+  'unsupported_text',
+] as const;

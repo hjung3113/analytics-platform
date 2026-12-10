@@ -5,13 +5,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { gzipSync } from 'node:zlib';
 
 import cookiePlugin from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
 import FormData from 'form-data';
 import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas/data-file-policy';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { HttpError } from '../../../lib/errors.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
@@ -23,8 +24,10 @@ import {
   UPLOAD_PARSER_LIMITS,
   createUploadAdmission,
   readUploadPart,
+  intakeLogArchive,
 } from '../../attachments/index.js';
 import type { AttachmentsService } from '../../attachments/index.js';
+import { zipFixture } from '../../attachments/__tests__/log-archive-fixture.js';
 import type { SessionService } from '../../auth/session-service.js';
 import type { CheckService } from '../../permissions/check-service.js';
 import { DATA_FILE_BODY_TIMEOUT_MS, platformFilesRoutes } from '../files-routes.js';
@@ -525,6 +528,167 @@ describe('request-body budgets of the upload routes (#3807 rq12 Q49)', () => {
       expect(declared.get('/api/v1/platform/files')).toBeUndefined();
       expect(declared.get('/api/v1/platform/files/data-file')).toBe(DATA_FILE_BODY_TIMEOUT_MS);
       expect(DATA_FILE_BODY_TIMEOUT_MS).toBeLessThan(DATA_FILE_UPLOAD_TIMEOUT_MS);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('received log archive route', () => {
+  it('discards the staged archive and frees the admission slot when the client disconnects', async () => {
+    function barrier() {
+      let open!: () => void;
+      const promise = new Promise<void>(resolve => { open = resolve; });
+      return { promise, open };
+    }
+    const app = Fastify();
+    const admission = createUploadAdmission(1);
+    const staged = barrier();
+    const disconnected = barrier();
+    const release = barrier();
+    const objects = new Map<string, Buffer>();
+    const recordUpload = vi.fn(async () => ({ status: 201 as const, replayed: false, body: {} as never }));
+    const intake = vi.fn<AttachmentsService['intakeLogArchive']>((req, args) => {
+      req.raw.socket.once('close', disconnected.open);
+      return intakeLogArchive({
+        newUploadObject: () => ({ attachmentId: 'archive-id', storageKey: 'staged' }),
+        async putObject({ storageKey, bytes }) {
+          const chunks: Buffer[] = [];
+          for await (const chunk of bytes) chunks.push(chunk);
+          objects.set(storageKey, Buffer.concat(chunks));
+          staged.open();
+          await release.promise;
+        },
+        async discardObject(key) { objects.delete(key); },
+        recordUpload,
+      }, req, args);
+    });
+    await app.register(cookiePlugin);
+    await app.register(multipart, { limits: { fileSize: MULTIPART_CEILING_BYTES, files: 1 } });
+    await app.register(platformFilesRoutes, {
+      prefix: '/api/v1/platform', sessionService, checkService: {} as CheckService,
+      attachmentsService: { ...attachmentsService, intakeLogArchive: intake },
+      uploadAdmission: admission, workspaceId: WS, canUploadLogArchive: async () => true,
+    });
+
+    const bytes = gzipSync('line\n');
+    const { payload, headers } = form([{ bytes, filename: 'hour.gz', contentType: 'application/gzip' }]);
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const { port } = app.server.address() as AddressInfo;
+    const client = http.request({
+      host: '127.0.0.1', port, method: 'POST', path: '/api/v1/platform/files/log-archive',
+      headers: {
+        ...headers, 'content-length': String(payload.length), cookie: SESSION_COOKIE_NAME + '=good',
+        'x-csrf-token': 'tok', 'idempotency-key': randomUUID(),
+      },
+    });
+    client.on('error', () => { /* The intentional disconnect ends the client. */ });
+    try {
+      client.end(payload);
+      await staged.promise;
+      expect(objects.get('staged')).toEqual(bytes);
+      expect(admission.inFlight).toBe(1);
+      client.destroy();
+      await disconnected.promise;
+      release.open();
+      expect(await intake.mock.results[0]?.value).toEqual({ ok: false, reason: 'aborted' });
+      expect(objects.size).toBe(0);
+      expect(recordUpload).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(admission.inFlight).toBe(0));
+    } finally {
+      release.open();
+      client.destroy();
+      await app.close();
+    }
+  });
+
+  it('checks Round management before intake and maps the inspected entries and typed file refusals', async () => {
+    const app = Fastify();
+    const gate = vi.fn().mockResolvedValue(false);
+    const intake = vi.fn<AttachmentsService['intakeLogArchive']>((req, args) => intakeLogArchive({
+      newUploadObject: () => ({ attachmentId: 'archive-id', storageKey: 'staged' }),
+      async putObject({ bytes }) { for await (const chunk of bytes) void chunk; },
+      async discardObject() {},
+      async recordUpload(args) {
+        return {
+          status: 201, replayed: false,
+          body: { id: args.object.attachmentId, name: args.filename, size_bytes: args.sizeBytes, mime_type: args.mimeType } as never,
+        };
+      },
+    }, req, args));
+    await app.register(cookiePlugin);
+    await app.register(multipart, { limits: { fileSize: MULTIPART_CEILING_BYTES, files: 1 } });
+    await app.register(platformFilesRoutes, {
+      prefix: '/api/v1/platform', sessionService, checkService: {} as CheckService,
+      attachmentsService: { ...attachmentsService, intakeLogArchive: intake },
+      uploadAdmission: createUploadAdmission(1), workspaceId: WS, canUploadLogArchive: gate,
+    });
+
+    function post(bytes: Buffer) {
+      const { payload, headers } = form([{ bytes, filename: 'hour.gz', contentType: 'application/octet-stream' }]);
+      return app.inject({
+        method: 'POST', url: '/api/v1/platform/files/log-archive',
+        headers: { ...headers, cookie: `${SESSION_COOKIE_NAME}=good`, 'x-csrf-token': 'tok', 'idempotency-key': randomUUID() },
+        payload,
+      });
+    }
+    const content = Buffer.from('line\n');
+    const compressed = gzipSync(content);
+    try {
+      expect((await post(compressed)).json()).toMatchObject({ outcome: 'forbidden' });
+      expect(intake).not.toHaveBeenCalled();
+      gate.mockResolvedValue(true);
+      expect((await post(compressed)).json()).toMatchObject({
+        outcome: 'ok',
+        data: {
+          id: 'archive-id', sha256: createHash('sha256').update(compressed).digest('hex'),
+          archiveEntries: [{ name: 'hour.gz', order: 1, lineCount: 1, inflatedBytes: content.length, sha256: createHash('sha256').update(content).digest('hex') }],
+        },
+      });
+      expect((await post(gzipSync('line\0'))).json()).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code: 'unsupported_text' }] });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('accepts a 32 MiB multipart archive and returns a typed file error one byte over', async () => {
+    const app = Fastify();
+    const intake: AttachmentsService['intakeLogArchive'] = (req, args) => intakeLogArchive({
+      newUploadObject: () => ({ attachmentId: 'archive-id', storageKey: 'staged' }),
+      async putObject({ bytes }) { for await (const chunk of bytes) void chunk; },
+      async discardObject() {},
+      async recordUpload({ object, filename, sizeBytes, mimeType }) {
+        return {
+          status: 201, replayed: false,
+          body: { id: object.attachmentId, name: filename, size_bytes: sizeBytes, mime_type: mimeType } as never,
+        };
+      },
+    }, req, args);
+    await app.register(cookiePlugin);
+    await app.register(multipart, { limits: { fileSize: MULTIPART_CEILING_BYTES, files: 1 } });
+    await app.register(platformFilesRoutes, {
+      prefix: '/api/v1/platform', sessionService, checkService: {} as CheckService,
+      attachmentsService: { ...attachmentsService, intakeLogArchive: intake },
+      uploadAdmission: createUploadAdmission(1), workspaceId: WS, canUploadLogArchive: async () => true,
+    });
+
+    const name = 'log.txt';
+    const overhead = zipFixture([{ name, bytes: Buffer.alloc(0), stored: true }]).length;
+    try {
+      for (const [size, expected] of [
+        [32 * MIB, { outcome: 'ok', data: { size: 32 * MIB, archiveEntries: [{ name, lineCount: 1 }] } }],
+        [32 * MIB + 1, { outcome: 'invalid', fieldErrors: [{ path: ['file'], code: 'too_large' }] }],
+      ] as const) {
+        const bytes = zipFixture([{ name, bytes: Buffer.alloc(size - overhead, 0x61), stored: true }]);
+        expect(bytes.length).toBe(size);
+        const { payload, headers } = form([{ bytes, filename: 'hour.zip', contentType: 'application/zip' }]);
+        const response = await app.inject({
+          method: 'POST', url: '/api/v1/platform/files/log-archive',
+          headers: { ...headers, cookie: `${SESSION_COOKIE_NAME}=good`, 'x-csrf-token': 'tok', 'idempotency-key': randomUUID() },
+          payload,
+        });
+        expect(response.json()).toMatchObject(expected);
+      }
     } finally {
       await app.close();
     }

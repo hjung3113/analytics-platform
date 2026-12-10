@@ -1,10 +1,15 @@
 import { PEOPLE_LOOKUP_MAX as C_PEOPLE_MAX, UPLOAD_FILE_MAX_BYTES as C_UPLOAD, UPLOAD_FILE_MAX_BYTES_BY_PROFILE as C_UPLOAD_BY_PROFILE, PREFERENCE_KEYS_MAX as C_KEYS, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES as C_REQ, PREFERENCE_VALUE_MAX_BYTES as C_VALUE } from '@ap/contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import {
+  LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_ENTRY_NAME_MAX, LOG_ARCHIVE_MAX_ENTRIES,
+  LOG_ARCHIVE_REFUSALS, isLogArchiveEntries, type LogArchiveInspection,
+} from '@ap/contracts';
 import {
   PEOPLE_LOOKUP_MAX,
   UPLOAD_FILE_MAX_BYTES,
   UPLOAD_FILE_MAX_BYTES_BY_PROFILE,
   uploadedFileSchema,
+  logArchiveInspectionSchema,
   PREFERENCE_KEYS_MAX,
   PREFERENCE_REQUEST_MAX_BYTES,
   PREFERENCE_VALUE_MAX_BYTES,
@@ -48,7 +53,7 @@ describe('port schemas are public and registered as artifacts', () => {
     expect(PREFERENCE_KEY_SOURCE).toBe(PREFERENCE_KEY_PATTERN.source);
     expect(UPLOAD_FILE_MAX_BYTES).toBe(C_UPLOAD);
     expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual(C_UPLOAD_BY_PROFILE);
-    expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual({ default: 33_554_432, 'data-file': 67_108_864 });
+    expect(UPLOAD_FILE_MAX_BYTES_BY_PROFILE).toEqual({ default: 33_554_432, 'data-file': 67_108_864, 'log-archive': 33_554_432 });
   });
 });
 
@@ -212,5 +217,70 @@ describe('notices', () => {
     for (const schema of [noticeSchema, createNoticeInputSchema, updateNoticeInputSchema, deleteNoticeInputSchema]) {
       expect(toJsonSchema(schema)).toMatchObject({ additionalProperties: false });
     }
+  });
+});
+
+
+describe('log archive inspection parity', () => {
+  const entry = { name: 'log.txt', order: 1, sha256: 'a'.repeat(64), lineCount: 1, inflatedBytes: 10 };
+  const archive = { id: 'upload', name: 'hour.zip', size: C_UPLOAD_BY_PROFILE['log-archive'], mimeType: 'application/zip', sha256: entry.sha256, archiveEntries: [entry] };
+
+  it('emits the shared name restrictions in both archive artifacts', () => {
+    type EntriesJson = { items: { properties: { name: { pattern: string } } } };
+    const inspection = toJsonSchema(logArchiveInspectionSchema) as { anyOf: [{ properties: { entries: EntriesJson } }] };
+    const receipt = toJsonSchema(uploadedFileSchema) as { properties: { archiveEntries: EntriesJson } };
+    const patterns = [
+      inspection.anyOf[0].properties.entries.items.properties.name.pattern,
+      receipt.properties.archiveEntries.items.properties.name.pattern,
+    ];
+    for (const pattern of patterns) {
+      expect(pattern).toEqual(expect.any(String));
+      const regexp = new RegExp(pattern, 'u');
+      for (const [name, safe] of [
+        ['logs/한글 #%.txt', true], ['logs/.../log.txt', true], ['logs//log.txt', true],
+        ['/log.txt', false], ['C:log.txt', false], ['logs\\log.txt', false],
+        ['../log.txt', false], ['logs/./log.txt', false], ['logs//..', false],
+        ['log.txt\n', false], ['log\u0000.txt', false], ['log\u007f.txt', false], ['log\u009f.txt', false],
+      ] as const) {
+        expect(regexp.test(name), name).toBe(safe);
+        expect(isLogArchiveEntries([{ ...entry, name }]), name).toBe(safe);
+      }
+    }
+  });
+
+  it.each([
+    ['unsafe path', [{ ...entry, name: '../log.txt' }]],
+    ['aggregate inflated cap', Array.from({ length: 17 }, (_, index) => ({
+      ...entry, name: `${index}.txt`, order: index + 1, inflatedBytes: LOG_ARCHIVE_ENTRY_MAX_BYTES,
+    }))],
+  ] as const)('matches the HTTP entry policy for %s', (_label, entries) => {
+    expect(isLogArchiveEntries(entries)).toBe(false);
+    expect(logArchiveInspectionSchema.safeParse({ ok: true, entries }).success).toBe(false);
+    expect(uploadedFileSchema.safeParse({ ...archive, archiveEntries: entries }).success).toBe(false);
+  });
+
+  it.each([
+    ['missing stored digest', { sha256: undefined }],
+    ['compressed archive cap', { size: C_UPLOAD_BY_PROFILE['log-archive'] + 1 }],
+  ] as const)('refuses an archive receipt with %s', (_label, changes) => {
+    expect(uploadedFileSchema.safeParse(archive).success).toBe(true);
+    expect(uploadedFileSchema.safeParse({ ...archive, ...changes }).success).toBe(false);
+  });
+
+  it('pins inspection bounds and refusal codes to the archive intake policy', () => {
+    const entry = { name: 'a'.repeat(LOG_ARCHIVE_ENTRY_NAME_MAX), order: 1, sha256: 'a'.repeat(64), lineCount: 1, inflatedBytes: LOG_ARCHIVE_ENTRY_MAX_BYTES };
+    const entries = Array.from({ length: LOG_ARCHIVE_MAX_ENTRIES }, (_, index) => ({
+      ...entry, name: `${index}.txt`, order: index + 1, inflatedBytes: index,
+      lineCount: index > 0 ? 1 : 0,
+    }));
+    const parsed = logArchiveInspectionSchema.parse({ ok: true, entries });
+    expectTypeOf(parsed).toEqualTypeOf<LogArchiveInspection>();
+    expect(parsed).toEqual({ ok: true, entries });
+    const result = (changes: Partial<typeof entry>) => logArchiveInspectionSchema.safeParse({ ok: true, entries: [{ ...entry, ...changes }] });
+    expect(result({}).success).toBe(true);
+    expect(result({ name: entry.name + 'a' }).success).toBe(false);
+    expect(result({ inflatedBytes: entry.inflatedBytes + 1 }).success).toBe(false);
+    expect(logArchiveInspectionSchema.safeParse({ ok: true, entries: [...entries, { ...entry, order: entries.length + 1 }] }).success).toBe(false);
+    expect(logArchiveInspectionSchema.options[1].shape.reason.options).toEqual([...LOG_ARCHIVE_REFUSALS]);
   });
 });

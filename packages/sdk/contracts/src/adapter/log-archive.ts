@@ -1,0 +1,60 @@
+/** ADR-0184 §9. These budgets also apply when a staged archive is inspected again. */
+export const LOG_ARCHIVE_MAX_BYTES = 32 * 1024 * 1024; // Hourly files are about 1 MB compressed.
+export const LOG_ARCHIVE_MAX_ENTRIES = 100; // One ZIP cannot consume the 1,000-entry Round budget.
+export const LOG_ARCHIVE_ENTRY_MAX_BYTES = 128 * 1024 * 1024; // Headroom over a 50 MB original day.
+export const LOG_ARCHIVE_TOTAL_MAX_BYTES = 2 * 1024 * 1024 * 1024; // A single archive may not exceed the Round budget.
+export const LOG_ARCHIVE_MAX_RATIO = 200; // Bound expansion against compressed bytes.
+export const LOG_ARCHIVE_ENTRY_NAME_MAX = 1024 - 36 - 1; // fileRef = attachment UUID + '#' + entry name.
+// Reject absolute and drive paths, dot segments, backslashes and C0/C1 controls.
+export const LOG_ARCHIVE_ENTRY_NAME_PATTERN = new RegExp(
+  String.raw`^(?!/|[A-Za-z]:)(?!(?:[^/]*/)*\.{1,2}(?:/|$))[^\u0000-\u001f\u007f-\u009f\\]+$`,
+);
+
+export const LOG_ARCHIVE_MIME_TYPES = { '.gz': 'application/gzip', '.zip': 'application/zip' } as const;
+
+export function logArchiveExtension(name: string): keyof typeof LOG_ARCHIVE_MIME_TYPES | undefined {
+  const lower = name.trim().toLowerCase();
+  if (lower.endsWith('.gz')) return '.gz';
+  if (lower.endsWith('.zip')) return '.zip';
+  return undefined;
+}
+
+export type LogArchiveEntry = {
+  name: string;
+  /** One-based position among file entries, in central directory order for ZIP. */
+  order: number;
+  sha256: string;
+  lineCount: number;
+  inflatedBytes: number;
+};
+
+export const LOG_ARCHIVE_REFUSALS = [
+  'too_large', 'unsupported_type', 'type_mismatch', 'invalid_archive', 'entry_name_invalid', 'too_many_entries',
+  'entry_too_large', 'archive_too_large', 'inflate_ratio', 'nested_archive', 'encrypted_entry', 'symlink_entry',
+  'unsupported_text',
+] as const;
+
+export type LogArchiveRefusal = typeof LOG_ARCHIVE_REFUSALS[number];
+export type LogArchiveInspection = { ok: true; entries: LogArchiveEntry[] } | { ok: false; reason: LogArchiveRefusal };
+
+export function validLogArchiveEntryName(name: string): boolean {
+  return name.length <= LOG_ARCHIVE_ENTRY_NAME_MAX && LOG_ARCHIVE_ENTRY_NAME_PATTERN.test(name);
+}
+
+export function isLogArchiveEntries(value: unknown): value is LogArchiveEntry[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > LOG_ARCHIVE_MAX_ENTRIES) return false;
+  const names = new Set<string>();
+  let total = 0;
+  return value.every((entry: unknown, index) => {
+    if (!entry || typeof entry !== 'object') return false;
+    const { name, order, sha256, lineCount, inflatedBytes } = entry as Partial<LogArchiveEntry>;
+    if (Object.keys(entry).length !== 5 || typeof name !== 'string' || !validLogArchiveEntryName(name) ||
+        names.has(name) || order !== index + 1 || typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256) ||
+        typeof inflatedBytes !== 'number' || !Number.isSafeInteger(inflatedBytes) || inflatedBytes < 0 ||
+        inflatedBytes > LOG_ARCHIVE_ENTRY_MAX_BYTES || typeof lineCount !== 'number' ||
+        !Number.isSafeInteger(lineCount) || lineCount < 0 || lineCount > inflatedBytes) return false;
+    total += inflatedBytes;
+    names.add(name);
+    return total <= LOG_ARCHIVE_TOTAL_MAX_BYTES;
+  });
+}

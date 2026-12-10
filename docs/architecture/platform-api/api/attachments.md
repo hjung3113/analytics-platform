@@ -23,6 +23,55 @@ headers) returns 422 `validation.malformed_request`.
 the same admission slots, with a 32 MiB per-request limit; `POST /attachments` keeps 25 MiB. The MIME allowlist is one
 closed set shared by both routes and includes `application/json`.
 
+### Received log upload (#3933)
+
+`POST /api/v1/platform/files/log-archive` is the `log-archive` profile of
+`uploadFile`. It uses the platform upload's session, workspace, CSRF,
+idempotency and admission gates. It checks `platform:view` and Round management
+(`lifecycle:round-manage`, backed by `lifecycle.round.manage`) before parsing the multipart body.
+A multipart `file` may be up to 32 MiB compressed. The filename extension
+(case-insensitive) and magic bytes must agree on gzip (`.gz`) or ZIP (`.zip`).
+The server records `application/gzip` or `application/zip` from that judgment.
+
+A successful response adds `sha256` of the stored archive and `archiveEntries`
+to the usual upload file. Each entry has `name`, one-based `order`, `sha256`
+of the inflated body, `lineCount`, and `inflatedBytes`. Gzip uses the uploaded
+filename. A gzip file must contain exactly one member and end at that member's
+trailer. ZIP uses the original UTF-8 entry name and central directory order.
+Every local record must match its directory entry, including its name, sizes,
+CRC and any data descriptor. ZIP64 end records must agree with any classic
+fields that carry exact values.
+Empty directory records count against the ZIP entry limit and do not produce
+log entries. CRLF, LF and CR each end one line, and a final unterminated line
+counts. A leading UTF-8 BOM counts toward byte length and the digest. The
+attachment inspector in the module barrel returns `{ ok: true, entries }` or
+`{ ok: false, reason }`.
+
+Inspection limits are 100 ZIP records, 128 MiB inflated per entry, 2 GiB
+inflated per archive, and a 200:1 expansion ratio per entry. The ratio uses
+the entry's compressed payload bytes. The scanner enforces limits as bytes
+inflate. Its refusal codes are `too_large`,
+`unsupported_type`, `type_mismatch`, `invalid_archive`, `entry_name_invalid`,
+`too_many_entries`, `entry_too_large`, `archive_too_large`, `inflate_ratio`,
+`nested_archive`, `encrypted_entry`, `symlink_entry`, and `unsupported_text`.
+The upload maps these refusals to `invalid` field errors at `file`. Entry
+names must fit the 1,024-character `attachmentId#entryName` reference and
+cannot include control characters or traversal or absolute paths. Text
+containing NUL or a UTF-16 BOM is refused.
+
+The storage step keeps the compressed bytes. It runs before the transaction
+that records the unlinked attachment, upload audit and idempotency key.
+Cancellation observed before the transaction enters COMMIT rolls back the
+transaction and removes the staged object. A disconnect once COMMIT is in
+flight can leave a committed upload. Retry with the same file and
+idempotency key to recover the receipt. Unlinked archives follow the
+uploader-only download and 24-hour purge rules below. Legacy parent links
+and the Sample Window's unlinked upload reader exclude this profile. Round linking and Round aggregate limits
+belong to the received-log Round contract.
+[ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) · [HTTP upload time budgets](../../../integration/http-adapter-contract.md)
+
+### Download and retention
+
 `GET /attachments/:id/download` requires an authenticated Actor in the
 workspace and streams the authorized attachment with its MIME type, size, and
 filename headers.
