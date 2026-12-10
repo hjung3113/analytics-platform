@@ -5,6 +5,7 @@ export type { Project, Round, RoundDetail, ProjectSoftwarePickerProps, RequestRo
 export { MenuQueryHost } from '../../lib/host/MenuQueryHost';
 export { isRequestPeriodValue } from '../../features/log-lifecycle/requestPeriod';
 export { STAGE_LABEL, STAGE_TEXT, GATE_LABEL, GATE_TEXT, ISSUE_STATE_TEXT } from '../../features/log-lifecycle/contracts';
+export { VF_CHOICE_BY_CLASS, VF_DECISION_CLASSES, VF_LEGACY_CLASS_BY_CHOICE, VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionClass } from '@ap/feature-shared';
 export { VF_CHOICES, VF_EXCEPTIONS } from '../../features/log-lifecycle/VfReview.types';
 export type { VfBinding, VfBlock, VfChoice, VfConflictCode, VfDecision, VfDetail, VfDraft, VfException, VfFilter, VfFollowup, VfFrozenDecision, VfReference, VfReview, VfRow, VfTarget } from '../../features/log-lifecycle/VfReview.types';
 export { postSaveItemId, useVfWriteController } from '../../features/log-lifecycle/VfWriteController';

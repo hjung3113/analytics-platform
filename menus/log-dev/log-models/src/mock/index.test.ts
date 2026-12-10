@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareCatalog } from './index';
-import { models } from './fixtures';
+import { models, requests, stageLifecycleFixture } from './fixtures';
 import type { RequestDetail, RuleResult, RoundDetail } from '../endpoints';
 import type { PageSort } from '@ap/contracts';
 
@@ -114,6 +114,23 @@ describe('minor mock parity (#2056)', () => {
   });
 });
 
+describe('unclaimed execution profiles (#3524)', () => {
+  const unclaimed = () => (read('queueStatus') as { unclaimedProfiles: string[] }).unclaimedProfiles;
+  it('lists a staged waiting profile that no request has started and nothing in the default fixture', () => {
+    expect(unclaimed()).toEqual([]);
+    stageLifecycleFixture({ unclaimedProfile: 'VF missing worker' });
+    expect(unclaimed()).toEqual(['VF missing worker']);
+  });
+  it('does not list a profile whose request has been started, nor a finished request', () => {
+    const staged = stageLifecycleFixture({ unclaimedProfile: 'VF started' });
+    const started = requests.find(r => r.id === staged.requestId)!;
+    started.attempts = structuredClone(requests[0]!.attempts);
+    expect(unclaimed()).toEqual([]);
+    started.attempts = [];
+    started.state = 'succeeded';
+    expect(unclaimed()).toEqual([]);
+  });
+});
 describe('synthetic attempt diagnostics (#1815 B2)', () => {
   it('preserves shape and locations after erasure and hides titles for a Source-denied reader', () => {
     const list = read('diagnostics', { attemptId: ATTEMPT_ID }) as { rows: { producer: string; itemKey: string; bodyState: string; title: string | null }[] };

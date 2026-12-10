@@ -8,6 +8,8 @@ import { useDatasetWrite } from './useDatasetWrite';
 import { ComparisonPanel, RerunPanel } from './ComparisonPanel';
 import { datasetMessages as m } from './messages';
 import { useHostText, type HostText } from '../../lib/host/host-text';
+import type { QueueStatus } from '../log-lifecycle/contracts';
+import { unclaimedProfileText } from '../log-lifecycle/messages';
 
 type RunsProps = ScreenProps & { dataset: DatasetDetail; suiteRunId?: string; compare?: boolean; render?: (content: ReactNode, primaryAction?: ReactNode, readNotices?: ReactNode) => ReactNode };
 function frame(props: RunsProps, content: ReactNode, action?: ReactNode, readNotices?: ReactNode) {
@@ -57,11 +59,14 @@ function SuiteRuns(props: RunsProps & { suiteId: string; pinnedRun?: Comparison[
   return frame(props, content, action, <>{props.suites.notice}{suite.notice}{runs.notice}</>);
 }
 export function RequestDrawer(props: ScreenProps & { suite: SuiteDetail; datasetId: string; onClose(): void; returnFocusRef?: React.RefObject<HTMLElement | null> }) {
+  const profile = props.suite.engineProfileRef;
+  const queue = props.api.useRead<QueueStatus>('queueStatus', {}, profile !== null);
+  const unclaimed = profile !== null && queue.status === 'done' && queue.data?.unclaimedProfiles?.includes(profile);
   const write = useDatasetWrite(props.api.useAction('suiteRun'));
   const { tx } = useHostText();
   const r = m.run;
   const ownItems = props.suite.items.filter(i => !i.restricted && i.datasetId === props.datasetId);
   const blocked = !props.canRun || !ownItems.length || props.suite.items.some(i => i.restricted || !i.resolvesTo.ok);
-  return props.ui.drawer({ footer: <Button size="toolbar" disabled={blocked || write.pending || write.result?.outcome === 'ok' || write.result?.outcome === 'unknown'} onClick={() => { void write.submit({ suiteId: props.suite.id, idempotencyKey: mintIdempotencyKey() }); }}>{tx(r.register)}</Button>, title: tx(r.drawerTitle), requestClose: props.onClose, returnFocusRef: props.returnFocusRef, body: <div className="space-y-4 break-keep"><Panel title={tx(r.pinnedItems)}>{props.suite.items.map(item => <div key={item.ordinal} className="space-y-2 text-xs">{item.restricted ? <p>{tx(r.unreadableItem)}</p> : <><p>{item.datasetName}</p>{item.resolvesTo.ok ? <p>r{item.resolvesTo.revisionSeq} · Baseline b{item.resolvesTo.baselineSeq}</p> : <p>{tx(r.cannotRequest(PROBLEM[item.resolvesTo.problem] ?? item.resolvesTo.problem))}</p>}</>}</div>)}<p className="break-all text-xs">{tx(r.profile)}{props.suite.engineProfileRef ?? tx(r.notSet)}</p><p className="text-xs text-text-secondary">{tx(r.pinNote)}</p></Panel><p className="text-sm">{tx(r.limit)}</p>{blocked ? <p className="text-sm">{tx(r.blocked)}</p> : null}{write.result?.outcome === 'ok' ? <p role="status" className="text-sm">{tx(r.queued)}</p> : null}<WriteError result={write.result} onRetry={write.retry} /></div> });
+  return props.ui.drawer({ footer: <Button size="toolbar" disabled={blocked || write.pending || write.result?.outcome === 'ok' || write.result?.outcome === 'unknown'} onClick={() => { void write.submit({ suiteId: props.suite.id, idempotencyKey: mintIdempotencyKey() }); }}>{tx(r.register)}</Button>, title: tx(r.drawerTitle), requestClose: props.onClose, returnFocusRef: props.returnFocusRef, body: <div className="space-y-4 break-keep"><Panel title={tx(r.pinnedItems)}>{props.suite.items.map(item => <div key={item.ordinal} className="space-y-2 text-xs">{item.restricted ? <p>{tx(r.unreadableItem)}</p> : <><p>{item.datasetName}</p>{item.resolvesTo.ok ? <p>r{item.resolvesTo.revisionSeq} · Baseline b{item.resolvesTo.baselineSeq}</p> : <p>{tx(r.cannotRequest(PROBLEM[item.resolvesTo.problem] ?? item.resolvesTo.problem))}</p>}</>}</div>)}<p className="break-all text-xs">{tx(r.profile)}{profile ?? tx(r.notSet)}</p>{unclaimed ? <p role="status" className="text-sm text-text-secondary">{tx(unclaimedProfileText)}</p> : null}<p className="text-xs text-text-secondary">{tx(r.pinNote)}</p></Panel><p className="text-sm">{tx(r.limit)}</p>{blocked ? <p className="text-sm">{tx(r.blocked)}</p> : null}{write.result?.outcome === 'ok' ? <p role="status" className="text-sm">{tx(r.queued)}</p> : null}<WriteError result={write.result} onRetry={write.retry} /></div> });
 }
 const PROBLEM: Record<string, HostText> = { ...m.run.problem };

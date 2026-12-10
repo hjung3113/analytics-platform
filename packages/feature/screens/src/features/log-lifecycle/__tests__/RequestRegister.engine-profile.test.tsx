@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
+import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import type { LifecycleApi, ReadState, ScreenProps } from '../contracts';
 import { RequestDrawer, RequestRegister, RequestsScreen } from '../RequestsScreen';
 import { fakeUi } from './presentation';
@@ -9,11 +10,11 @@ const profileLabel = '실행 프로파일';
 const defaultProfile = 'VF stable';
 const profiles = [defaultProfile, 'VF canary', 'Validator stable', 'none'];
 
-function propsFor(engineProfiles = profiles, engineProfileRef = defaultProfile) {
+function propsFor(engineProfiles = profiles, engineProfileRef: string | null = defaultProfile, unclaimedProfiles: string[] = []) {
   const profile = { id: 'request-a', roundId: 'round-a', state: 'queued', createdAt: '2026-12-10T00:00:00Z', requestedBy: {}, attempts: [], engineProfileRef };
   const data: Record<string, unknown> = {
     queueStatus: {
-      engineProfiles, defaultEngineProfile: engineProfiles.includes(defaultProfile) ? defaultProfile : null,
+      engineProfiles, defaultEngineProfile: engineProfiles.includes(defaultProfile) ? defaultProfile : null, unclaimedProfiles,
       runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true },
       immediateLimit: 5, serverAt: '2026-12-10T00:00:00Z', withinWindow: true,
     },
@@ -66,6 +67,41 @@ it('shows the stored profile in the request drawer', () => {
   const { props } = propsFor([], 'Historical VF');
   render(<RequestDrawer {...props} requestId="request-a" onClose={vi.fn()} />);
   expect(screen.getByText(/Historical VF/)).toBeInTheDocument();
+});
+
+it('shows the queue note only for an exact non-null profile in the request drawer', () => {
+  const note = '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.';
+  const drawer = (ref: string | null) => <RequestDrawer {...propsFor([], ref, [defaultProfile]).props} requestId="request-a" onClose={vi.fn()} />;
+  const view = render(drawer(defaultProfile));
+  expect(screen.getByText(note)).toBeVisible();
+  view.rerender(<MenuQueryHost lang="en">{drawer(defaultProfile)}</MenuQueryHost>);
+  expect(screen.getByText('No worker has recently picked up a request for this profile. Check the profile name and worker deployment.')).toBeVisible();
+  view.rerender(drawer(defaultProfile.toLowerCase()));
+  expect(screen.queryByText(note)).not.toBeInTheDocument();
+  view.rerender(drawer(null));
+  expect(screen.queryByText(note)).not.toBeInTheDocument();
+});
+
+it('says only the profile note, not the run-window hint, when both would apply to a request with no attempts', () => {
+  const note = '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.';
+  const windowHint = '작업자가 아직 가져가지 않았습니다. 실행 시간대를 확인해 주세요.';
+  const drawer = (unclaimed: string[]) => <RequestDrawer {...propsFor([], defaultProfile, unclaimed).props} requestId="request-a" onClose={vi.fn()} />;
+  const view = render(drawer([defaultProfile]));
+  expect(screen.getByText(note)).toBeVisible();
+  expect(screen.queryByText(windowHint)).not.toBeInTheDocument();
+  view.rerender(drawer([]));
+  expect(screen.queryByText(note)).not.toBeInTheDocument();
+  expect(screen.getByText(windowHint)).toBeVisible();
+});
+
+it('does not show the queue note once the request is no longer waiting', () => {
+  const { props } = propsFor([], defaultProfile, [defaultProfile]);
+  const done = { id: 'request-a', roundId: 'round-a', state: 'succeeded', createdAt: '2026-12-10T00:00:00Z', requestedBy: {}, attempts: [], engineProfileRef: defaultProfile };
+  const useRead = props.api.useRead;
+  const api: LifecycleApi = { ...props.api, useRead: (<T,>(name: string, params: Record<string, unknown>, enabled?: boolean) => name === 'requestDetail' ? { status: 'done', data: done as T, retry: vi.fn() } : useRead<T>(name, params, enabled)) as LifecycleApi['useRead'] };
+  render(<RequestDrawer {...props} api={api} requestId="request-a" onClose={vi.fn()} />);
+  expect(screen.getByText(/VF stable/)).toBeInTheDocument();
+  expect(screen.queryByText(/작업자 배포를 확인하세요/)).not.toBeInTheDocument();
 });
 
 const refused = { outcome: 'invalid', data: null, fieldErrors: [{ path: ['engineProfileRef'], code: 'unknown_engine_profile' }], version: null };

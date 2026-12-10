@@ -5,6 +5,7 @@ import { ATTEMPT_ID, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, REQUEST_ID, ROUND_I
 import { stageValidationIssue } from '../../issues';
 import { logLifecycleMock, logModelsActionsMock, resetLifecycle } from '../../index';
 import { logModelsWriteSamples } from '../../write-samples';
+import { claimVfFollowupMock } from '../model';
 
 const target = { roundId: ROUND_ID, requestId: REQUEST_ID, attemptId: ATTEMPT_ID };
 const query = (params: Record<string, unknown> = {}, actor: 'admin' | 'viewer' = 'admin') =>
@@ -205,4 +206,22 @@ it('reports the link state: none, visible, and a seeded hidden link whose id nev
     expect(created).toMatchObject({ outcome: 'ok' });
     expect(query({ itemId: 'VF-002' }).selected).toMatchObject({ issueLink: 'visible', validationIssueId: (created.data as { issueId: string }).issueId });
   } finally { setRole(previous); }
+});
+
+it('skips carried applies in mock claims until the worker opts in', () => {
+  const review = query();
+  const waiting = write('vfFollowupCreate', {
+    requestId: REQUEST_ID, kind: 'apply', verdictRevision: review.verdictRevision, decisionSetDigest: review.decisionSetDigest,
+  }).data;
+  const eligible = write('vfFollowupCreate', sample('vfFollowupCreate')).data;
+  expect(query().followups.open).toMatchObject({ followupId: waiting.followupId, attemptNo: 0, waitingReason: 'worker_capability' });
+  expect(claimVfFollowupMock({ carriedDecisions: 'true' })).toMatchObject({ status: 200, body: { request: { id: eligible.followupId } } });
+  expect(claimVfFollowupMock({})).toEqual({ status: 204, body: null });
+  expect(query().followups.open).toMatchObject({ state: 'queued', attemptNo: 0 });
+  expect(claimVfFollowupMock({ carriedDecisions: true, extra: 'ignored' })).toMatchObject({
+    status: 200,
+    body: { attemptNo: 1, request: { id: waiting.followupId, verdictRevision: review.verdictRevision,
+      decisions: [{ item_id: 'VF-001', verdict_revision: 'synthetic-v1', snapshot_digest: expect.not.stringMatching(/^a{64}$/u), choice: 'confirm' }],
+    } },
+  });
 });

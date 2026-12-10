@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { attachmentDeletedDetail } from './attachments.js';
 
 import { VALIDATION_ISSUE_FILES_PER_ATTACH } from '../validation-issue-limits.js';
-import { VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
+import { VF_DECISION_CLASSES, VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
@@ -33,6 +33,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.vf_followup.cancelled',
   'lifecycle.vf_followup.claimed',
   'lifecycle.vf_followup.lease_expired',
+  'lifecycle.vf_followup.reason_reentry_required',
   'lifecycle.vf_followup.completed',
   'lifecycle.diagnostic.read',
   'lifecycle.excerpt.read',
@@ -229,6 +230,7 @@ const lifecycleItemDecidedDetailSchema = z.object({
   decisionId: z.string().uuid(),
   itemId: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
   choice: z.enum(VF_ITEM_DECISION_CHOICES),
+  classification: z.enum(VF_DECISION_CLASSES).optional(),
   verdictRevision: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
   decisionVersion: z.number().int().safe().positive(),
 }).strict();
@@ -272,6 +274,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.vf_followup.cancelled': followupHumanDetail,
   'lifecycle.vf_followup.claimed': followupClaimedDetail,
   'lifecycle.vf_followup.lease_expired': followupLeaseExpiredDetail,
+  'lifecycle.vf_followup.reason_reentry_required': z.object({ kind: z.literal('apply'), attemptNo: z.number().int().min(0) }).strict(),
   'lifecycle.vf_followup.completed': followupCompletedDetail,
   'lifecycle.diagnostic.read': lifecycleDiagnosticReadDetailSchema,
   'lifecycle.excerpt.read': lifecycleExcerptReadDetailSchema,

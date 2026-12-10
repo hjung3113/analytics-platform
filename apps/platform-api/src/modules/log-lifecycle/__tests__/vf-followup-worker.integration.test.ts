@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { claimMockVfFollowup } from '../../../../../../tooling/scripts/validation-worker-mock.mjs';
+
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
 import { developmentProjects, executionAttempts, executionRequests, validationRounds } from '../../../db/schema/log-lifecycle.js';
@@ -14,6 +16,8 @@ import { defined } from '../../../test-support/defined.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { vfDecisionSetDigest } from '../domain/vf-followup.js';
 import type { VfDecisionReceipt } from '../domain/vf-item-decision.js';
+import { insertVfFollowup } from '../repositories/vf-followups.js';
+import { insertVfDecision } from '../repositories/vf-item-decisions.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
 
 import { expectVfResponseBeforeLock, whileVfLockHeld } from './vf-test-locks.js';
@@ -156,11 +160,45 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
     return { input: { requestId, kind: 'apply', verdictRevision: baseRevision, decisionSetDigest }, decisions, decisionSetDigest };
   }
 
-  async function claim(id: string, attemptNo = 1) {
-    const response = await post('/vf-followups/claim', {});
+  async function claim(id: string, attemptNo = 1, capabilities: object = {}) {
+    const response = await post('/vf-followups/claim', capabilities);
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json()).toMatchObject({ request: { id }, attemptNo });
     return response.json<{ request: Record<string, unknown>; attemptNo: number; leaseExpiresAt: string }>();
+  }
+
+  const legacyReason = ' Leading space';
+  async function legacyApply() {
+    const target = await fixture();
+    const { requestId } = target;
+    const decision = { itemId: item.itemId, decisionId: randomUUID(), decisionVersion: 1, decisionDigest: digest };
+    const recordedAt = new Date();
+    const decisionSetDigest = vfDecisionSetDigest([decision]);
+    const creationInput = { requestId, kind: 'apply', verdictRevision: baseRevision, decisionSetDigest } as const;
+    const row = await migrate.db.transaction(async tx => {
+      await insertVfDecision(tx, {
+        ...binding, ...decision, workspaceId, requestId, choice: 'confirm', reason: legacyReason, actorId: adminId,
+        previousDecisionId: null, recordedAt, receipt: { ...decision, requestId, verdictRevision: baseRevision, recordedAt: recordedAt.toISOString() },
+      });
+      return insertVfFollowup(tx, {
+        ...creationInput, workspaceId, creationCommandId: randomUUID(), creationInput,
+        requestedByActorId: adminId, frozenDecisions: [decision],
+      });
+    });
+    const followupId = defined(row).id;
+    followups.push(followupId);
+    return { ...target, followupId };
+  }
+
+  async function review({ requestId, roundId, attemptId }: Awaited<ReturnType<typeof fixture>>) {
+    const response = await app.inject({
+      method: 'POST', url: '/api/v1/menu-query', headers: adminHeaders,
+      payload: {
+        endpoint: 'logLifecycle.vfReviewItems', context: {}, params: { roundId, requestId, attemptId, itemId: item.itemId },
+      },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json<{ outcome: string; data: { decisionSetDigest: string } }>().data;
   }
 
   async function testActor(suffix: string, actorType: 'internal_member' | 'system') {
@@ -384,6 +422,66 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
     expect(await state(locked)).toMatchObject({ state: 'queued', attempt_no: 0 });
   });
 
+  it('retires the legacy apply at the head and hands out the next apply', async () => {
+    const legacy = await legacyApply();
+    const normal = await prepareApply((await fixture()).requestId);
+    const { followupId } = await human('vfFollowupCreate', normal.input);
+    followups.push(followupId);
+
+    await claim(followupId);
+    expect(await state(legacy.followupId)).toMatchObject({
+      state: 'cancelled', attempt_no: 0, lease_expires_at: null, result_response: null,
+    });
+    expect(await review(legacy)).toMatchObject({
+      selected: { reason: legacyReason, reasonReentryRequired: true, decisionVersion: 1 },
+      apply: { included: [], excluded: [{ itemId: item.itemId, reason: 'reason_reentry_required' }] },
+      followups: { open: null, history: [{ followupId: legacy.followupId, state: 'reason_reentry_required' }] },
+    });
+  });
+
+  it('records the legacy transition only once across repeated empty polls', async () => {
+    const { followupId } = await legacyApply();
+    for (const credential of [worker, other, worker]) {
+      const response = await post('/vf-followups/claim', {}, credential);
+      expect(response.statusCode, response.body).toBe(204);
+    }
+    expect(await audit(followupId)).toMatchObject([{
+      actor_id: worker.actorId, event_type: 'lifecycle.vf_followup.reason_reentry_required',
+      detail: { attemptNo: 0 },
+    }]);
+  });
+
+  it('delivers a newly requested apply after re-deciding with a valid reason', async () => {
+    const legacy = await legacyApply();
+    expect((await post('/vf-followups/claim', {})).statusCode).toBe(204);
+    const blocked = await app.inject({
+      method: 'POST', url: '/api/v1/menu-action', headers: adminHeaders,
+      payload: humanBody('vfFollowupCreate', {
+        requestId: legacy.requestId, kind: 'apply', verdictRevision: baseRevision, decisionSetDigest: vfDecisionSetDigest([]),
+      }),
+    });
+    expect(blocked.statusCode, blocked.body).toBe(200);
+    expect(blocked.json()).toMatchObject({
+      outcome: 'invalid', fieldErrors: [{ path: ['decisionSetDigest'], code: 'no_applicable_decisions' }],
+    });
+    const reason = 'Corrected reason';
+    const decision = await human('itemDecide', {
+      ...binding, requestId: legacy.requestId, itemId: item.itemId, expectedVersion: 1, choice: 'confirm', reason,
+    });
+    expect(decision.decisionVersion).toBe(2);
+    const current = await review(legacy);
+    expect(current).toMatchObject({
+      selected: { reasonReentryRequired: false, decisions: [{ reason }, { reason: legacyReason }] },
+      apply: { included: [{ itemId: item.itemId, decision: { version: 2 } }], excluded: [] },
+    });
+    const { followupId } = await human('vfFollowupCreate', {
+      requestId: legacy.requestId, kind: 'apply', verdictRevision: baseRevision, decisionSetDigest: current.decisionSetDigest,
+    });
+    followups.push(followupId);
+    const delivery = await claim(followupId);
+    expect(delivery.request).toMatchObject({ decisions: [{ reason, decisionVersion: 2 }] });
+  });
+
   it('skips a closed Round and returns 204 when there are no open deliveries', async () => {
     const target = await fixture();
     const id = await remerge(target.requestId);
@@ -470,6 +568,113 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
     expect(await state(followupId)).toMatchObject({ state: 'succeeded', result_response: success.json() });
     const stored = await sql('select export_digest, report_ref from log_lifecycle.vf_followup_request where id = $1', [followupId]);
     expect(stored.rows).toEqual([{ export_digest: digest, report_ref: artifactRef }]);
+  });
+
+  it('round-trips optional metadata and carries the original apply decision through a changed remerge', async () => {
+    const target = await fixture();
+    const { input, decisions, decisionSetDigest } = await prepareApply(target.requestId);
+    const original = await human('vfFollowupCreate', input);
+    followups.push(original.followupId);
+    const first = await claim(original.followupId);
+    const completed = await post(resultPath(original.followupId), {
+      attemptNo: 1, outcome: 'succeeded', decisionSetDigest, exportDigest: digest, reportRef: artifactRef,
+    });
+    expect(completed.statusCode, completed.body).toBe(200);
+
+    const stored = () => sql(`select row_to_json(d)::text as decision, f.frozen_decisions::text as frozen
+      from log_lifecycle.vf_item_decision d cross join log_lifecycle.vf_followup_request f
+      where d.decision_id = $1 and f.id = $2`, [defined(decisions[0]).decisionId, original.followupId]).then(({ rows }) => defined(rows[0]));
+    const before = await stored();
+    const remergeId = await remerge(target.requestId);
+    await claim(remergeId);
+    const body = remergeSnapshot(remergeId);
+    const recommendation = { recommendedClass: 'practice', rationale: 'Normal operation',
+      checks: [{ checkId: 'R1', expected: 'Normal', observed: 'Normal' }] };
+    const stableKey = { checkId: 'R1', target: 'Synthetic module' };
+    const logRefs = [{ fileRef: 'synthetic.log', lineRange: { start: 1, end: 1 }, role: 'related' }];
+    const similar = { kind: 'vf_item', requestId: target.requestId, itemId: item.itemId };
+    const changed = { ...item, itemId: 'item-2', stableKey, logRefs, recommendation: {
+      ...recommendation, similarCases: [similar, { kind: 'knowledge_item', itemId: randomUUID() }],
+    } };
+    const path = snapshotPath(target.requestId);
+    const outOfSample = await post(path, { ...body, items: [item, {
+      ...changed, logRefs: [{ ...defined(logRefs[0]), fileRef: 'other.log' }],
+    }] });
+    expect(outOfSample.statusCode, outOfSample.body).toBe(422);
+    expect(outOfSample.json()).toMatchObject({ detail: { fields: [{ path: ['items', 1, 'logRefs', 0, 'fileRef'], code: 'not_in_sample' }] } });
+    const newDigest = 'b'.repeat(64);
+    const published = await post(path, { ...body, snapshotDigest: newDigest, items: [item, changed] });
+    expect(published.statusCode, published.body).toBe(200);
+
+    const queryReview = async (itemId: string) => {
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/menu-query', headers: adminHeaders,
+        payload: { endpoint: 'logLifecycle.vfReviewItems', context: {}, params: {
+          roundId: target.roundId, requestId: target.requestId, attemptId: target.attemptId, itemId,
+        } },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().data;
+    };
+    expect(await queryReview(item.itemId)).toMatchObject({
+      selected: { stableKey: null, recommendation: null, logRefs: [], applyState: 'applied' },
+      decisionSetDigest,
+      apply: { included: [{ itemId: item.itemId, decision: { decisionId: defined(decisions[0]).decisionId } }] },
+      followups: { updateNeeded: false },
+    });
+    expect(await queryReview(changed.itemId)).toMatchObject({
+      selected: { stableKey: 'R1|Synthetic module', recommendation: { ...recommendation, similarCases: [similar] },
+        logRefs, reviewKind: 'review_candidate' },
+    });
+
+    const carried = await human('vfFollowupCreate', { ...input, verdictRevision: body.verdictRevision });
+    followups.push(carried.followupId);
+    expect((await post('/vf-followups/claim', { carriedDecisions: 'true' })).statusCode).toBe(204);
+    expect(await state(carried.followupId)).toMatchObject({ state: 'queued', attempt_no: 0 });
+    expect(await queryReview(item.itemId)).toMatchObject({
+      followups: { open: { followupId: carried.followupId, waitingReason: 'worker_capability' } },
+    });
+    const next = await fixture();
+    const eligible = await prepareApply(next.requestId);
+    const eligibleApply = await human('vfFollowupCreate', eligible.input);
+    followups.push(eligibleApply.followupId);
+    expect((await claim(eligibleApply.followupId)).request.decisions).toMatchObject([{
+      decision_id: defined(eligible.decisions[0]).decisionId, verdict_revision: baseRevision,
+    }]);
+    expect(await state(carried.followupId)).toMatchObject({ state: 'queued', attempt_no: 0 });
+    const optedIn = await claimMockVfFollowup({ carriedDecisions: true, send: async (method, url, payload) => {
+      const response = await app.inject({ method, url, payload: JSON.stringify(payload), headers: {
+        authorization: `Bearer ${worker.token}`, 'content-type': 'application/json',
+      } });
+      return { status: response.statusCode, body: response.body ? response.json() : null };
+    } });
+    expect(optedIn).toMatchObject({ status: 200, body: { request: { id: carried.followupId }, attemptNo: 1 } });
+    expect(JSON.stringify(optedIn.body.request.decisions)).toBe(JSON.stringify(first.request.decisions));
+    expect(await stored()).toEqual(before);
+
+    const practice = await human('itemDecide', {
+      ...binding, verdictRevision: body.verdictRevision, snapshotDigest: newDigest, requestId: target.requestId,
+      itemId: changed.itemId, expectedVersion: 0, classification: 'practice',
+    });
+    expect(await queryReview(changed.itemId)).toMatchObject({ selected: {
+      confirmedDefect: false, currentDecision: { decisionId: practice.decisionId, classification: 'practice', choice: 'reject' }, reason: '추천과 같음',
+    } });
+
+    const applied = await post(resultPath(carried.followupId), {
+      attemptNo: 1, outcome: 'succeeded', decisionSetDigest, exportDigest: digest, reportRef: artifactRef,
+    });
+    expect(applied.statusCode, applied.body).toBe(200);
+    const nextRemerge = await human('vfFollowupCreate', { requestId: target.requestId, kind: 'remerge', verdictRevision: body.verdictRevision });
+    followups.push(nextRemerge.followupId);
+    await claim(nextRemerge.followupId);
+    const evidenceOnly = await post(path, {
+      ...remergeSnapshot(nextRemerge.followupId, body.verdictRevision), verdictRevision: 'rev-3', snapshotDigest: newDigest,
+      items: [item, { ...changed, evidenceDigest: newDigest, logRefs: [{ ...defined(logRefs[0]), lineRange: { start: 2, end: 2 } }] }],
+    });
+    expect(evidenceOnly.statusCode, evidenceOnly.body).toBe(200);
+    expect(await queryReview(changed.itemId)).toMatchObject({ selected: {
+      stale: true, currentDecision: null, previousDecision: { decisionId: practice.decisionId },
+    }, apply: { excluded: [{ itemId: changed.itemId, reason: 'stale' }] } });
   });
 
   it('delivers the full pinned ReviewDecision after a newer decision supersedes it', async () => {
@@ -1034,5 +1239,94 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
       expect(response.json()).toMatchObject({ code: 'queue.lease_lost' });
       expect(await persisted(id, target.requestId)).toEqual(before);
     });
+  });
+  it('judges a stale binding before asking a classification submission for its reason (LLC-21)', async () => {
+    const { requestId } = await fixture();
+    const submit = async (fields: object) => {
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/menu-action', headers: adminHeaders,
+        payload: humanBody('itemDecide', { ...binding, requestId, itemId: item.itemId, expectedVersion: 0, classification: 'defect', ...fields }),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ outcome: string; fieldErrors: { path: string[]; code: string }[] }>();
+    };
+    expect((await submit({ evidenceDigest: 'b'.repeat(64) })).fieldErrors).toEqual([{ path: ['verdictRevision'], code: 'binding_stale' }]);
+    expect((await submit({ itemId: 'no-such-item' })).fieldErrors).toEqual([{ path: ['itemId'], code: 'item_not_decidable' }]);
+    expect((await submit({ expectedVersion: 7 })).fieldErrors).toEqual([{ path: ['expectedVersion'], code: 'supersedes_mismatch' }]);
+    expect((await submit({})).fieldErrors).toEqual([{ path: ['reason'], code: 'required' }]);
+  });
+  it('anchors a legacy confirm to the item kind of the revision it was made against, not the current kind (LLC-23)', async () => {
+    const target = await fixture();
+    const requestId = target.requestId;
+    const { decisions: [decision] } = await prepareApply(requestId);
+    const review = (id: string) => ({ ...item, itemId: id, reviewKind: 'review_candidate' as const });
+    const publishRemerge = async (baseRevision: string, verdictRevision: string, items: object[]) => {
+      const { followupId } = await human('vfFollowupCreate', { requestId, kind: 'remerge', verdictRevision: baseRevision });
+      followups.push(followupId);
+      await claim(followupId);
+      const published = await post(snapshotPath(requestId), { ...remergeSnapshot(followupId, baseRevision), verdictRevision, items });
+      expect(published.statusCode, published.body).toBe(200);
+    };
+    const read = async (endpoint: string, params: object) => {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: adminHeaders, payload: { endpoint: `logLifecycle.${endpoint}`, context: {}, params } });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().data;
+    };
+    const selected = async (itemId: string) =>
+      (await read('vfReviewItems', { roundId: target.roundId, requestId, attemptId: target.attemptId, itemId })).selected;
+    const inDefects = async (itemId: string) =>
+      (await read('vfDefects', { limit: 100 })).rows.some((row: { requestId: string; itemId: string }) => row.requestId === requestId && row.itemId === itemId);
+
+    // rev-2: item-1 gains a recommendation (it now derives review_candidate); item-2 is a review_candidate that gets a legacy confirm.
+    await publishRemerge(baseRevision, 'rev-2', [{ ...item, recommendation: { recommendedClass: 'practice' } }, review('item-2')]);
+    await human('itemDecide', { ...binding, verdictRevision: 'rev-2', requestId, itemId: 'item-2', expectedVersion: 0, choice: 'confirm', reason: 'Synthetic verification' });
+    // rev-3: item-2 becomes a defect_candidate with unchanged digests; the earlier decisions stay valid.
+    await publishRemerge('rev-2', 'rev-3', [{ ...item, recommendation: { recommendedClass: 'practice' } }, { ...review('item-2'), reviewKind: 'defect_candidate' }]);
+
+    expect(await selected(item.itemId)).toMatchObject({
+      reviewKind: 'review_candidate', confirmedDefect: true, stale: false,
+      currentDecision: { decisionId: defined(decision).decisionId, choice: 'confirm', classification: 'defect' },
+    });
+    expect(await inDefects(item.itemId)).toBe(true);
+    expect(await selected('item-2')).toMatchObject({ reviewKind: 'defect_candidate', confirmedDefect: false, stale: false });
+    expect(await inDefects('item-2')).toBe(false);
+  });
+
+  it('judges a stale binding before asking a classification submission for its reason (LLC-21)', async () => {
+    const { requestId } = await fixture();
+    const submit = async (fields: object) => {
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/menu-action', headers: adminHeaders,
+        payload: humanBody('itemDecide', { ...binding, requestId, itemId: item.itemId, expectedVersion: 0, classification: 'defect', ...fields }),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ outcome: string; fieldErrors: { path: string[]; code: string }[] }>();
+    };
+    expect((await submit({ evidenceDigest: 'b'.repeat(64) })).fieldErrors).toEqual([{ path: ['verdictRevision'], code: 'binding_stale' }]);
+    expect((await submit({ itemId: 'no-such-item' })).fieldErrors).toEqual([{ path: ['itemId'], code: 'item_not_decidable' }]);
+    expect((await submit({ expectedVersion: 7 })).fieldErrors).toEqual([{ path: ['expectedVersion'], code: 'supersedes_mismatch' }]);
+    expect((await submit({})).fieldErrors).toEqual([{ path: ['reason'], code: 'required' }]);
+  });
+  it('keeps a legacy confirm a defect in the queue, the defect set and the history after a remerge derives another review kind (LLC-23)', async () => {
+    const target = await fixture();
+    const { decisions: [decision] } = await prepareApply(target.requestId);
+    const followupId = await remerge(target.requestId);
+    await claim(followupId);
+    const published = await post(snapshotPath(target.requestId), {
+      ...remergeSnapshot(followupId), items: [{ ...item, recommendation: { recommendedClass: 'practice' } }],
+    });
+    expect(published.statusCode, published.body).toBe(200);
+    const read = async (endpoint: string, params: object) => {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: adminHeaders, payload: { endpoint: `logLifecycle.${endpoint}`, context: {}, params } });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().data;
+    };
+    const review = await read('vfReviewItems', { roundId: target.roundId, requestId: target.requestId, attemptId: target.attemptId, itemId: item.itemId });
+    expect(review.selected).toMatchObject({
+      reviewKind: 'review_candidate', confirmedDefect: true, stale: false,
+      currentDecision: { decisionId: defined(decision).decisionId, choice: 'confirm', classification: 'defect' },
+    });
+    const defects = await read('vfDefects', { limit: 100 });
+    expect(defects.rows).toEqual(expect.arrayContaining([expect.objectContaining({ requestId: target.requestId, itemId: item.itemId, reviewKind: 'review_candidate' })]));
   });
 });

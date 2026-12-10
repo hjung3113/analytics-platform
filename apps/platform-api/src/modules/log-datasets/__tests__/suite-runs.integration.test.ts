@@ -306,6 +306,33 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
   }, 60_000);
 
   // ============================================================================================================
+  it('reports a waiting suite profile only to the actor who registered the run (#3524)', async () => {
+    const { ds } = await approvedDataset(undefined, { shareScope: 'private' });
+    const profile = `${TAG} private regression`;
+    const suite = await makeSuite([{ datasetId: ds.id }], { engineProfileRef: profile }, privOwner);
+    const result = await run(suite.id, privOwner);
+    expect(result.outcome).toBe('ok');
+    const { suiteRunId } = result.data;
+    await sql(`update log_lifecycle.execution_request set updated_at = now() - interval '11 minutes', row_version = row_version + 1
+      where workspace_id = $1 and suite_run_id = $2`, [WORKSPACE_ID, suiteRunId]);
+    const configured = await actOn(withPort, 'queueSettingsUpdate', {
+      runWindow: { timezone: 'UTC', weekday: { fromHour: 0, toHour: 24 }, weekendAllDay: true },
+    }, admin, undefined, 'logLifecycle');
+    expect(configured.outcome).toBe('ok');
+    async function status(who: Person) {
+      const res = await withPort.inject({
+        method: 'POST',
+        url: '/api/v1/menu-query',
+        headers: { 'content-type': 'application/json', ...cookieHeader(who.cookie) },
+        payload: { endpoint: 'logLifecycle.queueStatus', context: {}, params: {} },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<Answer>().data.unclaimedProfiles;
+    }
+    expect(await status(privOwner)).toEqual([profile]);
+    expect(await status(admin)).toEqual([]);
+  });
+
   describe('suiteCreate / suiteUpdate', () => {
     it('needs dataset.manage; a User and a Developer without the grant are refused; Admin and a grantee may write', async () => {
       const a = await approvedDataset();

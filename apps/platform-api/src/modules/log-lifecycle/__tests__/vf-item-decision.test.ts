@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import {
-  judgeVfDecision, parseVfDecisionInput, vfDecisionDigest, type VfDecisionInput,
+  isVfDefectDecision, judgeVfDecision, parseVfDecisionInput, vfDecisionDigest, vfDecisionReasonFor, readVfDecisionClass, type VfDecisionInput,
 } from '../domain/vf-item-decision.js';
 
 // VF examples/synthetic-review/review-decision.json and review-receipt-recorded.json.
@@ -98,5 +98,52 @@ describe('VF decision precedence after ID admission', () => {
   it('judges the pointer version after accepting the binding', () => {
     expect(judgeVfDecision(input, item, 1)).toEqual({ path: ['expectedVersion'], code: 'supersedes_mismatch' });
     expect(judgeVfDecision(input, item, 0)).toBeNull();
+  });
+});
+
+
+describe('VF decision classes (#3933)', () => {
+  const { choice: _choice, ...base } = input;
+
+  it.each([
+    ['defect', 'confirm'], ['practice', 'reject'], ['false_positive', 'reject'], ['close_unverified', 'close_unverified'],
+  ] as const)('maps %s to VF %s before hashing', (classification, choice) => {
+    const result = parseVfDecisionInput({ ...base, classification });
+    expect(result).toMatchObject({ success: true, data: { choice, classification } });
+    if (!result.success) return;
+    const identity = { decisionId: 'synthetic-decision-001', actorId: 'synthetic-reviewer', previousDecisionId: null };
+    expect(vfDecisionDigest({ ...result.data, reason: base.reason }, identity))
+      .toBe(vfDecisionDigest({ ...base, choice }, identity));
+  });
+
+  it.each([
+    ['practice', 'practice', false, '추천과 같음'],
+    ['false_positive', 'practice', false, null],
+    ['practice', undefined, false, null],
+    ['close_unverified', 'practice', false, null],
+    ['practice', 'practice', true, null],
+  ] as const)('resolves omitted reason for %s with recommendation %s and vendor closure %s',
+    (classification, recommendation, closesVendorCheck, expected) => {
+      const result = parseVfDecisionInput({ ...base, classification, reason: undefined });
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(vfDecisionReasonFor(result.data, recommendation, { closesVendorCheck })).toBe(expected);
+      expect(vfDecisionReasonFor({ ...result.data, reason: base.reason }, recommendation, { closesVendorCheck })).toBe(base.reason);
+    },
+  );
+
+  it.each([
+    ['confirm', null, 'defect_candidate', true], ['confirm', null, 'review_candidate', false], ['confirm', null, null, false],
+    ['confirm', 'defect', 'review_candidate', true], ['reject', null, 'defect_candidate', false], ['reject', 'practice', 'defect_candidate', false],
+    ['reject', 'false_positive', 'defect_candidate', false], ['close_unverified', null, 'defect_candidate', false],
+    ['close_unverified', 'close_unverified', 'defect_candidate', false],
+  ] as const)('isVfDefectDecision(%s, class %s, item kind at its revision %s) is %s', (choice, classification, kindAtDecision, expected) => {
+    expect(isVfDefectDecision({ choice, classification }, kindAtDecision)).toBe(expected);
+  });
+
+  it('distinguishes a legacy reject from both explicit non-defect classes', () => {
+    expect(readVfDecisionClass({ choice: 'reject', classification: null })).toBe('legacy_reject');
+    expect(readVfDecisionClass({ choice: 'reject', classification: 'practice' })).toBe('practice');
+    expect(readVfDecisionClass({ choice: 'reject', classification: 'false_positive' })).toBe('false_positive');
   });
 });

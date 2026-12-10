@@ -1,5 +1,10 @@
 import { countedNoun, type HostText } from '../../lib/host/host-text';
 
+export const unclaimedProfileText: HostText = {
+  ko: '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.',
+  en: 'No worker has recently picked up a request for this profile. Check the profile name and worker deployment.',
+};
+
 export const sharedText = {
   evidenceCopied: { ko: '복사했습니다.', en: 'Copied.' },
   evidenceCopyFailed: { ko: '복사하지 못했습니다.', en: 'Could not copy.' },

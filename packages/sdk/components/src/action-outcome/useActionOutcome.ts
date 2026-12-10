@@ -16,8 +16,8 @@ export type ActionOutcomeError = Extract<Result<unknown>, { ok: false }>;
 export interface ActionOutcomeUndo {
   /** Defaults to «되돌리기»; blank falls back to it too. */
   label?: string;
-  /** Success text for the Undo toast. Blank uses the localized default. */
-  done?: string;
+  /** Success text for the Undo toast, read after a confirmed success. Blank uses the localized default. */
+  done?: string | (() => string);
   /**
    * Outlives its screen: the Kernel keeps the toast after the menu that raised it is gone, so the callback must not depend on the
    * screen still being mounted (no state of a departed screen, no port that dies with it). It stops with the session generation
@@ -81,7 +81,16 @@ export function useActionOutcome(): ActionOutcome {
             const unconfirmed = () => toast(m('actionOutcomeUndoUnknown'), { tone: 'danger', durationMs: ACTION_OUTCOME_DURATION_MS });
             // The async wrapper turns a synchronous throw into a rejection, so every way `run` can end meets in one place.
             (async () => undo.run())().then(
-              outcome => { if (isCurrentGeneration()) { if (outcome.ok) toast(undo.done?.trim() ? undo.done : m('actionOutcomeUndone'), { durationMs: ACTION_OUTCOME_DURATION_MS }); else failed(outcome.detail ?? m('actionOutcomeUndoRefused')); } },
+              outcome => {
+                if (!isCurrentGeneration()) return;
+                if (!outcome.ok) {
+                  failed(outcome.detail ?? m('actionOutcomeUndoRefused'));
+                  return;
+                }
+                const { done } = undo;
+                const text = typeof done === 'function' ? done() : done;
+                toast(text?.trim() ? text : m('actionOutcomeUndone'), { durationMs: ACTION_OUTCOME_DURATION_MS });
+              },
               // Not a confirmed refusal: the write may or may not have been reversed, so the copy leaves its status open.
               () => { if (isCurrentGeneration()) unconfirmed(); },
             );

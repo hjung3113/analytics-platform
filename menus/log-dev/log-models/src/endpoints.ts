@@ -79,7 +79,7 @@ actions.validationIssueChangeState = defineAction<Params, Record<string, unknown
 });
 export const VF_BINDING_KEYS = ['verdictRevision', 'snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const;
 const vfInputs = {
-  itemDecide: ['requestId', 'itemId', ...VF_BINDING_KEYS, 'expectedVersion', 'choice', 'reason'],
+  itemDecide: ['requestId', 'itemId', ...VF_BINDING_KEYS, 'expectedVersion', 'choice', 'classification', 'reason'],
   vfFollowupCreate: ['requestId', 'verdictRevision', 'kind', 'decisionSetDigest'],
   vfFollowupCancel: ['followupId', 'reason'],
 };
@@ -106,7 +106,8 @@ export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPrevie
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
 export {
-  VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfException,
+  VF_CHOICE_BY_CLASS, VF_CHOICES, VF_DECISION_CLASSES, VF_EXCEPTIONS, VF_LEGACY_CLASS_BY_CHOICE,
+  VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionClass, type VfBinding, type VfChoice, type VfDecision, type VfException,
   type VfFollowup, type VfFrozenDecision,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { VfDetail as ScreenVfDetail, VfReview as ScreenVfReview, VfRow as ScreenVfRow } from '@ap/feature-screens/operator-screens/log-lifecycle';

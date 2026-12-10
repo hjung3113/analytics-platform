@@ -1,6 +1,7 @@
 import type { Editor, JSONContent } from '@tiptap/core';
 import * as React from 'react';
 import { cn } from '../utils/cn';
+import { rendersStructuralBlocks } from './allowlist-local';
 
 // Keep these command augmentations available to custom toolbars in the emitted declarations.
 // Type-only re-exports preserve lazy loading of the editing extensions.
@@ -92,7 +93,7 @@ export interface RichEditorProps {
 // The root entry stays cheap; Tiptap editing plugins load only when an editor mounts.
 const LazyEditor = React.lazy(() => import('./RichEditorImpl'));
 export function RichEditor(props: RichEditorProps) {
-  return <div className={cn('rich-editor relative border border-border-control rounded-md bg-surface-canvas', props.className)} data-surface={props.surface}>
+  return <div className={cn('rich-editor relative border border-border-control rounded-md bg-surface-canvas', props.className)} data-surface={props.surface} data-rich-extended={rendersStructuralBlocks(props.surface) || undefined}>
     <React.Suspense fallback={<div role="status" className="px-3 py-2 text-sm text-text-muted">{props.placeholder ?? '내용 준비 중'}</div>}>
       <LazyEditor {...props} />
     </React.Suspense>
