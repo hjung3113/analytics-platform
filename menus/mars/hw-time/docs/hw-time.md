@@ -154,7 +154,8 @@
 - **P18** 막대 옵션(정렬·묶음·최소·최대·시작 맞춤)은 작업 영역 동작 줄에서 «패널 추가» 앞에 접힌 «보기»(`PanelOptions`)로 둔다. 묶음은 2·3단계에서 제공한다.
   - 이유: 현재 막대와 앞 단계 막대가 같은 옵션을 읽는다.
   - 상태: 기존 숨김 page 키(`barsSort`, `barsGroup`, `barsMinMax`, `align`)와 저장 뷰 계약 유지.
-  - 결정: #3999 소유자 결정 2A. 기존 패널 머리 배치 결정은 #2391 및 [ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md) 참조.
+  - 이전: 패널 머리 배치 결정은 #2391 및 [ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md) 참조.
+  - 소유자: «접힘은 a / 추천대로» (2026-12-10, #3999 시안 2A)
 - **P19** 행을 읽기 위한 그룹 라벨(`rowGroups`)을 SDK 차트에 둔다. 계층·접기·그룹 값은 두지 않는다.
   - 이유: HW Time 요구는 다단 범주축처럼 읽는 보조 표시다.
   - 소유자: [ADR-0063 개정](../../../../docs/adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md) (2026-11-16, #2326)
