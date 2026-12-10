@@ -100,4 +100,4 @@
 
 ## 개정 6 (2026-12-10, [#3572](https://github.com/hjung3113/analytics-platform/issues/3572))
 
-VF 후속 처리 claim에도 개정 3의 실행 프로파일 조건을 적용한다. 개정 3 결정 5를 대체한다. 다른 엔진의 작업자가 VF 후속을 가져가 시도의 소유자가 되는 일을 막기 위해, 원 검증 실행 요청의 `engine_profile_ref`로 새 시도를 배정한다. 선언이 없으면 프로파일 없는 요청의 후속만 받는다. 만료 복귀와 같은 시도의 소유자 판정은 기존 규칙을 따른다. 입력과 배정의 상세 규칙은 [VF worker REST](../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)가 소유한다.
+VF 후속 처리 claim에도 개정 3의 실행 프로파일 조건을 적용한다. 개정 3 결정 5를 대체한다. 다른 엔진의 작업자가 VF 후속을 가져가 시도의 소유자가 되는 일을 막기 위해, 원 검증 실행 요청의 `engine_profile_ref`로 새 시도를 배정한다. 선언이 없으면 프로파일 없는 요청의 후속만 받는다. 호환성: 현재 VF 작업자는 후속 claim에 `{}`만 보내고 VF가 처리하는 요청은 모두 프로파일이 있으므로, 이 개정만 배포되면 VF의 apply·remerge 후속은 배정되지 않고 `queued`로 남는다. VF가 붙는 환경에는 VF 작업자가 후속 claim에 `engineProfiles`를 보내는 변경(VF-f)을 먼저 배포한다. 만료 복귀와 같은 시도의 소유자 판정은 기존 규칙을 따른다. 입력과 배정의 상세 규칙은 [VF worker REST](../architecture/platform-api/api/log-lifecycle.md#worker-rest-for-vf-review)가 소유한다.
