@@ -3,6 +3,8 @@
  * `tsc -p tsconfig.json` compiles every file under `src`. A file that imports one of those packages breaks the image
  * with TS2307, and the image builds only on main push and manual runs, never on a PR (#3007, #3014). Such a file must be
  * in `tsconfig.json` `exclude` and in `tsconfig.platform-tests.json` `include`, so `typecheck` still covers it (#3015).
+ * The same holds for a relative import that leaves the app for a repository path the image does not copy (a test importing
+ * `tooling/scripts/validation-worker-mock.mjs` and its `.d.mts` broke the image on main with TS2307 and TS7006).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -78,12 +80,21 @@ function moduleSpecifiers(file: string, text: string): string[] {
   return found;
 }
 
-/** Every file the image build compiles that imports a manifest-only package, naming both tsconfig lists and the missing ones. */
-function imageBuildLeaks(input: Sources, packages: readonly string[]): string[] {
+/** Repository paths a file imports relatively that the image build context does not copy (outside the app and outside every `COPY` source). */
+function contextEscapes(file: string, text: string, copied: readonly string[]): string[] {
+  return moduleSpecifiers(file, text).filter(specifier => specifier.startsWith('.')).flatMap(specifier => {
+    const target = path.relative(REPO_ROOT, path.resolve(APP, path.dirname(file), specifier)).split(path.sep).join('/');
+    if (target.startsWith('apps/platform-api/')) return [];
+    return copied.some(source => target === source || target.startsWith(`${source}/`)) ? [] : [target];
+  });
+}
+
+/** Every file the image build compiles that imports a manifest-only package or a repository path outside its context, naming both tsconfig lists and the missing ones. */
+function imageBuildLeaks(input: Sources, packages: readonly string[], copied: readonly string[]): string[] {
   const reads = (specifier: string) => packages.some(name => specifier === name || specifier.startsWith(`${name}/`));
   const problems: string[] = [];
   for (const [file, text] of input.files) {
-    const used = [...new Set(moduleSpecifiers(file, text).filter(reads))];
+    const used = [...new Set([...moduleSpecifiers(file, text).filter(reads), ...contextEscapes(file, text, copied)])];
     if (used.length === 0) continue;
     const missing = [...(input.buildExclude.includes(file) ? [] : [BUILD]), ...(input.testsInclude.includes(file) ? [] : [TESTS])];
     if (missing.length > 0) problems.push(`${file} imports ${used.join(', ')}: list it in ${BUILD} and ${TESTS} (missing: ${missing.join('; ')})`);
@@ -117,6 +128,7 @@ describe('image build tsconfig (#3015)', () => {
   const dockerfile = fs.readFileSync(path.join(APP, 'Dockerfile'), 'utf8');
   const dependencies = workspaceDependencies();
   const packages = manifestOnlyPackages(dockerfile, dependencies);
+  const copied = copySources(dockerfile);
 
   it('reads the manifest-only packages from the Dockerfile', () => {
     expect(packages).toContain('@ap/contracts');
@@ -158,13 +170,30 @@ describe('image build tsconfig (#3015)', () => {
   });
 
   it('keeps every file importing a manifest-only package out of the image build and in the platform-tests typecheck', () => {
-    expect(imageBuildLeaks(sources, packages)).toEqual([]);
+    expect(imageBuildLeaks(sources, packages, copied)).toEqual([]);
   }, WHOLE_SOURCE_SCAN_MS);
 
   it('names the file and both tsconfig lists when a test leaves one of them', () => {
     const file = 'src/modules/platform-saved-views/__tests__/panels.test.ts';
     expect(sources.files.has(file)).toBe(true);
-    const leaks = imageBuildLeaks({ ...sources, buildExclude: sources.buildExclude.filter(entry => entry !== file) }, packages);
+    const leaks = imageBuildLeaks({ ...sources, buildExclude: sources.buildExclude.filter(entry => entry !== file) }, packages, copied);
     expect(leaks).toEqual([`${file} imports @ap/contracts/testing/saved-view-panels: list it in ${BUILD} and ${TESTS} (missing: ${BUILD})`]);
   }, WHOLE_SOURCE_SCAN_MS);
+
+  it('keeps every file importing a repository path the image does not copy out of the image build', () => {
+    expect(copied).not.toContain('tooling/scripts');
+    const file = 'src/modules/log-lifecycle/__tests__/vf-followup-worker.integration.test.ts';
+    expect(contextEscapes(file, sources.files.get(file) ?? '', copied)).toEqual(['tooling/scripts/validation-worker-mock.mjs']);
+    const leaks = imageBuildLeaks({ ...sources, buildExclude: sources.buildExclude.filter(entry => entry !== file) }, packages, copied);
+    expect(leaks).toEqual([`${file} imports tooling/scripts/validation-worker-mock.mjs: list it in ${BUILD} and ${TESTS} (missing: ${BUILD})`]);
+  }, WHOLE_SOURCE_SCAN_MS);
+
+  it('lets a relative import stay inside the app or inside a copied source', () => {
+    // Built from parts: the turbo-inputs guard reads path-looking literals in test files as real out-of-package reads.
+    const up = (levels: number, ...rest: string[]) => [...Array<string>(levels).fill('..'), ...rest].join('/');
+    const file = 'src/a/b.ts';
+    const inside = `import '../c.js'; import '${up(4, 'packages', 'sdk', 'contract-schemas', 'src', 'x.js')}';`;
+    expect(contextEscapes(file, inside, ['packages/sdk/contract-schemas'])).toEqual([]);
+    expect(contextEscapes(file, `import '${up(4, 'tooling', 'scripts', 'm.mjs')}';`, ['packages/sdk/contract-schemas'])).toEqual(['tooling/scripts/m.mjs']);
+  });
 });

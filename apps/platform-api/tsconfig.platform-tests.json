@@ -33,6 +33,7 @@
     "src/modules/log-lifecycle/__tests__/validation-issue-file-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/request-queue.integration.test.ts",
     "src/modules/log-lifecycle/__tests__/contract-chain.integration.test.ts",
+    "src/modules/log-lifecycle/__tests__/vf-followup-worker.integration.test.ts",
     "src/test-support/__tests__/synthetic-datasets-pg.test.ts",
     "src/__tests__/synthetic-datasets.pg.test.ts"
   ],
