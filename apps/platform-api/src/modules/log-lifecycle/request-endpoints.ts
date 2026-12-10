@@ -77,7 +77,7 @@ export function requestEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclaratio
       const settings = await getQueueSettings(deps.db, actor.workspace_id);
       const now = await deps.db.execute(sql`select now() as at`);
       const at = new Date(String(now.rows[0]?.at));
-      return { outcome: 'ok', data: { runWindow: settings.runWindow, immediateLimit: settings.immediateLimit, serverAt: at.toISOString(), withinWindow: isWithinRunWindow(settings.runWindow, at) } };
+      return { outcome: 'ok', data: { runWindow: settings.runWindow, immediateLimit: settings.immediateLimit, engineProfiles: settings.engineProfiles, defaultEngineProfile: settings.defaultEngineProfile, serverAt: at.toISOString(), withinWindow: isWithinRunWindow(settings.runWindow, at) } };
     }),
     declare(deps, 'requests', REQUEST_PARAM_KEYS, parseRequestListParams, async (actor, query) => ({
       outcome: 'ok',

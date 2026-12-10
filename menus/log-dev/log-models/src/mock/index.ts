@@ -17,6 +17,8 @@ function page<T>(rows: T[], params: Params) { const start = Number(params.page ?
 const findProject = (id: unknown) => projects.find(p => p.id === id);
 const roundOf = (id: unknown) => rounds.find(r => r.id === id);
 const requestOf = (id: unknown) => requests.find(r => r.id === id);
+const engineProfiles = ['VF (synthetic)', 'Validator (synthetic)'];
+const defaultEngineProfile = 'VF (synthetic)';
 function refreshProject(p: Project, actor = 'synthetic') {
   p.version = String(Number(p.version) + 1);
   p.nextStages = p.stage === 'registered' ? ['kickoff', 'cancelled'] : p.stage === 'kickoff' ? ['alpha', 'cancelled'] : p.stage === 'alpha' ? ['beta', 'cancelled'] : p.stage === 'beta' ? ['cancelled'] : [];
@@ -62,7 +64,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
   if (name === 'vfReviewItems') return readVfReview(p, actor);
   if (name === 'hierarchy') return readHierarchy(p, actor);
   if (ISSUE_READS.has(name)) return readIssues(name, p, actor, rounds);
-  if (name === 'queueStatus') return { runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 22, toHour: 6 }, weekendAllDay: true }, immediateLimit: 5, serverAt: '2026-11-07T00:30:00Z', withinWindow: true };
+  if (name === 'queueStatus') return { engineProfiles, defaultEngineProfile, runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 22, toHour: 6 }, weekendAllDay: true }, immediateLimit: 5, serverAt: '2026-11-07T00:30:00Z', withinWindow: true };
   if (name === 'models') {
     let rows = models.map(m => p.includeClosedProjects || !m.project || !['completed','cancelled'].includes(m.project.stage) ? m : { ...m, project: null }).filter(m => !p.q || `${m.code} ${m.name}`.toLowerCase().includes(String(p.q).toLowerCase()));
     for (const f of (p.filters ?? []) as ColumnFilter[]) {
@@ -200,7 +202,11 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     }
     if (name === 'requestCreate') {
       const r = roundOf(input.roundId), p = findProject(r?.projectId); if (!r || !p || r.status !== 'open') throw new MockActionInvalid([field('roundId', 'round_closed')]);
-      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: new Date().toISOString(), endedAt: null };
+      const engineProfileRef = input.engineProfileRef === undefined ? defaultEngineProfile : input.engineProfileRef;
+      if (engineProfileRef !== null && (typeof engineProfileRef !== 'string' || !engineProfiles.includes(engineProfileRef))) {
+        throw new MockActionInvalid([field('engineProfileRef', 'unknown_engine_profile')]);
+      }
+      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), engineProfileRef, roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: new Date().toISOString(), endedAt: null };
       requests.unshift(q); const model = models.find(m => m.id === p.modelId); if (model) { model.pendingRequests++; model.validation = 'queued'; } return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
     if (name === 'requestCancel') {

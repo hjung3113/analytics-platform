@@ -52,6 +52,7 @@ export interface RequestRowOut {
   modelCode: string;
   softwareLabel: string | null;
   roundSeq: number;
+  engineProfileRef: string | null;
   priority: number;
   immediate: boolean;
   state: string;
@@ -114,6 +115,7 @@ export async function listRequests(
       projectId: r.projectId,
       modelId: r.modelId,
       modelCode: r.modelCode, softwareLabel: r.softwareLabel, roundSeq: r.roundSeq,
+      engineProfileRef: r.request.engineProfileRef,
       priority: r.request.priority,
       immediate: r.request.immediate,
       state: r.request.state,
@@ -155,7 +157,6 @@ export interface AttemptOut extends WorkerSummaryProjection {
 
 export interface RequestDetail extends RequestRowOut {
   requestDigest: string;
-  engineProfileRef: string | null;
   cancelReason: string | null;
   round: { id: string; seq: number; status: string; sampleManifestDigest: string; sourceOwner: string };
   attempts: AttemptOut[];
@@ -185,7 +186,6 @@ export async function getRequestDetail(tx: Tx, workspaceId: string, requestId: s
   return {
     ...list.row,
     requestDigest: list.request.requestDigest,
-    engineProfileRef: list.request.engineProfileRef,
     cancelReason: list.request.cancelReason,
     round: { id: roundRow.id, seq: roundRow.seq, status: roundRow.status, sampleManifestDigest: roundRow.sampleManifestDigest, sourceOwner },
     attempts: attempts.map((x) => {
@@ -232,6 +232,7 @@ async function listRequestsById(tx: Tx, workspaceId: string, requestId: string, 
     projectId: found.projectId,
     modelId: found.modelId,
     modelCode: found.modelCode, softwareLabel: found.softwareLabel, roundSeq: found.roundSeq,
+    engineProfileRef: r.engineProfileRef,
     priority: r.priority,
     immediate: r.immediate,
     state: r.state,
