@@ -112,3 +112,20 @@ test('repeated trailing slashes still give the <out-dir>-schemas sibling', (t) =
   assert.deepEqual(result.calls.find(([command]) => command === 'sdk:pack'), ['sdk:pack', '--version', version, '--out', out]);
   assert.deepEqual(result.calls.find(([command]) => command === 'sdk:schemas'), ['sdk:schemas', '--version', version, '--out', schemas]);
 });
+
+test('a path that starts with - stays a path', (t) => {
+  const { cwd, run } = setup(t);
+  const out = resolve(realpathSync(cwd), '-sdk');
+  const result = run('', '-sdk');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls.find(([command]) => command === 'sdk:pack'), ['sdk:pack', '--version', version, '--out', out]);
+});
+
+test('an occupied output whose name ends in a newline is refused before any pnpm call', (t) => {
+  const { cwd, run } = setup(t);
+  mkdirSync(join(cwd, 'sdk\n'));
+  writeFileSync(join(cwd, 'sdk\n', 'existing'), 'occupied');
+  const result = run('', 'sdk\n');
+  assert.equal(result.status, 2, result.stderr);
+  assert.deepEqual(result.calls, []);
+});

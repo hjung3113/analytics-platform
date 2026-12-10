@@ -77,7 +77,9 @@ case "$command" in
     [[ -n "$2" ]] || fail 'sdk-records needs a nonempty output path'
     # The SDK tools path.resolve() each --out, which folds `..` before links and drops trailing slashes;
     # check and pass exactly the two paths they will write.
-    out=$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]))' "$2")
+    # `--` keeps a path that starts with `-` an argument; the `/` marker keeps trailing newlines through $(...).
+    out=$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]) + "/")' -- "$2")
+    out=${out%/}
     schemas=$out-schemas
     shopt -s nullglob dotglob
     for directory in "$out" "$schemas"; do
