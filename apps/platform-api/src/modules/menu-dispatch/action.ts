@@ -28,6 +28,7 @@ import {
   type MenuActionDeclaration,
   MenuActionForbiddenError,
   MenuActionInvalidError,
+  MenuActionNotFoundError,
 } from './types.js';
 
 /**
@@ -287,6 +288,7 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
       // A permission lost while the write waited (the pre-commit judgment or the handler): the transaction rolled back.
       if (error instanceof MenuActionForbiddenError) return forbidden();
       // A DB-judged refusal thrown by the declaration: the transaction already rolled back.
+      if (error instanceof MenuActionNotFoundError) return answer(correlationId, 'not_found');
       if (error instanceof MenuActionInvalidError) {
         return answer(correlationId, 'invalid', { fieldErrors: error.fieldErrors });
       }

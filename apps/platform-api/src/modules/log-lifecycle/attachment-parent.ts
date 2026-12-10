@@ -1,4 +1,4 @@
-// The two non-VOC attachment parents of log-lifecycle, each judged by the right to read its parent and never by VOC
+// The attachment parents of log-lifecycle, each judged by the right to read its parent and never by VOC
 // rights. The workspace is also gated by the attachment's storage-key prefix before a reader runs.
 //
 // `validation_round` (#1451, design D6): read right = `platform:view` (every workspace user) and the round exists in the
@@ -18,6 +18,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { roundInWorkspace } from './repositories/lifecycle-read.js';
+import { projectVisible } from './repositories/access-visibility.js';
 import { issueVisibleSql } from './repositories/validation-issue-read.js';
 
 export function roundAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'checkService'>): AttachmentParentReader {
@@ -45,5 +46,19 @@ export function issueAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
     },
     // The Attachments module's one writer: ids, the way of reading and a preview's row window only, never the file name (ATT-04, ATT-12).
     recordRead: (input) => recordAttachmentRead(deps.db, 'validation_issue', input),
+  };
+}
+
+export function projectAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'checkService'>): AttachmentParentReader {
+  return {
+    kind: 'development_project',
+    async assertCanRead({ actor, row }) {
+      if (!row.parent_id
+        || !(await holdsPlatformPermission(deps.checkService, actor, 'platform:view'))
+        || !(await projectVisible(deps.db, viewerOf(actor), row.parent_id))) {
+        throw new HttpError('permission.denied', 'attachment not accessible to caller');
+      }
+    },
+    recordRead: (input) => recordAttachmentRead(deps.db, 'development_project', input),
   };
 }

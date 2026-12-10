@@ -237,6 +237,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.projectEvents': { projectId: NO_ROW, page: 0, pageSize: 25 },
   'logLifecycle.rounds': { projectId: NO_ROW },
   'logLifecycle.roundDetail': { roundId: NO_ROW },
+  'logLifecycle.projectMaterials': { projectId: NO_ROW },
   'logLifecycle.roundEvidence': { roundId: NO_ROW },
   'logLifecycle.requests': { page: 0, pageSize: 25 },
   'logLifecycle.requestDetail': { requestId: NO_ROW },

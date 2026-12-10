@@ -1,0 +1,96 @@
+import { PROJECT_MATERIALS_PER_ATTACH, projectMaterialDeleteReason } from '@ap/feature-shared';
+import { z } from 'zod';
+
+import { projectMaterialDeletions } from '../../db/schema/log-lifecycle.js';
+import type { Tx } from '../../db/tx.js';
+import { currentAuthContext } from '../../lib/auth-context.js';
+import { attachmentIdList } from '../../lib/input/attachment-ids.js';
+import { REQUIRED, uuid } from '../../lib/input/fields.js';
+import { deleteParentFile, LinkAttachmentsRejected, linkAttachments } from '../attachments/index.js';
+import { createAuditService } from '../core/audit/audit-service.js';
+import { viewerOf } from '../log-knowledge/index.js';
+import { MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
+import type { LogLifecycleDeps } from './deps.js';
+import { LOG_MODELS_MENU_ID } from './menu.js';
+import { lockProject } from './repositories/lifecycle-write.js';
+import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION } from './round-actions.js';
+import { fieldErrors } from './validation-issue-actions.js';
+
+const attach = z.object({ projectId: uuid, attachmentIds: attachmentIdList(uuid, PROJECT_MATERIALS_PER_ATTACH, REQUIRED) });
+const remove = z.object({ projectId: uuid, attachmentId: uuid, reason: projectMaterialDeleteReason });
+const audit = createAuditService();
+
+export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
+  function action<T extends { projectId: string }>(
+    name: string,
+    permission: string,
+    schema: z.ZodObject<z.ZodRawShape, 'strip', z.ZodTypeAny, T>,
+    allowed: NonNullable<MenuActionDeclaration['authorizeAtCommit']>,
+    write: (tx: Tx, actor: PlatformActor, input: T) => Promise<Record<string, unknown>>,
+  ): MenuActionDeclaration {
+    return {
+      spec: {
+        id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: Object.keys(schema.shape),
+        permission, requiresScope: false, concurrency: 'none', invalidates: ['logLifecycle.projectMaterials'],
+      },
+      authorize: allowed,
+      authorizeAtCommit: allowed,
+      validate(input) {
+        const result = schema.safeParse(input);
+        return result.success ? [] : result.error.issues.map(issue => ({ path: issue.path.map(String), code: issue.message }));
+      },
+      async canReplay(tx, actor, input) {
+        return !!await lockProject(tx, actor.workspace_id, schema.parse(input).projectId, viewerOf(actor));
+      },
+      async handle(tx, actor, input) {
+        const parsed = schema.parse(input);
+        const project = await lockProject(tx, actor.workspace_id, parsed.projectId, viewerOf(actor));
+        if (!project) throw new MenuActionNotFoundError();
+        return { data: await write(tx, actor, { ...parsed, projectId: project.id }), version: null };
+      },
+    };
+  }
+
+  return [
+    action('projectMaterialAttach', LIFECYCLE_ROUND_MENU_PERMISSION, attach,
+      (actor, tx) => holdsMenuPermission(deps.checkService, actor, LIFECYCLE_ROUND_PERMISSION, { tx }),
+      async (tx, actor, input) => {
+        const linked = await linkAttachments(tx, {
+          attachmentIds: input.attachmentIds,
+          parent: { kind: 'development_project', projectId: input.projectId, workspaceId: actor.workspace_id },
+          uploaderActorId: actor.actor_id,
+        }).catch((error: unknown) => {
+          if (error instanceof LinkAttachmentsRejected) {
+            throw new MenuActionInvalidError([{ path: ['attachmentIds', String(error.index)], code: 'invalid' }]);
+          }
+          throw error;
+        });
+        const attachmentIds = linked.map(file => file.id);
+        await audit.record(tx, {
+          workspace_id: actor.workspace_id, actor_id: actor.actor_id,
+          event_type: 'lifecycle.project.materials_attached', subject_type: 'development_project',
+          subject_id: input.projectId, summary: 'development project materials attached', detail: { attachmentIds },
+        });
+        return { attachmentIds };
+      }),
+    action('projectMaterialDelete', 'console:access', remove,
+      async (actor, tx) => currentAuthContext().kind === 'session'
+        && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx }),
+      async (tx, actor, input) => {
+        const deleted = await deleteParentFile(tx, {
+          attachmentId: input.attachmentId, parentKind: 'development_project', parentId: input.projectId,
+          actorId: actor.actor_id, workspaceId: actor.workspace_id, reason: input.reason,
+        }, async (attachmentId) => {
+          const [event] = await tx.insert(projectMaterialDeletions).values({
+            workspaceId: actor.workspace_id, projectId: input.projectId,
+            attachmentId, actorId: actor.actor_id, reason: input.reason,
+          }).returning({ id: projectMaterialDeletions.id });
+          if (!event) throw new Error('project material deletion did not return its event id');
+          return event.id;
+        }).catch(fieldErrors);
+        if (!deleted) throw new MenuActionNotFoundError();
+        return deleted;
+      }),
+  ];
+}

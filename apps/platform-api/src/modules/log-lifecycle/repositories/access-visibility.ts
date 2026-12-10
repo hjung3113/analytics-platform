@@ -8,6 +8,11 @@ import { visibleModelSql, visibleSoftwareSql } from '../../log-knowledge/index.j
 export function projectVisibleSql(viewer: Viewer, projectId: SQL): SQL {
   return sql`exists (select 1 from log_lifecycle.development_project acl_p where acl_p.workspace_id = ${viewer.workspaceId}::uuid and acl_p.id = ${projectId} and ${visibleModelSql(viewer, sql`acl_p.model_id`)} and (acl_p.software_id is null or ${visibleSoftwareSql(viewer, sql`acl_p.software_id`)}))`;
 }
+export async function projectVisible(tx: Tx, viewer: Viewer, projectId: string): Promise<boolean> {
+  const result = await tx.execute<{ visible: boolean }>(sql`select ${projectVisibleSql(viewer, sql`${projectId}::uuid`)} as visible`);
+  return result.rows[0]?.visible === true;
+}
+
 export function roundVisibleSql(viewer: Viewer, roundId: SQL): SQL {
   return sql`exists (
     select 1 from log_lifecycle.validation_round acl_r

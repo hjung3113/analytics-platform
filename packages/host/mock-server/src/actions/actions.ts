@@ -1,4 +1,4 @@
-import type { ActionResponse, ActionSpec, FieldError } from '@ap/contracts';
+import type { ActionResponse, ActionSpec, FieldError, UploadFileProfile } from '@ap/contracts';
 import { checkScope, getRole, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
 import { claimUploads, readUploadAs, type UploadContent } from '../services/services';
@@ -12,7 +12,7 @@ type ActionInput<I> = {
    * Reads a file the actor stored with `uploadFile` by its id, like the real server reads an unlinked upload (ADR-0140 §6): null for an
    * claimed, unknown or foreign id. The engine always passes it; a direct call in a test may omit it.
    */
-  readUpload?(id: string): UploadContent | null;
+  readUpload?(id: string, profile?: UploadFileProfile): UploadContent | null;
   /** Claim a validated batch as part of a synchronous attach handler. */
   claimUploads?(ids: readonly string[]): void;
 };
@@ -175,7 +175,7 @@ export async function serveAction(
       if (current === null) return answer('not_found');
       if (current !== req.expectedVersion) return answer('conflict', { version: current });
     }
-    const full = { ...input, readUpload: (id: string) => readUploadAs(actor, id), claimUploads };
+    const full = { ...input, readUpload: (id: string, profile?: UploadFileProfile) => readUploadAs(actor, id, profile), claimUploads };
     const done = action.handleAsync ? await action.handleAsync(full) : action.handle(full);
     const response = answer('ok', { data: done.data, version: done.version });
     // The record is a snapshot: a later handler write or a caller mutating its answer must not change a replay.

@@ -1,3 +1,4 @@
+import type { ProjectMaterials } from '@ap/feature-shared';
 import { validationIssueEndpoints } from './validation-issue-endpoints.js';
 import { viewerOf } from '../log-knowledge/index.js';
 // The log lifecycle reads (#1444 c, design §5) as menu-dispatch declarations: the model list with the open project
@@ -30,6 +31,7 @@ import { HIERARCHY_PARAM_KEYS, parseHierarchyParams } from './domain/hierarchy-p
 import { hierarchyReader } from './hierarchy-read.js';
 import { gateHistoryOfRound, projectGateState } from './repositories/gate.js';
 import { gateTargetFor } from './domain/stage-transitions.js';
+import { projectVisible } from './repositories/access-visibility.js';
 import { getProjectDetail, getRoundDetail, listModels, listProjectEvents, listRounds, roundInWorkspace } from './repositories/lifecycle-read.js';
 
 type Judge = (params: Record<string, unknown>) => ParamsJudgment;
@@ -85,6 +87,19 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
       // Current Gate state (#1446 e): the stage the Gate would take the project to, and the newest decision (basis summary only).
       const gate = await projectGateState(deps.db, actor.workspace_id, detail.id, viewerOf(actor));
       return { outcome: 'ok', data: { ...detail, gateTarget: gateTargetFor(detail.stage), gate } };
+    }),
+    declareRead(deps, 'projectMaterials', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
+      const parsed = parseProjectParams(params);
+      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
+      return deps.db.transaction(async (tx): Promise<EndpointResult> => {
+        if (!(await projectVisible(tx, viewerOf(actor), parsed.value))) return { outcome: 'ok', data: null };
+        const rows = await listAttachmentsByParent(tx, {
+          workspaceId: actor.workspace_id, parentKind: 'development_project', parentId: parsed.value,
+        });
+        return { outcome: 'ok', data: {
+          rows: rows.map(({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }) => ({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt })),
+        } satisfies ProjectMaterials };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     }),
     declareRead(deps, 'projectEvents', EVENT_PARAM_KEYS, judgeOf(parseEventParams), async (actor, params) => {
       const parsed = parseEventParams(params);

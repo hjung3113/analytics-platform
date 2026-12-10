@@ -5,7 +5,7 @@
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
 import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
-import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
+import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileProfile, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
 import { isBareUuid } from '../access/uuid';
@@ -304,18 +304,18 @@ let uploads: UploadedFile[] = [];
 let uploadSeq = 1;
 const uploadReplays = new Map<string, { fingerprint: string; answer: ActionResponse<UploadedFile> }>();
 /** The bytes of each stored file and the user who uploaded it (ADR-0140 §6). */
-const uploadContents = new Map<string, { owner: string; bytes: Uint8Array }>();
+const uploadContents = new Map<string, { owner: string; bytes: Uint8Array; profile: UploadFileProfile }>();
 const claimedUploads = new Set<string>();
 export function resetUploads() { uploads = []; uploadSeq = 1; uploadReplays.clear(); uploadContents.clear(); claimedUploads.clear(); }
 export const storedUploads = (): readonly UploadedFile[] => uploads;
 /** A stored upload as a consuming action reads it by id. */
 export type UploadContent = UploadedFile & { bytes: Uint8Array };
 /** Only the uploader can link an unclaimed file. Claimed, foreign and unknown ids all read back as null. */
-export function readUploadAs(role: RoleId, id: string): UploadContent | null {
+export function readUploadAs(role: RoleId, id: string, profile?: UploadFileProfile): UploadContent | null {
   if (claimedUploads.has(id)) return null;
   const content = uploadContents.get(id);
   const file = uploads.find(upload => upload.id === id);
-  if (!content || !file || content.owner !== activeWorld().users[role].role) return null;
+  if (!content || !file || content.owner !== activeWorld().users[role].role || (profile !== undefined && content.profile !== profile)) return null;
   return { ...file, bytes: content.bytes.slice() };
 }
 
@@ -427,7 +427,7 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   }
   const stored: UploadedFile = { id: `f11e0000-0000-4000-8000-${(uploadSeq++).toString(16).padStart(12, '0')}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }) };
   uploads = [...uploads, stored];
-  uploadContents.set(stored.id, { owner: pinned.userId, bytes });
+  uploadContents.set(stored.id, { owner: pinned.userId, bytes, profile: dataFile ? 'data-file' : 'default' });
   const result = answer<UploadedFile>('ok', { data: stored });
   uploadReplays.set(recordKey, { fingerprint, answer: result });
   return result;

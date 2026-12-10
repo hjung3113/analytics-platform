@@ -12,9 +12,28 @@ export function setConformanceIssueFilesToDelete(files: readonly { issueId: stri
   conformanceIssueFilesToDelete = [...files];
 }
 
+let conformanceProjectUploads: string[] = [];
+let conformanceProjectFilesToDelete: { projectId: string; attachmentId: string }[] = [];
+export function setConformanceProjectUploads(uploadIds: readonly string[]): void {
+  conformanceProjectUploads = [...uploadIds];
+}
+export function setConformanceProjectFilesToDelete(files: readonly { projectId: string; attachmentId: string }[]): void {
+  conformanceProjectFilesToDelete = [...files];
+}
+
 // #1447 lifecycle actions are stateful; stage fresh mock-only targets for each conformance request.
 const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
   projectCreate: () => ({ modelId: stageLifecycleFixture({ withoutProject: true }).modelId, kind: 'new', ownerActorId: 'admin' }),
+  projectMaterialAttach: () => {
+    const uploadId = conformanceProjectUploads.shift();
+    if (uploadId === undefined) throw new Error('Conformance project uploads must be staged before sampling projectMaterialAttach');
+    return { projectId: stageLifecycleFixture().projectId, attachmentIds: [uploadId] };
+  },
+  projectMaterialDelete: () => {
+    const file = conformanceProjectFilesToDelete.shift();
+    if (file === undefined) throw new Error('Conformance project files must be linked before sampling projectMaterialDelete');
+    return { ...file, reason: 'Replaced with the approved revision' };
+  },
   projectSetStage: () => ({ id: stageLifecycleFixture().projectId, toStage: 'beta', reason: '적합성 단계 이동' }),
   projectReopen: () => ({ id: stageLifecycleFixture({ cancelled: true }).projectId, reason: '적합성 재개' }),
   projectUpdate: () => ({ id: stageLifecycleFixture().projectId, targetDate: '2026-12-01' }),
