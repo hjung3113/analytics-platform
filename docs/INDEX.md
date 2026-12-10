@@ -16,6 +16,7 @@
 
 | 역할 | 먼저 볼 문서 | 같이 볼 문서 |
 | --- | --- | --- |
+| 실제 플랫폼 코드 학습 | [Developer Academy](guides/developer-academy.md) | [codebase-tutor 스킬](../.agents/skills/codebase-tutor/SKILL.md) |
 | 신규 합류자 | [00 개요](overview/overview.md) → [17 플랫폼 요구사항](product/platform-requirements.md) → [06 플랫폼 계약](contract/platform-ui-contract.md) | 자기 역할 행 |
 | 기획(PM) — 도메인 | [02 도메인 catalog](product/domain-menus.md) | [GLOSSARY](../GLOSSARY.md), [05](overview/roadmap-and-open-questions.md), [기존 업무 시스템 배경](product/existing-systems.md) |
 | 백엔드·인프라 | [01 아키텍처·데이터 계약](architecture/architecture-and-data-contract.md) | [03 백엔드](architecture/backend-stack.md), [실서버 연결 체크리스트](integration/real-server-checklist.md) |
