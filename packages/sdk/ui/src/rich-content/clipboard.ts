@@ -4,6 +4,7 @@
 import { Extension, type Editor } from '@tiptap/core';
 import type { Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { UI_ALLOWLISTS } from './allowlist-local';
 import type { TableCopyLabels } from './node-labels';
 import { planPaste, type LargePaste } from './paste-plan';
 import type { RichEditorSurface } from './RichEditor';
@@ -39,7 +40,7 @@ export const SpreadsheetClipboard = Extension.create<SpreadsheetClipboardOptions
     // The plain-paste escape: Ctrl/Cmd+Shift+V fires a keydown with Shift held, then a paste event. (Shift+Insert is an ordinary paste.)
     let plainPaste = false;
     let htmlDiscarded = false;
-    return [tableBudgetGuard(() => this.options.onPasteRefused?.(undefined)), new Plugin({
+    return [tableBudgetGuard(() => this.options.onPasteRefused?.(undefined), UI_ALLOWLISTS[surface].maxNodes), new Plugin({
       key: new PluginKey('spreadsheetClipboard'),
       props: {
         handleKeyDown: (_view, event) => { plainPaste = event.shiftKey && event.key !== 'Insert'; return false; },

@@ -1,10 +1,12 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { getSchema } from '@tiptap/core';
+import { isHistoryTransaction } from '@tiptap/pm/history';
 import { DOMParser, Fragment, Slice, type Node as ProseNode } from '@tiptap/pm/model';
 import { EditorState, Plugin, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { CellSelection, handlePaste as pasteTableCells, TableMap } from '@tiptap/pm/tables';
 import { expect, it, vi } from 'vitest';
 import { buildExtensionsForSurface } from '../editor-extensions';
+import { normalizeClient } from '../sanitizeClient';
 import { planPaste } from '../paste-plan';
 import { tableBudgetGuard } from '../table-budget-guard';
 import * as spreadsheet from '../tsv';
@@ -31,10 +33,10 @@ function watchRepairEntry(editor: Awaited<ReturnType<typeof mountEditor>>['edito
   return reachedRepair;
 }
 
-function parsedHtml(markup: string) {
+function parsedHtml(markup: string, target = schema) {
   const container = document.createElement('div');
   container.innerHTML = markup;
-  return DOMParser.fromSchema(schema).parseSlice(container);
+  return DOMParser.fromSchema(target).parseSlice(container);
 }
 
 function pasteIntoTable(editor: Awaited<ReturnType<typeof mountEditor>>['editor'], view: Parameters<typeof pasteTableCells>[0], slice: Slice) {
@@ -44,6 +46,176 @@ function pasteIntoTable(editor: Awaited<ReturnType<typeof mountEditor>>['editor'
     if (!plugin.props.handlePaste!.call(plugin, view, event, slice)) pasteTableCells(view, event, slice);
   });
 }
+
+const genericNotice = '내용이 너무 깁니다. 줄여야 저장할 수 있습니다.';
+
+function collisionHtml(colspan: number) {
+  return `<p>heading</p><table><tr><td>a</td><td rowspan="2" colspan="${colspan}">b</td></tr><tr><td colspan="${colspan + 1}">c</td></tr></table>`;
+}
+
+function sparseRowsHtml(rows: number) {
+  return '<table><tr><td rowspan="2">x</td></tr>' + '<tr></tr>'.repeat(rows - 1) + '</table>';
+}
+
+/** 11 tiles of 20×20 per tile row make 500×220 grid slots from 275 stored cells; `plainRow` adds one plain row on top (501 rows). */
+function storedMergedDoc({ plainRow = false } = {}) {
+  const tileSize = 20;
+  const paragraph = schema.nodes.paragraph!.create(null, schema.text('stored'));
+  const tile = schema.nodes.tableCell!.create({ colspan: tileSize, rowspan: tileSize }, paragraph);
+  const rows = Array.from({ length: 500 }, (_, index) => schema.nodes.tableRow!.create(
+    null, index % tileSize === 0 ? Array<ProseNode>(11).fill(tile) : [],
+  ));
+  if (plainRow) rows.unshift(schema.nodes.tableRow!.create(null, Array.from({ length: 220 }, () => schema.nodes.tableCell!.create(null, paragraph))));
+  const doc = schema.topNodeType.create(null, schema.nodes.table!.create(null, rows)).toJSON();
+  expect(normalizeClient(doc, 'comment').overLimit).toBe(false);
+  return doc;
+}
+
+it('deletes, undoes and redoes deletion of a stored 500×220 merged table', async () => {
+  const { editor } = await mountEditor('comment', storedMergedDoc());
+  const stored = editor.state.doc.firstChild!;
+  expect(TableMap.get(stored)).toMatchObject({ height: 500, width: 220, problems: null });
+
+  act(() => { editor.commands.deleteTable(); });
+  expect(tablesOf(editor.getJSON())).toHaveLength(0);
+  act(() => { editor.commands.undo(); });
+  expect(editor.state.doc.firstChild?.eq(stored)).toBe(true);
+  act(() => { editor.commands.redo(); });
+  expect(tablesOf(editor.getJSON())).toHaveLength(0);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('allows typing in a stored 500×220 merged table', async () => {
+  const { editor } = await mountEditor('comment', storedMergedDoc());
+  act(() => { editor.view.dispatch(editor.state.tr.insertText('x', 4)); });
+  expect(editor.state.doc.firstChild?.firstChild?.firstChild?.textContent).toBe('xstored');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('allows deleting a plain row from a stored 501×220 merged table', async () => {
+  const { editor } = await mountEditor('comment', storedMergedDoc({ plainRow: true }));
+  act(() => { editor.commands.deleteRow(); });
+  expect(TableMap.get(editor.state.doc.firstChild!)).toMatchObject({ height: 500, width: 220, problems: null });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it.each([[500, 220, false], [10, 5, true]] as const)('checks row growth in a %i×%i table', async (height, width, fits) => {
+  const doc = fits ? schema.topNodeType.create(null, table(height, width)).toJSON() : storedMergedDoc();
+  const { editor } = await mountEditor('comment', doc);
+  const before = editor.state.doc;
+  act(() => { editor.commands.addRowAfter(); });
+  if (fits) {
+    expect(TableMap.get(editor.state.doc.firstChild!)).toMatchObject({ height: height + 1, width, problems: null });
+    expect(screen.queryByRole('alert')).toBeNull();
+  } else {
+    expect(editor.state.doc === before).toBe(true);
+    expect(screen.getByRole('alert').textContent).toBe(genericNotice);
+  }
+});
+
+it('enforces the repair budget for a transaction marked as history', async () => {
+  const { editor } = await mountEditor('comment');
+  const before = editor.state.doc;
+  const reachedRepair = watchRepairEntry(editor);
+  const tr = editor.state.tr.replaceSelection(parsedHtml(collisionHtml(500), editor.schema)).setMeta('history$', {});
+  expect(isHistoryTransaction(tr)).toBe(true);
+  expect(tablesOf(tr.doc.toJSON())).toHaveLength(1);
+  act(() => { editor.view.dispatch(tr); });
+  expect(reachedRepair).not.toHaveBeenCalled();
+  expect(editor.state.doc === before).toBe(true);
+  expect(screen.getByRole('alert').textContent).toBe(genericNotice);
+});
+
+it.each([[500, false], [3, true]] as const)('checks mixed paste repair for colliding colspan %i', async (colspan, fits) => {
+  const { editor } = await mountEditor('comment');
+  const before = editor.state.doc;
+  const reachedRepair = fits ? undefined : watchRepairEntry(editor);
+  fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: collisionHtml(colspan) }) });
+  if (fits) {
+    expect(editor.state.doc.firstChild?.textContent).toBe('heading');
+    const inserted = editor.state.doc.child(1);
+    expect(inserted.textContent).toBe('abc');
+    expect(inserted.childCount).toBe(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  } else {
+    expect(reachedRepair).not.toHaveBeenCalled();
+    expect(editor.state.doc === before).toBe(true);
+    expect(screen.getByRole('alert').textContent).toBe(genericNotice);
+  }
+});
+
+it.each(['mixed paste', 'HTML drop'] as const)('refuses a 5,001-row table in %s before building a TableMap', async entry => {
+  const { editor } = await mountEditor('comment');
+  const before = editor.state.doc;
+  const map = vi.spyOn(TableMap, 'get');
+  const reachedRepair = watchRepairEntry(editor);
+  const html = '<p>heading</p>' + sparseRowsHtml(5_001);
+  try {
+    if (entry === 'mixed paste') {
+      fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html }) });
+    } else {
+      const position = vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 1, inside: 0 });
+      try {
+        fireEvent.drop(editor.view.dom, { dataTransfer: clipboard({ html }) });
+      } finally {
+        position.mockRestore();
+      }
+    }
+    expect(reachedRepair).not.toHaveBeenCalled();
+    expect(map).not.toHaveBeenCalled();
+    expect(editor.state.doc === before).toBe(true);
+    expect(screen.getByRole('alert').textContent).toBe(genericNotice);
+  } finally {
+    map.mockRestore();
+  }
+});
+
+it('refuses a table paste that would grow the cursor target to 5,001 rows before reading state.tr', async () => {
+  const { editor } = await mountEditor('comment');
+  const target = table(10, 1);
+  const doc = schema.topNodeType.create(null, target);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 4 + target.firstChild!.nodeSize) });
+  const tr = vi.spyOn(state, 'tr', 'get').mockImplementation(() => { throw new Error('table growth reached state.tr'); });
+  const dispatch = vi.fn();
+  const view = { state, dispatch } as unknown as Parameters<typeof pasteTableCells>[0];
+  pasteIntoTable(editor, view, parsedHtml(sparseRowsHtml(5_000)));
+  expect(tr).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toContain('5,000행');
+});
+
+it.each([[1000, false], [30, true]] as const)('checks a %i×1 paste into a transposed CellSelection', async (length, fits) => {
+  const { editor } = await mountEditor('comment');
+  const target = table(1, length, 'old');
+  const doc = schema.topNodeType.create(null, target);
+  const row = target.firstChild!;
+  let state = EditorState.create({ doc, selection: CellSelection.create(doc, 2, 2 + row.content.size - row.lastChild!.nodeSize) });
+  const tr = fits ? undefined : vi.spyOn(state, 'tr', 'get').mockImplementation(() => { throw new Error('paste reached state.tr'); });
+  const dispatch = vi.fn((tr: Transaction) => { state = state.apply(tr); });
+  const view = { state, dispatch } as unknown as Parameters<typeof pasteTableCells>[0];
+  const source = table(length, 1, 'rest');
+  const first = table(1, 1, 'first').firstChild!;
+  pasteIntoTable(editor, view, closedSlice(source.copy(source.content.replaceChild(0, first))));
+  if (fits) {
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(state.doc.firstChild?.firstChild?.children.map(cell => cell.textContent)).toEqual(Array<string>(30).fill('first'));
+  } else {
+    expect(tr).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(state.doc === doc).toBe(true);
+    expect(screen.getByRole('alert').textContent).toContain('1,000행');
+  }
+});
+
+it('refuses an over-budget mixed slice from view.pasteHTML before repair', async () => {
+  const { editor } = await mountEditor('comment');
+  const before = editor.state.doc;
+  const reachedRepair = watchRepairEntry(editor);
+  act(() => { editor.view.pasteHTML('<p>heading</p>' + sparseRowsHtml(5_001), new Event('paste') as ClipboardEvent); });
+  expect(reachedRepair).not.toHaveBeenCalled();
+  expect(editor.state.doc === before).toBe(true);
+  expect(screen.getByRole('alert').textContent).toBe(genericNotice);
+});
 
 it.each([
   ['mixed paste', true],

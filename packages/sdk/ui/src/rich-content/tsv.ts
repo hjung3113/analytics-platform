@@ -108,7 +108,7 @@ export interface SpannedCell extends CellSpan { text: string }
 
 const shapeSpan = (value: number): number => Number.isSafeInteger(value) && value >= 1 ? value : 0;
 
-/** Takes the same positive integer spans as TableMap. Overlapping spans can only reduce coverage. */
+/** Takes the same positive integer spans as TableMap. Overlapping spans only reduce coverage, so `missing` is a floor of the padding; the engine's repair cost of overlaps comes from TableMap's own problems (table-budget-guard). */
 export function spannedTableShape<Cell>(rows: readonly (readonly Cell[])[], spanOf: (cell: Cell) => CellSpan) {
   let widest = 0;
   let cells = 0;

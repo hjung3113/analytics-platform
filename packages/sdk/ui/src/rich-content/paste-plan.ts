@@ -114,7 +114,7 @@ function clippedContentCost(
 }
 
 /** The table paste handler may allocate padding, growth and repeats before it can dispatch. */
-function fitsTablePaste(state: EditorState, slice: Slice, { tableOnly }: { tableOnly: boolean }): boolean {
+function fitsTablePaste(state: EditorState, slice: Slice, { tableOnly, maxRows }: { tableOnly: boolean; maxRows: number }): boolean {
   const { selection } = state;
   const content = pastedCellContent(slice);
   if (!content && !(selection instanceof CellSelection)) {
@@ -148,11 +148,13 @@ function fitsTablePaste(state: EditorState, slice: Slice, { tableOnly }: { table
       return fitsEngineBudget({ pad, repeat: (copies - 1) * cellSize })
         && fitsGridBudget(currentArea + sliceGridArea(sliceGrids(slice.content)));
     }
+    // clipCells repeats every source row across the selection width before it cuts the rows to the selection height.
+    const refs = Math.ceil(rectWidth / width) * width * height;
     const tile = clippedContentCost(rows, clipWidth, clipHeight);
     const wrapperSize = slice.content.size - content.size + (hasRows ? clipHeight * ROW_SIZE : 0);
     // One retained tile bounds the minimum area, and the transaction guard measures the actual repeats.
     return fitsGridBudget(currentArea + tile.area)
-      && fitsEngineBudget({ pad, repeat: (copies - 1) * (wrapperSize + tile.size) });
+      && fitsEngineBudget({ pad, refs, repeat: (copies - 1) * (wrapperSize + tile.size) });
   }
 
   const { left, top } = map.findCell($cell.pos - start);
@@ -160,7 +162,7 @@ function fitsTablePaste(state: EditorState, slice: Slice, { tableOnly }: { table
   const targetHeight = Math.max(map.height, top + height);
   const targetArea = targetWidth * targetHeight;
   const grow = targetArea - currentArea;
-  return fitsGridBudget(targetArea) && fitsEngineBudget({ pad, grow })
+  return targetHeight <= maxRows && fitsGridBudget(targetArea) && fitsEngineBudget({ pad, grow })
     && fitsGridBudget(targetArea + sliceGridArea(sliceGrids(slice.content).filter(grid => grid.nested)));
 }
 
@@ -200,7 +202,8 @@ export function planPaste(
   const tableGroups = groups?.some(group => group.some(row => row.childCount > 0)) ? groups : undefined;
   const grids = !preserveDefault && (tableGroups || plainText.includes('\t')) ? sliceGrids(slice.content) : [];
   const tsv = !preserveDefault && !groups?.length && grids.length === 0 ? tsvRows(plainText) : null;
-  let overBudget = inTable && !fitsTablePaste(state, slice, { tableOnly: Boolean(tableGroups) });
+  const { maxNodes } = UI_ALLOWLISTS[surface];
+  let overBudget = inTable && !fitsTablePaste(state, slice, { tableOnly: Boolean(tableGroups), maxRows: maxNodes });
   let minNodes = 0;
   let pad = 0;
   if (tableGroups && !preserveDefault) {
@@ -238,7 +241,7 @@ export function planPaste(
   const refuse = { kind: 'refuse', paste } as const;
   if (overBudget) return refuse;
   if (preserveDefault || (!tableGroups && !tsv)) return defaultPaste;
-  if (minNodes > UI_ALLOWLISTS[surface].maxNodes) return refuse;
+  if (minNodes > maxNodes) return refuse;
 
   try {
     const inheritMarks = false;
