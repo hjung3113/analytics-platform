@@ -1,5 +1,5 @@
 /** Synthetic fixture only. No Validator integration or real equipment data. */
-import { MOCK_PEOPLE } from '@ap/mock-server';
+import { MOCK_PEOPLE, type RoleId } from '@ap/mock-server';
 import type { Model, Project, ProjectEvent, RoundDetail, RequestDetail, RuleResult } from '../endpoints';
 export const fixtureId = (n: number) => `14470000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 export const PROJECT_ID = fixtureId(101), ROUND_ID = fixtureId(201), REQUEST_ID = fixtureId(301), ATTEMPT_ID = fixtureId(401);
@@ -64,17 +64,25 @@ for (const target of DEFECT_QUEUE_TARGETS) {
   rounds.push({ ...structuredClone(rounds[0]!), ...roundOwner(project), id: target.roundId, projectId: target.projectId, seq: target.seq, status: target.status, stage: project.stage, gateDecisions: [] });
   requests.push({ ...structuredClone(requests[0]!), id: target.requestId, roundId: target.roundId, projectId: target.projectId, modelId: project.modelId, modelCode: project.model?.code ?? '', roundSeq: target.seq, attempts: [{ ...structuredClone(requests[0]!.attempts[0]!), id: target.attemptId }] });
 }
+// Opt-in project ACL fixtures for materials. A restricted project grants only the listed actors, including for admins.
+const projectMaterialReaders = new Map<string, readonly RoleId[]>();
+export function findMaterialProject(id: string, actor: RoleId) {
+  const readers = projectMaterialReaders.get(id);
+  return readers && !readers.includes(actor) ? undefined : projects.find(project => project.id === id);
+}
+
 const initial = structuredClone({ models, projects, rounds, requests, rules, events });
-export function resetLifecycle() { models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
+export function resetLifecycle() { projectMaterialReaders.clear(); models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
 
 /** Each conformance request gets independent targets; no successful write consumes another test's baseline row. */
-export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean; unclaimedProfile?: string } = {}) {
+export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean; unclaimedProfile?: string; materialReaders?: readonly RoleId[] } = {}) {
   const modelId = crypto.randomUUID(), projectId = crypto.randomUUID(), roundId = crypto.randomUUID(), requestId = crypto.randomUUID();
   const m = { ...structuredClone(models[0]!), id: modelId, code: `SYNTH-${modelId.slice(0, 8)}`, project: options.withoutProject ? null : { projectId, stage: options.cancelled ? 'cancelled' : 'alpha', latestRound: null }, validation: 'none', pendingRequests: 0 };
   models.push(m);
   if (options.withoutProject) return { modelId, projectId, roundId, requestId };
   const p = { ...structuredClone(projects[0]!), id: projectId, modelId, softwareId: null, version: '1', stage: options.cancelled ? 'cancelled' : 'alpha', nextStages: options.cancelled ? [] : ['beta', 'cancelled'], reopenTo: options.cancelled ? 'alpha' : null, gateTarget: options.cancelled ? null : 'beta', gate: { latest: null }, openRound: options.noOpenRound || options.cancelled ? null : { id: roundId, seq: 1 } };
   projects.push(p);
+  if (options.materialReaders) projectMaterialReaders.set(projectId, options.materialReaders);
   if (options.noOpenRound || options.cancelled) return { modelId, projectId, roundId, requestId };
   const r = { ...structuredClone(rounds[0]!), id: roundId, projectId, seq: 1, version: '1', stage: 'alpha', status: 'open', gateDecisions: [] };
   rounds.push({ ...r, ...roundOwner(p) });

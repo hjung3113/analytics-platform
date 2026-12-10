@@ -19,7 +19,7 @@ import {
   judgeIdempotencyKey,
 } from '../action.js';
 import { menuActionRoutes } from '../routes.js';
-import { MenuActionInvalidError } from '../types.js';
+import { MenuActionInvalidError, MenuActionNotFoundError } from '../types.js';
 import { registryOf, testAction } from './test-declarations.js';
 
 const recorded: unknown[] = [];
@@ -344,6 +344,18 @@ describe('authorizeAtCommit (the pre-commit judgment, #3431)', () => {
     expect((await lost.engine.run(requestActor, body(), 'corr-h5')).outcome).toBe('forbidden');
     const kept = engineWith(async () => true, { handle: refuse });
     expect(await kept.engine.run(requestActor, body(), 'corr-h6')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['code'], code: 'duplicate' }] });
+  });
+
+  it.each([[true, 'not_found'], [false, 'forbidden']])('rolls back a missing target and judges the commit permission (%s)', async (allowed, outcome) => {
+    recorded.length = 0;
+    const handle = async () => { throw new MenuActionNotFoundError(); };
+    const t = engineWith(async () => allowed, { handle });
+    expect(await t.engine.run(requestActor, body(), 'corr-missing')).toMatchObject({
+      outcome, data: null, version: null, replayed: false, fieldErrors: [],
+    });
+    expect(t.rolledBack()).toBe(true);
+    expect(t.currentActor).toHaveBeenCalled();
+    expect(recorded).toEqual([]);
   });
 
   it('a token call whose token is no longer active throws auth.token_invalid and rolls back', async () => {

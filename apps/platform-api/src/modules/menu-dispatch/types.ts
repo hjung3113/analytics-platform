@@ -136,6 +136,14 @@ export class MenuActionInvalidError extends Error {
   }
 }
 
+/** A missing or inaccessible target judged by the write handler. */
+export class MenuActionNotFoundError extends Error {
+  constructor() {
+    super('action target not found');
+    this.name = 'MenuActionNotFoundError';
+  }
+}
+
 /**
  * Thrown by `handle` when a lock it waited on let the actor's permission lapse (it re-judged on the same transaction). The engine
  * catches it outside the transaction like `MenuActionInvalidError`: nothing is written or recorded, and the answer is `forbidden`.

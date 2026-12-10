@@ -1,11 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
+import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { Db } from '../../../db/client.js';
 import { defined } from '../../../test-support/defined.js';
 import { createAttachmentsService } from '../../attachments/service.js';
 import * as readers from '../attachment-parent.js';
+import { lifecycleEndpoints } from '../lifecycle-endpoints.js';
 
 const { holdsPlatformPermission, record } = vi.hoisted(() => ({
   holdsPlatformPermission: vi.fn(), record: vi.fn(),
@@ -81,4 +85,36 @@ describe('project material byte reads', () => {
     await expect(read()).rejects.toThrow('audit failed');
     expect(get).not.toHaveBeenCalled();
   });
+});
+
+it('lists only rows from the snapshot that admitted the viewer', async () => {
+  const newMaterial = { ...row, linked_at: '2026-12-10T00:00:00Z' };
+  type Snapshot = { visible: boolean; rows: readonly (typeof newMaterial)[] };
+  let live: Snapshot = { visible: true, rows: [] };
+  const dialect = new PgDialect();
+  const execute = (snapshot?: Snapshot) => async (statement: SQL) => {
+    const sql = dialect.sqlToQuery(statement).sql;
+    const state = snapshot ?? live;
+    if (sql.includes('as visible')) {
+      // Simulate the commit that revokes visibility and adds a material after the first statement.
+      live = { visible: false, rows: [newMaterial] };
+      return { rows: [{ visible: state.visible }] };
+    }
+    if (sql.includes('from voc.voc_attachments')) return { rows: state.rows };
+    throw new Error(`unexpected query: ${sql}`);
+  };
+  const db = {
+    execute: execute(),
+    transaction: async (
+      run: (tx: { execute: ReturnType<typeof execute> }) => Promise<unknown>,
+      config?: Parameters<Db['transaction']>[1],
+    ) => run({ execute: execute(config?.isolationLevel === 'repeatable read' ? live : undefined) }),
+  };
+  const endpoint = defined(lifecycleEndpoints({ db } as never).find(item => item.spec.id === 'logLifecycle.projectMaterials'));
+  const request = {
+    actor, scopes: [], context: {}, params: { projectId: randomUUID() },
+    sessionVersion: async () => '', correlationId: 'project-material-list',
+  };
+  expect(await endpoint.handle(request)).toMatchObject({ outcome: 'ok', data: { rows: [] } });
+  expect(await endpoint.handle(request)).toMatchObject({ outcome: 'ok', data: null });
 });

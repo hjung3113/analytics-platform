@@ -1,7 +1,7 @@
 import { type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { defineMockAction, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
-import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, models, projects, requests, roundOwner, rounds, rules, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
+import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
@@ -97,7 +97,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     return page(rows, p);
   }
   if (name === 'projectMaterials') {
-    const project = findProject(String(p.projectId).toLowerCase());
+    const project = findMaterialProject(String(p.projectId).toLowerCase(), actor);
     return project ? readProjectMaterials(project.id) : null;
   }
   if (name === 'projectDetail') {
@@ -206,7 +206,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     return ['projectSetStage', 'projectReopen', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [];
   },
   handle: ({ input, actor, idempotencyKey, ...uploads }) => {
-    if (isProjectMaterialAction(name)) return writeProjectMaterials(name, input, actor, findProject(String(input.projectId).toLowerCase())?.id, uploads);
+    if (isProjectMaterialAction(name)) return writeProjectMaterials(name, input, actor, findMaterialProject(String(input.projectId).toLowerCase(), actor)?.id, uploads);
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);
     if (isVfIssueCommand(name)) return handleVfIssueCommand(name, input, actor);
     if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules], uploads);

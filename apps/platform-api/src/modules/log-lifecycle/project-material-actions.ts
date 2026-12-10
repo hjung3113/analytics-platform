@@ -1,18 +1,15 @@
-import { PROJECT_MATERIALS_PER_ATTACH } from '@ap/feature-shared';
+import { PROJECT_MATERIALS_PER_ATTACH, projectMaterialDeleteReason } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import { projectMaterialDeletions } from '../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
-import { HttpError } from '../../lib/errors.js';
 import { attachmentIdList } from '../../lib/input/attachment-ids.js';
 import { REQUIRED, uuid } from '../../lib/input/fields.js';
-import { fileDeleteReason } from '../../lib/input/file-delete-reason.js';
-import { unsafeText } from '../../lib/text-safety.js';
 import { deleteParentFile, LinkAttachmentsRejected, linkAttachments } from '../attachments/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import { MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
@@ -21,9 +18,7 @@ import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION } from './r
 import { fieldErrors } from './validation-issue-actions.js';
 
 const attach = z.object({ projectId: uuid, attachmentIds: attachmentIdList(uuid, PROJECT_MATERIALS_PER_ATTACH, REQUIRED) });
-const reason = z.string({ required_error: 'malformed', invalid_type_error: 'malformed' })
-  .refine(value => !unsafeText(value), { message: 'malformed' }).pipe(fileDeleteReason);
-const remove = z.object({ projectId: uuid, attachmentId: uuid, reason });
+const remove = z.object({ projectId: uuid, attachmentId: uuid, reason: projectMaterialDeleteReason });
 const audit = createAuditService();
 
 export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
@@ -51,7 +46,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
       async handle(tx, actor, input) {
         const parsed = schema.parse(input);
         const project = await lockProject(tx, actor.workspace_id, parsed.projectId, viewerOf(actor));
-        if (!project) throw new HttpError('not_found.record', 'development project not found');
+        if (!project) throw new MenuActionNotFoundError();
         return { data: await write(tx, actor, { ...parsed, projectId: project.id }), version: null };
       },
     };
@@ -94,7 +89,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
           if (!event) throw new Error('project material deletion did not return its event id');
           return event.id;
         }).catch(fieldErrors);
-        if (!deleted) throw new HttpError('not_found.record', 'project material not found');
+        if (!deleted) throw new MenuActionNotFoundError();
         return deleted;
       }),
   ];

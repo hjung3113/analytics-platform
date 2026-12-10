@@ -91,13 +91,15 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
     declareRead(deps, 'projectMaterials', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
       const parsed = parseProjectParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      if (!(await projectVisible(deps.db, viewerOf(actor), parsed.value))) return { outcome: 'ok', data: null };
-      const rows = await listAttachmentsByParent(deps.db, {
-        workspaceId: actor.workspace_id, parentKind: 'development_project', parentId: parsed.value,
-      });
-      return { outcome: 'ok', data: {
-        rows: rows.map(({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }) => ({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt })),
-      } satisfies ProjectMaterials };
+      return deps.db.transaction(async (tx): Promise<EndpointResult> => {
+        if (!(await projectVisible(tx, viewerOf(actor), parsed.value))) return { outcome: 'ok', data: null };
+        const rows = await listAttachmentsByParent(tx, {
+          workspaceId: actor.workspace_id, parentKind: 'development_project', parentId: parsed.value,
+        });
+        return { outcome: 'ok', data: {
+          rows: rows.map(({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }) => ({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt })),
+        } satisfies ProjectMaterials };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     }),
     declareRead(deps, 'projectEvents', EVENT_PARAM_KEYS, judgeOf(parseEventParams), async (actor, params) => {
       const parsed = parseEventParams(params);

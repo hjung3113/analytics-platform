@@ -78,7 +78,7 @@ const projectMaterials = defineEndpoint<{ projectId: string }, ProjectMaterials 
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { projectId: true },
 });
 endpoints.projectMaterials = projectMaterials;
-export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
+export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 actions.projectMaterialAttach = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.projectMaterialAttach', menuId: 'log-models', permission: ROUND_MANAGE,
   requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentIds']), invalidates: [projectMaterials],

@@ -1,6 +1,6 @@
 import type { FieldError, UploadFileProfile } from '@ap/contracts';
-import { MockActionInvalid, MockActionNotFound, mockFileDeleteReasonErrors, mockReasonNamesFile, scrubFileDeleteReason, type UploadContent } from '@ap/mock-server';
-import { isUuid, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, type ProjectMaterial, type ProjectMaterials } from '../endpoints';
+import { MockActionInvalid, MockActionNotFound, type UploadContent } from '@ap/mock-server';
+import { isUuid, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '../endpoints';
 
 type Params = Record<string, unknown>;
 type Operation = 'projectMaterialAttach' | 'projectMaterialDelete';
@@ -30,7 +30,9 @@ function uuidErrors(path: string[], value: unknown): FieldError[] {
 export function validateProjectMaterialAction(name: Operation, input: Params): FieldError[] {
   const errors = uuidErrors(['projectId'], input.projectId);
   if (name === 'projectMaterialDelete') {
-    return [...errors, ...uuidErrors(['attachmentId'], input.attachmentId), ...mockFileDeleteReasonErrors(input.reason)];
+    const reason = projectMaterialDeleteReason.safeParse(input.reason);
+    const reasonErrors = reason.success ? [] : reason.error.issues.map(issue => field(['reason'], issue.message));
+    return [...errors, ...uuidErrors(['attachmentId'], input.attachmentId), ...reasonErrors];
   }
   const ids = input.attachmentIds;
   if (!Array.isArray(ids) || !ids.length) return [...errors, field(['attachmentIds'], 'required')];
@@ -46,8 +48,8 @@ export function writeProjectMaterials(name: Operation, input: Params, actorId: s
     const attachmentId = String(input.attachmentId).toLowerCase();
     const file = materials.get(attachmentId);
     if (!file || file.projectId !== projectId || file.deletion) throw new MockActionNotFound();
-    const reason = scrubFileDeleteReason(String(input.reason));
-    if (mockReasonNamesFile(reason, file.row.name)) throw new MockActionInvalid([field(['reason'], 'contains_file_name')]);
+    const reason = projectMaterialDeleteReason.parse(input.reason);
+    if (reasonNamesFile(reason, file.row.name)) throw new MockActionInvalid([field(['reason'], 'contains_file_name')]);
     const eventId = crypto.randomUUID();
     file.deletion = { eventId, reason, actorId };
     return { data: { eventId, attachmentId }, version: null };
