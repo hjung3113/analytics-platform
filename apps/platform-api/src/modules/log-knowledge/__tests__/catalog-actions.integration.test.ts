@@ -398,6 +398,15 @@ describe.skipIf(!runIntegration)('log knowledge catalog write actions (#1194 a)'
       expect((await audit(ids.pe)).length).toBe(events);
     });
 
+    it('deactivates and reactivates Software and returns the changed row ID', async () => {
+      const v = String((await rowOf('software_version', ids.sw))?.row_version);
+      const off = await act('softwareSetActive', { id: ids.sw, active: false }, { expectedVersion: v });
+      expect(off).toMatchObject({ outcome: 'ok', data: { id: ids.sw, active: false } });
+      const on = await act('softwareSetActive', { id: ids.sw, active: true }, { expectedVersion: off.version as string });
+      expect(on).toMatchObject({ outcome: 'ok', data: { id: ids.sw, active: true } });
+      expect((await audit(ids.sw)).slice(-2).map((r) => r.event_type)).toEqual(['knowledge.catalog.deactivated', 'knowledge.catalog.reactivated']);
+    });
+
     it('a stale version answers conflict', async () => {
       expect(await act('softwareSetActive', { id: ids.sw, active: false }, { expectedVersion: '99' })).toMatchObject({ outcome: 'conflict' });
     });

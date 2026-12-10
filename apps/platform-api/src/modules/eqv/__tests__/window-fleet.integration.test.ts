@@ -299,8 +299,13 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
 
     it('the same content again answers the stored row unchanged: one row, one audit row', async () => {
       const equipmentId = await newEquipment();
-      const first = await act('eqv.importSampleWindow', { equipmentId, uploadId: await upload(importer, sampleBatch(equipmentId)) });
-      const again = await act('eqv.importSampleWindow', { equipmentId, uploadId: await upload(importer, sampleBatch(equipmentId)) });
+      const dataGeneration = randomUUID();
+      const timeDomain = randomUUID();
+      const batch = { ...sampleBatch(equipmentId, { generation: dataGeneration }), timeDomain };
+      const first = await act('eqv.importSampleWindow', { equipmentId, uploadId: await upload(importer, batch) });
+      expect(first).toMatchObject({ outcome: 'ok', data: { dataGeneration, timeDomain } });
+      expect((first.data as WindowRow).occurrences).toBeGreaterThan(0);
+      const again = await act('eqv.importSampleWindow', { equipmentId, uploadId: await upload(importer, batch) });
       expect(again).toMatchObject({ outcome: 'ok', data: first.data });
       expect(await count('sample_window', 'workspace_id = $1 and equipment_id = $2', [WORKSPACE_ID, equipmentId])).toBe(1);
       expect((await auditRows('eqv_sample_window')).filter((r) => r.detail.equipmentId === equipmentId)).toHaveLength(1);
