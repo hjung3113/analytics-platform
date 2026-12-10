@@ -14,17 +14,29 @@ export function text(doc: Doc): string {
 }
 
 /**
- * The first part of `doc` with a line that holds `phrase`: that line's table cell or sentence, links reduced to their text and bold marks dropped, and the § file it comes from.
+ * The first part of `doc` with a logical block (a paragraph, list item or table row, its wrapped lines joined) that holds `phrase`:
+ * that block's table cell or sentence, links reduced to their text and bold marks dropped, and the § file it comes from.
  * `text` is null when the source no longer says it; `file` is then the document's first file, so a missing quote still links somewhere real.
  */
 export function cite([doc, phrase]: Quote): { text: string | null; file: string } {
   for (const { file, text: content } of sources[doc]) {
-    const line = content.split('\n').find(text => text.includes(phrase));
-    if (!line) continue;
-    const parts = line.startsWith('|') ? line.split('|') : line.replace(/^[-*]\s+/, '').split(/(?<=\.)\s+/);
+    const block = blocks(content).find(block => block.includes(phrase));
+    if (!block) continue;
+    const parts = block.startsWith('|') ? block.split('|') : block.replace(/^[-*]\s+/, '').split(/(?<=\.)\s+/);
     return { text: parts.find(part => part.includes(phrase))!.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', ''), file };
   }
   return { text: null, file: sources[doc][0].file };
+}
+
+/** The logical blocks of a document part: a blank line or a list item ends one, and a soft-wrapped line continues it. A table is one block of rows. */
+function blocks(content: string): string[] {
+  const out: string[] = [];
+  let open = false;
+  for (const line of content.split('\n')) {
+    if (!line.trim()) { open = false; continue; }
+    if (!open || /^[-*+]|\d+[.)]/.test(line.trimStart())) { out.push(line.trim()); open = true; } else out[out.length - 1] += ` ${line.trim()}`;
+  }
+  return out;
 }
 
 function Rules({ title, quotes }: { title: string; quotes: Quote[] }) {

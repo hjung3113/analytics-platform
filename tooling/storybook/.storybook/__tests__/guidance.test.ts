@@ -24,6 +24,16 @@ describe('quote lookup', () => {
     expect(cite(q).file).toBe(file);
   });
 
+
+  // A soft wrap inside one list item, and a list rule whose "(#173)" provenance token left the source: both must give the whole sentence and its § file. A table rule gives its cell.
+  it.each([
+    ['docs/contract/layout.md', '고정된 패널을 다음 단계의 `panels`에 넣는 것은 메뉴다', 'docs/contract/layout/12-08-panelworkspace.md', '고정된 패널을 다음 단계의 `panels`에 넣는 것은 메뉴다.'],
+    ['docs/contract/components.md', '표 소유 내보내기', 'docs/contract/components/15-02-platformdatatable-given-rows.md', 'Export entry — 표 소유 내보내기: `PlatformDataTable`이 `export?: TableExportOptions<T>` 계약으로 직렬화·파일·토스트까지 소유한다(ADR-0008).'],
+    // The phrase crosses a sentence boundary that only the cell keeps together.
+    ['docs/contract/layout.md', '없음. 선언한 메뉴가 없고', 'docs/contract/layout/12-06-pagetype-contract-and-layout-slots.md', '없음. 선언한 메뉴가 없고, VOC 메뉴도 `management`다'],
+  ] as [doc: string, phrase: string, file: string, sentence: string][])('quotes the whole sentence or cell of %s held by a wrapped, reworded or tabular rule', (doc, phrase, file, sentence) => {
+    expect(cite([doc as Quote[0], phrase])).toEqual({ text: sentence, file });
+  });
   it('links the first file of the document when the sentence is gone', () => {
     expect(cite([CHART, '사라진 문장'])).toEqual({ text: null, file: 'docs/contract/chart/16-00-analysis-chart-contract.md' });
   });

@@ -14,7 +14,7 @@
 `activeCategory`가 없으면 강조는 없고 기존 동작 그대로이며, 콜백만 주면 강조 없이 클릭·이동만 알린다.
 행 포커스와 `pointActivation`은 별개다. 클릭은 지점을 선택하고 행 콜백을 부른다. 더블클릭과 Enter, 또는 `선택 지점 실행`이 활성화를 실행한다.
 `rowPitch`(px, 최소 24 — WCAG 2.2 2.5.8 대상 크기, 미만은 24로 올리고 개발 중 경고)는 차트 높이를 `행 수 × pitch + 축 여백`으로 만들고(`rowPitch`에서는 `containLabel` 없이 고정 격자 — 왼쪽 라벨 여백 140px, 행 영역이 정확히 `행 수 × pitch`라서 행 i의 윗변이 격자 위 여백 + i × pitch다) 플롯 상자가 주어진 `height`/`size`(`fill` 포함)만큼의 창으로 안에서 세로 스크롤한다. 메뉴가 패널 높이를 맞출 때는 같은 계산을 공개한 `rowPitchChartHeight(rows, pitch)`를 쓴다(패널 머리·범례 제외).
-수정키 없는 휠은 가장 가까운 스크롤 컨테이너, 곧 이 안쪽 상자를 스크롤하고 끝에서 바깥으로 넘어간다(위 휠 규칙 그대로).
+수정키 없는 휠은 가장 가까운 스크롤 컨테이너, 곧 이 안쪽 상자를 스크롤하고 끝에서 바깥으로 넘어간다([위 휠 규칙](16-00-analysis-chart-contract.md#16-analysis-chart-contract) 그대로).
 **`rowPitch`에서는 범주 `dataZoom`(Shift+휠, `확대` 버튼)이 꺼지고 Brush는 유지한다** — viewport 모델이 둘이면 선택 요약·Brush 범위·내보내기가 어느 창 기준인지 모호해진다. `rowPitch` 가로 막대는 병합 갱신 때 막대가 다시 자라 클릭·더블클릭이 빗나가지 않도록 첫 그리기와 갱신 모두 진입 애니메이션을 끈다(`animationDuration: 0`).
 `revealActive`는 `activeCategory`가 밖에서 바뀔 때 그 행이 창 밖이면 `격자 위 여백 + 인덱스 × pitch`로 스크롤하며(순수 `revealScrollTop`) 포커스는 옮기지 않고, 프레임 자신의 클릭에서 온 변경은 스크롤하지 않는다.
 `rowPitch`가 없다가 `revealActive`·`activeCategory`가 있는 채로 생기면 그 행을 다시 드러낸다(새 스크롤 상자는 맨 위에서 시작한다).

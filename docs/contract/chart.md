@@ -24,7 +24,6 @@
 | §16 (7) | 범주 차트의 Top N과 기타 | [16-07-top-n-and-others.md](chart/16-07-top-n-and-others.md) |
 | §16 (8) | TopN·Lane 시간선 (Decided) | [16-08-topn-lane-timelines.md](chart/16-08-topn-lane-timelines.md) |
 | §16 (9) | OrderedIntervalTrack 순서 트랙 (Decided, ADR-0121) | [16-09-orderedintervaltrack.md](chart/16-09-orderedintervaltrack.md) |
-| §16 (10) | 결정 기록 | [16-10-decision-record.md](chart/16-10-decision-record.md) |
 | §16 (11) | 상태 분리 | [16-11-state-separation.md](chart/16-11-state-separation.md) |
 | §16 (12) | 분석 선택 전달 (Decided, ADR-0175) | [16-12-analysis-selection-feed.md](chart/16-12-analysis-selection-feed.md) |
 | §16 (13) | 차트를 그릴 수 없는 환경 | [16-13-no-render-environment.md](chart/16-13-no-render-environment.md) |

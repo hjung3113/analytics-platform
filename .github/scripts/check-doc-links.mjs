@@ -27,7 +27,8 @@
 //     inline code spans, symlinked *.md files (they duplicate their target).
 //   - every Markdown file under docs/contract/ is at most 20 KB, index files included (#4007).
 //   - every Markdown file under docs/contract/ has no line over 1000 characters and no calendar date in its body
-//     text; dates are allowed inside code spans and fenced blocks (#4014).
+//     text. Code (code spans, fenced blocks also inside a blockquote) and a link's destination may hold a date; its
+//     label and title may not (#4014).
 //
 // Exit status: 0 = no broken links, 1 = at least one broken link/anchor or oversized contract file, 2 = usage / git error.
 
@@ -40,10 +41,9 @@ const CONTRACT_DIR = 'docs/contract/';
 const CONTRACT_FILE_LIMIT_BYTES = 20 * 1024; // a brief can name a part an agent reads whole
 // p98 of the measured contract line lengths: a rule a person reads whole, and long lines were where decision history collected.
 const CONTRACT_LINE_LIMIT_CHARS = 1000;
-// A contract states its rules; the date a rule was decided is history (ADRs and git carry it). The target of a link is not body text:
-// it names a heading elsewhere, which may carry a date.
+// A contract states its rules; the date a rule was decided is history (ADRs and git carry it). A link's destination
+// is not body text: it names a heading elsewhere, which may carry a date. Its label and title are body text.
 const CALENDAR_DATE = /20\d\d-\d\d-\d\d/;
-const LINK_TARGET = /\]\([^)]*\)|(?:href|src)="[^"]*"/g;
 
 const DEFAULT_EXCLUDES = [
   'docs/adr/history/feedbackops/', // frozen FO decisions retain original relative links
@@ -101,9 +101,9 @@ export function slugify(heading) {
     .replace(/ /g, '-');
 }
 
-// ---------------------------------------------------------------- markdown scanning
+/** `text` with its code spans blanked. A span opens and closes on a whole backtick run (CommonMark); it may wrap across lines, but not across a blank line (it ends the paragraph). */
 function blankCodeSpans(text) {
-  return text.replace(/(`+)(?!`)(.+?)(?<!`)\1(?!`)/g, (s) => ' '.repeat(s.length));
+  return text.split(/(\n[ \t]*\n)/).map((part) => part.replace(/(?<!`)(`+)(?!`)([\s\S]+?)(?<!`)\1(?!`)/g, (s) => s.replace(/[^\n]/g, ' '))).join('');
 }
 
 const anchorCache = new Map();
@@ -131,7 +131,7 @@ function anchorsOf(absPath) {
   return set;
 }
 
-/** Extract link targets from one (non-fenced) line. Returns [{target}] */
+/** Extract link targets from one (non-fenced) line. Returns [{target, start, end}]: the destination's range in `text`. */
 function extractTargets(text) {
   const out = [];
   const t = blankCodeSpans(text);
@@ -157,15 +157,20 @@ function extractTargets(text) {
       }
       dest = t.slice(j, k);
     }
-    out.push({ target: dest });
+    const start = t[j] === '<' ? j + 1 : j;
+    out.push({ target: dest, start, end: start + dest.length });
   }
 
   // reference definitions: [id]: target
   const def = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?/.exec(t);
-  if (def) out.push({ target: def[1] });
+  if (def) out.push({ target: def[1], start: def[0].indexOf(def[1]), end: def[0].indexOf(def[1]) + def[1].length });
 
   // raw HTML attributes
-  for (const m of t.matchAll(/\b(?:href|src)\s*=\s*"([^"]*)"|\b(?:href|src)\s*=\s*'([^']*)'/g)) out.push({ target: m[1] ?? m[2] });
+  for (const m of t.matchAll(/\b(?:href|src)\s*=\s*"([^"]*)"|\b(?:href|src)\s*=\s*'([^']*)'/g)) {
+    const value = m[1] ?? m[2];
+    const start = m.index + m[0].lastIndexOf(value);
+    out.push({ target: value, start, end: start + value.length });
+  }
   return out;
 }
 
@@ -230,10 +235,18 @@ function main() {
     if (!tracked.has(index) || !row.test(readFileSync(path.join(root, index), 'utf8'))) broken.push({ file: index, line: null, target: file, reason: `not listed in ${index}` });
   }
   for (const file of contractFiles.filter((p) => /\.md$/i.test(p))) {
-    for (const { line, text, inFence } of scanLines(readFileSync(path.join(root, file), 'utf8'))) {
+    const content = readFileSync(path.join(root, file), 'utf8');
+    // A fence opens inside a blockquote too (CommonMark), so the fence tracker sees the quoted text without its markers.
+    const fenced = [...scanLines(content.replace(/(^|\n) {0,3}(?:> ?)+/g, '$1'))].map((l) => l.inFence);
+    const lines = blankCodeSpans(content).split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = i + 1;
+      const text = lines[i];
       if (text.length > CONTRACT_LINE_LIMIT_CHARS) broken.push({ file, line, target: `line ${line} (${text.length} characters)`, reason: `over the ${CONTRACT_LINE_LIMIT_CHARS}-character limit for ${CONTRACT_DIR}` });
-      if (inFence) continue;
-      const date = CALENDAR_DATE.exec(blankCodeSpans(text).replace(LINK_TARGET, (s) => ' '.repeat(s.length)));
+      if (fenced[i]) continue;
+      let prose = text;
+      for (const { start, end } of extractTargets(text).reverse()) prose = prose.slice(0, start) + ' '.repeat(end - start) + prose.slice(end);
+      const date = CALENDAR_DATE.exec(prose);
       if (date) broken.push({ file, line, target: date[0], reason: `calendar date in body text of a ${CONTRACT_DIR} file` });
     }
   }
