@@ -2,7 +2,7 @@
 
 상태: **Decided** ([ADR-0131](../adr/0131-sdk-consumer-skill-and-intent-table.md)).
 
-이슈: [#1207](https://github.com/hjung3113/analytics-platform/issues/1207)(상위 [#1206](https://github.com/hjung3113/analytics-platform/issues/1206)). 이슈 본문을 현행 코드와 대조한 결과는 [조사 기록](../research/2026-11-09-devkit-issue-audit-and-catalog-poc.md)에 있다.
+이슈: [#1207](https://github.com/hjung3113/analytics-platform/issues/1207)(상위 [#1206](https://github.com/hjung3113/analytics-platform/issues/1206)). 이슈 본문을 현행 코드와 대조한 결과는 [조사 기록](../research/archive/2026-11-09-devkit-issue-audit-and-catalog-poc.md)에 있다.
 
 ## 목적과 범위
 
@@ -11,7 +11,7 @@
 - 스킬 `ap-sdk-consumer`([`.agents/skills/ap-sdk-consumer/SKILL.md`](../../.agents/skills/ap-sdk-consumer/SKILL.md))
 - 손으로 쓴 의도어 표([`intents.md`](../../.agents/skills/ap-sdk-consumer/intents.md), 20행 안팎)
 - 이름 존재 검사(`.github/scripts/check-sdk-skill-names.mjs`)
-- 메뉴 작업 3건의 사용 전후 비교([결과](../research/2026-11-10-sdk-consumer-skill-comparison.md))
+- 메뉴 작업 3건의 사용 전후 비교([결과](../research/archive/2026-11-10-sdk-consumer-skill-comparison.md))
 
 `pnpm gen:menu`는 유일한 메뉴 생성기로 남는다. 범위 밖과 구현하지 않는 것은 [Deferred](#deferred-구현-안-함)에 있다.
 
