@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 
 import { defined } from '../../../test-support/defined.js';
-import { createXlsxPreviewAdmission, previewXlsx } from '../preview-xlsx.js';
+import { createPreviewAdmission } from '../preview-admission.js';
+import { previewXlsx } from '../preview-xlsx.js';
 import { workbookTabs } from '../preview-xlsx-xml.js';
 import { XlsxRefusal } from '../preview-xlsx-zip.js';
 import { overlappingZip, withZip64Directory, sharedStrings, sheet, workbookZip, zipBytes } from './fixtures/preview-xlsx/workbook.js';
@@ -324,7 +325,7 @@ describe('XLSX preview resource guards', () => {
   });
 
   it('removes the setup directory and admits the next waiter when the source emits no close', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const setup = deferred<undefined>();
     const create = defined(vi.mocked(mkdtemp).getMockImplementation());
     const failure = new XlsxRefusal('preview.unsupported');
@@ -452,7 +453,7 @@ describe('XLSX preview resource guards', () => {
   }, 800);
 
   it('times out when the source silently destroys itself mid-copy and admits the next waiter', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const copying = deferred<undefined>();
     const source = new Readable({ emitClose: false, read() {} });
     source.once('resume', () => {
@@ -476,7 +477,7 @@ describe('XLSX preview resource guards', () => {
   }, 800);
 
   it('retries a transient directory removal failure before admitting the next waiter', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const removing = deferred<undefined>();
     const failRemoval = deferred<undefined>();
     const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -507,7 +508,7 @@ describe('XLSX preview resource guards', () => {
   }, 800);
 
   it('logs an exhausted directory removal and admits the next waiter after the attempts', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const removing = deferred<undefined>();
     const failRemoval = deferred<undefined>();
     const remove = defined(vi.mocked(rm).getMockImplementation());
@@ -547,7 +548,7 @@ describe('XLSX preview resource guards', () => {
   }, 800);
 
   it('times out waiting for a preview slot and makes the slot available after cancellation', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const started = deferred<undefined>();
     const cancel = new AbortController();
     const reason = new Error('release the first slot');

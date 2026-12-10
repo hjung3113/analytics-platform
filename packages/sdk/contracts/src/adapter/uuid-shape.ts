@@ -1,5 +1,6 @@
-export const UUID_IN_TEXT = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
-const UUID_SHAPE = new RegExp(`^${UUID_IN_TEXT.source}$`, 'i');
+export const UUID_SHAPE_SOURCE = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
+export const UUID_IN_TEXT = new RegExp(UUID_SHAPE_SOURCE, 'g');
+const UUID_SHAPE = new RegExp(`^${UUID_SHAPE_SOURCE}$`);
 
 /**
  * Whether `value` has the UUID shape (any version, either case): the id check menus run on route ids, link targets and mock
@@ -8,4 +9,3 @@ const UUID_SHAPE = new RegExp(`^${UUID_IN_TEXT.source}$`, 'i');
 export function isUuid(value: string): boolean {
   return UUID_SHAPE.test(value);
 }
-

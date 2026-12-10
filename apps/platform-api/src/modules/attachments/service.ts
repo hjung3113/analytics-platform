@@ -537,23 +537,27 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   async function previewRoundLogEntry(input: {
     actor: AttachmentActor;
     roundId: string;
-    entry: PinnedLogEntry & { attachmentId: string };
+    attachmentId: string;
+    entry: PinnedLogEntry | undefined;
     window: { from: number; limit: number };
     signal?: AbortSignal;
   }): Promise<{ ok: true; preview: RoundLogEntryPreview } | { ok: false; code: RoundLogPreviewRefusal }> {
     const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
-    const { actor, roundId, entry, window } = input;
+    const { actor, roundId, attachmentId, entry, window } = input;
     const { rows: [row] } = await deps.db.execute<AttachmentReadRow & Record<string, unknown> & {
       name: string; storage_key: string; sha256: string; size_bytes: string | number;
     }>(sql`
       select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, size_bytes, uploaded_by_actor_id
         from voc.voc_attachments a
-       where id = ${entry.attachmentId} and parent_kind = 'validation_round_log' and parent_id = ${roundId}
+       where id = ${attachmentId} and parent_kind = 'validation_round_log' and parent_id = ${roundId}
          and intake_profile = 'log-archive' and sha256 is not null and not (${attachmentArchivedSql(sql`a`)})
     `);
     if (!row || !row.storage_key.startsWith(`${actor.workspace_id}/`)) return { ok: false, code: 'preview.not_found' };
-    if (window.from > entry.lineCount) return { ok: false, code: 'preview.line_out_of_range' };
-    await admitRead(actor, row, 'preview', window);
+    // The manifest is immutable. Judge current Round visibility once for both its metadata and its bytes.
+    const metadataOnly = !entry || window.from > entry.lineCount;
+    await admitRead(actor, row, 'preview', window, { metadataOnly });
+    if (!entry) return { ok: false, code: 'preview.not_found' };
+    if (metadataOnly) return { ok: false, code: 'preview.line_out_of_range' };
     const { signal } = input;
     const read = await previewRoundLogArchive({
       filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, window, expiresAt,
@@ -564,7 +568,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     const { ok: _ok, ...preview } = read;
     return {
       ok: true,
-      preview: { ...preview, fileRef: `${entry.attachmentId}#${entry.entryName}`, sha256: entry.contentSha256, lineCount: entry.lineCount },
+      preview: { ...preview, fileRef: `${attachmentId}#${entry.entryName}`, sha256: entry.contentSha256, lineCount: entry.lineCount },
     };
   }
 

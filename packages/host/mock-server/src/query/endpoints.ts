@@ -43,9 +43,9 @@ export type MockEndpoint<P, T> = {
   /**
    * A well-formed answer for a request whose seeded answer is empty (`isEmpty`), served in its place only by an adapter created
    * with `probeSamples: true`. An outcome check compares a forced outcome with this answer; a dev server never opts in, so the
-   * seed stays what a person sees. Same input as `handle`.
+   * seed stays what a person sees. The outcome engine consumes this sample synchronously.
    */
-  probeSample?: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId; signal?: AbortSignal | undefined }) => T | Promise<T>;
+  probeSample?: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId }) => T;
 };
 
 export const defineMockEndpoint = <P, T>(

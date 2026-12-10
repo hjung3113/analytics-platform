@@ -58,7 +58,10 @@ function cellsOf(line: string, format: ReturnType<typeof formatFor>) {
       if (unit >= 0xd800 && unit <= 0xdbff) clip--;
       clipped = true;
     }
-    cells.push(line.slice(from, clip));
+    // A substring can keep the entire decoded record alive after the window advances.
+    const units: number[] = [];
+    for (let i = from; i < clip; i++) units.push(line.charCodeAt(i));
+    cells.push(String.fromCharCode(...units));
     if (boundary < 0 || cells.length === PREVIEW_MAX_COLUMNS) {
       return { cells, clipped, extraColumns: boundary >= 0 };
     }

@@ -1,17 +1,20 @@
 import { z } from 'zod/v4';
-import { splitRoundLogFileRef, PREVIEW_MAX_ROWS, ROUND_LOG_FILE_REF_MAX } from './round-log-preview-policy.ts';
+// eslint-disable-next-line ap/no-relative-package-escape -- Emit the canonical archive pattern with the private runtime schemas.
+import { LOG_ARCHIVE_ENTRY_NAME_PATTERN } from '../../contracts/src/adapter/log-archive.ts';
+// eslint-disable-next-line ap/no-relative-package-escape -- Emit the canonical UUID pattern with the private runtime schemas.
+import { UUID_SHAPE_SOURCE } from '../../contracts/src/adapter/uuid-shape.ts';
 import { previewWindowFields } from './attachment-preview.ts';
-import { logArchiveEntrySchema } from './service-ports.ts';
+import { PREVIEW_MAX_ROWS, ROUND_LOG_FILE_REF_MAX } from './round-log-preview-policy.ts';
 import { sha256Schema } from './values.ts';
 
 const id = z.guid();
-const fileRef = z.string().max(ROUND_LOG_FILE_REF_MAX).refine(value => {
-  const ref = splitRoundLogFileRef(value);
-  return ref !== null && id.safeParse(ref.attachmentId).success && logArchiveEntrySchema.shape.name.safeParse(ref.entryName).success;
-});
+// Replace the entry name's start anchor with the attachment UUID and separator. JSON Schema emits
+// the pattern without flags, so UUID_SHAPE_SOURCE includes both cases.
+const fileRefPattern = new RegExp(`^${UUID_SHAPE_SOURCE}#${LOG_ARCHIVE_ENTRY_NAME_PATTERN.source.slice(1)}`);
+const fileRef = z.string().max(ROUND_LOG_FILE_REF_MAX).regex(fileRefPattern);
 export const roundLogEntryPreviewRequestSchema = z.strictObject({
   roundId: id,
-  fileRef: fileRef,
+  fileRef,
   line: z.number().int().positive(),
   limit: z.number().int().positive().max(PREVIEW_MAX_ROWS),
 });

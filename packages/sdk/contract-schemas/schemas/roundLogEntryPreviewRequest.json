@@ -9,7 +9,8 @@
     },
     "fileRef": {
       "type": "string",
-      "maxLength": 1024
+      "maxLength": 1024,
+      "pattern": "^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}#(?!\\/|[A-Za-z]:)(?!(?:[^/]*\\/)*\\.{1,2}(?:\\/|$))[^\\u0000-\\u001f\\u007f-\\u009f\\\\]+(?<!\\s)$"
     },
     "line": {
       "type": "integer",

@@ -12,6 +12,7 @@ import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
 
 import { errorFields, type JobLog } from '../../lib/job-log.js';
 
+import { createPreviewAdmission } from './preview-admission.js';
 import { PREVIEW_BUDGET_MS, windowCollector } from './preview-window.js';
 import { indexSharedStrings, readWorksheet, sharedStringLookup, workbookParts, workbookTabs } from './preview-xlsx-xml.js';
 import { XlsxRefusal, invalidXlsx, zipEntries, zipInflater } from './preview-xlsx-zip.js';
@@ -46,42 +47,11 @@ type XlsxPreviewInput = ({ source: Readable } | { openSource: OpenSource }) & {
   budgetMs?: number;
   signal?: AbortSignal;
   limits?: Partial<XlsxLimits>;
-  admission?: ReturnType<typeof createXlsxPreviewAdmission>;
+  admission?: ReturnType<typeof createPreviewAdmission>;
   logError?: JobLog['error'];
 };
 
-export function createXlsxPreviewAdmission(limit: number) {
-  let active = 0;
-  const waiters = new Set<() => void>();
-  function release() {
-    const next = waiters.values().next().value;
-    if (next) next();
-    else active--;
-  }
-  return {
-    async acquire(signal: AbortSignal): Promise<() => void> {
-      signal.throwIfAborted();
-      if (active < limit) {
-        active++;
-        return release;
-      }
-      return new Promise((resolve, reject) => {
-        const grant = () => {
-          waiters.delete(grant);
-          abort[Symbol.dispose]();
-          resolve(release);
-        };
-        const abort = addAbortListener(signal, () => {
-          waiters.delete(grant);
-          reject(signal.reason);
-        });
-        waiters.add(grant);
-      });
-    },
-  };
-}
-
-const processAdmission = createXlsxPreviewAdmission(PREVIEW_XLSX_MAX_CONCURRENT);
+const processAdmission = createPreviewAdmission(PREVIEW_XLSX_MAX_CONCURRENT);
 let tempSweepStarted = false;
 
 function ownSource(stream: Readable) {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { defineEndpoint, type Capability, type ContextKey, type EndpointSpec, type MenuMeta, type MenuQuery, type Permission, groupId, menuPermission } from '@ap/contracts';
 import { createMockAdapter } from '../adapter';
 import { defineMockEndpoint, MockRegistrationError, MockRequestError, serveEndpoint, type AnyMockEndpoint, type MockEndpoint } from '../query/endpoints';
@@ -6,6 +6,13 @@ import { EQUIPMENT, type RoleId } from '../world';
 import { getRole, setEndpointOutcome, setRole, setScenario, subscribeServer } from '../server';
 
 type Params = { term: string; page?: number };
+
+it('allows async endpoint handlers and requires synchronous probe samples', () => {
+  type Endpoint = MockEndpoint<Params, string>;
+  expectTypeOf<Endpoint['handle']>().returns.toEqualTypeOf<string | Promise<string>>();
+  expectTypeOf<NonNullable<Endpoint['probeSample']>>().returns.toEqualTypeOf<string>();
+});
+
 const PERIOD = { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' };
 const allUnsupported: Record<ContextKey, Capability> = {
   time: 'unsupported', roomNames: 'unsupported', line: 'unsupported', prcGroup: 'unsupported', condition: 'unsupported', selection: 'unsupported',

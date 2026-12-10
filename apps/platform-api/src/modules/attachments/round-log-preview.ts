@@ -12,7 +12,11 @@ import {
   LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_MAX_BYTES, logArchiveExtension, readRoundLogWindow, validLogArchiveEntryName,
 } from '@ap/contract-schemas/log-archive-inspector';
 
+import { createPreviewAdmission } from './preview-admission.js';
 import { XlsxRefusal, zipEntries, zipInflater } from './preview-xlsx-zip.js';
+
+const MAX_CONCURRENT_ROUND_LOG_PREVIEWS = 2;
+const processAdmission = createPreviewAdmission(MAX_CONCURRENT_ROUND_LOG_PREVIEWS);
 
 export type PinnedLogEntry = {
   entryName: string;
@@ -67,6 +71,7 @@ export async function previewRoundLogArchive(input: {
   const deadline = AbortSignal.timeout(Math.ceil(remaining));
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
   let dir: string | undefined;
+  let release: (() => void) | undefined;
   async function consume(source: AsyncIterable<Buffer>) {
     const hash = createHash('sha256');
     let size = 0;
@@ -87,8 +92,10 @@ export async function previewRoundLogArchive(input: {
   }
 
   try {
+    release = await processAdmission.acquire(signal);
     signal.throwIfAborted();
     dir = await mkdtemp(join(tmpdir(), 'ap-round-log-preview-'));
+    signal.throwIfAborted();
     const path = join(dir, 'archive');
     const source = await input.openSource(signal);
     if (!source) return { ok: false, code: 'preview.not_found' } as const;
@@ -119,6 +126,10 @@ export async function previewRoundLogArchive(input: {
     if (error instanceof Error && 'code' in error && (error.code === 'Z_DATA_ERROR' || error.code === 'Z_BUF_ERROR')) return unsupported;
     throw error;
   } finally {
-    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 2 });
+    try {
+      if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 2 });
+    } finally {
+      release?.();
+    }
   }
 }

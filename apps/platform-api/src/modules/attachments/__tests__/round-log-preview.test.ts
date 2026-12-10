@@ -14,7 +14,7 @@ const attachmentId = randomUUID();
 const entryName = 'received.gz';
 const sha = (body: Buffer) => createHash('sha256').update(body).digest('hex');
 
-function fixture(options: { deny?: boolean; failAudit?: boolean } = {}) {
+function fixture(options: { deny?: boolean; failAudit?: boolean; revokeDuringLookup?: boolean } = {}) {
   const bytes = Buffer.from('\ufeffone\r\ntwo\t2\rthree\t3\nfour');
   const archive = gzipSync(bytes);
   const row = {
@@ -31,21 +31,27 @@ function fixture(options: { deny?: boolean; failAudit?: boolean } = {}) {
     if (options.failAudit) throw new Error('audit failed');
     effects.push('audit committed');
   });
+  let denied = options.deny;
+  const assertCanRead = vi.fn(async () => {
+    if (denied) throw new HttpError('permission.denied', 'hidden Round');
+  });
   const service = createAttachmentsService({
     storage: { put: vi.fn(), get, delete: vi.fn(), exists: vi.fn() },
     auditService: {} as never, idempotencyService: {} as never, vocReadService: {} as never,
-    db: { execute: async () => ({ rows: [row] }) } as never,
+    db: { execute: async () => {
+      if (options.revokeDuringLookup) denied = true;
+      return { rows: [row] };
+    } } as never,
     parents: [{
       kind: 'validation_round_log',
-      assertCanRead: async () => {
-        if (options.deny) throw new HttpError('permission.denied', 'hidden Round');
-      },
+      assertCanRead,
       recordRead,
     }],
   });
   const entry = { attachmentId, entryName, contentSha256: sha(bytes), lineCount: 4, byteCount: bytes.length };
-  const read = () => service.previewRoundLogEntry({ actor, roundId, entry, window: { from: 2, limit: 1 } });
-  return { read, get, recordRead, effects };
+  const read = (from = 2, { known = true } = {}) =>
+    service.previewRoundLogEntry({ actor, roundId, attachmentId, entry: known ? entry : undefined, window: { from, limit: 1 } });
+  return { read, get, recordRead, effects, assertCanRead };
 }
 
 it('commits exactly one body-free audit with the requested window before opening storage', async () => {
@@ -70,4 +76,22 @@ it('refuses a hidden Round before auditing or opening storage', async () => {
   await expect(read()).rejects.toMatchObject({ code: 'permission.denied' });
   expect(get).not.toHaveBeenCalled();
   expect(recordRead).not.toHaveBeenCalled();
+});
+
+it('conceals the line bound when access is revoked after the manifest was read', async () => {
+  const { read, get, recordRead } = fixture({ revokeDuringLookup: true });
+  await expect(read(5)).rejects.toMatchObject({ code: 'permission.denied' });
+  expect(recordRead).not.toHaveBeenCalled();
+  expect(get).not.toHaveBeenCalled();
+});
+
+it.each([
+  { known: true, code: 'preview.line_out_of_range' },
+  { known: false, code: 'preview.not_found' },
+])('authorizes $code against the Round without auditing or fetching bytes', async ({ known, code }) => {
+  const { read, get, recordRead, assertCanRead } = fixture();
+  await expect(read(5, { known })).resolves.toEqual({ ok: false, code });
+  expect(assertCanRead).toHaveBeenCalledTimes(1);
+  expect(recordRead).not.toHaveBeenCalled();
+  expect(get).not.toHaveBeenCalled();
 });
