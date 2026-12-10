@@ -237,6 +237,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.projectEvents': { projectId: NO_ROW, page: 0, pageSize: 25 },
   'logLifecycle.rounds': { projectId: NO_ROW },
   'logLifecycle.roundDetail': { roundId: NO_ROW },
+  'logLifecycle.roundLogEntryPreview': { roundId: NO_ROW, fileRef: `${NO_ROW_2}#received.gz`, line: 1, limit: 1 },
   'logLifecycle.roundLogInspect': { attachmentIds: [NO_ROW] },
   'logLifecycle.projectMaterials': { projectId: NO_ROW },
   'logLifecycle.roundEvidence': { roundId: NO_ROW },
@@ -922,7 +923,8 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       // Compare inline specs and the EQV, VF review and attachment preview declarations from the SDK snapshot.
       const snapshotChecks = menuSpecs.filter(({ id }) =>
         id.startsWith('eqv.') || id.startsWith('logLifecycle.vf')
-        || id === 'logLifecycle.issueAttachmentPreview' || id === 'logKnowledge.itemAttachmentPreview');
+        || id === 'logLifecycle.issueAttachmentPreview' || id === 'logKnowledge.itemAttachmentPreview'
+        || id === 'logLifecycle.roundLogEntryPreview');
       for (const spec of [...INLINE_SPECS, ...snapshotChecks]) {
         const declared = registry.endpoint(spec.id)?.spec;
         expect({ id: spec.id, permission: declared?.permission, paramKeys: [...(declared?.paramKeys ?? [])].sort() }).toEqual({

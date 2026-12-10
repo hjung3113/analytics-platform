@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { PREVIEW_MAX_CELL_CHARS, PREVIEW_MAX_COLUMNS, PREVIEW_MAX_ROWS } from './round-log-preview-policy.ts';
 import { sha256Schema } from './values.ts';
 
 /** The longest sheet name a preview names or takes; a row citation of a sheet (#3807 d) takes the same bound. */
@@ -12,9 +13,6 @@ const sheetName = z.string().max(ATTACHMENT_PREVIEW_SHEET_NAME_MAX);
 const delimiter = z.enum(ATTACHMENT_PREVIEW_DELIMITERS);
 /** One set for request and answer, so a detected encoding can be sent back as it came. */
 const encoding = z.enum(['utf-8', 'cp949', 'utf-8-bom']);
-const maxRows = 500;
-const maxColumns = 200;
-const maxCellLength = 2_000;
 const maxSheets = 64;
 const resume = z.string().max(512);
 
@@ -22,25 +20,24 @@ export const attachmentPreviewRequestSchema = z.strictObject({
   attachmentId,
   sheet: sheetName.optional(),
   from: sourceRow,
-  limit: z.number().int().min(1).max(maxRows),
+  limit: z.number().int().min(1).max(PREVIEW_MAX_ROWS),
   encoding: encoding.optional(),
   delimiter: delimiter.optional(),
   resume: resume.optional(),
 });
 
 /** Fields both formats share; `nextFrom` is the `from` of the next window, null when no rows remain. */
-const previewFields = {
-  attachmentId,
-  sha256: sha256Schema,
+export const previewWindowFields = {
   encodingReplaced: z.boolean(),
   rows: z.array(z.strictObject({
     /** First physical line of the record, one-based from the source and counting the header, independent of the requested window. */
     row: sourceRow,
-    cells: z.array(z.string().max(maxCellLength)).max(maxColumns),
-  })).max(maxRows),
+    cells: z.array(z.string().max(PREVIEW_MAX_CELL_CHARS)).max(PREVIEW_MAX_COLUMNS),
+  })).max(PREVIEW_MAX_ROWS),
   nextFrom: sourceRow.nullable(),
   truncated: z.strictObject({ columns: z.boolean(), cells: z.boolean() }),
 };
+const previewFields = { attachmentId, sha256: sha256Schema, ...previewWindowFields };
 const sheetList = z.array(z.strictObject({ name: sheetName }));
 
 export const attachmentPreviewSchema = z.discriminatedUnion('format', [

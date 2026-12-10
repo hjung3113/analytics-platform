@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "fileRef": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "lineCount": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "encodingReplaced": {
+      "type": "boolean"
+    },
+    "rows": {
+      "maxItems": 500,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "cells": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          }
+        },
+        "required": [
+          "row",
+          "cells"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "nextFrom": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "truncated": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "boolean"
+        },
+        "cells": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "columns",
+        "cells"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "fileRef",
+    "sha256",
+    "lineCount",
+    "encodingReplaced",
+    "rows",
+    "nextFrom",
+    "truncated"
+  ],
+  "additionalProperties": false
+}

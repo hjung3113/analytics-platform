@@ -6,6 +6,7 @@ import { endpointDeclarationSchema, menuQueryContextSchema, menuQuerySchema } fr
 import { columnFilterSchema, columnFilterSpecSchema } from './column-filter.ts';
 import * as ports from './service-ports.ts';
 import { attachmentPreviewRequestSchema, attachmentPreviewSchema } from './attachment-preview.ts';
+import { roundLogEntryPreviewRequestSchema, roundLogEntryPreviewSchema } from './round-log-entry-preview.ts';
 import { shareSnapshotCommandSchema, shareSnapshotResponseSchemas } from './share-snapshot-commands.ts';
 import * as views from './saved-view-commands.ts';
 import * as tokens from './api-token.ts';
@@ -274,6 +275,8 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   logArchiveInspection: ports.logArchiveInspectionSchema,
   attachmentPreviewRequest: attachmentPreviewRequestSchema,
   attachmentPreview: attachmentPreviewSchema,
+  roundLogEntryPreviewRequest: roundLogEntryPreviewRequestSchema,
+  roundLogEntryPreview: roundLogEntryPreviewSchema,
   usageSummary: ports.usageSummarySchema,
   savedViewCommand: views.savedViewCommandSchema,
   savedViewDraft: views.savedViewDraftSchema,
@@ -362,3 +365,8 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
 };
 
 export { validationDiagnosticColumnSchema, validationDiagnosticTableSchema, validationDiagnosticItemSchema, validationDiagnosticInputSchema, validationDiagnosticResponseSchema, validationDiagnosticBodyStateSchema, validationDiagnosticListParamsSchema, validationDiagnosticItemParamsSchema, validationDiagnosticListSchema, validationDiagnosticItemResponseSchema } from './validation-diagnostic.ts';
+export { PREVIEW_MAX_COLUMNS, PREVIEW_MAX_CELL_CHARS, PREVIEW_WINDOW_MAX_CHARS,
+  ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_ENTRY_PREVIEW_PARAMS,
+  ROUND_LOG_PREVIEW_REFUSALS,
+  type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type RoundLogPreviewRefusal } from './round-log-preview-policy.ts';
+export { roundLogEntryPreviewRequestSchema, roundLogEntryPreviewSchema } from './round-log-entry-preview.ts';

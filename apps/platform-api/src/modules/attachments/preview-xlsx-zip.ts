@@ -107,7 +107,12 @@ function largeSizes(extra: Buffer, sizes: number[]): number[] {
   return invalidXlsx();
 }
 
-export async function zipEntries(file: FileHandle, size: number, signal: AbortSignal) {
+function validWorkbookEntryName(name: string): boolean {
+  return !name.startsWith('/') && !name.includes('\\') && !name.includes(':') &&
+    !name.includes('\0') && !name.split('/').some(part => part === '..' || part === '.');
+}
+
+export async function zipEntries(file: FileHandle, size: number, signal: AbortSignal, validName = validWorkbookEntryName) {
   const { count, bytes, start, end } = await directory(file, size);
   if (start > end || bytes > end - start || count > Math.floor(bytes / CENTRAL_BYTES)) invalidXlsx();
   if (count > PREVIEW_XLSX_MAX_ZIP_ENTRIES) throw new XlsxRefusal('preview.too_large');
@@ -128,8 +133,7 @@ export async function zipEntries(file: FileHandle, size: number, signal: AbortSi
     nameBytes += nameLength;
     if (nameBytes > PREVIEW_XLSX_MAX_ZIP_NAME_BYTES) throw new XlsxRefusal('preview.too_large');
     const name = (await readAt(file, offset + CENTRAL_BYTES, nameLength)).toString('utf8');
-    if (entries.has(name) || name.startsWith('/') || name.includes('\\') || name.includes(':') ||
-        name.includes('\0') || name.split('/').some(part => part === '..' || part === '.')) invalidXlsx();
+    if (entries.has(name) || !validName(name)) invalidXlsx();
     const sizes = [header.readUInt32LE(24), header.readUInt32LE(20), header.readUInt32LE(42)];
     const [inflatedBytes, compressedBytes, localOffset] = sizes.includes(U32_MAX)
       ? largeSizes(await readAt(file, offset + CENTRAL_BYTES + nameLength, extraLength), sizes)

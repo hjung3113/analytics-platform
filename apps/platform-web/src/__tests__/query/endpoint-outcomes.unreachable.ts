@@ -41,6 +41,10 @@ export const unreachableEndpointGroups = [
       'logLifecycle.validationIssueActivity', 'logLifecycle.validationIssueDetail'],
   },
   {
+    reason: 'Round log entry preview is a server capability. The Round screen does not request it yet.',
+    ids: ['logLifecycle.roundLogEntryPreview'],
+  },
+  {
     reason: 'Project materials and staged log inspection are covered by server conformance. Their screens are built by #3933 g1.',
     ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogInspect'],
   },

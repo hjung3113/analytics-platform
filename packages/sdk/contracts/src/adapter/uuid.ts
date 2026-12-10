@@ -1,3 +1,6 @@
+import { isUuid, UUID_IN_TEXT } from './uuid-shape.js';
+export { isUuid } from './uuid-shape.js';
+
 /**
  * A random UUIDv4 (RFC 9562 §5.4) in any browser context: the shape an `Idempotency-Key` must have (servers accept only
  * UUIDv4), and a safe unique id anywhere else.
@@ -21,17 +24,7 @@ export function randomUuidV4(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-const UUID_IN_TEXT = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
-const UUID_SHAPE = new RegExp(`^${UUID_IN_TEXT.source}$`, 'i');
 const ID_PREFIX_LENGTH = 8;
-
-/**
- * Whether `value` has the UUID shape (any version, either case): the id check menus run on route ids, link targets and mock
- * inputs. It checks the shape only; the server still decides whether the id exists and is readable.
- */
-export function isUuid(value: string): boolean {
-  return UUID_SHAPE.test(value);
-}
 
 function formatUuidPrefix(id: string): string {
   return `${id.slice(0, ID_PREFIX_LENGTH)}…`;

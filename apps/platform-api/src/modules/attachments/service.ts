@@ -41,6 +41,7 @@ import type { IdempotencyService } from '../core/idempotency/idempotency-service
 import { runIdempotentCommand } from '../core/idempotency/idempotent-command.js';
 import type { VocAttachmentReader, VocPublicAttachmentReader } from '../voc/index.js';
 import {
+  type AttachmentReadRow,
   type AttachmentActor,
   type AttachmentLinkRow,
   type AttachmentParentKind,
@@ -52,11 +53,12 @@ import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
 import { isTextPreviewExtension, previewText } from './preview-text.js';
 import { PREVIEW_BUDGET_MS } from './preview-window.js';
+import { type PinnedLogEntry, previewRoundLogArchive } from './round-log-preview.js';
 import { previewXlsx } from './preview-xlsx.js';
 import { attachmentArchivedSql } from './repo-read.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
-import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
+import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest, RoundLogEntryPreview, RoundLogPreviewRefusal } from '@ap/contract-schemas';
 import { dataFileExtension, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
 import type { RoleLevel } from '@ap/feature-shared';
 
@@ -532,6 +534,40 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     };
   }
 
+  async function previewRoundLogEntry(input: {
+    actor: AttachmentActor;
+    roundId: string;
+    entry: PinnedLogEntry & { attachmentId: string };
+    window: { from: number; limit: number };
+    signal?: AbortSignal;
+  }): Promise<{ ok: true; preview: RoundLogEntryPreview } | { ok: false; code: RoundLogPreviewRefusal }> {
+    const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
+    const { actor, roundId, entry, window } = input;
+    const { rows: [row] } = await deps.db.execute<AttachmentReadRow & Record<string, unknown> & {
+      name: string; storage_key: string; sha256: string; size_bytes: string | number;
+    }>(sql`
+      select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, size_bytes, uploaded_by_actor_id
+        from voc.voc_attachments a
+       where id = ${entry.attachmentId} and parent_kind = 'validation_round_log' and parent_id = ${roundId}
+         and intake_profile = 'log-archive' and sha256 is not null and not (${attachmentArchivedSql(sql`a`)})
+    `);
+    if (!row || !row.storage_key.startsWith(`${actor.workspace_id}/`)) return { ok: false, code: 'preview.not_found' };
+    if (window.from > entry.lineCount) return { ok: false, code: 'preview.line_out_of_range' };
+    await admitRead(actor, row, 'preview', window);
+    const { signal } = input;
+    const read = await previewRoundLogArchive({
+      filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, window, expiresAt,
+      ...(signal ? { signal } : {}),
+      openSource: async signal => (await getStoredObject(row.storage_key, { signal }))?.stream ?? null,
+    });
+    if (!read.ok) return read;
+    const { ok: _ok, ...preview } = read;
+    return {
+      ok: true,
+      preview: { ...preview, fileRef: `${entry.attachmentId}#${entry.entryName}`, sha256: entry.contentSha256, lineCount: entry.lineCount },
+    };
+  }
+
   // ── previewAttachment (#3807 c1) ────────────────────────────────────────
   //
   // One window of a stored data file, read on the server. Same row rules as download (active row,
@@ -703,6 +739,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       intakeLogArchive({ newUploadObject, putObject, discardObject, recordUpload }, req, args),
     downloadAttachment,
     previewAttachment,
+    previewRoundLogEntry,
     readUnlinkedUpload,
   };
 }

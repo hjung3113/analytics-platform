@@ -3,7 +3,7 @@ import type { TipTapDoc } from '@ap/ui';
 import type { FilePreviewRequest, FilePreviewWindow, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
-import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
+import { defineAction, defineEndpoint, menuPermission, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type EndpointSpec } from '@ap/contracts';
 
 export const PROJECT_MANAGE = menuPermission('lifecycle:project-manage');
 export const ROUND_MANAGE = menuPermission('lifecycle:round-manage');
@@ -49,6 +49,10 @@ export const issueAttachmentPreviewEndpoint = defineEndpoint<FilePreviewRequest 
   id: 'logLifecycle.issueAttachmentPreview', menuId: 'log-models', permission: 'platform:view', requiresScope: false,
   context: {}, kinds: [], mergeTimeDomain: false,
   paramKeys: { issueId: true, attachmentId: true, from: true, limit: true, sheet: true, encoding: true, delimiter: true, resume: true },
+});
+export const roundLogEntryPreviewEndpoint = defineEndpoint<RoundLogEntryPreviewRequest, RoundLogEntryPreview | null>({
+  id: ROUND_LOG_ENTRY_PREVIEW_ID, menuId: 'log-models', permission: 'platform:view', requiresScope: false,
+  context: {}, kinds: [], mergeTimeDomain: false, paramKeys: ROUND_LOG_ENTRY_PREVIEW_PARAMS,
 });
 const actionInputs: Record<string, string[]> = {
   projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], requestRestore: ['id'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
@@ -121,7 +125,7 @@ for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actio
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission, requiresScope: false, inputKeys: keys(input),
   concurrency: 'version', invalidates: [vfReviewItems],
 });
-export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint];
+export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint];
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
 export {

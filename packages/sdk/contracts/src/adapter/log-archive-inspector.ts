@@ -6,8 +6,10 @@ import {
 
 export { ROUND_LOG_MAX_FILES, ROUND_LOG_MAX_COMPRESSED_BYTES, LOG_ARCHIVE_TOTAL_MAX_BYTES,
   roundLogBudgetCutoff, roundLogFiles, roundLogRefusal, roundLogSampleSet, roundLogUpload, type RoundLogInspectRow, type RoundLogUpload } from './log-archive.js';
-export { LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_MAX_BYTES, LOG_ARCHIVE_MIME_TYPES, logArchiveExtension } from './log-archive.js';
+export { LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_MAX_BYTES, LOG_ARCHIVE_MIME_TYPES, logArchiveExtension, validLogArchiveEntryName } from './log-archive.js';
 export type { LogArchiveEntry, LogArchiveInspection, LogArchiveRefusal } from './log-archive.js';
+
+export { parseRoundLogFileRef, readRoundLogWindow } from '../round-log-entry-preview.js';
 
 const ZIP_END = 0x06054b50;
 const ZIP64_END = 0x06064b50;
@@ -322,6 +324,25 @@ function gzipBody(bytes: Uint8Array, view: DataView) {
 
 function* chunks(bytes: Uint8Array) {
   for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) yield bytes.subarray(offset, offset + CHUNK_BYTES);
+}
+
+/** Open one known entry from already inspected, immutable compressed bytes (the in-memory mock store). */
+export function openInspectedArchiveEntry(
+  filename: string, bytes: Uint8Array, entryName: string, io: Pick<InspectionIO, 'inflate' | 'decodeName'>,
+): AsyncIterable<Uint8Array> | Iterable<Uint8Array> | null {
+  switch (logArchiveExtension(filename)) {
+    case '.gz': {
+      if (filename !== entryName) return null;
+      const gzip = gzipBody(bytes, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      return io.inflate(gzip.body, 'deflate-raw');
+    }
+    case '.zip': {
+      const entry = zipBodies(bytes, io.decodeName).find(item => !item.directory && item.name === entryName);
+      if (!entry) return null;
+      return entry.method === STORED ? chunks(entry.body) : io.inflate(entry.body, 'deflate-raw');
+    }
+    default: return null;
+  }
 }
 
 function checkHead(head: Uint8Array) {

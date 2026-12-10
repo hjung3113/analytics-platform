@@ -12,7 +12,7 @@ export type MockEndpoint<P, T> = {
    * "no constraint", and `actor` — the session actor pinned when the request arrived (sources keyed by who asks).
    * Throw `MockRequestError` to refuse a request only the data can judge (e.g. a cursor issued to another actor).
    */
-  handle: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId }) => T;
+  handle: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId; signal?: AbortSignal | undefined }) => T | Promise<T>;
   isEmpty?: (data: T) => boolean;
   /** Overrides period-based Data Trust for non-empty, well-formed mart responses. */
   provisional?: (input: { data: T; params: P; context: GlobalContext }) => boolean;
@@ -45,7 +45,7 @@ export type MockEndpoint<P, T> = {
    * with `probeSamples: true`. An outcome check compares a forced outcome with this answer; a dev server never opts in, so the
    * seed stays what a person sees. Same input as `handle`.
    */
-  probeSample?: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId }) => T;
+  probeSample?: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId; signal?: AbortSignal | undefined }) => T | Promise<T>;
 };
 
 export const defineMockEndpoint = <P, T>(
@@ -58,7 +58,7 @@ export type AnyMockEndpoint = MockEndpoint<any, any>;
 
 /** Thrown by a handler to refuse a request for a reason only the data can judge. */
 export class MockRequestError extends Error {
-  constructor(message: string, readonly outcome: 'error' | 'too_large' | 'ok' = 'error') {
+  constructor(message: string, readonly outcome: 'error' | 'too_large' | 'ok' | 'timeout' = 'error') {
     super(message);
     this.name = 'MockRequestError';
   }
@@ -181,7 +181,7 @@ export async function serveEndpoint(
       isEmpty: endpoint.isEmpty,
       provisionalOf: endpoint.provisional ? data => endpoint.provisional!({ data, params: req.params, context: global }) : undefined,
       responseMetadata: endpoint.responseMetadata,
-      compute: ({ equipment, role }) => endpoint.handle({ equipment, context: global, params: req.params, actor: role }),
+      compute: ({ equipment, role }) => endpoint.handle({ equipment, context: global, params: req.params, actor: role, signal }),
       probeSample: opts?.probeSamples && endpoint.probeSample
         ? ({ equipment, role }) => endpoint.probeSample!({ equipment, context: global, params: req.params, actor: role })
         : undefined,
