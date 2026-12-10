@@ -94,6 +94,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const dialogAttempt = saveShare.kind === 'idle' ? null : saveShare.attempt;
   const saveOpen = saveShare.kind === 'saving';
   const handoffAttempt = saveShare.kind === 'handing-off' ? saveShare.attempt : null;
+  const closeSave = () => {
+    if (dialogAttempt !== null) dispatchSaveShare({ type: 'close-save', attempt: dialogAttempt });
+  };
   const shareOpen = saveShare.kind === 'sharing' || saveShare.kind === 'shared';
   const shareError = saveShare.kind === 'sharing' ? saveShare.error : null;
   const [manageOpen, setManageOpen] = useState(false);
@@ -462,7 +465,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     />
     {!external && note && <span role="status" className="max-w-56 truncate text-xs text-text-secondary" title={noteTitle}>{note}</span>}
     <SaveViewDialog
-      open={saveOpen} onOpenChange={next => { if (!next && dialogAttempt !== null) dispatchSaveShare({ type: 'close-save', attempt: dialogAttempt }); }} units={['menu-view', 'condition-set']} {...(updatable ? { updatable } : {})} initialMode="new"
+      open={saveOpen} onOpenChange={next => { if (!next) closeSave(); }} units={['menu-view', 'condition-set']} {...(updatable ? { updatable } : {})} initialMode="new"
       context={captureApplied({ global: host.global, page: [] }, support).context} hasDraft={unapplied} returnFocusRef={external?.anchorRef ?? saveTrigger}
       visibilityOptions={[{ value: 'private', label: m('savedViewVisibilityPrivate') }, { value: 'share', label: m('savedViewVisibilityShare'), hint: m('savedViewVisibilityShareHint') }]}
       showMyMenus={store.listMyMenus !== undefined}

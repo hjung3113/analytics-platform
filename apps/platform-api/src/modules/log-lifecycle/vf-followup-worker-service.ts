@@ -1,6 +1,7 @@
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import type { ClaimFilter } from './domain/claim-filter.js';
 import type { VfFollowupReceipt, VfFollowupResultReceipt } from './domain/vf-followup.js';
 import { parseVfFollowupClaim, parseVfFollowupHeartbeat, parseVfFollowupResult, vfFollowupResultDigest } from './domain/vf-followup-worker-input.js';
 import { LeaseLostError } from './queue-service.js';
@@ -30,7 +31,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     if (!parsed.success) throw new HttpError('validation.failed', 'VF claim refused', { fields: parsed.fields });
 
     try {
-      return await claimAvailable(caller);
+      return await claimAvailable(caller, parsed.data);
     } catch (error) {
       // A Round that became hidden after the last write rolls back the whole claim, expiries included, and answers
       // "nothing claimable" (204). The worker's next poll selects with the current visibility; no in-request retry,
@@ -40,7 +41,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     }
   }
 
-  async function claimAvailable(caller: TokenWorkerCaller) {
+  async function claimAvailable(caller: TokenWorkerCaller, filter: ClaimFilter) {
     return workerWrite(caller, async (tx) => {
       const { workspaceId, actorId, tokenId } = caller;
       const writtenRequestIds = new Set<string>();
@@ -60,7 +61,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
 
       const { leaseSeconds } = await getQueueSettings(tx, workspaceId);
       while (true) {
-        const row = await lockNextVfFollowup(tx, caller);
+        const row = await lockNextVfFollowup(tx, caller, filter);
         if (!row) {
           await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, writtenRequestIds);
           return null;

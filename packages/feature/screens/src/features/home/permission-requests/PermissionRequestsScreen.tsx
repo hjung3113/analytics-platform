@@ -49,6 +49,7 @@ import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/h
 import {
   CAPABILITIES,
   type MinePermissionRequestRow,
+  type PermissionGroupItem,
   OPEN_PERMISSION_REQUEST_STATUSES,
   PERMISSION_BATCH_MAX_ITEMS,
   grantOpensScreensFor,
@@ -62,6 +63,8 @@ import {
 } from '@ap/feature-shared';
 import {
   Button,
+  FormSurfaceSubmit,
+  useFormSurface,
   FormLayout,
   GROUPED_SELECTION_MESSAGES,
   GroupedSelectionList,
@@ -90,6 +93,10 @@ const SELECTION_COPY = GROUPED_SELECTION_MESSAGES.ko;
 const REFUSAL_REASON_ROWS = 5;
 // The request target kind: a feature capability (today's form) or a Site·공정 `scope.read` target (ADR-0154).
 type TargetKind = 'capability' | PermissionScopeTargetKind;
+type CapabilitySelection = {
+  origin: Pick<PermissionGroupItem, 'id' | 'capabilities'> | null;
+  selected: string[];
+};
 type PermissionRequestsProps = {
   permissionGroup?: string;
   groupLink?: (id: string) => string;
@@ -102,7 +109,7 @@ export function PermissionRequestsScreen(props: PermissionRequestsProps = {}): R
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
-      <NewRequestForm key={JSON.stringify([props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} />
+      <NewRequestForm key={JSON.stringify([props.permissionGroup, props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} />
       <MyRequests />
     </div>
   );
@@ -119,37 +126,29 @@ function useManagedSystemsQuery() {
 }
 
 function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo }: PermissionRequestsProps): React.ReactElement {
-  const { notifyError, notifySuccess } = useHostSeam();
+  const { notifySuccess } = useHostSeam();
   const roleLevel = useMeBridge().data?.actor.role_level;
   const isRoleLevel = (value: string | undefined): value is RoleLevel =>
     (ROLE_LEVEL_VALUES as readonly (string | undefined)[]).includes(value);
   const queryClient = useQueryClient();
   const managedSystems = useManagedSystemsQuery();
   const [targetKind, setTargetKind] = React.useState<TargetKind>('capability');
+  const [submittedKind, setSubmittedKind] = React.useState<TargetKind | null>(null);
   const [scopeSite, setScopeSite] = React.useState('');
   const [scopeRoom, setScopeRoom] = React.useState('');
-  const [scopeError, setScopeError] = React.useState<{ site: string | null; room: string | null }>({
-    site: null,
-    room: null,
-  });
-  const scopeSiteRef = React.useRef<HTMLButtonElement>(null);
-  const scopeRoomRef = React.useRef<HTMLButtonElement>(null);
   const scopeKind: PermissionScopeTargetKind | null = targetKind === 'capability' ? null : targetKind;
   const isScope = scopeKind !== null;
-  const [chosenCapabilities, setCapabilities] = React.useState<string[] | null>(null);
+  const [selection, setSelection] = React.useState<CapabilitySelection | null>(null);
   const requiresScreenRole = (capability: string) =>
     isRoleLevel(roleLevel) && !grantOpensScreensFor(capability, roleLevel);
-  const [origin, setOrigin] = React.useState<{ id: string; capabilities: string[] } | null>(null);
+  const [linkedGroup, setLinkedGroup] = React.useState<CapabilitySelection | null>(null);
   const [selectionVersion, setSelectionVersion] = React.useState(0);
   const [batchError, setBatchError] = React.useState<{ capability: string; message: string } | null>(null);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [chosenManagedSystemId, setManagedSystemId] = React.useState<string | null>(null);
   const [requestReturnTo, setRequestReturnTo] = React.useState(returnTo);
   const [reason, setReason] = React.useState('');
-  const [reasonError, setReasonError] = React.useState<string | null>(null);
-  const [capabilityError, setCapabilityError] = React.useState<string | null>(null);
-  const [systemError, setSystemError] = React.useState<string | null>(null);
   const capabilityRef = React.useRef<HTMLDivElement>(null);
-  const systemRef = React.useRef<HTMLButtonElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
 
   // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. A declared
@@ -159,13 +158,17 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   // Until the reader's Role Level is known every requestable capability is listed; the server still decides.
   const requestablePlatform = REQUESTABLE_CAPABILITIES.filter(capability => !isRoleLevel(roleLevel) || roleLevelMayHold(capability, roleLevel));
   const requestable: string[] = [...requestablePlatform, ...requestableDeclared.map(item => item.id)];
-  const capabilities = chosenCapabilities ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
+  const initialCapabilities = linkedGroup?.selected ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
+  // The linked response remains the reset baseline. Only an untouched selection follows it live.
+  const capabilities = selection?.selected ?? initialCapabilities;
+  const origin = selection === null ? linkedGroup?.origin : selection.origin;
   const showFindingRoleNote = !isScope && capabilities.some(requiresScreenRole);
   const takesManagedSystem = (capability: string) => managedSystemScope(capability) !== 'none';
   // Held exclusions must not erase the group's chosen target or hide its control.
   const systemCapabilities = (origin?.capabilities ?? capabilities).filter(takesManagedSystem);
   const showManagedSystem = !isScope && systemCapabilities.length > 0;
   const managedSystemOptional = systemCapabilities.every(capability => managedSystemScope(capability) === 'optional');
+  const limitMessageId = React.useId();
   const overLimit = !isScope && capabilities.length > PERMISSION_BATCH_MAX_ITEMS;
   const activeSystems = (managedSystems.data?.items ?? []).filter((ms) => ms.archived_at === null);
   const systemLabels = managedSystemLabels(activeSystems);
@@ -176,16 +179,28 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const systemMissing = requiresSelectedSystem && (managedSystemId === '' || managedSystemId === WORKSPACE_WIDE);
   const noSystemsAvailable =
     requiresSelectedSystem && activeSystems.length === 0;
-  const trimmedReason = reason.trim();
-  const requestDetails = { reason: trimmedReason, ...(requestReturnTo ? { return_route_intent: requestReturnTo } : {}) };
   const sentManagedSystemId =
     showManagedSystem && managedSystemId !== '' && managedSystemId !== WORKSPACE_WIDE
       ? managedSystemId
       : undefined;
+  const trimmedReason = reason.trim();
+  const requestDetails = { reason: trimmedReason, ...(requestReturnTo ? { return_route_intent: requestReturnTo } : {}) };
   // A changed request body gets a new key; a retry of the same body reuses it.
   const { key, markConsumed } = useIdempotencyKey(JSON.stringify(isScope
     ? [targetKind, scopeSite, scopeRoom, requestDetails]
     : [capabilities, sentManagedSystemId, origin?.id, requestDetails]));
+
+  function resetRequest() {
+    setSelection({ selected: [], origin: null });
+    setBatchError(null);
+    setSubmitError(null);
+    setManagedSystemId('');
+    setRequestReturnTo(undefined);
+    setScopeSite('');
+    setScopeRoom('');
+    setReason('');
+    surface.clearErrors();
+  }
 
   const mutation = useMutation({
     retry: false,
@@ -211,17 +226,9 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     onSuccess: async (_result, items) => {
       markConsumed();
       notifySuccess(COPY.sent);
-      setCapabilities([]);
-      setOrigin(null);
-      setBatchError(null);
-      setManagedSystemId('');
-      setRequestReturnTo(undefined);
-      setScopeSite('');
-      setScopeRoom('');
-      setReason('');
-      setReasonError(null);
-      setCapabilityError(null);
-      setSystemError(null);
+      setSubmittedKind(targetKind);
+      surface.markSaved();
+      resetRequest();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: permissionRequestsMineKey }),
         queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
@@ -243,10 +250,10 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         return;
       }
       if (error instanceof ApiError && error.code === 'validation.sensitive_reason_required') {
-        setReasonError(message);
+        surface.setServerErrors({ reason: message });
         return;
       }
-      notifyError(message);
+      setSubmitError(message);
     },
   });
 
@@ -256,45 +263,60 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     if (sent) capabilityRef.current?.focus();
   }, [sent]);
 
-  const submit = () => {
-    if (overLimit) return;
-    setBatchError(null);
-    if (scopeKind !== null) {
-      const scopeMissing = scopeTargetMissing({ kind: scopeKind, site: scopeSite, room: scopeRoom });
-      setScopeError({
-        site: scopeMissing === 'site' ? PERMISSION_SCOPE_COPY.siteMissing : null,
-        room: scopeMissing === 'room' ? PERMISSION_SCOPE_COPY.roomMissing : null,
-      });
-      setReasonError(trimmedReason === '' ? COPY.reasonMissing : null);
-      if (scopeMissing === 'site') scopeSiteRef.current?.focus();
-      else if (scopeMissing === 'room') scopeRoomRef.current?.focus();
-      else if (trimmedReason === '') reasonRef.current?.focus();
-      else mutation.mutate([]);
-      return;
-    }
-    const missing = {
-      capability: capabilities.length === 0,
-      system: systemMissing || noSystemsAvailable,
-      reason: trimmedReason === '',
-    };
-    setCapabilityError(missing.capability ? COPY.capabilityMissing : null);
-    setSystemError(missing.system ? COPY.managedSystemMissing : null);
-    setReasonError(missing.reason ? COPY.reasonMissing : null);
-    if (missing.capability) capabilityRef.current?.focus();
-    else if (missing.system) systemRef.current?.focus();
-    else if (missing.reason) reasonRef.current?.focus();
-    else mutation.mutate(capabilities.map(capability => ({
-      requested_capability: capability,
-      ...(takesManagedSystem(capability) && sentManagedSystemId !== undefined ? { requested_managed_system_id: sentManagedSystemId } : {}),
-    })));
+  const scopeMissing = scopeKind === null ? null : scopeTargetMissing({ kind: scopeKind, site: scopeSite, room: scopeRoom });
+  const validation = {
+    capability: !isScope && capabilities.length === 0 ? COPY.capabilityMissing : '',
+    system: !isScope && (systemMissing || noSystemsAvailable) ? COPY.managedSystemMissing : '',
+    site: scopeMissing === 'site' ? PERMISSION_SCOPE_COPY.siteMissing : '',
+    room: scopeMissing === 'room' ? PERMISSION_SCOPE_COPY.roomMissing : '',
+    reason: trimmedReason === '' ? COPY.reasonMissing : '',
   };
+  const openerSystemCapabilities = (linkedGroup?.origin?.capabilities ?? initialCapabilities).filter(takesManagedSystem);
+  const openerDefaultsToWorkspace = openerSystemCapabilities.length > 0 &&
+    openerSystemCapabilities.every(capability => managedSystemScope(capability) === 'optional');
+  const openerSystem = initialSystem?.id ?? (openerDefaultsToWorkspace ? WORKSPACE_WIDE : '');
+  const openerActive = submittedKind === null;
+  const surface = useFormSurface({
+    values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, site: scopeSite, room: scopeRoom, reason },
+    defaults: {
+      targetKind: submittedKind ?? 'capability',
+      capability: JSON.stringify(openerActive ? initialCapabilities : []),
+      system: openerActive ? openerSystem : '',
+      origin: openerActive ? linkedGroup?.origin?.id : undefined,
+      site: '',
+      room: '',
+      reason: '',
+    },
+    onClose: () => {
+      resetRequest();
+      setTargetKind('capability');
+      setSubmittedKind(null);
+      setSelection(null);
+      setManagedSystemId(null);
+      setRequestReturnTo(returnTo);
+    },
+    disabledReason: overLimit ? { describedBy: limitMessageId } : Object.values(validation).find(Boolean),
+    validate: () => validation,
+    onSubmitAttempt: () => {
+      setBatchError(null);
+      setSubmitError(null);
+    },
+    onSubmit: async () => {
+      const items = isScope ? [] : capabilities.map(capability => ({
+        requested_capability: capability,
+        ...(takesManagedSystem(capability) && sentManagedSystemId !== undefined ? { requested_managed_system_id: sentManagedSystemId } : {}),
+      }));
+      // The mutation reports server errors next to the request fields or actions.
+      await mutation.mutateAsync(items).catch(() => {});
+    },
+  });
+  const { capability: capabilityError, system: systemError, reason: reasonError } = surface.errors;
 
-  const onCapabilityChange = (next: string[]) => {
-    if (origin && next.some(capability => !origin.capabilities.includes(capability))) setOrigin(null);
-    setCapabilities(next);
+  const onCapabilityChange = (next: string[], nextOrigin: CapabilitySelection['origin']) => {
+    setSelection({ selected: next, origin: nextOrigin });
     setBatchError(null);
-    setCapabilityError(null);
-    setSystemError(null);
+    surface.clearError('capability');
+    surface.clearError('system');
     const nextSystemCapabilities = next.filter(takesManagedSystem);
     if (nextSystemCapabilities.length > 0 && nextSystemCapabilities.every(capability => managedSystemScope(capability) === 'optional') && managedSystemId === '') setManagedSystemId(WORKSPACE_WIDE);
     else if (nextSystemCapabilities.some(capability => managedSystemScope(capability) !== 'optional') && managedSystemId === WORKSPACE_WIDE) setManagedSystemId('');
@@ -303,18 +325,28 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const onManualCapabilityChange = (next: string[]) => {
     if (mutation.isPending) return;
     setSelectionVersion(version => version + 1);
-    setOrigin(null);
-    onCapabilityChange(next);
+    onCapabilityChange(next, null);
   };
+
+  function pickGroup(group: PermissionGroupItem, next: string[]) {
+    setTargetKind('capability');
+    onCapabilityChange(next, { id: group.id, capabilities: group.capabilities });
+  }
+
+  function applyLinkedGroup(group: PermissionGroupItem, selected: string[]) {
+    setLinkedGroup({ origin: { id: group.id, capabilities: group.capabilities }, selected });
+  }
 
   const header = (
     <>
       <h2 id="permission-request-new-title" className="text-base font-semibold text-text-primary">
         {COPY.newRequest}
       </h2>
-      <PermissionGroupCatalog selected={origin?.id ?? null} selectionVersion={selectionVersion} requestable={requestable}
+      <PermissionGroupCatalog selected={origin?.id ?? null} followLink={selection === null}
+        selectionVersion={selectionVersion} requestable={requestable} openerSystemId={initialSystem?.id}
         {...(sentManagedSystemId ? { managedSystemId: sentManagedSystemId } : {})} {...(permissionGroup ? { linkId: permissionGroup } : {})} {...(groupLink ? { groupLink } : {})}
-        disabled={mutation.isPending} onPick={(group, next) => { setTargetKind('capability'); onCapabilityChange(next); setOrigin({ id: group.id, capabilities: group.capabilities }); }} />
+        disabled={mutation.isPending} onPick={pickGroup}
+        onLinkedPick={applyLinkedGroup} />
       <div className="flex flex-col gap-2">
         <Label htmlFor="permission-request-target-kind">{COPY.targetKind}</Label>
         <Select
@@ -322,11 +354,12 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
           onValueChange={(next) => {
             setTargetKind(next as TargetKind);
             setSelectionVersion(version => version + 1);
-            setOrigin(null);
+            setSelection({ selected: capabilities, origin: null });
             setBatchError(null);
             setScopeSite('');
             setScopeRoom('');
-            setScopeError({ site: null, room: null });
+            surface.clearError('site');
+            surface.clearError('room');
           }}
           disabled={mutation.isPending}
         >
@@ -353,13 +386,12 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       onChange={(next) => {
         setScopeSite(next.site);
         setScopeRoom(next.room);
-        setScopeError({ site: null, room: null });
+        surface.clearError('site');
+        surface.clearError('room');
       }}
       disabled={mutation.isPending}
-      siteError={scopeError.site}
-      roomError={scopeError.room}
-      siteRef={scopeSiteRef}
-      roomRef={scopeRoomRef}
+      siteError={surface.errors.site || null}
+      roomError={surface.errors.room || null}
     />
   ) : null;
 
@@ -371,13 +403,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         tabIndex={-1}
         className="flex flex-col gap-2 rounded-md scroll-mt-[var(--page-sticky-offset,0px)] outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
         aria-labelledby="permission-request-capability-label"
-        aria-invalid={capabilityError !== null}
+        aria-invalid={Boolean(capabilityError)}
         aria-describedby={
-          capabilityError !== null ? 'permission-request-capability-error' : undefined
+          capabilityError ? 'permission-request-capability-error' : undefined
         }
       >
         <Label id="permission-request-capability-label">{COPY.capability}</Label>
-        {capabilityError !== null && (
+        {Boolean(capabilityError) && (
           <p
             id="permission-request-capability-error"
             role="alert"
@@ -425,18 +457,20 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
           <Select
             value={managedSystemId}
             onValueChange={(next) => {
+              if (permissionGroup && selection === null) {
+                setSelection({ selected: capabilities, origin: origin ?? null });
+              }
               setManagedSystemId(next);
-              setSystemError(null);
+              surface.clearError('system');
             }}
             disabled={mutation.isPending}
           >
             <SelectTrigger
-              ref={systemRef}
               id="permission-request-managed-system"
               aria-label={COPY.managedSystem}
-              aria-invalid={systemError !== null}
+              aria-invalid={Boolean(systemError)}
               aria-describedby={
-                systemError !== null ? 'permission-request-managed-system-error' : undefined
+                systemError ? 'permission-request-managed-system-error' : undefined
               }
             >
               <SelectValue placeholder={COPY.managedSystemPlaceholder} />
@@ -454,7 +488,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
               </SelectGroup>
             </SelectContent>
           </Select>
-          {systemError !== null && (
+          {Boolean(systemError) && (
             <p
               id="permission-request-managed-system-error"
               role="alert"
@@ -477,14 +511,14 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         maxLength={REASON_MAX}
         value={reason}
         disabled={mutation.isPending}
-        aria-invalid={reasonError !== null}
-        aria-describedby={reasonError !== null ? 'permission-request-reason-error' : undefined}
+        aria-invalid={Boolean(reasonError)}
+        aria-describedby={reasonError ? 'permission-request-reason-error' : undefined}
         onChange={(event) => {
           setReason(event.target.value);
-          setReasonError(null);
+          surface.clearError('reason');
         }}
       />
-      {reasonError !== null && (
+      {Boolean(reasonError) && (
         <p
           id="permission-request-reason-error"
           role="alert"
@@ -542,37 +576,31 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       {managedSystemField}
       {reasonField}
       {findingRoleNote}
-      {overLimit ? <p role="alert" className="text-xs text-text-danger">{COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p> : null}
+      {overLimit && <p id={limitMessageId} role="alert" className="text-xs text-text-danger">{COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p>}
       {batchError ? <p role="alert" className="text-xs text-text-danger">{getCapabilityDisplayLabel(batchError.capability, declared)}: {batchError.message}</p> : null}
     </>
   );
 
   const actions = (
-    <Button
-      type="submit"
-      variant="primary"
-      size="sm"
-      aria-describedby={showFindingRoleNote ? 'permission-request-finding-role-note' : undefined}
-      disabled={mutation.isPending || overLimit}
-    >
-      {COPY.submit}
-    </Button>
+    <>
+      {submitError && <p role="alert" className="basis-full text-xs text-text-danger">{submitError}</p>}
+      <FormSurfaceSubmit {...surface.submitProps}
+        variant="primary" size="sm"
+        aria-describedby={showFindingRoleNote ? 'permission-request-finding-role-note' : undefined}
+      >
+        {COPY.submit}
+      </FormSurfaceSubmit>
+    </>
   );
 
   return (
     <section aria-labelledby="permission-request-new-title">
-      <form
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (mutation.isPending) return;
-          submit();
-        }}
-      >
+      <form {...surface.formProps}>
         <FormLayout header={header} actions={actions} summary={summary}>
           {isScope ? <>{scopeFields}{reasonField}</> : capabilityField}
         </FormLayout>
       </form>
+      {surface.confirmation}
     </section>
   );
 }

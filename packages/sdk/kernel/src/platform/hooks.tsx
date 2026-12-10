@@ -1,4 +1,4 @@
-import { use, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { PortCache } from '../scope/selection-port-cache';
 import type { QueryEngine } from '../query/query-engine';
 import type { MenuEntry } from '../registry/registry';
@@ -142,16 +142,26 @@ export function useSelectionPortCache(): PortCache {
  * Inside a pane, only document reload/tab close asks; main/pane navigation never blocks or discards pane edits.
  * Unregisters when `dirty` turns false or the component unmounts. A no-op outside a provider.
  */
-export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): void {
+export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): () => void {
   const guard = useContext(AppContext)?.internal.guard;
   const unloadOnly = useContext(PaneScreenContext) !== null;
   const lent = useContext(LentPanelPlatformContext) !== null;
   const latest = useRef<UnsavedGuardOptions>(options ?? {});
+  const unregister = useRef<(() => void) | null>(null);
   useLayoutEffect(() => { latest.current = options ?? {}; });
   useEffect(() => {
     if (!dirty || !guard || lent) return;
-    return guard.register(() => latest.current, { unloadOnly });
+    const release = guard.register(() => latest.current, { unloadOnly });
+    unregister.current = release;
+    return () => {
+      release();
+      unregister.current = null;
+    };
   }, [dirty, guard, unloadOnly, lent]);
+  return useCallback(() => {
+    unregister.current?.();
+    unregister.current = null;
+  }, []);
 }
 
 /** The navigation waiting for the person's answer, or null (`@ap/kernel/host`). The shell renders the confirmation and calls `confirm()` or `cancel()`. Throws outside a provider. */

@@ -328,7 +328,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - 삭제 또는 조회 권한 없음이 확인된 경우 소비자는 `missing`과 요청한 `id`를 넘긴다. 서랍은 모노 ID 제목과 닫기 버튼, 공유 `StateMessage` «이 항목을 찾을 수 없습니다 — 삭제되었거나 볼 권한이 없습니다»를 표시한다. «선택 해제»는 `onClose`로 선택을 지운다.
 - 닫기 왼쪽 `@ap/ui` `Button` `ghost`·`icon-sm`은 «크게 보기»/«원래 크기로» 접근 이름과 아이콘 툴팁을 갖는다(ko/en). 펼쳐도 입력·리치 에디터·본문 스크롤 DOM을 다시 마운트하지 않는다. `DetailPanelReadingColumn`은 `regions`를 선언하지 않은 펼친 내용과 모든 footer를 가운데 48rem 이내로 맞추고 하단 조작은 고정한다. 버튼으로 펼치거나 줄이면 같은 버튼에 포커스가 남고, Escape로 줄이면 그 버튼으로 복귀한다. 열린 팝업·메뉴가 Escape를 먼저 처리하고, 다음 Escape는 크게 보기를 해제하며, 그다음 Escape는 기존 `onClose`를 부른다. 닫기 버튼은 바로 `onClose`를 부른다(미저장 가드 유지). `전체 화면`은 목적지 이동이고 크게 보기는 같은 패널의 배치 변경이다.
 - `DetailPanelFullscreenToggle`은 `AppShell`이나 `@ap/ui`의 `DetailPanelSlotProvider`가 제공하는 크게 보기 Context 밖에서는 아무것도 그리지 않는다.
-- 열리면 닫기 버튼으로 포커스를 옮긴다. URL 도착(링크·팔레트·공간 전환·복귀·첫 로드·새로고침)으로 함께 열린 패널은 포커스를 가져가지 않고 §26의 제목 규칙을 따른다([ADR-0032](../adr/0032-arrival-focus-wins-over-restored-detail-panel.md)). 닫힐 때 패널에 포커스가 남아 있으면 연결된 트리거로 복귀하고, 트리거가 없거나 제거됐으면 main으로 복귀한다. 사용자가 이미 목록으로 옮긴 포커스는 빼앗지 않는다. 포커스 trap은 없으며 패널 밖 Esc는 상세를 닫지 않는다. 탭 전환으로 포커스된 컨트롤이 사라지면(§26) 선택된 탭 트리거로, 트리거가 없으면 패널로 옮긴다. 탭이 하나뿐이면 탭 줄을 그리지 않고 그 내용만 그린다 — 고를 것이 없고, 상세 안의 내용이 자기 탭을 가지면 탭 줄이 두 겹이 된다(사용자 결정 2026-10-26, #886 UX-8). 내용은 tabpanel처럼 키보드로 스크롤할 수 있는 영역(`role="region"`, 패널 제목으로 이름, Tab 정지점)이다. 탭 수가 둘에서 하나로 줄면 탭 줄이 함께 사라지고 포커스는 위 규칙대로 패널로 간다. 탭 수가 1과 2 사이에서 바뀌면 보이던 내용이 다시 마운트되어 그 안의 입력 상태는 남지 않는다(탭 전환이 비활성 내용을 내리는 것과 같다).
+- 열릴 때 FormSurface가 첫 입력 칸에 포커스를 두면 그 포커스를 유지하고, 패널 안에 포커스가 없으면 닫기 버튼으로 옮긴다. URL 도착(링크·팔레트·공간 전환·복귀·첫 로드·새로고침)으로 함께 열린 패널은 포커스를 가져가지 않고 §26의 제목 규칙을 따른다([ADR-0032](../adr/0032-arrival-focus-wins-over-restored-detail-panel.md)). 닫힐 때 패널에 포커스가 남아 있으면 연결된 트리거로 복귀하고, 트리거가 없거나 제거됐으면 main으로 복귀한다. 사용자가 이미 목록으로 옮긴 포커스는 빼앗지 않는다. 포커스 trap은 없으며 패널 밖 Esc는 상세를 닫지 않는다. 탭 전환으로 포커스된 컨트롤이 사라지면(§26) 선택된 탭 트리거로, 트리거가 없으면 패널로 옮긴다. 탭이 하나뿐이면 탭 줄을 그리지 않고 그 내용만 그린다 — 고를 것이 없고, 상세 안의 내용이 자기 탭을 가지면 탭 줄이 두 겹이 된다(사용자 결정 2026-10-26, #886 UX-8). 내용은 tabpanel처럼 키보드로 스크롤할 수 있는 영역(`role="region"`, 패널 제목으로 이름, Tab 정지점)이다. 탭 수가 둘에서 하나로 줄면 탭 줄이 함께 사라지고 포커스는 위 규칙대로 패널로 간다. 탭 수가 1과 2 사이에서 바뀌면 보이던 내용이 다시 마운트되어 그 안의 입력 상태는 남지 않는다(탭 전환이 비활성 내용을 내리는 것과 같다).
 - **선택 영역 선언(Decided, #1530, [ADR-0126 개정](../adr/0126-detail-panel-content-region-expansion.md#개정--폭별-배치)):** 각 `DetailDrawerTab`은 기존 `{ id, label, content }` 또는 `{ id, label, regions: DetailDrawerRegions }`다. `content`와 `regions`를 함께 주는 것은 타입 오류다. `regions`는 필수 `body: ReactNode`와 선택 `properties`·`activity`를 받는다. 영역이 없는 기존 호출은 DOM·포커스·읽기 폭·탭 테스트를 그대로 유지한다.
 - 선언한 패널의 named container `detail-panel` 자체 폭이 **960px(60rem) 미만**이면 한 열·한 스크롤이며 순서는 **본문 → 속성 → 대화**다. **960px 이상**이면 왼쪽은 본문 다음 대화, 오른쪽은 고정 **18rem 속성 track**이다. 뷰포트 media query를 쓰지 않는다. 오른쪽은 sticky·독립 세로 스크롤이고 왼쪽 본문·대화는 하나의 바깥 스크롤을 공유한다. 속성은 그 안에 중첩된 스크롤 영역이므로 좁은 배치의 DOM 순서와 같은 노드를 유지한다. 속성 안 wheel은 넓은 배치에서 바깥으로 이어지지 않는다. 좁을 때 속성은 별도 스크롤을 만들지 않는다.
 - 선언한 본문에는 48rem 중앙 읽기 폭을 적용하지 않는다. 본문·속성·대화의 가로 여백은 제목과 같은 `px-5` 한 번이며 소비자는 추가 가로 inset·스크롤 frame을 넣지 않는다. `footer`는 기존 읽기 폭·고정 위치를 유지한다. 열 경계·펼침·접힘에서 입력·편집기·스크롤 노드를 복제하거나 다시 마운트하지 않는다.
@@ -416,7 +416,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 | 7 | **죽은 조작이 없다.** 주 단추는 눌러도 아무 일 없는 일이 없다: 누르면 검증하고, 처음 고칠 곳으로 포커스를 옮기며, 그 칸 옆에 말한다. 상태로 막힌 조작은 누르기 전에 이유를 글로 보이고, 막힌 선택지는 자기 이유를 가진다. 사용자가 쓸 수 없는 조작은 숨기되, 접근을 요청할 수 있으면 그 자리에서 요청을 내민다. 서버 거절은 칸에 닿고, 클라이언트가 서버가 거절할 것을 먼저 확인한다. | 같은 제품 안에서 한 단추는 말없이 멈추고 다른 단추는 서버 오류로 실패한다. `disabled`는 키보드로 닿지 않고 이유를 말하지 않는다. | `useValidatedSubmit`·`Button.disabledReason`(있음, 제출 단추는 `aria-disabled`), `AccessRequestEntry`(있음) |
 | 8 | **되돌릴 수 있으면 실행 취소, 되돌릴 수 없을 때만 확인**한다. 되돌릴 수 있는 동작은 바로 하고 «되돌리기»로 알린다. 확인 대화상자는 되돌릴 수 없거나 다른 사람에게 영향이 가는 동작에만 두고, 대상과 결과를 말하며 단추를 결과로 이름 붙인다. 한 동작에 관문은 하나다: 필수 사유가 곧 확인이고, 사유와 대화상자, 체크박스와 대화상자를 겹치지 않는다. | 일상 작업의 확인은 «예»를 습관으로 만들고, 침묵은 실수를 못 알아채게 한다. | `useActionOutcome`(신규, Kernel 토스트 위 — `UndoToast`는 독립 실행 호스트용), `AlertDialog` |
 | 9 | **모든 쓰기는 한 가지 방식으로 한 번 답한다.** 저장 중에는 누른 조작이 진행을 보이고 두 번 나가지 않으며, 성공은 스스로 닫히는 토스트 하나(해당하면 «되돌리기»·«열기»), 실패는 입력을 유지하고 고칠 수 있는 자리에 오류를 둔다. 오류는 토스트에만 두지 않는다. 만든 뒤에는 있던 자리에 남는다. | 저장이 1.5–3초 걸리는데 신호가 없고, 토스트가 쌓이거나 없으며, 만들면 다른 화면으로 던져진다. | `FormSurface`(저장 중 상태), `useActionOutcome`(토스트 정책) |
-| 10 | **쓰다 만 것을 조용히 잃지 않고, 한 가지 방식으로 묻는다.** 깨끗한 면은 Esc·✕·바깥 클릭·이동으로 바로 닫힌다. 고친 폼은 모든 나가는 길에서 같은 질문 하나를 한다. 긴 글(본문·댓글·답변)은 사람·기록마다 로컬 초안으로 남겨 복원을 알린다. 모든 저장은 기준 버전을 싣고, 낡은 저장은 글을 남긴 채 거절한다. | 닫는 동작이 화면마다 달라 조용히 버려지고, 반대로 Esc가 안 먹는 곳이 있다. 기준 버전 없는 로컬 초안은 남이 고친 최신을 덮는다. | `FormSurface`(`useUnsavedGuard`·`DirtyConfirmation`·`useSessionDraft` 합성) |
+| 10 | **쓰다 만 것을 조용히 잃지 않고, 한 가지 방식으로 묻는다.** 깨끗한 면은 Esc·✕·바깥 클릭·이동으로 바로 닫힌다. 고친 폼은 모든 나가는 길에서 같은 질문 하나를 한다. 모든 저장은 기준 버전을 싣고, 낡은 저장은 글을 남긴 채 거절한다. | 닫는 동작이 화면마다 달라 조용히 버려지고, 반대로 Esc가 안 먹는 곳이 있다. 기준 버전 없는 로컬 초안은 남이 고친 최신을 덮는다. | `FormSurface`(`useUnsavedGuard`·`DirtyConfirmation` 합성; 긴 글 초안은 WP-1b) |
 | 11 | **키보드 약속은 모든 쓰기 면에서 같다.** 입력 면을 열면 첫 칸에 포커스가 간다. Enter는 한 줄 폼을 제출하고(IME 조합 중은 제외), Ctrl/Cmd+Enter는 여러 줄 칸에서 제출하며, Esc는 가장 위 층만 취소한다. 단축키는 제출 조작에 보인다. | Ctrl/Cmd+Enter가 어디서도 안 되고 첫 포커스가 ✕에 간다. | `FormSurface`, `RichCommentComposer`, `InlineEditBody`, `StatusChangeControl` |
 | 12 | **사유는 사유가 곧 기록일 때만 요구한다.** 거절·취소·회수·다시 열기·이견·본인 승인에는 필수, 일상적인 앞 단계와 내용 수정에는 선택(접힌 한 줄)이며 시스템이 누가·언제·무엇을 바꿨는지 묻지 않고 기록한다. 여러 행에 같은 일을 하면 선택 하나, 동작 하나, 사유 하나다. | 일상 단계마다 필수 사유를 받으면 동작당 비용의 가장 큰 몫이 된다. | `StatusChangeControl`의 `reason: 'required' \| 'optional' \| 'forbidden'`(있음), `BatchActionBar`(신규) |
 
@@ -500,6 +500,85 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - 고친 폼은 모든 나가는 길(Esc·✕·바깥 클릭·행 전환·주소 이동)에서 같은 질문 «작성 중인 내용을 버릴까요?» [계속 작성] [버리기]를 한다. 새로고침과 탭 닫기는 `beforeunload`를 쓴다. 깨끗한 면은 Esc로 바로 닫는다. Esc가 아무것도 안 하는 면은 없다.
 - 긴 글은 로컬 초안으로도 남아, 질문은 폼에 대한 것이고 새로고침으로 본문이나 댓글을 잃지 않는다.
 
+#### FormSurface
+
+Dialog·Sheet·상세 패널·페이지의 쓰기 폼은 `@ap/ui`의 `useFormSurface`와 `FormSurfaceSubmit`을 쓴다. 플랫폼 셸이 Kernel 이동 가드와 확인 대화상자를 함께 연결한다. 독립 폼도 같은 닫기 질문과 새로고침·탭 닫기 보호를 쓴다. 자체 라우터를 가진 호스트는 떠나기 질문을 표시하는 경우에만 주소 가드를 연결한다. 페이지 배치는 `@ap/ui`의 `FormLayout`에 맡긴다.
+
+- `values`에 현재 입력, `defaults`에 Scope·Context·진입점으로 알아낸 초깃값을 넘긴다. 훅은 최상위 칸을 비교한다. 배열·문서·폼 라이브러리의 변경 여부는 `dirty`로 선언한다. 항목이 바뀌면 해당 항목의 폼으로 다시 연다.
+- 실제 `form`에 `formProps`를 놓고 `FormSurfaceSubmit`에 `submitProps`와 단추 라벨을 넘긴다. 폼과 함께 `surface.confirmation`을 렌더링해 닫기 질문과 가드를 연결한다. `onSubmitAttempt`에서 이전 쓰기 결과를 비우고 `validate(values)`는 칸별 메시지를 돌려준다. `errors`는 `FormField`에, 서버의 칸 거절은 `setServerErrors`에 넘긴다. `disabledReason` 문자열은 단추 옆에 보이며, 기존 안내를 연결할 때는 `{ describedBy }`를 넘긴다. 단추를 누르면 검증이 실행된다. 앱이 쓰기를 할 수 없는 사유는 유효한 입력의 전송만 막는다.
+- `onSubmit(values)`에서 쓰기를 실행하고 저장이 끝나는 Promise를 돌려준다. `pending` 동안에는 전송한 입력을 바꿀 수 없게 하고, 제출 단추는 포커스를 유지한 채 진행 상태를 알린다. 실패 메시지는 입력 곁 한 곳에서 알린다. 성공 결과는 필요할 때 `useActionOutcome`에 넘긴다. 저장 성공 뒤 주소를 바꾸기 직전 `markSaved()`를 호출한다. 저장 뒤에도 폼을 열어 두면 입력을 초기화하거나 저장된 값을 변경 여부의 새 기준으로 삼는다.
+- FormSurface는 초안을 복원하지 않는다; 긴 글 초안은 WP-1b
+
+| 나가는 길 | 연결 |
+| --- | --- |
+| Dialog·Sheet의 Esc·✕·바깥 클릭 | `modal: true`와 `onClose`를 선언한다. Radix Root의 `onOpenChange`, Content의 `onOpenAutoFocus`를 훅 반환값에 연결한다. |
+| 상세 패널 Esc·✕, 행 교체, 취소 | 패널의 닫기 및 교체 콜백을 `requestExit(proceed)`에 넘긴다. 확장 패널은 패널의 기존 Esc 우선순위를 따른다. |
+| 페이지 폼의 Esc | `onClose`에서 취소 동작을 선언한다. 요청 페이지처럼 머무르는 페이지는 입력을 초기화한다. |
+| Kernel 주소 이동 | `useUnsavedGuard`가 푸시와 뒤로·앞으로를 보류하고 셸이 같은 질문을 하나 올린다. Kernel이 확정한 이동을 다시 실행하기 전에 `onRouteDiscard`로 폼 상태를 정리한다. 생략하면 `onClose`를 쓴다. `onClose`가 URL을 쓰는 폼은 URL을 쓰지 않는 `onRouteDiscard`를 따로 연결한다. 주소 교체와 보드 칸 이동은 [Kernel 이동 가드](kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)를 따른다. |
+| 새로고침·탭 닫기 | `beforeunload`를 등록한다. 브라우저가 질문과 단추를 그린다. |
+
+쓰기 대화상자 연결 예시
+
+```tsx
+import { useState } from 'react';
+import {
+  Dialog, DialogContent, DialogDescription, DialogTitle,
+  FormField, FormSurfaceSubmit, Input, useFormSurface,
+} from '@ap/ui';
+
+function NameDialog({ close, save }: {
+  close: () => void;
+  save: (name: string) => Promise<boolean>;
+}) {
+  const [name, setName] = useState('');
+  const [failed, setFailed] = useState(false);
+  const surface = useFormSurface({
+    modal: true,
+    values: { name },
+    defaults: { name: '' },
+    onClose: close,
+    onSubmitAttempt: () => setFailed(false),
+    validate: ({ name }) => name.trim() ? {} : { name: '이름을 입력하세요.' },
+    onSubmit: async ({ name }) => {
+      let saved: boolean;
+      try {
+        saved = await save(name.trim());
+      } catch {
+        saved = false;
+      }
+      if (!saved) {
+        setFailed(true);
+        return;
+      }
+      surface.markSaved();
+      close();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={surface.onOpenChange}>
+      <DialogContent onOpenAutoFocus={surface.onOpenAutoFocus}>
+        <DialogTitle>이름 입력</DialogTitle>
+        <DialogDescription>저장할 이름을 입력하세요.</DialogDescription>
+        <form {...surface.formProps}>
+          <FormField label="이름" error={surface.errors.name}>
+            {control => <Input {...control} value={name} readOnly={surface.pending}
+              onChange={event => {
+                setName(event.target.value);
+                surface.clearError('name');
+              }} />}
+          </FormField>
+          {failed && <p role="alert">이름을 저장하지 못했습니다.</p>}
+          <FormSurfaceSubmit {...surface.submitProps}>저장</FormSurfaceSubmit>
+        </form>
+      </DialogContent>
+      {surface.confirmation}
+    </Dialog>
+  );
+}
+```
+
+첫 입력 칸에 포커스를 두고, 한 줄 칸의 Enter는 브라우저 폼 제출을 따른다. Ctrl/Cmd+Enter는 폼의 제출 단추를 실행하며, IME 조합 입력은 제출하지 않는다. Esc는 가장 위 층이 받는다. 메뉴는 자체 버리기 질문, 자체 제출 단축키, 제출 단추의 `disabled`, 브라우저 검증을 붙이지 않는다.
+
 #### 제출·검증·표시
 
 - 제출 단추는 저장 중이 아니면 늘 누를 수 있다. 누르면 검증하고 처음 잘못된 칸으로 포커스를 옮기며 그 칸 아래에 칸 이름과 고칠 일을 말한다(«종료 일시를 선택하세요»이지 «필수 항목입니다»가 아니다). 오류가 셋 이상이면 요약도 낸다. 브라우저 검증은 끈다. 한 줄 작성기는 비었을 때 보내기를 흐리게 할 수 있지만 포커스는 받고, 누르면 편집기로 포커스가 가서 말한다.
@@ -549,7 +628,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 제출 중에는 조작을 잠근다. 명령은 제출 한 번에 한 번 호출하고, `onSubmit`이 Promise를 돌려주기 전에 던진 예외도 명령 실패로 처리한다. `conflict`, `fieldErrors`, 명령 실패는 유효한 선택의 입력값을 유지한다. 대상 오류는 `targetError`로 전달한다. `fieldErrors`는 `reason`을 뺀 키를 메뉴 필드의 `errors`로 그대로 넘긴다. 컨트롤이 대상 오류를 라디오 그룹과 선택 라디오에 연결하고 선택 라디오로 포커스를 옮긴다. `fieldErrors.reason`은 사유 입력에 연결한다. 연결 여부는 오류를 그린 렌더에 `aria-invalid="true"`인 활성 입력이 있는지로 판단한다. 빈 문자열이거나 공백뿐인 오류 문구는 없는 것으로 본다. 남은 문구가 없거나 연결된 입력이 없는 거절에는 폼 오류를 한 번 표시한다.
 
-취소, Escape, 열린 트리거로 닫으면 포커스가 어디 있든 트리거로 돌아간다. 선택 prop `confirmDiscard`를 주면 이 세 닫기가 입력을 담은 폼(대상을 골랐으면 입력이 있는 것으로 본다)을 닫기 전에 `DirtyConfirmation`으로 묻는다. «버리기»는 위와 같이 닫고 트리거로 포커스를 돌리며, «계속 작성»은 폼·초안·묻기 전 포커스를 그대로 둔다. 입력이 없으면 바로 닫는다. 제출 중의 닫기, 대상 철회와 비활성화로 초안을 버리는 경우는 묻지 않는다(#3808). 같은 prop은 주소를 떠날 때도 묻는다. 대상을 고른 동안 Kernel 가드 `useUnsavedGuard(…, { leaves: 'address' })`를 등록해 쿼리만 바뀌는 이동(서랍 닫기, 다른 행)과 뒤로 가기도 셸의 떠나기 확인을 거치고, 떠나기를 확정하면 고른 대상과 입력을 버린다. 같은 가드라 새로고침과 탭 닫기도 브라우저의 확인을 거친다. 제출 중에는 닫기처럼 떠나기도 묻지 않는다(#3763). 응답으로 닫히거나 오류가 붙을 때는 사용자가 컨트롤 밖으로 옮긴 포커스를 유지한다. 트리거가 사라지면 현재 상태 표시로 돌아간다. 실패 후 폼에 남고 잠긴 입력에서 포커스를 잃었다면 활성 오류 입력이나 다시 제출할 버튼으로 옮긴다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
+취소, Escape, 열린 트리거로 닫으면 포커스가 어디 있든 트리거로 돌아간다. 이 세 닫기가 입력을 담은 폼(대상을 골랐으면 입력이 있는 것으로 본다)을 닫기 전에 FormSurface로 묻는다. 이 동작이 필요 없는 호출은 `confirmDiscard={false}`를 선언한다. «버리기»는 위와 같이 닫고 트리거로 포커스를 돌리며, «계속 작성»은 폼·초안·묻기 전 포커스를 그대로 둔다. 입력이 없으면 바로 닫는다. 제출 중의 닫기, 대상 철회와 비활성화로 초안을 버리는 경우는 묻지 않는다(#3808). Kernel 이동 가드와 떠나기 대화상자를 함께 연결한 셸에서는 주소를 떠날 때도 같은 질문을 쓴다. 컨트롤은 이 셸에서 대상을 고른 동안 Kernel 가드 `useUnsavedGuard(…, { leaves: 'address' })`를 등록해 쿼리만 바뀌는 이동(서랍 닫기, 다른 행)과 뒤로 가기도 셸의 떠나기 확인을 거치고, 떠나기를 확정하면 고른 대상과 입력을 버린다. 같은 가드라 새로고침과 탭 닫기도 브라우저의 확인을 거친다. 제출 중에는 닫기처럼 떠나기도 묻지 않는다(#3763). 응답으로 닫히거나 오류가 붙을 때는 사용자가 컨트롤 밖으로 옮긴 포커스를 유지한다. 트리거가 사라지면 현재 상태 표시로 돌아간다. 실패 후 폼에 남고 잠긴 입력에서 포커스를 잃었다면 활성 오류 입력이나 다시 제출할 버튼으로 옮긴다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
 
 ### ActorName (#3763)
 

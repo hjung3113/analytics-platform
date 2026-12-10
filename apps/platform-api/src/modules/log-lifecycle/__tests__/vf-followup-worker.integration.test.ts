@@ -73,7 +73,7 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
   const sql = (query: string, args: unknown[] = []) => migrate.pool.query(query, args);
   const audit = (id: string) => sql(`select event_type, actor_id, detail from core.audit_log
     where subject_id = $1 and event_type like 'lifecycle.vf_%' order by created_at`, [id]).then(({ rows }) => rows);
-  const state = (id: string) => sql(`select state, attempt_no, lease_expires_at, result_response, result_outcome, late, unchanged
+  const state = (id: string) => sql(`select state, attempt_no, worker_actor_id, lease_expires_at, result_response, result_outcome, late, unchanged
     from log_lifecycle.vf_followup_request where id = $1`, [id]).then(({ rows }) => defined(rows[0]));
   const closeRound = (id: string) => sql(`update log_lifecycle.validation_round
     set status = 'closed', closed_at = now(), closed_by = $2, updated_at = now(), updated_by = $2, row_version = row_version + 1 where id = $1`, [id, adminId]);
@@ -105,7 +105,7 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
     return answer.data;
   }
 
-  async function fixture() {
+  async function fixture(engineProfileRef: string | null = null) {
     const code = `vf-${randomUUID()}`;
     const modelId = defined((await sql(`insert into knowledge.equipment_model
       (workspace_id, vendor_id, code, code_key, name, created_by, updated_by) values ($1,$2,$3,$4,$3,$5,$5) returning id`,
@@ -125,7 +125,7 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
     const endedAt = new Date();
     const [request] = await db.insert(executionRequests).values({
       roundId, state: 'succeeded', endedAt, workspaceId, priority: 1, requestDigest: digest,
-      requestedByActorId: adminId, idempotencyKey: randomUUID(), attemptCount: 1,
+      requestedByActorId: adminId, idempotencyKey: randomUUID(), attemptCount: 1, engineProfileRef,
     }).returning();
     const requestId = defined(request).id;
     requests.push(requestId);
@@ -242,6 +242,108 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
       await runtime?.close();
       await migrate.close();
     }
+  });
+
+  it('engine profile claim delivers a profiled follow-up only to a worker declaring it', async () => {
+    const id = await remerge((await fixture('vf-engine')).requestId);
+    expect((await post('/vf-followups/claim', {}, other)).statusCode).toBe(204);
+    expect((await post('/vf-followups/claim', { engineProfiles: ['other-engine'] }, other)).statusCode).toBe(204);
+    const delivery = await post('/vf-followups/claim', { engineProfiles: ['other-engine', 'vf-engine'] });
+    expect(delivery.statusCode, delivery.body).toBe(200);
+    expect(delivery.json()).toMatchObject({ request: { id }, attemptNo: 1 });
+  });
+
+  it('engine profile claim delivers an unprofiled follow-up only without a declaration', async () => {
+    const id = await remerge((await fixture()).requestId);
+    expect((await post('/vf-followups/claim', { engineProfiles: ['vf-engine'] }, other)).statusCode).toBe(204);
+    await claim(id);
+  });
+
+  it('engine profile claim accepts 20 distinct ASCII names of 200 characters each', async () => {
+    const engineProfiles = Array.from({ length: 20 }, (_, i) => `vf-engine-${i}`.padEnd(200, 'a'));
+    const id = await remerge((await fixture(defined(engineProfiles[19]))).requestId);
+    const response = await post('/vf-followups/claim', { engineProfiles });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ request: { id }, attemptNo: 1 });
+  });
+
+  it('engine profile claim refuses a JSON body one byte over the shared 16 KiB limit', async () => {
+    const id = await remerge((await fixture('vf-engine')).requestId);
+    const payload = JSON.stringify({ engineProfiles: ['vf-engine'] }).padEnd(16 * 1024 + 1);
+    const response = await app.inject({
+      method: 'POST', url: prefix + '/vf-followups/claim',
+      headers: { authorization: `Bearer ${worker.token}`, 'content-type': 'application/json' }, payload,
+    });
+    expect(response.statusCode, response.body).toBe(413);
+    expect(response.json()).toEqual({ code: 'validation.failed', message: 'VF follow-up body exceeds its transport limit' });
+    expect(await state(id)).toMatchObject({ state: 'queued', attempt_no: 0, worker_actor_id: null });
+    expect(await audit(id)).toEqual([]);
+  });
+
+  it('engine profile claim refuses malformed declarations with the /claim field errors', async () => {
+    const inputs = [
+      { engineProfiles: [] },
+      { engineProfiles: ['vf-engine', 'vf-engine'] },
+      { engineProfiles: Array.from({ length: 21 }, (_, i) => `engine-${i}`) },
+      { engineProfiles: ['😀'.repeat(201)] },
+      { engineProfiles: ['vf\u0000engine'] },
+      { engineProfiles: ['\uD800'] },
+    ];
+    for (const input of inputs) {
+      const original = await post('/claim', input);
+      expect(original.statusCode, original.body).toBe(422);
+      const followup = await post('/vf-followups/claim', input);
+      expect(followup.statusCode, followup.body).toBe(422);
+      const { code, detail } = original.json<{ code: string; detail: unknown }>();
+      expect(code).toBe('validation.failed');
+      expect(followup.json()).toMatchObject({ code, detail });
+    }
+  });
+
+  it('engine profile claim leaves a nonmatching follow-up queued with no attempt owner or audit', async () => {
+    const id = await remerge((await fixture(' vf-engine ')).requestId);
+    const response = await post('/vf-followups/claim', { engineProfiles: ['vf-engine'] }, other);
+    expect(await state(id)).toMatchObject({
+      state: 'queued', attempt_no: 0, worker_actor_id: null, lease_expires_at: null,
+    });
+    expect(await audit(id)).toEqual([]);
+    expect(response.statusCode, response.body).toBe(204);
+  });
+
+  it('engine profile claim skips the oldest nonmatching follow-up and delivers the next matching one', async () => {
+    const oldest = await remerge((await fixture('other-engine')).requestId);
+    const next = await remerge((await fixture('vf-engine')).requestId);
+
+    const response = await post('/vf-followups/claim', { engineProfiles: ['vf-engine'] });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ request: { id: next }, attemptNo: 1 });
+    expect(await state(oldest)).toMatchObject({
+      state: 'queued', attempt_no: 0, worker_actor_id: null, lease_expires_at: null,
+    });
+    expect(await audit(oldest)).toEqual([]);
+  });
+
+  it('engine profile claim redelivers an expired lease only to a matching worker', async () => {
+    const id = await remerge((await fixture('vf-engine')).requestId);
+    const declaration = { engineProfiles: ['vf-engine'] };
+    const first = await post('/vf-followups/claim', declaration);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ request: { id }, attemptNo: 1 });
+    await expireLease(id);
+
+    expect((await post('/vf-followups/claim', { engineProfiles: ['other-engine'] }, other)).statusCode).toBe(204);
+    expect(await state(id)).toMatchObject({ state: 'queued', attempt_no: 1, worker_actor_id: worker.actorId });
+    for (const response of [
+      await post(heartbeatPath(id), { attemptNo: 1 }, other),
+      await post(resultPath(id), failed(1), other),
+    ]) {
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'queue.lease_lost' });
+    }
+    const next = await post('/vf-followups/claim', declaration, other);
+    expect(next.statusCode, next.body).toBe(200);
+    expect(next.json()).toMatchObject({ request: { id }, attemptNo: 2 });
+    expect(await state(id)).toMatchObject({ state: 'claimed', attempt_no: 2, worker_actor_id: other.actorId });
   });
 
   it('claims by creation time and then id with the remerge wire shape', async () => {

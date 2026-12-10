@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+// eslint-disable-next-line ap/no-relative-package-escape -- Compare with the canonical policy without building the server leaves.
+import { isWellFormedText } from '../../../contracts/src/well-formed-text.ts';
 
 import {
   ENGINE_PROFILES_MAX,
@@ -58,11 +60,19 @@ describe('validation queue worker REST v0', () => {
     ['not a list', { engineProfiles: 'engine-a' }],
     ['a non-string entry', { engineProfiles: ['engine-a', 7] }],
     ['an empty entry', { engineProfiles: [''] }],
+    ['a NUL entry', { engineProfiles: ['bad\u0000ref'] }],
+    ['a lone high surrogate entry', { engineProfiles: ['bad\ud800ref'] }],
+    ['a lone low surrogate entry', { engineProfiles: ['bad\udc00ref'] }],
     ['a duplicate entry', { engineProfiles: ['engine-a', 'engine-a'] }],
     ['21 profiles', { engineProfiles: Array.from({ length: ENGINE_PROFILES_MAX + 1 }, (_v, i) => `e${i}`) }],
     ['a 201-code-point profile', { engineProfiles: ['p'.repeat(ENGINE_PROFILE_REF_MAX + 1)] }],
   ])('the claim body refuses %s', (_label, body) => {
     expect(validationClaimInputSchema.safeParse(body).success).toBe(false);
+  });
+  it('applies the canonical stored-text rule to engine profile refs', () => {
+    for (const ref of [' ', '가', '가', '🚀', 'bad\u0000ref', 'bad\ud800ref', 'bad\udc00ref']) {
+      expect(validationClaimInputSchema.safeParse({ engineProfiles: [ref] }).success).toBe(isWellFormedText(ref));
+    }
   });
   const claimOf = (subject: { roundId: string | null; suiteRunItemId: string | null }) => ({
     request: {

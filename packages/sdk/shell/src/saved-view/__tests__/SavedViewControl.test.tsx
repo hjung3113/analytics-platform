@@ -1209,6 +1209,7 @@ describe('cancelled save attempts (#3627)', () => {
     }
     expect(save).toHaveBeenCalledTimes(1);
     await user.keyboard('{Escape}');
+    if (visibility === 'private') await user.click(within(await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '버리기' }));
     expect(screen.queryByRole('dialog')).toBeNull();
 
     await user.click(await screen.findByRole('button', { name: '저장' }));
@@ -1286,6 +1287,7 @@ describe('cancelled save attempts (#3627)', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
     expect(save).toHaveBeenCalledTimes(1);
     await user.keyboard('{Escape}');
+    await user.click(within(await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '버리기' }));
     expect(screen.queryByRole('dialog')).toBeNull();
 
     // Save and switch awaits openSave. Its destination can only be selected after B's own save.
