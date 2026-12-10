@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, it, vi } from 'vitest';
 
+import { runAsToken } from '../../../lib/auth-context.js';
 import { createMenuActionEngine } from '../action.js';
 import { registryOf, testAction } from './test-declarations.js';
 
@@ -27,13 +28,17 @@ it.each(['match', 'mismatch'] as const)('judges a %s receipt under the key lock 
     trace.push('receipt');
     return { kind, body: { outcome: 'ok', data: { roundId: 'saved' } } };
   });
-  const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]) });
+  const engine = createMenuActionEngine({
+    db: db as never,
+    registry: registryOf([], [declaration]),
+    currentActor: async (_tx, actor) => { trace.push('actor refresh'); return actor; },
+  });
   const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as never;
   const result = await engine.run(actor, base, 'receipt');
   expect(result).toMatchObject(kind === 'match'
     ? { outcome: 'ok', replayed: true, data: { roundId: 'saved' } }
     : { outcome: 'error', message: 'idempotency_key_reuse' });
-  expect(trace).toEqual(['transaction', 'key lock', 'receipt']);
+  expect(trace).toEqual(kind === 'match' ? ['transaction', 'key lock', 'receipt', 'actor refresh'] : ['transaction', 'key lock', 'receipt']);
   expect(declaration.validate).not.toHaveBeenCalled();
   expect(declaration.handle).not.toHaveBeenCalled();
 });
@@ -86,10 +91,33 @@ it.each([
   });
   const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) };
   lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
-  const engine = createMenuActionEngine({ db: db as never, registry });
+  const engine = createMenuActionEngine({ db: db as never, registry, currentActor: async (_tx, actor) => actor });
   const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
   expect(await engine.run(actor, base, 'corr-replay')).toMatchObject({ outcome, data: null, replayed: false });
   expect(seen).toEqual(['first', 'second']);
+});
+
+it('refuses a hook-less token replay when the token is revoked during target judgment', async () => {
+  const { declaration } = testAction();
+  let active = true;
+  declaration.replayTargets = () => [{ kind: 'test.target', id: 'saved' }];
+  lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
+  const registry = registryOf([], [declaration], {
+    'test.target': async () => {
+      active = false;
+      return 'visible';
+    },
+  });
+  const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) };
+  const engine = createMenuActionEngine({
+    db: db as never,
+    registry,
+    tokenIsActive: async () => active,
+    currentActor: async (_tx, actor) => actor,
+  });
+  const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
+  await expect(runAsToken('token', ['test'], () => engine.run(actor, base, 'receipt')))
+    .rejects.toMatchObject({ code: 'auth.token_invalid' });
 });
 
 it('throws on an unregistered replay target kind', async () => {

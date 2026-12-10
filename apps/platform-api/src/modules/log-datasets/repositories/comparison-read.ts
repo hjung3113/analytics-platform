@@ -4,7 +4,7 @@
 // results never leak. The comparison is COMPUTED here at read time from the pinned baseline of the run item and the latest `succeeded`
 // attempt's rule results — nothing is copied or stored. Output: rule ids, classifications, counts and ids; no log text, no excerpt.
 
-import { and, asc, eq, not, sql } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 import { datasetRevisions, datasets, expectedBaselines, suiteReviewLabels, suiteRunItems, suiteRuns } from '../../../db/schema/log-datasets.js';
 import type { Tx } from '../../../db/tx.js';
@@ -100,7 +100,7 @@ export async function compareRun(
     .select({
       item: i,
       datasetName: d.name,
-      visible: sql<boolean>`(${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${actorId})`,
+      visible: datasetVisibleTo(actorId),
       revisionSeq: r.seq,
       baselineSeq: b.seq,
       expectedScope: b.expectedScope,
@@ -189,7 +189,7 @@ export async function findLabelTarget(
         eq(i.suiteRunId, runId),
         eq(i.ordinal, ordinal),
         eq(i.datasetRevisionId, revisionId),
-        sql`(${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${actorId})`,
+        datasetVisibleTo(actorId),
       ),
     )
     .limit(1);
@@ -202,20 +202,22 @@ export async function runVisibleTo(tx: Tx, workspaceId: string, actorId: string,
     .select({ id: i.id })
     .from(i)
     .innerJoin(d, and(eq(d.workspaceId, i.workspaceId), eq(d.id, i.datasetId)))
-    .where(and(eq(i.workspaceId, workspaceId), eq(i.suiteRunId, runId), sql`(${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${actorId})`))
+    .where(and(eq(i.workspaceId, workspaceId), eq(i.suiteRunId, runId), datasetVisibleTo(actorId)))
     .limit(1);
   return Boolean(row);
 }
 
-/** A receipt contains every pinned item. One hidden dataset makes the entire receipt unavailable. */
-export async function allRunItemsVisible(tx: Tx, workspaceId: string, actorId: string, runId: string): Promise<boolean> {
-  const run = suiteRuns;
-  const item = suiteRunItems;
-  const hidden = tx.select({ id: item.id }).from(item)
-    .innerJoin(datasets, and(eq(datasets.workspaceId, item.workspaceId), eq(datasets.id, item.datasetId)))
-    .where(and(eq(item.workspaceId, run.workspaceId), eq(item.suiteRunId, run.id), not(datasetVisibleTo(actorId))));
-  const [row] = await tx.select({ id: run.id }).from(run)
-    .where(and(eq(run.workspaceId, workspaceId), eq(run.id, runId), sql`not exists (${hidden})`));
+/** A saved label is visible through its exact run item and the item's current dataset ACL. */
+export async function reviewLabelVisible(
+  tx: Tx, workspaceId: string, actorId: string, id: string, runId: string, revisionId: string, ordinal: number,
+): Promise<boolean> {
+  const l = suiteReviewLabels;
+  const [row] = await tx.select({ id: l.id }).from(l)
+    .innerJoin(i, and(eq(i.workspaceId, l.workspaceId), eq(i.suiteRunId, l.suiteRunId),
+      eq(i.ordinal, l.ordinal), eq(i.datasetRevisionId, l.datasetRevisionId)))
+    .innerJoin(d, and(eq(d.workspaceId, i.workspaceId), eq(d.id, i.datasetId)))
+    .where(and(eq(l.workspaceId, workspaceId), eq(l.id, id), eq(l.suiteRunId, runId),
+      eq(l.datasetRevisionId, revisionId), eq(l.ordinal, ordinal), datasetVisibleTo(actorId)));
   return !!row;
 }
 

@@ -1,4 +1,3 @@
-import { replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { PROJECT_MATERIALS_PER_ATTACH, projectMaterialDeleteReason } from '@ap/feature-shared';
 import { z } from 'zod';
 
@@ -10,6 +9,7 @@ import { REQUIRED, uuid } from '../../lib/input/fields.js';
 import { deleteParentFile, LinkAttachmentsRejected, linkAttachments } from '../attachments/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
+import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -29,9 +29,10 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
     schema: z.ZodObject<z.ZodRawShape, 'strip', z.ZodTypeAny, T>,
     allowed: NonNullable<MenuActionDeclaration['authorizeAtCommit']>,
     write: (tx: Tx, actor: PlatformActor, input: T) => Promise<Record<string, unknown>>,
+    replayTargets: MenuActionDeclaration['replayTargets'] = input => replayTargetsOf(['lifecycle.project', input.projectId]),
   ): MenuActionDeclaration {
     return {
-      replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.projectId]),
+      replayTargets,
       spec: {
         id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: Object.keys(schema.shape),
         permission, requiresScope: false, concurrency: 'none', invalidates: ['logLifecycle.projectMaterials'],
@@ -72,6 +73,14 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
           subject_id: input.projectId, summary: 'development project materials attached', detail: { attachmentIds },
         });
         return { attachmentIds };
+      },
+      (input, receipt) => {
+        const ids = new Set([...replayList(input.attachmentIds), ...replayList(replayField(receipt, 'attachmentIds'))]
+          .filter(id => typeof id === 'string').map(id => id.toLowerCase()));
+        return replayTargetsOf(
+          ['lifecycle.project', input.projectId],
+          ['lifecycle.projectMaterials', ids.size && JSON.stringify([input.projectId, ...ids])],
+        );
       }),
     action('projectMaterialDelete', 'console:access', remove,
       async (actor, tx) => currentAuthContext().kind === 'session'

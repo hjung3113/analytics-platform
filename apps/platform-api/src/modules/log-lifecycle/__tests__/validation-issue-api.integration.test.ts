@@ -7,6 +7,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { defined } from '../../../test-support/defined.js';
 import { type CheckService, createCheckService } from '../../permissions/check-service.js';
 import { validationIssueEndpoints } from '../validation-issue-endpoints.js';
@@ -233,7 +234,9 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
   });
   it('links occurrences and evidence without Source rights and corrects only own text', async () => {
     expect((await act('validationIssueLinkOccurrence', input('validationIssueLinkOccurrence'), linker)).outcome).toBe('ok');
-    expect((await act('validationIssueLinkEvidence', input('validationIssueLinkEvidence'), linker)).outcome).toBe('ok');
+    const linked = await act('validationIssueLinkEvidence', input('validationIssueLinkEvidence'), linker);
+    expect(linked.outcome).toBe('ok');
+    expectReceiptInventory('logLifecycle', 'validationIssueLinkEvidence', linked);
     expect((await act('validationIssueCorrect')).outcome).toBe('ok');
     const other = await person();
     await grant(other, 'lifecycle.issue.contribute');

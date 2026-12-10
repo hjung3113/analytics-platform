@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -79,7 +80,9 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       payload: JSON.stringify({ action: `logLifecycle.${action}`, context: {}, input, idempotencyKey: randomUUID(), ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
     });
     expect(res.statusCode, res.body).toBe(200);
-    return res.json<Answer>();
+    const answer = res.json<Answer>();
+    expectReceiptInventory('logLifecycle', action, answer);
+    return answer;
   }
   async function read(endpoint: string, params: Record<string, unknown>, who: Person = admin): Promise<Answer> {
     const res = await app.inject({

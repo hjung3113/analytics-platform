@@ -28,7 +28,7 @@ export interface ParentAttachmentRow {
 
 export async function listAttachmentsByParent(
   db: Db | Tx,
-  input: { workspaceId: string; parentKind: Exclude<AttachmentParentKind, 'voc'>; parentId: string; includeArchived?: boolean },
+  input: { workspaceId: string; parentKind: Exclude<AttachmentParentKind, 'voc'>; parentId: string; includeArchived?: boolean; attachmentIds?: readonly string[] },
 ): Promise<ParentAttachmentRow[]> {
   const res = await db.execute<{
     id: string;
@@ -47,6 +47,7 @@ export async function listAttachmentsByParent(
      where parent_kind = ${input.parentKind}
        and parent_id = ${input.parentId}
        ${input.includeArchived ? sql`` : sql`and not (${attachmentArchivedSql(sql`a`)})`}
+       ${input.attachmentIds ? sql`and id = any(${sql.param(input.attachmentIds)}::uuid[])` : sql``}
        and storage_key like ${`${input.workspaceId}/%`}
      order by linked_at asc, id asc
   `);

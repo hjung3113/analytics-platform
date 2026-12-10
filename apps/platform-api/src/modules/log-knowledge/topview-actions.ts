@@ -4,7 +4,7 @@
 // Revision is read through the eqv read service (hash re-checked there); the Hub stores the pointer only.
 import type { Tx } from '../../db/tx.js';
 import { replayRevisionKey } from '../eqv/replay-revision-key.js';
-import { replayTargetsOf } from '../menu-dispatch/replay-targets.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type EqvReadService, eqvReadService } from '../eqv/read-service.js';
 import type { CheckService } from '../permissions/check-service.js';
@@ -48,10 +48,11 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
   }
 
   const link: MenuActionDeclaration = {
-    replayTargets: (input) => replayTargetsOf(
+    replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
       ['knowledge.software', input.fromSoftwareId],
       ['eqv.revision', replayRevisionKey(input.layoutId, input.revision)],
+      ['knowledge.topViewLink', replayField(receipt, 'linkId')],
     ),
     spec: {
       id: 'logKnowledge.linkTopView',

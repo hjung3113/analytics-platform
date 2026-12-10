@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import { expectVfResponseBeforeLock } from '../../log-lifecycle/__tests__/vf-test-locks.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -108,7 +109,7 @@ describe.skipIf(!runIntegration)('catalog import resolve and apply (#1195 b)', (
     return res.json<{ jobId: string }>().jobId;
   }
 
-  async function act(action: string, input: Record<string, unknown>, who: Person = admin, expectedVersion?: string): Promise<Answer> {
+  async function act(action: string, input: Record<string, unknown>, who: Person = admin, expectedVersion?: string, idempotencyKey = randomUUID()): Promise<Answer> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
@@ -117,7 +118,7 @@ describe.skipIf(!runIntegration)('catalog import resolve and apply (#1195 b)', (
         action: `logKnowledge.${action}`,
         context: {},
         input,
-        idempotencyKey: randomUUID(),
+        idempotencyKey,
         expectedVersion: expectedVersion ?? (await versionOf(input.jobId as string)),
       }),
     });
@@ -286,15 +287,19 @@ describe.skipIf(!runIntegration)('catalog import resolve and apply (#1195 b)', (
       ]);
 
       const before = await jobRow(jobId);
-      const ok = await act('importResolve', {
+      const key = randomUUID();
+      const resolve = () => act('importResolve', {
         jobId,
         resolutions: [
           { rowNo: 1, resolution: 'create' },
           { rowNo: 2, resolution: 'map', mapTargetId: vAcme },
           { rowNo: 4, resolution: 'skip' },
         ],
-      });
+      }, admin, String(before.row_version), key);
+      const ok = await resolve();
       expect(ok).toMatchObject({ outcome: 'ok', data: { jobId, resolved: 3 } });
+      const replay = await expectVfResponseBeforeLock(migrate.pool, ['select id from knowledge.vendor where id = $1 for update', [vAcme]], resolve);
+      expect(replay).toMatchObject({ outcome: 'ok', data: ok.data, replayed: true });
       const after = await jobRow(jobId);
       expect(Number(after.row_version)).toBe(Number(before.row_version) + 1);
       expect(Number(after.plan_version)).toBe(Number(before.plan_version) + 1);
@@ -325,6 +330,35 @@ describe.skipIf(!runIntegration)('catalog import resolve and apply (#1195 b)', (
         payload: JSON.stringify({ endpoint: 'logKnowledge.importDetail', context: {}, params: { jobId } }),
       });
       expect(again.json<{ data: { rows: { resolution: string | null }[] } }>().data.rows.every((r) => r.resolution === null)).toBe(true);
+    });
+
+    it('checks all submitted targets after their validation generation expires', async () => {
+      const vendor = await seedVendor('R-OLD-GEN', 'Old generation vendor');
+      const first = await seedModel(vendor, 'R-OLD-GEN-A', 'First mapping');
+      const second = await seedModel(vendor, 'R-OLD-GEN-B', 'Second mapping');
+      const csv = ['v,m,n', `${code('R-OLD-GEN')},EXT-A,External A`, `${code('R-OLD-GEN')},EXT-B,External B`].join('\n');
+      const jobId = await stage('model', csv, { vendor_code: 'v', model_code: 'm', model_name: 'n' }, granted);
+      const version = await versionOf(jobId);
+      const idempotencyKey = randomUUID();
+      const resolve = () => act('importResolve', {
+        jobId,
+        resolutions: [
+          { rowNo: 1, resolution: 'map', mapTargetId: first },
+          { rowNo: 2, resolution: 'map', mapTargetId: second },
+        ],
+      }, granted, version, idempotencyKey);
+      expect(await resolve()).toMatchObject({ outcome: 'ok' });
+      expect(await act('importValidate', { jobId }, granted)).toMatchObject({ outcome: 'ok' });
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [second]);
+
+      const detail = await app.inject({
+        method: 'POST',
+        url: '/api/v1/menu-query',
+        headers: { 'content-type': 'application/json', ...cookieHeader(granted.cookie) },
+        payload: JSON.stringify({ endpoint: 'logKnowledge.importDetail', context: {}, params: { jobId } }),
+      });
+      expect(detail.json().data.rows.map((row: { resolution: unknown }) => row.resolution)).toEqual([null, null]);
+      expect(await resolve()).toMatchObject({ outcome: 'not_found', data: null });
     });
 
     it('refuses map targets of another vendor and cancels a job before apply', async () => {

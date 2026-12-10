@@ -5,7 +5,8 @@ import { replayVisibility } from '../menu-dispatch/replay-targets.js';
 import type { ReplayJudge } from '../menu-dispatch/types.js';
 import { getVisibleRevision } from './repositories/baseline-read.js';
 import { findBaselineOwner } from './repositories/baseline-write.js';
-import { allRunItemsVisible, runVisibleTo } from './repositories/comparison-read.js';
+import { reviewLabelVisible } from './repositories/comparison-read.js';
+import { allRunItemsVisible } from './repositories/suite-read.js';
 import { datasetVisibleTo } from './repositories/dataset-write.js';
 
 const inWorkspace = (table: typeof datasetCandidates | typeof regressionSuites): ReplayJudge => async (tx, actor, id) => {
@@ -28,6 +29,9 @@ export const datasetReplayJudges = {
   },
   'datasets.candidate': inWorkspace(datasetCandidates),
   'datasets.suite': inWorkspace(regressionSuites),
-  'datasets.run': async (tx, actor, id) => replayVisibility(await runVisibleTo(tx, actor.workspace_id, actor.actor_id, id)),
+  'datasets.reviewLabel': async (tx, actor, key) => {
+    const [id, runId, revisionId, ordinal] = JSON.parse(key) as [string, string, string, number];
+    return replayVisibility(await reviewLabelVisible(tx, actor.workspace_id, actor.actor_id, id, runId, revisionId, ordinal));
+  },
   'datasets.runReceipt': async (tx, actor, id) => replayVisibility(await allRunItemsVisible(tx, actor.workspace_id, actor.actor_id, id)),
 } satisfies Readonly<Record<string, ReplayJudge>>;

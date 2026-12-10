@@ -106,7 +106,7 @@ describe.skipIf(!runIntegration)('log test datasets (#1477 D-a)', () => {
     }
     return token;
   }
-  async function actOn(app: FastifyInstance, action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string): Promise<Answer> {
+  async function actOn(app: FastifyInstance, action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string, idempotencyKey = randomUUID()): Promise<Answer> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
@@ -115,7 +115,7 @@ describe.skipIf(!runIntegration)('log test datasets (#1477 D-a)', () => {
         action: `logDataset.${action}`,
         context: {},
         input,
-        idempotencyKey: randomUUID(),
+        idempotencyKey,
         ...(expectedVersion === undefined ? {} : { expectedVersion }),
       }),
     });
@@ -539,6 +539,15 @@ describe.skipIf(!runIntegration)('log test datasets (#1477 D-a)', () => {
       expect((await audit(a.data.candidateId))[0]?.detail).toEqual({ origin: 'round_evidence', fileCount: 2, evidenceCount: 1 });
       const withBody = await act('candidateCreate', candidateInput({ origin: 'round_evidence', roundId, evidenceRefs: [{ ...evidence[0], text: 'raw line' }] }), admin);
       expect(withBody.outcome).toBe('invalid');
+    });
+
+    it('replays candidate creation with an unresolved Round provenance pointer', async () => {
+      const input = candidateInput({ origin: 'round_evidence', roundId: randomUUID(), evidenceRefs: [{ fileRef: ref('c1.log'), line: 7, fileSha256: H('a') }] });
+      const key = randomUUID();
+      const create = () => actOn(withPort, 'candidateCreate', input, admin, undefined, key);
+      const first = await create();
+      expect(first.outcome).toBe('ok');
+      expect(await create()).toMatchObject({ outcome: 'ok', data: first.data, replayed: true });
     });
 
     it('approve creates the dataset and its first revision in one transaction and records the decision', async () => {

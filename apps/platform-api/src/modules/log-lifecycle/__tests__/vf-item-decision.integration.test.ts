@@ -10,6 +10,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { defined } from '../../../test-support/defined.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import type { ActionAnswer } from '../../menu-dispatch/types.js';
@@ -189,6 +190,7 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
     const { requestId, roundId } = await fixture();
     const payload = body(input(requestId));
     const first = await answer(payload);
+    expectReceiptInventory('logLifecycle', 'itemDecide', first);
     expect(first).toMatchObject({ outcome: 'ok', replayed: false, version: null, data: {
       requestId, decisionId: payload.idempotencyKey, itemId: item.itemId, verdictRevision: binding.verdictRevision,
       decisionVersion: 1, decisionDigest: expect.stringMatching(/^[0-9a-f]{64}$/), recordedAt: expect.any(String),

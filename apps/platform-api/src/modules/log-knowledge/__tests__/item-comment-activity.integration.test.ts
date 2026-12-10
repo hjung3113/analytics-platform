@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { itemCommentDocuments } from '../../../../../../menus/log-dev/log-knowledge/src/mock/__tests__/item-comment-documents.js';
 import { loadConfig } from '../../../config.js';
 import { createDb, dbOnClient, type DbHandle } from '../../../db/client.js';
@@ -65,7 +66,9 @@ describe.skipIf(!runIntegration)('knowledge Item comments and activity', () => {
       payload: { action: `logKnowledge.${action}`, context: {}, input, expectedVersion, idempotencyKey },
     });
     expect(res.statusCode, res.body).toBe(200);
-    return res.json<Answer<T>>();
+    const answer = res.json<Answer<T>>();
+    expectReceiptInventory('logKnowledge', action, answer);
+    return answer;
   }
 
   async function read<T>(who: Person, endpoint: string, params: Record<string, unknown>): Promise<Answer<T>> {

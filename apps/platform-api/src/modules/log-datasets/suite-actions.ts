@@ -1,5 +1,4 @@
 import { MenuActionNotFoundError } from '../menu-dispatch/types.js';
-import { allRunItemsVisible } from './repositories/comparison-read.js';
 import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 // The regression suite write actions (#1479 D-c, design log-test-datasets §3.5 / §5 / §6): suiteCreate, suiteUpdate (`dataset.manage`) and
 // suiteRun (`dataset.suite.run`: Workspace scope, session-only, non-sensitive; the Admin role holds it, a Developer by grant, a User NEVER —
@@ -210,8 +209,8 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
       await deps.lifecycleRequests.lockRunQuota(tx, ws, actor.actor_id);
       const existing = await findRunByKey(tx, ws, suite.id, actor.actor_id, value.idempotencyKey);
       if (existing) {
-        if (!await allRunItemsVisible(tx, ws, actor.actor_id, existing.id)) throw new MenuActionNotFoundError();
-        const items = await runItems(tx, ws, existing.id);
+        const items = await runItems(tx, ws, existing.id, actor.actor_id);
+        if (items.length === 0) throw new MenuActionNotFoundError();
         return { data: { suiteRunId: existing.id, replayed: true, itemCount: items.length, items }, version: null };
       }
       const active = await deps.lifecycleRequests.countActiveRuns(tx, ws, actor.actor_id);

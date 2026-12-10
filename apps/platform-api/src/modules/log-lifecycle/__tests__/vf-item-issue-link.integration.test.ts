@@ -15,6 +15,7 @@ import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { seedSecondWorkspace } from '../../../test-support/seed-second-workspace.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
+import { whileVfLockHeld } from './vf-test-locks.js';
 import type { ActionAnswer } from '../../menu-dispatch/types.js';
 import { insertVfDecision } from '../repositories/vf-item-decisions.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
@@ -438,6 +439,51 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     } finally {
       afterMatchedLookup.delete(key);
     }
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s rechecks project visibility after the project lock wait', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const { softwareId } = await hiddenIssue(f, []);
+    await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [f.projectId, softwareId]);
+    const input = { requestId: f.requestId, itemId: 'item-1', ...(name === 'vfItemCreateIssue'
+      ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) }) };
+    const key = randomUUID();
+    const replay = () => post(name, input, who.headers, UNLINKED, key);
+    expect((await replay()).json()).toMatchObject({ outcome: 'ok' });
+
+    denied.push(who.id);
+    await whileVfLockHeld(migrate.pool, ['select id from log_lifecycle.development_project where id = $1 for update', [f.projectId]], async lock => {
+      const pending = Promise.resolve(replay());
+      try {
+        await lock.waitForBlocked(1);
+        await sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'software',$2,'actor',$3,'deny',$3)", [workspaceId, softwareId, who.id]);
+      } finally {
+        await lock.release();
+      }
+      expect((await pending).json()).toMatchObject({ outcome: 'forbidden', data: null, replayed: false });
+    });
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s preserves the missing-item answer for a mismatched key', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const original = name === 'vfItemCreateIssue' ? { title: 'First' } : { issueId: await issue(f, f.roundId) };
+    const changed = name === 'vfItemCreateIssue' ? { title: 'Second' } : { issueId: await issue(f, f.roundId) };
+    const input = { requestId: f.requestId, itemId: 'item-1' };
+    const key = randomUUID();
+    const retry = (fields: Record<string, unknown>) => post(name, { ...input, ...fields }, who.headers, UNLINKED, key);
+    const saved = (await retry(original)).json<ActionAnswer>();
+    expect(saved.outcome).toBe('ok');
+    await migrate.db.transaction(async tx => {
+      await tx.execute(statement`alter table log_lifecycle.vf_review_item disable trigger vf_review_item_append_only`);
+      await tx.execute(statement`delete from log_lifecycle.vf_review_item where request_id = ${f.requestId}`);
+      await tx.execute(statement`alter table log_lifecycle.vf_review_item enable trigger vf_review_item_append_only`);
+    });
+    expect((await retry(original)).json()).toMatchObject({ outcome: 'ok', data: saved.data, replayed: true });
+    const mismatch = await retry(changed);
+    expect(mismatch.statusCode, mismatch.body).toBe(404);
+    expect(mismatch.json()).toMatchObject({ code: 'not_found.record' });
   });
 
   it('refuses a replay when the linked issue becomes hidden after authorization', async () => {

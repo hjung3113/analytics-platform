@@ -8,8 +8,9 @@ import { randomUUID } from 'node:crypto';
 
 import { validationClaimResponseSchema } from '@ap/contract-schemas';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -22,6 +23,18 @@ import { purgeExpiredExcerpts } from '../../log-lifecycle/excerpt-purge-job.js';
 import { toCodeKey } from '../../log-knowledge/domain/code-key.js';
 import { afterLockWait } from '../../log-lifecycle/__tests__/vf-test-locks.js';
 import type { DatasetSourceRead, DescribeFileResponse } from '../source-check.js';
+
+const beforePinsRead = vi.hoisted(() => ({ run: undefined as (() => Promise<void>) | undefined }));
+vi.mock('../repositories/suite-read.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../repositories/suite-read.js')>();
+  return {
+    ...actual,
+    async runItems(...args: Parameters<typeof actual.runItems>) {
+      await beforePinsRead.run?.();
+      return actual.runItems(...args);
+    },
+  };
+});
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -125,7 +138,9 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
       payload: JSON.stringify({ action: `${menu}.${action}`, context: {}, input, idempotencyKey, ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
     });
     expect(res.statusCode, res.body).toBe(200);
-    return res.json<Answer>();
+    const answer = res.json<Answer>();
+    expectReceiptInventory(menu, action, answer);
+    return answer;
   }
   const act = (action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string) => actOn(withPort, action, input, who, expectedVersion);
   async function read(endpoint: string, params: Record<string, unknown>, who: Person, app: FastifyInstance = withPort): Promise<Answer> {
@@ -508,6 +523,27 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
       expect(await retry(boundary === 'dispatcher' ? key : randomUUID())).toMatchObject({ outcome: 'not_found', data: null });
       expect(await runCount(suite.id)).toBe(1);
       expect((await audit(first.data.suiteRunId)).map(event => event.event_type)).toEqual(['dataset.suite_run_requested']);
+    });
+
+    it('judges all pins in the suite-key receipt read when sharing changes at its boundary', async () => {
+      const hidden = await approvedDataset();
+      const visible = await approvedDataset();
+      const suite = await makeSuite([{ datasetId: hidden.ds.id }, { datasetId: visible.ds.id }]);
+      const key = randomUUID();
+      const first = await run(suite.id, runner, key);
+      expect(first.outcome).toBe('ok');
+      let changed = false;
+      beforePinsRead.run = async () => {
+        await sql("update log_datasets.dataset set share_scope = 'private', row_version = row_version + 1 where id = $1", [hidden.ds.id]);
+        changed = true;
+      };
+      try {
+        expect(await run(suite.id, runner, key)).toMatchObject({ outcome: 'not_found', data: null });
+        expect(changed).toBe(true);
+        expect(await runCount(suite.id)).toBe(1);
+      } finally {
+        beforePinsRead.run = undefined;
+      }
     });
 
     it('is idempotent by (suite, actor, key): the same key answers the same run and writes and audits nothing more; another key or another actor starts a new run', async () => {

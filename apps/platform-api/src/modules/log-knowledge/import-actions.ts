@@ -199,13 +199,9 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
 
   const importResolve: MenuActionDeclaration = {
     replayTargets: (input, receipt) => replayTargetsOf(
-      ['knowledge.importJob', input.jobId],
-      ...replayList(input.resolutions).map(entry => {
-        const id = replayField(entry, 'mapTargetId');
-        const key = typeof input.jobId === 'string' && typeof id === 'string' ? JSON.stringify([input.jobId, id]) : undefined;
-        return ['knowledge.importMapTarget', key] as const;
-      }),
-      ['knowledge.importJob', replayField(receipt, 'jobId')],
+      ['knowledge.importResolution', JSON.stringify([input.jobId, replayList(input.resolutions)
+        .map(entry => replayField(entry, 'mapTargetId')).filter(id => typeof id === 'string')])],
+      ['knowledge.importJob', replayField(receipt, 'jobId') === input.jobId ? undefined : replayField(receipt, 'jobId')],
     ),
     spec: {
       id: 'logKnowledge.importResolve',

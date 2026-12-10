@@ -18,8 +18,21 @@ import type { FilterCondition, FilterConditions } from '../../../lib/list-params
 import type { ListQuery, Page, PageSort } from '../../../lib/list-params/types.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { type Viewer, ref, visibleItemSql, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
+import type { CatalogKind } from './catalog-write.js';
 
 export type { ListQuery, Page, PageSort };
+
+/** Check the submitted targets in one snapshot, without taking catalog write locks. */
+export async function allCatalogTargetsVisible(tx: Tx, viewer: Viewer, kind: CatalogKind, ids: readonly string[]): Promise<boolean> {
+  const unique = [...new Set(ids.map(id => id.toLowerCase()))];
+  if (unique.length === 0) return true;
+  const table = { model: equipmentModels, software: softwareVersions, vendor: vendors, process: processCategories }[kind];
+  const visible = kind === 'model' ? visibleModelSql(viewer, ref(table.id))
+    : kind === 'software' ? visibleSoftwareSql(viewer, ref(table.id)) : undefined;
+  const rows = await tx.select({ id: table.id }).from(table)
+    .where(and(eq(table.workspaceId, viewer.workspaceId), inArray(table.id, unique), visible));
+  return rows.length === unique.length;
+}
 
 interface Stamps {
   id: string;

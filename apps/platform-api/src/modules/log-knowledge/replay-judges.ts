@@ -4,9 +4,10 @@ import { commonConcepts, modelSpecRevisions, processCategories, specConceptMappi
 import { replayVisibility } from '../menu-dispatch/replay-targets.js';
 import type { ReplayJudge } from '../menu-dispatch/types.js';
 import { canSeeModel, canSeeSoftware, viewerOf } from './repositories/access-visibility.js';
-import { lockRow } from './repositories/catalog-write.js';
+import { allCatalogTargetsVisible } from './repositories/catalog-read.js';
 import { draftAccessVisible } from './repositories/draft-read.js';
 import { getVisibleJob } from './repositories/import-repo.js';
+import { topViewLinkVisible } from './repositories/topview-link.js';
 import { lockVisibleItem } from './repositories/item-comment.js';
 
 const forModel = (table: typeof modelSpecRevisions | typeof specConceptMappings): ReplayJudge => async (tx, actor, id) => {
@@ -29,11 +30,12 @@ export const knowledgeReplayJudges = {
   'knowledge.item': async (tx, actor, id) => replayVisibility(!!await lockVisibleItem(tx, viewerOf(actor), id, 'update')),
   'knowledge.draft': async (tx, actor, id) => replayVisibility(await draftAccessVisible(tx, viewerOf(actor), id)),
   'knowledge.importJob': async (tx, actor, id) => replayVisibility(!!await getVisibleJob(tx, viewerOf(actor), id)),
-  'knowledge.importMapTarget': async (tx, actor, key) => {
-    const [jobId, id] = JSON.parse(key) as [string, string];
+  'knowledge.topViewLink': async (tx, actor, id) => replayVisibility(await topViewLinkVisible(tx, viewerOf(actor), id)),
+  'knowledge.importResolution': async (tx, actor, key) => {
+    const [jobId, ids] = JSON.parse(key) as [string, string[]];
     const viewer = viewerOf(actor);
     const job = await getVisibleJob(tx, viewer, jobId);
-    return replayVisibility(!!job && !!await lockRow(tx, job.entityType, viewer, id));
+    return replayVisibility(!!job && await allCatalogTargetsVisible(tx, viewer, job.entityType, ids));
   },
   'knowledge.specRevision': forModel(modelSpecRevisions),
   'knowledge.mapping': forModel(specConceptMappings),

@@ -140,14 +140,16 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
     declaration.authorizeAtCommit ? currentActor(tx, actor) : Promise.resolve(actor);
 
   /**
-   * The final authority check (#3431) for declarations with `authorizeAtCommit`, after write or replay target checks.
+   * The final authority check (#3431): write hooks and every matched replay, after target checks.
    * Throws to roll back: `auth.token_invalid` (HTTP 401) for a token no longer active, `MenuActionForbiddenError` for a lost right.
    */
-  async function judgeFinalAuthority(declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>) {
-    const hook = declaration.authorizeAtCommit;
+  async function judgeFinalAuthority(
+    declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>, replay = false,
+  ) {
+    const hook = declaration.authorizeAtCommit ?? (replay ? declaration.authorize : undefined);
     if (!hook) return;
     const auth = currentAuthContext();
-    if (auth.kind === 'token' && !(await (tokenIsActive as NonNullable<typeof tokenIsActive>)(auth.tokenId, tx))) {
+    if (auth.kind === 'token' && !(await tokenIsActive?.(auth.tokenId, tx))) {
       throw new HttpError('auth.token_invalid', 'API token is not valid');
     }
     const fresh = await currentActor(tx, actor);
@@ -223,12 +225,13 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
             visibility = await judge(tx, actor, id);
             if (visibility !== 'visible') break;
           }
-          await judgeFinalAuthority(declaration, tx, actor, input);
+          await judgeFinalAuthority(declaration, tx, actor, input, true);
           if (visibility === 'forbidden') return forbidden();
           if (visibility !== 'visible') return answer(correlationId, 'not_found');
           return { ...saved, replayed: true, correlationId };
         }
         if (hit.kind === 'mismatch') {
+          if (declaration.authorizeKeyMismatch && !await declaration.authorizeKeyMismatch(actor, tx, input)) return forbidden();
           return answer(correlationId, 'error', {
             message: 'idempotency_key_reuse',
             fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }],

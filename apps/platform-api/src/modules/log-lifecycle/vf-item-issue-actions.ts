@@ -81,11 +81,10 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
     }
 
     return {
-      replayTargets: (input, receipt) => replayTargetsOf(
-        ['lifecycle.vfIssueRequest', input.requestId],
-        ['lifecycle.issue', input.issueId],
-        ['lifecycle.issue', replayField(receipt, 'issueId')],
-      ),
+      replayTargets: (input, receipt) => {
+        const issueIds = [input.issueId, replayField(receipt, 'issueId')].filter(id => typeof id === 'string');
+        return replayTargetsOf(['lifecycle.vfIssueRequest', JSON.stringify([input.requestId, ...new Set(issueIds)])]);
+      },
       spec: {
         id: `logLifecycle.${name}`, menuId: 'log-model-round', inputKeys: Object.keys(schema.shape), permission,
         requiresScope: false, concurrency: 'version', invalidates: ['logLifecycle.vfReviewItems'],
@@ -109,6 +108,9 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
         return true;
       },
       authorizeAtCommit: allowed,
+      async authorizeKeyMismatch(actor, tx, input) {
+        return await visibleTarget(tx, viewerOf(actor), input) !== PROJECT_HIDDEN;
+      },
       validate(input) {
         const parsed = schema.safeParse(input);
         return parsed.success ? [] : fieldErrors(parsed.error.issues);

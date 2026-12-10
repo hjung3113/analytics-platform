@@ -4,7 +4,7 @@
 // `restricted` with no id, name or digest, so a suite never leaks a private dataset. Nothing here writes. Never log text: ids, ordinals,
 // seqs, digests and state names.
 
-import { and, asc, count, desc, eq, ilike, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, not, notExists, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { actors } from '../../../db/schema/core.js';
@@ -16,6 +16,7 @@ import type { ProfilePin } from '../domain/baseline-input.js';
 import { type RequestStateCounts, type SuiteRunState, countRequestStates, deriveRunState } from '../domain/suite-state.js';
 import type { SuiteItem } from '../domain/suite-input.js';
 import type { SuiteRequestPort } from '../../log-lifecycle/index.js';
+import { datasetVisibleTo } from './dataset-write.js';
 import { type ResolvedItem, type ResolveProblem, resolveItem } from './suite-write.js';
 
 const s = regressionSuites;
@@ -41,7 +42,7 @@ export async function listSuites(tx: Tx, q: ListQuery & { datasetId?: string; ac
   // Filter before count/page. A private dataset association is visible to its owner only, including for Admin.
   const datasetFilter = q.datasetId ? sql`exists (
     select 1 from ${d} where ${d.workspaceId} = ${s.workspaceId} and ${d.id} = ${q.datasetId}::uuid
-    and (${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${q.actorId}::uuid)
+    and ${datasetVisibleTo(q.actorId)}
     and ${s.items} @> ${JSON.stringify([{ datasetId: q.datasetId }])}::jsonb
   )` : undefined;
   const where = and(eq(s.workspaceId, q.workspaceId), text ? ilike(s.name, text) : undefined, datasetFilter);
@@ -104,8 +105,6 @@ export interface SuiteDetail {
   updatedAt: string;
 }
 
-const visibleExpr = (actorId: string) => sql<boolean>`(${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${actorId})`;
-
 /** One suite with its items; an item of a dataset the actor cannot see is `restricted`. */
 export async function getSuiteDetail(tx: Tx, workspaceId: string, actorId: string, suiteId: string): Promise<SuiteDetail | null> {
   const creator = alias(actors, 'suite_creator');
@@ -120,7 +119,7 @@ export async function getSuiteDetail(tx: Tx, workspaceId: string, actorId: strin
   for (const [index, item] of stored.entries()) {
     const ordinal = index + 1;
     const [dataset] = await tx
-      .select({ name: d.name, visible: visibleExpr(actorId) })
+      .select({ name: d.name, visible: datasetVisibleTo(actorId) })
       .from(d)
       .where(and(eq(d.workspaceId, workspaceId), eq(d.id, item.datasetId)));
     if (!dataset || !dataset.visible) {
@@ -203,7 +202,7 @@ export async function listRuns(
       on ${d.workspaceId} = ${suiteRunItems.workspaceId} and ${d.id} = ${suiteRunItems.datasetId}
     where ${suiteRunItems.workspaceId} = ${workspaceId}::uuid
       and ${suiteRunItems.suiteRunId} = ${sql.raw('"log_datasets"."suite_run"."id"')}
-      and ${visibleExpr(actorId)}
+      and ${datasetVisibleTo(actorId)}
   )`;
   const where = and(eq(suiteRuns.workspaceId, workspaceId), eq(suiteRuns.suiteId, v.suiteId), hasVisibleItem);
   const runs = await tx
@@ -220,7 +219,7 @@ export async function listRuns(
     runIds.length === 0
       ? []
       : await tx
-          .select({ item: suiteRunItems, datasetName: d.name, visible: visibleExpr(actorId), revisionSeq: r.seq, baselineSeq: b.seq })
+          .select({ item: suiteRunItems, datasetName: d.name, visible: datasetVisibleTo(actorId), revisionSeq: r.seq, baselineSeq: b.seq })
           .from(suiteRunItems)
           .innerJoin(d, and(eq(d.workspaceId, suiteRunItems.workspaceId), eq(d.id, suiteRunItems.datasetId)))
           .innerJoin(r, and(eq(r.workspaceId, suiteRunItems.workspaceId), eq(r.id, suiteRunItems.datasetRevisionId)))
@@ -265,8 +264,22 @@ export async function listRuns(
   return { suiteId: v.suiteId, total: Number(total?.n ?? 0), rows };
 }
 
-/** A run just written or replayed: the pinned items in order (for the action's answer). */
-export async function runItems(tx: Tx, workspaceId: string, runId: string) {
+function allPinsVisible(tx: Tx, workspaceId: string, runId: string, actorId: string) {
+  const pin = alias(suiteRunItems, 'pin');
+  return notExists(tx.select({ id: pin.id }).from(pin)
+    .innerJoin(d, and(eq(d.workspaceId, pin.workspaceId), eq(d.id, pin.datasetId)))
+    .where(and(eq(pin.workspaceId, workspaceId), eq(pin.suiteRunId, runId), not(datasetVisibleTo(actorId)))));
+}
+
+/** A saved dispatcher receipt contains every pin, so one hidden dataset hides the entire receipt. */
+export async function allRunItemsVisible(tx: Tx, workspaceId: string, actorId: string, runId: string): Promise<boolean> {
+  const [row] = await tx.select({ id: suiteRuns.id }).from(suiteRuns)
+    .where(and(eq(suiteRuns.workspaceId, workspaceId), eq(suiteRuns.id, runId), allPinsVisible(tx, workspaceId, runId, actorId)));
+  return !!row;
+}
+
+/** Pins for the freshly written run, or for an existing run if all are visible in this statement's snapshot. */
+export async function runItems(tx: Tx, workspaceId: string, runId: string, actorId?: string) {
   return tx
     .select({
       id: suiteRunItems.id,
@@ -278,7 +291,8 @@ export async function runItems(tx: Tx, workspaceId: string, runId: string) {
       baselineStale: suiteRunItems.baselineStale,
     })
     .from(suiteRunItems)
-    .where(and(eq(suiteRunItems.workspaceId, workspaceId), eq(suiteRunItems.suiteRunId, runId)))
+    .where(and(eq(suiteRunItems.workspaceId, workspaceId), eq(suiteRunItems.suiteRunId, runId),
+      actorId === undefined ? undefined : allPinsVisible(tx, workspaceId, runId, actorId)))
     .orderBy(asc(suiteRunItems.ordinal));
 }
 

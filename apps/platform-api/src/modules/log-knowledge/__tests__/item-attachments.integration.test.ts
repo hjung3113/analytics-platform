@@ -82,7 +82,7 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
   const sql = (text: string, values: unknown[] = []) => migrate.pool.query(text, values);
   const fieldCodes = (answer: Answer) => (answer.fieldErrors ?? []).map((e) => `${e.path.join('.')}:${e.code}`);
 
-  async function person(level: 'admin' | 'user'): Promise<Person> {
+  async function person(level: 'admin' | 'developer' | 'user'): Promise<Person> {
     const externalId = `${tag}-${actors.length}`;
     const { id } = await insertActorRow(runtime, { workspaceId: workspace, externalId, roleLevel: level });
     actors.push(id);
@@ -316,6 +316,33 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       const { rows } = await sql("select detail from core.audit_log where event_type = 'knowledge.item.files_attached' and subject_id = $1", [itemId]);
       expect(rows).toEqual([{ detail: { attachmentIds: files } }]);
       expect(JSON.stringify(rows)).not.toContain(FILE_NAME);
+    });
+
+    it.each([false, true])('rechecks hook-less publish permission after the Item wait (hidden: %s)', async hidden => {
+      const publisher = await person('developer');
+      const itemId = await seedItem();
+      const fileId = await upload(publisher);
+      const key = randomUUID();
+      const replay = () => act(publisher, 'itemAttachFiles', { id: itemId, attachmentIds: [fileId] }, undefined, key);
+      const grant = await sql("insert into permission.permission_grants (workspace_id, actor_id, capability, granted_by_actor_id) values ($1,$2,'knowledge.item.publish',$3) returning id",
+        [workspace, publisher.id, admin.id]);
+      const grantId = defined(grant.rows[0]).id;
+      try {
+        expect(await replay()).toMatchObject({ outcome: 'ok' });
+        await whileVfLockHeld(migrate.pool, ['select id from knowledge.knowledge_item where id = $1 for update', [itemId]], async lock => {
+          const pending = replay();
+          try {
+            await lock.waitForBlocked(1);
+            await sql('delete from permission.permission_grants where id = $1', [grantId]);
+            if (hidden) await lock.client.query("update knowledge.knowledge_item set access_mode = 'restricted' where id = $1", [itemId]);
+          } finally {
+            await lock.commit();
+          }
+          expect(await pending).toMatchObject({ outcome: 'forbidden', data: null });
+        });
+      } finally {
+        await sql('delete from permission.permission_grants where id = $1', [grantId]);
+      }
     });
 
     it('is refused to a reader without knowledge.item.publish; nothing links', async () => {

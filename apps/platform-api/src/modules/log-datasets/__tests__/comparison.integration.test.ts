@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -111,15 +112,17 @@ describe.skipIf(!runIntegration)('comparison, coverage, review labels, rerun dif
     }
     return token;
   }
-  async function actOn(app: FastifyInstance, action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string, menu = 'logDataset'): Promise<Answer> {
+  async function actOn(app: FastifyInstance, action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string, menu = 'logDataset', idempotencyKey = randomUUID()): Promise<Answer> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
       headers: { 'content-type': 'application/json', ...cookieHeader(who.cookie), 'x-csrf-token': await csrfOf(app, who) },
-      payload: JSON.stringify({ action: `${menu}.${action}`, context: {}, input, idempotencyKey: randomUUID(), ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
+      payload: JSON.stringify({ action: `${menu}.${action}`, context: {}, input, idempotencyKey, ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
     });
     expect(res.statusCode, res.body).toBe(200);
-    return res.json<Answer>();
+    const answer = res.json<Answer>();
+    expectReceiptInventory(menu, action, answer);
+    return answer;
   }
   const act = (action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string) => actOn(withPort, action, input, who, expectedVersion);
   async function read(endpoint: string, params: Record<string, unknown>, who: Person, app: FastifyInstance = withPort): Promise<Answer> {
@@ -590,6 +593,20 @@ describe.skipIf(!runIntegration)('comparison, coverage, review labels, rerun dif
       expect(compared.data.items.map((i: { labelCount: number }) => i.labelCount)).toEqual([1, 1]);
       expect((await compare(runId, runner, { ordinal: 2 })).data.labels.total).toBe(1);
       expect((await labelRows(runId)).map(r => r.ordinal)).toEqual([2, 1]);
+    });
+
+    it('replays only a saved label belonging to the selected comparison item', async () => {
+      const { input } = await duplicateRevisionRun();
+      const key = randomUUID();
+      const replay = () => actOn(withPort, 'reviewLabelAdd', input(2), grantee, undefined, 'logDataset', key);
+      const first = await replay();
+      expect(first).toMatchObject({ outcome: 'ok', data: { labelId: expect.any(String) } });
+      expect(await replay()).toMatchObject({ outcome: 'ok', data: first.data, replayed: true });
+      const other = await addLabel(input(1));
+      expect(other.outcome).toBe('ok');
+      await sql("update core.idempotency_keys set response_body = jsonb_set(response_body, '{data,labelId}', to_jsonb($3::text)) where actor_id = $1 and key = $2",
+        [grantee.id, key, other.data.labelId]);
+      expect(await replay()).toMatchObject({ outcome: 'not_found', data: null });
     });
 
     it('#2107 validates a result-only rule against the selected item', async () => {

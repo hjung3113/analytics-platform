@@ -260,8 +260,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- candidateCreate ----------------------------------------------------------------------------------------
   const candidateCreate: MenuActionDeclaration = {
-    replayTargets: (input, receipt) => replayTargetsOf(
-      ['lifecycle.round', input.roundId],
+    replayTargets: (_input, receipt) => replayTargetsOf(
       ['datasets.candidate', replayField(receipt, 'candidateId')],
     ),
     spec: base('candidateCreate', 'none'),
