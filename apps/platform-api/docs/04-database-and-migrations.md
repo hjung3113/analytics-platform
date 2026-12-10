@@ -1059,7 +1059,7 @@ Migration `0173_project_materials.sql` adds `development_project` to `voc_attach
 
 ## Received Round logs (#3933)
 
-Migration 0173 adds `log-archive` to `voc_attachments_intake_profile_check` and requires a stored SHA-256 for that profile. The upload stages an unlinked row. [Received log upload](../../../docs/architecture/platform-api/api/attachments.md#received-log-upload-3933)
+Migration `0174_log_archive_intake_profile.sql` adds `log-archive` to `voc_attachments_intake_profile_check` and requires a stored SHA-256 for that profile. The upload stages an unlinked row. [Received log upload](../../../docs/architecture/platform-api/api/attachments.md#received-log-upload-3933)
 
 Round storage planned by [ADR-0184](../../../docs/adr/0184-received-logs-stored-as-archive-attachments.md).
 
