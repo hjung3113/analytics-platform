@@ -96,7 +96,7 @@ _Avoid_: 수집 Source — 이 말은 데이터 수집 원천이며 이 항목�
 사내에서 따로 개발 중인 스크립트 검증 엔진. 규칙 판정 로직은 이쪽이 소유하고 플랫폼은 다시 구현하지 않는다. 어떤 엔진·버전으로 돌릴지는 실행 프로파일 하나로 가리킨다.
 
 **실행 프로파일** (Engine profile, `engine_profile_ref`)
-검증 실행 요청이 사용할 엔진·버전의 이름. Round 요청은 워크스페이스가 등록한 목록에서 고르며 기본값이나 «프로파일 없음»을 사용할 수 있다. 작업자는 claim에 자신이 실행하는 프로파일을 밝힌다.
+검증 실행 요청이 사용할 엔진·버전의 이름. Round 요청은 관리자가 등록한 목록(`queue_settings.engine_profiles`)에서 고르며 기본값이나 «프로파일 없음»을 사용할 수 있다. 작업자는 claim에 자신이 실행하는 프로파일을 밝힌다.
 _Avoid_: 검사 프로파일, validator_profile
 
 **검증 작업자**:
@@ -136,7 +136,7 @@ _Avoid_: 작업자 요약을 시도 진단과 같은 이름으로 부르는 것 
 _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 부르는 것
 
 **항목 첨부** (Decided, 소유자 2026-12-08; 코드 `attachment`, 부모 종류 `validation_issue`·`knowledge_item`):
-사람이 사람 등록 항목이나 지식 Item에 올린 파일(`data-file` 올리기로 받은 표·텍스트 로그 등, [ADR-0182](docs/adr/0182-person-attached-log-evidence-files.md)). 항목의 읽기 권한을 따르고 열람마다 본문 없는 감사를 남긴다. 화면 문구는 «첨부». Round에 올린 `수동 검증 첨부`, Round의 **받은 로그**와 다른 첨부다. «근거»는 근거 위치(`EvidenceRef`)와 지식 근거에만 쓴다.
+사람이 사람 등록 항목이나 지식 Item에 올린 파일(`data-file` 올리기로 받은 표·텍스트 로그 등; 사람 등록 항목 [ADR-0182](docs/adr/0182-person-attached-log-evidence-files.md), 지식 Item [ADR-0109](docs/adr/0109-log-knowledge-item-ownership-revisions-assessments.md)). 항목의 읽기 권한을 따르고 열람마다 본문 없는 감사를 남긴다. 화면 문구는 «첨부». Round에 올린 `수동 검증 첨부`, Round의 **받은 로그**와 다른 첨부다. «근거»는 근거 위치(`EvidenceRef`)와 지식 근거에만 쓴다.
 _Avoid_: 파일 근거, 로그 근거 파일
 
 #### 검증 설계의 후보 용어 (Candidate)
