@@ -1,5 +1,5 @@
 import { ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
-import { inspectStagedRoundLogs, defineMockAction, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
+import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
@@ -176,7 +176,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
     validate: ({ params }) => mockPreviewParamsError(params.issueId, params),
     handle: ({ params }) => mockFilePreview(params, findIssuePreviewFile(params.issueId, params.attachmentId)),
   }),
-  defineMockEndpoint(roundLogEntryPreviewEndpoint, {
+  defineMockAsyncEndpoint(roundLogEntryPreviewEndpoint, {
     mart: false,
     validate: ({ params }) => validRoundLogPreviewParams(params) ? null : ROUND_LOG_ENTRY_PREVIEW_INVALID,
     async handle({ params, actor, signal }) {

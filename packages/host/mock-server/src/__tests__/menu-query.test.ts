@@ -7,9 +7,9 @@ import { getRole, setEndpointOutcome, setRole, setScenario, subscribeServer } fr
 
 type Params = { term: string; page?: number };
 
-it('allows async endpoint handlers and requires synchronous probe samples', () => {
+it('keeps default endpoint handlers and probe samples synchronous', () => {
   type Endpoint = MockEndpoint<Params, string>;
-  expectTypeOf<Endpoint['handle']>().returns.toEqualTypeOf<string | Promise<string>>();
+  expectTypeOf<Endpoint['handle']>().returns.toEqualTypeOf<string>();
   expectTypeOf<NonNullable<Endpoint['probeSample']>>().returns.toEqualTypeOf<string>();
 });
 
