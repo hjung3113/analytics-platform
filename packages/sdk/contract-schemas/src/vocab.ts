@@ -1,5 +1,4 @@
-// The closed vocabularies the schemas spell out. This package never imports @ap/contracts (it must stay dependency-free
-// for a backend); src/__tests__/vocab.test.ts compares every list below with the contracts' `OUTCOMES` and the hand-written unions.
+// Closed vocabularies the schemas spell out. Schema tests pin the contracts-owned lists to the contracts' values and types.
 export const OUTCOME_VALUES = ['ok', 'empty', 'error', 'forbidden', 'too_large', 'timeout'] as const;
 export const ASSESSMENT_KINDS = ['collection', 'processing_delay', 'coverage', 'time_domain', 'respondent_history'] as const;
 export const ASSESSMENT_STATES = ['confirmed', 'clear', 'unknown'] as const;
@@ -13,3 +12,9 @@ export const NUMBER_FILTER_OPS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'betwee
 export const DATE_FILTER_OPS = ['between', 'before', 'after', 'isEmpty', 'isNotEmpty'] as const;
 export const INSTANT_FILTER_OPS = ['between', 'isEmpty', 'isNotEmpty'] as const;
 export const ENUM_FILTER_OPS = ['in', 'notIn', 'isEmpty', 'isNotEmpty'] as const;
+
+// The platform API's vf-worker-schema-equivalence.test.ts pins these to @ap/feature-shared.
+export const VF_REVIEW_KINDS = ['defect_candidate', 'review_candidate'] as const;
+export const VF_REVIEW_STATES = ['decidable', 'hold'] as const;
+export const VF_RECOMMENDATION_CLASSES = ['defect', 'practice', 'false_positive'] as const;
+export const VF_LOG_REF_ROLES = ['defect', 'related'] as const;

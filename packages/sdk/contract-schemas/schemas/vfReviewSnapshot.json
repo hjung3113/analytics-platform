@@ -1,0 +1,558 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "verdictRevision": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "snapshotDigest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "items": {
+      "maxItems": 500,
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "reviewState": {
+                  "const": "hold"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "holdReasonCode"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "holdReasonCode"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "itemKind": {
+                  "const": "single"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "memberCount": {
+                  "const": 1
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "memberCount": {
+                  "type": "integer",
+                  "minimum": 2
+                }
+              }
+            }
+          }
+        ],
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+          },
+          "itemKind": {
+            "type": "string",
+            "enum": [
+              "single",
+              "group"
+            ]
+          },
+          "reviewKind": {
+            "type": "string",
+            "enum": [
+              "defect_candidate",
+              "review_candidate"
+            ]
+          },
+          "recommendation": {
+            "type": "object",
+            "properties": {
+              "recommendedClass": {
+                "type": "string",
+                "enum": [
+                  "defect",
+                  "practice",
+                  "false_positive"
+                ]
+              },
+              "rationale": {
+                "minLength": 0,
+                "maxLength": 600,
+                "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029])",
+                "description": "Excerpt class free text, one line. The server also refuses secrets in it.",
+                "type": "string"
+              },
+              "similarCases": {
+                "maxItems": 3,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "vf_item"
+                        },
+                        "requestId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])"
+                        },
+                        "itemId": {
+                          "type": "string",
+                          "maxLength": 200,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "requestId",
+                        "itemId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "knowledge_item"
+                        },
+                        "itemId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "itemId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "checks": {
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "checkId": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+                    },
+                    "expected": {
+                      "minLength": 0,
+                      "maxLength": 120,
+                      "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029])",
+                      "description": "Excerpt class free text, one line. The server also refuses secrets in it.",
+                      "type": "string"
+                    },
+                    "observed": {
+                      "minLength": 0,
+                      "maxLength": 120,
+                      "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029])",
+                      "description": "Excerpt class free text, one line. The server also refuses secrets in it.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "checkId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "recommendedClass"
+            ],
+            "additionalProperties": false
+          },
+          "stableKey": {
+            "type": "object",
+            "properties": {
+              "checkId": {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+              },
+              "target": {
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^(?![\\s\\S]*[|\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029])",
+                "description": "Stored as `checkId|target` and compared exactly as given. NUL and lone UTF-16 surrogates are invalid.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "checkId",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          "logRefs": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileRef": {
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029])",
+                  "description": "A log file of the item's Round (the server checks this). NUL and lone UTF-16 surrogates are invalid.",
+                  "type": "string"
+                },
+                "lineRange": {
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "defect",
+                    "related"
+                  ]
+                }
+              },
+              "required": [
+                "fileRef",
+                "lineRange",
+                "role"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "reviewState": {
+            "type": "string",
+            "enum": [
+              "decidable",
+              "hold"
+            ]
+          },
+          "holdReasonCode": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+          },
+          "candidateReasonCode": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+          },
+          "checkIds": {
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+            }
+          },
+          "memberCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "claimDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          },
+          "membershipDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          },
+          "evidenceDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          },
+          "ruleDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          },
+          "contentRef": {
+            "type": "object",
+            "properties": {
+              "artifactId": {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+              },
+              "mediaType": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+\\/[A-Za-z0-9!#$%&'*+.^_`|~-]+(?![\\s\\S])"
+              },
+              "locator": {
+                "type": "string",
+                "maxLength": 209,
+                "pattern": "^artifact:[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+              },
+              "contentClass": {
+                "type": "string",
+                "enum": [
+                  "internal",
+                  "synthetic"
+                ]
+              },
+              "lineRange": {
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "end": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "artifactId",
+              "sha256",
+              "mediaType",
+              "locator",
+              "contentClass"
+            ],
+            "additionalProperties": false
+          },
+          "membersRef": {
+            "type": "object",
+            "properties": {
+              "artifactId": {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+              },
+              "mediaType": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+\\/[A-Za-z0-9!#$%&'*+.^_`|~-]+(?![\\s\\S])"
+              },
+              "locator": {
+                "type": "string",
+                "maxLength": 209,
+                "pattern": "^artifact:[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+              },
+              "contentClass": {
+                "type": "string",
+                "enum": [
+                  "internal",
+                  "synthetic"
+                ]
+              },
+              "lineRange": {
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "end": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "artifactId",
+              "sha256",
+              "mediaType",
+              "locator",
+              "contentClass"
+            ],
+            "additionalProperties": false
+          },
+          "evidenceRefs": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                },
+                "mediaType": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+\\/[A-Za-z0-9!#$%&'*+.^_`|~-]+(?![\\s\\S])"
+                },
+                "locator": {
+                  "type": "string",
+                  "maxLength": 209,
+                  "pattern": "^artifact:[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+                },
+                "contentClass": {
+                  "type": "string",
+                  "enum": [
+                    "internal",
+                    "synthetic"
+                  ]
+                },
+                "lineRange": {
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "artifactId",
+                "sha256",
+                "mediaType",
+                "locator",
+                "contentClass"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "ruleResultIds": {
+            "uniqueItems": true,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])"
+            }
+          }
+        },
+        "required": [
+          "itemId",
+          "itemKind",
+          "reviewState",
+          "checkIds",
+          "memberCount",
+          "claimDigest",
+          "membershipDigest",
+          "evidenceDigest",
+          "ruleDigest",
+          "contentRef",
+          "membersRef",
+          "evidenceRefs"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "remerge": {
+      "type": "object",
+      "properties": {
+        "followupId": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])"
+        },
+        "attemptNo": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "baseVerdictRevision": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "followupId",
+        "attemptNo",
+        "baseVerdictRevision"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "verdictRevision",
+    "snapshotDigest",
+    "items"
+  ],
+  "additionalProperties": false
+}
