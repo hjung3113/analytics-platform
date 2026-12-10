@@ -14,25 +14,21 @@ export const WorkspaceEdgeSlotContext = createContext<WorkspaceEdgeSlot | null>(
 export const WorkspaceEdgeSlotBoundary = createContext<Register | null>(null);
 
 export function useWorkspaceEdgeSlotHost() {
-  const [workspaces, setWorkspaces] = useState<ReadonlyMap<WorkspaceId, boolean>>(() => new Map());
+  const [claim, setClaim] = useState<{ id: WorkspaceId; hasChips: boolean } | null>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const register = useCallback<Register>(id => {
-    setWorkspaces(current => new Map(current).set(id, false));
-    return () => setWorkspaces(current => {
-      const remaining = new Map(current);
-      remaining.delete(id);
-      return remaining;
-    });
+    // A workspace that finds the slot taken keeps its fallback row.
+    setClaim(current => current ?? { id, hasChips: false });
+    return () => setClaim(current => current?.id === id ? null : current);
   }, []);
   const setHasChips = useCallback<WorkspaceEdgeSlot['setHasChips']>((id, hasChips) => {
-    setWorkspaces(current => current.has(id) && current.get(id) !== hasChips
-      ? new Map(current).set(id, hasChips)
+    setClaim(current => current?.id === id && current.hasChips !== hasChips
+      ? { id, hasChips }
       : current);
   }, []);
-  // Outermost siblings register in mount order. The first keeps the host even with no chips.
-  const owner = workspaces.keys().next().value;
+  const owner = claim?.id;
   const context = useMemo(() => ({ host, owner, register, setHasChips }), [host, owner, register, setHasChips]);
-  return { context, setHost, hasChips: owner !== undefined && workspaces.get(owner) === true };
+  return { context, setHost, hasChips: claim?.hasChips ?? false };
 }
 
 export function useWorkspaceEdgeSlot(hasTop: boolean) {

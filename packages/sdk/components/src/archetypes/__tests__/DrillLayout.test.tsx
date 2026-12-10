@@ -795,28 +795,88 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     } finally { rect.mockRestore(); }
   });
 
-  it('reserves the slot for the first sibling, even with same-ID chips in the fallback row', async () => {
-    function Fixture() {
-      const [showFirst, setShowFirst] = useState(true);
-      return <><button onClick={() => setShowFirst(false)}>Remove owner</button>
-        <DrillLayout>{showFirst && <Workspace name="first" />}<Workspace name="second" /></DrillLayout></>;
-    }
-    mount('/mars/source?v=1&drillRoom=PHOTO', <Fixture />);
+  function SiblingWorkspaces() {
+    const [showFirst, setShowFirst] = useState(true);
+    return <><button onClick={() => setShowFirst(value => !value)}>{showFirst ? 'Remove owner' : 'Remount owner'}</button>
+      <DrillLayout>{showFirst && <Workspace name="first" />}<Workspace name="second" /></DrillLayout></>;
+  }
+
+  it.each(['closed', 'open'] as const)('keeps a focused fallback chip in place when the owner unmounts with peek %s', async peek => {
+    mount('/mars/source?v=1&drillRoom=PHOTO', <SiblingWorkspaces />);
     const second = await collapseNamed('second');
-    expect(second.closest('[data-panel-workspace]')).toBe(screen.getByText('second 본문').closest('[data-panel-workspace]'));
+    const fallback = second.closest('[data-panel-workspace]')!;
+    expect(fallback).toBe(screen.getByText('second 본문').closest('[data-panel-workspace]'));
     const first = await collapseNamed('first');
     const host = first.closest('[data-workspace-edge-slot]');
     expect(host).not.toBeNull();
     expect(first).toHaveFocus();
     expect(second.closest('[data-workspace-edge-slot]')).toBeNull();
-    await userEvent.click(second);
-    await waitFor(() => expect(floating()).not.toBeNull());
+    // jsdom has no layout. Give the two rows distinct chip positions relative to the dock.
+    const dockLeft = 20;
+    const realRect = HTMLElement.prototype.getBoundingClientRect;
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-dock-layout')) return new DOMRect(dockLeft, 0, 1200, 600);
+      if (this.getAttribute('aria-label') === 'second 접기' && this.hasAttribute('data-workspace-edge-panel')) {
+        const left = this.closest('[data-workspace-edge-slot]') ? 500 : 100;
+        return new DOMRect(left, 0, 32, 32);
+      }
+      return realRect.call(this);
+    });
+    try {
+      if (peek === 'open') {
+        await userEvent.click(second);
+        await waitFor(() => expect(floating()?.closest('.dv-resize-container')).toHaveStyle({ left: '80px' }));
+      } else {
+        act(() => second.focus());
+      }
+      expect(second).toHaveFocus();
+      // The owner disappears without an outside pointer event or moving focus to the fixture control.
+      fireEvent.click(screen.getByRole('button', { name: 'Remove owner' }));
+      if (peek === 'open') {
+        const currentChip = screen.getByRole('button', { name: 'second 접기' });
+        expect(currentChip).toHaveAttribute('aria-expanded', 'true');
+        expect(floating()?.closest('.dv-resize-container')).toHaveStyle({ left: `${currentChip.getBoundingClientRect().left - dockLeft}px` });
+      }
+      expect(second).toHaveFocus();
+      expect(fallback).toContainElement(second);
+      expect(host).toBeInTheDocument();
+      expect(host).toBeEmptyDOMElement();
+      if (peek === 'open') {
+        await userEvent.keyboard('{Escape}');
+        await waitFor(() => {
+          expect(floating()).toBeNull();
+          expect(second).toHaveFocus();
+        });
+      }
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('keeps the first sibling as owner when only its StrictMode effects replay', async () => {
+    function Fixture() {
+      const [show, setShow] = useState(false);
+      return <><button onClick={() => setShow(true)}>Mount siblings</button>
+        <DrillLayout><StrictMode>{show && <Workspace name="first" />}</StrictMode>{show && <Workspace name="second" />}</DrillLayout></>;
+    }
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Fixture />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mount siblings' }));
+    const first = await collapseNamed('first');
+    const second = await collapseNamed('second');
+    expect(first.closest('[data-workspace-edge-slot]')).not.toBeNull();
+    expect(second.closest('[data-panel-workspace]')).toBe(screen.getByText('second 본문').closest('[data-panel-workspace]'));
+  });
+
+  it('lets a remounted workspace claim the free slot while a fallback sibling stays mounted', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO', <SiblingWorkspaces />);
+    const second = await collapseNamed('second');
+    const host = document.querySelector('[data-workspace-edge-slot]');
+    expect(host).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Remove owner' }));
-    const promoted = screen.getByRole('button', { name: 'second 접기' });
-    expect(host).toContainElement(promoted);
-    expect(second).not.toBeInTheDocument();
-    await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(promoted).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: 'Remount owner' }));
+    const first = await collapseNamed('first');
+    expect(host).toContainElement(first);
+    expect(second).toBeInTheDocument();
   });
 
   it('keeps all nested workspaces in fallback rows until a nearer DrillLayout offers a new slot', async () => {
