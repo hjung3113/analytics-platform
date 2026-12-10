@@ -30,10 +30,8 @@ import {
   parseRuleResultParams,
 } from './domain/queue-params.js';
 import { LOG_VALIDATION_REQUESTS_MENU_ID } from './menu.js';
-import { excerptTarget, getRequestDetail, listRequests, listRuleResults, readEvidenceStates, readExcerpt } from './repositories/queue-read.js';
+import { excerptTarget, getRequestDetail, listRequests, listRuleResults, readEvidenceStates, readExcerpt, readQueueStatus } from './repositories/queue-read.js';
 import { listOpinions } from './repositories/opinion-read.js';
-import { isWithinRunWindow } from './domain/run-window.js';
-import { sql } from 'drizzle-orm';
 import { getQueueSettings, holdsExcerptRead } from './repositories/queue-write.js';
 
 type Actor = { actor_id: string; workspace_id: string };
@@ -73,12 +71,10 @@ function declare<T>(
 export function requestEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclaration[] {
   const audit = createAuditService();
   return [
-    declare(deps, 'queueStatus', [], () => ({ ok: true, value: null }), async (actor) => {
-      const settings = await getQueueSettings(deps.db, actor.workspace_id);
-      const now = await deps.db.execute(sql`select now() as at`);
-      const at = new Date(String(now.rows[0]?.at));
-      return { outcome: 'ok', data: { runWindow: settings.runWindow, immediateLimit: settings.immediateLimit, engineProfiles: settings.engineProfiles, defaultEngineProfile: settings.defaultEngineProfile, serverAt: at.toISOString(), withinWindow: isWithinRunWindow(settings.runWindow, at) } };
-    }),
+    declare(deps, 'queueStatus', [], () => ({ ok: true, value: null }), async (actor) => ({
+      outcome: 'ok',
+      data: await deps.db.transaction(tx => readQueueStatus(tx, viewerOf(actor))),
+    })),
     declare(deps, 'requests', REQUEST_PARAM_KEYS, parseRequestListParams, async (actor, query) => ({
       outcome: 'ok',
       data: await listRequests(deps.db, actor.workspace_id, query, viewerOf(actor)),
