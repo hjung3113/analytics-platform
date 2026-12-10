@@ -18,6 +18,6 @@ export interface LogLifecycleDeps {
 
 /** What the assembly hands `logLifecycleContribution`: the module's deps plus the ports only one of its menu reads calls. */
 export interface LogLifecycleContributionDeps extends LogLifecycleDeps {
-  /** The Attachments preview behind `issueAttachmentPreview` (#3807 c1). */
-  attachmentPreview: Pick<AttachmentsService, 'previewAttachment'>;
+  /** The Attachments preview for issue files (#3807) and received Round logs (#3933). */
+  attachmentPreview: Pick<AttachmentsService, 'previewAttachment' | 'previewRoundLogEntry'>;
 }

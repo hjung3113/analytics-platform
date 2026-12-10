@@ -1,3 +1,4 @@
+import { roundLogEntryPreviewEndpoint } from './round-log-entry-preview.js';
 import { roundLogInspectEndpoint } from './round-log-inspect.js';
 import { projectMaterialActions } from './project-material-actions.js';
 import { vfReviewEndpoint } from './vf-review-endpoint.js';
@@ -26,6 +27,7 @@ export function logLifecycleContribution(deps: LogLifecycleContributionDeps): Me
       ...vfWorkspaceQueueEndpoints(deps),
       issueAttachmentPreviewEndpoint(deps),
       roundLogInspectEndpoint(deps),
+      roundLogEntryPreviewEndpoint(deps),
     ],
     actions: [
       ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),

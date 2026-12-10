@@ -1112,7 +1112,10 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // The one RuleCoveragePort instance behind its three consumers (Round RuleSet link, Dataset rule-id check, spec badge; #1496).
   const ruleCoverage = createRuleCoveragePort({ knowledgeLookup });
   // The attachment service is built further down; this port is called only on a request.
-  const attachmentPreview = { previewAttachment: (input: Parameters<typeof attachmentsService.previewAttachment>[0]) => attachmentsService.previewAttachment(input) };
+  const attachmentPreview = {
+    previewAttachment: (input: Parameters<typeof attachmentsService.previewAttachment>[0]) => attachmentsService.previewAttachment(input),
+    previewRoundLogEntry: (input: Parameters<typeof attachmentsService.previewRoundLogEntry>[0]) => attachmentsService.previewRoundLogEntry(input),
+  };
   const menuRegistry = createMenuDispatchRegistry([
     homeNoticesContribution({ db: dbHandle.db, checkService }),
     logKnowledgeContribution({

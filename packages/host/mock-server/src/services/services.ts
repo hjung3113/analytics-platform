@@ -1,3 +1,4 @@
+import { readRoundLogWindow, type RoundLogPreviewRefusal, type RoundLogEntryPreview } from '@ap/contracts';
 /**
  * Preferences, people lookup and notices (ADR-0098). Module-level stores like annotations and usage: they survive `setRole`,
  * keyed by the session user, so one role never reads or writes another role's data. The role is pinned when the request is sent,
@@ -7,7 +8,7 @@
 import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
 import { LOG_ARCHIVE_MIME_TYPES,
   logArchiveExtension, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, type LogArchiveEntry, type RoundLogInspectRow } from '@ap/contracts';
-import { inspectLogArchive } from './log-archive';
+import { inspectLogArchive, openLogArchiveEntry } from './log-archive';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadFileProfile, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
@@ -347,6 +348,44 @@ export function inspectStagedRoundLogs(role: RoleId, ids: string[]): { rows: Rou
     if (!row.ok) return row;
     return { ...roundLogUpload(row.attachmentId, row.fileName, row.archiveSha256, row.totals, row.entries), ok: true, error: null };
   }) };
+}
+
+/** The menu checks Round visibility and the pinned sample before asking for this claimed upload's window. */
+export async function previewClaimedLogEntry(input: {
+  attachmentId: string; entryName: string; sha256: string; line: number; limit: number; signal?: AbortSignal | undefined;
+}): Promise<{ ok: true; data: RoundLogEntryPreview } | { ok: false; code: RoundLogPreviewRefusal }> {
+  const { attachmentId, entryName, sha256, line, limit } = input;
+  const content = uploadContents.get(attachmentId);
+  const file = uploads.find(upload => upload.id === attachmentId);
+  const entry = file?.archiveEntries?.find(item => item.name === entryName && item.sha256 === sha256);
+  if (!content || !file || !claimedUploads.has(attachmentId) || content.profile !== 'log-archive' || !entry) {
+    return { ok: false, code: 'preview.not_found' };
+  }
+  if (line > entry.lineCount) return { ok: false, code: 'preview.line_out_of_range' };
+  const deadline = AbortSignal.timeout(10_000);
+  const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+  const source = openLogArchiveEntry(file.name, content.bytes, entryName, signal);
+  if (!source) return { ok: false, code: 'preview.unsupported' };
+
+  async function* decoded(chunks: NonNullable<typeof source>) {
+    const decoder = new TextDecoder();
+    for await (const chunk of chunks) {
+      signal.throwIfAborted();
+      yield decoder.decode(chunk, { stream: true });
+    }
+    yield decoder.decode();
+  }
+  try {
+    const result = await readRoundLogWindow(decoded(source), { from: line, limit, lineCount: entry.lineCount });
+    signal.throwIfAborted();
+    if (!result.ok) return result;
+    const { ok: _ok, ...window } = result;
+    return { ok: true, data: { ...window, sha256, fileRef: `${attachmentId}#${entryName}`, lineCount: entry.lineCount } };
+  } catch (error) {
+    input.signal?.throwIfAborted();
+    if (deadline.aborted) return { ok: false, code: 'preview.timeout' };
+    throw error;
+  }
 }
 
 /** Synchronous attach handlers call this after validating the entire batch. Archive does not release a claim. */

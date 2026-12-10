@@ -12,17 +12,21 @@ const audit = createAuditService();
 export async function recordAttachmentRead(
   db: Db,
   parentKind: Exclude<AttachmentParentKind, 'voc'>,
-  { actor, attachmentId, row, via, window }: AttachmentReadInput,
+  { actor, attachmentId, row, via, window, signal }: AttachmentReadInput,
 ): Promise<void> {
   if (!row.parent_id) throw new HttpError('permission.denied', 'attachment not accessible to caller');
   // Its own transaction: a read is recorded even if the transfer then fails.
-  await db.transaction((own) => audit.record(own, {
-    workspace_id: actor.workspace_id,
-    actor_id: actor.actor_id,
-    event_type: 'attachment_read',
-    subject_type: 'attachment',
-    subject_id: attachmentId,
-    summary: 'attachment read',
-    detail: { attachment_id: attachmentId, parent_kind: parentKind, parent_id: row.parent_id, via, ...(window ? { window } : {}) },
-  }));
+  await db.transaction(async (own) => {
+    signal?.throwIfAborted();
+    await audit.record(own, {
+      workspace_id: actor.workspace_id,
+      actor_id: actor.actor_id,
+      event_type: 'attachment_read',
+      subject_type: 'attachment',
+      subject_id: attachmentId,
+      summary: 'attachment read',
+      detail: { attachment_id: attachmentId, parent_kind: parentKind, parent_id: row.parent_id, via, ...(window ? { window } : {}) },
+    });
+    signal?.throwIfAborted();
+  });
 }

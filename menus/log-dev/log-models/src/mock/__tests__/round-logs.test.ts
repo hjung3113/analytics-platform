@@ -162,3 +162,35 @@ it('inspects and opens a 1,000-entry batch and refuses a 1,001st entry in both p
   expect(await open(over)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'log_total_too_large' }] });
   expect(await open(accepted)).toMatchObject({ outcome: 'ok' });
 }, 15_000);
+
+it('resolves received-log citations with the same bounds and Round visibility as HTTP', async () => {
+  resetLifecycle();
+  setRole('admin');
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true, materialReaders: ['admin'] });
+  const adapter = archiveAdapter();
+  const upload = await adapter.uploadFile!({
+    file: new Blob([new Uint8Array(gzipSync('header\r\nfirst\tvalue\rsecond\tvalue\nlast'))]),
+    name: 'received.gz', profile: 'log-archive', idempotencyKey: crypto.randomUUID(),
+  });
+  expect(upload.outcome).toBe('ok');
+  const file = upload.data!.id;
+  const opened = await adapter.menuAction({
+    action: 'logLifecycle.roundOpen', input: { projectId, logUploads: { attachmentIds: [file] } },
+    context: {}, idempotencyKey: crypto.randomUUID(),
+  });
+  const { roundId } = opened.data as { roundId: string };
+  const query = (fileRef: string, line: number, limit = 2) => adapter.menuQuery({
+    endpoint: 'logLifecycle.roundLogEntryPreview', context: {}, params: { roundId, fileRef, line, limit },
+  });
+  const fileRef = `${file}#received.gz`;
+  expect(await query(fileRef, 2)).toMatchObject({
+    outcome: 'ok', data: { fileRef, lineCount: 4, rows: [
+      { row: 2, cells: ['first', 'value'] }, { row: 3, cells: ['second', 'value'] },
+    ], nextFrom: 4 },
+  });
+  expect(await query(`${file}#missing.log`, 1)).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+  expect(await query(fileRef, 5)).toMatchObject({ outcome: 'error', data: null, message: 'preview.line_out_of_range' });
+  expect(await query(fileRef, 1, 501)).toMatchObject({ outcome: 'error', data: null });
+  setRole('engineer');
+  expect(await query(fileRef, 1)).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+});

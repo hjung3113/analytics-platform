@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 
 import { defined } from '../../../test-support/defined.js';
-import { createXlsxPreviewAdmission, previewXlsx } from '../preview-xlsx.js';
+import { createPreviewAdmission } from '../preview-admission.js';
+import { previewXlsx } from '../preview-xlsx.js';
 import { workbookTabs } from '../preview-xlsx-xml.js';
 import { XlsxRefusal } from '../preview-xlsx-zip.js';
 import { overlappingZip, withZip64Directory, sharedStrings, sheet, workbookZip, zipBytes } from './fixtures/preview-xlsx/workbook.js';
@@ -324,7 +325,7 @@ describe('XLSX preview resource guards', () => {
   });
 
   it('removes the setup directory and admits the next waiter when the source emits no close', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const setup = deferred<undefined>();
     const create = defined(vi.mocked(mkdtemp).getMockImplementation());
     const failure = new XlsxRefusal('preview.unsupported');
@@ -452,7 +453,7 @@ describe('XLSX preview resource guards', () => {
   }, 800);
 
   it('times out when the source silently destroys itself mid-copy and admits the next waiter', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const copying = deferred<undefined>();
     const source = new Readable({ emitClose: false, read() {} });
     source.once('resume', () => {
@@ -476,7 +477,7 @@ describe('XLSX preview resource guards', () => {
   }, 800);
 
   it('retries a transient directory removal failure before admitting the next waiter', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const removing = deferred<undefined>();
     const failRemoval = deferred<undefined>();
     const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -507,7 +508,7 @@ describe('XLSX preview resource guards', () => {
   }, 800);
 
   it('logs an exhausted directory removal and admits the next waiter after the attempts', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const removing = deferred<undefined>();
     const failRemoval = deferred<undefined>();
     const remove = defined(vi.mocked(rm).getMockImplementation());
@@ -547,7 +548,7 @@ describe('XLSX preview resource guards', () => {
   }, 800);
 
   it('times out waiting for a preview slot and makes the slot available after cancellation', async () => {
-    const admission = createXlsxPreviewAdmission(1);
+    const admission = createPreviewAdmission(1);
     const started = deferred<undefined>();
     const cancel = new AbortController();
     const reason = new Error('release the first slot');
@@ -584,6 +585,42 @@ describe('XLSX preview resource guards', () => {
     } finally {
       opened.resolve(source);
       source.destroy();
+    }
+  });
+
+  it('holds the slot until a late source finishes closing after the deadline', async () => {
+    const admission = createPreviewAdmission(1);
+    const opened = deferred<Readable>();
+    const closing = deferred<undefined>();
+    const finishClose = deferred<undefined>();
+    const source = new Readable({
+      read() {},
+      destroy(error, callback) {
+        closing.resolve(undefined);
+        void finishClose.promise.then(() => callback(error));
+      },
+    });
+    const openNext = vi.fn(async () => {
+      expect(source.closed).toBe(true);
+      return null;
+    });
+    const preview = previewXlsx({ openSource: () => opened.promise, window, admission, budgetMs: 30 });
+    let next: ReturnType<typeof previewXlsx> | undefined;
+    try {
+      await expect(preview).resolves.toEqual({ ok: false, code: 'preview.timeout' });
+      opened.resolve(source);
+      await closing.promise;
+      next = previewXlsx({ openSource: openNext, window, admission });
+      // Observe early admission without letting its callback reject before we can await it.
+      void next.catch(() => {});
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(openNext).not.toHaveBeenCalled();
+      finishClose.resolve(undefined);
+      await expect(next).resolves.toEqual({ ok: false, code: 'preview.not_found' });
+    } finally {
+      opened.resolve(source);
+      finishClose.resolve(undefined);
+      await Promise.allSettled([preview, next]);
     }
   });
 

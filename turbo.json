@@ -82,6 +82,9 @@
         "$TURBO_ROOT$/packages/sdk/contracts/src/rich-content/*.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/adapter/data-file-policy.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/adapter/log-archive*.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/adapter/uuid-shape.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/round-log-entry-preview.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/round-log-preview-policy.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/row-reference.ts"
       ]
     },

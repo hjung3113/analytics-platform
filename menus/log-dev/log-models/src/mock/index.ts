@@ -1,6 +1,6 @@
-import { type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
-import { inspectStagedRoundLogs, defineMockAction, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
-import { actions, endpoints, issueAttachmentPreviewEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
+import { ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
+import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
+import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
@@ -175,6 +175,23 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
     mart: false,
     validate: ({ params }) => mockPreviewParamsError(params.issueId, params),
     handle: ({ params }) => mockFilePreview(params, findIssuePreviewFile(params.issueId, params.attachmentId)),
+  }),
+  defineMockAsyncEndpoint(roundLogEntryPreviewEndpoint, {
+    mart: false,
+    validate: ({ params }) => validRoundLogPreviewParams(params) ? null : ROUND_LOG_ENTRY_PREVIEW_INVALID,
+    async handle({ params, actor, signal }) {
+      const { roundId, fileRef, line, limit } = params;
+      const round = roundOf(roundId.toLowerCase());
+      const ref = parseRoundLogFileRef(fileRef);
+      if (!round?.hasReceivedLogs || !ref || !findMaterialProject(round.projectId, actor)) {
+        throw new MockRequestError('preview.not_found', 'ok');
+      }
+      const pinned = round.sampleSet.files.find(file => file.fileRef === `${ref.attachmentId}#${ref.entryName}`);
+      if (!pinned) throw new MockRequestError('preview.not_found', 'ok');
+      const result = await previewClaimedLogEntry({ ...ref, sha256: pinned.sha256, line, limit, signal });
+      if (!result.ok) throw new MockRequestError(result.code, ROUND_LOG_PREVIEW_REFUSALS[result.code]);
+      return result.data;
+    },
   }),
   ...Object.entries(endpoints).map(([name, spec]) => defineMockEndpoint(spec, { mart: false, validate: ({ params }) => {
   if (name === 'roundLogInspect') return roundLogIdErrors(params.attachmentIds).length ? 'attachmentIds must contain 1–1000 distinct UUIDs' : null;

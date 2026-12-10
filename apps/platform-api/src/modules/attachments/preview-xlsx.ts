@@ -12,6 +12,7 @@ import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contract-schemas';
 
 import { errorFields, type JobLog } from '../../lib/job-log.js';
 
+import { createPreviewAdmission } from './preview-admission.js';
 import { PREVIEW_BUDGET_MS, windowCollector } from './preview-window.js';
 import { indexSharedStrings, readWorksheet, sharedStringLookup, workbookParts, workbookTabs } from './preview-xlsx-xml.js';
 import { XlsxRefusal, invalidXlsx, zipEntries, zipInflater } from './preview-xlsx-zip.js';
@@ -46,42 +47,11 @@ type XlsxPreviewInput = ({ source: Readable } | { openSource: OpenSource }) & {
   budgetMs?: number;
   signal?: AbortSignal;
   limits?: Partial<XlsxLimits>;
-  admission?: ReturnType<typeof createXlsxPreviewAdmission>;
+  admission?: ReturnType<typeof createPreviewAdmission>;
   logError?: JobLog['error'];
 };
 
-export function createXlsxPreviewAdmission(limit: number) {
-  let active = 0;
-  const waiters = new Set<() => void>();
-  function release() {
-    const next = waiters.values().next().value;
-    if (next) next();
-    else active--;
-  }
-  return {
-    async acquire(signal: AbortSignal): Promise<() => void> {
-      signal.throwIfAborted();
-      if (active < limit) {
-        active++;
-        return release;
-      }
-      return new Promise((resolve, reject) => {
-        const grant = () => {
-          waiters.delete(grant);
-          abort[Symbol.dispose]();
-          resolve(release);
-        };
-        const abort = addAbortListener(signal, () => {
-          waiters.delete(grant);
-          reject(signal.reason);
-        });
-        waiters.add(grant);
-      });
-    },
-  };
-}
-
-const processAdmission = createXlsxPreviewAdmission(PREVIEW_XLSX_MAX_CONCURRENT);
+const processAdmission = createPreviewAdmission(PREVIEW_XLSX_MAX_CONCURRENT);
 let tempSweepStarted = false;
 
 function ownSource(stream: Readable) {
@@ -114,26 +84,21 @@ function ownSource(stream: Readable) {
   return { stream, failure: failure.signal, close: () => closing ??= waitForClose() };
 }
 
-function openBeforeAbort(openSource: OpenSource, signal: AbortSignal): Promise<ReturnType<typeof ownSource> | null> {
-  return new Promise((resolve, reject) => {
+function openBeforeAbort(openSource: OpenSource, signal: AbortSignal) {
+  let settled!: Promise<void>;
+  const result = new Promise<ReturnType<typeof ownSource> | null>((resolve, reject) => {
     const abort = addAbortListener(signal, () => reject(signal.reason));
-    void Promise.resolve().then(() => {
+    settled = Promise.resolve().then(() => {
       signal.throwIfAborted();
       return openSource(signal);
     }).then(async stream => {
-      abort[Symbol.dispose]();
       const source = stream && ownSource(stream);
-      if (signal.aborted) {
-        reject(signal.reason);
-        await source?.close();
-      } else {
-        resolve(source);
-      }
-    }, error => {
-      abort[Symbol.dispose]();
-      reject(error);
-    });
+      if (signal.aborted) await source?.close();
+      signal.throwIfAborted();
+      resolve(source);
+    }).catch(reject).finally(() => abort[Symbol.dispose]());
   });
+  return { result, settled };
 }
 
 async function spool(source: ReturnType<typeof ownSource>, archive: string, ceiling: number, countWrite: (bytes: number) => void, signal: AbortSignal): Promise<number> {
@@ -223,6 +188,7 @@ export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewO
   }
   let dir: string | undefined;
   let release: (() => void) | undefined;
+  let opening: ReturnType<typeof openBeforeAbort> | undefined;
   let written = 0;
   function countWrite(bytes: number) {
     written += bytes;
@@ -232,7 +198,11 @@ export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewO
     const queued = source ? AbortSignal.any([signal, source.failure]) : signal;
     release = await admission.acquire(queued);
     signal.throwIfAborted();
-    if ('openSource' in input) source = await openBeforeAbort(input.openSource, signal);
+    if ('openSource' in input) {
+      opening = openBeforeAbort(input.openSource, signal);
+      source = await opening.result;
+      opening = undefined;
+    }
     if (!source) return { ok: false, code: 'preview.not_found' };
     signal.throwIfAborted();
     source.failure.throwIfAborted();
@@ -258,7 +228,9 @@ export async function previewXlsx(input: XlsxPreviewInput): Promise<XlsxPreviewO
       await source?.close();
       if (dir) await removeTempDir(dir, input.logError);
     } finally {
-      release?.();
+      // A cancelled request can answer while its admitted open still owns the slot.
+      if (opening && release) void opening.settled.then(release);
+      else release?.();
     }
   }
 }

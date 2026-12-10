@@ -1,16 +1,8 @@
-import type { AttachmentPreview } from '@ap/contract-schemas';
+import { PREVIEW_MAX_COLUMNS, PREVIEW_MAX_CELL_CHARS, PREVIEW_WINDOW_MAX_CHARS, type AttachmentPreview } from '@ap/contract-schemas';
 
 /** Wall-clock budget of one preview read (10 s); past it the answer is `preview.timeout` and the source is destroyed. */
 export const PREVIEW_BUDGET_MS = 10_000;
-/** Columns a row carries; more are cut (`truncated.columns`). The contract's cap (`attachmentPreviewSchema`). */
-export const PREVIEW_MAX_COLUMNS = 200;
-/** Characters (UTF-16 units) a cell carries; more are cut (`truncated.cells`). The contract's cap. */
-export const PREVIEW_MAX_CELL_CHARS = 2_000;
-/**
- * Characters of cells one window carries (after the caps): 500 rows of 200 full cells would be 200 M characters. A window
- * that reaches it ends early with `nextFrom` at the next record, so the reader pages on instead of losing rows.
- */
-export const PREVIEW_WINDOW_MAX_CHARS = 2_000_000;
+export { PREVIEW_MAX_COLUMNS, PREVIEW_MAX_CELL_CHARS, PREVIEW_WINDOW_MAX_CHARS };
 
 type WindowRows = Pick<AttachmentPreview, 'rows' | 'nextFrom' | 'truncated' | 'encodingReplaced'>;
 

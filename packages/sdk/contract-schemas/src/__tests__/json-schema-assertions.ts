@@ -8,8 +8,9 @@ export function matchesJsonSchema(schema: JsonSchemaNode, value: unknown): boole
   if (Array.isArray(schema.anyOf) && !schema.anyOf.some(branch => matchesJsonSchema(branch as JsonSchemaNode, value))) return false;
   if (schema.type === 'string') {
     if (typeof value !== 'string') return false;
-    if (typeof schema.minLength === 'number' && value.length < schema.minLength) return false;
-    if (typeof schema.pattern === 'string' && !new RegExp(schema.pattern).test(value)) return false;
+    if (typeof schema.minLength === 'number' && [...value].length < schema.minLength) return false;
+    if (typeof schema.maxLength === 'number' && [...value].length > schema.maxLength) return false;
+    if (typeof schema.pattern === 'string' && !new RegExp(schema.pattern, 'u').test(value)) return false;
   }
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return false;

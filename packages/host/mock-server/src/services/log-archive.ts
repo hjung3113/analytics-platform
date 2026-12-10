@@ -1,15 +1,15 @@
-import { createSha256, inspectArchiveBytes } from '@ap/contracts';
+import { createSha256, inspectArchiveBytes, openInspectedArchiveEntry } from '@ap/contracts';
 
 // Bound the input of each decompressor write: browsers may emit all of a write's output before yielding backpressure.
 const COMPRESSED_CHUNK_BYTES = 4 * 1024;
 
-export function inspectLogArchive(name: string, bytes: Uint8Array, signal?: AbortSignal) {
+function archiveIO(signal?: AbortSignal) {
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  return inspectArchiveBytes(name, bytes, {
-    decodeName: nameBytes => decoder.decode(nameBytes),
+  return {
+    decodeName: (nameBytes: Uint8Array) => decoder.decode(nameBytes),
     hash: createSha256,
     checkAbort: () => signal?.throwIfAborted(),
-    async *inflate(compressed, format) {
+    async *inflate(compressed: Uint8Array, format: 'deflate-raw') {
       let offset = 0;
       const source = new ReadableStream<BufferSource>({
         pull(controller) {
@@ -39,5 +39,13 @@ export function inspectLogArchive(name: string, bytes: Uint8Array, signal?: Abor
         reader.releaseLock();
       }
     },
-  });
+  };
+}
+
+export function inspectLogArchive(name: string, bytes: Uint8Array, signal?: AbortSignal) {
+  return inspectArchiveBytes(name, bytes, archiveIO(signal));
+}
+
+export function openLogArchiveEntry(name: string, bytes: Uint8Array, entryName: string, signal?: AbortSignal) {
+  return openInspectedArchiveEntry(name, bytes, entryName, archiveIO(signal));
 }

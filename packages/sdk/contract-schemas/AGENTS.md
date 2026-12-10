@@ -20,6 +20,7 @@ Zod wire-contract schemas and JSON Schema 2020-12 artifacts. [ADR-0096](https://
 ## Artifact format rules
 
 - Keep artifact and runtime differences explicit. JSON Schema describes shape; canonical ordering, lone surrogates, byte budgets, plain-data checks and stored-state checks may require runtime validation. Preserve strict fixed shapes and the Condition map's arbitrary-axis schema.
+- Round log `fileRef` (1,024) and archive entry names (987) count code points in the artifact and at runtime; the shared BMP and supplementary boundary table in `src/__tests__/round-log-entry-preview.test.ts` pins both.
 - Keep Context identifiers aligned with the Kernel contract and `contextCapabilitySchema` aligned with the declarable capabilities. Check emitted timestamps and wall-clock ranges against the corresponding runtime validators.
 - For Source reads and exports, change caller limits and the API contracts with the schemas. Keep sample set refinements aligned with log-lifecycle. Oversize export ranges reach the server's `explorer.range_too_large` refusal.
 - Keep the saved-view chart config schema aligned with `invalidChartConfig` via their shared cases. For menu snapshots, update the contracts emitter and the API's copy together. The server validates row order and digest.

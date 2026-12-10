@@ -123,6 +123,134 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     return project();
   }
 
+  it('resolves only a pinned entry and returns the window from its cited physical line through HTTP', async () => {
+    const projectId = await freshProject();
+    const file = await stage('received.zip', zipFixture([
+      { name: 'other.txt', bytes: Buffer.from('other\n') },
+      { name: 'path/event#2.log', bytes: Buffer.from('header\r\nfirst\tvalue\rsecond\tvalue\nlast') },
+    ]));
+    const { roundId } = (await open(projectId, file)).data as { roundId: string };
+    const params = { roundId, fileRef: `${file}#path/event#2.log`, line: 2, limit: 2 };
+    expect(await read('roundLogEntryPreview', params)).toMatchObject({
+      outcome: 'ok', data: { fileRef: params.fileRef, lineCount: 4, rows: [
+        { row: 2, cells: ['first', 'value'] }, { row: 3, cells: ['second', 'value'] },
+      ], nextFrom: 4 },
+    });
+    expect(await read('roundLogEntryPreview', { ...params, fileRef: `${file}#missing.log` }))
+      .toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+    expect(await read('roundLogEntryPreview', { ...params, line: 5 }))
+      .toMatchObject({ outcome: 'error', data: null, message: 'preview.line_out_of_range' });
+  });
+
+  it('commits exactly one preview audit before the storage get and conceals a revoked Round', async () => {
+    const projectId = await freshProject();
+    const file = await stage('received.gz', gzipSync(log));
+    const { roundId } = (await open(projectId, file)).data as { roundId: string };
+    const params = { roundId, fileRef: `${file}#received.gz`, line: 2, limit: 500 };
+    const reads = () => sql("select detail from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file]);
+    const getObject = storage.get.bind(storage);
+    const get = vi.spyOn(storage, 'get').mockImplementation(async (...args) => {
+      expect((await reads()).rows).toEqual([{ detail: {
+        attachment_id: file, parent_kind: 'validation_round_log', parent_id: roundId,
+        via: 'preview', window: { from: 2, limit: 500 },
+      } }]);
+      return getObject(...args);
+    });
+    try {
+      expect(await read('roundLogEntryPreview', { ...params, limit: 501 })).toMatchObject({ outcome: 'error', data: null });
+      expect(get).not.toHaveBeenCalled();
+      expect(await read('roundLogEntryPreview', params)).toMatchObject({
+        outcome: 'ok', data: { rows: [{ row: 2, cells: ['second'] }], nextFrom: null },
+      });
+      expect(get).toHaveBeenCalledTimes(1);
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+      for (const line of [2, 3]) {
+        expect(await read('roundLogEntryPreview', { ...params, line })).toMatchObject({
+          outcome: 'ok', data: null, message: 'preview.not_found',
+        });
+      }
+      expect(get).toHaveBeenCalledTimes(1);
+      expect((await reads()).rows).toHaveLength(1);
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it('conceals a Round restricted while its entry preview is queued', async () => {
+    const projectId = await freshProject();
+    const file = await stage('received.gz', gzipSync(log));
+    const { roundId } = (await open(projectId, file)).data as { roundId: string };
+    const params = { roundId, fileRef: `${file}#received.gz`, line: 2, limit: 1 };
+    const inject = (fileRef = params.fileRef) => app.inject({
+      method: 'POST', url: '/api/v1/menu-query', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+      payload: { endpoint: 'logLifecycle.roundLogEntryPreview', context: {}, params: { ...params, fileRef } },
+    }).then(response => {
+      expect(response.statusCode).toBe(200);
+      const { correlationId: _correlationId, ...envelope } = response.json();
+      return envelope;
+    });
+    const missing = await inject(`${file}#missing.gz`);
+    expect(missing).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+    let unblock!: () => void;
+    const hold = new Promise<void>(resolve => { unblock = resolve; });
+    const getObject = storage.get.bind(storage);
+    const get = vi.spyOn(storage, 'get').mockImplementation(async (...args) => {
+      await hold;
+      return getObject(...args);
+    });
+    const active = [inject(), inject()];
+    let queued: ReturnType<typeof inject> | undefined;
+    try {
+      await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+      // The reader starts its deadline just before entering the occupied queue.
+      const deadline = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        queued = inject();
+        await vi.waitFor(() => expect(deadline).toHaveBeenCalledWith(expect.any(Number)));
+      } finally {
+        deadline.mockRestore();
+      }
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+      unblock();
+      for (const result of await Promise.all(active)) expect(result).toMatchObject({ outcome: 'ok', data: { fileRef: params.fileRef } });
+      expect(await queued).toEqual(missing);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect((await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows)
+        .toHaveLength(2);
+    } finally {
+      unblock();
+      await Promise.allSettled([...active, queued]);
+      get.mockRestore();
+    }
+  });
+
+  it('uploads, pins, and previews a ZIP entry named with 987 supplementary characters', async () => {
+    const projectId = await freshProject();
+    const entryName = '😀'.repeat(987);
+    const archive = zipFixture([{ name: entryName, bytes: log, flags: 0x800 }]);
+    const cookie = `${SESSION_COOKIE_NAME}=${session}`;
+    const boot = await app.inject({ url: '/api/v1/platform/bootstrap', headers: { cookie } });
+    const csrf = boot.json<{ csrfToken: string }>().csrfToken;
+    const form = new FormData();
+    form.append('file', archive, { filename: 'received.zip', contentType: 'application/zip' });
+    const response = await app.inject({
+      method: 'POST', url: '/api/v1/platform/files/log-archive', payload: form.getBuffer(),
+      headers: { ...form.getHeaders(), cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() },
+    });
+    const receipt = response.json();
+    expect(receipt).toMatchObject({ outcome: 'ok', data: { archiveEntries: [{ name: entryName }] } });
+    const file: string = receipt.data.id;
+    const opened = await open(projectId, file);
+    expect(opened.outcome).toBe('ok');
+    const { roundId } = opened.data as { roundId: string };
+    expect((await sql('select entry_name, char_length(entry_name) as length from log_lifecycle.round_log_file where round_id = $1', [roundId])).rows)
+      .toEqual([{ entry_name: entryName, length: 987 }]);
+    const fileRef = `${file}#${entryName}`;
+    expect(await read('roundLogEntryPreview', { roundId, fileRef, line: 2, limit: 1 })).toMatchObject({
+      outcome: 'ok', data: { fileRef, rows: [{ row: 2, cells: ['second'] }] },
+    });
+  });
+
   it('opens with inspected contents, links them, and records the event and audit', async () => {
     const id = await freshProject();
     const archive = zipFixture([{ name: 'z.txt', bytes: log }, { name: 'a.txt', bytes: log }]);
