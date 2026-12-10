@@ -333,6 +333,156 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     });
   });
 
+  describe('unclaimed execution profiles (#3524)', () => {
+    let profile: string;
+    const openWindow = { timezone: 'UTC', weekday: { fromHour: 0, toHour: 24 }, weekendAllDay: true };
+
+    async function seedQueued(roundId: string, ref: string | null, ageSeconds = 601, delaySeconds = 0) {
+      return (await sql(`
+        insert into log_lifecycle.execution_request
+          (workspace_id, round_id, requested_by_actor_id, idempotency_key, priority, request_digest, engine_profile_ref,
+           created_at, updated_at, not_before)
+        values ($1, $2, $3, $4, 1, $5, $6, now() - make_interval(secs => $7),
+          now() - make_interval(secs => $7), now() + make_interval(secs => $8))
+        returning id
+      `, [WORKSPACE_ID, roundId, admin.id, randomUUID(), H('a'), ref, ageSeconds, delaySeconds])).rows[0].id as string;
+    }
+
+    async function status() {
+      return (await read('queueStatus', {}, user)).data.unclaimedProfiles;
+    }
+
+    beforeEach(async () => {
+      profile = `${TAG} VF ${n++}`;
+      expect(await act('queueSettingsUpdate', { runWindow: openWindow, leaseSeconds: 300 })).toMatchObject({ outcome: 'ok' });
+    });
+
+    it('lists an old eligible request with no prior claim', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      expect(await status()).toEqual([profile]);
+    });
+
+    it('suppresses the exact profile of a recent worker claim', async () => {
+      const { roundId } = await makeRound();
+      const id = await seedQueued(roundId, profile, 900);
+      await seedQueued(roundId, profile);
+      const claimed = await post(workerA, '/claim', { engineProfiles: [profile] });
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      expect(claimed.json().request.id).toBe(id);
+      expect(await status()).toEqual([]);
+    });
+
+    // A request of the profile that failed after its worker started it `minutesAgo` minutes ago: no lease left, only the attempt remains.
+    async function seedFinishedAttempt(roundId: string, minutesAgo: number) {
+      await sql(`
+        with historical_request as (
+          insert into log_lifecycle.execution_request
+            (workspace_id, round_id, requested_by_actor_id, idempotency_key, priority, request_digest,
+             engine_profile_ref, state, attempt_count, created_at, updated_at, ended_at)
+          values ($1, $2, $3, $4, 1, $5, $6, 'failed', 1, now() - make_interval(mins => $8 + 1), now(), now())
+          returning id
+        )
+        insert into log_lifecycle.execution_attempt
+          (workspace_id, request_id, attempt_no, worker_actor_id, input_manifest_digest, outcome, started_at, ended_at)
+        select $1, id, 1, $7, $5, 'failed', now() - make_interval(mins => $8), now() from historical_request
+      `, [WORKSPACE_ID, roundId, admin.id, randomUUID(), H('a'), profile, systemA, minutesAgo]);
+    }
+
+    it('suppresses the profile while the most recent finished claim is inside the lookback', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      await seedFinishedAttempt(roundId, 9);
+      expect(await status()).toEqual([]);
+    });
+
+    it('lists the profile again after the most recent claim ages out', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      await seedFinishedAttempt(roundId, 11);
+      expect(await status()).toEqual([profile]);
+    });
+
+    it('stays quiet while a worker holds a live lease on the profile, but not once the lease is gone', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      // A long run: the attempt started before the lookback but the lease is still being renewed.
+      const seedLeased = async (leaseSeconds: number) => sql(`
+        with leased as (
+          insert into log_lifecycle.execution_request
+            (workspace_id, round_id, requested_by_actor_id, idempotency_key, priority, request_digest, engine_profile_ref,
+             state, attempt_count, claimed_by_actor_id, lease_expires_at, created_at, updated_at)
+          values ($1, $2, $3, $4, 1, $5, $6, 'claimed', 1, $7, now() + make_interval(secs => $8),
+            now() - interval '40 minutes', now())
+          returning id
+        )
+        insert into log_lifecycle.execution_attempt
+          (workspace_id, request_id, attempt_no, worker_actor_id, input_manifest_digest, started_at)
+        select $1, id, 1, $7, $5, now() - interval '30 minutes' from leased
+      `, [WORKSPACE_ID, roundId, admin.id, randomUUID(), H('a'), profile, systemA, leaseSeconds]);
+      await seedLeased(120);
+      expect(await status()).toEqual([]);
+      await sql(`update log_lifecycle.execution_request set lease_expires_at = now() - interval '1 minute', row_version = row_version + 1
+        where workspace_id = $1 and engine_profile_ref = $2 and state = 'claimed'`, [WORKSPACE_ID, profile]);
+      expect(await status()).toEqual([profile]);
+    });
+
+    it('allows a new request time to be claimed', async () => {
+      await seedQueued((await makeRound()).roundId, profile, 450);
+      expect(await status()).toEqual([]);
+    });
+
+    it('suppresses a request outside the run window', async () => {
+      expect(await act('queueSettingsUpdate', { runWindow: { ...openWindow, weekday: { fromHour: 0, toHour: 0 }, weekendAllDay: false } })).toMatchObject({ outcome: 'ok' });
+      await seedQueued((await makeRound()).roundId, profile);
+      expect(await status()).toEqual([]);
+    });
+
+    it('suppresses a request before its due time', async () => {
+      await seedQueued((await makeRound()).roundId, profile, 900, 300);
+      expect(await status()).toEqual([]);
+    });
+
+    it('suppresses a request whose round is closed', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      expect((await act('roundClose', { id: roundId }, { expectedVersion: '1' })).outcome).toBe('ok');
+      expect(await status()).toEqual([]);
+    });
+
+    it('does not disclose the profile of a Round the viewer cannot see', async () => {
+      const { roundId, modelId } = await makeRound();
+      await seedQueued(roundId, profile);
+      expect(await status()).toEqual([profile]);
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+      expect(await status()).toEqual([]);
+    });
+
+    it('excludes unprofiled requests', async () => {
+      await seedQueued((await makeRound()).roundId, null);
+      expect(await status()).toEqual([]);
+    });
+
+    it('compares profile case and whitespace exactly', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      const claimed = await post(workerA, '/claim', { engineProfiles: [profile] });
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      await seedQueued(roundId, profile.toLowerCase());
+      await seedQueued(roundId, ` ${profile} `);
+      const result = await status();
+      expect(result).toHaveLength(2);
+      expect(result).toEqual(expect.arrayContaining([profile.toLowerCase(), ` ${profile} `]));
+    });
+
+    it('caps distinct profiles and keeps the longest waits first', async () => {
+      const { roundId } = await makeRound();
+      await Promise.all(Array.from({ length: 51 }, (_, index) => seedQueued(roundId, `${profile}-${index}`, 1_200 - 10 * index)));
+      await seedQueued(roundId, `${profile}-0`, 1_201);
+      expect(await status()).toEqual(Array.from({ length: 50 }, (_, index) => `${profile}-${index}`));
+    });
+  });
+
   describe('Round validation summaries (SER-25)', () => {
     async function summaries(round: Awaited<ReturnType<typeof makeRound>>, expected: string) {
       const models = await read('models', { filters: [{ id: 'id', op: 'in', value: [round.modelId] }] });
