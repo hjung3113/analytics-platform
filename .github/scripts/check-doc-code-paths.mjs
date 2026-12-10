@@ -83,8 +83,6 @@ const INVARIANTS_MAX_BYTES = 4096;
 const GUIDE_MAX_BYTES = 8192;
 const ALLOWLIST_FILE = '.github/scripts/guide-size-allowlist.json';
 const GUIDE_BUDGETS = { fileBytes: GUIDE_MAX_BYTES, invariantsBytes: INVARIANTS_MAX_BYTES };
-const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/;
-const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
 export const RULE_ID = /[A-Z][A-Z0-9]*-\d{2,}/;
 // A rule-shaped start: a bold token with a dash and a digit, closed by `**` or followed by the rule separator ` ·` (a half-written
 // rule still fails). Bold prose such as `**phase-2 rollout**` is free text.
@@ -92,29 +90,29 @@ const RULE_CANDIDATE = /^- \*\*[^*\s]*-\d[^*\s]*(?:\*\*| ·)/;
 const RULE = new RegExp(`^- \\*\\*(${RULE_ID.source})\\*\\* · \`([^\`]+)\` · (.+?) · check: \`([^\`]+)\`\\s*$`);
 
 function invariants(text) {
-  const lines = [...scanLines(text)];
   const rawLines = text.split(/(?<=\n)/);
   const body = [];
+  const invalidHeadings = [];
   let active = false;
   let sectionLine = 0;
   let bytes = 0;
-  for (let index = 0; index < lines.length; index++) {
-    const current = lines[index];
-    const atx = !current.inFence && ATX_HEADING.exec(current.text);
-    const setext = !current.inFence && !atx && /^ {0,3}\w/.test(current.text) &&
-      SETEXT_UNDERLINE.exec(lines[index + 1]?.text ?? '');
-    if ((atx && atx[1].length <= 2) || setext) {
-      const heading = atx ? (atx[2] ?? '').replace(/[ \t]+#+[ \t]*$/, '').trim() : current.text.trim();
-      active = heading === 'Invariants' && (atx ? atx[1].length === 2 : setext[1][0] === '-');
-      if (active && sectionLine === 0) sectionLine = current.line;
-      if (setext) index++;
-      continue;
+  for (const current of scanLines(text)) {
+    if (!current.inFence) {
+      const standard = /^## Invariants\s*$/.test(current.text);
+      if (!standard && current.text.replace(/^\s*#+/, '').replace(/#+\s*$/, '').trim() === 'Invariants') {
+        invalidHeadings.push(current.line);
+      }
+      if (/^#{1,2} /.test(current.text)) {
+        active = standard;
+        if (active && sectionLine === 0) sectionLine = current.line;
+        continue;
+      }
     }
     if (!active) continue;
     bytes += Buffer.byteLength(rawLines[current.line - 1] ?? '');
     if (!current.inFence) body.push(current);
   }
-  return { body, bytes, sectionLine };
+  return { body, bytes, sectionLine, invalidHeadings };
 }
 
 function allowlistProblems(sizes, baseSizes, guides, readBaseGuide) {
@@ -160,7 +158,10 @@ export function findRuleProblems(documents, exists, legacySizes = {}) {
   const seen = new Map(); // ID -> "file:line"
   for (const { file, text } of documents) {
     if (path.posix.basename(file) !== 'AGENTS.md') continue;
-    const { body, bytes: invariantsBytes, sectionLine } = invariants(text);
+    const { body, bytes: invariantsBytes, sectionLine, invalidHeadings } = invariants(text);
+    for (const line of invalidHeadings) {
+      problems.push({ file, line, problem: 'write the heading as `## Invariants` at column 0' });
+    }
     for (const { line, text: content } of body) {
       if (!RULE_CANDIDATE.test(content)) continue;
       const match = RULE.exec(content);
@@ -319,11 +320,20 @@ function selfTest() {
   assert(limits(legacyText + 'y', legacy).length === 1, 'an allowlisted file cannot grow');
   assert(limits(legacyText.replace('x\n## Other\nx', 'xy\n## Other\n'), legacy).length === 1, 'an allowlisted section cannot grow within the same file size');
   assert(limits(legacyText, legacy, 'b/AGENTS.md').length === 2, 'an allowlist entry cannot cover another guide');
-  for (const heading of [' ## Invariants', '## Invariants ##', '##\tInvariants', 'Invariants\n----------']) {
-    assert(limits(heading + '\n' + exactSection + 'x').some((p) => p.includes('4097')), `alternate heading counts bytes: ${heading}`);
-    assert(guideRules([{ ...ruleIdGuide, text: ruleIdGuide.text.replace('## Invariants', heading) }]).length === 1,
-      `alternate heading collects rules: ${heading}`);
+  const rule = '- **KRN-09** · `packages/sdk/a.ts` · an invariant · check: `pnpm test`';
+  const nestedHeading = { ...cappedGuide, text: `${cappedGuide.text}- List item\n\n  ## Nested heading\n\n${exactSection}${rule}\n` };
+  assert(limits(nestedHeading.text).some((p) => p.startsWith('## Invariants has')),
+    'a list-nested heading does not end the Invariants byte count');
+  assert(guideRules([nestedHeading]).some(({ id }) => id === 'KRN-09'), 'a list-nested heading does not stop rule collection');
+  for (const heading of [' ## Invariants', '## Invariants ##', '##\tInvariants', '### Invariants', 'Invariants\n----------']) {
+    const problems = findRuleProblems([{ ...cappedGuide, text: `# Guide\n${heading}\n` }], () => true);
+    assert(problems.length === 1 && problems[0].line === 2 && problems[0].problem.includes('write the heading as `## Invariants` at column 0'),
+      `reject alternate spelling at the heading line: ${JSON.stringify(heading)}`);
   }
+  const fencedHeading = { ...cappedGuide, text: `${cappedGuide.text}\`\`\`md\n## Other\n\`\`\`\n${exactSection}${rule}\n` };
+  assert(limits(fencedHeading.text).some((p) => p.startsWith('## Invariants has')),
+    'a fenced heading does not end the Invariants byte count');
+  assert(guideRules([fencedHeading]).some(({ id }) => id === 'KRN-09'), 'a fenced heading does not stop rule collection');
   const frozen = { [cappedGuide.file]: { fileBytes: 9000 } };
   const initial = (baseText, sizes = frozen) => allowlistProblems(sizes, null, [{ ...cappedGuide, text: 'x'.repeat(9000) }], () => baseText);
   assert(initial('x'.repeat(8193)).length === 0, 'the initial measured ceiling is allowed for existing excess');
@@ -372,7 +382,7 @@ function main() {
   const exists = repoExists(root);
   const missing = findMissing(documents, exists);
   const legacySizes = JSON.parse(readFileSync(new URL('./guide-size-allowlist.json', import.meta.url), 'utf8'));
-  const base = git(root, ['rev-parse', '--verify', 'origin/main^{commit}']).trim();
+  const base = git(root, ['merge-base', 'origin/main', 'HEAD']).trim();
   const basePaths = new Set(git(root, ['ls-tree', '-r', '--name-only', '-z', base]).split('\0'));
   const readBase = (file) => basePaths.has(file) ? git(root, ['show', `${base}:${file}`]) : null;
   const baseAllowlist = readBase(ALLOWLIST_FILE);

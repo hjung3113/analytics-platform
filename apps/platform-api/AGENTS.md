@@ -62,7 +62,7 @@ Layer boundaries live in `docs/agents/feature-implementation.md` → Implementat
 
 ## Invariants
 
-- **CPAPI-01** · `apps/platform-api/migrations` · Sync with base before appending journal numbers and `when` values to avoid parallel collisions · check: `pnpm pr:check --diff-only`
+- **CPAPI-01** · `apps/platform-api/migrations` · Sync with base, then append journal numbers and `when` values after its last entry, or remove only its tail with the SQL files (a revert). Re-land a reverted migration with a new `when` · check: `pnpm pr:check --diff-only`
 - **CPAPI-02** · `apps/platform-api/migrations` · Column or grant changes affect application-role grants. Conductor checks the migrated DB · check: `PLATFORM_API_ENV_FILE="${ISSUE_DB_ENV:?}" pnpm --filter @ap/platform-api test:integration src/db/__tests__/role-grants-product-tables.integration.test.ts`
 - Changing a backend transport or size limit also affects time and memory — measure wall time, worst event-loop delay and peak memory with a maximum-size request on a throwaway DB.
 - **CPAPI-20** · `apps/platform-api/migrations` · Migrations affect integration beyond the touched module, including workspace-first indexes. The conductor runs the full gate on the recreated issue DB · check: `PLATFORM_API_ENV_FILE="${ISSUE_DB_ENV:?}" pnpm --filter @ap/platform-api test:integration`

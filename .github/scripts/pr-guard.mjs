@@ -19,7 +19,7 @@
 //           `tooling/sdk/previous-bundle.json` (the SDK upgrade-gate pin, which runs after the tag when no release is open; owner 2026-12-07, #3732);
 //           the row says so. Any second file puts the PR back under the check.
 //   budget  raising either number in .github/ci-budget.json requires the ci-budget-ok label; deletion or invalid values always fail.
-//   migrations  a changed Drizzle journal preserves the latest base entries and appends consecutive numbers with increasing timestamps.
+//   migrations  a changed Drizzle journal appends consecutive numbers with increasing timestamps to the latest base, or removes only its tail.
 //   menu    editing a menus/<system>/<group> or platform/<feature> "version" line or CHANGELOG.md fails unless that PR also deletes one
 //           changes/<issue>.md of the same menu (the release fold). An added, removed or unedited moved menu and an ap.sdk-only
 //           package.json change pass. The FAIL line names the menu and points at menus/AGENTS.md.
@@ -61,6 +61,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 export const MAX_LINES = 400;
@@ -127,7 +128,7 @@ function changedJournal(files) {
   return files.find((file) => file.filename === MIGRATION_JOURNAL || file.previous_filename === MIGRATION_JOURNAL);
 }
 
-function migrationVerdict(base, head) {
+export function migrationVerdict(base, head) {
   const fail = (detail) => ({ ok: false, detail });
   let before, after;
   try {
@@ -137,8 +138,12 @@ function migrationVerdict(base, head) {
     return fail('malformed migration journal');
   }
   if (!Array.isArray(before) || !Array.isArray(after)) return fail('missing migration journal or entries');
-  if (!isDeepStrictEqual(before, after.slice(0, before.length))) {
-    return fail('sync with the latest base journal and append after its last entry');
+  const shared = Math.min(before.length, after.length);
+  if (!isDeepStrictEqual(before.slice(0, shared), after.slice(0, shared))) {
+    return fail('sync with the latest base journal; append after its last entry, or remove only its tail (revert later migration PRs first, or fix forward with a new migration)');
+  }
+  if (after.length < before.length) {
+    return { ok: true, detail: `revert: removes ${before.length - after.length} tail entries from ${before[shared].tag}` };
   }
   let previous = before.at(-1) ?? { idx: -1, when: -1 };
   for (const next of after.slice(before.length)) {
@@ -876,6 +881,27 @@ function selfTest() {
   assert.equal(isReleaseMechanical({ filename: 'menus/x/y/package.json', status: 'modified', additions: 1, deletions: 1, patch: gitBump }), false, 'raw headers would count');
   assert.equal(hunks('diff --git a/x b/x\nnew mode 100755\n'), '', 'a mode-only change has no hunk');
   localSelfTest();
+  const e0 = { idx: 0, when: 10, tag: '0000_first' };
+  const e1 = { idx: 1, when: 20, tag: '0001_second' };
+  const e2 = { idx: 2, when: 30, tag: '0002_third' };
+  const entries = [e0, e1, e2];
+  const journal = (items) => JSON.stringify({ entries: items });
+  const verdict = (items) => migrationVerdict(journal(entries), journal(items));
+  assert.deepEqual({
+    removeOne: verdict([e0, e1]),
+    removeTwo: verdict([e0]),
+    replaceTail: verdict([e0, e1, { ...e2, when: 31 }]).ok,
+    removeAndReplace: verdict([e0, { ...e1, when: 21 }]).ok,
+    removeMiddle: verdict([e0, e2]).ok,
+    unchanged: verdict(entries).ok,
+  }, {
+    removeOne: { ok: true, detail: 'revert: removes 1 tail entries from 0002_third' },
+    removeTwo: { ok: true, detail: 'revert: removes 2 tail entries from 0001_second' },
+    replaceTail: false,
+    removeAndReplace: false,
+    removeMiddle: false,
+    unchanged: true,
+  });
   console.log('pr-guard self-test passed');
 }
 
@@ -946,6 +972,12 @@ function localSelfTest() {
     writeJournal(firstEntry, parallel, entry(2, 30));
     run('add', '-A', '--', journal); run('commit', '-qm', 'ordered append');
     assert.equal(local('--diff-only'), 0, 'renumbering and retiming after syncing the base passes');
+    run('checkout', '-qb', 'migration-revert', 'main');
+    writeJournal(firstEntry);
+    run('add', '-A', '--', journal); run('commit', '-qm', 'Revert parallel append');
+    const revert = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--local', '--base', 'main', '--diff-only'], { cwd: dir, env, encoding: 'utf8' });
+    assert.equal(revert.status, 0, `${revert.stdout}\n${revert.stderr}`);
+    assert.match(revert.stdout, /\| migration order \| ok \| revert:.*0001_parallel/);
   } finally {
     console.log = log; console.error = error;
     process.chdir(cwd);
