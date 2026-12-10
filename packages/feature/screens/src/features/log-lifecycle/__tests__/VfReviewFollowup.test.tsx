@@ -32,7 +32,7 @@ function makeRow(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
     stale: false, pending: true, waitingReason: 'undecided',
     currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     ...overrides,
   };
 }
@@ -208,6 +208,26 @@ describe('VF follow-up area (#3426 part c)', () => {
       expect(await dialog().findByText(label)).toBeVisible();
       expect(screen.getByRole('alertdialog')).not.toHaveTextContent(id);
     }
+  });
+
+  it('names a retired apply and the item excluded for its reason in the history and the confirmation', async () => {
+    const retired = makeFollowup({ followupId: 'f-retired', state: 'reason_reentry_required' });
+    const row = makeRow('VF-LEGACY', { pending: false, waitingReason: null, currentDecision: decision('confirm', '김검토', 1), decisionVersion: 1, reasonReentryRequired: true });
+    const review = makeReview();
+    setup({ read: () => done({
+      ...review, rows: [row],
+      followups: { open: null, lastSuccessfulApply: null, history: [retired], hasMoreHistory: false, updateNeeded: false },
+      apply: {
+        included: review.apply.included,
+        excluded: [{ itemId: 'VF-LEGACY', itemKind: 'single', reviewKind: 'defect_candidate', reason: 'reason_reentry_required' }],
+        missingCount: 0,
+      },
+    }) });
+    expect(panel().getByRole('table').querySelector('tbody')).toHaveTextContent('사유 다시 입력 필요');
+    expect(followups().getByText('사유 다시 입력 필요')).toBeVisible();
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    const label = await dialog().findByText(/사유 다시 입력 필요/);
+    expect(label.closest('li')).toHaveTextContent('VF-LEGACY');
   });
 
   it('shows and copies the exact unavailable report locator', async () => {

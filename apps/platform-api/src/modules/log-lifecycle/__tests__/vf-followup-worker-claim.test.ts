@@ -26,7 +26,7 @@ const txReading = (rows: unknown[]) => ({ select: () => ({ from: () => ({ where:
 describe('VF apply claim reason (LLC-18)', () => {
   it('hands a reason the shared check accepts', async () => {
     const delivery = await readFrozenVfApplyDelivery(txReading([stored('검토 완료')]), viewer, followup);
-    expect(delivery?.decisions[0]).toMatchObject({ item_id: 'item-1', reason: '검토 완료' });
+    expect(delivery).toMatchObject({ kind: 'deliverable', delivery: { decisions: [{ item_id: 'item-1', reason: '검토 완료' }] } });
   });
 
   it.each([
@@ -35,8 +35,8 @@ describe('VF apply claim reason (LLC-18)', () => {
     ['a padded reason', ' 검토 완료 '],
     ['a line break', '검토\n완료'],
     ['an empty reason', ''],
-  ])('fails closed on %s: no claim is built, the follow-up stays queued', async (_name, reason) => {
+  ])('requires reason re-entry for %s without building a delivery', async (_name, reason) => {
     await expect(readFrozenVfApplyDelivery(txReading([stored(reason)]), viewer, followup))
-      .rejects.toThrow('VF stored decision reason is refused by the apply-claim reason rule');
+      .resolves.toEqual({ kind: 'reason_reentry_required' });
   });
 });

@@ -85,6 +85,7 @@ describe('VF follow-up audit detail schemas', () => {
     ['lifecycle.vf_followup.cancelled', { followupId: ID, kind: 'remerge', verdictRevision: 'rev-1' }],
     ['lifecycle.vf_followup.claimed', { kind: 'apply', attemptNo: 1 }],
     ['lifecycle.vf_followup.lease_expired', { kind: 'apply', attemptNo: 3, state: 'expired' }],
+    ['lifecycle.vf_followup.reason_reentry_required', { kind: 'apply', attemptNo: 0 }],
     ['lifecycle.vf_followup.completed', { kind: 'remerge', state: 'succeeded', attemptNo: 3, late: true, unchanged: true }],
   ] as const)('%s accepts its detail and refuses a reason', (event, detail) => {
     const schema = AUDIT_EVENT_DETAIL_SCHEMAS[event];

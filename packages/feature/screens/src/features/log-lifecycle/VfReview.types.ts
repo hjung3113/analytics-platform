@@ -29,6 +29,7 @@ type Classification = { itemId: string; itemKind: 'single' | 'group'; reviewKind
 export type VfRow = VfTarget & Classification & {
   projectId: string; modelId: string; modelCode: string; softwareLabel: string | null; roundSeq: number;
   reviewState: VfReviewState | 'missing'; stale: boolean; pending: boolean; waitingReason: VfWaitingReason | null;
+  reasonReentryRequired: boolean;
   currentDecision: VfDecision | null; previousDecision: VfDecision | null; decisionVersion: number; validationIssueId: string | null;
   confirmedDefect: boolean; staleReconfirmEligible: boolean; applyState: VfApplyState;
 };
@@ -40,7 +41,7 @@ export type VfDetail = VfRow & {
 export type VfCounts = Record<VfFilter | VfException, number>;
 export type VfFrozenDecision = { itemId: string; decisionId: string; decisionVersion: number; decisionDigest: string };
 export type VfFollowup = {
-  followupId: string; kind: 'apply' | 'remerge'; state: 'queued' | 'claimed' | 'succeeded' | 'failed' | 'expired' | 'cancelled';
+  followupId: string; kind: 'apply' | 'remerge'; state: 'queued' | 'claimed' | 'succeeded' | 'failed' | 'expired' | 'cancelled' | 'reason_reentry_required';
   verdictRevision: string; decisionSetDigest: string | null; createdAt: string; requestedByActorId: string;
   cancelledAt: string | null; cancelledByActorId: string | null; attemptNo: number; failureCode: string | null;
   unchanged: boolean; late: boolean; exportDigest: string | null; reportRef: VfReference | null; frozenDecisions: VfFrozenDecision[] | null;
@@ -48,7 +49,7 @@ export type VfFollowup = {
 export type VfReview = {
   verdictRevision: string | null; decisionSetDigest: string | null; counts: VfCounts; rows: VfRow[]; selected: VfDetail | null; nextCursor: string | null;
   followups: { open: VfFollowup | null; lastSuccessfulApply: VfFollowup | null; history: VfFollowup[]; hasMoreHistory: boolean; updateNeeded: boolean };
-  apply: { included: (Classification & { decision: VfDecision | null })[]; excluded: (Classification & { reason: VfException | 'pending' })[]; missingCount: number };
+  apply: { included: (Classification & { decision: VfDecision | null })[]; excluded: (Classification & { reason: VfException | 'pending' | 'reason_reentry_required' })[]; missingCount: number };
   canDecide: boolean; canRequestFollowup: boolean;
 };
 /** What the badge and the header/Gate summaries draw: one answered revision, of the VF tab's own read while it is open, else of the summary read. */

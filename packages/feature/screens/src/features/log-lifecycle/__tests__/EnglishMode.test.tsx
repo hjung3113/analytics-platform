@@ -366,7 +366,7 @@ const vfRow = (itemId: string, overrides: Partial<VfRow> = {}): VfRow => ({
   softwareLabel: '1.0', roundSeq: 3, itemId, itemKind: 'single', reviewKind: 'defect_candidate',
   reviewState: 'decidable', stale: false, pending: true, waitingReason: 'undecided',
   currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
-  confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+  confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
   ...overrides,
 });
 const vfFollowup = (overrides: Partial<VfFollowup> = {}): VfFollowup => ({
@@ -502,6 +502,24 @@ describe('Scope C screens in English mode (#3722)', () => {
     expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
     assertNoHangulInTree(reviewActorCells());
+  });
+
+  it('VfReviewPanel shows the reason re-entry badge and history state in English (#3933)', () => {
+    const decision = { decisionId: 'd-1', choice: 'confirm' as const, actor: { id: 'a-1', displayName: '검토자 A' }, recordedAt: AT, version: 1 };
+    const retired = vfFollowup({ followupId: 'f-retired', kind: 'apply', state: 'reason_reentry_required', reportRef: null });
+    const review = makeVfReview({
+      rows: [vfRow('VF-001', { pending: false, waitingReason: null, currentDecision: decision, decisionVersion: 1, reasonReentryRequired: true })],
+      followups: { open: null, lastSuccessfulApply: null, history: [retired], hasMoreHistory: false, updateNeeded: false },
+      apply: { included: [], excluded: [{ itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reason: 'reason_reentry_required' }], missingCount: 0 },
+    });
+    render(
+      <MenuQueryHost navigate={vi.fn()} time={time} lang="en">
+        <VfPanelHost review={review} initialItem="" />
+      </MenuQueryHost>,
+    );
+    expect(within(screen.getByRole('table', { name: 'Log validation items' })).getByText('Re-enter decision reason')).toBeTruthy();
+    expect(within(screen.getByTestId('vf-followups')).getByText('Re-enter decision reason')).toBeTruthy();
+    assertNoHangulInTree(new Map([[screen.getByText('검토자 A', { selector: 'td' }), ['검토자 A']]]));
   });
 
   // The two «VfReviewDrawer …» tests moved with the item detail to `menus/log-dev/log-models/src/pages/vf-item/__tests__/VfItemDetail.english.test.tsx` (#3809).

@@ -1,6 +1,7 @@
 import type { VfApplyState, VfReviewException, VfWaitingReason } from '@ap/feature-shared';
 
 import { applicableVfDecision, sameVfReviewBinding, vfDecisionSetDigest, type VfFrozenDecision } from './vf-followup.js';
+import { vfReasonNeedsReentry } from './vf-human-input.js';
 import type { VfDecisionInput } from './vf-item-decision.js';
 import type { VfReviewItem } from './vf-review-snapshot.js';
 
@@ -10,7 +11,7 @@ type ReviewState = Item['reviewState'] | 'missing';
 type ClassifiedItem = Item | (Omit<Item, 'reviewState'> & { reviewState: 'missing' });
 type Decision = NonNullable<Parameters<typeof applicableVfDecision>[2]> & Pick<VfDecisionInput, 'choice'>;
 type RoundState = 'open' | 'closed';
-type ApplyExclusionReason = 'missing' | 'hold' | 'stale' | 'pending';
+type ApplyExclusionReason = 'missing' | 'hold' | 'stale' | 'pending' | 'reason_reentry_required';
 type ApplyState = VfApplyState;
 type WaitingReason = VfWaitingReason;
 
@@ -22,7 +23,8 @@ function itemApplyState(frozen: VfFrozenDecision | undefined, applicable: VfFroz
     ? 'applied' : 'changed';
 }
 
-export function deriveVfReviewItem<D extends Decision>(
+/** `reason` is the pointer's stored reason; a pointer without one (a read that does not select it) never reads as refused. */
+export function deriveVfReviewItem<D extends Decision & { reason?: string }>(
   item: ClassifiedItem, snapshot: Snapshot, pointer: D | null, roundStatus: RoundState, frozen?: VfFrozenDecision,
 ) {
   const { itemId, itemKind, reviewKind, reviewState } = item;
@@ -36,9 +38,16 @@ export function deriveVfReviewItem<D extends Decision>(
 
   let applyDecision: VfFrozenDecision | null = null;
   let applyExclusionReason: ApplyExclusionReason | null = null;
+  let reasonReentryRequired = false;
   if (reviewState === 'decidable') {
     applyDecision = applicableVfDecision(snapshot, item, pointer);
     if (!applyDecision) applyExclusionReason = pointer ? 'stale' : 'pending';
+    else if (pointer?.reason !== undefined && vfReasonNeedsReentry(pointer.reason)) {
+      // The decision stays current and editable; only the apply set refuses its stored reason (LLC-18).
+      reasonReentryRequired = true;
+      applyDecision = null;
+      applyExclusionReason = 'reason_reentry_required';
+    }
   } else {
     applyExclusionReason = reviewState;
   }
@@ -49,7 +58,7 @@ export function deriveVfReviewItem<D extends Decision>(
     decisionVersion: pointer?.decisionVersion ?? 0, canDecide: roundStatus === 'open' && reviewState === 'decidable',
     confirmedDefect: decidableDefect && currentDecision?.choice === 'confirm',
     staleReconfirmEligible: decidableDefect && stale && previousDecision?.choice === 'confirm',
-    applyDecision, applyExclusionReason, applyState: itemApplyState(frozen, applyDecision),
+    applyDecision, applyExclusionReason, reasonReentryRequired, applyState: itemApplyState(frozen, applyDecision),
   };
 }
 
@@ -57,7 +66,7 @@ export function emptyVfReviewCounts() {
   return { all: 0, pending: 0, stale: 0, hold: 0, missing: 0 };
 }
 
-export function deriveVfReview<D extends Decision>(
+export function deriveVfReview<D extends Decision & { reason: string }>(
   snapshot: Snapshot, current: readonly Item[], missing: readonly Item[],
   decisions: readonly D[], roundStatus: RoundState, lastApply: LastApply | null,
 ) {
