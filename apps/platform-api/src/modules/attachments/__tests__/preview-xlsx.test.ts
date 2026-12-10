@@ -250,6 +250,16 @@ describe('XLSX preview resource guards', () => {
   }, 20_000);
 
   it.each([
+    [200, true],
+    [300, false],
+  ] as const)('reads XML nested %i elements deep only under the 256-element stack bound', async (depth, readable) => {
+    const xml = sheet(`${'<x>'.repeat(depth)}${'</x>'.repeat(depth)}`);
+    const result = await read(await zipBytes(workbookZip(['First']).file(first, xml)));
+    if (readable) expect(result).toMatchObject({ ok: true });
+    else expect(result).toEqual({ ok: false, code: 'preview.unsupported' });
+  });
+
+  it.each([
     ['record count', 4096, 'entry'],
     ['name bytes', 18, 'x'.repeat(60_000)],
   ] as const)('bounds ZIP directory %s before inflating', async (_limit, count, prefix) => {

@@ -43,6 +43,7 @@ function visibleText(): string {
   return text;
 }
 
+// Preserve the draft while the new authorization judgment may revoke the earlier answer.
 it('keeps the regions mounted behind the stand-in through a reading pass, hidden and inert, so what was typed survives', () => {
   const { rerender } = render(<Fixture regions={content()} />);
   fireEvent.change(draft(), { target: { value: 'typed reason' } });

@@ -11,6 +11,7 @@ describe('jsonHash', () => {
     expect(jsonHash(key)).toBe(hashKey(key));
   });
 
+  // Skipping own special keys could give distinct inputs the same query key.
   it('hashes a record with a null constructor field as data, keys sorted', () => {
     expect(jsonHash([{ step: 'module', constructor: null }])).toBe('[{"constructor":null,"step":"module"}]');
     expect(jsonHash([{ constructor: null, step: 'module' }])).toBe(jsonHash([{ step: 'module', constructor: null }]));

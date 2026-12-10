@@ -14,6 +14,7 @@ describe('manifest parsing and route shapes (F6)', () => {
   const fresh = (index: string): string => { const root = makeFixture({ existingMenuIndex: index }); keep.push(root); return root; };
   afterAll(() => { for (const root of keep) removeFixture(root); });
 
+  // Guessing at manifest ownership could wire the same menu twice or omit it.
   it('refuses an object spread overriding the path', async () => {
     const root = fresh(SPREAD_OVERRIDE_INDEX);
     const res = await runCli([FIXTURE_GROUP, ...GEN_ARGS], root);

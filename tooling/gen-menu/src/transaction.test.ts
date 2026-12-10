@@ -27,6 +27,7 @@ describe('generate rollback on write faults (F3)', () => {
     expect(menusHasOnlyCatalog(root)).toBe(true);
   });
 
+  // Rollback keeps a partially generated group from breaking the app assembly.
   it('unwritable app package.json: earlier completed writes are restored too', async () => {
     const root = fresh();
     const before = appSnapshot(root);

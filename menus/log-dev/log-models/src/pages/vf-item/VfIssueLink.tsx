@@ -56,7 +56,7 @@ type OfferState = { owner: string; open: boolean; title: string; issueNo: string
 const freshOffer = (owner: string): OfferState => ({ owner, open: false, title: '', issueNo: '', answer: null, sending: null });
 
 /**
- * What the row does once, the next time it draws after an answer. A field answer focuses its field (LOG-03 analog). An answer
+ * What the row does once, the next time it draws after an answer. A field answer focuses its field. An answer
  * that re-reads the item: the drawer keeps the row behind the re-read's loading, hidden (`regions.reading`), and after an `ok`
  * the link the new answer draws takes focus. The `reread` mark is set at submit, because the re-read may show the row again
  * before or after the write's answer reaches `send` (see `settled`).

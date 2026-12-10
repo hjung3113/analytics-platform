@@ -7,8 +7,6 @@
 
 ## Invariants
 
-- **PRM-01** · `apps/platform-api/src/modules/permissions/check-service.ts` · An explicit deny row turns a capability the actor's role would otherwise satisfy into `explicit_deny` with `requestable: null` · a deny the operator recorded must win over any role · check: `apps/platform-api/src/modules/permissions/__tests__/check-service.test.ts`
-  - An explicit Deny also overrides the Admin role's module bypass; only the capabilities in the always-allowed bucket ignore it (`admin-module-bypass.test.ts`, which applies `applyAdminModuleBypass` to an already-made decision).
 - Permission errors must include requestable permission information only when safe.
 - Permission-limited content should expose approved summary contracts, not raw restricted data.
 - Frontend permission states are display hints only; backend decisions are authoritative.
@@ -22,7 +20,10 @@
 
 ## Cross-System Rules
 
+- For changes to decision shape or scope, follow the scoped-list seam in [FSC-02](../../../../../packages/feature/screens/AGENTS.md#invariants).
+
 - Domain modules call Permission through approved check APIs.
+- For catalog-report token authorization, see [LRL-01](../log-rules/AGENTS.md#invariants).
 - Permission decisions that affect access must be auditable.
 
 ## Verification

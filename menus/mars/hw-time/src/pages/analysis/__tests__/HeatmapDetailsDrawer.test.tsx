@@ -14,7 +14,8 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('opens the raw table drawer of the equipment from the heatmap «상세», keeping the cell as the active row (#3639)', { timeout: 30_000 }, async () => {
+// The equipment alone owns the drawer. The cell travels in the address without opening another drawer.
+it('opens the equipment drawer from heatmap «상세» and carries the cell in the address (#3639)', { timeout: 30_000 }, async () => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
   const components = await import('@ap/components');

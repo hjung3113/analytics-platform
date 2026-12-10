@@ -75,6 +75,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('S2 Provider-owned write attempts', () => {
+  // A screen-local lock would lose track of a write still in flight after remount.
   it('shares a lock across instances and remounts, while another id may send', async () => {
     const held = deferred<ActionResponse<string>>();
     const send = vi.fn(() => held.promise);

@@ -21,6 +21,7 @@ const adapter = testAdapter({ session: () => session });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+// An extra commit can repeat the reads and URL writes caused by one sort gesture.
 it.each(['uncontrolled', 'URL-controlled', 'keyboard grid'])('commits once for a local sort (%s)', async mode => {
   const restore = stubCompactTableGeometry(800);
   const onRender = vi.fn<ProfilerOnRenderCallback>();

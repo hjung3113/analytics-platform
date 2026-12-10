@@ -183,6 +183,7 @@ describe('useTaskRequestDecision success toast', () => {
   });
 
   describe('Idempotency-Key and error handling (#1888)', () => {
+    // A new key could repeat a decision that landed. A changed payload needs its own key.
     it('resends the SAME key after a network failure and mints a new one for a new dialog', async () => {
       api.approveTaskRequest
         .mockReset()

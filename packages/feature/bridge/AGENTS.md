@@ -4,6 +4,8 @@ Runtime of the feature bridge (ADR-0071, ADR-0081). A consumer-side package, not
 
 ## Rules
 
+- Keep hosted navigation and rejected-write announcements aligned with [FSC-03/06](../screens/AGENTS.md#invariants).
+
 - Pulling the full feature-screens entry into permanently loaded code puts feature screens in the main bundle (ADR-0071 decision 1).
 - Do not re-export screens. Bridge menus import the exact feature entry directly.
 - Keep session singletons in this package only. No other package creates `featureQueryClient` or a session.

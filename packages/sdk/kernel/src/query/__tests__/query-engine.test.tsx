@@ -589,6 +589,7 @@ describe('Kernel query engine (ADR-0086)', () => {
     expect(state('x').response?.data?.n).toBe(2);
   });
 
+  // A pre-write reply could overwrite a just-saved value. One follow-up read is enough to settle the new value.
   it('F7: a write bump while the first read is pending supersedes it; its late pre-write reply is never shown; other endpoints are untouched', async () => {
     const h = harness();
     let epochs!: ReturnType<typeof useHostPlatform>['refreshEpochs'];

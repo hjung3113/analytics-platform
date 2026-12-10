@@ -222,6 +222,7 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     expect((await screen.findByRole('menuitem', { name: 'Round · Round에서 시작한 조사만' })).getAttribute('aria-disabled')).toBe('true');
     expect(screen.getByText(/공식 FAIL·지식 발행은 별도 확정/)).toBeTruthy();
   });
+  // A fresh key on an unknown outcome can create a second investigation.
   it('resends the same create request after an unknown answer instead of creating again', async () => {
     write.mockResolvedValueOnce({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'lost', message: 'timeout' });
     write.mockResolvedValueOnce({ outcome: 'ok', data: { id: '14730000-0000-4000-8000-000000000009', version: '1' }, version: '1', fieldErrors: [], replayed: false, correlationId: 'again' });

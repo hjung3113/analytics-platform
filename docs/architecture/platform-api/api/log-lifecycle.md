@@ -110,6 +110,11 @@ A VF item opens its discussion on an issue through `vfItemCreateIssue` and `vfIt
 
 #### Comment field errors
 
+The same secret guard as [Item comments](log-knowledge.md#item-comments-3808)
+checks derived plain text before and after dropping control characters and
+each stored document string. A refusal writes no comment, audit or
+idempotency receipt. Both stored forms are append-only.
+
 `validationIssueComment` returns these `fieldErrors` with `outcome: 'invalid'`.
 
 | Field path | Code | Trigger |
@@ -195,7 +200,7 @@ No other personal data (a person's name, a phone number) is detected; it stays t
 | A readable linked `.xlsx` with a previewable worksheet | `ok`, `data` = the sheet arm of `attachmentPreviewSchema`, parsed before it leaves |
 | The requested XLSX sheet name is absent from the workbook | `ok`, `data: null`, `message: 'preview.not_found'` |
 | The XLSX exceeds the data-file compressed ceiling (64 MiB), the counted inflate ceiling (256 MiB per ZIP entry or 512 MiB across the archive), the 1 Mi UTF-16 unit XML token ceiling, the ZIP directory limits (4,096 records or 1 MiB of name bytes), the 320 MiB combined temporary write budget, or the [contract's sheet-list maximum](../../../../packages/sdk/contract-schemas/src/attachment-preview.ts) | `too_large`, `message: 'preview.too_large'`. The compressed size is checked before inflation and the sheet count is checked from the workbook metadata before opening any sheet |
-| An XLSX cannot be read as a workbook, has overlapping ZIP ranges or invalid ZIP offsets or names, or the selected tab has no worksheet data format | `error`, `message: 'preview.unsupported'` |
+| An XLSX cannot be read as a workbook, the previewed sheet nests XML elements deeper than 256, has overlapping ZIP ranges or invalid ZIP offsets or names, or the selected tab has no worksheet data format | `error`, `message: 'preview.unsupported'` |
 | A csv record over 4 MiB, as the window's first record | `too_large`, `message: 'preview.too_large'` |
 | A quote that never closes (parse error), as the window's first record | `error`, `message: 'preview.unsupported'`; `delimiter: 'none'` reads the file as lines |
 | Either of the two after rows of the window | the rows before it, `nextFrom` = its first line; that next window answers the refusal |
@@ -262,6 +267,14 @@ Node: `{ id, parentId, kind, label, hasChildren, target }`. Kinds are `vendor`, 
 
 Vendor targets open `log-models` with `{ vendorId }`; process targets use `{ vendorId, processId }` (the synthetic unassigned process uses the explicit `none` sentinel, projected to the existing `processes isEmpty` condition). Model and SW targets open the model's open `log-model-project` with params `{ projectId }` and page `{ node }`, where `node` is the selected object's full placement ID: `v/<vendor>/p/<process|none>/m/<model>[/s/<software>]`. The project and Round manifests both declare `node`; navigation to a Round within that project preserves it. Without an open project, both kinds target `log-models` with `{ vendorId, processId, modelId }`. Only the model-list screen's own `models` read projects `modelId` to the existing `id in` condition and `processId=none` to `processes isEmpty`; registration pickers remain independent. The menu's synchronous `currentNodeId` validates the object-only node grammar for hidden project/Round routes, or derives the full path from the list's three keys. No labels, ancestor expansion or search text enters target URLs. The body tables are unchanged. Bare project/Round deep links without `node` remain unmarked pending an SDK route-resolution seam; see [backlog](../../../../.planning/backlog.md).
 
+### Request visibility and validation
+
+Lifecycle object reads filter by the session workspace and object access.
+Foreign and invisible IDs use the same result as missing IDs: `ok` with
+null detail or an empty page for list reads. Hierarchy paths use their
+documented deleted-path result. Reads with unknown parameter keys answer
+`error`. Actions with unknown input keys report `unexpected_field`.
+
 ## Writes
 
 | Action | `input` | Concurrency |
@@ -278,13 +291,22 @@ Vendor targets open `log-models` with `{ vendorId }`; process targets use `{ ven
 
 Every project write is one transaction: the row change (`row_version + 1`), the `development_event` row and the `core.audit_log` row. A save that changes nothing answers `ok` with the current version and writes nothing. Round writes write the audit row. Opening with received logs also writes the `round_logs_opened` development event.
 
+### History and sequence allocation
+
+On writes to an existing project, lock the project row `FOR UPDATE` before
+allocating the next event or Round sequence as `max + 1`. A new project's
+first event uses the project inserted in that transaction. The lock keeps
+parallel writes from allocating the same number. A trigger protects
+`development_event` from UPDATE and DELETE, and the app role has neither
+grant.
+
 ### Manual validation attachment (#1451, design D6)
 
 Manual validation records are Core attachments linked to a Round with parent kind `validation_round` (no new table; the parent seam is in [attachments.md](attachments.md)). The caller first uploads with `POST /attachments`, then calls `roundEvidenceAttach { roundId, attachmentIds }`. Right: `lifecycle.round.manage` (menu permission `lifecycle:round-manage`, like `roundOpen`/`roundClose`). The Round must be `open` (`roundId: illegal_transition` on a closed one, `roundId: not_found` for an unknown or other-workspace id). Each attachment must be an unlinked, non-archived upload of the caller; any miss is `attachmentIds.<i>: invalid` and the whole call rolls back (one transaction with the audit row); `attachmentIds` is `required` when empty, `too_many` above 20 (start value), `duplicate` on a repeated id. The audit row `lifecycle.round.evidence_attached` (subject `validation_round`, action `update`) carries `{ projectId, seq, count }` and no filename or key.
 
-Each attached file also gets an Entity Link `manual_validation_attachment → validation_round` (`evidence_of`, `managed_system_id` NULL, `internal_only`; [ADR-0123](../../../adr/0123-entity-links-extend-to-targets-without-managed-system.md), contract [06](../06-entity-linking-contract.md#links-without-a-managed-system-adr-0123)). The link row and its `entity_link.created` audit are written in the same transaction as the attach and its `evidence_attached` audit, so a failed link write rolls the attach back. Both ends are judged by their owning module's read permission; the link is command-only (not creatable, listed or detachable through `/entity-links`). Gate read port: `readRoundEvidenceLinks(deps, actor, roundId)` (log-lifecycle barrel) returns the Round's links, oldest first, with the Round's own visibility (`platform:view`, Round in the actor's workspace) or `null`; it carries no Gate logic (#1446).
+The action links files through the Attachments barrel. Each attached file also gets an Entity Link `manual_validation_attachment → validation_round` (`evidence_of`, `managed_system_id` NULL, `internal_only`; [ADR-0123](../../../adr/0123-entity-links-extend-to-targets-without-managed-system.md), contract [06](../06-entity-linking-contract.md#links-without-a-managed-system-adr-0123)). The injected Entity Link port writes the link row and its `entity_link.created` audit in the same transaction as the attach and its `evidence_attached` audit, so a failed link write rolls the attach back. Both ends are judged by their owning module's read permission; the link is command-only (not creatable, listed or detachable through `/entity-links`). Gate read port: `readRoundEvidenceLinks(deps, actor, roundId)` (log-lifecycle barrel) returns the Round's links, oldest first, with the Round's own visibility (`platform:view`, Round in the actor's workspace) or `null`; it carries no Gate logic (#1446).
 
-Read: `logLifecycle.roundEvidence { roundId }` (right `platform:view`) answers `{ rows: [{ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }] }` ordered by `linkedAt`, or `data: null` for an unknown or other-workspace Round. The bytes come from `GET /attachments/:id/download`, allowed under the Round's own visibility (`platform:view`, Round in the actor's workspace). There is no detach action in v0.30.0.
+Read: `logLifecycle.roundEvidence { roundId }` (right `platform:view`) answers `{ rows: [{ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }] }` ordered by `linkedAt`, or `data: null` for an unknown or other-workspace Round. This is the complete file projection. Keep internal fields such as `sha256` off this response until the contract exposes them. The bytes come from `GET /attachments/:id/download`, allowed under the Round's own visibility (`platform:view`, Round in the actor's workspace). There is no detach action in v0.30.0.
 
 ### Evidence locations (#1474 X-h)
 
@@ -317,7 +339,7 @@ Error codes: `invalid` field errors — `['toStage'] gate_required | illegal_tra
 
 ### Rounds
 
-A round opens only on an open project (`projectId: project_not_open`), at most one round per project is `open` (partial unique index `validation_round_open_project_uq` → `projectId: open_round_exists`), `seq` is 1..n per project without gaps (allocated as `max + 1` under the project row lock, `FOR UPDATE`; the same lock orders event `seq`), `stage` is the project's stage at open. `sample_set`, `sample_manifest_digest`, `spec_pin`, `project_id`, `seq`, `stage` and `note` are immutable from insert (guard `log_lifecycle.round_guard` + no column grant); there is no sample-edit action. Only `status open→closed` (+ `closed_at/by`, `updated_*`, `row_version + 1`) may change; closed is final (`roundClose` on a closed round: `id: illegal_transition`).
+A round opens only on an open project (`projectId: project_not_open`), at most one round per project is `open` (partial unique index `validation_round_open_project_uq` → `projectId: open_round_exists`), `seq` is 1..n per project without gaps (allocated as `max + 1` under the project row lock, `FOR UPDATE`; the same lock orders event `seq`), `stage` is the project's stage at open. `owner_model_id`, `owner_software_id`, `sample_set`, `sample_manifest_digest`, `spec_pin`, `project_id`, `seq`, `stage` and `note` are immutable from insert (guard `log_lifecycle.round_guard` + no column grant); there is no sample-edit action. Only `status open→closed` (+ `closed_at/by`, `updated_*`, `row_version + 1`) may change; closed is final (`roundClose` on a closed round: `id: illegal_transition`).
 
 **Spec pin (server-computed).** At open the server asks log-knowledge `getEffectiveSpecPin(model, softwareId|null)`: `null` when the model has no published revision, else `{ revisionId, changeSetDigest }` where `changeSetDigest` = SHA-256 hex of `canonicalJson` (sorted keys) of the applicable change list in apply order `(start release order, created_at, id)`, each change as `{ id, targetKind, targetKey, changeKind, change }` (`change` = `change_json`); `[]` when the project has no `softwareId` or no change applies. The pin lives with log-knowledge's effective spec; log-lifecycle only stores it.
 

@@ -23,6 +23,51 @@ headers) returns 422 `validation.malformed_request`.
 the same admission slots, with a 32 MiB per-request limit; `POST /attachments` keeps 25 MiB. The MIME allowlist is one
 closed set shared by both routes and includes `application/json`.
 
+### Multipart limits
+
+`POST /attachments` supplies `MAX_ATTACHMENT_BYTES` (25 MiB) as its multipart
+`fileSize`. Larger files retain the 422 `attachment.too_large` response with
+`detail.max_bytes` and a `too_large` field error at `file`. The multipart plugin's
+`MULTIPART_CEILING_BYTES` is the largest profile cap (64 MiB for `data-file`).
+`readFilePart` requires a caller-supplied positive integer cap up to that
+ceiling. An omitted or invalid cap throws before multipart parsing, so a
+route cannot silently inherit the largest cap.
+
+### Upload transaction
+
+Complete the object-store put before opening the metadata transaction. A slow
+put holds no database connection, and metadata is recorded only against
+bytes already stored. The transaction writes the attachment, audit and
+idempotency receipt. If the command fails before COMMIT, including an
+idempotency key/hash conflict, discard the just-written object. Replay
+returns the original receipt and discards the redundant object. At or
+after a failing COMMIT, retain the object because its row may have committed.
+Cleanup is best effort. Log a failed delete without the storage key and
+preserve the original result or error.
+
+### Upload audit
+
+`attachment_uploaded` uses the strict shared attachment audit schema.
+Its `storage_key` detail is the filename-free `{workspace_id}/{attachment_id}`
+reference. The real object key includes the filename. Leave legacy full
+keys in pre-#1741 append-only history. The reduced reference keeps filenames
+that may contain personal information out of new audit details.
+
+### Data-file upload
+
+Read the [platform file upload contract](platform-port.md#파일-올리기)
+for the route, limits, refusal codes and shared mock policy. Stream the
+file into `storage.put(Readable)`, counting bytes and hashing them. Check the extension upfront and hold the
+64 KiB sniff prefix for content judgment. A 64 MiB file must fit
+without collecting the part into one buffer or spooling it to a temporary
+file. After the stream and multipart checks succeed, use the shared
+`recordUpload` transaction. Oversize, type mismatch, disconnect, deadline,
+storage failure or a disallowed second part leaves no recorded upload.
+Discard a staged object on failure before recording, subject to the
+[commit boundary](#upload-transaction) once recording starts. Release the
+route slot in `finally`. The fingerprint includes the intake profile so a
+key cannot replay a default upload as a data-file result.
+
 ### Received log upload (#3933)
 
 `POST /api/v1/platform/files/log-archive` is the `log-archive` profile of
@@ -67,7 +112,11 @@ flight can leave a committed upload. Retry with the same file and
 idempotency key to recover the receipt. Unlinked archives follow the
 uploader-only download and 24-hour purge rules below. Legacy parent links
 and the Sample Window's unlinked upload reader exclude this profile. Round linking and Round aggregate limits
-belong to the received-log Round contract.
+belong to the [received-log Round contract](log-lifecycle.md#received-round-logs-3933).
+Only the `validation_round_log` link branch accepts this intake profile.
+Inspect uses one `REPEATABLE READ` snapshot. Inspect and open use stored
+manifest totals for their aggregate limits, so neither needs to fetch
+archive bytes to size a Round.
 [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) · [HTTP upload time budgets](../../../integration/http-adapter-contract.md)
 
 ### Download and retention
@@ -99,14 +148,18 @@ A preview of a validation issue's file is the `logLifecycle.issueAttachmentPrevi
 ([log-lifecycle.md](log-lifecycle.md#file-preview-3807-c1)), not an attachments endpoint; it writes the same row with
 `via: preview` and the requested row window.
 
-VOC-level attachments require full parent VOC detail access. Comment attachments
+VOC-level attachments require `getVocDetail` to return `kind: 'full'`. Comment attachments
 are authorized by VOC's `canReadConversationEntry` read seam, using the exact
 conversation visibility rule: Public Updates for conversation readers, Internal
 Comments for deny-aware triage readers, and Reporter Replies for triage readers
 or the VOC Reporter's own replies. Attachments does not query conversation tables
 for authorization. Unlinked uploads are downloadable only by their uploader.
-Unknown, cross-workspace or archived attachments return 404; an active attachment in the workspace
-whose parent entry is inaccessible or missing returns 403 `permission.denied`.
+The table has no `workspace_id` column. The storage-key prefix gates the
+download's workspace. Unknown, foreign and archived attachments share the
+404 `not_found.record` response. The row archive predicate
+(`attachmentArchivedSql`) takes effect while the bytes may still exist.
+An active attachment in the workspace whose parent entry is inaccessible or
+missing returns 403 `permission.denied`.
 
 The hourly `core.attachments_purge` job reclaims unlinked uploads (no VOC, comment or other parent link) older than 24
 hours. Candidate selection alone does not authorize deletion: each candidate is
@@ -119,8 +172,87 @@ place for the next run to retry. A successful storage deletion is followed by a
 row deletion guarded by both the claim and the absence of a parent link. Fresh
 uploads are never claimed.
 
-The same job erases the bytes of deleted files (#3807 h): a row whose owning module
-requested the erase (`erase_requested_at`, set with `archived_at` by
-`deleteParentFile` in that module's transaction, for an admin-deleted validation issue or 지식 Item file) loses its object, and the job marks it `bytes_erased_at`. The row
-stays, because the owner's deletion record and citations reference it. A storage
-failure leaves the request for the next run; nothing without a request is erased.
+### Parent deletion
+
+Validation issue, development project and 지식 Item administrators use
+`deleteParentFile` on the authorized parent's transaction and lock. Archive
+the active row and set `erase_requested_at`, compare the reason with the
+stored filename, append the parent's history, then write the ids-only
+audit. A reason naming the file rolls back. A missing active row changes
+nothing. Keep storage erasure out of the request.
+
+The purge job's erase pass deletes the object for a requested row without
+`bytes_erased_at`, then stamps `bytes_erased_at`. Storage failures leave
+the request eligible for retry. The row stays for the owner's deletion
+history and citation foreign keys. Rows without a request are ineligible.
+The DB check requires an archived row for a request and a request for an
+erased mark.
+
+### Parent links
+
+Keep `ATTACHMENT_PARENT_KINDS` aligned with `voc_attachments_parent_kind_check`.
+The kinds are `voc`, `validation_round`, `validation_round_log`,
+`validation_issue`, `knowledge_item` and `development_project`. Non-VOC
+links write `parent_id` with NULL VOC and comment columns. Legacy rows with
+NULL `parent_kind` and a VOC or comment id read as `voc`.
+
+The owner calls `linkAttachments` inside its transaction. Unknown,
+archived, already-linked or other-actor rows are refused. Validation
+issues and Items require the `data-file` profile. VOCs, comments and
+ordinary Rounds exclude `log-archive` and enforce the platform file cap
+of 32 MiB. Development projects require `default`, that cap and their
+workspace's storage-key prefix. Received log Rounds require an unexpired,
+unlinked `log-archive` in their workspace, within its compressed cap and
+with a stored manifest. A failing id throws `LinkAttachmentsRejected`
+and rolls back the owner write and earlier links in that batch.
+
+`recordUpload` persists the intake profile. The default command supplies
+`default`. Only the data-file intake supplies `data-file`, after checking
+content. The database constrains the profile and requires a SHA-256 for
+`data-file`. A hash on a default upload does not establish intake eligibility.
+
+### Evidence link end
+
+The `manual_validation_attachment` Entity Link end resolves an active
+`validation_round` attachment of the workspace with no Managed System.
+Its `canRead` uses the same parent reader as download, with default denial
+if that reader is absent. This keeps a link end from revealing a file its
+download would refuse. See [Manual validation attachment](log-lifecycle.md#manual-validation-attachment-1451-design-d6).
+
+### Read gate
+
+Use `admitRead` for authorized attachment byte access. It checks
+entitlement first, then invokes the registered kind's optional
+`recordRead` once before fetching bytes. A denied entitlement writes
+no audit. A failed audit prevents the storage read. The issue, Item,
+development project and received-log Round readers have this hook.
+The VOC and manual Round readers do not. `readUnlinkedUpload` is the
+exception: it reads the uploader's own unlinked upload, which has no
+parent to judge or audit.
+
+The hook uses `recordAttachmentRead` in its own transaction. The strict
+`attachment_read` detail contains ids and `via` (`download` or `preview`),
+plus the requested `{ from, limit }` for preview. Keep filenames, sheet
+names and cell contents out of the retained audit.
+
+### File preview
+
+Use the parent module's read entry, such as
+`logLifecycle.issueAttachmentPreview` or `logKnowledge.itemAttachmentPreview`.
+The shared preview has no standalone HTTP route. It selects the active
+file of the named parent within the workspace, then uses the [read gate](#read-gate)
+with the requested window before any storage read, including the
+continuation probe. The [File preview contract](log-lifecycle.md#file-preview-3807-c1)
+specifies the format and resource limits, deadlines, continuation, row
+numbering and refusal cases. Those source row numbers are used in row
+references.
+
+For XLSX, the spool and shared-string sidecars share the temporary write
+budget. Use a preview-owned stream so cancellation can close the spool
+even when the source emits no terminal event. Observe source errors from
+receipt, and wait for source closure before confirming success against the
+deadline and error state. Release the slot after at most three attempts to
+remove its temporary directory. Log exhausted deletion at error level with
+the path and error code. On first use per process, sweep matching temporary
+directories older than ten minutes in an independent best-effort task
+with the same removal-failure logging.

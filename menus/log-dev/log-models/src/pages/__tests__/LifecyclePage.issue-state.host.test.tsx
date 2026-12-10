@@ -331,7 +331,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     server.detailGate = new Promise(done => { release = done; });
     click(stateChangeSubmit('조사 중'));
 
-    // LOG-09 (SDK CMP-16): while the re-read is pending, the drawer keeps the control mounted but hidden, and nothing of the
+    // A protected re-read: while the re-read is pending, the drawer keeps the control mounted but hidden, and nothing of the
     // prior answer shows in any region.
     await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
     expect(find('form', properties())).toBeTruthy();

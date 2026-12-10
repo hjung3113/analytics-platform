@@ -14,6 +14,7 @@ const H = 'a'.repeat(64);
 const ref = (over: Record<string, unknown> = {}) => ({ fileRef: 's3://x/a.log', line: 12, fileSha256: H, ...over });
 
 describe('parseEvidenceRef', () => {
+  // An evidence location must never carry an excerpt or body.
   it('keeps exactly fileRef, line, fileSha256 and a trimmed note', () => {
     const r = parseEvidenceRef(ref({ fileRef: '  s3://x/a.log ', note: '  look here ' }));
     expect(r).toEqual({ ok: true, value: { fileRef: 's3://x/a.log', line: 12, fileSha256: H, note: 'look here' } });

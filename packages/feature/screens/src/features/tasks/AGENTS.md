@@ -18,10 +18,8 @@ Tasks owns frontend route composition for Task Requests, Tasks, Milestones, Mana
 - Standalone Tasks are valid and do not require source evidence.
 - Task Board is execution work only; VOC owner assignment is not Task assignee/kanban assignment.
 - Task Request review may be Admin or same Managed System Developer; self-approval is allowed and audited.
-- **TKS-01** · `packages/feature/screens/src/features/tasks/routes/task-requests/useTaskRequestsQueue.ts` · The open Task Request offers decisions only while it is a row of the shown tab; outside the list it is read-only · a decision on a request the reviewer cannot see in the list is unreviewed · check: `packages/feature/screens/src/features/tasks/routes/__tests__/TaskRoutes.focus.test.tsx`
-- **TKS-02** · `packages/feature/screens/src/features/tasks/routes/task-requests/useTaskRequestDecision.ts` · After a post-decision denial the retained request content is discarded and focus moves to the blocked heading · content cached before the denial must not stay on screen · check: `packages/feature/screens/src/features/tasks/routes/__tests__/TaskRequestsRoute.decision.test.tsx`
-- **TKS-03** · `packages/feature/screens/src/features/tasks/routes/task-requests/useTaskRequestDecision.ts` · A retried decision resends the same idempotency key after a network failure and mints a new one for a changed body · a new key would decide twice, an old key would hide the change · check: `packages/feature/screens/src/features/tasks/routes/task-requests/__tests__/useTaskRequestDecision.test.tsx`
-- **TKS-04** · `packages/feature/screens/src/features/tasks/routes/TaskListScreen.tsx` · A scoped empty Task list is classified by the server's `finding.manage` decision, and an archived out-of-scope System is named on the denial · an empty list from a denied System must not read as zero Tasks · check: `packages/feature/screens/src/features/tasks/routes/__tests__/TaskListRoute.permission.test.tsx`
+- **TKS-03** · `packages/feature/screens/src/features/tasks/routes/task-requests/useTaskRequestDecision.ts` · Reuse the server idempotency key when retrying a decision after a network failure. Use a new key when the body changes. · check: `packages/feature/screens/src/features/tasks/routes/task-requests/__tests__/useTaskRequestDecision.test.tsx`
+- **TKS-04** · `packages/feature/screens/src/features/tasks/routes/TaskListScreen.tsx` · Follow [FSC-02](../../../AGENTS.md#invariants) using the server’s `finding.manage` decision. Name the archived out-of-scope Managed System on denial. · check: `packages/feature/screens/src/features/tasks/routes/__tests__/TaskListRoute.permission.test.tsx`
 
 ## Rules
 
@@ -30,10 +28,9 @@ Tasks owns frontend route composition for Task Requests, Tasks, Milestones, Mana
 - Managed System filters refine lists and defaults; they do not duplicate VOC, Survey, Task, or Integration navigation.
 - Task creation from Finding must preserve pending, error, and linked context states.
 
-## Key files
+## Entry points
 
 Default shape, stated once: screens under `features/tasks` are bridge-safe bodies — URL reads/writes and navigation only through the host seam (`useHostSearchWriter`, `HostLink`, `notifyError`); detail/create panels are handed to the host as parts through `renderDetail` and rendered in place; no import of the Task detail tree or any router.
-
 - `TaskBoardScreen` renders the host's `renderDetail` in place, never `null` (a `null` registrant would hide the host's drawer).
 - `TaskRequestsScreen` renders `TaskRequestPanelParts` beside the `ListShell`, never through its `detailPanel`, which would register the host's node as slot content.
 - `bindUrl` is passed only by the test-local Tasks host; without it TanStack `useNavigate()` is never called (router-less tests).

@@ -55,6 +55,7 @@ function hashPort(answers: Record<string, DescribeFileResponse | 'throw'>): Data
 }
 
 describe('checkSampleSetFiles (revisionCreate file check)', () => {
+  // Report availability only after a matching Source hash confirms every file.
   it('no port: no check was made, the revision is unverified', async () => {
     const states = await checkSampleSetFiles(undefined, set);
     expect(states).toBeNull();

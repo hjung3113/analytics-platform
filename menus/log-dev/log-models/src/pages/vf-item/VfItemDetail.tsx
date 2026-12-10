@@ -214,7 +214,7 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
           : <VfDetailState query={query} />}
       </div>,
       // A protected read shows nothing while it loads. The drawer keeps the item it drew behind the loading, hidden, so the
-      // offer's input and the decision form survive the re-read a write causes, and keeps the reader's place (CMP-16).
+      // offer's input and the decision form survive the re-read a write causes, and keeps the reader's place.
       reading: query.status === 'loading',
     };
   }

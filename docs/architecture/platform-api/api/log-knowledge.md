@@ -153,9 +153,9 @@ The `comment` rich-content surface validates the document. Its plain-text projec
 on the same Item. A missing or ineligible target produces `correctsCommentId: not_found`.
 
 `knowledge.item_comment` uses `clock_timestamp()` for creation time and gives the runtime role SELECT and INSERT.
-The write takes an Item share lock and preserves the Item's version and update time. It leaves the search outbox alone and invalidates `logKnowledge.itemActivity`.
+The write share-locks the Item and its owner chain and rechecks visibility after the wait. It preserves the Item version, update time and search outbox, so open revise and assess forms remain valid. It invalidates `logKnowledge.itemActivity`.
 The same transaction records `knowledge.item.commented` on `knowledge_item`, mapped to the platform audit action `update`.
-The detail contains only `{ commentId, correctsCommentId }`. For an original comment, `correctsCommentId` is `null`.
+The detail contains only `{ commentId, correctsCommentId }`. For an original comment, `correctsCommentId` is `null`. A secret refusal writes no comment, audit or idempotency receipt. The check keeps a pasted secret out of both stored forms shown to Item readers.
 
 #### Item comment row references (#3808 f)
 
@@ -193,7 +193,7 @@ Files attach to the Item, not to a Revision ([ADR-0109 개정](../../../adr/0109
 | `logKnowledge.itemDeleteFile` | `id`, `attachmentId`, `reason` | `none` | `{ id, itemId }` (deletion event id and Item id), `version: null` |
 
 - **Right:** `knowledge:item-publish` with the gate of the other Item writes (capability `knowledge.item.publish`, Admin bypass); the Item must be visible to the actor (`id: not_found` otherwise, also for another workspace's or an unknown Item) and not archived (`id: archived`).
-- **One transaction:** the Item and its owner chain are share-locked and visibility is judged again after the wait (as a comment); each id is linked through the Attachments `linkAttachments` (only the caller's own unlinked, active `data-file` uploads); one `attached` row per file goes to `knowledge.item_attachment_event`; `knowledge.item.files_attached` is audited with `{ attachmentIds }` only (no file name). Any refused id answers `attachmentIds.<i>: invalid` and nothing links. `attachmentIds` errors: `required`, `too_many`, `duplicate`. Ids are stored and audited lowercase.
+- **One transaction:** the Item and its owner chain are share-locked and visibility is judged again after the wait (as a comment); each id is linked through the Attachments `linkAttachments` (only the caller's own unlinked, active `data-file` uploads); one `attached` row per file goes to the insert-only `knowledge.item_attachment_event`; `knowledge.item.files_attached` is audited with `{ attachmentIds }` only (no file name). Any refused id answers `attachmentIds.<i>: invalid` and nothing links. `attachmentIds` errors: `required`, `too_many`, `duplicate`. Ids are stored and audited lowercase.
 - **Concurrency `none`:** the Item's `row_version`, `updated_at` and search outbox are untouched, so an attach never conflicts with an open revise or assess form. Invalidates `logKnowledge.itemActivity`.
 - **Reading a file** (`GET /attachments/:id/download`): `platform:view` and the Item's read right in the actor's workspace (`itemDetail`'s visibility; an archived Item's files stay readable); every download writes one body-free `attachment_read` audit row.
 - **Previewing a file** uses `logKnowledge.itemAttachmentPreview` on `log-knowledge-items`, with a human session, `platform:view` and the same Item visibility as download. Pass `itemId` and the [shared preview request](log-lifecycle.md#file-preview-3807-c1), including `resume` when continuing a text window. Both IDs must be UUIDs. A hidden Item, missing file, inactive file, or file of another Item answers `ok` with `data: null` and message `preview.not_found`. Unsupported format, size and deadline refusals are `error`, `too_large` and `timeout` with their respective `preview.*` messages. Each admitted preview writes one body-free `attachment_read` audit with the requested window before storage reads.
