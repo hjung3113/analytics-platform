@@ -166,6 +166,7 @@ export const AUDIT_ACTION_BY_EVENT_TYPE: Record<AuditEventType, PlatformAuditAct
   'lifecycle.round.closed': 'retire',
   'lifecycle.request.created': 'create',
   'lifecycle.request.cancelled': 'retire',
+  'lifecycle.request.restored': 'update',
   'lifecycle.request.claimed': 'update',
   'lifecycle.request.result_submitted': 'update',
   'lifecycle.request.failed': 'update',

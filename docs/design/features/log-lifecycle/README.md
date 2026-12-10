@@ -192,7 +192,8 @@ log-lifecycle/
 | `logLifecycle.roundClose` | `id` | version |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (수동 검증 첨부, #1451) | none (idempotencyKey) |
 | `logLifecycle.requestCreate` | `roundId`, `priority`, `immediate?`, `engineProfileRef?` | none (idempotencyKey) |
-| `logLifecycle.requestCancel` | `id`, `reason` | version |
+| `logLifecycle.requestCancel` | `id`, `reason?` (실행 중인 요청은 필수) | version |
+| `logLifecycle.requestRestore` | `id` (대기 중에 취소된 요청) | 취소 응답의 version |
 | `logLifecycle.gateDecide` | `roundId`, `targetStage`, `decision`, `reason`, `exception?` | version(프로젝트) |
 
 ### 작업자 — 토큰 호출 REST (`v0`, 계약은 [ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md))

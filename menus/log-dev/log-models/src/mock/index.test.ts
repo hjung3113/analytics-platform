@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareCatalog } from './index';
-import { models } from './fixtures';
+import { models, requests } from './fixtures';
 import type { RequestDetail, RuleResult, RoundDetail } from '../endpoints';
 import type { PageSort } from '@ap/contracts';
 
@@ -63,6 +63,33 @@ describe('synthetic lifecycle screen fixture', () => {
     expect(read('projectDetail', { projectId: PROJECT_ID })).toMatchObject({ stage: 'alpha', gate: { latest: { decision: 'rejected' } } });
     expect(read('requestDetail', { requestId: REQUEST_ID })).toMatchObject({ latestVerdict: 'incomplete' });
   });
+  it('cancels without a reason and restores a queued request at its old position', () => {
+    const { data: { requestId: id } } = write('requestCreate', { roundId: ROUND_ID, priority: 2 })!;
+    const detail = read('requestDetail', { requestId: id }) as RequestDetail;
+    const cancel = logLifecycleActionsMock.find(a => a.spec.id === 'logLifecycle.requestCancel')!;
+    const restore = logLifecycleActionsMock.find(a => a.spec.id === 'logLifecycle.requestRestore')!;
+    expect(cancel.validate?.({ id })).toEqual([]);
+    expect(cancel.validate?.({ id, reason: '  ' })).toEqual([{ path: ['reason'], code: 'required' }]);
+    expect(write('requestCancel', { id })).toMatchObject({ data: { requestId: id, version: '2' }, version: '2' });
+    expect(restore.version?.({ input: { id }, actor: 'admin', scopeId: null })).toBe('2');
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'cancelled', cancelReason: null });
+    expect(write('requestRestore', { id })).toMatchObject({ data: { requestId: id, version: '3' }, version: '3' });
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'queued', cancelReason: null, endedAt: null, createdAt: detail.createdAt, priority: 2 });
+  });
+
+  it('requires a reason for a claimed mock cancellation and refuses its restore', () => {
+    const { data: { requestId: id } } = write('requestCreate', { roundId: ROUND_ID, priority: 1 })!;
+    requests.find(request => request.id === id)!.state = 'claimed';
+    expect(() => write('requestCancel', { id })).toThrow(expect.objectContaining({
+      fieldErrors: [{ path: ['reason'], code: 'required' }],
+    }));
+    write('requestCancel', { id, reason: 'stop' });
+    expect(() => write('requestRestore', { id })).toThrow(expect.objectContaining({
+      fieldErrors: [{ path: ['id'], code: 'illegal_transition' }],
+    }));
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'cancelled', cancelReason: 'stop' });
+  });
+
   it('registers and cancels a queued request while preserving its reason', () => {
     const saved = write('requestCreate', { roundId: ROUND_ID, priority: 1, immediate: false });
     const id = saved?.data.requestId;

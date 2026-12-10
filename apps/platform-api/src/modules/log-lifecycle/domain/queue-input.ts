@@ -24,7 +24,8 @@ export const QUEUE_INPUT_SCHEMAS = {
     engineProfileRef: bounded(ENGINE_PROFILE_REF_MAX).nullable().optional(),
     maxAttempts: intIn(1, MAX_ATTEMPTS_LIMIT).optional(),
   }),
-  requestCancel: z.object({ id: uuid, reason: reasonText }),
+  requestCancel: z.object({ id: uuid, reason: reasonText.optional() }),
+  requestRestore: z.object({ id: uuid }),
   queueSettingsUpdate: z
     .object({
       runWindow: z.unknown().optional(),
@@ -58,6 +59,7 @@ export type QueueInput<Op extends QueueOp> = z.infer<(typeof QUEUE_INPUT_SCHEMAS
 export const QUEUE_INPUT_KEYS = {
   requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'],
   requestCancel: ['id', 'reason'],
+  requestRestore: ['id'],
   queueSettingsUpdate: ['runWindow', 'leaseSeconds', 'immediateLimit', 'excerptRetentionDays', 'opinionScale'],
   excerptAccessSet: ['sourceOwner', 'actorId', 'allowed'],
   excerptDelete: ['scope', 'id', 'reason'],

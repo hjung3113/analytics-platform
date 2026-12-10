@@ -144,11 +144,12 @@ export async function getRound(tx: Tx, workspaceId: string, roundId: string, vie
 }
 
 /** Human cancel of a queued or claimed request; a claimed one loses its lease (the worker's next call is `lease_lost`). */
-export async function cancelRequest(tx: Tx, workspaceId: string, requestId: string, reason: string): Promise<number> {
+export async function cancelRequest(tx: Tx, workspaceId: string, requestId: string, reason: string | null): Promise<number> {
   const [row] = await tx
     .update(q)
     .set({
       state: 'cancelled',
+      cancelledFrom: sql`${q.state}`,
       claimedByActorId: null,
       leaseExpiresAt: null,
       cancelReason: reason,
@@ -164,6 +165,23 @@ export async function cancelRequest(tx: Tx, workspaceId: string, requestId: stri
     .update(a)
     .set({ outcome: 'lease_expired', endedAt: sql`now()` })
     .where(and(eq(a.workspaceId, workspaceId), eq(a.requestId, requestId), eq(a.outcome, 'running')));
+  return row.v;
+}
+
+export async function restoreRequest(tx: Tx, workspaceId: string, requestId: string, expectedVersion: number): Promise<number> {
+  const [row] = await tx
+    .update(q)
+    .set({
+      state: 'queued',
+      cancelledFrom: null,
+      cancelReason: null,
+      endedAt: null,
+      rowVersion: sql`${q.rowVersion} + 1`,
+      updatedAt: sql`now()`,
+    })
+    .where(and(eq(q.workspaceId, workspaceId), eq(q.id, requestId), eq(q.rowVersion, expectedVersion), eq(q.state, 'cancelled'), eq(q.cancelledFrom, 'queued')))
+    .returning({ v: q.rowVersion });
+  if (!row) throw new Error('execution request restore matched no row');
   return row.v;
 }
 
