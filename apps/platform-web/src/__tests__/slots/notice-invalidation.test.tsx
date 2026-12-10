@@ -1,9 +1,9 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense, useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EndpointInvalidationBridge } from '@ap/app-host';
-import { defineEndpoint, type ActionOutcome, type ActionResponse, type MenuQuery, type Notice, type PlatformAdapter } from '@ap/contracts';
+import { defineEndpoint, type ActionOutcome, type ActionResponse, type MenuQuery, type Notice, type PlatformAdapter, type RestoreNoticeInput } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, useMenuQuery } from '@ap/kernel';
 import { createFakeSavedViewStore, testAdapter, testSession } from '@ap/kernel/testing';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
@@ -177,5 +177,38 @@ describe('the real assembly wires the decorated adapter once per bootstrap', () 
     created.invalidation.subscribe(ids => seen.push(ids));
     await created.adapter.deleteNotice({ id: 'N-1', expectedVersion: 'v1', idempotencyKey: 'k' });
     expect(seen).toEqual([['home.notices']]);
+  });
+
+  it('restoreNotice is wrapped the same way, and a judged refusal emits nothing', async () => {
+    const emit = vi.fn();
+    const answers: ActionResponse<{ id: string }>[] = [{ ...action('ok'), data: { id: 'N-1' }, version: 'v3' }, { ...action('unknown'), data: { id: 'N-1' } }, { ...action('forbidden'), data: { id: 'N-1' } }];
+    const restoreNotice = vi.fn(async (_input: RestoreNoticeInput): Promise<ActionResponse<{ id: string }>> => answers.shift()!);
+    const base = testAdapter({ restoreNotice });
+    const decorated = withNoticeInvalidation(base, { emit });
+    expect(decorated.restoreNotice).not.toBe(base.restoreNotice);
+    const input = { id: 'N-1', expectedVersion: 'v2', idempotencyKey: 'k' };
+    await decorated.restoreNotice!(input);
+    await decorated.restoreNotice!(input);
+    await decorated.restoreNotice!(input);
+    expect(emit).toHaveBeenCalledTimes(2);
+    expect(emit).toHaveBeenCalledWith(['home.notices']);
+    // Same arguments through: the base port saw the input as given.
+    expect(restoreNotice).toHaveBeenCalledTimes(3);
+    expect(restoreNotice.mock.calls[0]![0]).toEqual(input);
+  });
+
+  it('restoreNotice that rejects emits too (the write may have landed) and keeps the error', async () => {
+    const emit = vi.fn();
+    const boom = new Error('network');
+    const decorated = withNoticeInvalidation(testAdapter({ restoreNotice: async () => { throw boom; } }), { emit });
+    await expect(decorated.restoreNotice!({ id: 'N-1', expectedVersion: 'v2', idempotencyKey: 'k' })).rejects.toBe(boom);
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  it('an adapter without the optional restoreNotice stays without it', () => {
+    const { restoreNotice: _omitted, ...bare } = testAdapter();
+    const decorated = withNoticeInvalidation(bare as PlatformAdapter, { emit: vi.fn() });
+    expect(decorated.restoreNotice).toBeUndefined();
+    expect(decorated.listNotices).toBe(bare.listNotices);
   });
 });
