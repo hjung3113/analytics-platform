@@ -33,7 +33,7 @@ App Shell (06 §8–9, screen design [07](../../../docs/design/app-shell.md)). R
 
 ## Detail expansion (ADR-0126)
 
-- Coordinate shell geometry, Kernel's reserved address key, UI slot state and PlatformPage's inert covered body. Follow the [drawer contract](../../../docs/contract/components.md#detaildrawer--docked-shell-slot-decided-adr-0013).
+- Coordinate shell geometry, Kernel's reserved address key, UI slot state and PlatformPage's inert covered body. Follow the [drawer contract](../../../docs/contract/components/13-14-detaildrawer.md#detaildrawer--docked-shell-slot-decided-adr-0013).
 - Keep expanded content mounted. Measure against the actual sticky header and remeasure after layout or scroll. Clear expansion only on open-to-closed, so late registration can restore it. Preserve VOC draft guarding in both modes.
 
 ## Verification

@@ -32,7 +32,7 @@ UI Primitive layer (06 §13) and the design-system CSS. It knows no platform con
 
 ## Detail panel slot
 
-- Read the [drawer contract](../../../docs/contract/components.md#detaildrawer--docked-shell-slot-decided-adr-0013) when touching slot state. Keep activation, pause and expansion aligned with the shell geometry and Kernel URL restore. A temporarily empty slot must preserve a restored expansion until registration.
+- Read the [drawer contract](../../../docs/contract/components/13-14-detaildrawer.md#detaildrawer--docked-shell-slot-decided-adr-0013) when touching slot state. Keep activation, pause and expansion aligned with the shell geometry and Kernel URL restore. A temporarily empty slot must preserve a restored expansion until registration.
 - Reuse `TransientOverlayScope` for transient portals. A hidden scope keeps its children mounted; use `detached` for an independent owning pane. Escape gives the popup first claim, then collapses a detail, then closes it. Check focus return as a browser interaction.
 
 ## Invariants
