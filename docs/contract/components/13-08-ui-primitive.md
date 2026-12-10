@@ -1,0 +1,38 @@
+### UI Primitive
+
+shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architecture/frontend-ui-ux.md#프론트엔드-기술-스택-decided-2026-09-25)에서 Decided(2026-09-25)다. primitive 구현과 공개 export는 SDK `@ap/ui`가 소유하며, 소비자는 `@ap/ui`에서 직접 import한다([ADR-0043](../../adr/0043-platform-sdk-is-the-app-contract-and-unified-framework.md)·[ADR-0046](../../adr/0046-design-system-source-moves-to-platform-whole-package.md)). `TabsList`·`TabsTrigger`는 같은 패키지의 shadcn 탭을 감싼 플랫폼 선택 표식 구현이다([ADR-0023 개정](../../adr/0023-feedbackops-primitive-shapes-and-sizes.md#개정--탭-선택-표식-2026-10-15)). `TabsList`는 선택 prop `overflow`(`'scroll'` 기본 = 넘치면 가로 스크롤, `'menu'`)와 `moreLabel`(기본 `더보기`, `@ap/ui`는 i18n을 모르므로 메뉴가 자기 문구를 넘긴다)을 받는다. `overflow="menu"`는 들어가지 않는 탭을 마지막 보이는 탭 바로 뒤의 `더보기 ⌄` 메뉴로 옮기고(선택 탭이 숨으면 버튼이 그 탭 이름과 선택 막대를 보인다), 목록 자신의 상자 너비를 재므로 컨테이너가 확정된 너비를 줘야 한다(flex 행이면 `min-w-0 flex-1`). 숨은 탭은 DOM에 `hidden`으로 남아 `TabsContent`의 `aria-labelledby`가 계속 풀린다. 키보드는 ←/→/Home/End가 [보이는 탭…, 더보기 버튼] 순서를 돌고, 버튼에서 Enter/Space/↓로 메뉴(`menuitemradio`)를 열며, Tab 정거장은 목록 하나(선택 탭이 숨었으면 더보기 버튼)다. `src/ui`는 표식 없는 `TabsListBase`·`TabsTriggerBase`를 각각 `TabsList`·`TabsTrigger`라는 기능 이름으로 재수출한다. 아래 primitive 역할 예시는 그 구체 컴포넌트 매핑까지 확정하는 것은 아니다.
+
+`ListTabs`·`ListToolbar`(`@ap/ui`)의 선택 prop `maxVisible?: number`(`ListToolbar`는 `tabsMaxVisible`로 넘긴다, #1291)는 `TabsList overflow="menu"`와 별개인 개수 기준 접기다. 값이 없으면(기본) 지금과 같다. 값이 있고 탭이 그보다 많으면 앞 N개만 탭 줄에 두고 나머지는 「더보기 ‹숨은 수›」 메뉴 버튼 하나에 담는다(메뉴 항목은 아이콘·라벨·tip·숫자를 그대로 싣는다). 더보기 버튼은 마지막으로 보이는 탭 바로 뒤에 둔다. 선택된 탭이 숨은 쪽이면 마지막 보이는 자리에 올리고 밀려난 탭이 메뉴로 간다(선택 필터는 항상 보인다). 탭 목록의 화살표 키는 그대로이고, 메뉴 버튼은 Tab으로 닿아 Enter·Space·↓로 열며 Esc로 닫으면 포커스가 그 버튼으로 돌아온다. 이유: 한 줄 툴바가 빠른 필터 몇 개만 보여 주고 나머지를 접을 수 있어야 메뉴마다 같은 방식으로 쓴다(도메인을 모르는 조각, [ADR-0052](../../adr/0052-rich-content-stays-in-the-sdk.md)). `ListToolbar`는 `tabs`이나 `title`이 주어질 때만 탭·제목 블록(`data-list-toolbar-main`, `basis-[22rem]`)을 그리고, 둘 다 없으면 액션만의 한 줄(액션도 없으면 `min-h-toolbar`의 빈 막대)이다(#1364).
+
+`InfoTip`(`@ap/ui`, #2300): props `{ label: string; children: ReactNode; descriptionId?: string }`. 24px ⓘ 버튼(`<button type="button" aria-label={label}>`)이고, hover·포커스로 tooltip(`TooltipContent portal size="sm"`, 최대 18rem)이 열리며 Esc로 닫힌다. 같은 글은 늘 있는 `sr-only` 설명 칸(`div`라 목록 같은 블록 설명도 올바르게 담는다) 하나에 두고 버튼이 `aria-describedby`로 가리킨다(`descriptionId`를 주면 그 id, 섹션도 같은 칸을 가리킬 수 있다). 정적 안내 문장에만 쓴다: 경고·부분 데이터·미완료 상태·권한 안내·상태 배지는 ⓘ로 숨기지 않고 보이는 글로 둔다(첫 화면 점검 원칙). 표 툴바 ⓘ(`ToolbarDescription`)는 이 조각에 기본 라벨 「설명」만 채운다. 차트 머리의 ⓘ(compact 차트의 `description`, 라벨 「차트 설명」)와 `LaneTimeline`의 「조작 방법」 ⓘ도 이 조각이다(#2364).
+
+`Stepper`(`@ap/ui`, #3933)는 소비자가 선언한 `steps`(`{ id, label }` 배열)를 원·라벨·연결선이 있는 읽기 전용 순서 목록으로 표시한다. ID는 목록 안에서 고유해야 한다. `aria-label`은 목록의 이름이며 `completedLabel`은 완료한 항목의 보조 기술용 문구다. `current`와 `completed`는 독립적으로 선언한다. 현재 항목에는 `aria-current="step"`과 번호를 유지해 진행 위치를 보여 준다. 현재 항목도 완료 목록에 있으면 완료 문구를 함께 읽는다. 그 밖의 완료 항목은 `accent-primary-soft`로 채운 원 안의 체크로, 대기 항목은 `border-control` 테두리의 번호로 표시하고, 완료 항목 뒤 연결선만 `accent-primary`로 칠해 어디까지 왔는지 색으로 읽힌다. 마친 흐름은 `current`를 생략하거나 `null`로 두고 마지막 단계까지 `completed`에 넣어 완료를 표시할 수 있다. 건너뛴 단계의 완료 여부는 소비자가 정한다.
+
+`ShortHash`(`@ap/ui`, #3933)는 `value` 앞 8자를 고정폭 글꼴로 한 줄에 표시한다. `prefixLength`는 양의 정수로 바꿀 수 있다. 버튼을 누르면 공유 `copyText`가 원본 전체를 복사하고 `role="status"`로 성공(「복사했습니다」) 또는 실패를 알린다. 줄인 값에는 포인터 hover와 키보드 포커스에서 전체 값이 담긴 공유 Tooltip이 열리고, 보조 기술에는 같은 값이 버튼의 설명으로 제공된다. 원래 길이가 표시 길이 이하면 Tooltip을 붙이지 않는다. 복사 문구는 `lang`(`ko` 기본, `en` 지원)을 따른다.
+
+`FieldList layout="inline"`(#2300, 선택): 객체 메타를 한 줄로 둔다. `dl`이 `flex flex-wrap`이 되고 안의 `FieldRow`는 라벨(muted, `text-xs`)·값(`text-sm`) 가로 쌍이 되며 `dt`/`dd`는 그대로다. 넘치면 줄을 바꾸고 값을 자르지 않는다. 행의 `layout`이 목록 값보다 우선하고, `FieldRow layout="inline"`은 목록 밖에서도 `span` 쌍으로 쓴다. stepper·Gate·경고 같은 배지는 `dl` 밖 형제로 둔다. 값을 주지 않은 `FieldList`·`FieldRow`는 바뀌지 않는다.
+
+`Callout size="compact"`(#2300, 선택, 기본 `default`): 주 내용 카드 안 얇은 알림 한 줄. 패딩(`px-2.5 py-1.5`)·줄 높이·제목 글자(12px)만 줄이고 tone·아이콘·제목·동작과 본문 글자(12px)는 그대로다. 글은 그대로 보인다(hover 전용 금지).
+
+예:
+
+- Button
+- Input
+- Select
+- Dialog
+- Popover
+- Tabs
+- Badge
+- `SeverityIndicator`는 심각도를 막대로 표시할 때 쓰며, 옆에 심각도 라벨을 이미 표시하면 `decorative`로 접근 이름이 중복되지 않게 한다.
+- SDK 기본은 목록·표·패널의 빈 조회 결과에 왼쪽 정렬 `StateMessage` 카드, 첫 사용으로 화면 전체가 비었을 때 가운데 정렬 `EmptyState`다. 기능 화면의 목록 빈 상태에는 같은 카드(아이콘·제목, 다음 단계가 있으면 본문)를 그리는 `ListStateMessage align="start"`를 쓴다. 표의 첫 사용 안내는 [§19 선언한 빈 문구](19-01-rules.md#19-loading--empty--error-taxonomy)를 따른다.
+
+`Badge variant="secondary"`의 바탕·테두리·hover는 [DESIGN의 배지 규칙](../../../DESIGN.md#status--badges)을 따른다. `SeverityIndicator`에 `severity={null}`을 주면 막대 폭에 맞춰 가운데에 줄표(—)를 표시한다. 기본 접근 이름은 「심각도 미지정」이며 `label`로 지정할 수 있다. `decorative`를 주면 보조 기술에서 숨긴다.
+
+`StatusBadgeFrame`(`@ap/ui`, #3764)은 소비자가 고른 `tone`으로 글자색과 12% 배경색을 정한다. `dot`을 주면 같은 tone의 장식용 점을 라벨 앞에 표시하며, `indicator`를 주면 그 표시를 우선한다. `tone`과 `token`을 함께 주면 그 token으로 배경을 칠한다. 호출자가 `token` 없이 `tintClassName`을 주면 앞점이 있어도 그 배경을 쓴다. `token`과 `tintClassName`을 모두 생략하고 앞점이 그려질 때(`tone`과 `dot`이 있고 `indicator`가 없을 때)는 앞점의 tone token으로 배경과 `data-token`을 정한다. 그 밖에는 `data-token`에 명시한 `token`을 적고, `token`을 생략했으면 `data-token`이 없다. `muted`는 배경에 muted 색을 쓰고 라벨에는 `text-text-secondary`를 써서 선택 행에서도 읽을 수 있게 한다. 라벨과 점의 색은 `StatusBadge`와 같은 tone 표(`statusTone.ts`, `muted` = `StatusBadge`의 `neutral`)에서 오고, 배경만 배지마다 다르다(`StatusBadge`는 `accent-*-soft`, Frame은 tone 12%) (#3923).
+
+**Dialog 닫은 뒤 포커스 (#1169):** `DialogContent`·`DialogContentBare`·`AlertDialogContent`는 열릴 때 `document.activeElement`를 기억하고, 닫을 때 Radix 기본 처리 뒤에도 포커스가 `body`에 있으면(`DialogTrigger`가 없어 Radix가 null 트리거에 포커스를 보낸 경우) 그 요소가 연결돼 있을 때 되돌린다. Escape·닫기 버튼 모두 같다. 트리거가 있는 대화상자는 Radix가 트리거로 보내므로 달라지지 않는다. 소비자의 `onCloseAutoFocus`가 `preventDefault`하면 소비자가 이긴다(다른 요소로 보내거나 되돌리지 않을 때). 오버레이 scope가 숨겨져 `useScopedAutofocus`가 이벤트를 막은 경로는 소비자 호출도 복원도 하지 않는다. 화면은 이 동작을 손으로 되풀이하지 않고, 열기 요소와 다른 대상(행 트리거·목록 제목 등)으로 보낼 때만 `onCloseAutoFocus`를 쓴다.
+
+**미저장 변경 이동 확인 (ADR-0115):** 셸의 `LeaveConfirmDialog`가 Kernel `useLeaveRequest()`의 대기 요청 하나를 표준 `AlertDialog`(`alertdialog`)로 그린다. 메뉴가 주는 상세는 「이동하면 변경이 사라집니다.」 위에 더하고, 알려진 목적지 이름은 별도 줄에 둔다. 목적지가 지금 메뉴이면(메뉴 안 page 키 변경) 그 줄을 뺀다. `머무르기`는 기본 포커스·primary, `변경 버리고 이동`은 destructive다. Escape·바깥 클릭도 머무르기이며, 취소·확인의 포커스는 [§26](../platform-ui-contract/26-accessibility-baseline.md#26-accessibility-baseline)을 따른다. 팔레트에서 취소하면 검색어·선택 결과·검색 칸 포커스를 유지한다.
+
+- 기본 `ToggleGroup`의 켠 항목에는 선택 면·테두리·글자 굵기를 함께 적용한다. `appearance="filter"`와 `variant="outline"`은 기존처럼 표시한다 (#2950). `appearance="swatch"`는 트랙 없는 색 원이다. 켠 항목은 링 하나이고 테두리를 같이 쓰지 않으며, 색은 자식이 그린다 (#2762).
+

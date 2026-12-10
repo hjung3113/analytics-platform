@@ -25,13 +25,18 @@
 //     (any text file) are accepted if the line exists; other anchors on non-Markdown files are not verified.
 //   - ignored: external schemes (http:, https:, mailto:, …), links inside fenced code blocks and
 //     inline code spans, symlinked *.md files (they duplicate their target).
+//   - every Markdown file under docs/contract/ is at most 20 KB, index files included (#4007).
+//   - every docs/contract/<name>/*.md § file is linked from its index docs/contract/<name>.md (#4007).
 //
-// Exit status: 0 = no broken links, 1 = at least one broken link/anchor, 2 = usage / git error.
+// Exit status: 0 = no broken links, 1 = at least one broken link/anchor or oversized contract file, 2 = usage / git error.
 
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { isVendored, LOCAL_SCRATCH, scanLines } from './lib/markdown.mjs';
+
+const CONTRACT_DIR = 'docs/contract/';
+const CONTRACT_FILE_LIMIT_BYTES = 20 * 1024; // a brief can name a part an agent reads whole
 
 const DEFAULT_EXCLUDES = [
   'docs/adr/history/feedbackops/', // frozen FO decisions retain original relative links
@@ -195,11 +200,28 @@ function main() {
     const st = lstatSync(path.join(root, p), { throwIfNoEntry: false });
     return st && !st.isSymbolicLink(); // symlinks (CLAUDE.md -> AGENTS.md) duplicate their target
   });
+  // The size limit is file-wide under docs/contract/, whatever the extension.
+  const contractFiles = [...tracked].filter((p) => p.startsWith(CONTRACT_DIR) && !isExcluded(p)).filter((p) => {
+    const st = lstatSync(path.join(root, p), { throwIfNoEntry: false });
+    return st && st.isFile();
+  });
 
   const broken = [];
   let linksChecked = 0;
   let anchorsChecked = 0;
 
+  for (const file of contractFiles) {
+    const { size } = lstatSync(path.join(root, file));
+    if (size > CONTRACT_FILE_LIMIT_BYTES) broken.push({ file, line: null, target: `${size} bytes`, reason: `over the ${CONTRACT_FILE_LIMIT_BYTES}-byte limit for ${CONTRACT_DIR}` });
+  }
+  // A split contract's index is the machine-read order of its § files (Storybook reads the parts from it), so every § file is listed there.
+  for (const file of contractFiles) {
+    const m = /^docs\/contract\/([^/]+)\/([^/]+)\.md$/.exec(file);
+    if (!m) continue;
+    const index = `docs/contract/${m[1]}.md`;
+    const row = new RegExp(`\\]\\(${m[1]}\\/${m[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.md(?:#[^)]*)?\\)`);
+    if (!tracked.has(index) || !row.test(readFileSync(path.join(root, index), 'utf8'))) broken.push({ file: index, line: null, target: file, reason: `not listed in ${index}` });
+  }
   for (const file of mdFiles) {
     const abs = path.join(root, file);
     for (const { line, text, inFence } of scanLines(readFileSync(abs, 'utf8'))) {
@@ -259,7 +281,7 @@ function main() {
   if (opts.json) {
     console.log(JSON.stringify({ filesChecked: mdFiles.length, linksChecked, anchorsChecked, broken }, null, 2));
   } else {
-    for (const b of broken) console.log(`${b.file}:${b.line} → ${b.target}  [${b.reason}]`);
+    for (const b of broken) console.log(`${b.file}${b.line === null ? '' : `:${b.line}`} → ${b.target}  [${b.reason}]`);
     console.log(`\nchecked ${linksChecked} relative links (${anchorsChecked} heading anchors) in ${mdFiles.length} markdown files: ${broken.length} broken`);
   }
   process.exit(broken.length ? 1 : 0);

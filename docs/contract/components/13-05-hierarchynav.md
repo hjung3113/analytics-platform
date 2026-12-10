@@ -1,0 +1,18 @@
+### HierarchyNav
+
+Decided (#1448, [ADR-0118](../../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md)). `@ap/components`의 `HierarchyNav`는 메뉴가 준 `HierarchySource`를 지연 로딩·가상화하는 동적 사이드바 조각이다. `menuId`, `label`, `source`, 선택 `mode`(기본 `drill`), `currentNodeId`, `levelIcon`, `pageSize`, `state`, `onNavigate`를 받는다. `useHierarchyNavState(menuId)`가 만든 `HierarchyNavState`를 셸이 보유해 펼친 구역과 접힌 팝오버가 같은 페이지·조상·검색·확장 상태를 읽는다. 키는 메뉴 ID + 사용자 ID + Kernel revision이며 세대가 바뀐 렌더에서 이전 노드는 숨긴다. 저장소·URL에 이 탐색 상태를 쓰지 않는다. 페이지 규칙은 페이지 조건 트리와 같다(#2360): 한 커서 체인에서 노드 id는 유일하고(사이드바는 페이지 사이 중복 id를 걸러 내고, 값을 모으는 페이지 조건 트리는 오류로 본다), 요청한 `limit`을 넘는 응답·반복되거나 순환하는 커서·바뀐 `totalCount`·마지막 페이지가 총개수와 다른 목록은 «끝»이 아니라 `error`다.
+
+`HierarchySource`가 조회 실패를 `HierarchyFailure(kind, message, response)`로 전달하면 `HierarchyNav`는 해당 조회 위치에 §19 상태를 표시한다. 접근 권한이 거부된 페이지의 이전 노드는 가리며, 거부·과대 응답에는 같은 요청의 재시도 버튼을 두지 않는다. 깊은 링크의 조상 응답에 같은 요청의 재시도가 없으면 검색 결과를 우선 표시한다. 검색어만 지우면 복원 안내로 돌아오고, 결과를 펼치면 현재 노드가 바뀔 때까지 펼친 분기를 탐색할 수 있다. 응답을 생략하면 기존 계층 탐색 상태와 재시도 동작을 유지한다.
+
+`HierarchyNav`의 항목 라벨은 `TooltipProvider` 밖에서 렌더링하면 오류가 난다.
+
+- 순수 계약은 `@ap/contracts`의 `HierarchyNode`(`id`, `parentId?`, `kind`, `label`, `hasChildren`, 선택 `target: { menuId, params?, page? }`), `HierarchyPage`(`nodes`, `nextCursor?`, `totalCount?`), `HierarchySource`다. `listChildren({ parentId, cursor?, limit?, signal? })`, `resolveAncestors(nodeId, signal?)`, 선택 `searchNodes({ query, cursor?, limit?, signal? })`를 받는다. 조상은 루트부터 바로 위 부모까지이며 요청 노드는 제외한다. 개수 생략은 알 수 없음이고 0이 아니다.
+- 한 호출은 기본 50개·최대 200개(성능)다. 첫 렌더에 전체 트리를 받지 않는다. 페이지는 ID로 중복 제거하고 긴 목록은 가상화한다. 검색은 200ms 지연 후 요청하고 이전 요청은 취소한다. 자신의 취소된 signal만 결과를 버리는 근거다(정합성); 다른 `AbortError`는 재시도 가능한 오류다. 논리 깊이·선택 수 제한은 없다.
+- `drill`은 한 단계 목록과 루트에서 숨기는 뒤로 행을 쓴다. `tree`는 평탄화된 `tree/treeitem`, `aria-level`, `aria-posinset`, 알려진 `aria-setsize`(미상은 -1), `aria-expanded`와 ↑↓←→·Home·End·Enter·Space를 지원한다(접근성). 시각 들여쓰기는 60px에서 멈추지만 논리 깊이는 계속된다. target 열기와 하위 탐색은 별도 조작이다.
+- 목적지는 Kernel `resolveLink(menuId, { params, page })`로 검증하고 허용된 것만 `PlatformLink via="sidebar"`로 연다. 미등록 메뉴·불완전 경로·거부된 대상은 href 없는 행이다. 현재 노드는 `aria-current="location"`, 고정 메뉴의 유일한 `aria-current="page"`는 유지한다.
+- 깊은 링크는 조상을 복원하고 필요한 경로의 커서 페이지를 찾아 현재 행에 `scrollIntoView({ block: 'nearest' })`만 한다. 최초 로드에 focus를 옮기지 않는다. 키보드 조작 뒤에만 행 포커스를 옮긴다. 경로를 끝까지 읽어도 대상이 없으면 삭제 상태를 보인다.
+- `HierarchyFailure`는 `forbidden | deleted | error`로 거부하고 `isHierarchyFailure`가 구조로 확인한다(패키지 사본 간 `instanceof` 금지). 로딩·빈·오류+재시도·권한 없음·삭제 상태를 구분한다. 서버는 권한이 있는 노드만 돌려주며 SDK는 경로로 권한을 추론하지 않는다. 모든 안내는 Kernel ko/en i18n이다.
+- 행은 `@ap/ui`의 CVA 기반 `navRowVariants`(`active`, `collapsed`, `inset`, 기존 기능 행용 `feature`), `NavCurrentMarker`, `navDrillAffordance`를 공유한다. `Button variant="navigation"`은 선택 옵션이다. `SearchInput size="toolbar"`는 `aria-label`·`clearLabel`을 받고, native cancel을 숨기고 입력 안 지우기 하나와 Esc만 쓴다. 기존 기본 모양은 유지한다. 잘린 라벨만 ResizeObserver로 확인해 tooltip을 열고, 별도의 행별 TooltipProvider나 native title은 없다. 목록은 남은 공간을 행 피치 배수·최대 10행으로 쓰며 목록 안 스크롤 하나만 둔다.
+
+합성 소비자는 제품 메뉴가 아닌 테스트 Registry다. `@ap/components/testing`의 `createSyntheticHierarchySource({ nodes, depth, delayMs?, failures? })`는 기본 5,000개·6단계, 커서·검색·취소를 제공한다. `failures` 키는 `children:root`, `children:<id>`, `ancestors:<id>`, `search:<query>`이며 값은 실패 kind다. `stubHierarchyGeometry()`는 jsdom 가상화가 0행으로 통과하지 않도록 실제 치수·스크롤을 모사한다. 본문 `HierarchyExplorer`·`HierarchyBreadcrumb`은 미구현·보류다([백로그](../../../.planning/backlog.md)).
+

@@ -1,28 +1,39 @@
 import { Controls, Description, Primary, Stories, Subtitle, Title, Unstyled } from '@storybook/addon-docs/blocks';
-import { docs } from 'virtual:design-sources';
+import { sources } from 'virtual:design-sources';
+import type { Doc } from '../.storybook/design-sources';
 
-type Doc = keyof typeof docs;
 /** One quoted rule: the document and a phrase that occurs once in it. */
 export type Quote = [doc: Doc, phrase: string];
-const REPO = 'https://github.com/hjung3113/analytics-platform/blob/main/';
+export const REPO = 'https://github.com/hjung3113/analytics-platform/blob/main/';
 /** Shown instead of invented rules when the design files hold no sentence to quote (owner decision, #2828). */
 export const NO_RULE = '문서화된 사용 규칙 없음 — 규칙이 필요하면 DESIGN.md 또는 docs/contract에 먼저 추가';
 
-/** The table cell or sentence of `doc` that holds `phrase`, links reduced to their text and bold marks dropped; null when the source no longer says it. */
-export function quote([doc, phrase]: Quote): string | null {
-  const line = docs[doc].split('\n').find(text => text.includes(phrase));
-  if (!line) return null;
-  const parts = line.startsWith('|') ? line.split('|') : line.replace(/^[-*]\s+/, '').split(/(?<=\.)\s+/);
-  return parts.find(part => part.includes(phrase))!.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', '');
+/** A document's whole text: its § files in index row order, joined with a line break. */
+export function text(doc: Doc): string {
+  return sources[doc].map(part => part.text).join('\n');
+}
+
+/**
+ * The first part of `doc` with a line that holds `phrase`: that line's table cell or sentence, links reduced to their text and bold marks dropped, and the § file it comes from.
+ * `text` is null when the source no longer says it; `file` is then the document's first file, so a missing quote still links somewhere real.
+ */
+export function cite([doc, phrase]: Quote): { text: string | null; file: string } {
+  for (const { file, text: content } of sources[doc]) {
+    const line = content.split('\n').find(text => text.includes(phrase));
+    if (!line) continue;
+    const parts = line.startsWith('|') ? line.split('|') : line.replace(/^[-*]\s+/, '').split(/(?<=\.)\s+/);
+    return { text: parts.find(part => part.includes(phrase))!.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', ''), file };
+  }
+  return { text: null, file: sources[doc][0].file };
 }
 
 function Rules({ title, quotes }: { title: string; quotes: Quote[] }) {
   return <div className="min-w-0 flex-1 rounded-md border border-border-subtle p-4">
     <h4 className="t-card-title mb-2">{title}</h4>
     {quotes.length === 0 ? <p className="text-sm text-text-secondary">{NO_RULE}</p> : <ul className="space-y-2 text-sm">{quotes.map(q => {
-      const text = quote(q);
+      const { text, file } = cite(q);
       return <li key={q[1]} className={text ? 'text-text-primary' : 'text-text-danger'}>
-        {text ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={REPO + q[0]}>{q[0]}</a>
+        {text ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={REPO + file}>{file}</a>
       </li>;
     })}</ul>}
   </div>;

@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { Unstyled } from '@storybook/addon-docs/blocks';
-import { colors, docs, roles, vars } from 'virtual:design-sources';
+import { colors, roles, vars } from 'virtual:design-sources';
+import { text } from '../guidance';
 
 // Every value on these pages is read from @ap/ui at build time (names, notes) or from the live stylesheet (values).
 const note = (name: string) => vars.find(v => v.name === name)?.note ?? '';
@@ -57,7 +58,7 @@ export function ScaleTokens() {
 
 /** The Do/Don't table of DESIGN.md, row by row. */
 export function Principles() {
-  const section = docs['DESIGN.md'].split("## Do's and Don'ts")[1]?.split('\n## ')[0] ?? '';
+  const section = text('DESIGN.md').split("## Do's and Don'ts")[1]?.split('\n## ')[0] ?? '';
   const rows = section.split('\n').filter(line => line.startsWith('|') && !line.startsWith('| Do') && !line.startsWith('| ---'));
   return <Unstyled><div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
     <h3 className="t-card-title">Do</h3><h3 className="t-card-title">Don&apos;t</h3>

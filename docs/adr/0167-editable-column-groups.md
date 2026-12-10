@@ -5,7 +5,7 @@
 
 ## 결정
 
-`PlatformDataTable.editableColumnGroups?: boolean`을 기본 `false`인 선택 옵션으로 추가한다. 켜면 «컬럼» 팝오버에서 최상위 열 묶음을 만들고, 개발자 선언 묶음도 이름·구성 열을 바꾸거나 풀 수 있다. 별도 선택 화면을 두어 보이기 체크박스와 묶음 구성원 선택을 구별한다. «기본값으로»는 개발자의 선언 묶음과 기존 열 설정 기본값으로 돌아간다. 세부 규칙은 [Components §15](../contract/components.md#사용자가-편집하는-열-묶음), 시각 규칙은 [DESIGN Tables](../../DESIGN.md#tables)가 소유한다.
+`PlatformDataTable.editableColumnGroups?: boolean`을 기본 `false`인 선택 옵션으로 추가한다. 켜면 «컬럼» 팝오버에서 최상위 열 묶음을 만들고, 개발자 선언 묶음도 이름·구성 열을 바꾸거나 풀 수 있다. 별도 선택 화면을 두어 보이기 체크박스와 묶음 구성원 선택을 구별한다. «기본값으로»는 개발자의 선언 묶음과 기존 열 설정 기본값으로 돌아간다. 세부 규칙은 [Components §15](../contract/components/15-03-column-groups.md#사용자가-편집하는-열-묶음), 시각 규칙은 [DESIGN Tables](../../DESIGN.md#tables)가 소유한다.
 
 [ADR-0166](0166-table-column-groups.md)의 «열 선언이 순서와 소속의 단일 원천»은 **편집 옵션이 켜지고 유효한 사용자 snapshot이 있을 때** 부분 대체한다. 기존 선언 모델·엔진·순서·핀·넘김·내보내기 경로는 유지하며, 순수 함수 `effectiveColumnGroups`에서 유효한 열·문구 쌍으로 한 번만 바꿔 전달한다. 병합 오류면 두 값 모두 선언으로 돌아가 화면과 전송이 갈라지지 않는다.
 

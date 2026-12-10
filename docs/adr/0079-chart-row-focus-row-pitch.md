@@ -10,7 +10,7 @@ HW Time 같은 메뉴는 가로 누적 막대 Frame 둘이 같은 행을 보여 
 
 ## 결정
 
-- 행 강조의 소유자는 메뉴 하나다. `AnalysisChartFrame`은 가로 옵션 묶음 `horizontal`([chart.md §16](../contract/chart.md#16-analysis-chart-contract))의 제어형 `activeCategory`와 `onActiveCategoryChange(category, 'pointer' | 'keyboard')`로 행을 강조·보고하고, prop이 없으면 기존 동작 그대로다. 행 포커스와 `pointActivation`(드릴 진입)은 별개다.
+- 행 강조의 소유자는 메뉴 하나다. `AnalysisChartFrame`은 가로 옵션 묶음 `horizontal`([chart.md §16](../contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract))의 제어형 `activeCategory`와 `onActiveCategoryChange(category, 'pointer' | 'keyboard')`로 행을 강조·보고하고, prop이 없으면 기존 동작 그대로다. 행 포커스와 `pointActivation`(드릴 진입)은 별개다.
 - `horizontal.rowPitch`(≥24px, WCAG 2.2 2.5.8)는 차트 높이를 `행 수 × pitch + 축 여백`으로 만들고 플롯 상자를 창으로 삼아 안에서 스크롤한다. **이 모드에서 범주 `dataZoom`은 끄고 Brush는 둔다.** `horizontal.revealActive`는 밖에서 바뀐 행을 창 안으로 스크롤한다.
 - 프레임에 새 행 수 상한은 없다. 메뉴가 엔드포인트의 `limits.maxRows`로 자른다.
 - 세부 규칙(콜백 순서, 스크롤 계산, 라벨 솎기, 가로가 아닌 차트의 경고)은 [chart.md §16](../contract/chart.md) 「가로 막대의 행 포커스와 `rowPitch`」가 소유한다.

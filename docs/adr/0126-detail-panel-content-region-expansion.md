@@ -2,7 +2,7 @@
 
 - 상태: Decided (2026-11-07, 소유자 A안 컨펌, #1459)
 - 보완: [ADR-0013](0013-detail-panel-shell-docked-slot.md)
-- 계약: [공통 컴포넌트 §13](../contract/components.md#detaildrawer--docked-shell-slot-decided-adr-0013), [Kernel §6.4](../contract/kernel.md)
+- 계약: [공통 컴포넌트 §13](../contract/components/13-14-detaildrawer.md#detaildrawer--docked-shell-slot-decided-adr-0013), [Kernel §6.4](../contract/kernel.md)
 
 ## 배경
 
@@ -23,7 +23,7 @@
 
 ## 개정 — 폭별 배치
 
-Decided (2026-11-08, #1530). 소유자는 [실제 앱 제안 A](https://claude.ai/artifact/GDW6BGBLWgLQkH2LL7TtcP)를 컨펌했다. 메뉴가 탭별 `regions`의 본문·속성·대화를 선언하고 SDK `DetailDrawer`가 배치한다. 선언하지 않은 내용과 footer의 48rem 읽기 폭·DOM·포커스 동작은 유지한다. 새 선언의 정확한 API·폭·스크롤·접근성 계약은 [공통 컴포넌트 §13](../contract/components.md#detaildrawer--docked-shell-slot-decided-adr-0013)이 소유한다.
+Decided (2026-11-08, #1530). 소유자는 [실제 앱 제안 A](https://claude.ai/artifact/GDW6BGBLWgLQkH2LL7TtcP)를 컨펌했다. 메뉴가 탭별 `regions`의 본문·속성·대화를 선언하고 SDK `DetailDrawer`가 배치한다. 선언하지 않은 내용과 footer의 48rem 읽기 폭·DOM·포커스 동작은 유지한다. 새 선언의 정확한 API·폭·스크롤·접근성 계약은 [공통 컴포넌트 §13](../contract/components/13-14-detaildrawer.md#detaildrawer--docked-shell-slot-decided-adr-0013)이 소유한다.
 
 - 좁으면 본문 → 속성 → 대화를 하나의 스크롤에서 읽는다. 패널 자체가 960px 이상이면 본문·대화는 왼쪽, 18rem 속성은 오른쪽에 놓는다. 선언한 본문은 가운데 읽기 폭으로 제한하지 않고 제목의 왼쪽 선에 맞춘다. 뷰포트 폭이나 펼침 여부로 열 수를 추정하지 않는다.
 - DOM 순서는 모든 폭에서 본문 → 속성 → 대화다. Grid가 넓은 배치의 속성을 오른쪽 두 행에 걸쳐 놓고, 속성은 sticky인 독립 스크롤 영역이 된다. 본문·대화의 바깥 스크롤과 속성의 안쪽 스크롤을 함께 쓰므로 재부모화·복제·ResizeObserver가 필요 없다. 넓을 때 Tab은 왼쪽 본문 → 오른쪽 속성 → 왼쪽 대화로 움직인다. 양쪽 스크롤 영역은 번역된 접근 이름·`role="region"`·`tabIndex={0}`·inset focus-visible ring으로 식별한다. DOM 순서와 보조기술의 읽기 순서를 지키기 위해 열별 DOM 그룹으로 바꾸지 않는다.

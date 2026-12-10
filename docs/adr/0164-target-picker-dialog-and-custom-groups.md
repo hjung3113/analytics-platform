@@ -2,7 +2,7 @@
 
 상태: **Decided (2026-11-16)**
 - 결정자: 개념·배치·이름은 소유자(#2390 본문과 댓글, 2026-11-16; 이름 개정 #2464, 2026-11-17). 포트·저장·펼치기 방식은 레인 결정(소유자 위임 범위, 되돌릴 수 있음).
-- Scope: 셸 조회 막대의 대상 편집, `@ap/components` `FacetedSetDialog`, 어댑터 포트(설비 기본 정보 전량, 커스텀 조회 그룹), 코어 서버 저장소. 계약 원천은 [kernel.md §6.1·§6.4](../contract/kernel.md#61-식별자와-url-소유-상태-decided)와 [§21.2](../contract/kernel.md#212-소유공유-decided)이다. 관련: [ADR-0059](0059-app-injected-equipment-axes-and-condition.md), [ADR-0099](0099-server-saved-view-persistence.md).
+- Scope: 셸 조회 막대의 대상 편집, `@ap/components` `FacetedSetDialog`, 어댑터 포트(설비 기본 정보 전량, 커스텀 조회 그룹), 코어 서버 저장소. 계약 원천은 [kernel.md §6.1·§6.4](../contract/kernel/06-02-identifier-and-url-ownership.md#61-식별자와-url-소유-상태-decided)와 [§21.2](../contract/kernel/21-02-ownership-sharing.md#212-소유공유-decided)이다. 관련: [ADR-0059](0059-app-injected-equipment-axes-and-condition.md), [ADR-0099](0099-server-saved-view-persistence.md).
 
 ## 맥락
 
@@ -41,4 +41,4 @@
 
 ## 셸 조회 흐름 변경 (#2539)
 
-셸은 [`FacetedSetDialog`의 직접 적용 모드](../contract/components.md#platform-component)를 사용한다. 분류를 바꾸면 결과 표를 갱신하고 규칙 평가가 끝난 뒤 적용할 수 있다. 적용 버튼은 규칙 모드에서 규칙 결과 수를, 고정 모드에서 조건 밖에 보존된 ID를 포함한 체크 ID 수를 표시한다. 공용 대화창의 기본 모드는 수동 조회다.
+셸은 [`FacetedSetDialog`의 직접 적용 모드](../contract/components/13-10-01-fileattachbutton.md#platform-component)를 사용한다. 분류를 바꾸면 결과 표를 갱신하고 규칙 평가가 끝난 뒤 적용할 수 있다. 적용 버튼은 규칙 모드에서 규칙 결과 수를, 고정 모드에서 조건 밖에 보존된 ID를 포함한 체크 ID 수를 표시한다. 공용 대화창의 기본 모드는 수동 조회다.

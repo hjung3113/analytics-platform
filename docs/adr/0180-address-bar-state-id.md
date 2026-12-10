@@ -2,7 +2,7 @@
 
 - 상태: Decided (2026-11-30, 소유자 결정)
 - 이슈: [#3366](https://github.com/hjung3113/analytics-platform/issues/3366)
-- 계약: [Kernel §6.4](../contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate), [Address States API](../architecture/platform-api/api/address-states.md)
+- 계약: [Kernel §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate), [Address States API](../architecture/platform-api/api/address-states.md)
 
 ## 배경
 

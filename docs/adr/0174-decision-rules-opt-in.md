@@ -3,7 +3,7 @@
 상태: **Decided (2026-11-19)**.
 - 결정자: 소유자(리드를 통해) — 세 규칙을 opt-in SDK 조각으로 적용한다.
 
-상세 표면의 되돌릴 수 있음, 판단 기록, 되돌릴 수 없음은 [Components §20](../contract/components.md#20-detail-surface-contract)의 공통 규칙이다. 각 소비자는 도메인 명령과 문구를 소유하고 SDK는 도메인을 모르는 입력·확인·실행 취소 부품을 제공한다. #2540의 적용 대상은 Finding «조치 불필요», Gate 결정, 권한 취소다.
+상세 표면의 되돌릴 수 있음, 판단 기록, 되돌릴 수 없음은 [Components §20](../contract/components/20-detail-surface.md#20-detail-surface-contract)의 공통 규칙이다. 각 소비자는 도메인 명령과 문구를 소유하고 SDK는 도메인을 모르는 입력·확인·실행 취소 부품을 제공한다. #2540의 적용 대상은 Finding «조치 불필요», Gate 결정, 권한 취소다.
 
 ## 결정
 

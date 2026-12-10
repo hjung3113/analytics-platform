@@ -33,6 +33,8 @@ export const CODE_READS_MD = [
   /^docs\/design\/features\/log-knowledge-hub\/design-v0\.6-candidate\.md$/, // platform-api spec-tsv test: the design's TSV section
   /^tooling\/sdk\/fixtures\/out-of-repo-assembly\/kit\/README\.md$/, // sdk-kit test: the README «둘째 메뉴» steps
   /^\.github\/pull_request_template\.md$/, // pr-guard self-test: the template carries every fixed section (#3745)
+  /^DESIGN\.md$/, // storybook design-sources test: quoted design rules
+  /^docs\/adr\/(0058-analysis-chart-spec-union|0064-topn-bar-and-lane-timeline|0121-ordered-interval-track-sdk-piece|0175-chart-selection-feeds-next-analysis)\.md$/, // storybook design-sources test: quoted ADRs
   /^\.agents\/conductor\/conductor\.json$/, // pr-guard self-test and review row: lanes.tier_full_regex (#3746); .agents/ is docs-only
 ];
 const docsOnly = (file) => DOCS_ONLY.test(file) && !CODE_READS_MD.some((pattern) => pattern.test(file));

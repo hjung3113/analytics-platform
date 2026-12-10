@@ -250,7 +250,7 @@ function capVerdict(state: Extract<TargetState, { kind: 'too_large' }>): TargetS
 /**
  * What stands of a state under `request`, the request each source is asked now. A reply's recovery (units to exclude, a
  * shorter period, Retry) and its rejection of page keys are evidence of the one request it answered
- * (docs/contract/components.md §19 «조회 응답 복구 값»), so while its source is asked another request (for the tree: also
+ * (docs/contract/components/19-02-shared-widget-response.md §19 «조회 응답 복구 값»), so while its source is asked another request (for the tree: also
  * another window of rows):
  * - `refused` is pending: that request is no longer asked and the current one has not answered;
  * - `too_large` keeps its verdict without the reply's recovery. The unit cap is a fact of the Context's population, like a

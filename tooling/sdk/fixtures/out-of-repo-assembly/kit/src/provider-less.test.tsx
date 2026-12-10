@@ -81,7 +81,7 @@ it('AnalysisChartFrame: exportActions opens the export actions, Compare stays ou
   const group = within(screen.getByRole('dialog', { name: '내보내기' }));
   expect(group.getAllByRole('button').map((b) => b.textContent)).toEqual(['내보내기 CSV', '이미지 복사', '인쇄']);
   expect(screen.queryByRole('button', { name: '비교' })).toBeNull();
-  // Outside a platform Annotate stays visible but disabled, and says why (#2538, docs/contract/chart.md §16).
+  // Outside a platform Annotate stays visible but disabled, and says why (#2538, docs/contract/chart/16-00-image-copy-export-print.md).
   const annotate = screen.getByRole('button', { name: '주석' }) as HTMLButtonElement;
   expect(annotate.disabled).toBe(true);
   expect(screen.getByText('이 화면에서 주석을 남길 수 없습니다.')).toBeTruthy();

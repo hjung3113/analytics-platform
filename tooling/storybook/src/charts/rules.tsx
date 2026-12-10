@@ -1,8 +1,7 @@
 import type { CSSProperties } from 'react';
 import { Unstyled } from '@storybook/addon-docs/blocks';
-import { docs } from 'virtual:design-sources';
 import { SAMPLE } from '../foundations/tokens';
-import { NO_RULE, quote, type Quote } from '../guidance';
+import { NO_RULE, REPO, cite, text, type Quote } from '../guidance';
 
 // Every rule on 데이터 시각화/개요 is a sentence of the source documents, read at build time; NO_RULE where they hold none.
 const CHART = 'docs/contract/chart.md';
@@ -28,9 +27,12 @@ const COLOR_ROWS = ['`chart-series-1`', '`chart-status-good`', '`chart-no-data`'
 
 function Quoted({ quotes }: { quotes: Quote[] }) {
   if (quotes.length === 0) return <span className="text-text-muted">{NO_RULE}</span>;
-  return <>{quotes.map(q => <p key={q[1]} className={quote(q) ? undefined : 'text-text-danger'}>
-    {quote(q) ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={`https://github.com/hjung3113/analytics-platform/blob/main/${q[0]}`}>{q[0].replace(/^docs\/(adr\/\d+).*/, '$1')}</a>
-  </p>)}</>;
+  return <>{quotes.map(q => {
+    const { text, file } = cite(q);
+    return <p key={q[1]} className={text ? undefined : 'text-text-danger'}>
+      {text ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={REPO + file}>{file.replace(/^docs\/(adr\/\d+).*/, '$1')}</a>
+    </p>;
+  })}</>;
 }
 
 /** Chart → 쓰는 곳 → 쓰지 않는 곳, each cell quoted from DESIGN.md, chart.md §16 or the deciding ADR. */
@@ -46,7 +48,7 @@ export function ChartChooser() {
 
 /** The 종류별 상호작용 table of chart.md §16, as the document has it. */
 export function InteractionTable() {
-  const lines = (docs[CHART].split('### 종류별 상호작용')[1] ?? '').split('\n');
+  const lines = (text(CHART).split('### 종류별 상호작용')[1] ?? '').split('\n');
   const start = lines.findIndex(line => line.startsWith('|'));
   const end = lines.findIndex((line, i) => i > start && !line.startsWith('|'));
   const [head, ...rows] = lines.slice(start, end).filter(line => !line.startsWith('| ---')).map(line => line.split('|').slice(1, -1).map(cell => cell.trim().replace(/`/g, '')));
@@ -58,7 +60,7 @@ export function InteractionTable() {
 
 /** Chart color rules: the DESIGN.md token rows with a live sample of each token (and the no-data hatch). */
 export function ChartColors() {
-  const rows = docs['DESIGN.md'].split('\n').filter(line => COLOR_ROWS.some(name => line.startsWith(`| ${name}`))).map(line => line.split('|').slice(1, 3).map(cell => cell.trim()));
+  const rows = text('DESIGN.md').split('\n').filter(line => COLOR_ROWS.some(name => line.startsWith(`| ${name}`))).map(line => line.split('|').slice(1, 3).map(cell => cell.trim()));
   return <Unstyled><div className="flex flex-col">{rows.map(([names = '', role = '']) => <div key={names} className="flex items-center gap-4 border-b border-border-row py-2">
     <div className="flex w-56 shrink-0 gap-1">{[...names.matchAll(/`([\w-]+)`/g)].map(([, name]) => <span key={name} title={name}
       className={`size-8 rounded-md border border-border-subtle ${SAMPLE.color}`} style={{ '--sample': `var(--${name})` } as CSSProperties} />)}

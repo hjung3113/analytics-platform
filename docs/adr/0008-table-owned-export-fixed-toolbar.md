@@ -4,7 +4,7 @@
 - 사용자 결정: 툴바 모양 — 프로토타입 #172의 D안(4안 비교 후 "d로가자").
 - 플랫폼 결정: 내보내기를 표 부품이 소유하는 계약, 직렬화 규칙, 형식 경로(지금 패턴 + 클라이언트 직렬화), XLSX 라이브러리 — #173. 메뉴 3곳 반복(06 §24)과 [ADR-0006](0006-grid-free-first-engine-hidden-from-menus.md)의 "행 복사·XLSX를 무료 경로로 먼저" 결정의 구현.
 
-계약의 세부(`export.rows`·`export.note`, 직렬화 규칙, 결과 처리)는 [06 §15](../contract/components.md#15-platform-data-table-contract)와 `PlatformDataTable` 테스트(`PlatformDataTable.test.tsx`·`PlatformDataTable.copy.test.tsx`·`tableExport.test.ts`)가 소유하고, 서버 행 상한은 [실서버 연결 체크리스트](../integration/real-server-checklist.md) §3-9가 소유한다. 이 ADR은 결정과 이유만 둔다.
+계약의 세부(`export.rows`·`export.note`, 직렬화 규칙, 결과 처리)는 [06 §15](../contract/components/15-01-static-table-selection.md#15-platform-data-table-contract)와 `PlatformDataTable` 테스트(`PlatformDataTable.test.tsx`·`PlatformDataTable.copy.test.tsx`·`tableExport.test.ts`)가 소유하고, 서버 행 상한은 [실서버 연결 체크리스트](../integration/real-server-checklist.md) §3-9가 소유한다. 이 ADR은 결정과 이유만 둔다.
 
 #173 전까지 표 내보내기는 메뉴 3곳(지표 카탈로그·설비 마스터·사이클타임)이 CSV를 각자 손으로 만들었다. BOM·줄바꿈·따옴표 규칙이 서로 달라(사이클타임은 BOM이 없어 엑셀에서 한글이 깨질 수 있었다) 같은 표가 메뉴마다 다른 파일을 냈고, 응답 상태 처리와 선택 행 거르기도 메뉴마다 따로 했다.
 
@@ -35,7 +35,7 @@ XLSX 라이브러리:
 
 ## Consequences
 
-- 메뉴는 파일을 만들지 않는다. 내보내기 전용 엔드포인트(행 배열, `limits.maxRows` 선언)를 두고 [표 계약 §15](../contract/components.md#15-platform-data-table-contract)의 `export.rows`에 행 읽기 함수를 넘긴다. 화면의 렌더 게이트 조회와 내보내기 조회는 분리한다.
+- 메뉴는 파일을 만들지 않는다. 내보내기 전용 엔드포인트(행 배열, `limits.maxRows` 선언)를 두고 [표 계약 §15](../contract/components/15-01-static-table-selection.md#15-platform-data-table-contract)의 `export.rows`에 행 읽기 함수를 넘긴다. 화면의 렌더 게이트 조회와 내보내기 조회는 분리한다.
 - Excel 파일에는 두 번째 시트 "조회 정보"(대상, 내보내기 조회가 실제로 적용한 Scope·기간·전역 Context, 메뉴가 준 페이지 필터 요약, 데이터 신뢰 정보 — 시트 이름과 항목은 화면 언어)를 함께 쓴다 — 파일이 앱 밖으로 나가도 어떤 조건의 결과인지, 잠정·커버리지 같은 맥락이 남는다. CSV는 형식을 깨지 않도록 본문에 넣지 않고, 잠정이면 파일 이름과 완료 안내에 표시한다.
 - 파일의 행 순서는 화면의 정렬을 따른다 — 표가 현재 정렬을 내보내기 요청에 실어 보내고, 서버가 페이지 조회와 같은 규칙으로 정렬한다.
 - 내보내기 파일은 화면에 보이는 값을 쓴다 — 코드를 라벨로 보여 주는 열이나 시각을 서식으로 보여 주는 열은 `exportValue`로 같은 값을 준다. 설비 wall-clock은 문자열 그대로(06 §6.3).

@@ -1,17 +1,17 @@
 import type { ReactNode } from 'react';
 import { Description, Primary, Title, Unstyled } from '@storybook/addon-docs/blocks';
 import { useDetailPanelSlotHost } from '@ap/ui';
-import { docs } from 'virtual:design-sources';
+import { text } from '../guidance';
 
 const LAYOUT = 'docs/contract/layout.md';
-const strip = (text: string) => text.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', '').replaceAll('`', '');
+const strip = (source: string) => source.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', '').replaceAll('`', '');
 
 /** The purpose line and ```text slot list under a layout.md §12 heading, and that archetype's row of the §12.6 table; read at build time. */
 function archetype(heading: string, name: string) {
-  const text = docs[LAYOUT];
-  const at = text.indexOf(`\n### ${heading}\n`);
-  const section = at < 0 ? '' : text.slice(at, text.indexOf('\n### ', at + 1));
-  const row = text.split('\n').find(line => line.startsWith(`| ${name} (`))?.split('|').map(strip);
+  const source = text(LAYOUT);
+  const at = source.indexOf(`\n### ${heading}\n`);
+  const section = at < 0 ? '' : source.slice(at, source.indexOf('\n### ', at + 1));
+  const row = source.split('\n').find(line => line.startsWith(`| ${name} (`))?.split('|').map(strip);
   return {
     purpose: section.split('\n').find(line => line.startsWith('사용 목적'))?.trim() ?? null,
     slots: /```text\n([\s\S]*?)```/.exec(section)?.[1]!.trim().split('\n') ?? [],

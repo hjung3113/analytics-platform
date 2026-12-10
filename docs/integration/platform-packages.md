@@ -4,14 +4,14 @@
 >
 > §2·§7은 비어 있다 — 모노레포 추출 순서와 기록은 git 이력(PR #16–#32).
 >
-> 근거: [06 §3 아키텍처](../contract/platform-ui-contract.md#3-platform-ui-architecture), [§4 Kernel 책임](../contract/kernel.md#4-platform-kernel-responsibilities), [§5 Menu Extension Contract](../contract/kernel.md#5-menu-extension-contract), [§13 컴포넌트 층](../contract/components.md#13-shared-component-layers).
+> 근거: [06 §3 아키텍처](../contract/platform-ui-contract/03-platform-ui-architecture.md#3-platform-ui-architecture), [§4 Kernel 책임](../contract/kernel/04-platform-kernel-responsibilities.md#4-platform-kernel-responsibilities), [§5 Menu Extension Contract](../contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract), [§13 컴포넌트 층](../contract/components/13-01-page-condition-layer.md#13-shared-component-layers).
 
 ## 1. 목표와 범위
 
 - `platform-app`에 모여 있는 Kernel·UI·공통 컴포넌트·셸을 패키지로 나눈다. 메뉴는 **패키지 경계 밖에서** 선언만으로 얹히게 한다(06 §3: "플랫폼 기능은 개별 메뉴 import 관계를 알지 못해야 한다").
 - 새 메뉴를 만들 때 쓸 템플릿(생성기)의 모양을 정한다.
 - 서버는 mock을 유지한다(05 Decided). mock은 교체 가능한 어댑터 뒤로 숨긴다.
-- **범위 밖:** 시각 회귀(후속 PR). 업무 시스템 층의 현행 규칙은 [Kernel §9.1](../contract/kernel.md#91-업무-시스템-decided-2026-09-26)을 따른다. 기능 화면과 공용 코드는 `packages/feature/`에, 백엔드는 `apps/platform-api/`에 둔다. 모두 루트 pnpm workspace에 속한다. 플랫폼 코드는 UI primitive를 `@ap/ui`를 통해 소비한다.
+- **범위 밖:** 시각 회귀(후속 PR). 업무 시스템 층의 현행 규칙은 [Kernel §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided-2026-09-26)을 따른다. 기능 화면과 공용 코드는 `packages/feature/`에, 백엔드는 `apps/platform-api/`에 둔다. 모두 루트 pnpm workspace에 속한다. 플랫폼 코드는 UI primitive를 `@ap/ui`를 통해 소비한다.
 
 ## 3. 패키지 구성
 
@@ -114,7 +114,7 @@ SDK (contracts → ui/kernel → components → shell)
 - **사용자 설정·사람 조회·공지 포트(2026-10-28, [ADR-0098](../adr/0098-adapter-preferences-people-notices-ports.md), #1103):** `readPreferences`·`patchPreferences`·`importPreferences`(세션 사용자의 서버 설정, 키 패치·1회 원자 가져오기), `lookupPeople`(정확한 id → `GroupMember[]`), `listNotices`·`saveNotice`·`deleteNotice`(플랫폼 공지 관리 — ADR-0066의 공통 어댑터 책임이라 위 "메뉴 어휘 없음" 기준의 명시된 예외, Home 배너는 `home.notices` 메뉴 조회로 남는다)가 필수 어댑터 멤버다. 입출력 DTO는 `@ap/contracts`(`service-ports.ts`)의 손으로 쓴 타입이고 런타임 스키마·JSON Schema 산출물은 `@ap/contract-schemas`가 가진다(서버가 직접 import, [ADR-0097](../adr/0097-platform-features-and-role-based-names.md)). `defaultRangeTo()`는 `string | null`이다(기준점 없음). mock·HTTP 어댑터·적합성이 구현하고 서버 모듈은 #1104–#1106이 만든다. **선택** 멤버는 `uploadFile?`(범용 파일 올리기, #1741·[ADR-0140](../adr/0140-generic-file-upload-port.md))와 `fileDownloadHref?`(저장된 파일의 내려받기 링크, #3808, HTTP 어댑터만 구현)다. 없는 어댑터는 그대로 동작하고, 있으면 mock·HTTP 어댑터·적합성이 같은 규칙으로 구현한다.
 - 역할 전환과 응답 시나리오 시뮬레이터(`setRole`, `setScenario`)는 **실서버에 없는 개발 기능**이다. `Platform` 컨텍스트에서 빼고 `apps/platform-web`의 dev 도구가 레일 아래 `topBarTools` 슬롯에 붙인다. 운영 빌드에는 포함하지 않는다 — mock 조립(`src/dev/mock-assembly.tsx`)이 `topBarTools`로 넘기고, 운영 빌드는 그 조립을 쓰지 않으며 빌드 단계 그래프 검사가 막는다(#153, ADR-0009).
 - **무효화 계약 보존:** 현재 `usePlatformQuery`는 결과 identity에 `role`·`scenario`를 넣어, 전환 즉시 이전 결과를 숨기고 재조회한다. 분리 후에는 dev 도구가 mock 어댑터의 상태를 바꾸고 어댑터가 `subscribe` 리스너를 호출한다. Kernel은 알림을 받으면 ① `session()`을 다시 읽고 ② 세션 객체가 바뀌었으면 현재 Scope를 재검증하고 ③ revision을 올린다(시나리오처럼 세션이 그대로인 변경은 ③만). `usePlatformQuery`의 identity는 `[revision, user 식별자, 전역 Context, page 입력]`이 되어 지금과 같은 시점에 이전 결과를 숨긴다. 실서버에서는 재로그인·권한 변경 알림이 같은 경로를 탄다. 검증: 역할·시나리오 전환 직후 이전 결과가 한 프레임도 보이지 않을 것(`kernel/adapter.test.tsx`).
-- listAxisOptions·searchEquipment·resolveSelection은 필수 어댑터 멤버다. 외부 어댑터도 구현해야 한다. 의미·오류·페이징·Kernel 훅/화면 캐시 원본은 [06 §6.4](../contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)다. contextOptions·evaluateSelection은 deprecated 호환 포트로 남는다.
+- listAxisOptions·searchEquipment·resolveSelection은 필수 어댑터 멤버다. 외부 어댑터도 구현해야 한다. 의미·오류·페이징·Kernel 훅/화면 캐시 원본은 [06 §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)다. contextOptions·evaluateSelection은 deprecated 호환 포트로 남는다.
 - `matchesCondition` 같은 조건 판정은 서버 책임이다. 셸은 조건·방·Selection이 바뀔 때 `evaluateSelection`을 다시 호출하고 결과(후보, 조건 결과 개수, 조건 밖 선택)만 표시한다. 이전 요청 결과를 새 결과로 보이지 않는 요청 수명주기는 `usePlatformQuery`와 같은 규칙을 따른다.
 
 ## 5. 메뉴 패키지 계약과 템플릿
@@ -151,10 +151,10 @@ const registry = createRegistry({ spaces: SPACES, groups: GROUPS, menus: [...hom
 `createRegistry`가 검증할 것(현재 코드는 일부를 런타임에만 암묵적으로 가정):
 
 - 메뉴 `id` 중복 없음, `parent`가 존재하는 메뉴를 가리킴
-- **route 충돌 없음:** 다른 메뉴의 정규 경로를 가로채는 패턴은 거부하며, 허용되는 별칭 중첩은 정적 세그먼트 우선으로 맞춘다. 상세 계약은 [06 §6.4](../contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate).
+- **route 충돌 없음:** 다른 메뉴의 정규 경로를 가로채는 패턴은 거부하며, 허용되는 별칭 중첩은 정적 세그먼트 우선으로 맞춘다. 상세 계약은 [06 §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate).
 - 그룹마다 `primary` 정확히 하나(06 §5)
 - `pageKeys`가 전역 Context 키와 겹치지 않음(06 §6.1)
-- **공간:** 검증 규칙은 [06 §9.1](../contract/kernel.md#91-업무-시스템-decided-2026-09-26)과 [`packages/sdk/kernel/src/registry/registry.ts`](../../packages/sdk/kernel/src/registry/registry.ts)가 소유한다. 전역 유틸리티 그룹은 `space: null`이고, 그 외에는 등록된 공간만 허용한다.
+- **공간:** 검증 규칙은 [06 §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided-2026-09-26)과 [`packages/sdk/kernel/src/registry/registry.ts`](../../packages/sdk/kernel/src/registry/registry.ts)가 소유한다. 전역 유틸리티 그룹은 `space: null`이고, 그 외에는 등록된 공간만 허용한다.
 
 생성기는 manifest 뼈대, `pageType`별 06 §12 슬롯 뼈대(화면 슬롯은 12.6), 조회 선언·mock 핸들러, 테스트를 만들고 앱 등록 목록에 연결한다. 메뉴 템플릿이 Sidebar·Breadcrumb·권한 숨김을 직접 구현하지 못하게 하는 것은 06 §5 "금지" 목록을 lint로 옮겨 막는다(§6).
 

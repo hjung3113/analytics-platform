@@ -15,8 +15,8 @@ Independent public density/chrome props on every component would allow inconsist
 
 ## Owning contracts
 
-- [Layout §12](../contract/layout.md#12-canonical-page-archetypes): density and embedded chrome.
-- [Chart §16](../contract/chart.md#16-analysis-chart-contract): transient emphasis versus selection.
+- [Layout §12](../contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes): density and embedded chrome.
+- [Chart §16](../contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract): transient emphasis versus selection.
 - [Analysis board](../design/analysis-board.md): native Dock previews.
 - [DESIGN.md](../../DESIGN.md#compact-analysis--decided-1141): visual composition.
 
@@ -30,8 +30,8 @@ Mechanism: the existing panel context carries `true` (panel) or `'pane'` (board 
 
 ## Amendment (#1166, 2026-10-31): Analysis pages declare compact; page-level rows follow density
 
-Decision (owner): the SDK default stays `comfortable` (no breaking change); every page of a menu with `pageType: 'analysis'` (06 §12.2) declares `density="compact"`, and the `gen-menu` analysis template does too. The analytics Overview that leads into them (MARS 생산성 개요) declares it too, per the owner's approval of that capture; other Overview pages (home, work queues), Management, Catalog and Workflow pages stay comfortable. Detailed page spacing and alignment follow [Layout §12](../contract/layout.md#12-canonical-page-archetypes); table header behavior follows [Components §15](../contract/components.md#15-platform-data-table-contract), with density values owned by [DESIGN Tables](../../DESIGN.md#tables).
+Decision (owner): the SDK default stays `comfortable` (no breaking change); every page of a menu with `pageType: 'analysis'` (06 §12.2) declares `density="compact"`, and the `gen-menu` analysis template does too. The analytics Overview that leads into them (MARS 생산성 개요) declares it too, per the owner's approval of that capture; other Overview pages (home, work queues), Management, Catalog and Workflow pages stay comfortable. Detailed page spacing and alignment follow [Layout §12](../contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes); table header behavior follows [Components §15](../contract/components/15-01-static-table-selection.md#15-platform-data-table-contract), with density values owned by [DESIGN Tables](../../DESIGN.md#tables).
 
 ## Amendment (#1217, 2026-11-01): page density defaults to compact
 
-Decision (owner): "여백이 너무 커서 오히려 못생겨 보이는데 다 기본 컴팩트로 하자" — `PlatformPage.density` now defaults to `compact` on every page. "여백 조절도 물론 개발자에게 옵션으로 주고" — `comfortable` stays a supported explicit developer option and looks exactly as before when declared. This reverses the #1166 amendment's split that kept Management, Catalog, Workflow and non-analysis Overview pages comfortable: the menus' `density="compact"` declarations are removed as redundant and `gen-menu` stopped emitting the attribute. Spacing-only change; the embedded-chrome rules above were already density-independent. Detailed spacing stays with [Layout §12](../contract/layout.md#12-canonical-page-archetypes).
+Decision (owner): "여백이 너무 커서 오히려 못생겨 보이는데 다 기본 컴팩트로 하자" — `PlatformPage.density` now defaults to `compact` on every page. "여백 조절도 물론 개발자에게 옵션으로 주고" — `comfortable` stays a supported explicit developer option and looks exactly as before when declared. This reverses the #1166 amendment's split that kept Management, Catalog, Workflow and non-analysis Overview pages comfortable: the menus' `density="compact"` declarations are removed as redundant and `gen-menu` stopped emitting the attribute. Spacing-only change; the embedded-chrome rules above were already density-independent. Detailed spacing stays with [Layout §12](../contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes).

@@ -41,7 +41,7 @@ export interface FormFieldProps {
 const present = (node: ReactNode) => node !== undefined && node !== null && node !== false && node !== '';
 
 /**
- * Label → input → hint → error (docs/contract/components.md §13). The piece owns the label link and `aria-*` wiring; the input
+ * Label → input → hint → error (docs/contract/components/13-21-formfield.md). The piece owns the label link and `aria-*` wiring; the input
  * owns its error border (`aria-invalid:border-accent-danger`). The error has no live role by default: several fields can fail
  * together, so the form announces once and moves focus to the first invalid input on submit. A single server rejection may
  * opt into `errorRole="alert"`.

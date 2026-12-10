@@ -1,9 +1,9 @@
 # 작업 영역 — 드릴 단계별 패널, 패널 추가 목록과 고정
 
 상태: **Decided (2026-11-16)**
-- #3356부터 HW Time은 드릴 단계가 같은 배치를 공유한다. 두 가지 배치 방식은 [layout.md §12.8](../contract/layout.md#128-panelworkspace-decided-adr-0067-결정-391822)에 둔다.
+- #3356부터 HW Time은 드릴 단계가 같은 배치를 공유한다. 두 가지 배치 방식은 [layout.md §12.8](../contract/layout/12-08-panelworkspace.md#128-panelworkspace-decided-adr-0067-결정-391822)에 둔다.
 - 결정자: #2391 결정(고문, 소유자 위임), 되돌릴 수 있음.
-- Scope: `PanelWorkspace` 패널 선언 `placement`·`pin`, `PanelAddMenu`, `usePinnedPanels`, `usePageKeyRules`의 반복 키 검사. 계약 원천은 [layout.md §12.8](../contract/layout.md#128-panelworkspace-decided-adr-0067-결정-391822)이다. 관련: [ADR-0067](0067-dockview-layout-engine-board-v2.md), [ADR-0130](0130-workspace-stack-default-and-declared-stack-layout.md), [ADR-0063](0063-consumer-owned-chart-pieces-and-unbounded-drill.md).
+- Scope: `PanelWorkspace` 패널 선언 `placement`·`pin`, `PanelAddMenu`, `usePinnedPanels`, `usePageKeyRules`의 반복 키 검사. 계약 원천은 [layout.md §12.8](../contract/layout/12-08-panelworkspace.md#128-panelworkspace-decided-adr-0067-결정-391822)이다. 관련: [ADR-0067](0067-dockview-layout-engine-board-v2.md), [ADR-0130](0130-workspace-stack-default-and-declared-stack-layout.md), [ADR-0063](0063-consumer-owned-chart-pieces-and-unbounded-drill.md).
 
 ## 맥락
 

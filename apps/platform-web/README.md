@@ -39,7 +39,7 @@ pnpm --filter @ap/platform-web check:prod-graph  # 운영 모듈 그래프에 mo
 3. 전역 Context 읽기: `const { global } = usePlatform()` (`from`,`to`,`roomNames`,`condition`,`selection`,`lotIds`,`ppid`,`recipeIds`,`metricId`,`metricVersion`, `scopeId`). 전역 변경은 사용자의 명시적 액션일 때만 `setGlobal(patch)`.
 4. Page-owned URL 상태: registry의 `pageKeys`에 등록된 키만 `pageParam(key)` / `setPage({key: value|null}, {replace?})`. 미등록 키를 쓰지 않는다. 탭·필터·정렬처럼 공유 링크로 재현돼야 하는 것만 URL에 둔다.
 5. 다른 메뉴로 이동은 반드시 `linkTo(menuId, { params, page, global, returnTo: true })` + `<PlatformLink href>` 또는 `navigate()`. URL 문자열을 직접 조립하지 않는다(§22). 목적지 객체 ID(`params`)와 분석 Context(`global`)는 분리한다 — 상세로 갈 때 Selection을 목적지 ID로 바꾸지 않는다. 상세의 “분석으로 돌아가기”는 `pageParam('returnTo')`로 받은 URL을 그대로 `navigate()`한다(§6.4).
-6. 차트는 `AnalysisChartFrame`으로 감싼다. 시리즈 색은 `packages/sdk/ui/src/styles/platform-tokens.css` 변수명(`chart-series-1`…`chart-series-4`, `chart-blue`, `chart-teal`, `chart-green`, `accent-warn` …). 차트 클릭으로 전역 Context를 조용히 바꾸지 않는다 — 드릴다운은 `onPointClick`의 명시적 이동, 구간 승격은 프레임의 “분석 구간 적용”. 패널 사이에 차트 선택을 잇거나 «다음 분석»을 켜려면 [분석 선택 전달](../../docs/contract/chart.md#분석-선택-전달-decided-adr-0175-2732)을 따른다.
+6. 차트는 `AnalysisChartFrame`으로 감싼다. 시리즈 색은 `packages/sdk/ui/src/styles/platform-tokens.css` 변수명(`chart-series-1`…`chart-series-4`, `chart-blue`, `chart-teal`, `chart-green`, `accent-warn` …). 차트 클릭으로 전역 Context를 조용히 바꾸지 않는다 — 드릴다운은 `onPointClick`의 명시적 이동, 구간 승격은 프레임의 “분석 구간 적용”. 패널 사이에 차트 선택을 잇거나 «다음 분석»을 켜려면 [분석 선택 전달](../../docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175-2732)을 따른다.
 7. 표는 `PlatformDataTable`: `loadPage`는 `useMenuFetch(pageEndpoint).fetch({ ...filters, ...query }, signal)`(params에 `PageQuery`를 펼치고 서버는 `sortAndPage`로 답한다), 열은 `PlatformColumn<T>`(`id` = 서버 정렬 필드·열 설정 키·URL sort 값, 표시 전용은 `sortable: false`)로 선언한다. 내보내기·복사는 표가 소유한다([components/AGENTS.md](../../packages/sdk/components/AGENTS.md), 06 §15). 상세는 `DetailDrawer` + `Field` + `AuditTimeline`. 정렬·페이지·드로어 탭은 manifest `pageKeys`에 등록하고 `parsePageIndex`·`parseTableSort`·`encodeTableSort`로 다루며 잘못된 값은 대체하지 않고 경고로 보인다(표의 sort/page는 `useTableUrlState`가 경고 문장과 표의 `urlState`를 함께 준다). 행 집합 필터가 바뀌면 같은 `setPage`에서 `page`를 지우고, 전역 Context 변경 때 지울 키는 manifest `contextResetKeys`로 선언한다(페이지가 지우는 effect를 쓰지 않는다, #45).
 8. 스타일은 DESIGN.md 토큰 유틸리티만 사용: `bg-surface-card`, `border-border-subtle`, `text-text-muted`, `bg-accent-primary-soft`, `t-page-title`/`t-section-title`/`t-card-title`/`t-stat`/`t-caption`/`t-mono`/`tabular` 등. 임의 hex·그림자 스택·pill 버튼 금지. 상태 색은 `StatusBadge`(success/warning/danger/neutral/info)만.
 9. UI 문구는 `const { tx, lang } = useI18n()`로 한/영 모두 제공(`lang === 'ko' ? … : …` 또는 `tx({ko, en})`). 설비 ID·팀명 같은 마스터 값은 번역하지 않는다.
@@ -56,8 +56,8 @@ pnpm --filter @ap/platform-web check:prod-graph  # 운영 모듈 그래프에 mo
 - URL 계약 오류(`v=2`, 한쪽 기간, 공집합 표식 충돌 등)는 보정 없이 오류 화면.
 - 응답 시나리오 시뮬레이터(플라스크 아이콘, 같은 개발 도구)로 §19 taxonomy 전 상태 재현 + 계약 검증 링크. "응답 형식 오류"는 화면이 렌더 중 예외를 던지게 해 Error Boundary(§4)를 확인한다.
 - Registry `primary`(그룹 대표 목적지): 그룹당 정확히 하나를 `createRegistry`가 강제한다.
-- 차트 주석은 서버가 소유하고 `(chartId, scopeId)`로 키한다. 화면은 `adapter.listAnnotations`·`saveAnnotation`·`deleteAnnotation`으로만 읽고 쓴다(삭제는 작성자만, 감사 기록 — ADR-0041)([06 §16](../../docs/contract/chart.md#16-analysis-chart-contract)). 이 앱의 mock 어댑터는 메모리에 둔다(새로고침 시 소멸).
-- 표 내보내기(CSV·XLSX)는 표 부품이 소유한다([06 §15](../../docs/contract/components.md#15-platform-data-table-contract), [ADR-0008](../../docs/adr/0008-table-owned-export-fixed-toolbar.md)).
+- 차트 주석은 서버가 소유하고 `(chartId, scopeId)`로 키한다. 화면은 `adapter.listAnnotations`·`saveAnnotation`·`deleteAnnotation`으로만 읽고 쓴다(삭제는 작성자만, 감사 기록 — ADR-0041)([06 §16](../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)). 이 앱의 mock 어댑터는 메모리에 둔다(새로고침 시 소멸).
+- 표 내보내기(CSV·XLSX)는 표 부품이 소유한다([06 §15](../../docs/contract/components/15-01-static-table-selection.md#15-platform-data-table-contract), [ADR-0008](../../docs/adr/0008-table-owned-export-fixed-toolbar.md)).
 
 ## Candidate / Open으로 남긴 것
 

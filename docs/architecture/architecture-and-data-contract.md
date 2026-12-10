@@ -15,7 +15,7 @@ flowchart TD
     E --> I["메뉴: 지표관리"]
 ```
 
-위 다이어그램은 데이터 흐름의 예시다. 메뉴 그룹과 업무 시스템 전체(공지, 운영 콘솔, 기능 협업 진입 포함)는 [06 §9](../contract/kernel.md#9-information-architecture)가 소유한다.
+위 다이어그램은 데이터 흐름의 예시다. 메뉴 그룹과 업무 시스템 전체(공지, 운영 콘솔, 기능 협업 진입 포함)는 [06 §9](../contract/kernel/09-information-architecture.md#9-information-architecture)가 소유한다.
 
 API가 파서 원본 테이블을 직접 참조하지 않고 소비 계층(view/mart)을 거치는 이유는 단순히 컬럼명 변경 흡수만이 아니다. 이 계층은 두 종류로 나눠야 한다:
 
@@ -29,7 +29,7 @@ API가 파서 원본 테이블을 직접 참조하지 않고 소비 계층(view/
 `SnapshotSchema.CurrentVersion`은 CarryOver Snapshot DTO 직렬화 버전이지 DB 스키마 계약 전체의 버전이 아니다(DB 마이그레이션은 별도 DbUp journal이 관리). 다음 다섯 가지를 구분해야 한다:
 
 - DB 구조·마이그레이션 이력
-- 파서 로직 버전과 데이터 생성 시점 — 파서는 insert-only라 로직이 바뀌어도 이전 행을 다시 채우지 않으므로 한 조회 구간에 여러 로직 버전이 섞일 수 있고, 플랫폼은 `Trust.sourceLogicVersions`([06 §18](../contract/components.md#18-data-trust-contract))로 이를 안다(값은 `processing_run.logic_version`, 모르면 필드 생략)
+- 파서 로직 버전과 데이터 생성 시점 — 파서는 insert-only라 로직이 바뀌어도 이전 행을 다시 채우지 않으므로 한 조회 구간에 여러 로직 버전이 섞일 수 있고, 플랫폼은 `Trust.sourceLogicVersions`([06 §18](../contract/components/18-data-trust.md#18-data-trust-contract))로 이를 안다(값은 `processing_run.logic_version`, 모르면 필드 생략)
 - Snapshot 직렬화 버전
 - 플랫폼이 소비하는 분석 계약 버전
 - 지표 정의 버전
@@ -82,7 +82,7 @@ API가 파서 원본 테이블을 직접 참조하지 않고 소비 계층(view/
 <a id="late-arrival-policy"></a>
 ### 지연 완료 허용 시간 (Decided — 정책 메커니즘 + 구체 숫자)
 
-> **원본·변경 영향:** 이 절이 R/H·지연완료 자동 재집계 정책을 소유한다. [06 시간 계약](../contract/kernel.md#ctx-time)은 기본 조회 상한과 R을 대조한다. 이 문서의 [mart 재계산 트리거](#mart-재계산-트리거)·[실시간성](#refresh-policy), [03 시간 요약](backend-stack.md), [02 소비 기능](../product/domain-menus.md)을 함께 검토한다. 조회 기간·표시가 바뀌면 06의 소비자 경로까지 따른다. `lateArrivalAutoHorizon`, `autoRefreshClosed`, 원천 진행 경계/자동 창을 검색해 추가 영향을 작업 기록에 남긴다.
+> **원본·변경 영향:** 이 절이 R/H·지연완료 자동 재집계 정책을 소유한다. [06 시간 계약](../contract/kernel/06-04-time-contract.md#ctx-time)은 기본 조회 상한과 R을 대조한다. 이 문서의 [mart 재계산 트리거](#mart-재계산-트리거)·[실시간성](#refresh-policy), [03 시간 요약](backend-stack.md), [02 소비 기능](../product/domain-menus.md)을 함께 검토한다. 조회 기간·표시가 바뀌면 06의 소비자 경로까지 따른다. `lateArrivalAutoHorizon`, `autoRefreshClosed`, 원천 진행 경계/자동 창을 검색해 추가 영향을 작업 기록에 남긴다.
 
 필수 운영 설정 `lateArrivalAutoHorizon`(Candidate 이름) 없이는 자동 재집계를 시작하지 않는다(0이나 무한을 암묵값으로 넣지 않고, 숫자 미정이면 "설정 미충족"으로 보고한다). 창 **안**의 지연완료는 자동 재집계하고, 창 **밖**은 자동 재개방하지도 조용히 버리지도 않으며 식별·조회 가능한 정정/backfill 후보로 남겨 운영자가 명시적으로 실행한다(새 승인 워크플로 UI는 이번에 만들지 않음; 기존 플랫폼 권한·감사를 적용). `autoRefreshClosed`는 자동 창이 닫혔다는 뜻일 뿐 데이터가 완전/불변이라는 뜻이 아니다. 마스터 소급·재분류·지표 정의 변경은 이 창과 다른 트리거다.
 
@@ -101,6 +101,6 @@ API가 파서 원본 테이블을 직접 참조하지 않고 소비 계층(view/
 
 ## 멀티테넌시/확장성
 
-초기 1개 Site/Line 운영 범위에서 시작하되 확장 가능한 구조를 유지한다([05 결정 상태](../overview/roadmap-and-open-questions.md#결정-상태)). 권한·조회 범위는 Site→room_name→StGroup→Equipment 관계이고 Line은 독립 축이며, Factory/plant는 별도 Scope로 두지 않는다. v1은 단일 Scope 선택, 상속 세부는 Open이다([06 §6.2](../contract/kernel.md#62-scope와-권한-decided--open), [ADR-0005](../adr/0005-scope-room-name-line-independent.md)). Site는 Scope 부여 축이며 어느 DB가 그 Site의 데이터를 갖는지는 코어 서버 배포 설정의 라우팅이 정한다(N:M, [ADR-0153](../adr/0153-upstream-target-routing-and-declared-connectors.md)이 ADR-0004를 대체). 구체 행 스코핑 구현과 RLS 도입 여부는 별도 검토한다.
+초기 1개 Site/Line 운영 범위에서 시작하되 확장 가능한 구조를 유지한다([05 결정 상태](../overview/roadmap-and-open-questions.md#결정-상태)). 권한·조회 범위는 Site→room_name→StGroup→Equipment 관계이고 Line은 독립 축이며, Factory/plant는 별도 Scope로 두지 않는다. v1은 단일 Scope 선택, 상속 세부는 Open이다([06 §6.2](../contract/kernel/06-03-scope-and-permission.md#62-scope와-권한-decided--open), [ADR-0005](../adr/0005-scope-room-name-line-independent.md)). Site는 Scope 부여 축이며 어느 DB가 그 Site의 데이터를 갖는지는 코어 서버 배포 설정의 라우팅이 정한다(N:M, [ADR-0153](../adr/0153-upstream-target-routing-and-declared-connectors.md)이 ADR-0004를 대체). 구체 행 스코핑 구현과 RLS 도입 여부는 별도 검토한다.
 
 확장성에서는 프레임워크보다 한 요청이 읽는 행 수와 반환하는 점 수가 중요하다. 초기 설계에 조회 기간·반환량 제한, SQL timeout, 장기 작업의 비동기 실행, 서버 집계·다운샘플링을 포함할 것.

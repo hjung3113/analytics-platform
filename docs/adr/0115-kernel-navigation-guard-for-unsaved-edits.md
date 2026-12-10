@@ -1,6 +1,6 @@
 # Kernel이 미저장 변경이 있는 화면의 이동을 한 곳에서 보류하고 확인한다
 
-상태: **Decided (2026-11-06, 소유자: 다섯 항목 모두 추천안).** [06 §6.4](../contract/kernel.md)의 「뒤로가기 복원은 정확해야 한다」와 [§26](../contract/platform-ui-contract.md#26-accessibility-baseline)의 도착 포커스 규칙은 그대로이고, 메뉴가 가드를 켜지 않으면 기본 동작도 그대로다.
+상태: **Decided (2026-11-06, 소유자: 다섯 항목 모두 추천안).** [06 §6.4](../contract/kernel.md)의 「뒤로가기 복원은 정확해야 한다」와 [§26](../contract/platform-ui-contract/26-accessibility-baseline.md#26-accessibility-baseline)의 도착 포커스 규칙은 그대로이고, 메뉴가 가드를 켜지 않으면 기본 동작도 그대로다.
 - 결정자: 소유자. 조사·초안: [#1388](https://github.com/hjung3113/analytics-platform/issues/1388).
 
 ## 배경

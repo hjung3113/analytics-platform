@@ -1,4 +1,4 @@
-// @ap/menu-wafer-runs — the package's ko/en copy (one entry per phrase, values typed Text; docs/contract/components.md §23).
+// @ap/menu-wafer-runs — the package's ko/en copy (one entry per phrase, values typed Text; docs/contract/components/23-design-tokens.md).
 import type { Text } from '@ap/contracts';
 
 export const MESSAGES = {

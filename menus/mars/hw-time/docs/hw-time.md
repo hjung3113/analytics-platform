@@ -46,7 +46,7 @@
 ### 계약 고정
 
 - **D1** 기간은 벽시계 시각의 반열린 구간 `[from, to)`이고, 패널의 날짜(`date`)는 그 구간과 겹치는 벽시계 하루다. 지역 시간대로 바꾸지 않는다.
-  - 계약: [Kernel §6.3](../../../../docs/contract/kernel.md#ctx-time)
+  - 계약: [Kernel §6.3](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time)
 - **D2** 측정을 읽는 엔드포인트는 시간 도메인을 합친다(`mergeTimeDomain`). 계층 엔드포인트는 소속만 읽으므로 합치지 않는다.
   - 계약: [ADR-0172](../../../../docs/adr/0172-site-wide-time-domain-guarantee.md), Kernel §6.3
 
@@ -95,7 +95,7 @@
 - **P2** 형식이 틀린 page 키(거르기, `sort`, `row`, `trend`, `date`)는 고치지 않고 거절해 알린다.
   - 계약: [Kernel §6.4](../../../../docs/contract/kernel.md), `usePageKeyRules`
 - **P3** 원본 표의 행 상세는 서랍이고 `focus` 키만 따른다.
-  - 계약: [Components §20](../../../../docs/contract/components.md#20-detail-surface-contract)
+  - 계약: [Components §20](../../../../docs/contract/components/20-detail-surface.md#20-detail-surface-contract)
 
 ### 기본값
 
@@ -103,7 +103,7 @@
 
 - **P1** 체크(Module·Motion 거르기)와 판정·날짜 강조는 표시 입력이라 다시 조회하지 않는다. 조회 입력이 같은 패널은 같은 응답을 나눈다.
   - 이유: 거르기와 강조마다 다시 조회하면 같은 응답을 여러 번 읽는다.
-  - 제안: 역채움, `menus/mars/hw-time/src/panels.ts` `queryInputs`·`displayInputs`; SDK 동작은 [Kernel §5 패널 선언](../../../../docs/contract/kernel.md#5-menu-extension-contract)(Candidate, #2433)
+  - 제안: 역채움, `menus/mars/hw-time/src/panels.ts` `queryInputs`·`displayInputs`; SDK 동작은 [Kernel §5 패널 선언](../../../../docs/contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)(Candidate, #2433)
 - **P4** 원본 표는 표·CSV 내보내기를 켜고 내보내기 엔드포인트(행 120)를 쓴다. Motion 판정 표는 CSV를 끈다.
   - 이유: 원본 표만 밖에서 다시 볼 행이다.
 - **P5** 가로 막대는 행이 많으면 높이를 고정하고 안에서 스크롤한다(`rowPitch`). 범주 확대 대신 Brush를 둔다.
@@ -227,7 +227,7 @@
   - 제안: 역채움, `contextResetKeys`, [layout §12.7](../../../../docs/contract/layout.md)
 - **S14** 저장된 뷰는 `SAVED_VIEW_SUPPORT`가 허용한 Context 키 여섯과 page 키를 싣는다. URL에 있는 `page`, `focus`와 분석 선택 출력 `motionEquipment`, `trendRange`는 저장 목록에서 빠진다.
   - 이유: 저장된 뷰는 메뉴가 저장용으로 선언한 적용 상태만 다시 연다.
-  - 제안: 역채움, `SAVED_VIEW_SUPPORT`, [Kernel §21](../../../../docs/contract/kernel.md#21-saved-view-contract)
+  - 제안: 역채움, `SAVED_VIEW_SUPPORT`, [Kernel §21](../../../../docs/contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract)
 
 ## 5. 선언과 뼈대
 
