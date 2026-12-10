@@ -23,14 +23,14 @@
 | §13 (10).3 | 업로드 행 (#3807) | [13-10-03-upload-row.md](components/13-10-03-upload-row.md) |
 | §13 (10).4 | FileAttachmentRegion / useFileAttachments (#3808) | [13-10-04-fileattachmentregion-usefileattachments.md](components/13-10-04-fileattachmentregion-usefileattachments.md) |
 | §13 (10).5 | FileLink (#3807) | [13-10-05-filelink.md](components/13-10-05-filelink.md) |
-|  | FileLink — AnalysisSelectionChipZone | [13-10-05-analysis-selection-chips.md](components/13-10-05-analysis-selection-chips.md) |
-|  | FileLink — 플랫폼 컴포넌트별 비고 | [13-10-05-component-notes.md](components/13-10-05-component-notes.md) |
-|  | FileLink — Inspector | [13-10-05-inspector.md](components/13-10-05-inspector.md) |
-|  | FileLink — PageConditionCategories | [13-10-05-page-condition-categories.md](components/13-10-05-page-condition-categories.md) |
-|  | FileLink — ViewSelector·FacetedSetDialog | [13-10-05-view-selector-and-faceted-set-dialog.md](components/13-10-05-view-selector-and-faceted-set-dialog.md) |
-|  | FileLink — 펼친 조회 바 | [13-10-05-query-bar.md](components/13-10-05-query-bar.md) |
-|  | FileLink — PageFilterBar | [13-10-05-page-filter-bar.md](components/13-10-05-page-filter-bar.md) |
-|  | FileLink — AuditTimeline | [13-10-05-audit-timeline.md](components/13-10-05-audit-timeline.md) |
+|  | AnalysisSelectionChipZone | [13-10-05-analysis-selection-chips.md](components/13-10-05-analysis-selection-chips.md) |
+|  | 플랫폼 컴포넌트별 비고 | [13-10-05-component-notes.md](components/13-10-05-component-notes.md) |
+|  | Inspector | [13-10-05-inspector.md](components/13-10-05-inspector.md) |
+|  | PageConditionCategories | [13-10-05-page-condition-categories.md](components/13-10-05-page-condition-categories.md) |
+|  | ViewSelector·FacetedSetDialog | [13-10-05-view-selector-and-faceted-set-dialog.md](components/13-10-05-view-selector-and-faceted-set-dialog.md) |
+|  | 펼친 조회 바 | [13-10-05-query-bar.md](components/13-10-05-query-bar.md) |
+|  | PageFilterBar | [13-10-05-page-filter-bar.md](components/13-10-05-page-filter-bar.md) |
+|  | AuditTimeline | [13-10-05-audit-timeline.md](components/13-10-05-audit-timeline.md) |
 | §13 (11) | TreeMatrix — 서버 윈도 트리 행렬 (Decided, ADR-0169, #1768) | <a id="treematrix--서버-윈도-트리-행렬-decided-adr-0169-1768"></a>[13-11-treematrix.md](components/13-11-treematrix.md) |
 | §13 (12) | GroupedSelectionList — 분류된 선택 목록 (Decided, ADR-0155) | [13-12-groupedselectionlist.md](components/13-12-groupedselectionlist.md) |
 | §13 (13) | OrderedIntervalTrack — 선언과 상태 (Decided, ADR-0121) | [13-13-orderedintervaltrack.md](components/13-13-orderedintervaltrack.md) |

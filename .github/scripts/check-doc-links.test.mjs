@@ -68,3 +68,19 @@ test('a non-Markdown file under docs/contract over 20 KB fails the doc link chec
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a § file under docs/contract that its index does not link fails the doc link check', () => {
+  const dir = repository({
+    'docs/contract/kernel.md': '# Kernel\n| §4 | Scope | [04-scope.md](kernel/04-scope.md#anchor) |\n',
+    'docs/contract/kernel/04-scope.md': '<a id="anchor"></a>\n### 4 Scope',
+    'docs/contract/kernel/05-orphan.md': '### 5 Orphan',
+  });
+  try {
+    const run = check(dir);
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stdout, /docs\/contract\/kernel\.md → docs\/contract\/kernel\/05-orphan\.md {2}\[not listed in docs\/contract\/kernel\.md\]/);
+    assert.doesNotMatch(run.stdout, /04-scope/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

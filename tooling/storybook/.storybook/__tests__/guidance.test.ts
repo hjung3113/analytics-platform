@@ -1,40 +1,53 @@
+import { createElement } from 'react';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { quote, source, type Quote } from '../../src/guidance';
+import { ChartChooser } from '../../src/charts/rules';
+import { cite, Guidance, REPO, text, type Quote } from '../../src/guidance';
 
-// The Storybook blocks need a browser; only the quote helpers run here.
-vi.mock('@storybook/addon-docs/blocks', () => Object.fromEntries(['Controls', 'Description', 'Primary', 'Stories', 'Subtitle', 'Title', 'Unstyled'].map(name => [name, () => null])));
+// The Storybook blocks need a browser; the quote path runs on the real loader output (#4007: a split contract reaches the page as its § files in index order).
+vi.mock('@storybook/addon-docs/blocks', () => ({ ...Object.fromEntries(['Controls', 'Description', 'Primary', 'Stories', 'Subtitle', 'Title'].map(name => [name, () => null])), Unstyled: ({ children }: { children?: ReactNode }) => children }));
 
-// #4007: a split contract reaches the page as one joined text, so the link under a quote must name the § file that holds the sentence.
-// `vi.mock` is hoisted, so the fixture it reads is hoisted with it.
-const { CHART, LINKS, CONTRACT, texts } = vi.hoisted(() => {
-  const CHART = 'docs/contract/chart.md';
-  const LINKS = 'docs/contract/cross-menu-links.md';
-  const CONTRACT = ['docs/contract/chart/16-00-analysis-chart-contract.md', 'docs/contract/chart/16-05-interaction-by-chart-type.md'];
-  const texts: Record<string, string[]> = {
-    [CHART]: ['## 16\n가로 막대 규칙 한 줄.\n', '### 종류별 상호작용\n| 선 | Zoom |\n'],
-    [LINKS]: ['# 메뉴간 연결\n도착 칩 규칙 한 줄.\n'],
-  };
-  return { CHART, LINKS, CONTRACT, texts };
-});
-vi.mock('virtual:design-sources', () => ({
-  docs: Object.fromEntries(Object.entries(texts).map(([doc, parts]) => [doc, parts.join('\n')])),
-  sourceFiles: { [CHART]: CONTRACT, [LINKS]: [LINKS] },
-  sourceLines: Object.fromEntries(Object.entries(texts).map(([doc, parts]) => [doc, parts.map(part => part.split('\n').length)])),
-}));
-
+const CHART = 'docs/contract/chart.md';
+const ADR = 'docs/adr/0064-topn-bar-and-lane-timeline.md';
 const cases: [name: string, q: Quote, file: string][] = [
-  ['a sentence in a later § file', [CHART, '종류별'], CONTRACT[1]],
-  ['a sentence in the first § file', [CHART, '가로 막대'], CONTRACT[0]],
-  ['an unsplit document', [LINKS, '도착 칩'], LINKS],
+  ['DESIGN.md', ['DESIGN.md', '변화·분포는 차트'], 'DESIGN.md'],
+  ['a later § file of a split contract', [CHART, '종류별 상호작용'], 'docs/contract/chart/16-05-interaction-by-chart-type.md'],
+  ['the first § file of a split contract', [CHART, '가로 막대'], 'docs/contract/chart/16-00-analysis-chart-contract.md'],
+  ['an unsplit contract', ['docs/contract/cross-menu-links.md', 'Cross-menu Context Link'], 'docs/contract/cross-menu-links.md'],
+  ['an ADR', [ADR, 'React 렌더 없이 수십만 구간을 다룰 수 있기'], ADR],
 ];
 
-describe('quote source link', () => {
-  it.each(cases)('names the file holding %s', (_name, q, file) => {
-    expect(quote(q)).not.toBeNull();
-    expect(source(q)).toBe(file);
+describe('quote lookup', () => {
+  it.each(cases)('names the file holding a sentence in %s', (_name, q, file) => {
+    expect(cite(q).text).not.toBeNull();
+    expect(cite(q).file).toBe(file);
   });
 
   it('links the first file of the document when the sentence is gone', () => {
-    expect(source([CHART, '사라진 문장'])).toBe(CONTRACT[0]);
+    expect(cite([CHART, '사라진 문장'])).toEqual({ text: null, file: 'docs/contract/chart/16-00-analysis-chart-contract.md' });
+  });
+
+  it('joins the § files of a document in index order', () => {
+    expect(text('docs/contract/layout.md')).toMatch(/### 12\.8 PanelWorkspace[\s\S]*#### 도구줄 또는 호스트 명령[\s\S]*#### 로컬 선호[\s\S]*#### 높이 방식/);
+  });
+});
+
+describe('rendered quotes', () => {
+  it('links a DESIGN.md quote from the chart chooser and the usage guidance', () => {
+    const href = `${REPO}DESIGN.md`;
+    const link = new RegExp(`href="${href.replaceAll('.', '\\.')}"`);
+    expect(renderToStaticMarkup(createElement(ChartChooser))).toContain('변화·분포는 차트');
+    expect(renderToStaticMarkup(createElement(ChartChooser))).toMatch(link);
+    const page = renderToStaticMarkup(createElement(Guidance, { dos: [['DESIGN.md', '변화·분포는 차트']], donts: [] }));
+    expect(page).toContain('변화·분포는 차트');
+    expect(page).toMatch(link);
+  });
+
+  it('marks a vanished sentence and still links its document', () => {
+    const page = renderToStaticMarkup(createElement(Guidance, { dos: [[CHART, '사라진 문장']], donts: [] }));
+    expect(page).toContain('원문에서 사라진 문장: 사라진 문장');
+    expect(page).toMatch(/text-text-danger/);
+    expect(page).toContain(`${REPO}docs/contract/chart/16-00-analysis-chart-contract.md`);
   });
 });

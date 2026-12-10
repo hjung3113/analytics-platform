@@ -26,6 +26,7 @@
 //   - ignored: external schemes (http:, https:, mailto:, …), links inside fenced code blocks and
 //     inline code spans, symlinked *.md files (they duplicate their target).
 //   - every Markdown file under docs/contract/ is at most 20 KB, index files included (#4007).
+//   - every docs/contract/<name>/*.md § file is linked from its index docs/contract/<name>.md (#4007).
 //
 // Exit status: 0 = no broken links, 1 = at least one broken link/anchor or oversized contract file, 2 = usage / git error.
 
@@ -212,6 +213,14 @@ function main() {
   for (const file of contractFiles) {
     const { size } = lstatSync(path.join(root, file));
     if (size > CONTRACT_FILE_LIMIT_BYTES) broken.push({ file, line: null, target: `${size} bytes`, reason: `over the ${CONTRACT_FILE_LIMIT_BYTES}-byte limit for ${CONTRACT_DIR}` });
+  }
+  // A split contract's index is the machine-read order of its § files (Storybook reads the parts from it), so every § file is listed there.
+  for (const file of contractFiles) {
+    const m = /^docs\/contract\/([^/]+)\/([^/]+)\.md$/.exec(file);
+    if (!m) continue;
+    const index = `docs/contract/${m[1]}.md`;
+    const row = new RegExp(`\\]\\(${m[1]}\\/${m[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.md(?:#[^)]*)?\\)`);
+    if (!tracked.has(index) || !row.test(readFileSync(path.join(root, index), 'utf8'))) broken.push({ file: index, line: null, target: file, reason: `not listed in ${index}` });
   }
   for (const file of mdFiles) {
     const abs = path.join(root, file);
