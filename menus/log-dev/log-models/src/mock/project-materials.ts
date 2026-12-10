@@ -1,4 +1,4 @@
-import type { FieldError, UploadFileProfile } from '@ap/contracts';
+import { randomUuidV4, type FieldError, type UploadFileProfile } from '@ap/contracts';
 import { MockActionInvalid, MockActionNotFound, type UploadContent } from '@ap/mock-server';
 import { isUuid, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '../endpoints';
 
@@ -37,7 +37,9 @@ export function validateProjectMaterialAction(name: Operation, input: Params): F
   const ids = input.attachmentIds;
   if (!Array.isArray(ids) || !ids.length) return [...errors, field(['attachmentIds'], 'required')];
   if (ids.length > PROJECT_MATERIALS_PER_ATTACH) errors.push(field(['attachmentIds'], 'too_many'));
-  errors.push(...ids.flatMap((id, i) => uuidErrors(['attachmentIds', String(i)], id)));
+  for (const [index, id] of ids.entries()) {
+    errors.push(...uuidErrors(['attachmentIds', String(index)], id));
+  }
   if (errors.length === 0 && new Set(ids.map(id => id.toLowerCase())).size !== ids.length) errors.push(field(['attachmentIds'], 'duplicate'));
   return errors;
 }
@@ -50,7 +52,7 @@ export function writeProjectMaterials(name: Operation, input: Params, actorId: s
     if (!file || file.projectId !== projectId || file.deletion) throw new MockActionNotFound();
     const reason = projectMaterialDeleteReason.parse(input.reason);
     if (reasonNamesFile(reason, file.row.name)) throw new MockActionInvalid([field(['reason'], 'contains_file_name')]);
-    const eventId = crypto.randomUUID();
+    const eventId = randomUuidV4();
     file.deletion = { eventId, reason, actorId };
     return { data: { eventId, attachmentId }, version: null };
   }

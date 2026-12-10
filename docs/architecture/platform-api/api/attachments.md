@@ -27,7 +27,7 @@ closed set shared by both routes and includes `application/json`.
 workspace and streams the authorized attachment with its MIME type, size, and
 filename headers.
 
-Every linked attachment has a parent kind (`voc`, `validation_round`, `validation_issue`, `knowledge_item`). The download rule below for
+Every linked attachment has a parent kind (`voc`, `validation_round`, `validation_issue`, `knowledge_item`, `development_project`). The download rule below for
 VOC-level and comment attachments is the `voc` kind and is unchanged. A `validation_round` attachment (manual
 Evidence of a log-lifecycle Round) is readable by an Actor who holds `platform:view` when its Round exists in the
 Actor's workspace, and by nobody else; VOC rights never grant it and it never grants VOC access. A linked attachment

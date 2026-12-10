@@ -83,6 +83,21 @@ function materialClient() {
   };
 }
 
+it('rejects a sparse attach batch and leaves every staged upload available to retry', async () => {
+  const { act, list, upload } = materialClient();
+  const first = await upload();
+  const second = await upload();
+  const attachmentIds = [first];
+  attachmentIds.length += 1;
+  attachmentIds.push(second);
+
+  expect.soft(await act('projectMaterialAttach', { projectId: PROJECT_ID, attachmentIds }))
+    .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['attachmentIds', '1'], code: 'required' }] });
+  expect.soft(await list(PROJECT_ID)).toMatchObject({ outcome: 'ok', data: { rows: [] } });
+  expect(await act('projectMaterialAttach', { projectId: PROJECT_ID, attachmentIds: [first, second] }))
+    .toMatchObject({ outcome: 'ok', data: { attachmentIds: [first, second] } });
+});
+
 it('hides a restricted project and refuses writes even for an administrator without object access', async () => {
   const { projectId } = stageLifecycleFixture({ noOpenRound: true, materialReaders: ['engineer'] });
   const { act, list, upload } = materialClient();
