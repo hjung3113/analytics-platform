@@ -6,6 +6,13 @@ export const OUTCOME_OPEN_CONDITIONS = { ko: '조건 열기', en: 'Open conditio
 /** Component SDK UI copy (docs/06 §23): domain values and identifiers stay untranslated. */
 export const COMPONENTS_MESSAGES = {
   fileAttach: { ko: '파일 첨부', en: 'Attach file' },
+  fileAttachSelect: { ko: '파일 선택', en: 'Choose files' },
+  fileAttachDropIdle: { ko: '파일이나 폴더를 끌어 놓으세요.', en: 'Drop files or folders here.' },
+  fileAttachDropHint: { ko: '{extensions} · 파일당 {limit}', en: '{extensions} · {limit} per file' },
+  fileAttachReading: { ko: '파일과 폴더를 읽는 중', en: 'Reading files and folders' },
+  fileAttachSelectionStatus: { ko: '파일 {accepted}개 선택, {rejected}개 거절', en: 'Files accepted: {accepted}. Rejected: {rejected}.' },
+  fileAttachTooMany: { ko: '한 번에 파일 {limit}개까지 올릴 수 있습니다.', en: 'Up to {limit} files can be uploaded at a time.' },
+  fileAttachReadFailed: { ko: '파일이나 폴더를 읽지 못했습니다.', en: 'Could not read this file or folder.' },
   actionOutcomeUndo: { ko: '되돌리기', en: 'Undo' },
   actionOutcomeOpen: { ko: '열기', en: 'Open' },
   actionOutcomeUndone: { ko: '되돌렸습니다', en: 'Undone' },
