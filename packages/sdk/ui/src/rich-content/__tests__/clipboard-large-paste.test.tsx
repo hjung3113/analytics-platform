@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
+import { TableMap } from '@tiptap/pm/tables';
 import type * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('@tiptap/extension-drag-handle-react', () => ({ default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
@@ -124,14 +125,100 @@ const emptyRows = (rows: number, cols: number) => Array.from({ length: rows }, (
 const emptyParagraphs = (count: number) => ({ type: 'doc', content: Array.from({ length: count }, () => ({ type: 'paragraph' })) }) as never;
 const noticeGone = () => expect(screen.queryByText(/붙여넣은 표가 큽니다/)).toBeNull();
 
+function largeHtmlRecoveryRange() {
+  // Keep the 2,000×8 grid above the document limit and the stored HTML cells below the parser limit.
+  const cells = grid(2000, 1);
+  cells[0] = grid(1, 8)[0]!;
+  const rows = cells.map(row => [...row, ...Array<string>(8 - row.length).fill('')]);
+  const html = htmlTable(cells).replace('r0c0', '<p>first</p><p>say "hi"</p>');
+  return { rows, html };
+}
+
+describe('the pre-parse HTML cell limit', () => {
+  it.each([[2500, true], [2501, false]] as const)('keeps HTML up to 2,500 cell tags (%i tags)', async (count, keep) => {
+    const { editor } = await mountEditor('comment');
+    const html = `<table><tr>${'<TH scope="col">x</TH>'.repeat(count - 1)}<td>y</td></tr></table>`;
+    let transformed = html;
+    editor.view.someProp('transformPastedHTML', transform => { transformed = transform(transformed, editor.view); });
+    expect(transformed.length).toBe(keep ? html.length : 0);
+    if (keep) expect(transformed).toBe(html);
+  });
+
+  it('shows one generic notice when oversized HTML has no plain text and leaves the selection intact', async () => {
+    const { editor } = await mountEditor('comment', { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'keep me' }] }] });
+    act(() => { editor.commands.selectAll(); });
+    const { doc, selection } = editor.state;
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(grid(278, 9)) }) });
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent('내용이 너무 깁니다. 줄여야 저장할 수 있습니다.');
+    expect(editor.state.doc).toBe(doc);
+    expect(editor.state.selection.eq(selection)).toBe(true);
+  });
+
+  it('offers the original TSV as a file after dropping the HTML of a 2,000×8 range', async () => {
+    const onAttach = vi.fn(async (_file: File) => RESULT);
+    const editor = await mount('voc-description', onAttach);
+    const before = editor.state.doc;
+    const rows = grid(2000, 8);
+    const plain = rowsToTsv(rows).replace('r0c0', 'plain-only value');
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(rows), plain }) });
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('붙여넣은 표가 큽니다(2,000행). 파일로 첨부할까요?');
+    expect(editor.state.doc).toBe(before);
+    await userEvent.click(within(alert).getByRole('button', { name: '파일로 첨부' }));
+    expect(onAttach).toHaveBeenCalledOnce();
+    expect(await read(onAttach.mock.calls[0]![0])).toBe(plain);
+  });
+
+  it('pastes un-tabbed plain text after dropping oversized HTML', async () => {
+    const { editor } = await mountEditor('comment');
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(grid(278, 9)), plain: 'first\nsecond' }) });
+    expect(editor.getText({ blockSeparator: '\n' })).toBe('first\nsecond');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('consumes an oversized HTML drop and accepts the next plain-text paste', async () => {
+    const { editor } = await mountEditor('comment');
+    const doc = editor.state.doc;
+    const position = vi.spyOn(editor.view, 'posAtCoords').mockReturnValueOnce({ pos: 1, inside: 0 });
+    try {
+      fireEvent.drop(editor.view.dom, { dataTransfer: clipboard({ html: htmlTable(grid(278, 9)) }) });
+    } finally {
+      position.mockRestore();
+    }
+    expect(screen.getByRole('alert')).toHaveTextContent('내용이 너무 깁니다.');
+    expect(editor.state.doc).toBe(doc);
+    paste(editor, 'next paste');
+    expect(editor.getText()).toBe('next paste');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    ['an empty comment', 50, ''],
+    ['a 10×5 table', 49, '<td></td>'],
+  ] as const)('pastes a 1,000×50 merged range into %s', async (target, colspan, lastCell) => {
+    const { editor } = await mountEditor('comment');
+    if (target === 'a 10×5 table') {
+      act(() => { editor.commands.insertTable({ rows: 10, cols: 5, withHeaderRow: false }); });
+    }
+    const html = `<table><tr><td rowspan="1000" colspan="${colspan}">merged</td>${lastCell}</tr>` + `<tr>${lastCell}</tr>`.repeat(999) + '</table>';
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html }) });
+    const table = editor.state.doc.firstChild!;
+    expect(table.type.name).toBe('table');
+    expect(table.textContent).toBe('merged');
+    expect(TableMap.get(table)).toMatchObject({ width: 50, height: 1000, problems: null });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('both clipboard shapes pass the same final-document check (C2)', () => {
   it('offers the file instead of inserting a 2,000x8 range that carries both an HTML table and TSV', async () => {
     const onAttach = vi.fn(async (_file: File) => RESULT);
     const editor = await mount('voc-description', onAttach);
     const before = JSON.stringify(editor.getJSON());
-    const rows = grid(2000, 8);
+    const { rows, html } = largeHtmlRecoveryRange();
     const plain = rowsToTsv(rows).replace('r0c0', 'plain-only value');
-    const html = htmlTable(rows).replace('r0c0', '<p>first</p><p>say "hi"</p>');
     paste(editor, plain);
     expect(await screen.findByRole('alert')).toHaveTextContent('붙여넣은 표가 큽니다(2,000행). 파일로 첨부할까요?');
     expect(JSON.stringify(editor.getJSON())).toBe(before);
@@ -150,8 +237,7 @@ describe('both clipboard shapes pass the same final-document check (C2)', () => 
     const onAttach = vi.fn(async (_file: File) => RESULT);
     const editor = await mount('voc-description', onAttach);
     const before = editor.getJSON();
-    const rows = grid(2000, 8);
-    const html = htmlTable(rows).replace('r0c0', '<p>first</p><p>say "hi"</p>');
+    const { rows, html } = largeHtmlRecoveryRange();
     fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html }) });
     expect(await screen.findByRole('alert')).toHaveTextContent('2,000행');
     expect(editor.getJSON()).toEqual(before);
@@ -163,7 +249,8 @@ describe('both clipboard shapes pass the same final-document check (C2)', () => 
   it('T2 takes the one-column row count from HTML even with different un-tabbed plaintext', async () => {
     const editor = await mount('comment');
     const before = editor.getJSON();
-    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(grid(3000, 1)), plain: 'one\ntwo' }) });
+    const rows = [...grid(2500, 1), ...Array.from({ length: 500 }, () => [])];
+    fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: htmlTable(rows), plain: 'one\ntwo' }) });
     expect(await screen.findByRole('alert')).toHaveTextContent('3,000행');
     expect(editor.getJSON()).toEqual(before);
   });

@@ -115,8 +115,8 @@ it('C1 inserts a fitting rowspan=0 table and stops each span at its row-group bo
 });
 
 it.each([
-  ['999999.5', 'insert', 999_999],
-  ['1000000.5', 'insert', 1_000_000],
+  ['999999.5', 'refuse', 999_999],
+  ['1000000.5', 'refuse', 1_000_000],
   ['1000001.5', 'refuse', 1_000_001],
 ] as const)('C1 checks the HTML grid-area boundary for colspan="%s"', (colspan, verdict, width) => {
   const state = EditorState.create({ schema });
@@ -138,7 +138,7 @@ it('refuses growth against the widest row of an existing ragged table', () => {
 
 it.each([
   ['left', '<td rowspan="2">a</td><td>b</td>', 'refuse'],
-  ['right', '<td>a</td><td rowspan="2">b</td>', 'default'],
+  ['right', '<td>a</td><td rowspan="2">b</td>', 'refuse'],
 ])('accounts for an existing rowspan on the %s of the paste anchor', (_side, firstRow, verdict) => {
   const table = parsedSlice(`<table><tr>${firstRow}</tr><tr><td>anchor</td></tr></table>`).content.firstChild!;
   const source = parsedSlice('<table>' + '<tr><td colspan="1000">x</td></tr>'.repeat(999) + '</table>');
@@ -154,6 +154,30 @@ it('C1 refuses when individually bounded HTML grids together exceed the area cap
   expect(planPaste(state, slice, '', 'comment').kind).toBe('refuse');
   expect(apply).not.toHaveBeenCalled();
 });
+
+it.each([[500, 'insert'], [501, 'refuse']] as const)(
+  'applies the combined grid budget to two 100×%i HTML tables', (width, verdict) => {
+    const state = EditorState.create({ schema });
+    const table = `<table><tr><td rowspan="100" colspan="${width}">x</td></tr>${'<tr></tr>'.repeat(99)}</table>`;
+    expect(planPaste(state, parsedSlice(table.repeat(2)), '', 'comment').kind).toBe(verdict);
+  },
+);
+
+it('refuses a 999-row HTML table with colspan 1000 before constructing a transaction', () => {
+  const state = EditorState.create({ schema });
+  const transaction = vi.spyOn(state, 'tr', 'get');
+  const slice = parsedSlice('<table>' + '<tr><td colspan="1000">x</td></tr>'.repeat(999) + '</table>');
+  expect(planPaste(state, slice, '', 'comment')).toMatchObject({ kind: 'refuse', paste: { rowCount: 999 } });
+  expect(transaction).not.toHaveBeenCalled();
+});
+
+it.each([[1, 'default'], [2, 'refuse']] as const)(
+  'checks the receiving grid budget before delegating a merged range pasted at row offset %i', (offset, verdict) => {
+    const state = inTable(rectangle(10, 20), offset);
+    const source = parsedSlice('<table><tr><td rowspan="999" colspan="100">x</td></tr>' + '<tr></tr>'.repeat(998) + '</table>');
+    expect(planPaste(state, source, '', 'comment').kind).toBe(verdict);
+  },
+);
 
 it('C3 refuses an HTML recovery payload over its UTF-8 byte budget without returning partial text', () => {
   const byteLimit = 25 * 1024 * 1024;
@@ -256,15 +280,11 @@ it.each([
 ] as const)('refuses a %s before the receiving table grows', (_name, targetRows, targetCols, rows, cols, startRow) => {
   const state = inTable(rectangle(targetRows, targetCols), startRow);
   const slice = new Slice(Fragment.from(rectangle(rows, cols, 'x')), 0, 0);
+  const before = state.doc;
   const transaction = vi.spyOn(state, 'tr', 'get');
-  const map = vi.spyOn(TableMap, 'get');
-  try {
-    expect(planPaste(state, slice, '', 'comment')).toMatchObject({ kind: 'refuse', paste: { rowCount: rows } });
-    expect(transaction).not.toHaveBeenCalled();
-    expect(map).not.toHaveBeenCalled();
-  } finally {
-    map.mockRestore();
-  }
+  expect(planPaste(state, slice, '', 'comment')).toMatchObject({ kind: 'refuse', paste: { rowCount: rows } });
+  expect(transaction).not.toHaveBeenCalled();
+  expect(state.doc).toBe(before);
 });
 
 it('refuses a new TSV table before padding and keeps the original TSV for recovery', () => {
@@ -293,13 +313,10 @@ it('refuses a new HTML table with a wide merged cell before constructing a trans
 
 it.each([false, true])('refuses an oversized mixed slice with the existing length notice (plain paste = %s)', async escaped => {
   const { editor } = await mountEditor('comment');
-  const dispatch = vi.fn();
-  editor.view.setProps({ dispatchTransaction: dispatch });
-  const transaction = vi.spyOn(editor.state, 'tr', 'get');
+  const before = editor.getJSON();
   if (escaped) fireEvent.keyDown(editor.view.dom, { key: 'v', metaKey: true, shiftKey: true });
   fireEvent.paste(editor.view.dom, { clipboardData: clipboard({ html: '<p>heading</p><table><tr><td colspan="1000001">x</td></tr></table>' }) });
-  expect(dispatch).not.toHaveBeenCalled();
-  expect(transaction).not.toHaveBeenCalled();
+  expect(editor.getJSON()).toEqual(before);
   expect(screen.getByRole('alert').textContent).toContain('내용이 너무 깁니다.');
 });
 

@@ -7,10 +7,15 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { TableCopyLabels } from './node-labels';
 import { planPaste, type LargePaste } from './paste-plan';
 import type { RichEditorSurface } from './RichEditor';
+import { tableBudgetGuard } from './table-budget-guard';
 import { sliceRows } from './table-rows';
 import { rowsFromSpannedCells, rowsToTsv } from './tsv';
 
 export type { LargePaste } from './paste-plan';
+
+// Browser parsing took 18 s for 50,000 cells (0.36 ms/cell, about 2,700 cells/s).
+// Use 2,500 because each cell needs at least two nodes out of the 5,000-node document limit.
+const MAX_HTML_CELLS = 2_500;
 
 /** `text/plain` of a copy: TSV for a slice that is only table cells, else '' so the next serializer (Tiptap's default) answers. */
 export function tsvOfSlice(slice: Slice, labels?: TableCopyLabels): string {
@@ -33,23 +38,52 @@ export const SpreadsheetClipboard = Extension.create<SpreadsheetClipboardOptions
     const { surface } = this.options;
     // The plain-paste escape: Ctrl/Cmd+Shift+V fires a keydown with Shift held, then a paste event. (Shift+Insert is an ordinary paste.)
     let plainPaste = false;
-    return [new Plugin({
+    let htmlDiscarded = false;
+    return [tableBudgetGuard(() => this.options.onPasteRefused?.(undefined)), new Plugin({
       key: new PluginKey('spreadsheetClipboard'),
       props: {
         handleKeyDown: (_view, event) => { plainPaste = event.shiftKey && event.key !== 'Insert'; return false; },
         handleDOMEvents: {
+          paste: () => { htmlDiscarded = false; return false; },
           keyup: (_view, event) => { if (!event.shiftKey) plainPaste = false; return false; },
           blur: () => { plainPaste = false; return false; },
         },
+        transformPastedHTML: (html, _view) => {
+          htmlDiscarded = false;
+          const cellTag = /<t[dh][\s/>]/gi;
+          let count = 0;
+          while (cellTag.test(html)) {
+            if (++count > MAX_HTML_CELLS) {
+              htmlDiscarded = true;
+              return '';
+            }
+          }
+          return html;
+        },
         handlePaste: (view, event, slice) => {
+          const plainText = event.clipboardData?.getData('text/plain') ?? '';
+          if (htmlDiscarded) {
+            htmlDiscarded = false;
+            // ProseMirror picks the parser before transforming HTML. Re-enter its text path with the same event.
+            if (plainText) return view.pasteText(plainText, event);
+            plainPaste = false;
+            this.options.onPasteRefused?.(undefined);
+            return true;
+          }
           const escaped = plainPaste;
           plainPaste = false;
-          const plan = planPaste(view.state, slice, event.clipboardData?.getData('text/plain') ?? '', surface, { plainPaste: escaped });
+          const plan = planPaste(view.state, slice, plainText, surface, { plainPaste: escaped });
           switch (plan.kind) {
             case 'default': return false;
             case 'insert': view.dispatch(plan.tr); return true;
             case 'refuse': this.options.onPasteRefused?.(plan.paste); return true;
           }
+        },
+        handleDrop: () => {
+          if (!htmlDiscarded) return false;
+          htmlDiscarded = false;
+          this.options.onPasteRefused?.(undefined);
+          return true;
         },
         clipboardTextSerializer: slice => tsvOfSlice(slice, this.options),
       },

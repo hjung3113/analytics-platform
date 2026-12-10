@@ -113,6 +113,7 @@ export function spannedTableShape<Cell>(rows: readonly (readonly Cell[])[], span
   let widest = 0;
   let cells = 0;
   let covered = 0;
+  let beyondLastRow = 0;
   let gridWidth = 0;
   let activeWidth = 0;
   let spanHeight = rows.length;
@@ -131,6 +132,7 @@ export function spannedTableShape<Cell>(rows: readonly (readonly Cell[])[], span
       spanHeight = Math.max(spanHeight, index + rowSpan);
       width += colspan;
       covered += colspan * rowspan;
+      beyondLastRow += colspan * (rowSpan - rowspan);
       if (rowspan > 1) {
         const end = index + rowspan;
         endingWidths[end] = (endingWidths[end] ?? 0) + colspan;
@@ -142,8 +144,17 @@ export function spannedTableShape<Cell>(rows: readonly (readonly Cell[])[], span
     gridWidth = Math.max(gridWidth, activeWidth + width);
     activeWidth += startingWidth;
   });
-  const missing = Math.max(0, rows.length * widest - covered);
-  return { width: gridWidth, height: rows.length, spanHeight, minNodes: 1 + rows.length + 2 * (cells + missing), valid };
+  const height = rows.length;
+  const missingFloor = Math.max(0, height * widest - covered);
+  return {
+    width: gridWidth,
+    height,
+    spanHeight,
+    missing: Math.max(0, height * gridWidth - covered),
+    spanMissing: Math.max(0, spanHeight * gridWidth - covered - beyondLastRow),
+    minNodes: 1 + height + 2 * (cells + missingFloor),
+    valid,
+  };
 }
 
 export function tableShapeFloor(rows: readonly (readonly CellSpan[])[]): { minNodes: number; area: number } {
