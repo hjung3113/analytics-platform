@@ -44,6 +44,8 @@ export type PastedRowsInputHandle = {
 export type PastedRowsInputProps<Value = string> = {
   ref?: Ref<PastedRowsInputHandle>;
   columns: readonly PastedRowsColumn<Value>[];
+  /** Headers from a wider schema that the grid cannot map. Rows of recognized aliases are errors regardless of column order. */
+  unsupportedHeaders?: { aliases: readonly string[]; message(header: string): string };
   maxRows: number;
   label?: string;
   describedBy?: string;
@@ -61,8 +63,14 @@ const singleLine = (cell: string) => cell.replace(/\r\n?|\n/g, ' ');
 type AliasSets = readonly ReadonlySet<string>[];
 type HeaderRefusal = { kind: 'unknownHeader' | 'duplicateHeader' | 'missingHeader'; cell: string };
 type Header = { kind: 'mapped'; sources: ReadonlyMap<number, number> } | HeaderRefusal | { kind: 'positional' };
-type Notice = { kind: 'oversized' | 'mergedCells' | 'extraColumns' | 'rowErrors' } | HeaderRefusal;
+type Notice = { kind: 'oversized' | 'mergedCells' | 'extraColumns' | 'rowErrors' }
+  | { kind: 'unsupportedHeader'; cell: string } | HeaderRefusal;
 const headerKey = (cell: string) => cell.normalize('NFKC').trim();
+type HeaderAliases = {
+  columns: AliasSets;
+  unsupported: ReadonlySet<string>;
+  all: ReadonlySet<string> | null;
+};
 
 function mapHeader(cells: readonly string[], columns: readonly PastedRowsColumn<unknown>[], aliases: AliasSets): Header {
   const keys = cells.map(headerKey);
@@ -82,12 +90,12 @@ function mapHeader(cells: readonly string[], columns: readonly PastedRowsColumn<
   return { kind: 'mapped', sources };
 }
 
-function headerCellIndex(cells: readonly string[], aliases: AliasSets): number {
+function headerCellIndex(cells: readonly string[], aliases: HeaderAliases): number {
   let first = -1;
   for (const [column, cell] of cells.entries()) {
     const key = headerKey(cell ?? '');
     if (key === '') continue;
-    if (!aliases[column]?.has(key)) return -1;
+    if (!(aliases.all ?? aliases.columns[column])?.has(key)) return -1;
     if (first === -1) first = column;
   }
   return first;
@@ -96,7 +104,7 @@ function headerCellIndex(cells: readonly string[], aliases: AliasSets): number {
 function inspect<Value>(
   rows: readonly DraftRow[],
   columns: readonly PastedRowsColumn<Value>[],
-  aliases: AliasSets | null,
+  aliases: HeaderAliases | null,
   t: ReturnType<typeof useMessages<keyof typeof messages>>,
 ) {
   const errors: PastedRowError[] = [];
@@ -129,7 +137,7 @@ function inspect<Value>(
 }
 
 export function PastedRowsInput<Value = string>({
-  ref, columns, maxRows, label, describedBy, onChange, initialRows, onDraftChange, disabled = false,
+  ref, columns, unsupportedHeaders, maxRows, label, describedBy, onChange, initialRows, onDraftChange, disabled = false,
 }: PastedRowsInputProps<Value>) {
   const t = useMessages(messages);
   const id = useId();
@@ -139,9 +147,14 @@ export function PastedRowsInput<Value = string>({
     ? initialRows.map((cells, id) => ({ id, cells: cells.map(singleLine) })) : [{ id: 0, cells: [] }]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const table = useRef<HTMLTableElement>(null);
-  const aliases = useMemo(() => columns.some(column => column.headerAliases !== undefined)
-    ? columns.map(column => new Set([column.label, ...(column.headerAliases ?? [])].map(headerKey)))
-    : null, [columns]);
+  const unsupportedAliases = unsupportedHeaders?.aliases;
+  const aliases = useMemo<HeaderAliases | null>(() => {
+    if (!unsupportedAliases?.length && !columns.some(column => column.headerAliases !== undefined)) return null;
+    const byColumn = columns.map(column => new Set([column.label, ...(column.headerAliases ?? [])].map(headerKey)));
+    const unsupported = new Set((unsupportedAliases ?? []).map(headerKey).filter(Boolean));
+    const all = unsupported.size > 0 ? new Set([...unsupported, ...byColumn.flatMap(names => [...names])]) : null;
+    return { columns: byColumn, unsupported, all };
+  }, [columns, unsupportedAliases]);
   const { errors } = inspect(rows, columns, aliases, t);
   const errorsByRow = new Map<number, PastedRowError[]>();
   for (const error of errors) {
@@ -149,6 +162,11 @@ export function PastedRowsInput<Value = string>({
     if (existing) existing.push(error);
     else errorsByRow.set(error.row, [error]);
   }
+  const noticeCount = notice?.kind === 'rowErrors' ? errorsByRow.size : columns.length;
+  const noticeCell = notice && 'cell' in notice ? notice.cell : '';
+  const noticeText = notice?.kind === 'unsupportedHeader'
+    ? unsupportedHeaders?.message(notice.cell)
+    : notice && t(notice.kind, { cap: maxRows, count: noticeCount, cell: noticeCell });
   useImperativeHandle(ref, () => ({
     focusFirstCell() { table.current?.querySelector('input')?.focus(); },
     reportErrors() {
@@ -185,14 +203,23 @@ export function PastedRowsInput<Value = string>({
     const availableRows = maxRows - row;
     const parseRows = aliases ? availableRows + 1 : availableRows;
     const incoming = clipboardRows(event.clipboardData, parseRows);
-    if (incoming.kind === 'plain') return;
-    event.preventDefault();
-    if (incoming.kind !== 'rows') {
+    const plain = incoming.kind === 'plain';
+    if (!plain && incoming.kind !== 'rows') {
+      event.preventDefault();
       setNotice({ kind: incoming.kind });
       return;
     }
-    const [first] = incoming.rows;
-    const header = aliases && first ? mapHeader(first, columns, aliases) : { kind: 'positional' } as const;
+    const first = plain ? [event.clipboardData.getData('text/plain')] : incoming.rows[0];
+    const unsupportedAliases = aliases?.unsupported;
+    const unsupported = unsupportedAliases?.size ? first?.find(cell => unsupportedAliases.has(headerKey(cell))) : undefined;
+    if (unsupported !== undefined) {
+      event.preventDefault();
+      setNotice({ kind: 'unsupportedHeader', cell: unsupported.trim() });
+      return;
+    }
+    if (plain) return;
+    event.preventDefault();
+    const header = aliases && first ? mapHeader(first, columns, aliases.columns) : { kind: 'positional' } as const;
     if ('cell' in header) {
       setNotice(header);
       return;
@@ -268,11 +295,7 @@ export function PastedRowsInput<Value = string>({
     <Button type="button" variant="secondary" size="toolbar" className="justify-self-start"
       disabled={disabled || rows.length >= maxRows} onClick={() => update([...rows, { id: nextId.current++, cells: [] }])}>{t('add')}</Button>
     <p role="status" aria-live="polite" className={notice ? 'text-sm text-text-secondary' : 'sr-only'}>
-      {notice && t(notice.kind, {
-        cap: maxRows,
-        count: notice.kind === 'rowErrors' ? errorsByRow.size : columns.length,
-        cell: 'cell' in notice ? notice.cell : '',
-      })}
+      {noticeText}
     </p>
   </div>;
 }

@@ -7,7 +7,7 @@ import { catalogMessages, commonMessages, importMessages, itemBadgeMessages, mod
 import { type ActionResult, type ApiResponse, type ColumnFilter, type FieldError, type Text, isAnswered } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import type { PastedRowsColumn } from '@ap/components';
-import { MODEL_GRID_LABELS, MODEL_HEADER_ALIASES, MODEL_TEMPLATE_COLUMNS } from '../../importTemplate';
+import { MODEL_GRID_LABELS, MODEL_HEADER_ALIASES, MODEL_TEMPLATE_COLUMNS, MODEL_UNSUPPORTED_GRID_HEADERS } from '../../importTemplate';
 import type { ImportRows } from './importDraft';
 import type { ImportApplyCounts, ImportApplyResult, ImportApplyStatus, ImportDetail, ImportJobStatus, ImportPlanState, ImportResolveInput, ImportRowView, ImportStepResult } from '../../endpoints';
 
@@ -26,6 +26,11 @@ export function importGridColumns(lang: Lang): readonly PastedRowsColumn[] {
     headerAliases,
   }));
 }
+
+export const importGridUnsupportedHeaders = (lang: Lang) => ({
+  aliases: MODEL_UNSUPPORTED_GRID_HEADERS,
+  message: (header: string) => importMessages.unsupportedGridHeader(header)[lang],
+});
 
 export const importDataRows = (rows: ImportRows) => rows.filter(row => row.some(cell => cell.trim() !== ''));
 

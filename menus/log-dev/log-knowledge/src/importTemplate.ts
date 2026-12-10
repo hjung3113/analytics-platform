@@ -14,6 +14,11 @@ export const MODEL_GRID_LABELS = {
   model_name: { ko: '모델명', en: 'Model name' },
 } as const;
 
+/** The file importer accepts these headers, but the grid has no matching columns. */
+export const MODEL_UNSUPPORTED_GRID_HEADERS = Object.entries(MODEL_HEADER_ALIASES)
+  .filter(([field]) => !Object.hasOwn(MODEL_GRID_LABELS, field))
+  .flatMap(([, aliases]): readonly string[] => aliases);
+
 /** Order of the name columns in the grid and in the copied template. */
 export const MODEL_TEMPLATE_COLUMNS = ([
   { field: 'vendor_name', required: true },

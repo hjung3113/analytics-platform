@@ -886,6 +886,10 @@ export const importMessages = {
   copyTemplate: { ko: '양식 복사', en: 'Copy template' },
   removeCsv: { ko: 'CSV 제거', en: 'Remove CSV' },
   openCsv: { ko: 'CSV 파일 열기', en: 'Open CSV file' },
+  unsupportedGridHeader: (header: string) => ({
+    ko: `‘${header}’ 열이 포함된 목록은 CSV 파일로 열어 주세요.`,
+    en: `Open lists with the “${header}” column as a CSV file.`,
+  }),
   selectCsv: { ko: 'CSV 파일 선택', en: 'Select CSV file' },
   nothingSaved: { ko: '아직 아무것도 저장되지 않았습니다', en: 'Nothing saved yet' },
   checkOnly: { ko: '검사만 한 상태입니다. 카탈로그는 마지막 단계에서 「적용」을 누른 뒤에만 바뀝니다. 오류 행은 적용에서 빠집니다.', en: 'The list has been checked. The catalog changes when you select Apply. Rows with errors are excluded.' },

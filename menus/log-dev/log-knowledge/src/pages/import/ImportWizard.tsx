@@ -18,7 +18,7 @@ import { ImportRowsTable } from './ImportTables';
 import { clearDraft, clearStaleDraft, readDraft, writeDraft, type ImportDraftOwner, type ImportFile, type ImportRows } from './importDraft';
 import {
   IMPORT_TABLE_MESSAGES, JOB_STATUS_COPY, PASTE_ROW_LIMIT, STEP_LABEL, TEMPLATE_HEADER, gridText, actionFailureCopy, applyEndText, cellOf, conflictText, countNewParents, fetchAllRows, nextStep, pasteRefusalCopy,
-  importDataRows, importGridColumns, previousStep, resolveInBatches, runApplyLoop, stepSkipped, type AllRows, type ApplyEnd, type ApplyProgress, type StepId,
+  importDataRows, importGridColumns, importGridUnsupportedHeaders, previousStep, resolveInBatches, runApplyLoop, stepSkipped, type AllRows, type ApplyEnd, type ApplyProgress, type StepId,
 } from './importModel';
 
 type Spec<I, T> = ActionSpec<I, T>;
@@ -352,6 +352,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
         <p id={`${uid}-help`} className="text-sm text-text-secondary">{tx(importMessages.gridHelp)}</p>
         <PastedRowsInput key={revision} ref={pasteGrid} label={tx(importMessages.pasteList)} describedBy={`${uid}-help ${uid}-limit`}
           disabled={inputLocked || file !== null} maxRows={PASTE_ROW_LIMIT} initialRows={rows} columns={columns}
+          unsupportedHeaders={importGridUnsupportedHeaders(lang)}
           onChange={() => undefined}
           onDraftChange={next => { setRows(next); setEmptyCheck(false); setError(null); }} />
         {file && <div className="flex flex-wrap items-center gap-2">

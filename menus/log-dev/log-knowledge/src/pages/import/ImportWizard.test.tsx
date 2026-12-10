@@ -554,6 +554,42 @@ describe('importPaste input', () => {
     expect(calls).toEqual([]);
   });
 
+  it.each([
+    ['a code-only header', 'vendor_code\tprocess_codes\tmodel_code\nV\tP\tM', 'vendor_code'],
+    ['a name and code header', 'vendor_name\tprocess_codes\tmodel_name\nMaker\tP\tModel', 'process_codes'],
+    ['a single code header', 'model_code', 'model_code'],
+  ])('refuses %s and directs the user to CSV without changing the draft', async (_case, range, column) => {
+    await fillGrid(unchanged.join('\t'));
+    const before = savedDraft();
+    expect(before?.rows).toEqual([unchanged]);
+    await fillGrid(range);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '검사' })); });
+    expect(gridValues()).toEqual(unchanged);
+    expect(savedDraft()).toEqual(before);
+    expect(calls).toEqual([]);
+    expect(screen.getByText(`‘${column}’ 열이 포함된 목록은 CSV 파일로 열어 주세요.`)).toBeTruthy();
+  });
+
+  it.each([
+    ['code aliases', ['vendor_code', 'process_codes', 'model_code']],
+    ['mixed aliases outside their columns', ['model_name', 'process_codes', 'vendor_name']],
+  ])('marks a typed row of %s as a header and blocks checking', async (_case, header) => {
+    const cells = within(screen.getByRole('table', { name: '붙여넣을 목록' })).getAllByRole('textbox');
+    header.forEach((value, index) => fireEvent.change(cells[index]!, { target: { value } }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '검사' })); });
+    expect(calls).toEqual([]);
+    expect(screen.getByText('머리글 행입니다. 이 행을 삭제해 주세요.')).toBeTruthy();
+    expect(document.activeElement).toBe(cells[0]);
+    expect(gridValues()).toEqual(header);
+  });
+
+  it('checks a file with code headers byte for byte', async () => {
+    const text = '\uFEFFvendor_code,process_codes,model_code\r\nV,P,M\r\n';
+    await chooseCsv('codes.csv', text);
+    fireEvent.click(screen.getByRole('button', { name: '검사' }));
+    await waitFor(() => expect(calls[0]?.input).toEqual({ text, sourceName: 'codes.csv' }), slow);
+  });
+
   it('keeps the repeated template line in the draft and blocks checking', async () => {
     await fillGrid(`${canonical}\n${row}\nvendor_name\tprocess_names\tmodel_name\nMaker\tCMP\tOther`);
     const before = gridValues();
