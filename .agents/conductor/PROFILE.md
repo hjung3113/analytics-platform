@@ -6,11 +6,11 @@ Overrides for the global `issue-wave-conductor` skill. Root `AGENTS.md` wins on 
 
 ## Flow
 
-- Base `main`; squash merge; branch `feat/<n>-<slug>`; briefs in `$AP_MAIN/.review/wave/`.
-- Lane sessions run on the Mac and desktop by the engine's `references/lanes-multisession.md`. Each lane starts at most two workers including reviewers and only on `capacity.sh` returning `start=yes`. The same worker fixes its findings. Lanes own PR splits, size, rounds and rewrites. A PR does its assigned task. A reachable defect already on main gets its own issue and, for a redesign, a written plan and plan review.
+- Squash to `main` from `feat/<n>-<slug>`; briefs in `$AP_MAIN/.review/wave/`.
+- Run Mac and desktop lanes by `references/lanes-multisession.md`. Each lane starts at most two workers including reviewers, on `capacity.sh` `start=yes`. The same worker fixes findings. Lanes own PR splits, size, rounds and rewrites within task scope. A reachable defect already on main gets its own issue and, for a redesign, a written plan and plan review.
 - Send the lead actionable messages using `lane-send.sh`. Routine progress stays in `board.py`. Lead reporting and rotation: [lead.md](lead.md) §Lead duties.
 - Lanes merge their own PRs by `references/lane-merge.md` and report `병합`. The lead merges release-docs and [Bot PRs](lead.md#lead-duties) and checks screen captures. Batch ready PRs with a red-main precheck on each. After release-docs merges, wait for its main run to start before the next merge.
-- On red main stop merging, read the batch failure summary and rerun infrastructure failures or known flakes once. Rank suspect PRs by failing spec, dependency or module. Revert the top suspect via `--main-fix`. If green, its lane fixes and reopens it. Otherwise reapply it and revert the next suspect.
+- On red main stop merges and read `Main batch failure summary`. If it lacks tests or the base SHA, read failed job logs and `git log <last green SHA>..<run SHA>`. Retry infrastructure failures or known flakes once. Rank suspect PRs by failing spec, dependency or module. Revert the top suspect via `--main-fix`. If green, its lane fixes and reopens it. Otherwise reapply it and revert the next suspect.
 
 ## Size and path
 
@@ -18,7 +18,7 @@ The engine's `references/lanes.md` defines tiers. `tier.sh` reads `lanes.tier_fu
 
 **Draft PR at the first review.** Use the engine's `references/ship.md` §Draft PR from the first review so the guard counts fix pushes.
 
-**Review rounds.** Limit review to two rounds, with the second on the fix diff. Before round three or retrying a blocked rewrite, get the advisor’s verdict and record the decision and tier in the PR body. For recurring defects, review a rewrite plan, preserve tests, prove new tests by mutation and review the whole module.
+**Review rounds.** Two rounds, the second on the fix diff. Before round three or a blocked rewrite retry, follow the [advisor procedure](addenda/lens-quality.md#advisor).
 
 Escalate after a block (`impl` → `impl-complex` → `impl-complex-sol`); the advisor re-judges at the top.
 
@@ -31,7 +31,7 @@ Escalate after a block (`impl` → `impl-complex` → `impl-complex-sol`); the a
 - Scope, closed issues belong to an open release spec's `## 범위`. The guard names misses and exemptions.
 - Docs and intent follow the [PR template](../../.github/pull_request_template.md). The guard prints missing `고친 문서:` and incomplete headings. After editing the body, rerun the failed guard.
 
-**Owner labels.** The owner applies `owner-ok:*`, or the lead applies it after the owner's yes and quotes it under **Decisions**. Standing delegation (2026-12-10) lets the lead apply `owner-ok:scope` and `owner-ok:size` for fixes, finishing work and prerequisites of capabilities in use, with `lead — 위임: <reason>` in **Decisions**. A new capability needs the owner's yes.
+**Owner labels.** Apply `owner-ok:*` after the owner’s yes to that PR’s `질문 #n`. The owner or lead applies it. The lead quotes the yes in **Decisions**. Under 2026-12-10 delegation, the lead may apply `owner-ok:scope` and `owner-ok:size` to fixes, finishing work or prerequisites of capabilities already in use. Record `lead — 위임: <reason>` in **Decisions**. New capabilities require a PR-specific yes.
 
 **Doc terms.** Review new domain nouns in light PRs with [terms mode](addenda/lens-docs.md). Bundle same-domain design PRs opened that day. Review plans changing 06, package boundaries or SDK public API with `review-quality`.
 
@@ -56,9 +56,9 @@ Owner gates are the menu look gate, root `AGENTS.md` §UI tests A/B, 06 contract
 
 **Menu look gate.** Changing which panels appear, what sits above a chart or where legends, notes and options appear, or changing density, is the owner's decision. Bring 2–3 variants as one Artifact (`?variant=` prototypes, annotated captures or sketches) and implement the owner's pick. SDK pieces follow their own contract and the menu declares the use.
 
-- Send one `질문 #n` with options and a recommendation and track it in `board.py`. While it waits, continue independent work. Only the owner answers or picks a variant.
-- Quote firm owner decisions verbatim in briefs. An extension, compatibility path or other change to the decision needs its own owner question before implementation.
-- Use the [work issue template](../../.github/ISSUE_TEMPLATE/work.md). Quote owner decisions, mark lead proposals «제안:», and check new terms and hierarchy against the glossary. Set `ready-for-human` only on handover without an answer. Record alternative decisions in ADRs.
+- Send one `질문 #n` with options and a recommendation. Track it in `board.py`. Only the owner answers or picks. Continue independent work.
+- Quote firm decisions verbatim. Ask before putting extensions, compatibility paths or other changes in a brief. Visual options and captures follow the [UX lens](addenda/lens-ux.md).
+- Use the [work issue template](../../.github/ISSUE_TEMPLATE/work.md) for decided content. Set `ready-for-human` only on handover without an answer. Record choices among alternatives in ADRs.
 
 ## Heavy steps
 
@@ -76,15 +76,15 @@ Route to `impl-complex` (full tier) for a Kernel contract plus consumers, 3+ pac
 
 ## Verify
 
-1. Run changed-package lint, typecheck and tests. For a public SDK change, run the dependents listed in the SDK guide too.
+1. Run changed-package lint, typecheck and tests. Public SDK changes also check dependents from the SDK guide.
 2. Run `bash $LANES/verify-root.sh --light <log-dir>` (lint and typecheck). Root tests and build stay in CI.
 3. In `apps/platform-e2e`, run changed and brief Impact describes with `pnpm exec playwright test -g "A|B"`.
 4. Menu manifest or `menus.ts` changes: `node tooling/gen-menu/scripts/probe.ts`.
-5. Feature or CI changes: run `bash ops/platform-api/scripts/ci/gate.sh static-extra` and any unit gates root test misses. Use `PLATFORM_API_ENV_FILE=$WAVE_STATE/env.verify.<n> pnpm --filter @ap/platform-api test:integration` for backend PRs, because `gate.sh integration` truncates its source DB. Migration PRs use the full integration gate on the recreated issue DB.
+5. Feature or CI changes: run `bash ops/platform-api/scripts/ci/gate.sh static-extra` and unit gates root test misses. Backend PRs use `PLATFORM_API_ENV_FILE="${ISSUE_DB_ENV:?}" pnpm --filter @ap/platform-api test:integration`, with `ISSUE_DB_ENV` set to the absolute `$WAVE_STATE/env.verify.<n>` path. `gate.sh integration` truncates its source DB. Migration PRs use the full gate on the recreated issue DB.
 6. Run `python3 $ENGINE/worker-hygiene.py <worktree>`.
-7. Public SDK API changes: build, inspect `pnpm sdk:api --report`, run `pnpm sdk:test` and record an SDK fragment. The release folds changelog and API snapshots. CSS removals require `css-removal-ok` and a rerun.
+7. Public SDK API changes: build, inspect `pnpm sdk:api --report`, run `pnpm sdk:test` and validate the fragment with `pnpm sdk:changelog --check`. CSS removals require `css-removal-ok` and a rerun.
 8. Before push run `pnpm pr:check --body-file <path>` with the expected title and labels when different from local defaults. The [pre-push hook](../../.githooks/pre-push) guards committed diffs offline. Set `PR_BODY_FILE` to check the intended body during push. Push ready PRs one at a time, waiting for each PR's CI.
-9. For fix rounds repeat steps 1–3 as relevant, screen gates, hygiene and step 7 if its inputs changed. Push the complete round once without rebase. Rebase only on merge-precheck exit 3 or a conflict and repeat the fix-round checks. Final head needs hygiene.
+9. Fix rounds repeat affected steps 1–3, screen gates, hygiene and step 7 if its inputs changed. Skip builds and probes with unchanged inputs. Push the whole round once without rebasing. Rebase only on merge-precheck exit 3 or conflict, then repeat fix checks. Final head needs hygiene.
 
 ## Browser evidence
 
@@ -97,7 +97,7 @@ Route to `impl-complex` (full tier) for a Kernel contract plus consumers, 3+ pac
 - Full merges run `bash $LANES/ship-check.sh <issue> <worktree>`. Return a missing or malformed `Guides read:` line to the reviewer. Re-run review-final on the head when an older report predates the gate.
 - **Keep-test.** Put a `Rule proposal:` in `## Invariants` only if breaking it leaves the changed package’s tests green (cross-package, cross-repo, main-only, real-server, visual or operation-order checks). Otherwise put the reason in the test title or a short comment. Use the [checker](../../.github/scripts/check-doc-code-paths.mjs)'s rule format and byte caps.
 - [Review rules](addenda/review-rules.md) govern guide citations, permission, data leaks and real-server evidence.
-- Screen PRs use review-final and the lead's pre-merge screen check. Check [prototype consistency](addenda/prototype-consistency.md) before sending an Artifact. Implementers capture their own evidence. A `conflict` term from review-doc blocks dependent implementation until the owner answers.
+- Screen PRs use review-final and [lead screen check](lead.md#screen-check). Apply [consistency rules](addenda/prototype-consistency.md) to every screen. A review-doc `conflict` blocks dependent implementation until the owner answers.
 - **Impact** in every brief names consumers, docs and regression tests or E2E describes.
 
 ## Review lens: UX

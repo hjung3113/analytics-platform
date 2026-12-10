@@ -129,14 +129,14 @@ case "$command" in
       report_args+=(--reports "$directory")
     done
     preflight_output file .agents/conductor/hotspots.json >/dev/null
-    node --input-type=module - "$@" <<'JS'
-import { accessSync, constants } from 'node:fs';
-import { reportFiles } from './tooling/scripts/hotspots.mjs';
+    node --input-type=module -e '
+import { accessSync, constants } from "node:fs";
+import { reportFiles } from "./tooling/scripts/hotspots.mjs";
 
-for (const directory of process.argv.slice(2)) {
+for (const directory of process.argv.slice(1)) {
   for (const file of reportFiles(directory)) accessSync(file, constants.R_OK);
 }
-JS
+' -- "$@"
     node tooling/scripts/hotspots.mjs
     node tooling/scripts/hotspots.mjs --report "${report_args[@]}"
     ;;

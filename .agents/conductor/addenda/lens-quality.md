@@ -8,12 +8,16 @@
 - **Rounds:** the run ends at the first round with zero blocker and zero major findings. A further round only traces the finding types already found, by `rg` over the whole tree, and never re-reviews the diff from scratch.
 - **Input:** `pnpm dlx fallow@3.48.0 architecture` (import cycles) and `pnpm dlx fallow@3.48.0 dupes` (copy-paste), config `.fallowrc.json`. Report only cycles and clones the slice added or touched; the main baseline on 2026-11-26 was 48 cycles, 21 of them one permissions ↔ voc/tasks barrel knot (#3033). Not a CI gate; no fallow skill, MCP or hook (#3032).
 
+## Advisor
+
+Before review round three or a blocked rewrite retry, get an advisor report with the verdict and root cause. For a redesign include the design, invariants and test criteria. The advisor judges and the implementation worker fixes. Record the lane’s choice, tier and report in the PR body before editing. For recurring defects, review a rewrite plan, preserve existing tests, prove new tests by mutation and review the whole module.
+
 ## Pre-go-live
 
-The owner names the go-live date (#1931). The timing below keeps the per-PR checks focused on the diff.
+The owner names the go-live date (#1931). Put each new CI check on main push or release first. Use this schedule when changing CI.
 
-- **Per PR:** PROFILE §Verify, PR CI (typecheck, lint, changed packages' tests, server unit tests without a DB, changed E2E specs with up to three simultaneous shards). If E2E selection or estimation fails, CI runs the full mock suite. SDK changes also run the tarball and kit check. Keep review-final with the permission and data-leak checks, red-main precheck and the lead's screen check.
+- **Per PR:** PROFILE §Verify, PR CI (typecheck, lint, changed packages' tests, server unit tests without a DB, changed E2E specs with up to three simultaneous shards). If E2E selection or estimation fails, CI runs the full mock suite. SDK changes also run the tarball and kit check. Follow PROFILE [Review](../PROFILE.md#review) and [Flow](../PROFILE.md#flow) for review and merge gates.
 - **Per main push:** full E2E, backend integration, SDK upgrade gate, backend images and production assembly checks. Tag only after the tag SHA's own green run ([lead.md](../lead.md) §Slice close).
-- **Per slice:** on `ux=required` screens, run review-ux, Impeccable critique and audit (`impl-complex-sol` at high effort, independent reviewer), and [prototype consistency](prototype-consistency.md). Give feature reviewers a real-server preview (`ops/platform-api/conductor/scripts/app-preview.py start <checkout> --backend --seed`), because mock feature screens require the server. Apply [Deferrals](../PROFILE.md#deferrals) to findings.
+- **Per slice:** on `ux=required` screens, run review-ux, Impeccable critique and audit (`impl-complex-sol` at high effort, independent reviewer), and [prototype consistency](prototype-consistency.md). Give feature reviewers an [isolated real-server preview](lens-ux.md#browser-evidence). Apply [Deferrals](../PROFILE.md#deferrals) to findings.
 - **Per slice, web-platform scan:** `env DISABLE_TELEMETRY=1 npx -y modern-web-guidance@1.0.0 legacy-scan .`. Resolve reachable findings with the release work. Identify false positives.
-- **Before the go-live tag:** full cold CI (`full=true`), seeded `e2e:real`, real-server verification of changed state/requests/responses, quality review with permission and data-leak lens, and a walk-through of all screens changed since the prior pass.
+- **Before the go-live tag:** full cold CI (`full=true`), seeded `e2e:real`, [isolated real-server verification](lens-ux.md#browser-evidence) of changed state, requests and responses, quality review with the permission and data-leak lens, a walk-through of all screens changed since the prior pass, and a check of [backlog](../../../.planning/backlog.md) reopen conditions.

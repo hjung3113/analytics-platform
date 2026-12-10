@@ -12,7 +12,7 @@ Run every feature command from the repository root (`pnpm --filter @ap/platform-
    A migration may run against your own `platform_<n>` issue DB after checking that the provided file's
    `DATABASE_URL_MIGRATE` names that database on 5439. Load that file's exported values for
    `pnpm --filter @ap/platform-api db:migrate`. Use only the worktree's `.review/env.verify`.
-   Leave other env files and the shared container alone. The conductor runs the full integration suite.
+   Leave other env files and the shared container alone. The [conductor gate](../PROFILE.md#verify) covers the full suite and grants checks on unchanged tests.
 3. Behaviour-preserving refactor: the error code, HTTP status and `fields[].path`/`code` of every existing failure
    path stay byte-identical.
 4. Shared seed helpers live in `apps/platform-api/src/test-support/`; reuse them instead of new ad-hoc seeds.

@@ -1,17 +1,18 @@
 # Platform-consistency check for prototypes and screen PRs
 
-Rule 1 applies to all screen work. Rules 2–3 and the checklist apply to every `?variant=` prototype before its confirmation Artifact and to slice reviews (PROFILE §Review).
+Rules 1–2 apply to all screen work. Rules 3–4 and the checklist apply to every `?variant=` prototype before its confirmation Artifact and to slice reviews ([PROFILE §Review](../PROFILE.md#review)).
 
 ## Rules
 
 1. The brief names the existing components and classes the new UI must reuse (for example the sidebar `NavItem` row, the shell section title, `@ap/ui` `SearchInput`, `DrillPath`), found with `rg` in the area being changed.
-2. A reviewer who did not build it compares every capture with the `*-current` capture of the same screen at the same size and fills the checklist below. Findings join the one fix round.
-3. The Artifact puts each variant next to `*-current` and carries the filled checklist table. An unchecked line is a blocker for sending.
+2. Use token font-size classes (`text-sm`, `text-xs`, `text-caption`, `t-*`) for every screen change.
+3. A reviewer who did not build it compares every capture with the `*-current` capture of the same screen at the same size and fills the checklist below. Findings join the one fix round.
+4. The Artifact puts each variant next to `*-current` and carries the filled checklist table. An unchecked line is a blocker for sending.
 
 ## Checklist (9 lines)
 
 1. Sidebar changes only: the current item is the selected surface + `font-semibold` + one rounded 2px bar (inset-y-2); no extra outline or shadow.
-2. Font sizes are token classes only (`text-sm`, `text-xs`, `text-caption`, `t-*`); zero raw px.
+2. Font sizes follow rule 2.
 3. Sidebar changes only: section titles use the existing group-title class and are not larger or heavier than sibling groups.
 4. Sidebar changes only: no white surfaces (`surface-card`, white ghost hover) or row dividers inside the sidebar.
 5. Controls are shared `@ap/ui` variants (inputs `toolbar`; buttons `icon-xs`, `icon-sm`, `toolbar`), and one control per job on a screen.

@@ -1,7 +1,7 @@
 ## analytics-platform addendum (AP addendum)
 
 - Base ref: `origin/main` (`git diff origin/main...HEAD`).
-- **Inputs:** a permission or feature PR's task names a real-server capture path. If it is missing, the verdict is `CHANGES`.
+- **Inputs:** a permission or feature task names a capture from the [isolated real server](lens-ux.md#browser-evidence). A missing capture gets `CHANGES`. Follow [PROFILE §Review](../PROFILE.md#review) for merge review gates and [§Owner gates](../PROFILE.md#owner-gates-and-questions) for decisions.
 - **Intent (#3745):** before the diff, read the PR body's `## 왜`, `## 먼저 볼 곳 · 위험한 곳` and `## 일부러 안 한 것` (`gh pr view <n> --json body`, or the PR body file your task names when the PR does not exist yet). Name at least one risk the author did not name. Add two report lines: `Intent: <matches | differs> — <one-line reason>` (the diff does what `왜` says and nothing `일부러 안 한 것` excludes) and `Tests: <adequate | missing> — <one-line reason>` (each changed behaviour has a test that fails without it). Reason: a reviewer who reads only the diff cannot tell an intended gap from a forgotten one.
 - **Siblings (required report section):** for each blocker or major finding, the `rg` pattern you ran and every sibling site it found, each marked fixed in this diff or not. Apply PROFILE §Deferrals to remaining sites.
 - **Guides:** read every folder `AGENTS.md` the task lists under `Read first` (the plan's `guides`). For each `## Invariants` rule (a bullet starting `- **<ID>**`) whose path the diff touches, check its `check:` target still guards it; cite the rule ID on a finding and fill the report's `Guides read:` / `Rules applied:` / `Rules checked, no finding:` / `Rule proposal:` lines.
