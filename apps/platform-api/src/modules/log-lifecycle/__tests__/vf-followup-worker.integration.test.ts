@@ -14,6 +14,8 @@ import { defined } from '../../../test-support/defined.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { vfDecisionSetDigest } from '../domain/vf-followup.js';
 import type { VfDecisionReceipt } from '../domain/vf-item-decision.js';
+import { insertVfFollowup } from '../repositories/vf-followups.js';
+import { insertVfDecision } from '../repositories/vf-item-decisions.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
 
 import { expectVfResponseBeforeLock, whileVfLockHeld } from './vf-test-locks.js';
@@ -161,6 +163,40 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json()).toMatchObject({ request: { id }, attemptNo });
     return response.json<{ request: Record<string, unknown>; attemptNo: number; leaseExpiresAt: string }>();
+  }
+
+  const legacyReason = ' Leading space';
+  async function legacyApply() {
+    const target = await fixture();
+    const { requestId } = target;
+    const decision = { itemId: item.itemId, decisionId: randomUUID(), decisionVersion: 1, decisionDigest: digest };
+    const recordedAt = new Date();
+    const decisionSetDigest = vfDecisionSetDigest([decision]);
+    const creationInput = { requestId, kind: 'apply', verdictRevision: baseRevision, decisionSetDigest } as const;
+    const row = await migrate.db.transaction(async tx => {
+      await insertVfDecision(tx, {
+        ...binding, ...decision, workspaceId, requestId, choice: 'confirm', reason: legacyReason, actorId: adminId,
+        previousDecisionId: null, recordedAt, receipt: { ...decision, requestId, verdictRevision: baseRevision, recordedAt: recordedAt.toISOString() },
+      });
+      return insertVfFollowup(tx, {
+        ...creationInput, workspaceId, creationCommandId: randomUUID(), creationInput,
+        requestedByActorId: adminId, frozenDecisions: [decision],
+      });
+    });
+    const followupId = defined(row).id;
+    followups.push(followupId);
+    return { ...target, followupId };
+  }
+
+  async function review({ requestId, roundId, attemptId }: Awaited<ReturnType<typeof fixture>>) {
+    const response = await app.inject({
+      method: 'POST', url: '/api/v1/menu-query', headers: adminHeaders,
+      payload: {
+        endpoint: 'logLifecycle.vfReviewItems', context: {}, params: { roundId, requestId, attemptId, itemId: item.itemId },
+      },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json<{ outcome: string; data: { decisionSetDigest: string } }>().data;
   }
 
   async function testActor(suffix: string, actorType: 'internal_member' | 'system') {
@@ -382,6 +418,66 @@ describe.skipIf(!(workspaceId && appUrl && migrateUrl))('VF follow-up worker RES
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json()).toMatchObject({ request: { id: next } });
     expect(await state(locked)).toMatchObject({ state: 'queued', attempt_no: 0 });
+  });
+
+  it('retires the legacy apply at the head and hands out the next apply', async () => {
+    const legacy = await legacyApply();
+    const normal = await prepareApply((await fixture()).requestId);
+    const { followupId } = await human('vfFollowupCreate', normal.input);
+    followups.push(followupId);
+
+    await claim(followupId);
+    expect(await state(legacy.followupId)).toMatchObject({
+      state: 'cancelled', attempt_no: 0, lease_expires_at: null, result_response: null,
+    });
+    expect(await review(legacy)).toMatchObject({
+      selected: { reason: legacyReason, reasonReentryRequired: true, decisionVersion: 1 },
+      apply: { included: [], excluded: [{ itemId: item.itemId, reason: 'reason_reentry_required' }] },
+      followups: { open: null, history: [{ followupId: legacy.followupId, state: 'reason_reentry_required' }] },
+    });
+  });
+
+  it('records the legacy transition only once across repeated empty polls', async () => {
+    const { followupId } = await legacyApply();
+    for (const credential of [worker, other, worker]) {
+      const response = await post('/vf-followups/claim', {}, credential);
+      expect(response.statusCode, response.body).toBe(204);
+    }
+    expect(await audit(followupId)).toMatchObject([{
+      actor_id: worker.actorId, event_type: 'lifecycle.vf_followup.reason_reentry_required',
+      detail: { attemptNo: 0 },
+    }]);
+  });
+
+  it('delivers a newly requested apply after re-deciding with a valid reason', async () => {
+    const legacy = await legacyApply();
+    expect((await post('/vf-followups/claim', {})).statusCode).toBe(204);
+    const blocked = await app.inject({
+      method: 'POST', url: '/api/v1/menu-action', headers: adminHeaders,
+      payload: humanBody('vfFollowupCreate', {
+        requestId: legacy.requestId, kind: 'apply', verdictRevision: baseRevision, decisionSetDigest: vfDecisionSetDigest([]),
+      }),
+    });
+    expect(blocked.statusCode, blocked.body).toBe(200);
+    expect(blocked.json()).toMatchObject({
+      outcome: 'invalid', fieldErrors: [{ path: ['decisionSetDigest'], code: 'no_applicable_decisions' }],
+    });
+    const reason = 'Corrected reason';
+    const decision = await human('itemDecide', {
+      ...binding, requestId: legacy.requestId, itemId: item.itemId, expectedVersion: 1, choice: 'confirm', reason,
+    });
+    expect(decision.decisionVersion).toBe(2);
+    const current = await review(legacy);
+    expect(current).toMatchObject({
+      selected: { reasonReentryRequired: false, decisions: [{ reason }, { reason: legacyReason }] },
+      apply: { included: [{ itemId: item.itemId, decision: { version: 2 } }], excluded: [] },
+    });
+    const { followupId } = await human('vfFollowupCreate', {
+      requestId: legacy.requestId, kind: 'apply', verdictRevision: baseRevision, decisionSetDigest: current.decisionSetDigest,
+    });
+    followups.push(followupId);
+    const delivery = await claim(followupId);
+    expect(delivery.request).toMatchObject({ decisions: [{ reason, decisionVersion: 2 }] });
   });
 
   it('skips a closed Round and returns 204 when there are no open deliveries', async () => {

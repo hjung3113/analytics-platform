@@ -3,7 +3,7 @@ import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { vfFollowupOpenPredicate, vfFollowupRequests as followups } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
-import type { VfFrozenDecision } from '../domain/vf-followup.js';
+import { VF_REASON_REENTRY_CANCEL_REASON, type VfFrozenDecision } from '../domain/vf-followup.js';
 import { requestVisibleSql } from './access-visibility.js';
 
 export type VfFollowupRow = typeof followups.$inferSelect;
@@ -56,11 +56,14 @@ type Section = 'open' | 'last_apply' | 'history';
 /** One statement gives the three bounded reads the same ACL and database snapshot. */
 export async function readVfFollowups(tx: Tx, viewer: Viewer, requestId: string) {
   const newest = [desc(followups.createdAt), desc(followups.id)];
+  const historyState = sql<VfFollowupRow['state'] | 'reason_reentry_required'>`
+    case when ${followups.state} = 'cancelled' and ${followups.cancelReason} = ${VF_REASON_REENTRY_CANCEL_REASON}
+      then 'reason_reentry_required' else ${followups.state} end`;
   const read = (section: Section, limit: number, filter?: SQL) => tx.select({
     section: sql<Section>`${section}::text`,
     followupId: followups.id,
     kind: followups.kind,
-    state: followups.state,
+    state: (section === 'history' ? historyState : sql<VfFollowupRow['state']>`${followups.state}`).as('state'),
     verdictRevision: followups.verdictRevision,
     decisionSetDigest: followups.decisionSetDigest,
     createdAt: followups.createdAt,

@@ -13,6 +13,9 @@ export const VF_FOLLOWUP_TRANSITIONS = [
 ] as const;
 export type VfFollowupState = (typeof VF_FOLLOWUP_TRANSITIONS)[number][number];
 
+// Human cancellation reasons reject line breaks, so an internal disposition cannot collide with a human reason.
+export const VF_REASON_REENTRY_CANCEL_REASON = '\nreason_reentry_required';
+
 export function canTransitionVfFollowup(from: VfFollowupState, to: VfFollowupState): boolean {
   return VF_FOLLOWUP_TRANSITIONS.some(([source, destination]) => source === from && destination === to);
 }

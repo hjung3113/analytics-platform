@@ -1,6 +1,6 @@
 import { StrictMode, Suspense } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { KernelFormSurfaceHost } from '@ap/components';
 import { featureQueryClient, setFeatureApi } from '@ap/feature-bridge';
 import { settleFetch } from '@ap/feature-bridge/testing';
@@ -87,6 +87,23 @@ describe('Permission request exit and draft lifecycle', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   });
+  // The menu page is a `lazy` import of the whole feature-screens graph. Left to the first test it is paid inside that test's
+  // 1 s `findByRole` window, which a loaded CI shard overruns (main run 48443415870: 1112 ms, role=checkbox not found). Pay it
+  // here, outside any assertion wait, so each test measures the form and not the module load.
+  beforeAll(async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('localStorage', memoryStorage());
+    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+    const fixed = testSession(['platform:view'], { user: { id: 'developer' } });
+    stubFetch(async () => json({}));
+    window.history.replaceState(null, '', '/permission-requests');
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => fixed })} registry={registry} equipmentAxes={EQUIPMENT_AXES}><TestRoutes /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('heading', { name: '새 권한 요청' }, { timeout: 60_000 });
+    cleanup();
+    setFeatureApi(null);
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, '', '/');
+  }, 90_000);
   const group = {
     id: ID_A, name: 'Workspace readers', description: null, kind: 'personal',
     owner: { actor_id: ID_B, display_name: 'Owner' }, capabilities: ['workspace.read'],

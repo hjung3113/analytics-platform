@@ -5,10 +5,31 @@ import { deriveVfReview, deriveVfReviewItem, matchesVfReviewFilter } from '../do
 const binding = { snapshotDigest: 's', claimDigest: 'c', membershipDigest: 'm', evidenceDigest: 'e', ruleDigest: 'r' };
 const snapshot = { ...binding, verdictRevision: 'rev-2' };
 const item = { ...binding, itemId: 'a', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable' } as const;
-const confirm = { ...snapshot, itemId: item.itemId, decisionId: 'd1', decisionVersion: 1, decisionDigest: 'digest', choice: 'confirm' } as const;
+const confirm = { ...snapshot, itemId: item.itemId, decisionId: 'd1', decisionVersion: 1, decisionDigest: 'digest', choice: 'confirm', reason: 'Confirmed' } as const;
 const frozen = [confirm];
 
 describe('VF review derivations', () => {
+  it('keeps a legacy decision visible and editable while excluding it from apply', () => {
+    const legacy = { ...confirm, reason: ' Leading space' };
+    const review = deriveVfReview(snapshot, [item], [], [legacy], 'open', null);
+    expect(review.rows[0]).toMatchObject({
+      currentDecision: legacy, decisionVersion: 1, canDecide: true, reasonReentryRequired: true,
+    });
+    expect(review.apply).toMatchObject({ included: [], excluded: [{ itemId: item.itemId, reason: 'reason_reentry_required' }] });
+  });
+
+  it('reads a refused stored reason as changed, not applied, when its decision was already applied', () => {
+    // Every consumer of one item derivation (review read, workspace queues) sees the flag, with the same exclusions as `stale`.
+    const legacy = { ...confirm, reason: ' Leading space' };
+    expect(deriveVfReviewItem(item, snapshot, legacy, 'open', confirm)).toMatchObject({
+      reasonReentryRequired: true, applyDecision: null, applyExclusionReason: 'reason_reentry_required', applyState: 'changed',
+      currentDecision: legacy, canDecide: true,
+    });
+    expect(deriveVfReviewItem(item, snapshot, confirm, 'open', confirm)).toMatchObject({
+      reasonReentryRequired: false, applyExclusionReason: null, applyState: 'applied',
+    });
+  });
+
   it.each([
     { name: 'no pointer', reviewState: 'decidable', decision: null, pending: 'undecided', exclusion: 'pending', confirmed: false, reconfirm: false, current: false },
     { name: 'a valid confirm', reviewState: 'decidable', decision: confirm, pending: null, exclusion: null, confirmed: true, reconfirm: false, current: true },

@@ -28,6 +28,7 @@ const FOLLOWUP_STATE_META: Record<VfFollowup['state'], { tone: Tone; Icon: typeo
   failed: { tone: 'danger', Icon: X },
   expired: { tone: 'warning', Icon: AlertTriangle },
   cancelled: { tone: 'neutral', Icon: Minus },
+  reason_reentry_required: { tone: 'warning', Icon: AlertTriangle },
 };
 
 /** Computes creation block reasons for «검토 묶음 적용» and «재병합 요청» from one shared rule. */
@@ -486,7 +487,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
             <p className="font-semibold">{tx(vfText.excluded(totalExcluded))}</p>
             {totalExcluded > 0 ? <ul className="mt-1 grid gap-1 text-xs">
               {confirm.apply.excluded.map(item => <li key={item.itemId}>
-                <span className="font-mono" title={item.itemId}>{shortUuidsIn(item.itemId)}</span> · {tx(vfText.kindLabel[item.reviewKind])} · {tx(vfText.filters[item.reason])}
+                <span className="font-mono" title={item.itemId}>{shortUuidsIn(item.itemId)}</span> · {tx(vfText.kindLabel[item.reviewKind])} · {tx(item.reason === 'reason_reentry_required' ? vfText.reasonReentryRequired : vfText.filters[item.reason])}
               </li>)}
               {confirm.apply.missingCount > 0 ? <VfMissingExcludedItems api={api} target={target} missingCount={confirm.apply.missingCount}
                 verdictRevision={confirm.verdictRevision} decisionSetDigest={confirm.decisionSetDigest}

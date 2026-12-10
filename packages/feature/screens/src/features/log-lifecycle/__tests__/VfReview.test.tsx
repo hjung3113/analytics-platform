@@ -57,6 +57,18 @@ it.each([0, 4])('displays a badge only with a nonzero count (%i)', pending => {
   expect(tab()).toHaveTextContent(pending ? '로그 검증 항목4' : /^로그 검증 항목$/);
 });
 
+it('marks only an item whose stored reason must be re-entered', () => {
+  const row = (itemId: string, reasonReentryRequired: boolean) => ({
+    itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: false, waitingReason: null,
+    currentDecision: { decisionId: `d-${itemId}`, choice: 'confirm', actor: { id: 'a', displayName: '검토자' }, recordedAt: '2026-12-01T00:20:00Z', version: 1 },
+    previousDecision: null, decisionVersion: 1, reasonReentryRequired,
+  });
+  setup({ view: 'vf-review' }, () => done({ ...base, rows: [row('VF-LEGACY', true), row('VF-VALID', false)] }));
+  const [, legacy, valid] = panel().getAllByRole('row').map(element => within(element));
+  expect(legacy?.getByText('사유 다시 입력 필요')).toBeVisible();
+  expect(valid?.queryByText('사유 다시 입력 필요')).toBeNull();
+});
+
 it('has a distinct no-snapshot state', () => {
   setup({ view: 'vf-review' }, () => done({ ...base, verdictRevision: null }));
   expect(panel().getByText('이 시도의 로그 검증 항목이 없습니다.')).toBeVisible();

@@ -179,6 +179,7 @@ export const AUDIT_ACTION_BY_EVENT_TYPE: Record<AuditEventType, PlatformAuditAct
   'lifecycle.vf_followup.cancelled': 'retire',
   'lifecycle.vf_followup.claimed': 'update',
   'lifecycle.vf_followup.lease_expired': 'update',
+  'lifecycle.vf_followup.reason_reentry_required': 'retire',
   'lifecycle.vf_followup.completed': 'update',
   'lifecycle.diagnostic.read': 'update',
   'lifecycle.excerpt.read': 'update',

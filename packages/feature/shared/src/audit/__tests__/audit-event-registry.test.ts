@@ -179,6 +179,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'lifecycle.vf_followup.cancelled',
   'lifecycle.vf_followup.claimed',
   'lifecycle.vf_followup.lease_expired',
+  'lifecycle.vf_followup.reason_reentry_required',
   'lifecycle.vf_followup.completed',
   'lifecycle.diagnostic.read',
   'lifecycle.excerpt.read',

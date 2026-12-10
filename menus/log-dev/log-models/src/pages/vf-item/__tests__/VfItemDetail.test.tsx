@@ -20,7 +20,7 @@ function detail(overrides: Partial<VfDetail> = {}): VfDetail {
     roundId: ID, requestId: ID, attemptId: ID, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, roundSeq: 3,
     itemId: 'VF-002', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: true,
     waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null, issueLink: 'none',
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     binding, reason: null, candidateReasonCode: 'end_event_missing', evidenceRefs: [], ruleResultIds: ['rule-1'], checkIds: ['VF-002'],
     memberCount: 1, decisions: [], hasMoreDecisions: false, ...overrides,
   };
