@@ -4,6 +4,13 @@ import { vi } from 'vitest';
 import { DatePicker } from '../DatePicker.js';
 
 describe('DatePicker', () => {
+  it('allows the filled control to shrink inside an auto-sized form grid track', () => {
+    render(<DatePicker aria-label="날짜" value="2026-06-12" onChange={vi.fn()} />);
+
+    const input = screen.getByRole('textbox', { name: '날짜' });
+    expect(input.parentElement?.parentElement).toHaveClass('min-w-0');
+  });
+
   it('emits a typed YYYY-MM-DD value unchanged', () => {
     const onChange = vi.fn();
     render(<DatePicker aria-label="만료일" value="" onChange={onChange} />);
