@@ -1,3 +1,4 @@
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionConflictCode } from '@ap/feature-shared';
 
 import { createAuditService } from '../core/audit/audit-service.js';
@@ -24,11 +25,15 @@ const invalid = (field: string, code: string) => new MenuActionInvalidError([{ p
 export function vfItemDecisionAction({ checkService }: { checkService: CheckService }): MenuActionDeclaration {
   const audit = createAuditService();
 
-  const { authorize, canAct, canReplay, requireAccess } = vfHumanAccess(checkService, VF_ITEM_DECIDE_PERMISSION.capability, {
+  const { authorize, canAct, requireAccess } = vfHumanAccess(checkService, VF_ITEM_DECIDE_PERMISSION.capability, {
     idKey: 'requestId', visible: vfRequestVisible,
   });
 
   return {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['lifecycle.request', input.requestId],
+      ['lifecycle.request', replayField(receipt, 'requestId')],
+    ),
     spec: {
       id: 'logLifecycle.itemDecide',
       menuId: 'log-model-round',
@@ -41,7 +46,6 @@ export function vfItemDecisionAction({ checkService }: { checkService: CheckServ
     },
     authorize,
     authorizeAtCommit: (actor, tx) => canAct(tx, actor),
-    canReplay,
     validate(input) {
       const result = parseVfDecisionInput(input);
       return result.success ? [] : result.fields;

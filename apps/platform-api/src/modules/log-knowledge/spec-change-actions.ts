@@ -5,6 +5,7 @@
 // type `knowledge_model_spec`, subject id = the change id). Concurrency: add takes the model advisory lock before it
 // reads the latest published revision; retire/confirm read the row's model unlocked, take the lock, then lock the row.
 
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { MenuActionInvalidError, type ActionHandlerResult, type FieldError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
@@ -169,6 +170,12 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
     });
 
   const specChangeAdd: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.model', input.modelId],
+      ['knowledge.software', input.softwareId],
+      ['knowledge.software', input.endsBeforeSoftwareId],
+      ['knowledge.specChange', replayField(receipt, 'changeId')],
+    ),
     spec: base('specChangeAdd', 'none'),
     authorize,
     validate: (input) => validateSpecChange('specChangeAdd', input),
@@ -198,6 +205,13 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
   };
 
   const specChangeRetire: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.specChange', input.changeId],
+      ['knowledge.software', replayField(input.replacement, 'softwareId')],
+      ['knowledge.software', replayField(input.replacement, 'endsBeforeSoftwareId')],
+      ['knowledge.specChange', replayField(receipt, 'changeId')],
+      ['knowledge.specChange', replayField(receipt, 'replacementChangeId')],
+    ),
     spec: base('specChangeRetire', 'version'),
     authorize,
     validate: (input) => validateSpecChange('specChangeRetire', input),
@@ -231,6 +245,10 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
   };
 
   const specChangeConfirm: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.specChange', input.changeId],
+      ['knowledge.specChange', replayField(receipt, 'changeId')],
+    ),
     spec: base('specChangeConfirm', 'version'),
     authorize,
     validate: (input) => validateSpecChange('specChangeConfirm', input),

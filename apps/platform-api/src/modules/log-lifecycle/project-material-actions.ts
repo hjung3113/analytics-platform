@@ -1,3 +1,4 @@
+import { replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { PROJECT_MATERIALS_PER_ATTACH, projectMaterialDeleteReason } from '@ap/feature-shared';
 import { z } from 'zod';
 
@@ -30,6 +31,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
     write: (tx: Tx, actor: PlatformActor, input: T) => Promise<Record<string, unknown>>,
   ): MenuActionDeclaration {
     return {
+      replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.projectId]),
       spec: {
         id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: Object.keys(schema.shape),
         permission, requiresScope: false, concurrency: 'none', invalidates: ['logLifecycle.projectMaterials'],
@@ -39,9 +41,6 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
       validate(input) {
         const result = schema.safeParse(input);
         return result.success ? [] : result.error.issues.map(issue => ({ path: issue.path.map(String), code: issue.message }));
-      },
-      async canReplay(tx, actor, input) {
-        return !!await lockProject(tx, actor.workspace_id, schema.parse(input).projectId, viewerOf(actor));
       },
       async handle(tx, actor, input) {
         const parsed = schema.parse(input);

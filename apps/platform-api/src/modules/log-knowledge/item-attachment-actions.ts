@@ -13,6 +13,7 @@ import { attachmentIdList } from '../../lib/input/attachment-ids.js';
 import { REQUIRED, uuid } from '../../lib/input/fields.js';
 import { fileDeleteReason } from '../../lib/input/file-delete-reason.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
@@ -38,6 +39,7 @@ function parse(input: Record<string, unknown>): { ok: true; value: z.infer<typeo
 
 export function itemAttachFilesAction(deps: ItemActionDeps): MenuActionDeclaration {
   return {
+    replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
     spec: {
       id: 'logKnowledge.itemAttachFiles',
       menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
@@ -83,6 +85,7 @@ export function itemDeleteFileAction(deps: ItemActionDeps): MenuActionDeclaratio
     currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx });
 
   return {
+    replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'itemId')]),
     spec: {
       id: 'logKnowledge.itemDeleteFile',
       menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
@@ -97,10 +100,6 @@ export function itemDeleteFileAction(deps: ItemActionDeps): MenuActionDeclaratio
     validate(input) {
       const parsed = deleteFields.safeParse(input);
       return parsed.success ? [] : parsed.error.issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
-    },
-    async canReplay(tx, actor, input) {
-      const { id } = deleteFields.parse(input);
-      return (await lockVisibleItem(tx, viewerOf(actor), id, 'update')) !== null;
     },
     async handle(tx, actor, input) {
       const { id: itemId, attachmentId, reason } = deleteFields.parse(input);

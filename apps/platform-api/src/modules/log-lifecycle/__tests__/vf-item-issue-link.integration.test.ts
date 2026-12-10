@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
 import { developmentProjects, executionAttempts, executionRequests, validationRounds } from '../../../db/schema/log-lifecycle.js';
+import { sql as statement } from 'drizzle-orm';
+
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -16,6 +18,26 @@ import { toCodeKey } from '../../log-knowledge/index.js';
 import type { ActionAnswer } from '../../menu-dispatch/types.js';
 import { insertVfDecision } from '../repositories/vf-item-decisions.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
+
+// Keep the actual lookup and HTTP registration. Change fixture visibility at the boundary after authorization.
+const afterMatchedLookup = vi.hoisted(() => new Map<string, () => Promise<void>>());
+vi.mock('../../core/idempotency/idempotency-service.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../core/idempotency/idempotency-service.js')>();
+  return {
+    ...actual,
+    createIdempotencyService() {
+      const service = actual.createIdempotencyService();
+      return {
+        ...service,
+        async lookup(...args: Parameters<typeof service.lookup>) {
+          const result = await service.lookup(...args);
+          if (result.kind === 'match') await afterMatchedLookup.get(args[2])?.();
+          return result;
+        },
+      };
+    },
+  };
+});
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -122,7 +144,7 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
       await sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'software',$2,'actor',$3,'deny',$3)", [f.workspaceId, softwareId, who.id]);
       denied.push(who.id);
     }
-    return { issueId, softwareId };
+    return { issueId, softwareId, roundId };
   }
 
   const linkRow = (f: Fixture, itemId: string, issueId: string, actorId = admin.id) =>
@@ -130,8 +152,8 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
   const links = async (f: Fixture) => (await sql('select item_id, issue_id, linker_actor_id from log_lifecycle.vf_item_issue_link where request_id = $1 order by item_id', [f.requestId])).rows;
   const issuesOf = async (f: Fixture) => (await sql('select id, first_round_id, title, body, reporter_actor_id from log_lifecycle.validation_issue where project_id = $1 order by created_at', [f.projectId])).rows;
 
-  const post = (name: string, input: Record<string, unknown>, headers: Headers = writer.headers, expectedVersion = UNLINKED) =>
-    app.inject({ method: 'POST', url: '/api/v1/menu-action', headers, payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey: randomUUID(), expectedVersion } });
+  const post = (name: string, input: Record<string, unknown>, headers: Headers = writer.headers, expectedVersion = UNLINKED, idempotencyKey = randomUUID()) =>
+    app.inject({ method: 'POST', url: '/api/v1/menu-action', headers, payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey, expectedVersion } });
   async function act(name: string, input: Record<string, unknown>, headers?: Headers, expectedVersion?: string) {
     const res = await post(name, input, headers, expectedVersion);
     expect(res.statusCode, res.body).toBe(200);
@@ -394,6 +416,81 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     expect(await links(f)).toEqual([]);
     // Positive pair: an actor who may see the project creates on the other item of the same request.
     expect((await act('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-2', title: 'Seen' })).outcome).toBe('ok');
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s refuses a replay when the project becomes hidden after authorization', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const { softwareId } = await hiddenIssue(f, [who]);
+    const input = { requestId: f.requestId, itemId: 'item-1', ...(name === 'vfItemCreateIssue'
+      ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) }) };
+    const key = randomUUID();
+    const replay = () => post(name, input, who.headers, UNLINKED, key);
+    expect((await replay()).json()).toMatchObject({ outcome: 'ok' });
+
+    afterMatchedLookup.set(key, async () => {
+      await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [f.projectId, softwareId]);
+    });
+    try {
+      const answer = await replay();
+      expect(answer.json()).toMatchObject({ outcome: 'forbidden', data: null, replayed: false });
+      expect(answer.body).not.toContain('"issueId"');
+    } finally {
+      afterMatchedLookup.delete(key);
+    }
+  });
+
+  it('refuses a replay when the linked issue becomes hidden after authorization', async () => {
+    const f = await fixture();
+    const { issueId, softwareId } = await hiddenIssue(f, []);
+    const key = randomUUID();
+    const replay = () => post('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId }, linker.headers, UNLINKED, key);
+    expect((await replay()).json()).toMatchObject({ outcome: 'ok' });
+    denied.push(linker.id);
+    afterMatchedLookup.set(key, async () => {
+      await sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'software',$2,'actor',$3,'deny',$3)", [workspaceId, softwareId, linker.id]);
+    });
+    try {
+      expect((await replay()).json()).toMatchObject({ outcome: 'not_found', data: null, replayed: false });
+    } finally {
+      afterMatchedLookup.delete(key);
+    }
+  });
+
+  it('refuses a create replay when the saved issue becomes hidden after authorization', async () => {
+    const f = await fixture();
+    const { roundId } = await hiddenIssue(f, [writer]);
+    const key = randomUUID();
+    const replay = () => post('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title: 'Synthetic issue' }, writer.headers, UNLINKED, key);
+    const saved = (await replay()).json<{ outcome: string; data: { issueId: string } }>();
+    expect(saved.outcome).toBe('ok');
+    // Keep the request visible while giving the receipt issue a hidden owner in this fixture.
+    afterMatchedLookup.set(key, () => migrate.db.transaction(async tx => {
+      await tx.execute(statement`alter table log_lifecycle.validation_issue disable trigger validation_issue_append_only`);
+      await tx.execute(statement`update log_lifecycle.validation_issue set first_round_id = ${roundId} where id = ${saved.data.issueId}`);
+      await tx.execute(statement`alter table log_lifecycle.validation_issue enable trigger validation_issue_append_only`);
+    }));
+    try {
+      const answer = await replay();
+      expect(answer.json()).toMatchObject({ outcome: 'not_found', data: null, replayed: false });
+      expect(answer.body).not.toContain(saved.data.issueId);
+    } finally {
+      afterMatchedLookup.delete(key);
+    }
+  });
+
+  it('replays a visible issue after the linked item leaves the current snapshot', async () => {
+    const f = await fixture();
+    const key = randomUUID();
+    const replay = () => post('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title: 'Synthetic issue' }, writer.headers, UNLINKED, key);
+    const saved = (await replay()).json<ActionAnswer>();
+    expect(saved.outcome).toBe('ok');
+    await migrate.db.transaction(async tx => {
+      await tx.execute(statement`alter table log_lifecycle.vf_review_item disable trigger vf_review_item_append_only`);
+      await tx.execute(statement`delete from log_lifecycle.vf_review_item where request_id = ${f.requestId}`);
+      await tx.execute(statement`alter table log_lifecycle.vf_review_item enable trigger vf_review_item_append_only`);
+    });
+    expect((await replay()).json()).toMatchObject({ outcome: 'ok', data: saved.data, replayed: true });
   });
 
   it('refuses UPDATE and DELETE of a link, for the app role and the migration role', async () => {

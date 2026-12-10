@@ -4,6 +4,7 @@
 // `core.idempotency_keys`. Route-level against a real Postgres (throwaway DB only; run through
 // `pnpm --filter @ap/platform-api test:integration` as platform_app / platform_migrate).
 
+import { noReplayTargets } from '../replay-targets.js';
 import { randomUUID } from 'node:crypto';
 
 import type { FastifyInstance } from 'fastify';
@@ -87,6 +88,7 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
       : [{ path: ['name'], code: 'required' }];
 
   const setAction: MenuActionDeclaration = {
+    replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     spec: {
       id: setId,
       menuId,
@@ -113,6 +115,7 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
   };
 
   const noteAction: MenuActionDeclaration = {
+    replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     spec: {
       id: noteId,
       menuId,
@@ -137,6 +140,7 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
   let bigHandled = 0;
   /** Returns an answer over the replay bound: `ok` could never be replayed, so the engine must refuse it (F4). */
   const bigAction: MenuActionDeclaration = {
+    replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     spec: {
       id: bigId,
       menuId,

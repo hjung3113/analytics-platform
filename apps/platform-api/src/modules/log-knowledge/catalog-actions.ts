@@ -7,6 +7,7 @@
 // transaction. SetActive to the value a row already has changes nothing and answers `ok` with the
 // current version.
 
+import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
   type ActionHandlerResult,
@@ -150,9 +151,18 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
     if (errors.length > 0) throw new MenuActionInvalidError(errors);
   }
 
+  const replayTargets = (kind: CatalogKind): MenuActionDeclaration['replayTargets'] => (input, receipt) => replayTargetsOf(
+    ['knowledge.vendor', input.vendorId],
+    ['knowledge.model', input.modelId],
+    ...replayList(input.processIds).map(id => ['knowledge.process', id] as const),
+    [`knowledge.${kind}`, input.id],
+    [`knowledge.${kind}`, replayField(receipt, 'id')],
+  );
+
   function create(kind: CatalogKind): MenuActionDeclaration {
     const parent = PARENT[kind];
     return {
+      replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}Create`,
         menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -203,6 +213,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
 
   function update(kind: CatalogKind): MenuActionDeclaration {
     return {
+      replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}Update`,
         menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -262,6 +273,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
 
   function setActive(kind: CatalogKind): MenuActionDeclaration {
     return {
+      replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}SetActive`,
         menuId: LOG_KNOWLEDGE_MENU_ID,

@@ -4,7 +4,7 @@
 // code path. Behaviour-preserving extraction: every error code, path and audit row is what the handlers produced before.
 // The caller owns the transaction. `handoff` (#1474) is the optional audit key of a log-explorer evidence handoff.
 
-import { draftAccessVisible } from './replay-access.js';
+import { draftAccessVisible } from './repositories/draft-read.js';
 import { type Viewer, viewerOf } from './repositories/access-visibility.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';

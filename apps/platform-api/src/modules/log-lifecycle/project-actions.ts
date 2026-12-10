@@ -1,3 +1,4 @@
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { lockOwnerAccess, viewerOf } from '../log-knowledge/index.js';
 // The development project write actions (#1444 c, design §5): create, set stage, reopen, update. Right:
 // `lifecycle.project.manage` (workspace-scoped; Admin passes through the module bypass, a User role is refused by the
@@ -128,6 +129,11 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
   // ---- create -------------------------------------------------------------------------------------------------
   const projectCreate: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.model', input.modelId],
+      ['knowledge.software', input.softwareId],
+      ['lifecycle.project', replayField(receipt, 'projectId')],
+    ),
     spec: base('projectCreate', 'none'),
     authorize,
     authorizeAtCommit: authorize,
@@ -184,6 +190,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
   // ---- set stage ----------------------------------------------------------------------------------------------
   const projectSetStage: MenuActionDeclaration = {
+    replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id]),
     spec: base('projectSetStage', 'version'),
     authorize,
     authorizeAtCommit: authorize,
@@ -220,6 +227,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
   // ---- reopen -------------------------------------------------------------------------------------------------
   const projectReopen: MenuActionDeclaration = {
+    replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id]),
     spec: base('projectReopen', 'version'),
     authorize,
     authorizeAtCommit: authorize,
@@ -255,6 +263,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
   // ---- update -------------------------------------------------------------------------------------------------
   const projectUpdate: MenuActionDeclaration = {
+    replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id], ['knowledge.software', input.softwareId]),
     spec: base('projectUpdate', 'version'),
     authorize,
     authorizeAtCommit: authorize,

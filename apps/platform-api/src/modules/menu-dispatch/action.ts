@@ -26,6 +26,7 @@ import {
   type ActionOutcome,
   type FieldError,
   type MenuActionDeclaration,
+  type ReplayVisibility,
   MenuActionForbiddenError,
   MenuActionInvalidError,
   MenuActionNotFoundError,
@@ -118,7 +119,7 @@ export function judgeIdempotencyKey(key: unknown, format?: MenuActionDeclaration
 export interface MenuActionEngineDeps {
   db: Db;
   registry: MenuDispatchRegistry;
-  /** The actor as stored now, read on the transaction (default: `core.actors`); `null` = gone. Used for `authorizeAtCommit` only. */
+  /** The actor as stored now, read on the transaction (default: `core.actors`); `null` = gone. Used for declarations with `authorizeAtCommit`. */
   currentActor?: (tx: Tx, actor: PlatformActor) => Promise<PlatformActor | null>;
   /** Whether an API token is still active, read on the transaction. Required as soon as one declaration has `authorizeAtCommit`. */
   tokenIsActive?: (tokenId: string, tx: Tx) => Promise<boolean>;
@@ -139,10 +140,10 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
     declaration.authorizeAtCommit ? currentActor(tx, actor) : Promise.resolve(actor);
 
   /**
-   * The pre-commit judgment (#3431): the last statement of the write transaction for a declaration with `authorizeAtCommit`.
+   * The final authority check (#3431) for declarations with `authorizeAtCommit`, after write or replay target checks.
    * Throws to roll back: `auth.token_invalid` (HTTP 401) for a token no longer active, `MenuActionForbiddenError` for a lost right.
    */
-  async function judgeAtCommit(declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>) {
+  async function judgeFinalAuthority(declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>) {
     const hook = declaration.authorizeAtCommit;
     if (!hook) return;
     const auth = currentAuthContext();
@@ -214,8 +215,18 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         // Step 5: replay.
         const hit = await idempotency.lookup(tx, actor.actor_id, key, requestHash);
         if (hit.kind === 'match') {
-          if (declaration.canReplay && !(await declaration.canReplay(tx, actor, input, hit.body as ActionAnswer))) return answer(correlationId, 'not_found');
-          return { ...(hit.body as ActionAnswer), replayed: true, correlationId };
+          const saved = hit.body as ActionAnswer;
+          let visibility: ReplayVisibility = 'visible';
+          for (const { kind, id } of declaration.replayTargets(input, saved.data)) {
+            const judge = deps.registry.replayJudge(kind);
+            if (!judge) throw new Error(`action ${spec.id}: no replay judge for ${kind}`);
+            visibility = await judge(tx, actor, id);
+            if (visibility !== 'visible') break;
+          }
+          await judgeFinalAuthority(declaration, tx, actor, input);
+          if (visibility === 'forbidden') return forbidden();
+          if (visibility !== 'visible') return answer(correlationId, 'not_found');
+          return { ...saved, replayed: true, correlationId };
         }
         if (hit.kind === 'mismatch') {
           return answer(correlationId, 'error', {
@@ -272,13 +283,13 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
           // otherwise the original failure stands. Nothing is written either way: the transaction rolls back.
           if (hooked) {
             await tx.execute(sql.raw(`ROLLBACK TO SAVEPOINT ${WRITE_SAVEPOINT}`));
-            await judgeAtCommit(declaration, tx, actor, input);
+            await judgeFinalAuthority(declaration, tx, actor, input);
           }
           throw error;
         }
         // Last statement before COMMIT: nothing the write waited on can come after this judgment. The savepoint is left
         // open (COMMIT releases it), so the success path pays one extra statement only.
-        await judgeAtCommit(declaration, tx, actor, input);
+        await judgeFinalAuthority(declaration, tx, actor, input);
         return result;
       });
     } catch (error) {

@@ -4,6 +4,7 @@
 // written here (apply is node b). A job of another workspace answers `not_found` (the engine's version read). The
 // answers carry counts and ids, never rows (replay cap 128 KiB).
 
+import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
   type ActionHandlerResult,
@@ -108,6 +109,10 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
   };
 
   const importMap: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.importJob', input.jobId],
+      ['knowledge.importJob', replayField(receipt, 'jobId')],
+    ),
     spec: {
       id: 'logKnowledge.importMap',
       menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -137,6 +142,10 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
   };
 
   const importValidate: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.importJob', input.jobId],
+      ['knowledge.importJob', replayField(receipt, 'jobId')],
+    ),
     spec: {
       id: 'logKnowledge.importValidate',
       menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -189,6 +198,15 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
   };
 
   const importResolve: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.importJob', input.jobId],
+      ...replayList(input.resolutions).map(entry => {
+        const id = replayField(entry, 'mapTargetId');
+        const key = typeof input.jobId === 'string' && typeof id === 'string' ? JSON.stringify([input.jobId, id]) : undefined;
+        return ['knowledge.importMapTarget', key] as const;
+      }),
+      ['knowledge.importJob', replayField(receipt, 'jobId')],
+    ),
     spec: {
       id: 'logKnowledge.importResolve',
       menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -261,6 +279,10 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
   };
 
   const importCancel: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.importJob', input.jobId],
+      ['knowledge.importJob', replayField(receipt, 'jobId')],
+    ),
     spec: {
       id: 'logKnowledge.importCancel',
       menuId: LOG_KNOWLEDGE_MENU_ID,

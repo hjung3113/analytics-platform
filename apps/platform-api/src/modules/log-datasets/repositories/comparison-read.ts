@@ -4,7 +4,7 @@
 // results never leak. The comparison is COMPUTED here at read time from the pinned baseline of the run item and the latest `succeeded`
 // attempt's rule results — nothing is copied or stored. Output: rule ids, classifications, counts and ids; no log text, no excerpt.
 
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, not, sql } from 'drizzle-orm';
 
 import { datasetRevisions, datasets, expectedBaselines, suiteReviewLabels, suiteRunItems, suiteRuns } from '../../../db/schema/log-datasets.js';
 import type { Tx } from '../../../db/tx.js';
@@ -21,6 +21,7 @@ import {
   computeCoverage,
   countClassifications,
 } from '../domain/comparison.js';
+import { datasetVisibleTo } from './dataset-write.js';
 import type { ReviewLabel } from '../domain/review-label-input.js';
 import { type RequestStateCounts, type SuiteRunState, countRequestStates, deriveRunState } from '../domain/suite-state.js';
 
@@ -204,6 +205,18 @@ export async function runVisibleTo(tx: Tx, workspaceId: string, actorId: string,
     .where(and(eq(i.workspaceId, workspaceId), eq(i.suiteRunId, runId), sql`(${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${actorId})`))
     .limit(1);
   return Boolean(row);
+}
+
+/** A receipt contains every pinned item. One hidden dataset makes the entire receipt unavailable. */
+export async function allRunItemsVisible(tx: Tx, workspaceId: string, actorId: string, runId: string): Promise<boolean> {
+  const run = suiteRuns;
+  const item = suiteRunItems;
+  const hidden = tx.select({ id: item.id }).from(item)
+    .innerJoin(datasets, and(eq(datasets.workspaceId, item.workspaceId), eq(datasets.id, item.datasetId)))
+    .where(and(eq(item.workspaceId, run.workspaceId), eq(item.suiteRunId, run.id), not(datasetVisibleTo(actorId))));
+  const [row] = await tx.select({ id: run.id }).from(run)
+    .where(and(eq(run.workspaceId, workspaceId), eq(run.id, runId), sql`not exists (${hidden})`));
+  return !!row;
 }
 
 /** The baseline's rule ids (scope and expectations) of a run item: a label may name any of them. */

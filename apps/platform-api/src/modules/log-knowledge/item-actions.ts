@@ -7,6 +7,7 @@
 // `MenuActionInvalidError` (field errors, never a 500). SetArchived to the value an item already has changes
 // nothing and answers `ok` with the current version.
 
+import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
   type ActionHandlerResult,
@@ -115,6 +116,12 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   });
 
   const create: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.model', input.ownerModelId],
+      ['knowledge.software', input.ownerSoftwareId],
+      ...replayList(input.subjects).map(subject => ['knowledge.model', replayField(subject, 'modelId')] as const),
+      ['knowledge.item', replayField(receipt, 'id')],
+    ),
     spec: base('create', 'none'),
     authorize,
     validate: (input) => validateItemInput('create', input),
@@ -127,6 +134,11 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   const revise: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.item', input.id],
+      ...replayList(input.subjects).map(subject => ['knowledge.model', replayField(subject, 'modelId')] as const),
+      ['knowledge.item', replayField(receipt, 'id')],
+    ),
     spec: base('revise', 'version'),
     authorize,
     validate: (input) => validateItemInput('revise', input),
@@ -145,6 +157,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   const assess: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
     spec: base('assess', 'version'),
     authorize,
     validate: (input) => validateItemInput('assess', input),
@@ -168,6 +181,12 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   const derive: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.item', input.sourceItemId],
+      ['knowledge.model', input.ownerModelId],
+      ['knowledge.software', input.ownerSoftwareId],
+      ['knowledge.item', replayField(receipt, 'id')],
+    ),
     spec: base('derive', 'none'),
     authorize,
     validate: (input) => validateItemInput('derive', input),
@@ -198,6 +217,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   const setArchived: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
     spec: base('setArchived', 'version'),
     authorize,
     validate: (input) => validateItemInput('setArchived', input),

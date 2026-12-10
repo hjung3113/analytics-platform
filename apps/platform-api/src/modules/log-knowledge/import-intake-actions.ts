@@ -18,6 +18,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
   type ActionHandlerResult,
@@ -58,6 +59,7 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
   const authorize = importAuthorizer(deps.checkService);
 
   const importPaste: MenuActionDeclaration = {
+    replayTargets: (_input, receipt) => replayTargetsOf(['knowledge.importJob', replayField(receipt, 'jobId')]),
     spec: {
       id: 'logKnowledge.importPaste',
       menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -112,6 +114,7 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
   };
 
   const importApply: MenuActionDeclaration = {
+    replayTargets: (input) => replayTargetsOf(['knowledge.importJob', input.jobId]),
     spec: {
       id: 'logKnowledge.importApply',
       menuId: LOG_KNOWLEDGE_MENU_ID,

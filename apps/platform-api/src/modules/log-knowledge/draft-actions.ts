@@ -11,6 +11,7 @@
 // publish are node b. A refusal only the database can judge is a `MenuActionInvalidError` (field errors, never a 500).
 
 import { sql } from 'drizzle-orm';
+import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import { findWorkspaceActor } from '../auth/index.js';
 import {
@@ -89,6 +90,13 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
 
   // ---- create -------------------------------------------------------------------------------------------------
   const draftCreate: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.item', input.targetItemId],
+      ['knowledge.model', replayField(input.proposal, 'ownerModelId')],
+      ['knowledge.software', replayField(input.proposal, 'ownerSoftwareId')],
+      ...replayList(replayField(input.proposal, 'subjects')).map(subject => ['knowledge.model', replayField(subject, 'modelId')] as const),
+      ['knowledge.draft', replayField(receipt, 'id')],
+    ),
     spec: base('draftCreate', 'none'),
     authorize,
     validate: (input) => validateDraftInput('draftCreate', input),
@@ -121,6 +129,13 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
 
   // ---- update -------------------------------------------------------------------------------------------------
   const draftUpdate: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.draft', input.id],
+      ['knowledge.model', replayField(input.proposal, 'ownerModelId')],
+      ['knowledge.software', replayField(input.proposal, 'ownerSoftwareId')],
+      ...replayList(replayField(input.proposal, 'subjects')).map(subject => ['knowledge.model', replayField(subject, 'modelId')] as const),
+      ['knowledge.draft', replayField(receipt, 'id')],
+    ),
     spec: base('draftUpdate', 'version'),
     authorize,
     validate: (input) => validateDraftInput('draftUpdate', input),
@@ -138,6 +153,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
 
   // ---- submit -------------------------------------------------------------------------------------------------
   const draftSubmit: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(['knowledge.draft', input.id], ['knowledge.draft', replayField(receipt, 'id')]),
     spec: base('draftSubmit', 'version'),
     authorize,
     validate: (input) => validateDraftInput('draftSubmit', input),
@@ -156,6 +172,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
 
   // ---- withdraw -----------------------------------------------------------------------------------------------
   const draftWithdraw: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(['knowledge.draft', input.id], ['knowledge.draft', replayField(receipt, 'id')]),
     spec: base('draftWithdraw', 'version'),
     authorize,
     validate: (input) => validateDraftInput('draftWithdraw', input),

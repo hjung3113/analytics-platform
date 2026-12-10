@@ -9,6 +9,7 @@
 // (the rows and the item's audit row a direct publish writes), the review row, the draft move and `knowledge.draft.approved`
 // commit together or not at all. Reject / request changes write no item row. No search outbox (owner answer Q3, #1199).
 
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
@@ -126,6 +127,11 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
 
   // ---- approve ------------------------------------------------------------------------------------------------
   const draftApprove: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.draft', input.id],
+      ['knowledge.draft', replayField(receipt, 'draftId')],
+      ['knowledge.item', replayField(receipt, 'itemId')],
+    ),
     spec: base('draftApprove', APPROVE_INVALIDATES),
     authorize,
     validate: (input) => validateReviewInput('draftApprove', input),
@@ -214,6 +220,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
   // ---- reject / request changes -----------------------------------------------------------------------------
   function decision(op: 'draftReject' | 'draftRequestChanges', type: 'rejected' | 'changes_requested'): MenuActionDeclaration {
     return {
+      replayTargets: (input, receipt) => replayTargetsOf(['knowledge.draft', input.id], ['knowledge.draft', replayField(receipt, 'draftId')]),
       spec: base(op, DECISION_INVALIDATES),
       authorize,
       validate: (input) => validateReviewInput(op, input),

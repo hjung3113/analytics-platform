@@ -8,6 +8,7 @@
 // grants exist), is a visible skipped test, never a pass. Annotations are a gate only (#622
 // decision 6, .planning/backlog.md "주석 저장"), so they are declared not implemented.
 
+import { noReplayTargets } from '../../menu-dispatch/replay-targets.js';
 import {
   ENTITY_AUDIT_PAGE_MAX as CONTRACT_ENTITY_AUDIT_PAGE_MAX,
   type AddressStateStore,
@@ -84,6 +85,7 @@ const noneSpec: AnyActionSpec = {
 };
 const versionSpec: AnyActionSpec = { ...noneSpec, id: `${PREFIX}.rename`, concurrency: 'version' };
 const actionDeclaration = (spec: AnyActionSpec): MenuActionDeclaration => ({
+  replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
   spec: {
     id: spec.id,
     menuId: spec.menuId,

@@ -1,3 +1,4 @@
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { roundLogFiles, roundLogSampleSet } from '@ap/contract-schemas/log-archive-inspector';
 import { roundLogFiles as roundLogFileTable } from '../../db/schema/log-lifecycle.js';
 import { viewerOf } from '../log-knowledge/index.js';
@@ -140,6 +141,10 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   }
 
   const roundOpen: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['lifecycle.project', input.projectId],
+      ['lifecycle.round', replayField(receipt, 'roundId')],
+    ),
     spec: { ...base('roundOpen', 'none'), invalidates: [...INVALIDATES, 'logLifecycle.roundLogInspect', 'logLifecycle.projectEvents'] },
     authorize,
     authorizeAtCommit: authorize,
@@ -152,6 +157,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   };
 
   const roundClose: MenuActionDeclaration = {
+    replayTargets: (input) => replayTargetsOf(['lifecycle.round', input.id]),
     spec: base('roundClose', 'version'),
     authorize,
     authorizeAtCommit: authorize,
@@ -188,6 +194,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   // is the attachments module's; any miss rolls the whole call back. Each attachment also gets its Entity Link
   // (attachment -> round, `evidence_of`, ADR-0123) in the same transaction: a failed link write rolls the attach back.
   const roundEvidenceAttach: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.round', input.roundId], ['lifecycle.round', replayField(receipt, 'roundId')]),
     spec: base('roundEvidenceAttach', 'none'),
     authorize,
     authorizeAtCommit: authorize,

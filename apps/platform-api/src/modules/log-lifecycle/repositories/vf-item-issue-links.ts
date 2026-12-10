@@ -72,11 +72,16 @@ export async function vfItemIssueTarget(tx: Tx, viewer: Viewer, key: VfItemKey):
   const snapshot = await currentVfReviewSnapshot(tx, viewer, key.requestId);
   const [item] = snapshot ? await vfReviewItemsById(tx, viewer, { requestId: key.requestId, verdictRevision: snapshot.verdictRevision, itemIds: [key.itemId] }) : [];
   if (!item) return null;
+  return vfItemIssueRequestTarget(tx, viewer, key.requestId);
+}
+
+/** The visible request and Round, independent of the current snapshot. */
+export async function vfItemIssueRequestTarget(tx: Tx, viewer: Viewer, requestId: string) {
   const { rows } = await tx.execute<{ project_id: string; round_id: string; project_visible: boolean }>(sql`select r.project_id, r.id as round_id,
       ${projectVisibleSql(viewer, sql`r.project_id`)} as project_visible
     from log_lifecycle.execution_request q
     join log_lifecycle.validation_round r on r.workspace_id = q.workspace_id and r.id = q.round_id
-    where q.workspace_id = ${viewer.workspaceId}::uuid and q.id = ${key.requestId}::uuid and ${requestVisibleSql(viewer, sql`q.id`)}`);
+    where q.workspace_id = ${viewer.workspaceId}::uuid and q.id = ${requestId}::uuid and ${requestVisibleSql(viewer, sql`q.id`)}`);
   const row = rows[0];
   return row ? { projectId: row.project_id, roundId: row.round_id, projectVisible: row.project_visible === true } : null;
 }

@@ -1,3 +1,4 @@
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService, type AuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
@@ -57,10 +58,14 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
   } as const;
 
   return [{
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['lifecycle.request', input.requestId],
+      ['lifecycle.request', replayField(receipt, 'requestId')],
+      ['lifecycle.followup', replayField(receipt, 'followupId')],
+    ),
     spec: { ...commonSpec, id: 'logLifecycle.vfFollowupCreate', inputKeys: VF_FOLLOWUP_CREATE_INPUT_KEYS },
     authorize: createAccess.authorize,
     authorizeAtCommit: (actor, tx) => createAccess.canAct(tx, actor),
-    canReplay: createAccess.canReplay,
     validate(input) {
       const parsed = parseVfFollowupCreate(input);
       return parsed.success ? [] : parsed.fields;
@@ -119,10 +124,13 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
       return { data: creationData(created), version: null };
     },
   }, {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['lifecycle.followup', input.followupId],
+      ['lifecycle.followup', replayField(receipt, 'followupId')],
+    ),
     spec: { ...commonSpec, id: 'logLifecycle.vfFollowupCancel', inputKeys: VF_FOLLOWUP_CANCEL_INPUT_KEYS },
     authorize: cancelAccess.authorize,
     authorizeAtCommit: (actor, tx) => cancelAccess.canAct(tx, actor),
-    canReplay: cancelAccess.canReplay,
     validate(input) {
       const parsed = parseVfFollowupCancel(input);
       return parsed.success ? [] : parsed.fields;

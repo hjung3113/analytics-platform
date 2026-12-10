@@ -6,6 +6,7 @@
 // themselves access; every change is audited (ids only) in the same transaction. Grantee = Actor (team / role grantees wait for a
 // Core membership read). A rule is revoked, never deleted. The search outbox (#1506) is written by `access-write.ts` in the same transaction.
 
+import { noReplayTargets } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
@@ -81,6 +82,7 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
   }
 
   const accessModeSet: MenuActionDeclaration = {
+    replayTargets: noReplayTargets('Access management receipts are protected by the management capability even when the target is hidden.'),
     spec: base('accessModeSet', 'version'),
     authorize,
     validate: (input) => validateAccessInput('accessModeSet', input),
@@ -110,6 +112,7 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
   };
 
   const accessRuleAdd: MenuActionDeclaration = {
+    replayTargets: noReplayTargets('Access management receipts are protected by the management capability even when the target is hidden.'),
     spec: base('accessRuleAdd', 'none'),
     authorize,
     validate: (input) => validateAccessInput('accessRuleAdd', input),
@@ -148,6 +151,7 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
   };
 
   const accessRuleRevoke: MenuActionDeclaration = {
+    replayTargets: noReplayTargets('Access management receipts are protected by the management capability even when the target is hidden.'),
     spec: base('accessRuleRevoke', 'none'),
     authorize,
     validate: (input) => validateAccessInput('accessRuleRevoke', input),

@@ -1,3 +1,6 @@
+import { MenuActionNotFoundError } from '../menu-dispatch/types.js';
+import { allRunItemsVisible } from './repositories/comparison-read.js';
+import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 // The regression suite write actions (#1479 D-c, design log-test-datasets §3.5 / §5 / §6): suiteCreate, suiteUpdate (`dataset.manage`) and
 // suiteRun (`dataset.suite.run`: Workspace scope, session-only, non-sensitive; the Admin role holds it, a Developer by grant, a User NEVER —
 // the CURRENT role is checked on every call, so a grantee demoted to User keeps the row but loses the right, as `baselineApprove`).
@@ -59,6 +62,14 @@ const INVALIDATES = ['logDataset.suites', 'logDataset.suiteDetail', 'logDataset.
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
+function suiteItemReplayTargets(items: unknown) {
+  return replayTargetsOf(...replayList(items).flatMap(item => [
+    ['datasets.dataset', replayField(item, 'datasetId')] as const,
+    ['datasets.revision', replayField(item, 'datasetRevisionId')] as const,
+    ['datasets.baseline', replayField(item, 'baselineId')] as const,
+  ]));
+}
+
 export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
   const audit = createAuditService();
 
@@ -108,6 +119,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- suiteCreate --------------------------------------------------------------------------------------------
   const suiteCreate: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => [...suiteItemReplayTargets(input.items), ...replayTargetsOf(['datasets.suite', replayField(receipt, 'suiteId')])],
     spec: base('suiteCreate', 'none'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
     validate: (input) => validateSuiteInput('suiteCreate', input),
@@ -134,6 +146,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- suiteUpdate --------------------------------------------------------------------------------------------
   const suiteUpdate: MenuActionDeclaration = {
+    replayTargets: input => [...replayTargetsOf(['datasets.suite', input.id]), ...suiteItemReplayTargets(input.items)],
     spec: base('suiteUpdate', 'version'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
     validate: (input) => validateSuiteInput('suiteUpdate', input),
@@ -178,6 +191,10 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- suiteRun -----------------------------------------------------------------------------------------------
   const suiteRun: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['datasets.suite', input.suiteId],
+      ['datasets.runReceipt', replayField(receipt, 'suiteRunId')],
+    ),
     spec: base('suiteRun', 'none', true),
     authorize: (actor, tx) => allowed(actor, tx, SUITE_RUN_PERMISSION),
     authorizeAtCommit: (actor, tx) => allowed(actor, tx, SUITE_RUN_PERMISSION),
@@ -193,6 +210,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
       await deps.lifecycleRequests.lockRunQuota(tx, ws, actor.actor_id);
       const existing = await findRunByKey(tx, ws, suite.id, actor.actor_id, value.idempotencyKey);
       if (existing) {
+        if (!await allRunItemsVisible(tx, ws, actor.actor_id, existing.id)) throw new MenuActionNotFoundError();
         const items = await runItems(tx, ws, existing.id);
         return { data: { suiteRunId: existing.id, replayed: true, itemCount: items.length, items }, version: null };
       }

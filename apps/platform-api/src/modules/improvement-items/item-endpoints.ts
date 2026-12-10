@@ -1,3 +1,5 @@
+import { replayVisibility } from '../menu-dispatch/replay-targets.js';
+import { getItemReference } from './repositories/item-read.js';
 // The improvement item reads (#1328 a, design docs/design/features/improvement-items.md §3) as menu-dispatch
 // declarations: the item list, one item and an item's history. Same read right and workspace rule as the other
 // direct list menus (`platform:view`, `requiresScope: false`, the workspace is the session actor's, never a param).
@@ -113,6 +115,9 @@ export function improvementItemsContribution(deps: ImprovementItemsDeps): MenuDi
   return {
     endpoints: itemEndpoints(deps),
     actions: itemActions(deps),
+    replayJudges: {
+      'improvement.item': async (tx, actor, id) => replayVisibility(!!await getItemReference(tx, actor.workspace_id, id)),
+    },
     permissions: [{ permission: IMPROVEMENT_MENU_PERMISSION, capability: IMPROVEMENT_PERMISSION }],
   };
 }

@@ -11,6 +11,7 @@
 
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type ActionHandlerResult, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
@@ -118,6 +119,14 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
   }
 
   const conceptPropose: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.model', input.modelId],
+      ['knowledge.concept', input.conceptId],
+      ['knowledge.model', replayField(input.pairWith, 'modelId')],
+      ['knowledge.concept', replayField(receipt, 'conceptId')],
+      ['knowledge.mapping', replayField(receipt, 'mappingId')],
+      ['knowledge.mapping', replayField(receipt, 'pairMappingId')],
+    ),
     spec: base('conceptPropose', 'none'),
     authorize,
     validate: (input) => validateConcept('conceptPropose', input),
@@ -184,6 +193,10 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
   };
 
   const conceptConfirm: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.mapping', input.mappingId],
+      ['knowledge.mapping', replayField(receipt, 'mappingId')],
+    ),
     spec: base('conceptConfirm', 'version'),
     authorize,
     validate: (input) => validateConcept('conceptConfirm', input),
@@ -206,6 +219,10 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
   };
 
   const conceptReject: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.mapping', input.mappingId],
+      ['knowledge.mapping', replayField(receipt, 'mappingId')],
+    ),
     spec: base('conceptReject', 'version'),
     authorize,
     validate: (input) => validateConcept('conceptReject', input),

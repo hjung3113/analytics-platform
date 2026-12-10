@@ -37,3 +37,67 @@ it.each(['match', 'mismatch'] as const)('judges a %s receipt under the key lock 
   expect(declaration.validate).not.toHaveBeenCalled();
   expect(declaration.handle).not.toHaveBeenCalled();
 });
+
+it.each(['visible', 'missing'] as const)('judges authority lost during a %s replay target wait', async visibility => {
+  const { declaration } = testAction();
+  const requestActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
+  let actor = requestActor;
+  let startTarget: () => void = () => undefined;
+  let judgeTarget: (result: typeof visibility) => void = () => undefined;
+  const started = new Promise<void>(resolve => { startTarget = resolve; });
+  const judged = new Promise<typeof visibility>(resolve => { judgeTarget = resolve; });
+  declaration.replayTargets = () => [{ kind: 'test.target', id: 'saved' }];
+  declaration.authorizeAtCommit = async current => current.role_level === 'admin';
+  const handle = vi.spyOn(declaration, 'handle');
+  lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
+  const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) };
+  const registry = registryOf([], [declaration], {
+    'test.target': async () => {
+      startTarget();
+      return judged;
+    },
+  });
+  const engine = createMenuActionEngine({
+    db: db as never,
+    registry,
+    currentActor: async () => actor,
+    tokenIsActive: async () => true,
+  });
+  const replay = engine.run(requestActor, base, 'corr-replay');
+  await Promise.race([started, replay]);
+  actor = { ...requestActor, role_level: 'developer' };
+  judgeTarget(visibility);
+  expect(await replay).toMatchObject({ outcome: 'forbidden', data: null, replayed: false });
+  expect(handle).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['missing', 'not_found'],
+  ['forbidden', 'forbidden'],
+] as const)('judges replay targets in order and stops at %s', async (visibility, outcome) => {
+  const { declaration } = testAction();
+  declaration.replayTargets = () => ['first', 'second', 'third'].map(id => ({ kind: 'test.target', id }));
+  const seen: string[] = [];
+  const registry = registryOf([], [declaration], {
+    'test.target': async (_tx, _actor, id) => {
+      seen.push(id);
+      return id === 'second' ? visibility : 'visible';
+    },
+  });
+  const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) };
+  lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
+  const engine = createMenuActionEngine({ db: db as never, registry });
+  const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
+  expect(await engine.run(actor, base, 'corr-replay')).toMatchObject({ outcome, data: null, replayed: false });
+  expect(seen).toEqual(['first', 'second']);
+});
+
+it('throws on an unregistered replay target kind', async () => {
+  const { declaration } = testAction();
+  declaration.replayTargets = () => [{ kind: 'test.unregistered', id: 'saved' }];
+  lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
+  const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) };
+  const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]) });
+  const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
+  await expect(engine.run(actor, base, 'corr-replay')).rejects.toThrow('test.unregistered');
+});

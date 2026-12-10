@@ -10,6 +10,7 @@
 // discarded at once: nothing from it is stored, returned or audited. Pointers only.
 
 import type { SourceSampleSet } from '@ap/contract-schemas';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
@@ -29,7 +30,6 @@ import {
   parseHandoff,
   selectStoredRefs,
 } from './domain/handoff.js';
-import { getOwned } from './repositories/investigation-read.js';
 import type { InvestigationRow } from './repositories/investigation-write.js';
 
 export const EXPLORER_HANDOFF_PERMISSION = 'explorer.handoff';
@@ -78,6 +78,20 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
   };
 
   return {
+    replayTargets(input, receipt) {
+      const target = input.target;
+      const owner = replayField(target, 'owner');
+      const receiptKind = replayField(receipt, 'targetKind');
+      return replayTargetsOf(
+        ['explorer.investigation', input.id],
+        ['explorer.round', replayField(target, 'roundId')],
+        ['knowledge.model', replayField(owner, 'modelId')],
+        ['knowledge.software', replayField(owner, 'softwareId')],
+        ['explorer.draft', replayField(target, 'draftId')],
+        ['explorer.round', receiptKind === 'round' ? replayField(receipt, 'targetId') : undefined],
+        ['explorer.draft', receiptKind === 'knowledgeDraft' ? replayField(receipt, 'targetId') : undefined],
+      );
+    },
     spec: shared.base('evidenceHandoff', EXPLORER_HANDOFF_INPUT_KEYS, EXPLORER_HANDOFF_MENU_PERMISSION),
     // Judged before an idempotency replay too, so the receiver's right is part of it: read from the raw input without throwing
     // (an unknown or missing kind adds nothing; `validate` refuses it later). Only the selected receiver's right is required.
@@ -91,19 +105,6 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
       if (!(await holdsHandoff(actor, tx))) return false;
       if ((await holdsReceiver(actor, tx, input)) === false) throw invalid({ path: ['target'], code: 'forbidden' });
       return true;
-    },
-    async canReplay(tx, actor, input, saved) {
-      const parsed = parseHandoff(input);
-      if (!parsed.ok) return false;
-      const row = await getOwned(tx, actor.workspace_id, actor.actor_id, parsed.value.id);
-      if (!row) return false;
-      if (row.origin === 'round' && (!row.roundId || !await deps.lifecycleRead.getRoundSampleSet(tx, row.workspaceId, row.roundId, viewerOf(actor)))) return false;
-      const target = parsed.value.target;
-      if (target.kind === 'round') return (await deps.lifecycleRead.getRoundSampleSet(tx, actor.workspace_id, target.roundId, viewerOf(actor))) !== null;
-      // For create, judge the draft produced by the original request, not just the original owner input.
-      const answer = saved.data as { targetId?: unknown } | null;
-      const draftId = target.mode === 'append' ? target.draftId : answer?.targetId;
-      return typeof draftId === 'string' && await handoff.draftIntake.canRead(tx, actor, draftId);
     },
     validate: (input) => {
       const parsed = parseHandoff(input);

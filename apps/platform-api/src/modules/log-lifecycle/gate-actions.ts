@@ -13,6 +13,7 @@
 // the audit row (ids, enums and counts only; the reason, the exception scope and the basis stay out of audit).
 // It never touches a verdict, a rule result or a request.
 
+import { replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
@@ -74,6 +75,7 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
   };
 
   const gateDecide: MenuActionDeclaration = {
+    replayTargets: (input) => replayTargetsOf(['lifecycle.round', input.roundId]),
     spec: {
       id: 'logLifecycle.gateDecide',
       menuId: LOG_MODELS_MENU_ID,

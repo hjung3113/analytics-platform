@@ -5,6 +5,7 @@
 // `currentVersion` locks the revision row; for a revision that is not a draft it answers a value no client can hold,
 // so the engine answers `conflict`. A refusal only the database can judge is a `MenuActionInvalidError`.
 
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { viewerOf } from './repositories/access-visibility.js';
 import { randomUUID } from 'node:crypto';
 
@@ -129,6 +130,10 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
   });
 
   const draftCreate: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.model', input.modelId],
+      ['knowledge.specRevision', replayField(receipt, 'revisionId')],
+    ),
     spec: base('draftCreate', 'none'),
     authorize,
     validate: (input) => validateSpecInput('draftCreate', input),
@@ -153,6 +158,10 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
   };
 
   const draftSave: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.specRevision', input.revisionId],
+      ['knowledge.specRevision', replayField(receipt, 'revisionId')],
+    ),
     spec: base('draftSave', 'version'),
     authorize,
     // The envelope/contract/cap checks gate the TSV parser: a refused input is not parsed (#1196 fix C1).
@@ -216,6 +225,10 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
   };
 
   const publish: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.specRevision', input.revisionId],
+      ['knowledge.specRevision', replayField(receipt, 'revisionId')],
+    ),
     spec: base('publish', 'version'),
     authorize,
     validate: (input) => validateSpecInput('publish', input),
@@ -269,6 +282,10 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
   };
 
   const reject: MenuActionDeclaration = {
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.specRevision', input.revisionId],
+      ['knowledge.specRevision', replayField(receipt, 'revisionId')],
+    ),
     spec: base('reject', 'version'),
     authorize,
     validate: (input) => validateSpecInput('reject', input),

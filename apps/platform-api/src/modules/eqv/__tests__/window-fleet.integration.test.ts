@@ -104,14 +104,14 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     return res.json<Answer>();
   }
 
-  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string } = {}): Promise<Answer> {
+  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string; idempotencyKey?: string } = {}): Promise<Answer> {
     await resetLimits();
     const who = opts.who ?? importer;
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
       headers: { 'content-type': 'application/json', ...cookieHeader(who.cookie), 'x-csrf-token': who.csrf },
-      payload: JSON.stringify({ action, context: {}, input, idempotencyKey: randomUUID(), ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }) }),
+      payload: JSON.stringify({ action, context: {}, input, idempotencyKey: opts.idempotencyKey ?? randomUUID(), ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }) }),
     });
     expect(res.statusCode).toBe(200);
     return res.json<Answer>();
@@ -593,6 +593,22 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
       expect(audit).toHaveLength(1);
       expect(audit[0]).toMatchObject({ event_type: 'eqv.equipment.registered', detail: { equipmentId, vendorId, modelId } });
       expect(JSON.stringify(audit)).not.toContain('Registered one');
+    });
+
+    it('refuses a same-key registration receipt after access to its model is lost', async () => {
+      const equipmentId = `eq${EQ_TAG}r${seq++}`;
+      const idempotencyKey = randomUUID();
+      const send = () => act('eqv.registerEquipment', { equipmentId, label: 'Synthetic equipment', vendorId, modelId }, { idempotencyKey });
+      expect(await send()).toMatchObject({ outcome: 'ok', replayed: false });
+      expect(await send()).toMatchObject({ outcome: 'ok', replayed: true, data: { equipmentId } });
+      const setAccess = (mode: string) => sql('update knowledge.equipment_model set access_mode = $2, row_version = row_version + 1 where id = $1', [modelId, mode]);
+      await setAccess('restricted');
+      try {
+        expect(await send()).toMatchObject({ outcome: 'not_found', replayed: false, data: null });
+        expect((await auditRows('eqv_equipment')).filter(row => row.detail.equipmentId === equipmentId)).toHaveLength(1);
+      } finally {
+        await setAccess('internal');
+      }
     });
 
     it('an id that exists, also one differing only by letter case, is equipmentId/exists; concurrent case variants register once', async () => {

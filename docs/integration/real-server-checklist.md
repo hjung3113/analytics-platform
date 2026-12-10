@@ -162,7 +162,7 @@ platform-api의 `menuQuery`·`menuAction`은 `apps/platform-api/src/modules/menu
 2. **멱등 키** → 없거나 비었거나 UUID가 아니면 `invalid`, `fieldErrors: [{ path: ['idempotencyKey'], code: 'required' | 'malformed' }]`.
 3. **권한** → 동작 권한이 없으면 `forbidden`. 요청 시점의 세션 사용자로 판정한다.
 4. **Scope** → `requiresScope`면 site 부여를 확인하고 `null`·모르는 id·부여 밖은 `forbidden`.
-5. **재생** → `(사용자, 키)` 기록이 있고 정규화한 요청(`action`·`scopeId`·`expectedVersion`·`input`, 키 정렬)이 같으면 저장한 답을 `replayed: true`로 돌려준다. 같은 키에 다른 요청이면 `error`(`idempotency_key_reuse`). 권한·Scope를 재생보다 먼저 보므로 권한을 잃은 사용자는 같은 키로도 저장된 답을 받지 못한다.
+5. **재생** → `(사용자, 키)` 기록의 정규화한 요청(`action`·`scopeId`·`expectedVersion`·`input`, 키 정렬)이 같으면, 선언의 `replayTargets`가 요청과 저장한 응답에서 가리키는 객체를 순서대로 판정한다. 디스패처는 모듈에 등록된 판정기를 호출하고 첫 `forbidden` 또는 `not_found`에서 멈춘다. 등록되지 않은 객체 종류는 서버 오류다. 마지막으로 권한을 다시 확인한다. 권한을 잃었으면 객체 판정 결과와 관계없이 `forbidden`이다. 권한과 모든 객체가 확인되면 저장한 답을 `replayed: true`로 돌려준다. 같은 키에 다른 요청이면 `error`(`idempotency_key_reuse`).
 6. **입력 값** → `inputKeys` 밖 키는 `invalid`, 키마다 `{ path: [키], code: 'unexpected_field' }`(행위자·시각 필드가 여기서 걸린다). 그다음 동작의 값 검증이 거부하면 `invalid`와 그 필드 오류.
 7. **버전** → 버전 방식이면 대상이 없으면 `not_found`, `expectedVersion`이 현재와 다르면 `conflict`이고 `version`에 현재 버전을 싣는다.
 8. **핸들러** → 쓰기를 적용하고 `ok`에 `data`와 쓴 뒤의 `version`을 싣는다. 데이터베이스만 판정할 수 있는 거부(중복 키, 모르는·비활성 상위 행)는 핸들러가 `MenuActionInvalidError(fieldErrors)`를 던져 알린다 — 엔진이 트랜잭션 밖에서 받아 쓰기를 되돌리고 `invalid`와 그 필드 오류로 답하며 아무것도 기록하지 않는다(500이 아니다).

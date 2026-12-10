@@ -117,12 +117,12 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
     }
     return token;
   }
-  async function actOn(app: FastifyInstance, action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string, menu = 'logDataset'): Promise<Answer> {
+  async function actOn(app: FastifyInstance, action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string, menu = 'logDataset', idempotencyKey: string = randomUUID()): Promise<Answer> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
       headers: { 'content-type': 'application/json', ...cookieHeader(who.cookie), 'x-csrf-token': await csrfOf(app, who) },
-      payload: JSON.stringify({ action: `${menu}.${action}`, context: {}, input, idempotencyKey: randomUUID(), ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
+      payload: JSON.stringify({ action: `${menu}.${action}`, context: {}, input, idempotencyKey, ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
     });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
@@ -493,6 +493,21 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
       expect(fe(refused)).toEqual(['items.1.datasetId:no_approved_baseline', 'items.2.datasetId:archived']);
       expect(await runCount(suite.id)).toBe(0);
       expect(Number((await sql('select count(*)::int as c from log_lifecycle.execution_request where workspace_id = $1', [WORKSPACE_ID])).rows[0].c)).toBe(before);
+    });
+
+    it.each(['dispatcher', 'suite'] as const)('refuses a %s replay when a pinned dataset becomes private', async boundary => {
+      const hidden = await approvedDataset();
+      const visible = await approvedDataset();
+      const suite = await makeSuite([{ datasetId: hidden.ds.id }, { datasetId: visible.ds.id }]);
+      const key = randomUUID();
+      const retry = (outer: string) => actOn(withPort, 'suiteRun', { suiteId: suite.id, idempotencyKey: key }, runner, undefined, 'logDataset', outer);
+      const first = await retry(key);
+      expect(first.outcome).toBe('ok');
+      const dataset = await read('datasetDetail', { datasetId: hidden.ds.id }, admin);
+      expect(await act('datasetUpdate', { id: hidden.ds.id, shareScope: 'private' }, admin, String(dataset.data.version))).toMatchObject({ outcome: 'ok' });
+      expect(await retry(boundary === 'dispatcher' ? key : randomUUID())).toMatchObject({ outcome: 'not_found', data: null });
+      expect(await runCount(suite.id)).toBe(1);
+      expect((await audit(first.data.suiteRunId)).map(event => event.event_type)).toEqual(['dataset.suite_run_requested']);
     });
 
     it('is idempotent by (suite, actor, key): the same key answers the same run and writes and audits nothing more; another key or another actor starts a new run', async () => {

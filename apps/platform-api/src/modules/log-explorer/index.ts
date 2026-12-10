@@ -1,6 +1,7 @@
 // log-explorer module barrel (#1467 node a: port, contract, guard, domain, skeleton; #1469 node c: the four read endpoints). #1468 node b: investigations (own tables, own menu).
 // This barrel must never import `adapters/synthetic/` or `testing/`: the production graph check fails if it does (platform ADR-0009 approach).
 
+import { explorerReplayJudges } from './replay-judges.js';
 import type { MenuDispatchContribution } from '../menu-dispatch/types.js';
 import type { InvestigationDeps, LogExplorerDeps } from './deps.js';
 import { handoffEndpoints } from './handoff-endpoints.js';
@@ -19,6 +20,7 @@ export interface LogExplorerModule {
 export function investigationContribution(deps: InvestigationDeps): MenuDispatchContribution {
   return {
     endpoints: [...investigationEndpoints(deps), ...handoffEndpoints(deps)],
+    replayJudges: explorerReplayJudges(deps),
     actions: investigationActions(deps),
     permissions: [
       { permission: EXPLORER_INVESTIGATE_MENU_PERMISSION, capability: EXPLORER_INVESTIGATE_PERMISSION },

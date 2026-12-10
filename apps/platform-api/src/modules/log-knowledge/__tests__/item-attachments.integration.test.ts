@@ -92,12 +92,12 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
     return { id, cookie, csrf: res.json<{ csrfToken: string }>().csrfToken };
   }
 
-  async function act<T = unknown>(who: Person, action: string, input: Record<string, unknown>, expectedVersion?: string): Promise<Answer<T>> {
+  async function act<T = unknown>(who: Person, action: string, input: Record<string, unknown>, expectedVersion?: string, idempotencyKey = randomUUID()): Promise<Answer<T>> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
       headers: { cookie: who.cookie, 'x-csrf-token': who.csrf },
-      payload: { action: `logKnowledge.${action}`, context: {}, input, expectedVersion, idempotencyKey: randomUUID() },
+      payload: { action: `logKnowledge.${action}`, context: {}, input, expectedVersion, idempotencyKey },
     });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer<T>>();
@@ -399,6 +399,21 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       expect(rows).toMatchObject([{ detail: { attachmentId: file, eventId: (response.data as { id: string }).id } }]);
       expect(JSON.stringify(rows)).not.toContain(FILE_NAME);
       expect(fieldCodes(await remove(item, file))).toEqual(['attachmentId:not_found']);
+    });
+
+    it('replays one file deletion while the Item is visible and refuses it once hidden', async () => {
+      const item = await seedItem();
+      const attachmentId = await attached(item);
+      const key = randomUUID();
+      const deleteFile = () => act(admin, 'itemDeleteFile', { id: item, attachmentId, reason }, undefined, key);
+      const first = await deleteFile();
+      expect(first).toMatchObject({ outcome: 'ok', replayed: false, data: { itemId: item } });
+      expect(await deleteFile()).toMatchObject({ outcome: 'ok', replayed: true, data: first.data });
+      await sql("update knowledge.knowledge_item set access_mode = 'restricted' where id = $1", [item]);
+      expect(await deleteFile()).toMatchObject({ outcome: 'not_found', replayed: false, data: null });
+      expect((await eventsOf([attachmentId])).filter(row => row.action === 'deleted')).toHaveLength(1);
+      const { rows } = await sql("select id from core.audit_log where event_type = 'knowledge.item.file_deleted' and subject_id = $1", [item]);
+      expect(rows).toHaveLength(1);
     });
 
     it.each([

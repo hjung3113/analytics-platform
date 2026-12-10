@@ -10,6 +10,7 @@ import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf, type Viewer } from '../log-knowledge/index.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -17,10 +18,10 @@ import { vfRowId } from './domain/vf-human-input.js';
 import { ISSUE_CREATE_TEXT } from './domain/validation-issue-input.js';
 import { vfItemIdField } from './domain/vf-review-snapshot.js';
 import {
-  insertVfItemIssueLink, lockVfItemIssueLink, readVfItemIssueLink, vfItemIssueTarget,
+  insertVfItemIssueLink, lockVfItemIssueLink, readVfItemIssueLink, vfItemIssueRequestTarget, vfItemIssueTarget,
 } from './repositories/vf-item-issue-links.js';
 import { issueOwner, lockIssueRound, missing } from './repositories/validation-issue-write.js';
-import { fieldErrors as issueFieldErrors, notFound } from './validation-issue-actions.js';
+import { fieldErrors as issueFieldErrors } from './validation-issue-actions.js';
 import { createValidationIssueService } from './validation-issue-service.js';
 
 /** The version of an item with no link; any other version names the existing link. */
@@ -80,6 +81,11 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
     }
 
     return {
+      replayTargets: (input, receipt) => replayTargetsOf(
+        ['lifecycle.vfIssueRequest', input.requestId],
+        ['lifecycle.issue', input.issueId],
+        ['lifecycle.issue', replayField(receipt, 'issueId')],
+      ),
       spec: {
         id: `logLifecycle.${name}`, menuId: 'log-model-round', inputKeys: Object.keys(schema.shape), permission,
         requiresScope: false, concurrency: 'version', invalidates: ['logLifecycle.vfReviewItems'],
@@ -87,24 +93,31 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
       async authorize(actor, tx, input) {
         // Every token is refused before any statement; a hidden target is missing before the capability refusal.
         if (currentAuthContext().kind !== 'session') return false;
-        if (await visibleTarget(tx, viewerOf(actor), input) === PROJECT_HIDDEN) return false;
-        return allowed(actor, tx);
+        const parsed = schema.safeParse(input);
+        if (!parsed.success) return allowed(actor, tx);
+        const viewer = viewerOf(actor);
+        const request = await vfItemIssueRequestTarget(tx, viewer, parsed.data.requestId) ?? missing();
+        if (!request.projectVisible || !await allowed(actor, tx)) {
+          // Preserve the missing-target result before disclosing a rights denial.
+          await visibleTarget(tx, viewer, input);
+          return false;
+        }
+        if ('issueId' in parsed.data) {
+          const issue = await issueOwner(tx, viewer, parsed.data.issueId);
+          if (issue.project_id !== request.projectId) missing();
+        }
+        return true;
       },
       authorizeAtCommit: allowed,
       validate(input) {
         const parsed = schema.safeParse(input);
         return parsed.success ? [] : fieldErrors(parsed.error.issues);
       },
-      async canReplay(tx, actor, input) {
-        // `authorize` already refused a hidden project before the replay lookup.
-        try { return await visibleTarget(tx, viewerOf(actor), input) !== null; }
-        catch (e) { if (notFound(e)) return false; throw e; }
-      },
       // The item lock serialises racing writers, so a second call meets the committed link here and never the primary key.
       async currentVersion(tx, actor, input) {
         const v = parse(input);
         const viewer = viewerOf(actor);
-        if (!await vfItemIssueTarget(tx, viewer, v)) return null;
+        await vfItemIssueTarget(tx, viewer, v) ?? missing();
         await lockVfItemIssueLink(tx, viewer.workspaceId, v);
         const link = await readVfItemIssueLink(tx, viewer, v);
         return link ? link.issueId ?? HIDDEN_LINK_VERSION : UNLINKED_VERSION;
