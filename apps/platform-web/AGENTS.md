@@ -4,8 +4,8 @@ The app assembles the platform packages (dev and tests inject the mock adapter).
 
 ## Invariants
 
-- **CPWEB-04** · `apps/platform-web/src` · Changing app assembly, including address mode, also affects the production real-server assembly with a restricted type environment — check the real production build · check: `pnpm --filter @ap/platform-web run build:real-prod`
-- **CPWEB-21** · `apps/platform-web/src/menus.ts` · Changing `GROUPS` order also affects E2E sidebar-order assertions — check `features-navigation.spec.ts`, `contract-shell.spec.ts` and `contract-features.spec.ts` · check: `pnpm --filter @ap/platform-e2e exec playwright test features-navigation.spec.ts contract-shell.spec.ts contract-features.spec.ts`
+- **CPWEB-04** · `apps/platform-web/src` · Assembly and address mode affect the real production build · check: `pnpm --filter @ap/platform-web build:real-prod`
+- **CPWEB-21** · `apps/platform-web/src/menus.ts` · `GROUPS` sets E2E sidebar order · check: `pnpm --filter @ap/platform-e2e exec playwright test features-navigation.spec.ts contract-shell.spec.ts contract-features.spec.ts`
 
 - **APP-01** · `apps/platform-web/src/__tests__/declarations/messages.test.ts` · Discover and validate the exported runtime dictionaries of registered menu and platform packages so a missing translation cannot escape through a module name · check: `apps/platform-web/src/__tests__/declarations/messages.test.ts`
 - **APP-02** · `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts` · Declare any response-specific equipment ID fields and check those IDs against the Scope master in a successful sample · check: `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts`

@@ -51,7 +51,7 @@ Shared list: rule 8 of the global worker rules.
 
 ## Browser Checks and Captures
 
-- Check changes to feature screens (`packages/feature/**`, `platform/**`) on the real server (`ops/platform-api/conductor/scripts/app-preview.py start … --backend --seed`; the engine's own `app-preview.py` has no `--backend`) so API permissions and stored data are exercised instead of mock data.
+- Check changes to feature screens (`packages/feature/**`, `platform/**`) on the real server using the [isolated feature preview](../../.agents/conductor/addenda/lens-ux.md#browser-evidence) to exercise API permissions and stored data.
 - Browser control is `ego-browser`; on failure (`ego-browser nodejs -e 'console.log(1)'`) say you substitute `apps/platform-e2e` Playwright.
 - Capture scripts live under `apps/platform-e2e` (so `@playwright/test` resolves) and are deleted when finished.
 - One dev-server port per worktree: `pnpm exec vite --host 127.0.0.1 --port 517x --strictPort`. Mock E2E uses 4190 for v1 (`E2E_PORT`) and 4194 for state (`E2E_STATE_PORT`). The SDK kit uses 4192 (`E2E_KIT_PORT`). Base-path previews use 4191 (`E2E_BASE_PATH_PORT`) and 4193 (`E2E_BASE_PATH_STATE_PORT`). All set `reuseExistingServer: false`. If a port is already in use, pick another port (PROFILE §Lanes) and leave the other process running.

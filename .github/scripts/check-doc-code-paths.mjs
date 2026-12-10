@@ -17,8 +17,8 @@
 //   report folder; only the repo's .gitignore files count, not a user's global excludes). There is no exception list: a line that names a path that must not exist is written without backticks.
 //
 // Guide rules (#3744): every tracked folder `AGENTS.md` has a 4096-byte `## Invariants` cap and an 8192-byte file cap (UTF-8).
-//   The temporary allowlist records measured ceilings for existing oversized guides. Lower the entry when pruning, or remove it once
-//   both sizes fit. A bullet that starts
+//   The temporary allowlist freezes measured ceilings by dimension. First entries require excess on origin/main. Once the list
+//   is on main, changes can only lower or remove ceilings. A bullet that starts
 //   with a bold ID-shaped token must read `- **<ID>** · `<repo path>` · <what must hold> · check: `<test path or command>``; other
 //   bullets are free text until they are rewritten as rules. An ID (`KRN-03`) is unique across the repo; the rule path and a check that is a
 //   path (no whitespace) must exist like any other path. Reviewers and implementers cite these IDs, so a renamed or deleted guard test fails
@@ -81,11 +81,78 @@ export function findMissing(documents, exists) {
 
 const INVARIANTS_MAX_BYTES = 4096;
 const GUIDE_MAX_BYTES = 8192;
+const ALLOWLIST_FILE = '.github/scripts/guide-size-allowlist.json';
+const GUIDE_BUDGETS = { fileBytes: GUIDE_MAX_BYTES, invariantsBytes: INVARIANTS_MAX_BYTES };
+const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/;
+const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
 export const RULE_ID = /[A-Z][A-Z0-9]*-\d{2,}/;
 // A rule-shaped start: a bold token with a dash and a digit, closed by `**` or followed by the rule separator ` ·` (a half-written
 // rule still fails). Bold prose such as `**phase-2 rollout**` is free text.
 const RULE_CANDIDATE = /^- \*\*[^*\s]*-\d[^*\s]*(?:\*\*| ·)/;
 const RULE = new RegExp(`^- \\*\\*(${RULE_ID.source})\\*\\* · \`([^\`]+)\` · (.+?) · check: \`([^\`]+)\`\\s*$`);
+
+function invariants(text) {
+  const lines = [...scanLines(text)];
+  const rawLines = text.split(/(?<=\n)/);
+  const body = [];
+  let active = false;
+  let sectionLine = 0;
+  let bytes = 0;
+  for (let index = 0; index < lines.length; index++) {
+    const current = lines[index];
+    const atx = !current.inFence && ATX_HEADING.exec(current.text);
+    const setext = !current.inFence && !atx && /^ {0,3}\w/.test(current.text) &&
+      SETEXT_UNDERLINE.exec(lines[index + 1]?.text ?? '');
+    if ((atx && atx[1].length <= 2) || setext) {
+      const heading = atx ? (atx[2] ?? '').replace(/[ \t]+#+[ \t]*$/, '').trim() : current.text.trim();
+      active = heading === 'Invariants' && (atx ? atx[1].length === 2 : setext[1][0] === '-');
+      if (active && sectionLine === 0) sectionLine = current.line;
+      if (setext) index++;
+      continue;
+    }
+    if (!active) continue;
+    bytes += Buffer.byteLength(rawLines[current.line - 1] ?? '');
+    if (!current.inFence) body.push(current);
+  }
+  return { body, bytes, sectionLine };
+}
+
+function allowlistProblems(sizes, baseSizes, guides, readBaseGuide) {
+  const problems = [];
+  const add = (problem) => problems.push({ file: ALLOWLIST_FILE, line: 1, problem });
+  if (!sizes || typeof sizes !== 'object' || Array.isArray(sizes)) {
+    add('expected a map of folder guides to byte ceilings');
+    return problems;
+  }
+  const guideTexts = new Map(guides.filter(({ file }) => file !== 'AGENTS.md').map(({ file, text }) => [file, text]));
+  for (const [file, ceilings] of Object.entries(sizes)) {
+    const current = guideTexts.get(file);
+    if (current === undefined || !ceilings || typeof ceilings !== 'object' || !Object.keys(ceilings).length) {
+      add(`${file}: expected a tracked folder guide and at least one byte ceiling`);
+      continue;
+    }
+    const base = baseSizes === null ? readBaseGuide(file) : null;
+    for (const [dimension, ceiling] of Object.entries(ceilings)) {
+      const cap = Object.hasOwn(GUIDE_BUDGETS, dimension) ? GUIDE_BUDGETS[dimension] : undefined;
+      if (cap === undefined || !Number.isSafeInteger(ceiling) || ceiling <= cap) {
+        add(`${file}: ${dimension} must be an integer ceiling above its standard cap`);
+        continue;
+      }
+      if (baseSizes === null) {
+        const measure = dimension === 'fileBytes' ? Buffer.byteLength : (text) => invariants(text).bytes;
+        if (base === null || measure(base) <= cap || ceiling !== measure(current)) {
+          add(`${file}: ${dimension} needs excess on origin/main and a ceiling equal to its measured bytes`);
+        }
+      } else {
+        const previous = baseSizes[file]?.[dimension];
+        if (!Number.isSafeInteger(previous) || ceiling > previous) {
+          add(`${file}: ${dimension} cannot be added or raised above its origin/main ceiling`);
+        }
+      }
+    }
+  }
+  return problems;
+}
 
 /** Broken `## Invariants` rules in folder guides (`AGENTS.md`): format, duplicate IDs, missing paths and byte budgets. */
 export function findRuleProblems(documents, exists, legacySizes = {}) {
@@ -93,19 +160,9 @@ export function findRuleProblems(documents, exists, legacySizes = {}) {
   const seen = new Map(); // ID -> "file:line"
   for (const { file, text } of documents) {
     if (path.posix.basename(file) !== 'AGENTS.md') continue;
-    let inSection = false;
-    let sectionLine = 0;
-    let invariantsBytes = 0;
-    const rawLines = text.split(/(?<=\n)/);
-    for (const { line, text: content, inFence } of scanLines(text)) {
-      if (!inFence && /^#{1,2} /.test(content)) {
-        inSection = /^## Invariants\s*$/.test(content);
-        if (inSection && sectionLine === 0) sectionLine = line;
-        continue;
-      }
-      if (!inSection) continue;
-      invariantsBytes += Buffer.byteLength(rawLines[line - 1] ?? '');
-      if (inFence || !RULE_CANDIDATE.test(content)) continue;
+    const { body, bytes: invariantsBytes, sectionLine } = invariants(text);
+    for (const { line, text: content } of body) {
+      if (!RULE_CANDIDATE.test(content)) continue;
       const match = RULE.exec(content);
       if (!match) {
         const format = '- **<ID>** · `<path>` · <what must hold> · check: `<test or command>`';
@@ -139,13 +196,8 @@ export function guideRules(documents) {
   const rules = [];
   for (const { file, text } of documents) {
     if (path.posix.basename(file) !== 'AGENTS.md') continue;
-    let inSection = false;
-    for (const { line, text: content, inFence } of scanLines(text)) {
-      if (!inFence && /^#{1,2} /.test(content)) {
-        inSection = /^## Invariants\s*$/.test(content);
-        continue;
-      }
-      const match = inSection && !inFence ? RULE.exec(content) : null;
+    for (const { line, text: content } of invariants(text).body) {
+      const match = RULE.exec(content);
       if (match) rules.push({ file, line, id: match[1], target: match[2].replace(/:\d+(?:[-:]\d+)*$/, ''), check: match[4] });
     }
   }
@@ -267,6 +319,28 @@ function selfTest() {
   assert(limits(legacyText + 'y', legacy).length === 1, 'an allowlisted file cannot grow');
   assert(limits(legacyText.replace('x\n## Other\nx', 'xy\n## Other\n'), legacy).length === 1, 'an allowlisted section cannot grow within the same file size');
   assert(limits(legacyText, legacy, 'b/AGENTS.md').length === 2, 'an allowlist entry cannot cover another guide');
+  for (const heading of [' ## Invariants', '## Invariants ##', '##\tInvariants', 'Invariants\n----------']) {
+    assert(limits(heading + '\n' + exactSection + 'x').some((p) => p.includes('4097')), `alternate heading counts bytes: ${heading}`);
+    assert(guideRules([{ ...ruleIdGuide, text: ruleIdGuide.text.replace('## Invariants', heading) }]).length === 1,
+      `alternate heading collects rules: ${heading}`);
+  }
+  const frozen = { [cappedGuide.file]: { fileBytes: 9000 } };
+  const initial = (baseText, sizes = frozen) => allowlistProblems(sizes, null, [{ ...cappedGuide, text: 'x'.repeat(9000) }], () => baseText);
+  assert(initial('x'.repeat(8193)).length === 0, 'the initial measured ceiling is allowed for existing excess');
+  assert(initial(null).length === 1, 'a guide added by the PR cannot get a ceiling');
+  assert(initial('x'.repeat(8192)).length === 1, 'a guide within the base cap cannot get a ceiling');
+  const sectionFreeze = { [cappedGuide.file]: { invariantsBytes: 4098 } };
+  const documents = [{ ...cappedGuide, text: legacyText }];
+  assert(allowlistProblems(sectionFreeze, null, documents, () => 'x'.repeat(9000)).length === 1,
+    'an existing file excess cannot grandfather a newly oversized section');
+  assert(initial('x'.repeat(8193), { [cappedGuide.file]: { fileBytes: 9001 } }).length === 1, 'the initial ceiling must equal measured bytes');
+  assert(initial('x'.repeat(8193), { [cappedGuide.file]: { fileBytes: 'unlimited' } }).length === 1, 'a ceiling must be a safe integer');
+  assert(allowlistProblems(frozen, {}, documents, () => legacyText).length === 1, 'a frozen list rejects new paths');
+  assert(allowlistProblems(legacy, frozen, documents, () => legacyText).length === 2, 'a frozen list rejects raised ceilings and new dimensions');
+  assert(allowlistProblems({ [cappedGuide.file]: { fileBytes: '9000' } }, frozen, documents, () => legacyText).length === 1,
+    'a frozen list rejects a numeric string ceiling');
+  assert(allowlistProblems({ [cappedGuide.file]: { fileBytes: 8500 } }, frozen, documents, () => legacyText).length === 0,
+    'a frozen list accepts lower ceilings');
   const parsed = guideRules([{ file: 'pkg/AGENTS.md', text: guide }, { file: 'pkg/README.md', text: guide }]);
   assert(parsed.length > 0 && parsed.every((rule) => rule.file === 'pkg/AGENTS.md' && /^[A-Z]+-\d{2,}$/.test(rule.id)), 'guideRules reads folder guides only');
   const lined = guideRules([{ file: 'a/AGENTS.md', text: ['## Invariants', '- **KRN-09** · `packages/sdk/a.ts:12-30` · x · check: `pnpm test`'].join('\n') }]);
@@ -298,7 +372,12 @@ function main() {
   const exists = repoExists(root);
   const missing = findMissing(documents, exists);
   const legacySizes = JSON.parse(readFileSync(new URL('./guide-size-allowlist.json', import.meta.url), 'utf8'));
-  const rules = findRuleProblems(guides, exists, legacySizes);
+  const base = git(root, ['rev-parse', '--verify', 'origin/main^{commit}']).trim();
+  const basePaths = new Set(git(root, ['ls-tree', '-r', '--name-only', '-z', base]).split('\0'));
+  const readBase = (file) => basePaths.has(file) ? git(root, ['show', `${base}:${file}`]) : null;
+  const baseAllowlist = readBase(ALLOWLIST_FILE);
+  const ceilings = allowlistProblems(legacySizes, baseAllowlist === null ? null : JSON.parse(baseAllowlist), guides, readBase);
+  const rules = ceilings.length ? ceilings : findRuleProblems(guides, exists, legacySizes);
   if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules }, null, 2));
   else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);

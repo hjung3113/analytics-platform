@@ -19,6 +19,7 @@
 //           `tooling/sdk/previous-bundle.json` (the SDK upgrade-gate pin, which runs after the tag when no release is open; owner 2026-12-07, #3732);
 //           the row says so. Any second file puts the PR back under the check.
 //   budget  raising either number in .github/ci-budget.json requires the ci-budget-ok label; deletion or invalid values always fail.
+//   migrations  a changed Drizzle journal preserves the latest base entries and appends consecutive numbers with increasing timestamps.
 //   menu    editing a menus/<system>/<group> or platform/<feature> "version" line or CHANGELOG.md fails unless that PR also deletes one
 //           changes/<issue>.md of the same menu (the release fold). An added, removed or unedited moved menu and an ap.sdk-only
 //           package.json change pass. The FAIL line names the menu and points at menus/AGENTS.md.
@@ -49,7 +50,7 @@
 //       --head: the commit judged (default HEAD); the pre-push hook passes each pushed sha.
 //       --diff-only (the pre-push hook `.githooks/pre-push`; the PR body rows are CI's): the body rows (rounds, docs, sections, review,
 //       tests) show «not checked»; rows a body line or an owner label can still answer (size, scope, a CI budget raise) show
-//       «warn» and pass; only rows with no such escape fail (menu changelog, release notes, a deleted or invalid CI budget).
+//       «warn» and pass; only rows with no such escape fail (migration order, menu changelog, release notes, a deleted or invalid CI budget).
 //       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
 //       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the untagged release files on <ref>, and the title from
 //       the last commit unless given. Rounds counts no pushes (only the review-round fix commits); labels are the ones you expect the PR to carry.
@@ -60,6 +61,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 export const MAX_LINES = 400;
 export const MAX_FILES = 40;
@@ -87,6 +89,7 @@ export const INTENT_SECTIONS = ['왜', '무엇을 바꿨나', '먼저 볼 곳 ·
 const RELEASE_CHANGE_COLUMN = '사용자에게 무엇이 달라졌나';
 const RELEASE_WHY_COLUMN = '왜';
 const RELEASE_NOTES_FILE = /^\.planning\/releases\/v\d+\.\d+\.\d+\.md$/;
+const MIGRATION_JOURNAL = 'apps/platform-api/migrations/meta/_journal.json';
 // tier.sh's test and doc paths: a change only there is light (#3746). The tests row adds the Python test names.
 const TIER_TEST = /(\/__tests__\/|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$)/;
 const TEST_FILE = new RegExp(`${TIER_TEST.source}|(^|/)test_[^/]*\\.py$|_test\\.py$`);
@@ -115,8 +118,40 @@ export function answerable(verdict, reason) {
 }
 
 /** The job's verdict: every row ok (a warning or «not checked» row is ok). */
-export function guardOk({ size, rounds, scope, budget, menuChangelog, docs, intent }) {
+export function guardOk({ size, rounds, scope, budget, migration, menuChangelog, docs, intent }) {
+  if (migration?.ok === false) return false;
   return size.ok && rounds.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok && intent.ok;
+}
+
+function changedJournal(files) {
+  return files.find((file) => file.filename === MIGRATION_JOURNAL || file.previous_filename === MIGRATION_JOURNAL);
+}
+
+function migrationVerdict(base, head) {
+  const fail = (detail) => ({ ok: false, detail });
+  let before, after;
+  try {
+    before = JSON.parse(base)?.entries;
+    after = JSON.parse(head)?.entries;
+  } catch {
+    return fail('malformed migration journal');
+  }
+  if (!Array.isArray(before) || !Array.isArray(after)) return fail('missing migration journal or entries');
+  if (!isDeepStrictEqual(before, after.slice(0, before.length))) {
+    return fail('sync with the latest base journal and append after its last entry');
+  }
+  let previous = before.at(-1) ?? { idx: -1, when: -1 };
+  for (const next of after.slice(before.length)) {
+    if (next?.idx !== previous.idx + 1 || typeof next.tag !== 'string' ||
+        !next.tag.startsWith(`${String(next.idx).padStart(4, '0')}_`)) {
+      return fail('appended entries need consecutive indices and matching tag numbers');
+    }
+    if (!Number.isSafeInteger(next.when) || next.when <= previous.when) {
+      return fail('appended entries need strictly increasing integer when values');
+    }
+    previous = next;
+  }
+  return { ok: true, detail: 'journal preserves the base and appends in order' };
 }
 const RELEASE_FILE = /^v(\d+)\.(\d+)\.(\d+)\.md$/;
 const BUDGET_FILE = '.github/ci-budget.json';
@@ -454,7 +489,7 @@ function intentRows(intent, mark) {
   return rows;
 }
 
-export function summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs, intent }) {
+export function summarize({ size, rounds, scope, budget, migration, labelEvents, releaseFiles, menuChangelog, docs, intent }) {
   const releases = releaseFiles?.length ? releaseFiles.join(' + ') : null;
   const mark = (ok) => (ok ? 'ok' : 'FAIL');
   const markOf = (v) => (v.warn ? 'warn' : mark(v.ok));
@@ -472,6 +507,7 @@ export function summarize({ size, rounds, scope, budget, labelEvents, releaseFil
     rows.push(`| docs | ${mark(docs.ok)} | ${detail} |`);
   }
   if (budget) rows.push(`| CI budget | ${markOf(budget)} | ${budget.detail}${warned(budget)} |`);
+  if (migration) rows.push(`| migration order | ${mark(migration.ok)} | ${migration.detail} |`);
   if (menuChangelog) {
     const detail = menuChangelog.ok
       ? 'version and CHANGELOG change only when that menu deletes a fragment'
@@ -884,6 +920,32 @@ function localSelfTest() {
     assert.equal(local('--diff-only', '--head', first), 0, 'the body rows are not checked before a PR exists');
     assert.match(out.join('\n'), /\| review \| not checked \|/);
     assert.equal(local('--diff-only'), 1, 'a deleted CI budget fails even with --diff-only, and HEAD is the default head');
+    const journal = MIGRATION_JOURNAL;
+    const entry = (idx, when, name = 'migration') => ({ idx, when, tag: `${String(idx).padStart(4, '0')}_${name}` });
+    const writeJournal = (...entries) => put(journal, JSON.stringify({ entries }));
+    const firstEntry = entry(0, 10);
+    const parallel = entry(1, 20, 'parallel');
+    run('checkout', '-q', 'main');
+    writeJournal(firstEntry);
+    run('add', '-A', '--', journal); run('commit', '-qm', 'journal base');
+    run('checkout', '-qb', 'migration');
+    writeJournal(firstEntry, entry(1, 25));
+    run('add', '-A', '--', journal); run('commit', '-qm', 'append');
+    assert.equal(local('--diff-only'), 0, 'appending a migration passes');
+    run('checkout', '-q', 'main');
+    writeJournal(firstEntry, parallel);
+    run('add', '-A', '--', journal); run('commit', '-qm', 'parallel append');
+    run('checkout', '-q', 'migration');
+    assert.equal(local('--diff-only'), 1, 'a collision with the latest base fails before push');
+    assert.match(out.join('\n'), /\| migration order \| FAIL \|/);
+    for (const next of [entry(2, 20), entry(3, 30), { ...entry(2, 30), tag: '0001_duplicate' }]) {
+      writeJournal(firstEntry, parallel, next);
+      run('add', '-A', '--', journal); run('commit', '-qm', 'invalid append');
+      assert.equal(local('--diff-only'), 1, `invalid journal entry fails: ${JSON.stringify(next)}`);
+    }
+    writeJournal(firstEntry, parallel, entry(2, 30));
+    run('add', '-A', '--', journal); run('commit', '-qm', 'ordered append');
+    assert.equal(local('--diff-only'), 0, 'renumbering and retiming after syncing the base passes');
   } finally {
     console.log = log; console.error = error;
     process.chdir(cwd);
@@ -926,6 +988,12 @@ async function main() {
   const runs = (await paged(`/repos/${repo}/actions/workflows/ci.yml/runs?event=pull_request&branch=${encodeURIComponent(pr.head.ref)}`))
     .filter((r) => r.head_repository?.full_name === pr.head.repo?.full_name && r.created_at >= pr.created_at);
   const baseRef = encodeURIComponent(scopeBaseRef(pr));
+  const journal = changedJournal(files);
+  const readJournal = (ref) => api(`/repos/${repo}/contents/${MIGRATION_JOURNAL}?ref=${ref}`, { raw: true });
+  const migration = journal && migrationVerdict(...await Promise.all([
+    readJournal(baseRef),
+    journal.status === 'removed' || journal.filename !== MIGRATION_JOURNAL ? null : readJournal(pr.head.sha),
+  ]));
   const dir = await api(`/repos/${repo}/contents/.planning/releases?ref=${baseRef}`).catch(() => []);
   const tags = (await paged(`/repos/${repo}/git/matching-refs/tags/v`)).map((r) => r.ref.replace(/^refs\/tags\//, ''));
   const releaseFiles = openReleaseFiles((Array.isArray(dir) ? dir : []).map((e) => e.name), tags);
@@ -961,12 +1029,12 @@ async function main() {
   const rounds = roundsVerdict(runs.length, pr.body, commits.map((c) => c.commit.message.split('\n')[0]));
   const scope = scopeVerdict({ closes, baseScope: unionScope(baseTexts), headScope: unionScope(headTexts), labels, pinOnly: isUpgradePinOnly(files) });
   const menuChangelog = menuChangelogVerdict(files);
-  const text = summarize({ size, rounds, scope, budget, labelEvents, releaseFiles, menuChangelog, docs, intent });
+  const text = summarize({ size, rounds, scope, budget, migration, labelEvents, releaseFiles, menuChangelog, docs, intent });
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
-  if (!guardOk({ size, rounds, scope, budget, menuChangelog, docs, intent })) {
+  if (!guardOk({ size, rounds, scope, budget, migration, menuChangelog, docs, intent })) {
     const menuFail = menuChangelog.ok ? '' : ` ${menuChangelog.menus.join(', ')} (menus/AGENTS.md).`;
-    console.error(`pr-guard: FAIL (size=${size.ok} rounds=${rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok} ${intentFlags(intent)}).${menuFail} Rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
+    console.error(`pr-guard: FAIL (size=${size.ok} rounds=${rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} migrations=${migration?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok} ${intentFlags(intent)}).${menuFail} Rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
     process.exit(1);
   }
 }
@@ -1009,6 +1077,7 @@ function localCheck(argv) {
     return result.status === 0 ? result.stdout : null;
   };
   const tags = git(['tag', '--list', 'v*']).split('\n').filter(Boolean);
+  const migration = changedJournal(files) && migrationVerdict(show(base, MIGRATION_JOURNAL), show(head, MIGRATION_JOURNAL));
   const releaseFiles = openReleaseFiles(git(['ls-tree', '--name-only', base, '.planning/releases/']).split('\n').map((p) => p.replace(/^.*\//, '')), tags);
   const releaseTexts = (ref) => releaseFiles.map((name) => show(ref, `.planning/releases/${name}`));
   let budget;
@@ -1035,10 +1104,10 @@ function localCheck(argv) {
   const scopeRow = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts(head)), labels, pinOnly: isUpgradePinOnly(files) });
   const scope = diffOnly ? answerable(scopeRow, `\`${SCOPE_LABEL}\` can answer`) : scopeRow;
   const menuChangelog = menuChangelogVerdict(files);
-  console.log(summarize({ size, rounds, scope, budget, labelEvents: [], releaseFiles, menuChangelog, docs, intent }));
+  console.log(summarize({ size, rounds, scope, budget, migration, labelEvents: [], releaseFiles, menuChangelog, docs, intent }));
   if (!bodyFile && !diffOnly) console.error('pr-guard --local: no --body-file, so the body lines and sections were read from an empty body');
-  const ok = guardOk({ size, rounds, scope, budget, menuChangelog, docs, intent });
-  if (!ok) console.error(`pr-guard --local: FAIL (size=${size.ok} rounds=${rounds.notChecked ? 'unchecked' : rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.notChecked ? 'unchecked' : docs.ok} ${intentFlags(intent)}). Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
+  const ok = guardOk({ size, rounds, scope, budget, migration, menuChangelog, docs, intent });
+  if (!ok) console.error(`pr-guard --local: FAIL (size=${size.ok} rounds=${rounds.notChecked ? 'unchecked' : rounds.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} migrations=${migration?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.notChecked ? 'unchecked' : docs.ok} ${intentFlags(intent)}). Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
   return ok ? 0 : 1;
 }
 
