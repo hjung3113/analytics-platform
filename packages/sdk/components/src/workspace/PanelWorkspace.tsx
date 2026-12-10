@@ -26,6 +26,8 @@ import { WorkspaceGroupActions } from './WorkspaceGroupActions';
 import { WorkspaceSelectionDrag } from './WorkspaceSelectionDrag';
 import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdges } from './WorkspaceEdges';
+import { createPortal } from 'react-dom';
+import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
 import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage, type PreferenceWrite, type WorkspaceStorageTarget } from './state/storage';
 import { applyCommand } from './state/commands';
 import { normalizeWorkspace } from './state/read';
@@ -626,10 +628,18 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     readOnly,
   });
 
-  const peekTrigger = useRef<HTMLElement | null>(null);
+  const edgeButtons = useRef(new Map<string, HTMLButtonElement>());
+  const setEdgeButton = useCallback((id: string, node: HTMLButtonElement | null) => {
+    if (node) edgeButtons.current.set(id, node);
+    else edgeButtons.current.delete(id);
+  }, []);
+  const focusEdge = useCallback((id: string) => { focusSoon(() => edgeButtons.current.get(id)); }, []);
   const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
   const activePeek = !edgesNarrow && peek && state.panels?.[peek.panelId]?.place.at === 'edge' ? peek : null;
-  const dismissPeek = useCallback(() => { setPeek(null); focusSoon(() => peekTrigger.current?.isConnected ? peekTrigger.current : null); }, []);
+  const dismissPeek = useCallback(() => {
+    setPeek(null);
+    if (peek) focusEdge(peek.panelId);
+  }, [peek, focusEdge]);
   const rememberEdgeTooltipEscape = (event: globalThis.KeyboardEvent) => {
     // Radix calls this before it prevents the native Escape event to dismiss the tooltip.
     if (!event.defaultPrevented) edgeTooltipEscapes.add(event);
@@ -786,9 +796,9 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     };
     const collapse = (edge: PanelEdge, { fromMenu }: { fromMenu: boolean }) => {
       setPeek(null); setMaximized(null);
-      const focusEdge = () => { focusSoon(() => root.current?.querySelector<HTMLElement>(`[data-workspace-edge-panel="${id}"]`)); };
-      if (fromMenu) closeFocus.current = focusEdge;
-      else focusEdge();
+      // A top chip may sit in a DrillLayout path row, outside this workspace's root.
+      if (fromMenu) closeFocus.current = () => { focusEdge(id); };
+      else focusEdge(id);
       dispatch({ type: 'collapse', panelId: id, edge });
     };
     const float = () => {
@@ -865,13 +875,13 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   const leftItems = edgeItems('left');
   const topItems = edgeItems('top');
   const hasTop = topItems.length > 0;
+  const edgeSlot = useWorkspaceEdgeSlot(hasTop);
   const railPx = leftItems.length ? WORKSPACE_RAIL_PX : 0;
   const openPeek = (id: string, trigger: HTMLElement) => {
     if (activePeek?.panelId === id) { dismissPeek(); return; }
     const dock = fitSlot.current?.querySelector('[data-dock-layout]')?.getBoundingClientRect();
     const tab = trigger.getBoundingClientRect();
     const area = { width: dock?.width || FLOAT_LARGE.width, height: dock?.height || FLOAT_LARGE.height };
-    peekTrigger.current = trigger;
     setPeek(clampFloatingPanel({ panelId: id, x: (edgeOf(id) ?? 'top') === 'top' ? Math.max(0, tab.left - (dock?.left ?? 0)) : 0, y: PEEK_TOP, width: FLOAT_SMALL.width, height: Math.min(FLOAT_SMALL.height, Math.max(1, area.height - PEEK_TOP)) }, area));
   };
 
@@ -894,7 +904,11 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     ? <><ToolbarAnalysisPanelAdd workspace={destinations} />{toolbarActions}</>
     : toolbarActions;
   const actions = panelAddDrag && toolbar !== undefined ? <PanelAddDragContext.Provider value={addDrag.start}>{toolbar}</PanelAddDragContext.Provider> : toolbar;
+  // #3999 (owner decision 1A): no strip box. Inside a DrillLayout the top chips go to the end of its path row; else a plain row above the panels.
+  const topEdges = <WorkspaceEdges edge="top" items={topItems} label={m('workspaceTopEdge')} peekId={activePeek?.panelId ?? null}
+    onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} alignEnd={edgeSlot.host !== null} />;
   return <WorkspaceDepthProvider value={depth}>
+    <WorkspaceEdgeSlotBoundary value={edgeSlot.boundary}>
     <AnalysisPanelAddContext.Provider value={destinations}>
     <div ref={root} data-panel-workspace data-workspace-mode={rows ? 'stack' : 'fit'} data-workspace-compact={compact ? '' : undefined} data-workspace-density={densePage ? 'compact' : undefined} className={cn(rows ? 'flex w-full min-w-0 flex-col' : 'flex h-full min-h-0 w-full min-w-0 flex-col', densePage ? 'gap-1.5' : 'gap-2')}
       onKeyDown={event => {
@@ -908,12 +922,11 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       }}>
       {!hosted && <WorkspaceToolbar label={tx(label)} commands={commands} onShown={focusTab} actions={actions} />}
       {hosted && actions !== undefined && <div data-workspace-actions className="flex items-center justify-end gap-2">{actions}</div>}
-      <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1', hasTop && 'rounded-card border border-border-card')}>
-        <WorkspaceEdges edge="top" items={topItems} label={m('workspaceTopEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} />
-        {/* The dock group edges share the frame's stroke and the chip row's divider. */}
-        <div className={cn('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)]', !rows && 'min-h-0 flex-1', hasTop && '-m-px')}
+      {edgeSlot.host ? createPortal(topEdges, edgeSlot.host) : topEdges}
+      <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1')}>
+        <div className={cn('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)]', !rows && 'min-h-0 flex-1')}
           style={{ '--workspace-free-start': `${railPx}px` } as CSSProperties}>
-          <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} />
+          <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} />
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
             <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
               floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek }}
@@ -937,5 +950,6 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
       </div>
     </div>
     </AnalysisPanelAddContext.Provider>
+    </WorkspaceEdgeSlotBoundary>
   </WorkspaceDepthProvider>;
 }

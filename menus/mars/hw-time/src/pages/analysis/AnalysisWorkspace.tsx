@@ -124,7 +124,7 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
 
 type BarsProps = {
   depth: Step; queries: MatrixQueries; typeId: string | null; motionId: string | null; moduleId: string | null; filter: HwTimeFilter;
-  options: readonly PanelOption[]; values: PanelOptionValues; onChange: (id: string, value: string | boolean) => void;
+  values: PanelOptionValues;
   onOpenTrend: (target: string, row: string) => void;
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
@@ -172,19 +172,18 @@ function useMatrices(queries: MatrixQueries) {
 }
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
-function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, options, values, onChange, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues }: BarsProps) {
+function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues }: BarsProps) {
   const { pageParam, setPage } = usePlatform();
   const matrices = useMatrices(queries);
   const row = pageParam('row');
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
-  const changeOption = useStableCallback(onChange);
   const revealTrend = useStableCallback(onOpenTrend);
   const write = useStableCallback(setPage);
-  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} options={options} values={values} onChange={changeOption} onOpenTrend={revealTrend} setPage={write}
+  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} setPage={write}
     previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} />;
 }
 
-const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, options, values, onChange: changeOption, onOpenTrend: revealTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage }: BarsChartProps) {
+const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage }: BarsChartProps) {
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const { lang } = useI18n();
@@ -237,7 +236,6 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     ? cell.moduleId === moduleId && cell.equipmentId === selected
     : rowLabel(cell.equipmentId, cell.moduleId) === selected));
   const activeCategory = hasObservation && shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
-  const chartOptions = options.map(option => option.id === 'group' ? { ...option, hidden: depth === 1 || depth === 4 } : option);
   const pointActions = (point: ChartPoint) => {
     const actions: ChartPointAction[] = [];
     if (drillLevel) actions.push({ id: 'drill', label: m('drillTo', { value: drillValue(point) }), onSelect: drill });
@@ -248,8 +246,6 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   if (allMotions) chartId = 'hw-module-motions';
   const scaleText = depth === 1 ? m('scaleTypes', { equipment: String(shaped.equipmentCount), types: String(filter.types.length) })
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
-  // The panel options open the chart's tool row (#2459, owner-confirmed variant B): the inline values say the state, so no chip row.
-  const toolbarStart = !previous && !allMotions ? <PanelOptions options={chartOptions} values={values} onChange={changeOption} /> : undefined;
   const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue } : undefined;
   const sourceMotion = allMotions ? null : motionId;
   const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, filter.motions, { projected: true });
@@ -263,7 +259,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
   return <div className="flex h-full min-h-0 flex-col">
-    <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item" toolbarStart={toolbarStart}
+    <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
@@ -793,6 +789,7 @@ function selectionPublisher(config: PanelConfiguration, catalog: ReturnType<type
 
 function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onOpenTrend' | 'analysisSelectionOutput' | 'highlightedValues'> & {
   owner: string;
+  options: readonly PanelOption[]; onChange: (id: string, value: string | boolean) => void;
   step: Step; trend: string | null; pins: ReturnType<typeof usePinnedPanels>; onDrill: (id: string) => void;
   catalog: ReturnType<typeof panelCatalog>; publisher: ReturnType<typeof selectionPublisher>;
   savedPanels: ReturnType<typeof useWorkspacePanels>;
@@ -951,16 +948,17 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     <RecipePanel id={panel} open={explained === slot} context={panelContext} primary={primary} canPin={canPin} onClose={() => setExplained(null)}>{front}</RecipePanel>;
   const restoredPrimary = added.find(panel => panel.slot === 'current')?.instance;
   const currentDeclaration = step === 4 && restoredPrimary ? declaredPanelId(restoredPrimary) : undefined;
+  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend };
   const panels: PanelWorkspacePanel[] = [
     { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: 640, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
-    ...(step > 1 ? [{ id: 'previous', icon: History, title: barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: 640, render: () => <Bars {...props} onOpenTrend={onOpenTrend} depth={(step - 1) as Step} previous /> }] : []),
+    ...(step > 1 ? [{ id: 'previous', icon: History, title: barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: 640, render: () => <Bars {...barInputs} depth={(step - 1) as Step} previous /> }] : []),
     { id: 'current', title: currentTitle, primary: true, minWidth: 320, preferredHeight: 640,
       declarationId: currentDeclaration,
       analysisSelectionSourceId: currentHostsSelection ? sourcePanelId : undefined,
       render: () => {
         const front = dayPanel
           ? renderEquipmentDays(currentTitle)
-          : <SelectionSourceBars {...props} onOpenTrend={onOpenTrend} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />;
+          : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />;
         return currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: true }) : front;
       } },
     ...extraPanels.map(({ id, instance, item }): PanelWorkspacePanel => {
@@ -1029,7 +1027,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           case 'moduleMotions': {
             const input = projectQueryInputs(panelDeclarations.moduleMotions, panelContext);
             const display = projectDisplayInputs(panelDeclarations.moduleMotions, panelContext);
-            return <SelectionSourceBars {...props} onOpenTrend={onOpenTrend} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions instanceId={sourceSlot === id ? sourceId : undefined} />;
+            return <SelectionSourceBars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions instanceId={sourceSlot === id ? sourceId : undefined} />;
           }
           case 'table': {
             if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} />;
@@ -1228,12 +1226,16 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
       revealRequest={reveal && { ...reveal, panelId: workspaceSlot(reveal.panelId) }}
       removedPanels={savedPanels.removed}
-      toolbarActions={<PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
+      toolbarActions={<>
+        {/* #3999 (owner decision 2A): these options change every panel, so they sit in the workspace row, folded. */}
+        <PanelOptions collapsed options={props.options} values={props.values} onChange={props.onChange} />
+        <PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
         const next = toolbarRequirements.get(item.id as CatalogId);
         return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;
       }} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
         chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
-        onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />}
+        onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />
+      </>}
       analysisPanelAddition={{ items: additionItems, hold: true, returnsOpened: true, onAdd: draft => {
         // Follow reads the URL selection so later picks also apply; hold keeps the draft's inputs (#2862).
         const panelId = draft.source.split('/')[1]!;

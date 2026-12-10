@@ -2343,7 +2343,7 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(document.querySelector('[data-workspace-edge]')).toBeNull();
     expect(document.querySelector('[data-dock-rows]')).toHaveStyle({ '--dock-rows-box': `${before[0]! + before[1]! + 6}px` });
   });
-  it('puts the full top strip above a 36px left rail and the remaining dock track', async () => {
+  it('puts the plain top chip row above a 36px left rail and the remaining dock track, outside a frame without card classes (#3999)', async () => {
     mountWorkspace();
     await ready();
     await chooseFromMenu('선택기 동작', '위로 접기');
@@ -2352,8 +2352,14 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     const left = edge('detail').closest('[data-workspace-edge="left"]')!;
     const dock = document.querySelector('[data-workspace-dock]')!;
     const row = dock.parentElement!;
-    expect(top.nextElementSibling).toBe(row);
-    expect(top.parentElement).toHaveAttribute('data-workspace-frame');
+    const frame = row.parentElement!;
+    expect(frame).toHaveAttribute('data-workspace-frame');
+    expect(frame.className).toBe('flex min-w-0 flex-col min-h-0 flex-1');
+    expect(row.className).toBe('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)] min-h-0 flex-1');
+    // Without a DrillLayout the chips are a plain row of the workspace column: no border, card or painted surface.
+    expect(top.parentElement).toHaveAttribute('data-panel-workspace');
+    expect(top.nextElementSibling).toBe(frame);
+    expect(top.className).not.toMatch(/border|rounded|bg-surface/);
     expect(left).toHaveStyle({ '--workspace-rail-width': '36px' });
     expect(left).toHaveClass('col-start-1');
     expect(row).toHaveStyle({ '--workspace-free-start': '36px' });

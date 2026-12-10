@@ -1028,8 +1028,16 @@ describe('HW Time approved stepped workspace', () => {
     expect(config().primary).toBe('current'); expect(chart().legend).toBe(legend);
     expect(addButton()).toBeTruthy();
     const current = within(screen.getByRole('region', { name: 'panel current' }));
-    for (const name of ['정렬: 원래 순서', '최소·최대: 끔', '시작 맞춤: 끔']) expect(current.getByRole('button', { name })).toBeTruthy();
-    expect(current.queryByRole('radio', { name: '설비 › Module' }) !== null).toBe(step === 2 || step === 3);
+    // #3999 (owner decision 2A): the options sit folded in the workspace actions row, never in a panel head.
+    const view = within(screen.getByTestId('workspace-actions')).getByRole('button', { name: '보기' });
+    for (const name of ['정렬: 원래 순서', '최소·최대: 끔', '시작 맞춤: 끔']) expect(current.queryByRole('button', { name })).toBeNull();
+    expect(current.queryByRole('radio', { name: '설비 › Module' })).toBeNull();
+    view.focus();
+    fireEvent.keyDown(view, { key: 'Enter' });
+    const menu = await screen.findByRole('menu');
+    const grouping = within(menu).queryByRole('menuitemradio', { name: '설비 › Module' });
+    if (step === 2 || step === 3) expect(grouping).not.toBeNull();
+    else expect(grouping).toBeNull();
     expect(screen.queryByTestId('hw-time-filter-panel')).toBeNull();
     if (step === 4) {
       await screen.findByTestId('hw-overview-trend');
@@ -1166,14 +1174,22 @@ describe('HW Time approved stepped workspace', () => {
     expect(chart()).toMatchObject({ minMax: true, startAlign: true });
     expect(chart('hw-previous')).toMatchObject({ minMax: true, startAlign: true });
     expect(chart().rowGroups.header).toBe('Module');
-    fireEvent.keyDown(screen.getByRole('button', { name: '정렬: 합 큰 순' }), { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: '합 작은 순' })); await settle();
-    expect(screen.getByRole('button', { name: '정렬: 합 작은 순' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('radio', { name: '설비 › Module' }));
+    // The options come from the workspace «보기» menu (#3999, owner decision 2A).
+    const view = () => within(screen.getByTestId('workspace-actions')).getByRole('button', { name: '보기' });
+    const choose = async (role: 'menuitemradio' | 'menuitemcheckbox', name: string) => {
+      view().focus();
+      fireEvent.keyDown(view(), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole(role, { name })); await settle();
+    };
+    await choose('menuitemradio', '합 작은 순');
+    await choose('menuitemcheckbox', '최소·최대: 켬');
+    await choose('menuitemradio', '설비 › Module');
     expect(chart().rowGroups.header).toBe('설비');
-    fireEvent.click(screen.getByRole('button', { name: '최소·최대: 켬' }));
     expect(chart().minMax).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: '시작 맞춤: 켬' }));
+    view().focus(); fireEvent.keyDown(view(), { key: 'Enter' });
+    expect((await screen.findByRole('menuitemradio', { name: '합 작은 순' })).getAttribute('aria-checked')).toBe('true');
+    expect(chart().rowGroups.header).toBe('설비');
+    await choose('menuitemcheckbox', '시작 맞춤: 켬');
     expect(chart().startAlign).toBe(false);
     fireEvent.click(node('Pump')); await settle();
     expect(chart()).toMatchObject({ minMax: false, startAlign: false });

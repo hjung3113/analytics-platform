@@ -30,10 +30,12 @@ function edgeButton(rail: HTMLDivElement, id: string) {
 }
 
 /** One tab stop per toolbar; arrow keys change focus, Enter/Space open a non-modal peek. */
-export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEscape, style }: {
+export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEscape, setButton, alignEnd, style }: {
   style?: CSSProperties;
   edge: PanelEdge; items: WorkspaceEdgeItem[]; label: string; peekId: string | null; onPeek: (id: string, trigger: HTMLElement) => void;
   onTooltipEscape: (event: globalThis.KeyboardEvent) => void;
+  setButton?: (id: string, node: HTMLButtonElement | null) => void;
+  alignEnd?: boolean;
 }) {
   const [focused, setFocused] = useState<string | null>(null);
   const [compact, setCompact] = useState(false);
@@ -77,7 +79,8 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
   };
   return <TooltipProvider delayDuration={200}><div ref={toolbar} role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge} style={style}
     className={vertical ? 'relative col-start-1 flex w-(--workspace-rail-width) shrink-0 flex-col items-center gap-1 border-r border-border-subtle py-1'
-      : cn('relative flex min-w-0 shrink-0 items-center overflow-x-auto rounded-t-card border-b border-border-subtle bg-surface-card', TOP_ROW_SPACING)} onKeyDown={keydown}>
+      // Measure the full allocation. Auto margins align fitting chips to the right and leave overflow scrollable from the first chip.
+      : cn('relative flex w-full min-w-0 shrink-0 items-center overflow-x-auto', TOP_ROW_SPACING)} onKeyDown={keydown}>
     {hasTop && <div aria-hidden="true" className="pointer-events-none invisible absolute inset-0 overflow-hidden">
       {/* Keep a full-width sample laid out even when the visible buttons are already icon-only. */}
       <div ref={probe} data-workspace-edge-measure className={cn('flex w-max', TOP_ROW_SPACING)}>
@@ -96,8 +99,8 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
       return <Tooltip key={item.id} open={showTip && tip === item.id}
         onOpenChange={next => { setTip(current => next ? item.id : current === item.id ? null : current); }}>
         <TooltipTrigger asChild>
-          <Button type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
-            className={vertical ? 'shrink-0' : TOP_CHIP}
+          <Button ref={node => { setButton?.(item.id, node); }} type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
+            className={vertical ? 'shrink-0' : cn(TOP_CHIP, alignEnd && index === 0 && 'ms-auto')}
             data-workspace-edge-panel={item.id} aria-label={item.text} title={iconOnly ? undefined : item.text} aria-expanded={open} aria-pressed={open}
             tabIndex={selected === item.id ? 0 : -1} onFocus={() => { setFocused(item.id); }} onClick={event => { onPeek(item.id, event.currentTarget); }}>
             {symbol}
